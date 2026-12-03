@@ -14,8 +14,10 @@ from saplex.locks import sha256
 NAME = "saplex-models"
 MOUNT = "/models"
 HF_HOME = f"{MOUNT}/huggingface"  # a job that loads a model sets HF_HOME to this and HF_HUB_OFFLINE to 1
-RUNS = "saplex-runs"  # the volume for what a job writes: its attempt marker and its outputs
-RUNS_MOUNT = "/runs"  # a run writes below RUNS_MOUNT/<task>/<run id>/
+# The volume a job writes to, because it mounts the model volume read-only: attempt markers and outputs that are
+# larger than a return value, below RUNS_MOUNT/<task>/<run id>/.
+RUNS = "saplex-runs"
+RUNS_MOUNT = "/runs"
 
 # Model repository -> pinned commit, read from the Hugging Face API on 2026-12-02. The owner confirmed the terms of
 # every one of them; nothing else is downloaded.

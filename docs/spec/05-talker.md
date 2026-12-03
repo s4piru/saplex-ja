@@ -6,8 +6,8 @@ embeddings fixed at zero) [Paper].
 | Item | Design |
 |---|---|
 | Base | LLM-jp-Moshi-v1 (Apache-2.0): temporal 32 layers x 4096, depth 6 layers x 1024, 8 codebooks |
-| Candidates | D: all 32 layers frozen + rank-16 LoRA + text projections (tried first). A: first 8 layers, full fine-tune (the paper's shape). B: every 4th layer. C: first 16 layers |
-| Text input | Frozen copy of the Qwen embedding table (hash pinned) + trained linear projections, one for temporal (2048 -> 4096) and one for depth (2048 -> 1024) |
+| Candidates | D: all 32 layers frozen + rank-16 LoRA + text projections (tried first). A: first 8 layers, full fine-tune (the paper's shape). B: every 4th layer (0, 4, ..., 28). C: first 16 layers |
+| Text input | Frozen copy of the Qwen embedding table (152,064 x 2048, hash pinned) + trained linear projections, one for temporal (2048 -> 4096) and one for depth (2048 -> 1024) |
 | Control rows | The talker owns and trains its own rows for the 17 control tokens. It never depends on the thinker's `pin` (which does not exist when talker v0 is trained) |
 | Projection init | Ridge least squares over tokens whose surface form matches exactly between the Qwen and LLM-jp-Moshi tokenizers; below 1,000 pairs use random init with matched output RMS; always run a projection-only warm-up [Ext] |
 | Input stream | The thinker's fed stream with pause -> PAD, after the Japanese canonicalizer |
@@ -31,9 +31,51 @@ Rules:
   converted to kana can hide misreadings), plus listening for dates, counters and names.
 - **Order of experiments.** D first (isolates the text-input replacement), then A to C on the same data,
   vocabulary, voice and test set. Measure speed and peak memory of D next to the thinker before training it
-  for long.
+  for long (M0-13 measured D alone and next to a stand-in of the thinker's size: "Speed and memory of
+  candidate D" below).
 
 Training (starting values): batch 4, cosine, 5% warm-up, 96 s crops; D: projections and control rows only for
 500 to 1,000 steps at 2e-4, then LoRA 2e-5 and projections 1e-4; A to C: 1e-4. Listen to free-running
 samples every 250 steps (teacher-forced loss misses collapse into silence). Loss: mean cross-entropy over the
 8 codebooks, excluding the voice prompt, the spacer and audio before the first word.
+
+## Build and key audit
+
+`saplex.model.talker_build.build_talker(candidate, cfg) -> (model, KeyReport)` builds the `LMModel` of moshi 0.2.13
+with the weights of LLM-jp-Moshi-v1 (`model.safetensors`: 355 tensors in bf16). `cfg` names the checkpoint, the
+shard that holds the Qwen table, the ids of the control tokens and the device (see the docstring). `KeyReport` is a
+list with one `Key` for every key of the model and for every key of the checkpoint: its class (copied, new,
+discarded or zero), its shape, the key of the checkpoint it comes from with the rows it takes, and whether training
+may change it. The classes come from `saplex.model.talker_keys.classify`, plain Python over names and shapes that
+raises for a key no rule explains. `build_talker` loads with `load_state_dict(strict=False, assign=True)` and raises
+unless the keys reported as missing are exactly the new ones and no key is unexpected; a shape that differs raises
+as well. The tables for the real checkpoint are in `docs/reports/M0-13-talker-keys.md`.
+
+| Part | What a candidate holds |
+|---|---|
+| Temporal layers | A: layers 0 to 7 of the checkpoint. B: layers 0, 4, ..., 28 as its layers 0 to 7. C: layers 0 to 15. D: all 32. The other layers are discarded |
+| Depth transformer, `emb.0` to `emb.7` (the agent's audio), output heads | Copied. The checkpoint has the attention weights of the depth transformer as one tensor for the 8 codebooks and moshi 0.2.13 has one layer per codebook, so each layer takes its block of rows |
+| `emb.8` to `emb.15` (the user's audio) | Zero and frozen. The weights are zero, not only the input: in its first frames moshi feeds the start token 2048 to every audio stream |
+| `text_emb`, `depformer_text_emb` | The two embeddings of the checkpoint are discarded (the projection init reads them from the file). Each text input has three keys instead: `table`, the Qwen table; `control`, the talker's own rows for the 17 control tokens, which start as a copy of those rows of the table; `proj.weight`, the projection |
+| Qwen table | `thinker.model.embed_tokens.weight`, read alone from shard 1 of the pinned Qwen3-Omni revision; the shard is pinned in `locks/models.json` and the SHA-256 of the tensor is in the report. It is a buffer and no parameter, so no optimizer holds it. Its two keys (the plan's two copies) are one tensor in memory, because both are frozen |
+| `text_linear` | Copied and frozen: the `LMModel` always evaluates this text head, and the talker's loss does not use it. `text_card` stays 32,000 as in the authors' config, so moshi's text start token reads row 32,000 of the Qwen table |
+| LoRA (D only) | moshi's `LoRALinear` with rank 16 and scaling 2.0 (it adds `2.0 * B(A(x))` and does not divide by the rank) on the two attention projections of each temporal layer (the plan's "temporal attention layers", section 6.3): 64 wrapped layers, 12,582,912 values. `lora_B` starts at zero, so a wrapped layer computes what the layer of the checkpoint computes until it is trained |
+| Trained | A to C: everything except the Qwen table, `text_linear` and the user's audio embeddings. D: the LoRA matrices, the two projections and the control rows |
+
+## Speed and memory of candidate D
+
+Measured in M0-13 on one H200, which gives CUDA 139.81 GiB: D untrained and in bf16, one conversation, stepped by
+moshi's `LMGen` with CUDA graphs for 3,000 frames after 4 warm-up frames, without the codec
+(`docs/reports/M0-13-talker-keys.md`).
+
+| Case | Step, ms (p50 / p99) | Peak allocated, GiB | In use on the device, GiB |
+|---|---|---|---|
+| D alone, LoRA not merged (as it is trained) | 15.1 / 15.2 | 16.19 | 17.18 |
+| D alone, LoRA merged | 14.4 / 14.5 | 16.14 | 17.17 |
+| D with LoRA merged, next to 112 GiB that stand for the thinker | 14.5 / 14.6 | 128.19 | 129.22 |
+
+- Serve D with its LoRA merged into the frozen weights (moshi's `replace_lora_with_linear`).
+- Over the 3,000 frames of the context the step does not slow down, and the peak of the memory is the same after
+  104 frames as after 3,004.
+- The stand-in is no thinker. The step of the real thinker and the codec are in none of these numbers, so the frame
+  time of the whole system with D is still to be measured.

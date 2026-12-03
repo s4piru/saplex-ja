@@ -35,7 +35,7 @@ data = modal.Volume.from_name("saplex-data").with_mount_options(read_only=True)
 runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .uv_pip_install("moshi==0.2.13", "torch==2.8.0")  # pyproject.toml declares these pins as the extra `moshi`
+    .uv_pip_install("moshi==0.2.13", "torch==2.8.0")  # pyproject.toml declares them as the extra `moshi`
     .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1"})
     .add_local_python_source("saplex", "replay")
     .add_local_file(LOCK, "/root/locks/models.json")

@@ -216,7 +216,7 @@ One frame is 80 ms, 12.5 frames per second. Both models run every frame, includi
 | Part | Shape | Trained | Initial value |
 |---|---|---|---|
 | Backbone | Thinker text decoder of Qwen3-Omni-30B-A3B-Instruct. 48 layers, hidden 2048, MoE (128 experts, top 8) | Frozen | Public weights |
-| Token embeddings, LM head | 151,936 rows × 2048 | Frozen | Public weights |
+| Token embeddings, LM head | 152,064 rows × 2048 | Frozen | Public weights |
 | Audio adapter `FrontEnd` | Embedding table of 8×2049 rows × 4096 (offset per codebook), summed, then Linear 4096→2048 | Stage 1, and from 3b on | Embeddings N(0, 0.02), default Linear init [Inferred] |
 | Channel fusion `proj` | Linear(4096→2048, no bias), fp32 | From 3b on | Two identity matrices side by side, [I, I] (equivalent to u_t + e_{t-1}) [Paper] |
 | Input rows of the 17 tokens `pin` | 17 × 2048, fp32 | From Stage 2 on | PAD is zero [Paper]. The others are the mean of existing embeddings [Inferred] |
@@ -364,7 +364,7 @@ Japanese-specific measures:
 3. **Lookahead check**: compare text leads of 3, 4 and 5 frames. Kanji readings are decided by the following characters, so a longer lookahead may help in Japanese. Each extra frame delays responses by 80 ms, so stay at 3 unless kana CER improves by at least 1 point.
 4. **Timing-jitter tolerance** [Ext]: in 30% of training sequences, shift group onset frames by ±1 to 2. This keeps the talker stable when the thinker's pause prediction is off (mitigates R2).
 5. **Japanese canonicalizer**: map tokens that never appeared in talker training data to equivalent tokens that did. Full-width and half-width punctuation, 「〜」 and 「～」, variants of the ellipsis, corner brackets (to PAD). The mechanism of the authors' `c1` table is used as is; the English spacing rules (C2, C2u) are not. A mapping that would produce a different word or a different pronunciation is refused.
-6. **Where candidate D stands**: cutting to 8 layers follows the paper and is light at inference, but removing layers from a pretrained 32-layer model may damage its ability to speak Japanese. Keeping all layers is the opposite: a better starting quality, at the price of running about 7B parameters every frame. Memory adds about 16 GB for the talker (bf16) to the thinker's peak of about 112 GB, which fits in the H200's 141 GB on paper but with little headroom [Inferred]. First measure whether it fits the frame time of E10 (section 8.1) together with the thinker on an H200.
+6. **Where candidate D stands**: cutting to 8 layers follows the paper and is light at inference, but removing layers from a pretrained 32-layer model may damage its ability to speak Japanese. Keeping all layers is the opposite: a better starting quality, at the price of running about 7B parameters every frame. Memory: the untrained D peaks at 16.2 GiB in bf16, and next to 112 GiB that stand for the thinker's peak, 129.2 GiB of the 139.8 GiB that an H200 gives are in use, so 10.6 GiB stay free. A step of D takes 14.5 ms at p99 with its LoRA merged (measured in M0-13, `docs/reports/M0-13-talker-keys.md`). Whether the frame time of E10 (section 8.1) holds together with the real thinker on an H200 is still to be measured.
 7. **Clock check**: the 3-frame text lead is applied in one place only, the stream builder (section 4.3.5). Pass a sequence with one word at tick 22 through both the offline and the streaming path and confirm that its audio starts at the same logical frame, 25. The stereo channel order (which side is the agent) is written in the manifest and checked with a tone signal.
 8. **Checking the weight transplant**: classify every key of the modified model as copied, new, explicitly discarded or fixed at zero, and bring unexplained missing keys and shape mismatches to zero. The authors' loader reads with `strict=False` and does not check missing keys.
 
@@ -581,7 +581,7 @@ KL vocabulary: the distribution renormalized after removing the 17 special rows 
 - Causality checks: rewriting the input after a random point must not change earlier logits. Streaming execution must match teacher-forced replay. KV cache, codec state and grammar state are always reset when the example changes
 - Denominators and empty batches: numerators and denominators of the CE and the KL are accumulated separately per accumulation window. On a batch without word pieces (every frame PAD is a valid example of silence) only the KL is set to 0, and if no frame carries a loss no update is made (Appendix C.2)
 - The reference model is fixed in eval mode (LoRA dropout off)
-- Logit memory: holding logits for every position with B = 12, T = 2,048 and V = 151,936 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560). Projection to the vocabulary is done only at the positions needed
+- Logit memory: holding logits for every position with B = 12, T = 2,048 and V = 152,064 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560). Projection to the vocabulary is done only at the positions needed
 
 ### 6.2 Settings per stage
 
@@ -1548,7 +1548,7 @@ def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep):
 
 - Denominators are counted first, from the labels of every micro-batch in one accumulation window (they do not depend on the model). Each micro-batch back-propagates `ce_num / ce_den_total + beta * kl_sum / kl_cnt_total`. A window with `ce_den_total = 0` makes no update. With `kl_cnt_total = 0` only the KL term is set to 0.
 - The reference log-probabilities come from the reference model in eval mode (no LoRA dropout), without gradients, at word-piece positions only. In stages where the reference and the student use different layouts, such as 3a, the mapping is built by dialogue, turn and the running index of the word piece inside the answer, not by time. It is used only after checking that the target tokens at matched positions agree. The user information available up to each word piece is also made the same on both sides.
-- Projection to the vocabulary is done only at the positions needed. Holding logits for every position with B = 12, T = 2,048 and V = 151,936 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560).
+- Projection to the vocabulary is done only at the positions needed. Holding logits for every position with B = 12, T = 2,048 and V = 152,064 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560).
 
 ### C.3 Barge-in injection
 
