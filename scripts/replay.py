@@ -18,6 +18,8 @@ from saplex.cloud import volume
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.engines.llm_jp_moshi import LlmJpMoshiEngine
 from saplex.serve.protocol import SAMPLE_RATE
+from saplex.serve.relay import SPEECH_PEAK
+from saplex.text.charset import ALLOWED
 
 SEED = 0  # of every replay
 ENGINES = {
@@ -57,6 +59,37 @@ def replay(engine, pcm, clock=time.perf_counter):
         outs.append(engine.step(pcm[first : first + n]))
         seconds.append(clock() - began)
     return outs, seconds
+
+
+def stats(outs, seconds, token_text):
+    """The numbers of a replay: the time of its steps, the level of the reply and the text written with it.
+
+    `outs` and `seconds` are what `replay` returned, and `token_text` gives the text of a token of the engine.
+    """
+    ms = 1000 * np.array(seconds)
+    reply = np.concatenate([step.pcm for step in outs])
+    loud = [k for k, step in enumerate(outs) if np.abs(step.pcm).max() > SPEECH_PEAK]  # what the relay calls speech
+    text = "".join(token_text(step.token) for step in outs if step.token is not None)
+    return {
+        "frames": len(outs),
+        "step_ms": {
+            "mean": float(ms.mean()),
+            **dict(zip(("p50", "p90", "p99"), np.percentile(ms, [50, 90, 99]).tolist(), strict=True)),
+            "max": float(ms.max()),
+            "over_80": int((ms > 80).sum()),
+        },
+        "reply": {
+            "peak": float(np.abs(reply).max()),
+            "rms": float(np.sqrt(np.mean(reply**2))),
+            "loud_frames": len(loud),
+            "first_loud": loud[0] if loud else None,
+            "last_loud": loud[-1] if loud else None,
+        },
+        "text": text,
+        "text_tokens": sum(step.token is not None for step in outs),
+        "japanese_chars": sum(c in ALLOWED for c in text),
+        "other_chars": sum(c not in ALLOWED and not c.isspace() for c in text),
+    }
 
 
 def main(argv=None):

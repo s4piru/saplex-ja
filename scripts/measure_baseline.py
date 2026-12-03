@@ -24,8 +24,6 @@ import replay
 
 from saplex import locks
 from saplex.cloud import volume
-from saplex.serve.relay import SPEECH_PEAK
-from saplex.text.charset import ALLOWED
 
 TASK = "M1b-02"
 LOCK = Path(__file__).resolve().parents[1] / "locks" / "models.json"
@@ -86,13 +84,10 @@ def measure(run_id: str, deadline: float, frames: int) -> dict:
 
     outs, seconds = replay.replay(engine, replay.read_wav("/tmp/in.wav"), clock)
     replayed = time.time()
-    reply = np.concatenate([step.pcm for step in outs])
-    replay.write_wav(out / "reply.wav", reply)
+    replay.write_wav(out / "reply.wav", np.concatenate([step.pcm for step in outs]))
     with wave.open(str(out / "reply.wav"), "rb") as f:
         rate, samples = f.getframerate(), f.getnframes()
-    loud = [k for k, step in enumerate(outs) if np.abs(step.pcm).max() > SPEECH_PEAK]  # what the relay calls speech
-    text = "".join(engine.token_text(step.token) for step in outs if step.token is not None)
-    ms = 1000 * np.array(seconds)
+    numbers = replay.stats(outs, seconds, engine.token_text)
     free, total = torch.cuda.mem_get_info()
     result = {
         "run": run_id,
@@ -105,13 +100,6 @@ def measure(run_id: str, deadline: float, frames: int) -> dict:
             "replay": replayed - loaded,
             "job": time.time() - began,
         },
-        "frames": len(outs),
-        "step_ms": {
-            "mean": float(ms.mean()),
-            **dict(zip(("p50", "p90", "p99"), np.percentile(ms, [50, 90, 99]).tolist(), strict=True)),
-            "max": float(ms.max()),
-            "over_80": int((ms > 80).sum()),
-        },
         "gpu_bytes": {
             "allocated_peak": torch.cuda.max_memory_allocated(),
             "reserved_peak": torch.cuda.max_memory_reserved(),
@@ -119,21 +107,10 @@ def measure(run_id: str, deadline: float, frames: int) -> dict:
             "total": total,
         },
         "host_peak_bytes": 1024 * resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-        "reply": {
-            "sample_rate": rate,
-            "samples": samples,
-            "peak": float(np.abs(reply).max()),
-            "rms": float(np.sqrt(np.mean(reply**2))),
-            "loud_frames": len(loud),
-            "first_loud": loud[0] if loud else None,
-            "last_loud": loud[-1] if loud else None,
-        },
-        "text": text,
-        "text_tokens": sum(step.token is not None for step in outs),
-        "japanese_chars": sum(c in ALLOWED for c in text),
-        "other_chars": sum(c not in ALLOWED and not c.isspace() for c in text),
+        **numbers,
+        "reply": {"sample_rate": rate, "samples": samples, **numbers["reply"]},
     }
-    (out / "step_ms.json").write_text(json.dumps(ms.tolist()), encoding="utf-8")
+    (out / "step_ms.json").write_text(json.dumps([1000 * s for s in seconds]), encoding="utf-8")
     (out / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     runs.commit()
     return result

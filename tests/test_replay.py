@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import replay
 
+from saplex.serve.engines.base import StepOut
 from saplex.serve.engines.fake import FakeEngine
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -158,3 +159,16 @@ def test_the_command_opens_the_engine_before_the_conversation_and_closes_it_afte
     one = wav(tmp_path / "in.wav", np.zeros(FRAME, "<i2"))
     replay.main(["--engine", "fake", str(one), str(tmp_path / "out.wav")])
     assert engine.calls == ["open", ("start", 0), ("step", (FRAME,), 0.0), "close"]
+
+
+def test_stats_are_the_step_times_the_level_of_the_reply_and_its_text():
+    # Four steps. The relay takes a frame for speech above 1/32 = 0.03125 of full scale: the two in the middle.
+    quiet, loud = np.full(FRAME, 0.03, np.float32), np.full(FRAME, 0.5, np.float32)
+    steps = [(quiet, None), (loud, 5), (loud, 6), (quiet, 7)]
+    outs = [StepOut(pcm, token, "none" if token is None else "content") for pcm, token in steps]
+    numbers = replay.stats(outs, [0.01, 0.02, 0.04, 0.09], {5: "は", 6: " ", 7: "a"}.get)
+    times = {"mean": 40, "p50": 30, "p90": 75, "p99": 88.5, "max": 90, "over_80": 1}
+    assert numbers.pop("step_ms") == pytest.approx(times)
+    level = {"peak": 0.5, "rms": ((0.5**2 + 0.03**2) / 2) ** 0.5, "loud_frames": 2, "first_loud": 1, "last_loud": 2}
+    assert numbers.pop("reply") == pytest.approx(level)
+    assert numbers == {"frames": 4, "text": "は a", "text_tokens": 3, "japanese_chars": 1, "other_chars": 1}

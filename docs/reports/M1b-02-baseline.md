@@ -156,8 +156,9 @@ Run 1:
 
 Run 2 called the function of the script as of commit `a269457` with these replacements only: the engine on the CPU,
 the language model cast to float32, the calls of `torch.cuda` (they give 0), and two MP3 files made in the container
-in the place of the data volume. Since that run the function has changed in one name: the level of 1/32 is now
-`SPEECH_PEAK` of the relay.
+in the place of the data volume. Since that run the function has changed in two places that leave its numbers as
+they were: the level of 1/32 is now `SPEECH_PEAK` of the relay, and the frame times, the level of the reply and the
+counts of its text are computed by `stats` of `scripts/replay.py`, which has a test.
 
 - The checkpoint loads under moshi 0.2.13 with its strict loader: 439 tensors in the model, 17 streams, 8 generated.
 - The job took the file whose name sorts first, replayed 40 frames and wrote `reply.wav`: 24,000 Hz, 76,800 samples.
