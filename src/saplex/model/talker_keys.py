@@ -68,6 +68,11 @@ def sha256(path, name):
         return hashlib.sha256(f.read(end - begin)).hexdigest()
 
 
+def _user(name, steps):
+    """Whether `name` is an embedding of the user's audio: an `emb.N` past the `steps` codebooks of the agent."""
+    return name.startswith("emb.") and int(name.split(".")[1]) >= steps
+
+
 def trained(names, phase, lora):
     """The names in the list `names`, the parameters or the keys of a talker candidate, that training phase `phase`
     changes.
@@ -82,8 +87,7 @@ def trained(names, phase, lora):
 
     def frozen(name):
         """Whether a candidate that is fine-tuned in full leaves `name` as it is."""
-        user = name.startswith("emb.") and int(name.split(".")[1]) >= steps
-        return user or name == "text_linear.weight" or name.endswith(".table")
+        return _user(name, steps) or name == "text_linear.weight" or name.endswith(".table")
 
     def changed(name):
         return phase == "main" and (".lora_" in name if lora else not frozen(name))
@@ -135,7 +139,7 @@ def classify(candidate, checkpoint, table, control):
                     ]
                 else:
                     keys.append(Key(f"{stem}.weight", "copied", (size, *shape[1:]), source, rows))
-        elif source.startswith("emb.") and int(source.split(".")[1]) >= steps:  # the embeddings of the user's audio
+        elif _user(source, steps):
             keys.append(Key(name, "zero", shape, source))
         else:
             keys.append(Key(name, "copied", shape, source))
