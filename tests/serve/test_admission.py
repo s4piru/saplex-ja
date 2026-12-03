@@ -324,7 +324,7 @@ def test_visitors_wait_in_a_queue_that_moves_when_its_first_asks(desk):
 
 
 def test_a_post_with_the_same_key_gives_the_same_session(desk):
-    status, session = desk.post("key-1")
+    session = desk.post("key-1")[1]
     desk.wait(1)
 
     assert desk.post("key-1") == (202, session) and desk.leases() == 1
@@ -617,12 +617,13 @@ def test_a_session_is_billed_the_time_for_which_its_lease_held_the_slot(desk, re
     grant = desk.app.redeem(desk.ticket(session))  # the engine started cold: the ticket is 120 s after the claim
 
     # The connection fails in the moment it is made. The 120 s are billed all the same: 330 s, a cent for every 30 s.
+    # A millisecond more would be a cent more.
     desk.app.ended(grant.lease, reason, 0.0)
 
+    assert (cost(120), cost(120.001)) == (11, 12)
     assert books(desk.ledger) == {DAY: (0, 11), MONTH: (0, 11)} and slot(desk.ledger) == (None, 1)
     assert desk.get(session)[1]["state"] == "ended"
-    desk.wait(0.001)
-    assert cost(120.001) == 12 and desk.visitor(2)["state"] == "ready"  # the slot is free and the books agree
+    assert desk.visitor(2)["state"] == "ready"  # the slot is free and the books agree
 
 
 @pytest.mark.parametrize("late", [-0.001, 0, 30])
@@ -631,10 +632,11 @@ def test_a_session_that_ends_at_the_deadline_of_its_lease_is_billed_its_reservat
     grant = desk.app.redeem(desk.ticket(session))
     desk.wait(LEASE_S - 2 + late)
 
-    # The notice of the relay comes just before the lease is reaped, in the moment it is, or 30 s after.
+    # The notice of the relay comes just before the lease is reaped, in the moment it is, or 30 s after. The bill
+    # for a millisecond more than the seconds of the lease would be a cent above the reservation.
     desk.app.ended(grant.lease, "deadline", grant.seconds)
 
-    assert cost(LEASE_S + 0.001) == RESERVED + 1
+    assert (cost(LEASE_S), cost(LEASE_S + 0.001)) == (RESERVED, RESERVED + 1)
     assert books(desk.ledger) == {DAY: (0, RESERVED), MONTH: (0, RESERVED)}
     assert desk.visitor(2)["state"] == "ready"  # no lease is billed above its reservation: admission stays open
 
