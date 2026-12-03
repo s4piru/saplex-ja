@@ -295,6 +295,8 @@ admission and the relay, whose address is a constant of `app.js`.
   does a relay that has not closed the session 3 s after the deadline of `ready`: the page keeps that time itself, so
   that the microphone does not stay open when the relay hangs.
 - **A hidden tab** ends nothing: the page goes on asking, sending and playing.
+- **No sample gallery yet.** The gallery that Components and the admission sequence give the static site is not on
+  the page: no sample exists and no task builds one, so `closed` shows the reason and nothing else.
 
 ## Relay interface
 
