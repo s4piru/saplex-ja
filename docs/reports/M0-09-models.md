@@ -10,7 +10,10 @@ lines of its model card at that revision.
 
 - Provider: Modal, client 1.7.0 (`pip install -e ".[cloud]"`, Python 3.11 or newer). There is one workspace, the
   owner's personal one, and every job of M0 runs in it. The demo workspace of step 1 does not exist yet; nothing in
-  M0 waits for it.
+  M0 waits for it. The client shows no budget of step 1 for the workspace: `cycle_budget_dollars` is unset for its
+  one environment, `main` (`modal.environments.list_environments()`), and `modal workspace settings list` has no
+  such setting. Whether one is set in the dashboard was not checked; setting or confirming it is the owner's step
+  before the first GPU job (M0-10).
 - Secret `huggingface` with the key `HF_TOKEN` (a read token). Only `huggingface_hub` reads it, inside the fetch job.
 - Volume `saplex-models`, created without a version (version 1, says the documentation; the reason is in
   `docs/decisions/0004-model-volume.md`), mounted at `/models`:
