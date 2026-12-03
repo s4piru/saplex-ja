@@ -89,6 +89,8 @@ def classify(candidate, checkpoint, table, control):
                 Key(f"{module}.control", "new", (control, table[1]), trained=True),
                 Key(f"{module}.proj.weight", "new", (shape[1], table[1]), trained=True),
             ]
+        elif not (layer and layer[3] in _ATTENTION or _SAME.fullmatch(source)):
+            raise KeyError(f"{source}: no rule explains this key of the checkpoint")
         elif temporal and int(layer[2]) not in kept:
             keys.append(Key(None, "discarded", shape, source))
         elif layer and layer[3] in _ATTENTION:
@@ -107,8 +109,6 @@ def classify(candidate, checkpoint, table, control):
                     ]
                 else:
                     keys.append(Key(f"{stem}.weight", "copied", (size, *shape[1:]), source, rows, not frozen))
-        elif not _SAME.fullmatch(source):
-            raise KeyError(f"{source}: no rule explains this key of the checkpoint")
         elif source.startswith("emb.") and int(source.split(".")[1]) >= steps:  # the embeddings of the user's audio
             keys.append(Key(name, "zero", shape, source))
         else:

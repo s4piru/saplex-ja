@@ -9,6 +9,7 @@ The tests marked `moshi` build a tiny random model with torch and moshi (`pip in
 import dataclasses
 import hashlib
 import json
+import re
 from collections import Counter
 from math import prod
 from pathlib import Path
@@ -129,10 +130,13 @@ def test_candidate_d_trains_the_lora_matrices_the_projections_and_the_control_ro
     assert not any("lora" in key.name for key in report if key.name and key.name.startswith("depformer"))
 
 
-def test_a_renamed_key_of_the_checkpoint_raises():
-    renamed = {"out_norm.gamma" if name == "out_norm.alpha" else name: shape for name, shape in CHECKPOINT.items()}
-    with pytest.raises(KeyError, match=r"out_norm\.gamma: no rule explains"):
-        classify("D", renamed, QWEN, 17)
+@pytest.mark.parametrize("candidate", "ABCD")
+@pytest.mark.parametrize("key", ["out_norm.alpha", "transformer.layers.20.norm1.alpha"])  # A and C drop layer 20
+def test_a_renamed_key_of_the_checkpoint_raises(candidate, key):
+    gamma = key.replace("alpha", "gamma")
+    renamed = {gamma if name == key else name: shape for name, shape in CHECKPOINT.items()}
+    with pytest.raises(KeyError, match=f"{re.escape(gamma)}: no rule explains"):
+        classify(candidate, renamed, QWEN, 17)
 
 
 @pytest.mark.parametrize(
@@ -332,6 +336,11 @@ def test_a_renamed_or_a_lost_key_of_the_file_raises(tiny):
     save_file(renamed, tiny["folder"] / "renamed.safetensors")
     with pytest.raises(KeyError, match=r"out_norm\.gamma"):
         build_talker("D", tiny["cfg"] | {"moshi": tiny["folder"] / "renamed.safetensors"})
+    dropped = "transformer.layers.9.norm1."  # a layer that candidate A does not keep
+    renamed = {name.replace(f"{dropped}alpha", f"{dropped}gamma"): tensor for name, tensor in tiny["state"].items()}
+    save_file(renamed, tiny["folder"] / "renamed.safetensors")
+    with pytest.raises(KeyError, match=r"transformer\.layers\.9\.norm1\.gamma: no rule explains"):
+        build_talker("A", tiny["cfg"] | {"moshi": tiny["folder"] / "renamed.safetensors"})
     lost = {name: tensor for name, tensor in tiny["state"].items() if name != "out_norm.alpha"}
     save_file(lost, tiny["folder"] / "lost.safetensors")
     with pytest.raises(KeyError, match=r"keys of the model that nothing explains \['out_norm\.alpha'\]"):
