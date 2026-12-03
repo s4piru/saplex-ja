@@ -219,7 +219,7 @@
    ],
    "done": [
     "Tests pass",
-    "Delete `reference/stream_ref.py` and its test in this PR (the package now owns the code); keep `reference/density/` working by importing from `saplex.stream`"
+    "Delete `reference/stream_ref.py` and its test in this PR (the package now owns the code); keep the density simulation working by importing from `saplex.stream` (`reference/density/density_sim.py`, or `scripts/density_sim.py` once task M0-07 has moved it)"
    ],
    "branch": "feat/M0-04-barge-in-cut"
   },
@@ -281,7 +281,7 @@
     "`charset.py`: `is_allowed_text(s) -> bool` (JIS X 0208 kanji, kana, Japanese punctuation), `disallowed_chars(s) -> list[str]`.",
     "`kana.py`: `to_kana(text) -> str`, `count_morae(kana) -> int` (small kana do not count; the long-vowel mark does).",
     "`segment.py`: `analyse(text) -> list[Morph]` (surface, start, end, pos, reading), `bunsetsu_starts(morphs) -> set[int]` (char offsets; rules of design-plan 4.3.2), `candidates(token_spans, morphs) -> dict[int, int]` mapping token index to tier 1 or 2, keeping only boundaries that coincide with token boundaries.",
-    "Port the rules from `reference/density/density_sim.py`."
+    "Port the rules from `reference/density/density_sim.py` (task M0-07 has since moved that script to `scripts/density_sim.py`, where it uses this port)."
    ],
    "tests": [
     "20 hand-labeled sentences in `tests/text/fixtures/bunsetsu.tsv`: boundary F1 >= 0.90.",
