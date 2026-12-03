@@ -281,8 +281,8 @@ The full run on the L4 took 106.2 s and $0.031, 1.7 times the estimate:
 and computes its cost on the L4.
 
 - On the L4 a step takes 77.5 ms of the 80 ms on average (97 %), and 2.4 ms are left at the median. The smoke run,
-  in another container, was at 75.1 ms: two containers of the same GPU class are 3.2 % apart, which is more than
-  the margin of the slower one.
+  in another container, was at 75.1 ms: two containers of the same GPU class are 2.4 ms (3.2 %) apart, about as much
+  as the whole margin of the slower one.
 - The measured step is the engine alone. In a session the relay also converts and sends the packets of every frame,
   and `engine.step` runs on its event loop (`docs/decisions/0006-relay-pacing.md`), which the L4 would hold for
   97 % of the time. The relay never makes up lost time: if a frame took 81 ms in all, the session would be 400 ms
@@ -329,9 +329,10 @@ conversation from one GPU class to another. Whether it repeats sample for sample
 **Start-up, as far as this job saw it.** `load` (decoding the clip, the weights to the GPU, the first step and four
 warm-up frames) took 17.8 to 28.8 s. The times of the files on the volume put the first line of the function 10 s
 (L4) and 6 s (A10) after the start of the command in the full runs, and 167 s in the smoke run, the first use of
-the image. The cost model assumes a cold start of about 2 minutes for the baseline; these numbers suggest less
-than one minute once the image is in place. They are not a measurement of the cold start of the deployed worker,
-which M1b-05 makes.
+the image. The cost model assumes a cold start of about 2 minutes for the baseline; once the image was in place,
+the wait plus `load` came to 24 s (A10) and 39 s (L4), and to 42 s and 93 s with the hashing (`verify`) that spec 01
+asks of a job that loads a model: less than the assumed 2 minutes in both full runs. These numbers are not a
+measurement of the cold start of the deployed worker, which M1b-05 makes.
 
 ## What this changes
 
