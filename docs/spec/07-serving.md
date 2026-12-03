@@ -36,8 +36,10 @@ sequenceDiagram
 ```
 
 A request that never passed admission cannot start the GPU: the GPU endpoint rejects anything without the
-proxy token, and only the relay holds it. Whether proxy auth works with WebSockets on the chosen provider is
-verified first in M1b-05; the fallback is a sandbox created by admission and reached with a connect token.
+proxy token, and only the gateway (admission and the relay) holds it. The worker is a Modal Server, whose proxy
+refuses a request without the token before it reaches a container (`docs/decisions/0012-demo-on-modal-servers.md`).
+That a WebSocket passes with the token is the first check of the first deployment
+(`docs/reports/M1b-05-deploy.md`); the fallback is a sandbox created by admission and reached with a connect token.
 
 ## Admission API (browser <-> admission)
 
@@ -321,8 +323,39 @@ def relay_app(
 - The callables and `engine.step` are plain functions that run on the event loop: while one of them runs, nothing
   else in the process does, and a session cannot end before a step returns. The relay reads input and checks
   `stale` and `silence` between its sends: while a send to the browser does not return (a browser that has
-  stopped reading), only the deadline ends the session. M1b-05 decides where the engine runs, mounts the app at
-  `/ws` and sets the limit of 1024 bytes per message in the server.
+  stopped reading), only the deadline ends the session. The engine of the deployment is `RemoteEngine` (see
+  "Worker link"); "Deployment" says where the app is mounted and how the server limits a message to 1024 bytes.
+
+## Worker link (relay <-> GPU worker)
+
+The model runs in the worker and the relay on a CPU (`docs/decisions/0012-demo-on-modal-servers.md`).
+`saplex.serve.engines.remote` holds both ends: `worker_app(engine, token_text)` is the ASGI app that the worker
+serves around its open engine, and `RemoteEngine(connect, name, frame_samples)` is that engine for the relay.
+`connect` returns a new connection to the worker (an object with `send`, `recv(timeout)` and `close`, as the
+WebSocket client of the deployment gives one).
+
+| Direction | Message | Meaning |
+|---|---|---|
+| relay to worker | text `{"seed": n}` | a new conversation: `engine.start(n)` |
+| worker to relay | text `{"name": "...", "frame_samples": n}` | it has begun; the engine that the worker runs |
+| relay to worker | binary, `frame_samples` samples as float32 little-endian | one `engine.step` |
+| worker to relay | binary, in the same format | the audio of that step |
+| worker to relay | text `{"token": id or null, "kind": "...", "text": "..."}` | its token, and the text of the token for display |
+
+- **One connection, one conversation.** `RemoteEngine.start` ends the connection of the conversation before, opens
+  a new one and raises unless the worker names the engine and the frame that the relay was built for. The gateway
+  calls `RemoteEngine.close` when the relay reports the end of a session: an open connection would keep the worker
+  from scaling to zero.
+- **Exact.** The samples travel as the float32 that the engine reads and writes, so a remote engine gives bit for
+  bit what the engine gives in the same process (a test compares them).
+- **Bounded waits.** The relay waits 5 s for the handshake and for the start, and 1 s for the answer to a step. A
+  wait that runs out, a connection that the worker closed and an engine that raised in the worker all raise in
+  `start` or `step`, and the relay closes with `engine`.
+- **One at a time.** The worker holds one conversation: a second connection waits until the first has ended. It
+  ends a connection that is 190 s old, whatever the relay does, so nothing holds the GPU longer than a session.
+- **Ready.** The worker answers any HTTP request with 200. Its server listens only when the engine is open, so the
+  proxy of the provider answers for it until then, and `warm` reads 200 as ready.
+- Neither end logs or keeps a frame.
 
 ## Ledger
 
