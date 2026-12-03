@@ -10,13 +10,11 @@ Needs:  pip install tokenizers fugashi unidic-lite
 import random
 import sys
 import unicodedata
-from pathlib import Path
 
 from fugashi import Tagger
 from tokenizers import Tokenizer
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from stream_ref import PMAX, Spec, build_agent_turn, plan_groups, replay, to_arrays  # noqa: E402
+from saplex.stream import PMAX, Spec, build_agent_turn, plan_groups, replay, to_arrays
 
 FRAME = 0.08
 tk = Tokenizer.from_file(sys.argv[1])
