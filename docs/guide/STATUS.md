@@ -5,7 +5,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 
 | Task | Title | Depends on | Status | PR |
 |---|---|---|---|---|
-| M0-01 | Repository bootstrap | - | todo | |
+| M0-01 | Repository bootstrap | - | done | #23 |
 | M0-02 | Stream spec and grammar replay | M0-01 | todo | |
 | M0-03 | Group planner and stream builder | M0-02 | todo | |
 | M0-04 | Barge-in cut | M0-03 | todo | |

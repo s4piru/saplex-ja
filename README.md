@@ -21,5 +21,5 @@ No GPU is needed until task M0-09. GPU work runs on rented cloud instances (Moda
 
 ## License
 
-Code: Apache-2.0 (add the license file in M0-01). Models, datasets and voices keep their own terms; see
+Code: Apache-2.0 (`LICENSE`, `NOTICE`). Models, datasets and voices keep their own terms; see
 `docs/spec/08-costs-licenses-risks.md`.
