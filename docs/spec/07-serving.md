@@ -240,7 +240,7 @@ exit, lost termination notice, failed connection (still billed), ticket reuse, r
 | Paper engine on H200 (8 cores, 64 GiB) | 5.88 | ~8 min | $1.37 | ~70 / ~340 |
 | Same with 192 GiB host memory | 6.90 | ~8 min | $1.61 | ~62 / ~290 |
 
-Cold start and host memory are unmeasured; M0-10 measures them. Prices as of 2026-12-02 live in
+Cold start and host memory are unmeasured; M0-10 measures them. Prices as of 2026-12-03 live in
 `locks/prices.json`. Privacy: no audio or text of public sessions is stored; only metrics.
 Routing: provider functions enter through US East by default; options and costs are in
 `design-plan.md` section 9.6 and are measured in M1b-07.
