@@ -66,7 +66,7 @@ def test_the_fixture_holds_the_91_sentences_of_appendix_d():
 
 
 def test_density_counts_tokens_morae_and_chars():
-    assert density(per_morpheme, ["今日は、晴れ。", "はい"]) == (6, 7, 9)
+    assert density(per_morpheme, ["今日は、晴れ。", "はい", "3時"]) == (8, 9, 11)
 
 
 def test_a_spoken_morpheme_has_at_least_one_mora_and_punctuation_none():
@@ -83,6 +83,7 @@ def test_a_spoken_morpheme_has_at_least_one_mora_and_punctuation_none():
         ("えっ…", [0, 0.08, 0.16, 0.16]),  # other punctuation takes no time
         ("はい　はい", [0, 0.08, 0.16, 0.16, 0.24, 0.32]),  # nor does a blank
         ("はい はい", [0, 0.08, 0.16, 0.16, 0.24, 0.32]),  # the tagger drops a half-width blank: no morpheme holds it
+        ("3時", [0, 0.08, 0.16]),  # a spoken morpheme without kana in its reading lasts one mora
     ],
 )
 def test_char_onsets_spreads_a_morpheme_over_its_chars(text, onsets):
