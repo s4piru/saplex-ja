@@ -326,13 +326,14 @@ here answer prompts that this task wrote; no transcript of a clip is quoted.
 - **Most clips are heard well, and a tail makes the rate.** 87 of the 200 transcripts have no error, 132 have at
   most two wrong characters, and the median edit distance is 1. The 26 clips with a distance of 10 or more hold
   596 of the 855 (69.7%), the ten worst 378 (44.2%).
-- **Four clips cannot hold their sentence.** The edit distance of a clip is larger than its transcript is long
-  only if the reference is at least that long. For four clips this gives a reference of at least 10.5 to 27.8
-  characters for each second of the clip; the 87 clips without an error have 0.8 to 5.8 (median 3.1). These four
-  (`common_voice_ja_38869302.mp3`, `45136647`, `36068739`, `38851738`) hold 166 of the 855 (19.4%). Without them
-  the rate lies between 17.2% and 17.4%. Whether the recording is cut, the duration in the table of the dataset
-  is wrong, or something else was read, is not known; it needs the sentence and a listener. One of the four was
-  also in the smoke run, in another batch, with the same transcript.
+- **Four clips are too short for their sentence.** An edit distance that is larger than the transcript is long
+  means a reference of at least that many characters. For four clips this gives a reference of at least 10.5 to
+  27.8 characters for each second of the clip; the 87 clips without an error have 0.8 to 5.8 (median 3.1), so
+  this is a strong sign and no proof. These four (`common_voice_ja_38869302.mp3`, `45136647`, `36068739`,
+  `38851738`) hold 166 of the 855 (19.4%). Without them the rate lies between 17.2% and 17.4%. Whether the
+  recording is cut, the duration in the table of the dataset is wrong, or something else was read, is not known;
+  it needs the sentence and a listener. One of the four was also in the smoke run, in another batch, with the
+  same transcript.
 - **One transcript for four clips.** Four clips of the 32 shortest (at most 2.5 s, one batch) got the very same
   sentence as their transcript; they hold 114 of the 855, and two of them are among the four above. Whether a clip
   alone gives the same text was checked for the first batch only, so this run cannot say if the short clips or
@@ -554,12 +555,13 @@ Owner's notes: none yet.
   after spoken input, is not measured.
 - **The mask on ordinary replies.** The mask ran on the 50 questions only. How many of the 32 replies of step 2
   with a line break it would end after their first line, and what that does to them, is not measured.
-- **One run, and a reply that depends on its batch.** The shares were the same in two runs for the 32 messages
-  that both have; a single reply was not. No interval is given for any share.
+- **One run, and a reply that depends on its batch.** For the 32 messages that both runs have, the same replies
+  had a disallowed character in both; the wording of a single reply was not the same. No interval is given for
+  any share.
 - **The character error rate** has 200 clips of 200 speakers behind it, read speech of volunteers, not a
   conversation. It has no interval: the length of each reference stayed on the data volume. How much of it is
-  spelling, what the four clips with an impossible reference are, and whether the transcript shared by four short
-  clips comes from the clips or from their batch, is open.
+  spelling, what the four clips that are too short for their reference are, and whether the transcript shared by
+  four short clips comes from the clips or from their batch, is open.
 - **Names and numbers with the mask** were read by the implementer, on 13 pairs. No program scored whether an
   answer is right.
 - **Host memory.** The peak is a resident set. What part of it is the mapped weight files, what Modal counts as
