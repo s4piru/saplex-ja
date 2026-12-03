@@ -199,6 +199,7 @@ def batched(rows, write, deadline) -> tuple[list, dict]:
     if cuda:
         torch.cuda.reset_peak_memory_stats()
         held = torch.cuda.memory_allocated()
+    volume.check_deadline(deadline)
     ids = write(rows[:FIRST])
     peak, total = (torch.cuda.max_memory_allocated(), torch.cuda.mem_get_info()[1]) if cuda else (0, 0)
     size = batch_size(total - held, peak - held, len(ids), MOST)
@@ -294,6 +295,7 @@ def run(out, commit, deadline, lock, root, inputs, stand_in) -> dict:
     if (census := mask.census(tokens)) != mask.CENSUS:
         raise RuntimeError(f"the vocabulary has {census}, expected {mask.CENSUS}")
     verified = time.time()
+    volume.check_deadline(deadline)  # the hash pass over the weights is the longest wait before the load
     thinker, tok, extractor = load(stand_in)
     cuda = torch.cuda.is_available()
     weights, total = (torch.cuda.memory_allocated(), torch.cuda.mem_get_info()[1]) if cuda else (0, 0)

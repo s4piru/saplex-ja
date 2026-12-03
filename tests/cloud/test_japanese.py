@@ -105,7 +105,16 @@ def test_batched_writes_the_first_rows_and_then_whole_batches(monkeypatch):
     assert japanese.batched(list(range(5)), write, time.time() + 60)[1]["batch"] == 5
     with pytest.raises(TimeoutError):
         japanese.batched(list(range(50)), write, time.time() - 1)
-    assert sizes[6:] == [8]  # the deadline is read before every later batch
+    assert sizes[6:] == []  # the deadline is read before every batch
+
+    def slow(rows):  # the first batch ends after the deadline
+        monkeypatch.setattr(time, "time", lambda: deadline + 1)
+        return write(rows)
+
+    deadline = time.time() + 60
+    with pytest.raises(TimeoutError):
+        japanese.batched(list(range(50)), slow, deadline)
+    assert sizes[6:] == [8]
 
 
 def test_content_mask_bans_what_the_mask_does_not_allow():

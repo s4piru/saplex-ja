@@ -58,6 +58,7 @@ full run with fewer rows: 32 clips, 32 messages and 32 questions, taken at equal
 compares its SHA-256 with the manifest and decodes it (`soundfile`, mono, `soxr` to 16 kHz), so a clip that cannot
 be read ends the job before the expensive part. It hashes the 25 files of the thinker against `locks/models.json`.
 It counts the tokens of `vocab.json` again and stops unless the counts are those of `saplex.text.mask.CENSUS`.
+It reads the deadline again before the load.
 
 **Writing.** Every text is written greedily (`do_sample=False`), with at most 128 new tokens, ended by
 `<|im_end|>`, without a repetition penalty. This is how the model card evaluates the model, and one prompt has
