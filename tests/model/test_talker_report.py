@@ -100,9 +100,14 @@ def test_speed_gives_the_run_and_one_row_for_each_measurement():
     )
     assert lines[1] == "" and lines[2].count("|") == lines[3].count("|") == 7
     assert lines[4:] == [
-        "| D alone | 50.5 / 90.9 / 100.0 / 100.0 | - | 16.00 | 17.50 | 18.00 |",
-        "| D next to the stand-in | 40.0 / 40.0 / 40.0 / 40.0 | 20.0 / 20.0 / 29.9 / 30.0 | 128.00 | 129.00 | 130.00 |",
+        "| D alone | 50.0 / 90.0 / 99.0 / 100.0 | - | 16.00 | 17.50 | 18.00 |",
+        "| D next to the stand-in | 40.0 / 40.0 / 40.0 / 40.0 | 20.0 / 20.0 / 20.0 / 30.0 | 128.00 | 129.00 | 130.00 |",
         "| D that did not fit | CUDA out of memory. Tried to allocate 52 GiB. | | | | |",
+    ]
+    few = RESULT["rows"][1] | {"talker": [0.03, 0.02, 0.02], "stub": [0.08]}  # nearest-rank: never above the maximum
+    assert speed(RESULT | {"rows": [few]}, 8, 64).splitlines()[4].split(" | ")[1:3] == [
+        "20.0 / 30.0 / 30.0 / 30.0",
+        "80.0 / 80.0 / 80.0 / 80.0",
     ]
 
 

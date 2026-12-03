@@ -127,7 +127,7 @@ into the warm-up frames of the first row and into the time of the job.
   (temperature 0.8, top-k 250, the values of spec 05).
 - The frame time is the wall time of one `LMGen.step`, read after `torch.cuda.synchronize()` on both sides. The
   first 4 frames of a row are not counted (the warm-up of moshi's server; moshi captures its CUDA graphs in the
-  second).
+  second). The table gives nearest-rank quantiles, as spec 06 asks, and the maximum.
 - Memory is read at the end of a row after `torch.cuda.reset_peak_memory_stats()` at its start: the peak of the
   tensors PyTorch allocated, the peak it reserved, and what is in use on the device (`torch.cuda.mem_get_info`),
   which also counts the CUDA context and the graphs.

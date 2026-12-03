@@ -3,7 +3,6 @@
 Plain Python: nothing here imports torch or the provider's client.
 """
 
-import statistics
 from collections import Counter
 
 from saplex.model.talker_keys import LAYERS, QWEN_TABLE, classify, table
@@ -42,9 +41,10 @@ def key_tables(checkpoint, qwen, digest, control):
 
 
 def _ms(seconds):
-    """`p50 / p90 / p99 / max` of `seconds`, in milliseconds."""
-    cuts = statistics.quantiles(seconds, n=100)
-    return " / ".join(f"{1000 * value:.1f}" for value in (cuts[49], cuts[89], cuts[98], max(seconds)))
+    """`p50 / p90 / p99 / max` of `seconds`, in milliseconds. The quantiles are nearest-rank, as in spec 06."""
+    ordered = sorted(seconds)
+    cuts = [ordered[-(-len(ordered) * p // 100) - 1] for p in (50, 90, 99)]
+    return " / ".join(f"{1000 * value:.1f}" for value in (*cuts, ordered[-1]))
 
 
 def speed(result, cores, gib):
