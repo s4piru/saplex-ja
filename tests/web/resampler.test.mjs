@@ -25,7 +25,8 @@ function random(seed) {
   };
 }
 
-const sine = (hz, rate, samples) => Float32Array.from({ length: samples }, (_, i) => Math.sin((2 * Math.PI * hz * i) / rate));
+const sine = (hz, rate, samples) =>
+  Float32Array.from({ length: samples }, (_, i) => Math.sin((2 * Math.PI * hz * i) / rate));
 
 /** Resample `input` in calls of `size()` samples each and return the output of every call. */
 function calls(resampler, input, size) {
@@ -85,7 +86,7 @@ for (const [inRate, outRate] of PAIRS) {
 
 for (const device of DEVICES) {
   for (const hz of [13000, 14000, 16000, 20000]) {
-    test(`${device} Hz to ${WIRE} Hz: a tone of ${hz} Hz, above what 24 kHz carries, is removed and not folded back`, () => {
+    test(`${device} Hz to ${WIRE} Hz: a tone of ${hz} Hz, more than 24 kHz carries, is removed, not folded`, () => {
       const resampler = new Resampler(device, WIRE);
       const output = resampler.process(sine(hz, device, device)).subarray(2 * resampler.taps); // past its onset
       const left = decibels(Math.sqrt((2 * output.reduce((sum, x) => sum + x * x, 0)) / output.length));

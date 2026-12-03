@@ -18,7 +18,7 @@ test("the kinds are those of spec 07", () => {
 });
 
 for (const vector of VECTORS.audio) {
-  test(`the audio packet ${vector.hex.slice(0, 8)}-${vector.seq} is packed and unpacked as the shared vectors say`, () => {
+  test(`the audio packet ${vector.hex.slice(0, 8)}-${vector.seq} is packed and unpacked as the vectors say`, () => {
     const samples = Int16Array.from(vector.samples);
     assert.equal(hex(packAudio(vector.kind, vector.seq, vector.first_sample, samples)), vector.hex);
     const { pcm, ...header } = unpackAudio(bytes(vector.hex));
