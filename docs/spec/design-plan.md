@@ -46,7 +46,7 @@ The five main risks each have a numeric gate early in the plan.
 Cost outlook (reviewed in section 13, itemized in section 10):
 
 - Development, training and evaluation: **about $1,830 expected** (range about $1,140 to $2,630, assuming one to three full thinker training runs, and including the CPU and memory that are billed on top of the GPU). GPU hours are projections from the paper's values, not measurements. Spending is split into three tranches of about $460, $790 and $580, and each opens only after the previous gate is passed
-- Public demo: run under a monthly cap you choose. With one session at a time and 3-minute sessions, the paper's method on an H200 gets **about 60 to 70 isolated visits or about 290 to 340 back-to-back visits for $100 a month** (the range covers 64 to 192 GiB of host memory, which, like the start-up time, is unmeasured). The demo stack is built first on an existing Japanese model (LLM-jp-Moshi-v1 on an L4), where the same $100 buys about 700 or about 1,900 visits
+- Public demo: run under a monthly cap you choose. With one session at a time and 3-minute sessions, the paper's method on an H200 gets **about 99 isolated visits or about 310 back-to-back visits for $100 a month** (measured in M0-10 with the authors' English demo: a host of 8 cores and 128 GiB at $6.39 an hour and a cold start of up to 3.5 minutes). The demo stack is built first on an existing Japanese model (LLM-jp-Moshi-v1 on an L4), where the same $100 buys about 700 or about 1,900 visits
 
 Effort is 46 to 62 focused working days (at 6 to 7 hours a day). At 15 to 20 hours a week that is 3 to 6 months. GPU wall-clock time is separate and runs in parallel.
 
@@ -382,7 +382,7 @@ The authors' repository (Apache 2.0) is vendored under `third_party/awaken/` and
 | Common engine interface | `open → start → step(PCM for one frame) → close`. The paper-method engine, LLM-jp-Moshi and Haru run behind the same relay and client (the frame is 1,920 or 3,200 samples) |
 | Client audio | For devices whose sample rate is not 24 kHz, resample inside the worklet (keeping filter state between calls). Let the visitor check the microphone level locally before anything is sent |
 
-Constraints inherited from the authors' implementation: one conversation per process, a session cap of 3,000 frames (240 s), and a first start of several minutes for weight loading, compilation and warm-up [Code].
+Constraints inherited from the authors' implementation: one conversation per process, a session cap of 3,000 frames (240 s) in the profile, which the context of the talker lowers to 2,924 frames (233.9 s), and a first start of about 3 minutes for weight loading, compilation and warm-up [Code; both measured in M0-10].
 
 ---
 
@@ -766,7 +766,7 @@ The failure paths of admission and the ledger are tested without a GPU: cancella
 
 ### 9.4 Cost model
 
-Let a session be 3 minutes, the idle window 3 minutes, the cold start t_cold minutes, and the hourly price P dollars. P is the GPU plus CPU and memory (Modal bills them separately). The table assumes 8 cores and 64 GiB for the H200-class rows and 4 cores with 16 to 32 GiB for L4 and L40S, with no region selected. Host memory has not been measured; if 192 GiB is needed, the H200 costs $6.90 an hour (measure in M0 and replace). The 8 minutes for t_cold is not a measurement either.
+Let a session be 3 minutes, the idle window 3 minutes, the cold start t_cold minutes, and the hourly price P dollars. P is the GPU plus CPU and memory (Modal bills them separately). The table assumes 8 cores and 64 GiB for the H200-class rows and 4 cores with 16 to 32 GiB for L4 and L40S, with no region selected. The baseline row of the H200 is measured (M0-10, `docs/reports/M0-10-english-baseline.md`): the load holds up to 120.2 GiB of host memory, so its host is 8 cores and 128 GiB ($6.39 an hour), and three cold starts took 159 to 210 s. The row of the L4 and the rows of reductions 1 and 2 are still assumptions, the 8 minutes of their t_cold included.
 
 ```
 cost of one isolated visit      = P × (t_cold + 3 + 3) / 60
@@ -776,24 +776,24 @@ cost of one back-to-back visit  = P × 3 / 60
 | Configuration | P (2026-12-02) | t_cold | Isolated visit | Back-to-back visit | Visits for $100 a month |
 |---|---|---|---|---|---|
 | Baseline model: LLM-jp-Moshi-v1 on L4 24 GB | 1.06 | about 2 min (to be measured) | $0.14 | $0.05 | about 700 isolated / about 1,900 back-to-back |
-| Paper method, baseline configuration: H200 141 GB, bf16 | 5.88 | about 8 min (to be measured) | $1.37 | $0.29 | about 70 / about 340 |
-| Reduction 1: RTX PRO 6000 96 GB (fit by adding token-wise chunking of the prefill) | 4.28 | same | $1.00 | $0.21 | about 100 / about 470 |
+| Paper method, baseline configuration: H200 141 GB, bf16 | 6.39 | 3.5 min (measured: 159 to 210 s) | $1.01 | $0.32 | about 99 / about 310 |
+| Reduction 1: RTX PRO 6000 96 GB (fit by adding token-wise chunking of the prefill) | 4.28 | computed with about 8 min | $1.00 | $0.21 | about 100 / about 470 |
 | Reduction 2: L40S 48 GB (thinker quantized to 4 to 8 bits) | 2.44 | computed with about 8 min | $0.57 | $0.12 | about 175 / about 820 |
-| Reduction 3: GPU memory snapshot bringing t_cold to 2 min | 5.88 | 2 min | $0.78 | $0.29 | about 130 / about 340 |
+| Reduction 3: GPU memory snapshot bringing t_cold to 2 min | 6.39 | 2 min | $0.85 | $0.32 | about 120 / about 310 |
 
-Selecting a region applies a multiplier (1.15 for a broad region, 1.75 for a narrow one). The H200 then costs $6.76 or $10.29 an hour. The back-to-back counts are ideal values that leave out the start-up and the final idle; even one start used without any gap loses about 11 minutes' worth. With 192 GiB of host memory, the H200 baseline configuration costs $1.61 per isolated visit (about 62 visits for $100 a month) and gives about 290 back-to-back visits. Sessions whose connection fails still count as billed time.
+Selecting a region applies a multiplier (1.15 for a broad region, 1.75 for a narrow one). The H200 then costs $7.35 or $11.19 an hour. The back-to-back counts are ideal values that leave out the start-up and the final idle; even one start used without any gap loses about 6.5 minutes' worth. Sessions whose connection fails still count as billed time.
 
 Reductions 1 to 3 are all untested and are tried in order in M6. The test procedure:
 
 1. **Fit in 80 to 96 GB**: implement feeding the persona prefill 32 tokens at a time, or shorten the persona. The `micro_batch` option in the authors' code splits by row (batch), not by token within one conversation's prompt. Once implemented, measure that outputs for the same prompt agree and what the peak memory is. Steady state should be about 67 GB of weights plus about 1 GB of caches. An H100 (80 GB, $4.29 for the GPU alone) leaves little headroom.
-2. **Frame time**: on each GPU, is p95 at or below 68 ms (85% of 80 ms) and p99 below 80 ms? The authors measured a p90 of 52.6 ms on an H200.
+2. **Frame time**: on each GPU, is p95 at or below 68 ms (85% of 80 ms) and p99 below 80 ms? The authors measured a p90 of 52.6 ms on an H200; M0-10 measured 65.4 to 72.3 ms at real-time pace on the H200 at Modal (p95 67.5 to 73.4 ms, p99 72.7 to 80.6 ms), so the baseline configuration itself stands at this limit.
 3. **Quantization**: merge LoRA first, then quantize. First feed the same input sequence teacher-forced and measure the difference in decision distributions from bf16 and the shift of SS / SE frames. Then measure the differences on E1, E3 and E4 with independently generated free conversations. Exact agreement of free-running sequences is not a condition (a small early difference changes everything after it and makes the test undecidable).
 4. **Snapshot**: can Modal's GPU memory snapshot (an experimental feature) restore the compiled state as well? Check the supported API and its release stage first. Do not carry results from Functions over to Sandbox estimates.
 
 Two operating modes can be switched.
 
-- **On demand** (default): start when someone arrives, stop when nobody is there. Suits small numbers of visitors. The first visitor waits a few minutes.
-- **Opening hours**: keep the GPU running during announced hours only (for example 2 hours on weekend evenings). Use this when the demo is being shared on social media. An H200 costs about $5.88 an hour.
+- **On demand** (default): start when someone arrives, stop when nobody is there. Suits small numbers of visitors. The first visitor waits about 3 minutes (measured: 2.7 to 3.5).
+- **Opening hours**: keep the GPU running during announced hours only (for example 2 hours on weekend evenings). Use this when the demo is being shared on social media. An H200 costs about $6.39 an hour.
 
 ### 9.5 Privacy and safety
 
@@ -842,7 +842,7 @@ Modal is preemptible by default. Non-preemptible execution costs 3 times as much
 
 CPU ($0.0000131 per physical core per second) and memory ($0.00000222 per GiB per second) are billed on top of the GPU. Sandboxes pay 3 times those CPU and memory rates. The estimates below use these hourly prices: $5.88 for an H200, $3.58 for an A100 80 GB, $5.18 for an H100 and $4.28 for an RTX PRO 6000 (each with 8 cores and 64 GiB), $8.89 for a B200 (8 cores, 128 GiB), $2.44 for an L40S (4 cores, 32 GiB) and $1.06 for an L4 (4 cores, 16 GiB). The core and memory figures are planning values on the high side; replace them with measurements.
 
-Host memory has a large effect on the estimates. An H200 with 8 cores and 192 GiB costs $6.90 an hour, and a B200 with 8 cores and 192 GiB costs $9.40. Measure this first in M0.
+Host memory has a large effect on the estimates. An H200 with 8 cores and 192 GiB costs $6.90 an hour, and a B200 with 8 cores and 192 GiB costs $9.40. Measure this first in M0. M0-10 measured it for the H200 (`docs/reports/M0-10-english-baseline.md`): 128 GiB cover the load of the thinker (up to 120.2 GiB in use), which is $6.39 an hour, and 192 GiB are not needed. The estimates of section 10.3 still use $5.88: its 32 to 57 H200 hours cost $16 to $29 more at $6.39.
 
 Choice of platform (D12): **put everything on Modal**. Data-generation batches, training, evaluation and the demo run on one system, and budget caps can be set per purpose with separate workspaces. Only the long thinker runs are about 20% cheaper on pods from providers such as RunPod; switch there if cost matters most.
 

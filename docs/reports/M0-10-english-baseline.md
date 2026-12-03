@@ -430,8 +430,9 @@ Open points for the owner:
 - Not changed: the totals and tranches of the development cost (the gate review of M0 recomputes them; the 32 to
   57 H200 hours of the plan cost $16 to $29 more at $6.39), and the gate of M6 for the frame time, which the
   reading above marks as tight.
-- Spec 01 (earlier in this pull request): `saplex-runs` and `/runs` in the table of names, `saplex.cloud.upstream`
-  in the package map, and the rule that a job with a GPU leaves the hashing to its caller (decision 0009).
+- Spec 01: `saplex-runs` and `/runs` in the table of names, `saplex.cloud.upstream` in the package map, and the
+  rule that a job with a GPU leaves the hashing to its caller (decision 0009), whose cost is now stated with the
+  measured price and cold start: about $0.27 and 154 s at every start.
 - `docs/reports/M0-09-models.md` left two points open that the checks close: a timeout set with `with_options`
   above the one of the decorator applies (check 4), and the authors' code loads from a read-only cache without
   writing to it (checks 2 and 3, and every GPU start).

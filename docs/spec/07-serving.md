@@ -230,10 +230,19 @@ exit, lost termination notice, failed connection (still billed), ticket reuse, r
 | Configuration | P ($/h) | t_cold | Isolated | Visits per $100 (isolated / back-to-back) |
 |---|---|---|---|---|
 | Baseline LLM-jp-Moshi-v1 on L4 (4 cores, 16 GiB) | 1.06 | ~2 min | $0.14 | ~700 / ~1,900 |
-| Paper engine on H200 (8 cores, 64 GiB) | 5.88 | ~8 min | $1.37 | ~70 / ~340 |
-| Same with 192 GiB host memory | 6.90 | ~8 min | $1.61 | ~62 / ~290 |
+| Paper engine on H200 (8 cores, 128 GiB) | 6.39 | 3.5 min | $1.01 | ~99 / ~310 |
 
-Cold start and host memory are unmeasured; M0-10 measures them. Prices as of 2026-12-02 live in
-`locks/prices.json`. Privacy: no audio or text of public sessions is stored; only metrics.
+The row of the H200 is measured with the authors' English demo (`docs/reports/M0-10-english-baseline.md`); the row
+of the L4 is an assumption until M1b measures it.
+
+- Cold start: 159.0, 163.5 and 209.5 s from the start of the container to the first "ready" of the server, in
+  three new containers, after 2.3 to 4.5 s in the provider's queue. The row uses the slowest. A second load in a
+  container that still holds the compiled code took 76.8 to 119.1 s.
+- Host: the load holds 119.5 to 120.2 GiB at its peak (54.9 to 55.6 GiB anonymous, the rest pages of the weight
+  files) and keeps at most 8 cores busy; a loaded server holds less than 10 GiB and keeps less than one core busy.
+  A host with less than 128 GiB was not tried.
+
+Prices as of 2026-12-02 live in `locks/prices.json`. Privacy: no audio or text of public sessions is stored; only
+metrics.
 Routing: provider functions enter through US East by default; options and costs are in
 `design-plan.md` section 9.6 and are measured in M1b-07.

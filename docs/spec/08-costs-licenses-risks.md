@@ -10,9 +10,15 @@
 
 Total about $1,830 expected ($1,140 to $2,630). GPU hours are projections from the paper, not measurements.
 Hourly prices used (GPU + CPU + memory, no region): H200 $5.88, B200 $8.89, A100-80 $3.58, H100 $5.18,
-RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06. Host memory is unmeasured (H200 with 192 GiB: $6.90).
+RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06.
 Each is 3600 times the per-second unit prices of `locks/prices.json` summed over the host (one GPU with the cores
 and memory given in `design-plan.md` section 10.2), rounded to the cent.
+
+The host of the H200 is measured (`docs/reports/M0-10-english-baseline.md`): 8 cores and 128 GiB, $6.39 an hour.
+Loading the thinker holds 119.5 to 120.2 GiB of host memory at its peak, 54.9 to 55.6 GiB of it anonymous, and
+keeps at most 8 cores busy; a host with less memory was not tried. The totals above were computed with 8 cores and
+64 GiB ($5.88): at $6.39 the 32 to 57 H200 hours of the plan cost $16 to $29 more, which the gate review of M0
+puts into the totals.
 
 ## Licenses (recheck on the model card of the revision actually used)
 
@@ -40,7 +46,7 @@ This project's authors are not lawyers. The human confirms every license before 
 | R2 | Pause prediction is harder in Japanese | stage 2 +-1 accuracy | more stage 2 data; talker jitter training |
 | R3 | Talker misreads kanji | talker v0 kana CER and listening | coverage sentences; longer lead; canonicalizer |
 | R4 | Ear trained on synthetic speech degrades on real microphones | stage 1a CER on Common Voice | more real speech; noise augmentation |
-| R5 | Memory and cold start make the demo expensive | M0-10 measurements | opening hours; reduction experiments; keep the baseline demo |
+| R5 | Memory and cold start make the demo expensive | measured in M0-10: 127.4 of 140.4 GiB on the GPU, a host of 128 GiB, a cold start of 159 to 210 s, $1.01 per isolated visit | opening hours; reduction experiments; keep the baseline demo |
 | R11 | Cost attacks on the demo | ledger jump; a start without a ticket | proxy auth, relay, layered limits |
 | R13 | Effort overrun | M1 takes more than 6 weeks | ship M1b, then the M2 half-duplex demo |
 
