@@ -19,7 +19,6 @@ RESULT = {  # what the measurement job returns: frame times in seconds, memory i
     "rows": [
         {
             "name": "D alone",
-            "seconds": 6.0,
             "talker": [frame / 1000 for frame in range(1, 101)],  # 1 ms to 100 ms: 5.05 s
             "stub": None,
             "allocated": 16 * GIB,
@@ -28,14 +27,13 @@ RESULT = {  # what the measurement job returns: frame times in seconds, memory i
         },
         {
             "name": "D next to the stand-in",
-            "seconds": 20.0,
             "talker": [0.04] * 100,
             "stub": [0.02] * 99 + [0.03],
             "allocated": 128 * GIB,
             "reserved": 129 * GIB,
             "used": 130 * GIB,
         },
-        {"name": "D that did not fit", "seconds": 5.0, "error": "CUDA out of memory. Tried to allocate 52 GiB.\nmore"},
+        {"name": "D that did not fit", "error": "CUDA out of memory. Tried to allocate 52 GiB.\nmore"},
     ],
 }
 

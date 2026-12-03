@@ -127,7 +127,6 @@ def measure_job(run_id: str, deadline: float, frames: int) -> dict:
         volume.check_deadline(deadline)
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
-        begun = time.time()
         try:
             talker, before = talker_bench.frame_times(lm, frames, SPEC.pad, make_stub and make_stub())
         except torch.OutOfMemoryError as error:
@@ -140,7 +139,7 @@ def measure_job(run_id: str, deadline: float, frames: int) -> dict:
                 "reserved": torch.cuda.max_memory_reserved(),
                 "used": result["total"] - torch.cuda.mem_get_info()[0],
             }
-        result["rows"].append({"name": name, "seconds": time.time() - begun, **found})
+        result["rows"].append({"name": name, **found})
         result["seconds"]["job"] = time.time() - started
         (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
         runs.commit()
