@@ -152,8 +152,10 @@ modal run --detach scripts/probe_japanese.py::probe --full --minutes 45
   `python -c "import json, modal; print(json.dumps(modal.FunctionCall.from_id('<id>').get(), indent=1))"` prints
   the manifest of a download; for a probe it prints the dictionary that is also in `result.json` on the volume.
 - **Read the smoke run before the full run**: the last line of its section, the batch size, the GPU memory at
-  the peak and the host memory. Start the full run only if that line stays below the 45 minutes of the deadline
-  with room to spare; otherwise give more `--minutes` and say so here.
+  the peak and the host memory. A smoke run writes 8 and then at most 24 rows per step, so its largest batch and
+  its GPU peak belong to 24 rows, while the full run writes batches of up to 32. Start the full run only if that
+  line stays below the 45 minutes of the deadline with room to spare; otherwise give more `--minutes` and say so
+  here.
 - A smoke run and the full run have their own run IDs, so the outputs of both stay on the volume.
 
 ## Checks without a GPU

@@ -208,7 +208,7 @@ def batched(rows, write, deadline) -> tuple[list, dict]:
     return ids, {
         "rows": len(rows),
         "seconds": time.time() - started,
-        "batch": size,
+        "batch": max(min(FIRST, len(rows)), min(size, len(rows) - FIRST)),  # the largest one that was written
         "peak": torch.cuda.max_memory_allocated() if cuda else 0,
         "tokens": sum(len(row) - row.count(PAD) for row in ids),  # with the END of a row that ended
         "cut": sum(END not in row for row in ids),

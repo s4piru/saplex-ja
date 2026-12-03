@@ -100,9 +100,12 @@ def test_batched_writes_the_first_rows_and_then_whole_batches(monkeypatch):
     ids, numbers = japanese.batched(list(range(50)), write, time.time() + 60)
     assert sizes == [8, 32, 10] and [row[0] for row in ids] == list(range(50))
     assert numbers | {"seconds": 0} == {"rows": 50, "seconds": 0, "batch": 32, "peak": 0, "tokens": 117, "cut": 17}
+    # The step of a smoke run: no batch of 32 rows is written, so none is reported.
+    assert japanese.batched(list(range(32)), write, time.time() + 60)[1]["batch"] == 24 and sizes[3:] == [8, 24]
+    assert japanese.batched(list(range(5)), write, time.time() + 60)[1]["batch"] == 5
     with pytest.raises(TimeoutError):
         japanese.batched(list(range(50)), write, time.time() - 1)
-    assert sizes[3:] == [8]  # the deadline is read before every later batch
+    assert sizes[6:] == [8]  # the deadline is read before every later batch
 
 
 def test_content_mask_bans_what_the_mask_does_not_allow():
