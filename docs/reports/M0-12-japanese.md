@@ -301,18 +301,27 @@ gives the right name or number. The owner judges the naturalness.
 - **The default of `content_mask`.** The rule is applied by the program and written into the table. If the share
   is close to 2%, or if most replies with a disallowed character have a blank only, the owner may decide against
   the rule; the table has that count for this reason.
+- **The persona.** Design-plan 11.2 (P0-6) asks to revise the persona if more than 5% of the replies of step 2
+  have Chinese text (row "With Chinese text", column "Step 2"). The persona is Japanese text and becomes part of
+  the trained prompt (design-plan Appendix A), so a revision is the owner's decision.
 - **The archive is not kept.** It stays on the disk of the container that downloads it and is gone with it. A
   later use of Common Voice (stage 1a) downloads again, which spends one of the seven downloads a day. Keeping
   the 15.4 GB on the private volume instead is a choice for that task
   (`docs/decisions/0010-common-voice-clips.md`).
 - **Sentences and transcripts.** The sentences of the 200 clips are on the private volume `saplex-data`, the
-  transcripts on `saplex-runs`. The repository has the names, the ids and the hashes of the clips and numbers
-  only; this report quotes no sentence and no transcript of a clip. The speaker field of the dataset is read in
-  memory to choose one clip per speaker and is not written anywhere.
+  transcripts on `saplex-runs`. The repository has, per clip, its name, its sentence id, the SHA-256 of its file
+  and its duration in milliseconds (the one field beyond "IDs and hashes"; it is read from `clip_durations.tsv`
+  of the dataset), and the numbers of the measurements; this report quotes no sentence and no transcript of a
+  clip. The speaker field of the dataset is read in memory to choose one clip per speaker and is not written
+  anywhere.
 
 ## What this changes in the specs
 
-- Spec 01: the module `saplex.cloud.japanese`, the volume of the runs, the data volume, the extra `thinker`.
+- Spec 01: the module `saplex.cloud.japanese`, the volume of the runs, the data volume, the extra `thinker`; the
+  repository layout names `configs/persona_ja.txt`, which is plain text and not yaml.
+- Spec 08 and design-plan 5.1: the Common Voice row names the probe, and both say what the repository keeps per
+  clip: its name, sentence id, hash and duration. The plan said "hashes of clip IDs" and spec 08 "IDs and hashes
+  only"; the manifest has the clip names in clear and a duration.
 - Spec 04 and the design plan gave the embedding table and the LM head 151,936 rows. The configuration of the
   pinned snapshot says 152,064 (the tokenizer has 151,676 ids), and both are corrected. The logit memory of the
   design plan stays 7.47 GB with the larger number.

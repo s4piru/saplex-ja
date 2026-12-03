@@ -87,7 +87,7 @@ need neither the client nor an account. What the image of a job installs is an e
 src/saplex/{stream,text,align,datagen,model,train,eval,serve,cloud}/
 src/saplex/locks.py           compares the locks with the disk (make doctor)
 tests/<same tree>/            unit tests, deterministic, no GPU
-configs/                      yaml: persona, timeline, stages, talker, serving
+configs/                      persona_ja.txt (the system message); yaml: timeline, stages, talker, serving
 scripts/                      command-line entry points and issue tooling
 locks/                        code.json, models.json, prices.json
 third_party/awaken/           the authors' repository, pinned (git submodule), read-only

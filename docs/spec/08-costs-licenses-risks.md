@@ -25,7 +25,7 @@ and memory given in `design-plan.md` section 10.2), rounded to the cent.
 | LLM-jp-Moshi-v1 | Apache-2.0 | talker initialization, baseline engine |
 | Qwen3-TTS, Qwen3-ASR, Qwen3-ForcedAligner | Apache-2.0 | data generation and checks |
 | Gemma 4 | Apache-2.0 | user simulator, judges |
-| Common Voice Japanese 27.0 | CC0; no speaker identification, no re-hosting | stage 1a real speech; keep IDs and hashes only |
+| Common Voice Japanese 27.0 | CC0; no speaker identification, no re-hosting | M0-12 probe and stage 1a real speech; the repository keeps clip names, sentence ids, hashes and durations only (`docs/decisions/0010-common-voice-clips.md`) |
 | ReazonSpeech, J-CHAT | restricted purposes | not used by default |
 | Haru-4B, KABURI-TTS | Apache-2.0 (code and weights) | optional baseline; optional overlap data |
 | M3-DuplexBench code | LICENCE.pdf unread | not used until confirmed |
