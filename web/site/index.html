@@ -1,0 +1,205 @@
+<!doctype html>
+<!-- The page of the demo (docs/spec/07-serving.md, "Web client"). Every text that a visitor reads is in this file:
+     app.js shows and hides the elements below and fills in the numbers, and holds no text of its own.
+     One section per state of the page (data-state); one paragraph per reason (data-reason) and per outcome of
+     the microphone check (data-mic), of which the script shows the one that applies. -->
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>saplex-ja 音声対話デモ</title>
+    <link rel="icon" href="data:," /><!-- no icon, and no request for one -->
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        line-height: 1.7;
+      }
+      main {
+        max-width: 40rem;
+        margin: 0 auto;
+        padding: 1rem;
+      }
+      button {
+        font: inherit;
+        padding: 0.4em 1.2em;
+      }
+      meter {
+        width: 12rem;
+        vertical-align: middle;
+      }
+      dt {
+        font-weight: bold;
+      }
+      #strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px;
+      }
+      [data-kind] {
+        display: inline-block;
+        min-width: 0.6em;
+        min-height: 1.5em;
+        padding: 0 0.2em;
+        border-radius: 2px;
+        line-height: 1.5;
+        color: #111;
+        background: #d9d9d9;
+      }
+      [data-kind="content"] {
+        background: #cfe3ff;
+      }
+      [data-kind="pause"] {
+        background: #ffe08a;
+      }
+      [data-kind="se"] {
+        color: #fff;
+        background: #1f5fbf;
+      }
+      [data-kind="ss"] {
+        background: #f4a261;
+      }
+    </style>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>saplex-ja 音声対話デモ</h1>
+      <p>
+        AI と日本語で話せる、研究用の実験的なデモです。聞くことと話すことを同時に行う音声対話モデルと、最長 3
+        分間会話できます。パソコンの Chrome または Edge でご利用ください。
+      </p>
+      <noscript><p>このデモを使うには、ブラウザの JavaScript を有効にしてください。</p></noscript>
+
+      <section data-state="available">
+        <h2 tabindex="-1">ご利用の前に</h2>
+        <ul>
+          <li>会話の相手は AI です。人間ではありません。</li>
+          <li>会話中のマイクの音声は、処理のために海外（既定ではアメリカ合衆国）のサーバーへ送信されます。</li>
+          <li>音声も会話の内容も保存しません。記録するのは、応答の速さなどの数値だけです。</li>
+          <li>AI の返答は、不正確なことや不適切なことがあります。</li>
+          <li>緊急のときや、医療・法律・お金に関する判断には使わないでください。</li>
+          <li>1 回の会話は最長 3 分です。45 秒間あなたの声が聞こえないと、会話は自動的に終了します。</li>
+          <li>
+            ほかのタブやアプリに切り替えても、会話は続きます。終えるときは「会話を終了する」を押してください。
+          </li>
+          <li>AI の声をマイクが拾わないように、ヘッドホンかイヤホンのご利用をおすすめします。</li>
+        </ul>
+        <p>
+          <label><input type="checkbox" id="consent" autocomplete="off" /> 上の内容を読み、同意します。</label>
+        </p>
+
+        <h3>マイクの確認</h3>
+        <p>会話の前に、マイクの音量を確認します。確認はこの端末の中だけで行い、音声はどこにも送信しません。</p>
+        <p><button type="button" id="check" disabled>マイクを確認する</button></p>
+        <p id="mic" hidden>
+          <label>マイクの音量 <meter min="-60" max="0" low="-30" high="-3" optimum="-12" value="-60"></meter></label>
+        </p>
+        <div role="status">
+          <p data-mic="speak" hidden>
+            マイクに向かって、ふだんの声で話してみてください。声が届くと、会話を始められます。音量の表示が動かないときは、パソコンのマイクの設定をご確認ください。
+          </p>
+          <p data-mic="heard" hidden>声が届いています。会話を始められます。</p>
+        </div>
+        <div role="alert">
+          <p data-mic="denied" hidden>
+            マイクの使用が許可されませんでした。ブラウザのアドレスバーにあるマイクの設定でこのサイトを許可してから、もう一度お試しください。
+          </p>
+          <p data-mic="missing" hidden>マイクが見つかりません。マイクを接続してから、もう一度お試しください。</p>
+          <p data-mic="unsupported" hidden>
+            このブラウザではご利用いただけません。パソコンの Chrome または Edge の最新版でお試しください。
+          </p>
+          <p data-mic="failed" hidden>
+            マイクを使えませんでした。ほかのアプリがマイクを使っていないか確認してから、もう一度お試しください。
+          </p>
+        </div>
+        <p><button type="button" id="start" disabled>会話を始める</button></p>
+      </section>
+
+      <section data-state="queued" hidden>
+        <h2 tabindex="-1">順番を待っています</h2>
+        <p>あなたは <strong id="position"></strong> 番目です。順番が来ると、自動的に会話が始まります。</p>
+        <p>待っている間、マイクの音声は送信されません。</p>
+        <p><button type="button" data-leave="cancelled">取り消す</button></p>
+      </section>
+
+      <section data-state="starting" hidden>
+        <h2 tabindex="-1">AI を起動しています</h2>
+        <!-- The cold start of the baseline: about 2 minutes in the cost model of spec 07, measured in M1b-05. -->
+        <p>起動には 2 分ほどかかることがあります。準備ができると、自動的に会話が始まります。</p>
+        <p>待っている間、マイクの音声は送信されません。</p>
+        <p><button type="button" data-leave="cancelled">取り消す</button></p>
+      </section>
+
+      <section data-state="conversation" hidden>
+        <h2 tabindex="-1">会話中です</h2>
+        <p>自由に話しかけてください。AI は聞きながら話します。AI が話している途中で話しかけてもかまいません。</p>
+        <p><button type="button" data-leave="end">会話を終了する</button></p>
+        <dl>
+          <dt>残り時間</dt>
+          <dd><span id="remaining"></span> <strong role="status"><span id="warning" hidden>まもなく終了します。</span></strong></dd>
+          <dt>AI の状態</dt>
+          <dd><span id="listening">聞いています</span><span id="speaking" hidden>話しています</span></dd>
+          <dt>モデル</dt>
+          <dd><span id="engine"></span>（リビジョン <span id="revision"></span>）</dd>
+          <dt>マイクの音量</dt>
+          <dd>
+            <meter aria-label="マイクの音量" min="-60" max="0" low="-30" high="-3" optimum="-12" value="-60"></meter>
+          </dd>
+        </dl>
+        <!-- Shown with the first token: an engine without tokens (spec 07, "Engine interface") has none. -->
+        <div id="tokens" hidden>
+          <h3>AI の発話</h3>
+          <p id="transcript"></p>
+          <h3>タイミングのトークン</h3>
+          <p>
+            AI は 0.08 秒ごとにトークンを 1 つ出して、話す内容と、話し始める・話し終える・間をおくタイミングを決めています。
+          </p>
+          <p>
+            <span data-kind="content">文字</span> 話す内容　<span data-kind="se">SE</span> 話し始める　<span data-kind="ss">SS</span>
+            話し終える　<span data-kind="pause">pause</span> 間をおく　<span data-kind="pend">PAD</span> 無音
+          </p>
+          <div id="strip"></div>
+        </div>
+      </section>
+
+      <section data-state="ended" hidden>
+        <h2 tabindex="-1">終了しました</h2>
+        <p data-reason="end">会話を終了しました。ご利用ありがとうございました。</p>
+        <p data-reason="cancelled">取り消しました。</p>
+        <p data-reason="deadline">制限時間になったため、会話を終了しました。ご利用ありがとうございました。</p>
+        <p data-reason="silence">45 秒間声が聞こえなかったため、会話を終了しました。</p>
+        <p data-reason="stale">
+          マイクの音声がサーバーに届くのが遅れたため、会話を終了しました。通信が不安定か、パソコンの動作が重くなっている可能性があります。
+        </p>
+        <p data-reason="sequence">音声の送信に問題が起きたため、会話を終了しました。</p>
+        <p data-reason="protocol">通信に問題が起きたため、会話を終了しました。</p>
+        <p data-reason="ticket">受付の有効期限が切れたため、会話を始められませんでした。もう一度お試しください。</p>
+        <p data-reason="engine">AI の側で問題が起きたため、会話を終了しました。</p>
+        <p data-reason="suspended">
+          マイクまたは音声の処理が止まったため、終了しました。マイクの接続が外れたか、ほかのアプリがマイクやスピーカーを使い始めた可能性があります。
+        </p>
+        <p data-reason="connection">
+          サーバーとの接続が切れたため、終了しました。通信の状態を確認してから、もう一度お試しください。
+        </p>
+        <p><a href="">最初に戻る</a></p>
+      </section>
+
+      <section data-state="closed" hidden>
+        <h2 tabindex="-1">ただいまご利用いただけません</h2>
+        <p data-reason="budget">本日の公開は終了しました。また後日お試しください。</p>
+        <p data-reason="closed">ただいま公開時間外です。また後日お試しください。</p>
+        <p data-reason="quota">本日ご利用いただける回数の上限に達しました。また後日お試しください。</p>
+        <p data-reason="full">ただいま順番待ちがいっぱいです。しばらくしてから、もう一度お試しください。</p>
+        <p data-reason="bot">
+          自動的なアクセスでないことを確認できませんでした。ページを読み込み直してから、もう一度お試しください。
+        </p>
+        <p data-reason="other">ただいま受け付けできません。しばらくしてから、もう一度お試しください。</p>
+        <p><a href="">最初に戻る</a></p>
+      </section>
+    </main>
+  </body>
+</html>

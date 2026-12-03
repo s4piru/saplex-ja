@@ -264,6 +264,36 @@ sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pac
 - **Bounded buffer.** Unread input waits in a ring of 400 ms and one packet (10 080 samples). A browser that sends
   faster than real time moves `origin` back, so its input is stale as soon as more than 400 ms are unread.
 
+## Web client
+
+`web/site/` is the page of the demo, in plain files with no build step: `index.html` holds every text that a visitor
+reads and one section per state, `app.js` moves between the states, and two AudioWorklets carry the audio.
+`protocol.js` and `resampler.js` are modules that the page, the worklets and the tests (`tests/web/`) share. The page
+loads nothing from another origin and keeps nothing (no recording, no storage, no cookie). It talks to one server,
+admission and the relay, whose address is a constant of `app.js`.
+
+| State | The page |
+|---|---|
+| `available` | explains, asks for consent, then checks the microphone on the device: a level meter, and the start button once a mic packet has a sample beyond ±1024, the level that the relay takes for speech. Nothing has left the device so far |
+| `queued` | has a session that waits for the slot: it shows the position and asks admission every 2 s |
+| `starting` | has a session that holds the slot: the engine starts, then the page connects to the relay and says `hello` |
+| `conversation` | from `ready` on: it sends every mic packet as it is captured and plays the agent packets. It shows the engine and its revision, the time left (with a warning for the last 20 s), whether the agent speaks, the text of the agent and the strip of its tokens |
+| `ended` | a session or a wait is over; a text gives the reason: one of `closed`, or `cancelled`, `suspended` and `connection` of the page itself |
+| `closed` | admission has refused; a text gives the reason |
+
+- **Audio.** One `AudioContext`, at 24 kHz where the browser gives one. At any other rate the worklets resample with
+  a windowed sinc that keeps its state across calls and counts samples exactly: one minute in is one minute out. The
+  capture worklet cuts the mic packets by the sample count, never by a timer. The playout worklet keeps 60 to 240 ms:
+  playback starts 60 ms after a packet finds the queue empty, and when more than 240 ms wait, the oldest audio is
+  dropped until the newest packet is 60 ms away again. The microphone is opened with echo cancellation and noise
+  suppression on and automatic gain off.
+- **The end.** The End button, the cancel button of a wait, leaving the page, an `AudioContext` that stops running
+  and a microphone that goes away end the session at once: the page stops the microphone and closes the
+  `AudioContext`, sends `end` if it is connected to the relay, and sends admission a DELETE if the relay has not said
+  `ready`, so that a session which has not begun gives up its place or the slot. It waits for no answer. A connection
+  that closes without `closed`, or a message that the protocol does not have, ends the session as `connection`.
+- **A hidden tab** ends nothing: the page goes on asking, sending and playing.
+
 ## Relay interface
 
 `saplex.serve.relay` is an ASGI app for WebSocket connections and needs no web framework. Admission and the ledger
