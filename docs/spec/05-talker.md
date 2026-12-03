@@ -9,7 +9,7 @@ embeddings fixed at zero) [Paper].
 | Candidates | D: all 32 layers frozen + rank-16 LoRA + text projections (tried first). A: first 8 layers, full fine-tune (the paper's shape). B: every 4th layer (0, 4, ..., 28). C: first 16 layers |
 | Text input | Frozen copy of the Qwen embedding table (152,064 x 2048, hash pinned) + trained linear projections, one for temporal (2048 -> 4096) and one for depth (2048 -> 1024) ("Text input" below) |
 | Control rows | The talker owns and trains its own rows for the 17 control tokens. It never depends on the thinker's `pin` (which does not exist when talker v0 is trained) |
-| Projection init | Ridge least squares over tokens whose surface form matches exactly between the Qwen and LLM-jp-Moshi tokenizers; below 1,000 pairs use random init with matched output RMS; always run a projection-only warm-up [Ext] |
+| Projection init | Ridge least squares over tokens whose surface form matches exactly between the Qwen and LLM-jp-Moshi tokenizers; below 1,000 pairs use random init with matched output RMS; always run a projection-only warm-up [Ext] (`ridge_init` in "Text input") |
 | Input stream | The thinker's fed stream with pause -> PAD, after the Japanese canonicalizer |
 | Lead | `fed[t]` pairs with `codes[t]`. The lead is already in the stream (see 02). `text_lead_frames` is used only for the end flush of LEAD + 1 frames |
 | Voice | 60-frame voice prompt + transcript, then 12 silent frames. Designed (synthetic) voices only |
@@ -67,6 +67,16 @@ as well. The tables for the real checkpoint are in `docs/reports/M0-13-talker-ke
 `saplex.model.text_emb.TextEmb` is the module that `build_talker` puts in the place of both text embeddings. It reads
 the row of a token in the frozen Qwen table, or the talker's own row if the token is one of the 17 control tokens, and
 takes it through its projection. Moshi's id -1 ("no input") gives the zero vector.
+
+`ridge_init(pairs)` in the same module gives the first weight of a projection. `pairs = (x, y)`: row i of `x` is the
+row of a token in the Qwen table and row i of `y` the row of the same token in the embedding of LLM-jp-Moshi-v1 that
+the projection replaces.
+
+| Pairs | Weight `W` |
+|---|---|
+| 1,000 or more (`MIN_PAIRS`) | The ridge least-squares solution: the `W` with the smallest `|x W^T - y|^2 + k |W|^2`, where `k` is `RIDGE` = 1e-3 times the mean diagonal entry of `x^T x` (a starting value, untested). It is solved in float64 |
+| 1 to 999 | Drawn from torch's default normal generator, then scaled so that the RMS of `x W^T` over the pairs is the RMS of `y` |
+| None | `ValueError`: there is no RMS to match |
 
 ## Speed and memory of candidate D
 
