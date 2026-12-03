@@ -1,6 +1,5 @@
-"""Tests of the locks: `verify` and the doctor command on temporary trees with pinned files and git checkouts.
-
-No network.
+"""Tests of the locks: `verify` and the doctor command on temporary trees with pinned files and git checkouts,
+and the price lock against the hourly prices of spec 08. No network.
 """
 
 import hashlib
@@ -8,6 +7,8 @@ import json
 import os
 import subprocess
 import sys
+from datetime import date
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,18 @@ ROOT = Path(__file__).resolve().parents[1]
 ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"  # SHA-256 of b"abc"
 EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"  # SHA-256 of b""
 PINNED = "a83ed751d316e8d94302dd6e8b4362f341399e91"  # the commit M0-05 pins; no checkout made here has it
+PRICES = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
+# Spec 08, "Hourly prices used": GPU, physical cores and GiB of memory of its host (design-plan 10.2), USD per hour.
+HOURLY = [
+    ("H200", 8, 64, "5.88"),
+    ("B200", 8, 128, "8.89"),
+    ("A100-80GB", 8, 64, "3.58"),
+    ("H100", 8, 64, "5.18"),
+    ("RTX PRO 6000", 8, 64, "4.28"),
+    ("L40S", 4, 32, "2.44"),
+    ("L4", 4, 16, "1.06"),
+    ("H200", 8, 192, "6.90"),  # the host memory is unmeasured; this is the larger case of spec 08
+]
 
 
 def lock(path, records):
@@ -125,3 +138,19 @@ def test_doctor_prints_the_problems_and_exits_with_1(tmp_path):
     done = doctor(tmp_path)
     problems = f"third_party/awaken: revision is {commit}, the lock says {PINNED}\ngone: missing\n"
     assert (done.returncode, done.stdout, done.stderr) == (1, "", problems)
+
+
+def exact(price):
+    """A price of the lock as an exact number of USD per second: "4.99/3600" is 4.99 USD an hour."""
+    return Fraction(price.removesuffix("/3600")) / 3600
+
+
+@pytest.mark.parametrize(("gpu", "cores", "gib", "hourly"), HOURLY)
+def test_unit_prices_give_the_hourly_prices_of_spec_08(gpu, cores, gib, hourly):
+    unit = PRICES["usd_per_second"]
+    second = exact(unit["gpu"][gpu]) + cores * exact(unit["cpu_core"]) + gib * exact(unit["memory_gib"])
+    assert round(3600 * second, 2) == Fraction(hourly)
+
+
+def test_prices_carry_the_date_and_the_source_of_the_price_list():
+    assert date.fromisoformat(PRICES["date"]) and PRICES["source"]

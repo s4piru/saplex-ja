@@ -109,6 +109,11 @@ file; its `revision` and `size` are kept for the download and the report and are
 - A cloud job calls `verify` with `models.json` and the mounted volume before it does anything else, and does
   not start if a line comes back.
 
+`locks/prices.json` holds the unit prices of the provider with the date and the source of the price list: one
+GPU of each kind, one physical CPU core and one GiB of memory, in USD per second. The list shows prices per hour
+and bills per second, so a price is written as the exact quotient `"4.99/3600"` (the H200), never as a rounded
+decimal. The hourly prices of `08-costs-licenses-risks.md` are sums of these unit prices (`tests/test_locks.py`).
+
 ## Deployment view
 
 ```mermaid
