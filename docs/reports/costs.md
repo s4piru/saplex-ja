@@ -1,0 +1,7 @@
+# Spending ledger
+
+Tranches (plan v1.2): 1 = about $460 (M0 to M2 and the baseline demo), 2 = about $790, 3 = about $580.
+A tranche opens only after the human approves the previous gate review.
+
+| Date | Task | Resource | Planned USD | Billed USD | Note |
+|---|---|---|---|---|---|

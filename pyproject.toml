@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "saplex-ja"
+version = "0.0.1"
+description = "Japanese full-duplex spoken dialogue with a frozen LLM thinker"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "ruff>=0.16,<0.18"]
+text = ["fugashi>=1.3", "unidic-lite>=1.0.8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "reference"]
+pythonpath = ["src"]
+markers = [
+  "gpu: needs a GPU (never run in CI)",
+  "upstream: needs third_party/awaken and torch",
+  "slow: takes more than 10 s",
+]
+addopts = "-m 'not gpu and not upstream'"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["third_party", "reference/density"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

@@ -1,0 +1,2122 @@
+{
+ "milestones": {
+  "M0": {
+   "title": "Verification",
+   "days": "3-4",
+   "objective": "Prove the frame contract on a CPU before any GPU is used, then measure the things the plan could only guess.",
+   "gate": [
+    "M0-02..05 tests pass in CI (invariants I1-I12 of spec 02)",
+    "English demo runs in real time on an H200, or the task is skipped for license reasons with a written note",
+    "docs/reports/M0-gate.md lists every [Inferred] item with its measured value or 'still unknown'",
+    "Defaults decided: long_gap, content_mask, host memory and cold start used in the cost model"
+   ]
+  },
+  "M1": {
+   "title": "Data pipeline (pilot) and talker v0",
+   "days": "11-15",
+   "objective": "Build the whole data path once at 5% scale and train a first talker that speaks Japanese from thinker tokens.",
+   "gate": [
+    "Tokens more than 1 frame late <= 1% on real TTS timings; rejection rate and advance distribution reported",
+    "All quality gates of spec 03 pass on the pilot set",
+    "Talker v0 kana CER <= 15% on held-out pilot data, with the curve still falling",
+    "Cost per accepted dialogue measured from the first 100 items"
+   ]
+  },
+  "M1b": {
+   "title": "Demo stack on a baseline model",
+   "days": "6-8",
+   "objective": "Build admission, ledger, relay, client and engine interface against LLM-jp-Moshi-v1, so the public path is proven before the research model exists.",
+   "gate": [
+    "A 3-minute Japanese conversation with the baseline works from a real browser",
+    "A request without a ticket does not start the GPU",
+    "Queueing, disconnects, budget exhaustion and the cap are reproduced without a GPU",
+    "Billed amount of one test session matches the ledger"
+   ]
+  },
+  "M2": {
+   "title": "Thinker stages 1 and 2 (half-duplex)",
+   "days": "6-8",
+   "objective": "Teach the frozen LLM to hear Mimi codes and to emit timed Japanese answers to single spoken questions.",
+   "gate": [
+    "New ear keeps >= 90% of the original ear's QA agreement; negative control drops sharply",
+    "Pause within +-1 frame >= 85% on held-out single turns",
+    "Half-duplex demo (offline): a spoken question gets a spoken Japanese answer"
+   ]
+  },
+  "M3": {
+   "title": "Stage 3 (full duplex)",
+   "days": "6-8",
+   "objective": "Move to two channels and multi-turn dialogue; the model decides when to take and yield the floor.",
+   "gate": [
+    "E3 turn-taking TOR >= 0.95 on the development set",
+    "E1 thinking-pause TOR <= 0.35",
+    "The model answers facts stated only in the user's audio"
+   ]
+  },
+  "M4": {
+   "title": "Stage 4 (barge-in, backchannel) and talker v1",
+   "days": "6-8",
+   "objective": "Handle interruptions and backchannels, and train the talker on the full data.",
+   "gate": [
+    "E4: stopped >= 0.90, median stop latency <= 1.0 s",
+    "E5: continues after a user backchannel >= 0.50",
+    "Talker v1 kana CER <= 8%"
+   ]
+  },
+  "M5": {
+   "title": "Evaluation and baseline comparison",
+   "days": "5-6",
+   "objective": "Measure the coupled system and the baselines on the same harness, with a sealed set.",
+   "gate": [
+    "E7 path B and C accuracy above LLM-jp-Moshi-v1 on the same evaluator",
+    "No breakdown on the recorded subset",
+    "docs/reports/M5-evaluation.md with the pre-registered primary metric"
+   ]
+  },
+  "M6": {
+   "title": "Switch the demo to the paper engine and release",
+   "days": "3-5",
+   "objective": "Put the trained system behind the proven demo stack, within the cost limits.",
+   "gate": [
+    "20 consecutive sessions with dropouts <= 2%",
+    "The service stops at the cap",
+    "Frame time p95 <= 68 ms and p99 < 80 ms",
+    "Human approves the release checklist"
+   ]
+  }
+ },
+ "tasks": [
+  {
+   "id": "M0-01",
+   "milestone": "M0",
+   "title": "Repository bootstrap",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": true,
+   "depends": [],
+   "spec": [],
+   "goal": "Turn the implementation kit into the GitHub repository with CI, labels, milestones and issues.",
+   "files": [
+    "LICENSE",
+    "NOTICE",
+    "docs/guide/STATUS.md"
+   ],
+   "steps": [
+    "The owner pushes the kit to the private repository as the single bootstrap commit on `main` (KICKOFF.md); that is the only direct push. Verify it: `git log --oneline origin/main` shows that one commit and the CI run on `main` is green.",
+    "Run `python scripts/create_issues.py --milestone M0` and `--milestone M1b`; confirm labels, milestones and issues exist. Create the issues of a later milestone when its first task starts.",
+    "First pull request (closes the M0-01 issue): add the Apache-2.0 LICENSE file and a NOTICE stub.",
+    "Read the branch protection of `main` with `gh api repos/{owner}/{repo}/branches/main/protection`. The owner sets it (KICKOFF.md); if it is absent or the plan does not offer it, note that in the log and continue. Do not change repository settings yourself."
+   ],
+   "tests": [
+    "CI runs `make check` on the first pull request and is green (55 tests in the kit: 49 in reference/, 6 in tests/)."
+   ],
+   "done": [
+    "`gh pr checks` is green on the first PR",
+    "Issues for M0 and M1b exist with the right titles"
+   ],
+   "branch": "chore/M0-01-repository-bootstrap"
+  },
+  {
+   "id": "M0-02",
+   "milestone": "M0",
+   "title": "Stream spec and grammar replay",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M0-01"
+   ],
+   "spec": [
+    "02-stream-format.md"
+   ],
+   "goal": "Port the token spec and the grammar replay from the reference into the package.",
+   "files": [
+    "src/saplex/stream/__init__.py",
+    "src/saplex/stream/spec.py",
+    "src/saplex/stream/grammar.py",
+    "tests/stream/test_grammar.py"
+   ],
+   "steps": [
+    "`spec.py`: `IGNORE = -100`, `PMAX = 12`, frozen dataclass `Spec(pad, epad, ss, se, pause)`, `Spec.from_first_id(first=151676)` building the 17 IDs in order PAD, EPAD, pause_0..12, SS, SE.",
+    "`grammar.py`: class `Feed(spec, silent=True)` with `legal(a)`, `commit(a) -> fed`, `pending`; function `replay(label, fed, spec) -> list[tuple[int, str]]`.",
+    "Port from `reference/stream_ref.py` without changing behavior."
+   ],
+   "tests": [
+    "I2, I3, I4 (parametrized over m = 0..12), I11 of spec 02.",
+    "`Spec.from_first_id()` yields 17 distinct consecutive IDs."
+   ],
+   "done": [
+    "Tests pass; no dependency beyond the standard library"
+   ],
+   "branch": "feat/M0-02-stream-spec-and-grammar-replay"
+  },
+  {
+   "id": "M0-03",
+   "milestone": "M0",
+   "title": "Group planner and stream builder",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M0-02"
+   ],
+   "spec": [
+    "02-stream-format.md"
+   ],
+   "goal": "Port the dynamic-programming planner and the turn builder.",
+   "files": [
+    "src/saplex/stream/planner.py",
+    "src/saplex/stream/builder.py",
+    "tests/stream/test_planner.py",
+    "tests/stream/test_builder.py"
+   ],
+   "steps": [
+    "`planner.py`: `plan_groups(real, cand, sil_before, *, lag_head=1, lag_tok=2, adv_soft=6, adv_hard=25, w_late=8.0, w_adv=1.0, w_drop=2.0, w_split=3.0, w_chain=4.0) -> (starts, first_frames, cost) | (None, None, reason)`.",
+    "`builder.py`: `pause_run(d, m, spec)`, `gap_fill(d, G, spec)`, `build_agent_turn(tokens, real, cand, sil_before, spec, *, lo=1, long_gap='ss_se', **planner_kw) -> (rows, None) | (None, reason)`, `to_arrays(rows, T, spec) -> (label, fed)`.",
+    "Add `planner_stats(real, starts, firsts) -> dict` (late counts, advance quantiles by nearest rank) used by reports."
+   ],
+   "tests": [
+    "I1, I5, I6, I7, I8, I9 of spec 02.",
+    "Seeded fuzz of 4,000 random turns: every built turn replays cleanly; every rejection carries a known reason.",
+    "`planner_stats` on a hand-made example with known late and advance values."
+   ],
+   "done": [
+    "Tests pass",
+    "`reference/test_stream_ref.py` still passes unchanged"
+   ],
+   "branch": "feat/M0-03-group-planner-and-stream-builder"
+  },
+  {
+   "id": "M0-04",
+   "milestone": "M0",
+   "title": "Barge-in cut",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M0-03"
+   ],
+   "spec": [
+    "02-stream-format.md",
+    "03-data-pipeline.md"
+   ],
+   "goal": "Port the function that yields the floor at the first legal decision frame.",
+   "files": [
+    "src/saplex/stream/barge_in.py",
+    "tests/stream/test_barge_in.py"
+   ],
+   "steps": [
+    "`cut_for_barge_in(rows, u0_f, c_f, spec) -> (rows | None, kept_tokens, ss_frame | None)` as in the reference."
+   ],
+   "tests": [
+    "I10 of spec 02.",
+    "Cases: zero tokens kept; cut inside a pause queue (SS waits for the next decision frame); cut inside an SS..SE silence (no resume); user starts before SE (returns None); cut after the turn ended (unchanged).",
+    "Seeded fuzz of random cut points on random turns."
+   ],
+   "done": [
+    "Tests pass",
+    "Delete `reference/stream_ref.py` and its test in this PR (the package now owns the code); keep `reference/density/` working by importing from `saplex.stream`"
+   ],
+   "branch": "feat/M0-04-barge-in-cut"
+  },
+  {
+   "id": "M0-05",
+   "milestone": "M0",
+   "title": "Cross-check against the upstream state machine",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M0-04"
+   ],
+   "spec": [
+    "02-stream-format.md"
+   ],
+   "goal": "Show that our grammar equals the authors' `EventFeed` on random streams.",
+   "files": [
+    "third_party/awaken (git submodule at a83ed75)",
+    "tests/stream/test_upstream.py"
+   ],
+   "steps": [
+    "Add the authors' repository as a submodule pinned to commit a83ed751d316e8d94302dd6e8b4362f341399e91. Do not execute its scripts.",
+    "Test (marker `upstream`, needs torch CPU): import `EventFeed` from the submodule, drive it and our `Feed` with the same legal random samples for 10,000 frames, compare fed tokens and state.",
+    "Second test: sequences from `build_agent_turn` produce no violation in upstream `validate_stream`."
+   ],
+   "tests": [
+    "I12 of spec 02; run locally with `pytest -m upstream`."
+   ],
+   "done": [
+    "Both tests pass locally; result noted in docs/reports/M0-05-upstream.md"
+   ],
+   "branch": "test/M0-05-cross-check-against-the-upstream-state"
+  },
+  {
+   "id": "M0-06",
+   "milestone": "M0",
+   "title": "Japanese text utilities",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M0-01"
+   ],
+   "spec": [
+    "02-stream-format.md"
+   ],
+   "goal": "Character classes, mora counting and candidate boundaries for group planning.",
+   "files": [
+    "src/saplex/text/charset.py",
+    "src/saplex/text/kana.py",
+    "src/saplex/text/segment.py",
+    "tests/text/"
+   ],
+   "steps": [
+    "`charset.py`: `is_allowed_text(s) -> bool` (JIS X 0208 kanji, kana, Japanese punctuation), `disallowed_chars(s) -> list[str]`.",
+    "`kana.py`: `to_kana(text) -> str`, `count_morae(kana) -> int` (small kana do not count; the long-vowel mark does).",
+    "`segment.py`: `analyse(text) -> list[Morph]` (surface, start, end, pos, reading), `bunsetsu_starts(morphs) -> set[int]` (char offsets; rules of design-plan 4.3.2), `candidates(token_spans, morphs) -> dict[int, int]` mapping token index to tier 1 or 2, keeping only boundaries that coincide with token boundaries.",
+    "Port the rules from `reference/density/density_sim.py`."
+   ],
+   "tests": [
+    "20 hand-labeled sentences in `tests/text/fixtures/bunsetsu.tsv`: boundary F1 >= 0.90.",
+    "Mora counts for 15 words including small kana, long vowels, geminates.",
+    "`candidates` drops a boundary that falls inside a token."
+   ],
+   "done": [
+    "Tests pass with the `text` extra installed; CI installs it"
+   ],
+   "branch": "feat/M0-06-japanese-text-utilities"
+  },
+  {
+   "id": "M0-07",
+   "milestone": "M0",
+   "title": "Density simulation with the official tokenizer",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M0-03",
+    "M0-06"
+   ],
+   "spec": [],
+   "goal": "Re-measure token density and planner behavior with the real tokenizer.",
+   "files": [
+    "scripts/density_sim.py",
+    "docs/reports/M0-07-density.md"
+   ],
+   "steps": [
+    "Move `reference/density/density_sim.py` to `scripts/`, using `saplex.stream` and `saplex.text`; sentences move to `tests/fixtures/sentences_ja.txt`.",
+    "Download only `tokenizer.json` of `Qwen/Qwen3-Omni-30B-A3B-Instruct`; record its hash.",
+    "Run at 6.5, 7.5, 8.5, 9.5 morae per second, seed 0; compare with Appendix D of the design plan."
+   ],
+   "tests": [
+    "Unit test of the statistics helper with a fake tokenizer (no download in CI)."
+   ],
+   "done": [
+    "Report shows tokens per mora and the per-token lag/advance table; differences from the plan above 10% are called out"
+   ],
+   "branch": "exp/M0-07-density-simulation-with-the-official"
+  },
+  {
+   "id": "M0-08",
+   "milestone": "M0",
+   "title": "Locks and doctor",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M0-01"
+   ],
+   "spec": [],
+   "goal": "Pin code revisions, model revisions with hashes, and unit prices; fail early on drift.",
+   "files": [
+    "locks/code.json",
+    "locks/models.json",
+    "locks/prices.json",
+    "src/saplex/locks.py",
+    "tests/test_locks.py",
+    "Makefile"
+   ],
+   "steps": [
+    "`locks.py`: `verify(paths) -> list[str]` comparing recorded revisions/hashes with what is on disk; `python -m saplex.locks` prints problems and exits non-zero.",
+    "`prices.json`: per-second GPU, CPU and memory prices with the date (values of spec 08).",
+    "Add `make doctor`."
+   ],
+   "tests": [
+    "A changed hash, a missing file and a clean state each give the expected result."
+   ],
+   "done": [
+    "`make doctor` passes on a clean checkout"
+   ],
+   "branch": "chore/M0-08-locks-and-doctor"
+  },
+  {
+   "id": "M0-09",
+   "milestone": "M0",
+   "title": "Cloud environment and model volume",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": 5,
+   "human": true,
+   "depends": [
+    "M0-08"
+   ],
+   "spec": [],
+   "goal": "Create the provider environment and put the pinned models on a volume.",
+   "files": [
+    "src/saplex/cloud/volume.py",
+    "scripts/fetch_models.py",
+    "docs/reports/M0-09-models.md"
+   ],
+   "steps": [
+    "Human first: provider account, token, two workspaces (demo, training) with budgets; confirm the terms on each model card.",
+    "Fetch to a volume: Qwen3-Omni-30B-A3B-Instruct, Mimi, LLM-jp-Moshi-v1, Qwen3-TTS, Qwen3-ASR, Qwen3-ForcedAligner, and the authors' release only if its terms allow private verification.",
+    "Record revision, size and hash of each in `locks/models.json`."
+   ],
+   "tests": [
+    "No unit test (infrastructure); `make doctor` verifies the hashes on the volume."
+   ],
+   "done": [
+    "Report lists every model with revision, size, license line and the date checked"
+   ],
+   "branch": "chore/M0-09-cloud-environment-and-model-volume"
+  },
+  {
+   "id": "M0-10",
+   "milestone": "M0",
+   "title": "Run the upstream English demo and measure it",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 25,
+   "human": true,
+   "depends": [
+    "M0-09"
+   ],
+   "spec": [],
+   "goal": "Get first-hand numbers for memory, speed and start-up of the reference engine.",
+   "files": [
+    "scripts/run_upstream.py",
+    "docs/reports/M0-10-english-baseline.md"
+   ],
+   "steps": [
+    "Only if the weights' terms allow private verification; otherwise write the report as 'skipped' and continue.",
+    "Run the authors' offline and server entry points on an H200 through one wrapper script.",
+    "Measure: peak GPU memory, host memory high-water mark, frame time p50/p90/p99, time from container start to ready (three cold starts), bytes read.",
+    "Human: talk to it for a few minutes and note impressions."
+   ],
+   "tests": [
+    "None (measurement)."
+   ],
+   "done": [
+    "Report with the numbers; `locks/prices.json` assumptions (host cores and memory, cold start) updated in spec 07 and 08"
+   ],
+   "branch": "exp/M0-10-run-the-upstream-english-demo"
+  },
+  {
+   "id": "M0-11",
+   "milestone": "M0",
+   "title": "Format diagnosis on the released model",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 10,
+   "human": false,
+   "depends": [
+    "M0-10",
+    "M0-05"
+   ],
+   "spec": [],
+   "goal": "Check the observable stream conventions against the released model's own output.",
+   "files": [
+    "scripts/format_diag.py",
+    "docs/reports/M0-11-format.md"
+   ],
+   "steps": [
+    "From offline runs, tabulate over fed streams: is a pause always declared after a word; how are silences above 12 frames encoded inside an utterance; frames from SE to the first word; frames from the user's end to SE; frames from a token to its sound.",
+    "Round-trip: force-align the agent audio, rebuild the stream with our builder, compare group heads within +-1 frame."
+   ],
+   "tests": [
+    "Unit test of the tabulation functions on a synthetic fed stream."
+   ],
+   "done": [
+    "Report states each convention as confirmed, contradicted or undetermined, and the resulting defaults (`long_gap`)",
+    "Spec 02 updated where a convention is contradicted"
+   ],
+   "branch": "exp/M0-11-format-diagnosis-on-the-released"
+  },
+  {
+   "id": "M0-12",
+   "milestone": "M0",
+   "title": "Japanese behavior of the frozen model",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 15,
+   "human": true,
+   "depends": [
+    "M0-09",
+    "M0-06"
+   ],
+   "spec": [],
+   "goal": "Measure how well the frozen Qwen3-Omni hears and writes Japanese before training anything.",
+   "files": [
+    "scripts/probe_japanese.py",
+    "configs/persona_ja.txt",
+    "docs/reports/M0-12-japanese.md"
+   ],
+   "steps": [
+    "ASR character error rate through the original audio encoder on 200 Common Voice Japanese clips.",
+    "200 replies with the Japanese persona, mask off: share containing disallowed characters, share with Chinese text, naturalness notes.",
+    "50 questions that need proper names or numbers: record replies with the mask off and on.",
+    "Decide `content_mask` default by the rule of design-plan 4.4 (off if <= 2%)."
+   ],
+   "tests": [
+    "Unit test of the charset statistics on fixed strings."
+   ],
+   "done": [
+    "Report with the three measurements and the decision; persona file committed"
+   ],
+   "branch": "exp/M0-12-japanese-behavior-of-the-frozen"
+  },
+  {
+   "id": "M0-13",
+   "milestone": "M0",
+   "title": "Talker weight transplant audit",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 5,
+   "human": false,
+   "depends": [
+    "M0-09"
+   ],
+   "spec": [
+    "05-talker.md"
+   ],
+   "goal": "Load LLM-jp-Moshi-v1 into each talker candidate and account for every key.",
+   "files": [
+    "src/saplex/model/talker_build.py",
+    "tests/model/test_talker_keys.py",
+    "docs/reports/M0-13-talker-keys.md"
+   ],
+   "steps": [
+    "`build_talker(candidate: 'A'|'B'|'C'|'D', cfg) -> (model, KeyReport)`; `KeyReport` lists every key as copied, new, discarded or zero.",
+    "Unexplained missing keys or shape mismatches raise.",
+    "Measure on an H200: frame time and memory of the untrained candidate D next to the thinker stub (or alone if M0-10 was skipped)."
+   ],
+   "tests": [
+    "On a tiny random config: every key is classified; a deliberately renamed key raises."
+   ],
+   "done": [
+    "Report with the key table per candidate and D's speed and memory"
+   ],
+   "branch": "feat/M0-13-talker-weight-transplant-audit"
+  },
+  {
+   "id": "M0-14",
+   "milestone": "M0",
+   "title": "M0 gate review",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": true,
+   "depends": [
+    "M0-05",
+    "M0-07",
+    "M0-11",
+    "M0-12",
+    "M0-13"
+   ],
+   "spec": [],
+   "goal": "Collect the measurements and replace guesses in the specs.",
+   "files": [
+    "docs/reports/M0-gate.md",
+    "docs/spec/*.md",
+    "docs/guide/STATUS.md"
+   ],
+   "steps": [
+    "For each gate condition: value, pass or fail, next step.",
+    "Update the [Inferred] items of specs 02, 04, 07, 08 with measured values.",
+    "Recompute the cost model with measured host memory and cold start."
+   ],
+   "tests": [
+    "None (document)."
+   ],
+   "done": [
+    "Human approves the gate and the spend plan for the rest of tranche 1"
+   ],
+   "branch": "docs/M0-14-m0-gate-review"
+  },
+  {
+   "id": "M1-01",
+   "milestone": "M1",
+   "title": "Data schemas and manifest",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M0-14"
+   ],
+   "spec": [
+    "03-data-pipeline.md"
+   ],
+   "goal": "Define the records every later stage reads and writes.",
+   "files": [
+    "src/saplex/datagen/schema.py",
+    "src/saplex/datagen/manifest.py",
+    "tests/datagen/test_schema.py"
+   ],
+   "steps": [
+    "Dataclasses `Utterance`, `TokenTiming`, `DialogueMeta` of spec 03 with `to_json` / `from_json`.",
+    "`manifest.py`: rights register rows and `check_splits(manifest) -> list[str]` (no speaker, script family or parent shared across splits)."
+   ],
+   "tests": [
+    "Round trip of each record; a manifest with a leaked speaker is reported."
+   ],
+   "done": [
+    "Tests pass"
+   ],
+   "branch": "feat/M1-01-data-schemas-and-manifest"
+  },
+  {
+   "id": "M1-02",
+   "milestone": "M1",
+   "title": "Text generation with saved token IDs",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 10,
+   "human": false,
+   "depends": [
+    "M1-01"
+   ],
+   "spec": [],
+   "goal": "Generate user utterances and agent replies; agent replies come from the frozen thinker and keep their token IDs.",
+   "files": [
+    "src/saplex/datagen/prompts.py",
+    "src/saplex/datagen/textgen.py",
+    "src/saplex/datagen/filters.py",
+    "tests/datagen/test_filters.py"
+   ],
+   "steps": [
+    "`filters.py`: `accept_reply(text, token_ids, spec) -> (bool, reason)` applying spec 03 (length, characters, no lists or brackets, strip chat special tokens, near-duplicate cap).",
+    "`textgen.py`: batch generation jobs for the user simulator (Gemma 4 31B) and the frozen thinker in text mode (temperature 0.7, top-p 0.9); output `Utterance` JSONL with display, reading, token_ids.",
+    "Readings for numbers, counters, dates and names are requested from the generator and stored."
+   ],
+   "tests": [
+    "Filter unit tests on 30 fixed strings (accept and each reject reason).",
+    "Token IDs decode back to the display text."
+   ],
+   "done": [
+    "A dry run of 50 dialogues passes the filters at a recorded acceptance rate"
+   ],
+   "branch": "feat/M1-02-text-generation-with-saved-token"
+  },
+  {
+   "id": "M1-03",
+   "milestone": "M1",
+   "title": "TTS bake-off",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 10,
+   "human": true,
+   "depends": [
+    "M1-01"
+   ],
+   "spec": [],
+   "goal": "Choose the TTS engine and the voices on measured quality.",
+   "files": [
+    "scripts/tts_bakeoff.py",
+    "docs/reports/M1-03-tts.md",
+    "docs/decisions/0001-tts-engine.md"
+   ],
+   "steps": [
+    "200 sentences including hard readings; candidates: Qwen3-TTS (first), others only if their terms are clear on the model card.",
+    "Metrics: kana CER, kana-direct error rate, misreading rate on 100 hard sentences, speed, rate stability, license.",
+    "Human listens to 30 samples per candidate for accent and naturalness."
+   ],
+   "tests": [
+    "None (measurement)."
+   ],
+   "done": [
+    "Decision record names the engine, the agent voice(s) and the user-voice design recipe"
+   ],
+   "branch": "exp/M1-03-tts-bake-off"
+  },
+  {
+   "id": "M1-04",
+   "milestone": "M1",
+   "title": "TTS synthesis and voice bank",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 10,
+   "human": true,
+   "depends": [
+    "M1-03"
+   ],
+   "spec": [],
+   "goal": "Synthesize utterances with stable designed voices.",
+   "files": [
+    "src/saplex/datagen/tts.py",
+    "src/saplex/datagen/voices.py",
+    "tests/datagen/test_voices.py"
+   ],
+   "steps": [
+    "`voices.py`: build 1-2 agent voices and 200 user voices from text descriptions; each voice has an id, a description and a reference clip; preset voices are never used.",
+    "`tts.py`: `synthesize(utterances, voice) -> wav paths`; utterances with a thinking pause are synthesized whole and cut later.",
+    "Backchannel bank: 20 agent items x 10 variants, 15 user items x 50 voices."
+   ],
+   "tests": [
+    "Voice registry round trip; no preset voice id can be registered.",
+    "A fake TTS backend drives the batching logic in tests."
+   ],
+   "done": [
+    "100 utterances synthesized and spot-checked by the human"
+   ],
+   "branch": "feat/M1-04-tts-synthesis-and-voice-bank"
+  },
+  {
+   "id": "M1-05",
+   "milestone": "M1",
+   "title": "Alignment and token onsets",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 10,
+   "human": false,
+   "depends": [
+    "M1-04",
+    "M0-06"
+   ],
+   "spec": [
+    "03-data-pipeline.md"
+   ],
+   "goal": "Turn audio plus text into an onset time for every saved token.",
+   "files": [
+    "src/saplex/align/aligner.py",
+    "src/saplex/align/mfa.py",
+    "src/saplex/align/mapping.py",
+    "tests/align/"
+   ],
+   "steps": [
+    "`aligner.py`: wrapper returning `[(word, start_s, end_s)]` (Qwen3-ForcedAligner; Japanese units are nagisa words).",
+    "`mfa.py`: wrapper returning phone intervals.",
+    "`mapping.py`: `token_onsets(display, reading, token_spans, words, phones) -> TokenTiming`. Keep spelling, reading, morphemes and tokens as many-to-many spans; tokens that cannot be separated share an onset; set `confidence`.",
+    "`agreement(a, b) -> float`: share of group onsets within +-1 frame between the two aligners."
+   ],
+   "tests": [
+    "Fixtures with fake alignments: 「一人」, 「20日」, a kanji split into two tokens, a katakana word of five tokens, punctuation.",
+    "Onsets are non-decreasing; shared onsets where required; low coverage lowers `confidence`."
+   ],
+   "done": [
+    "Tests pass",
+    "On 200 real utterances the two aligners agree within +-1 frame on >= 90% of group heads (report)"
+   ],
+   "branch": "feat/M1-05-alignment-and-token-onsets"
+  },
+  {
+   "id": "M1-06",
+   "milestone": "M1",
+   "title": "Stream building on real timings",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M1-05",
+    "M0-04"
+   ],
+   "spec": [],
+   "goal": "Build label/fed streams from real alignments and compare placement units.",
+   "files": [
+    "src/saplex/datagen/streams.py",
+    "scripts/compare_units.py",
+    "docs/reports/M1-06-units.md",
+    "tests/datagen/test_streams.py"
+   ],
+   "steps": [
+    "`build_stream(utterance, timing, spec, cfg) -> (label, fed, cls, stats) | Rejection`.",
+    "Compare three candidate sets on the same audio: bunsetsu, morpheme, punctuation span. Report late tokens, advance quantiles, dropped boundaries, rejections, by speaking rate.",
+    "Tune planner weights only if the gate fails."
+   ],
+   "tests": [
+    "`build_stream` on fixtures: `cls` matches labels; rejection reasons propagate."
+   ],
+   "done": [
+    "Report answers whether the bunsetsu is the right unit (hypothesis of the plan)",
+    "Late tokens (> 1 frame) <= 1%"
+   ],
+   "branch": "feat/M1-06-stream-building-on-real-timings"
+  },
+  {
+   "id": "M1-07",
+   "milestone": "M1",
+   "title": "Timeline composer",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M1-06"
+   ],
+   "spec": [
+    "03-data-pipeline.md"
+   ],
+   "goal": "Lay user and agent turns on a two-channel timeline with the timing rules.",
+   "files": [
+    "src/saplex/datagen/timeline.py",
+    "configs/data/timeline.yaml",
+    "tests/datagen/test_timeline.py"
+   ],
+   "steps": [
+    "`compose(dialogue, rng, cfg) -> Timeline` with sample-accurate positions, `se_offset` per ending type, user gaps, thinking pauses, room tone.",
+    "Agent turn frames come from `build_stream`; the composer shifts whole turns, never single tokens.",
+    "Events recorded in `DialogueMeta.events`."
+   ],
+   "tests": [
+    "No overlap in stage-3 dialogues; SE never precedes the user's end by more than the configured range; frame count equals audio length within 2 frames; replay passes on the whole dialogue."
+   ],
+   "done": [
+    "Tests pass with a seeded generator"
+   ],
+   "branch": "feat/M1-07-timeline-composer"
+  },
+  {
+   "id": "M1-08",
+   "milestone": "M1",
+   "title": "Mimi encoding, shards and reader",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 5,
+   "human": false,
+   "depends": [
+    "M1-07"
+   ],
+   "spec": [],
+   "goal": "Encode both channels and write training records.",
+   "files": [
+    "src/saplex/datagen/encode.py",
+    "src/saplex/datagen/shards.py",
+    "tests/datagen/test_shards.py"
+   ],
+   "steps": [
+    "`encode.py`: streaming Mimi encode of each channel at 24 kHz to int16 [T, 8]; verify the codec hash from locks.",
+    "`shards.py`: `write_shard(records, path)`, `read_shard(path) -> iterator` (WebDataset tar); channel-role manifest with a tone test."
+   ],
+   "tests": [
+    "Shard round trip with fake codes; wrong channel order is detected by the tone test; arrays have equal length T."
+   ],
+   "done": [
+    "Tests pass; 10 real records encoded and read back"
+   ],
+   "branch": "feat/M1-08-mimi-encoding-shards-and-reader"
+  },
+  {
+   "id": "M1-09",
+   "milestone": "M1",
+   "title": "Quality gates",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 10,
+   "human": false,
+   "depends": [
+    "M1-08"
+   ],
+   "spec": [],
+   "goal": "Reject bad records automatically and report why.",
+   "files": [
+    "src/saplex/datagen/quality.py",
+    "scripts/quality_report.py",
+    "tests/datagen/test_quality.py"
+   ],
+   "steps": [
+    "`check_record(record) -> list[str]` implementing every row of the quality table in spec 03.",
+    "Kana CER by ASR round trip plus a kana-direct recognizer (choose one in this task and record why).",
+    "Report: rejection rate overall, by kind (backchannel, stop phrase, ordinary) and by voice; cost and time per accepted item from the first 100."
+   ],
+   "tests": [
+    "Each gate has a passing and a failing fixture.",
+    "Items under 1 s are not judged by CER."
+   ],
+   "done": [
+    "Report produced on the first 100 dialogues"
+   ],
+   "branch": "feat/M1-09-quality-gates"
+  },
+  {
+   "id": "M1-10",
+   "milestone": "M1",
+   "title": "Single-turn sets and coverage sentences",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 40,
+   "human": false,
+   "depends": [
+    "M1-09"
+   ],
+   "spec": [],
+   "goal": "Produce the data for stages 1b and 2 and the talker's reading coverage.",
+   "files": [
+    "scripts/make_single_turn.py",
+    "scripts/make_coverage.py",
+    "docs/reports/M1-10-sets.md"
+   ],
+   "steps": [
+    "4,000 spoken questions with teacher answers (1b); 3,000 single-turn items (stage 2 and 3a).",
+    "15,000 coverage sentences with a manifest of word, reading and context; report measured coverage of the target word list."
+   ],
+   "tests": [
+    "Coverage counting function unit-tested."
+   ],
+   "done": [
+    "Sets pass the quality gates; coverage report committed"
+   ],
+   "branch": "feat/M1-10-single-turn-sets-and-coverage-sentences"
+  },
+  {
+   "id": "M1-11",
+   "milestone": "M1",
+   "title": "Pilot dialogues",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 30,
+   "human": true,
+   "depends": [
+    "M1-09"
+   ],
+   "spec": [],
+   "goal": "Run 600 multi-turn dialogues through the whole pipeline.",
+   "files": [
+    "scripts/make_dialogues.py",
+    "docs/reports/M1-11-pilot.md"
+   ],
+   "steps": [
+    "4 to 8 exchanges, about 120 s each; all gates applied; splits by group.",
+    "Listen to 20 dialogues with the viewer of M1-15."
+   ],
+   "tests": [
+    "None beyond the pipeline tests."
+   ],
+   "done": [
+    "600 accepted dialogues; report with yields, timing statistics and cost per accepted dialogue"
+   ],
+   "branch": "exp/M1-11-pilot-dialogues"
+  },
+  {
+   "id": "M1-12",
+   "milestone": "M1",
+   "title": "Talker model",
+   "size": "L",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M0-13"
+   ],
+   "spec": [
+    "05-talker.md"
+   ],
+   "goal": "Build the talker from LLM-jp-Moshi-v1 with the thinker-token text path.",
+   "files": [
+    "src/saplex/model/talker.py",
+    "src/saplex/model/text_emb.py",
+    "tests/model/test_talker.py"
+   ],
+   "steps": [
+    "`text_emb.py`: frozen Qwen table copy + trained projection + talker-owned rows for the 17 control tokens; `ridge_init(pairs)` with the random fallback.",
+    "`talker.py`: candidates A-D on top of `build_talker` (M0-13); user stream embeddings fixed at zero; canonicalizer hook.",
+    "`trainable_parameters(model, phase) -> list[str]` is the single place that defines what trains."
+   ],
+   "tests": [
+    "Tiny config: forward shapes; the big table is not in the optimizer; user embedding contribution is zero; control rows are trainable; ridge init reproduces a known linear map."
+   ],
+   "done": [
+    "Tests pass on CPU"
+   ],
+   "branch": "feat/M1-12-talker-model"
+  },
+  {
+   "id": "M1-13",
+   "milestone": "M1",
+   "title": "Talker training loop",
+   "size": "L",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M1-12",
+    "M1-08"
+   ],
+   "spec": [
+    "05-talker.md",
+    "02-stream-format.md"
+   ],
+   "goal": "Dataset, loss, trainer and free-running sampler for the talker.",
+   "files": [
+    "src/saplex/train/talker_data.py",
+    "src/saplex/train/talker_loss.py",
+    "src/saplex/train/loop.py",
+    "scripts/train_talker.py",
+    "tests/train/test_talker_train.py"
+   ],
+   "steps": [
+    "Loader pairs `fed[t]` with `codes[t]` (no shift), prepends the voice prompt and spacer, crops 96 s.",
+    "Loss: mean CE over 8 codebooks with the exclusions of spec 05.",
+    "`loop.py`: one generic resumable loop (checkpoint every 250 steps, seed, manifest hash, absolute deadline, no retries) reused by the thinker later.",
+    "Sampler: free-running synthesis for listening every 250 steps."
+   ],
+   "tests": [
+    "Pulse test: one word at tick 22 gives sound from logical frame 25 in the offline path and the streaming path.",
+    "Loss ignores the excluded regions; resume reproduces the same next batch; a 32-example overfit on a tiny model reaches near-zero loss."
+   ],
+   "done": [
+    "Tests pass on CPU with a tiny model"
+   ],
+   "branch": "feat/M1-13-talker-training-loop"
+  },
+  {
+   "id": "M1-14",
+   "milestone": "M1",
+   "title": "Talker v0 runs",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 60,
+   "human": true,
+   "depends": [
+    "M1-13",
+    "M1-10",
+    "M1-11"
+   ],
+   "spec": [],
+   "goal": "Train candidate D first, then A to C, on the pilot data and pick one.",
+   "files": [
+    "configs/talker/*.yaml",
+    "docs/reports/M1-14-talker-v0.md",
+    "docs/decisions/0002-talker-candidate.md"
+   ],
+   "steps": [
+    "Measure seconds per update on the first 100-200 updates and write the planned cost before each run.",
+    "Evaluate: kana CER, kana-direct error rate, silence collapse, listening on dates, counters and names.",
+    "Compare candidates on the same data, voice and test set; include speed and peak memory."
+   ],
+   "tests": [
+    "None (experiment)."
+   ],
+   "done": [
+    "Kana CER <= 15% for the chosen candidate; decision record written"
+   ],
+   "branch": "exp/M1-14-talker-v0-runs"
+  },
+  {
+   "id": "M1-15",
+   "milestone": "M1",
+   "title": "Listening viewer",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M1-08"
+   ],
+   "spec": [],
+   "goal": "A static page to hear a record and see its token strip.",
+   "files": [
+    "web/viewer/index.html",
+    "scripts/export_viewer.py"
+   ],
+   "steps": [
+    "Stereo audio player with a time-aligned strip of label/fed tokens colored by class; no build step, plain HTML and JavaScript."
+   ],
+   "tests": [
+    "Export function unit-tested (JSON shape)."
+   ],
+   "done": [
+    "The human can review 20 dialogues"
+   ],
+   "branch": "feat/M1-15-listening-viewer"
+  },
+  {
+   "id": "M1-16",
+   "milestone": "M1",
+   "title": "M1 gate review",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": true,
+   "depends": [
+    "M1-14"
+   ],
+   "spec": [],
+   "goal": "Decide whether the data path and the talker are good enough to scale.",
+   "files": [
+    "docs/reports/M1-gate.md"
+   ],
+   "steps": [
+    "Each gate condition: value, pass or fail, next step.",
+    "Update the cost estimate from measured unit costs."
+   ],
+   "tests": [
+    "None."
+   ],
+   "done": [
+    "Human approves"
+   ],
+   "branch": "docs/M1-16-m1-gate-review"
+  },
+  {
+   "id": "M1b-01",
+   "milestone": "M1b",
+   "title": "Engine interface and fake engine",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M0-01"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "Define the engine contract and a deterministic fake for tests.",
+   "files": [
+    "src/saplex/serve/engines/base.py",
+    "src/saplex/serve/engines/fake.py",
+    "tests/serve/test_engine.py"
+   ],
+   "steps": [
+    "`Engine` protocol and `StepOut` of spec 07.",
+    "`FakeEngine`: echoes a tone when the input level is above a threshold; fully deterministic."
+   ],
+   "tests": [
+    "`start` clears all state (two conversations give identical output); `step` rejects a wrong frame size."
+   ],
+   "done": [
+    "Tests pass"
+   ],
+   "branch": "feat/M1b-01-engine-interface-and-fake-engine"
+  },
+  {
+   "id": "M1b-02",
+   "milestone": "M1b",
+   "title": "LLM-jp-Moshi engine and offline replay",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 5,
+   "human": true,
+   "depends": [
+    "M1b-01",
+    "M0-09"
+   ],
+   "spec": [],
+   "goal": "Run the Japanese baseline behind the engine interface.",
+   "files": [
+    "src/saplex/serve/engines/llm_jp_moshi.py",
+    "scripts/replay.py",
+    "docs/reports/M1b-02-baseline.md"
+   ],
+   "steps": [
+    "Adapter around `moshi` (pinned version) with LLM-jp-Moshi-v1; `scripts/replay.py --engine X in.wav out.wav`.",
+    "Measure frame time and memory on an L4 and an A10."
+   ],
+   "tests": [
+    "Replay CLI tested with the fake engine."
+   ],
+   "done": [
+    "A Japanese input WAV yields a 24 kHz reply; numbers in the report"
+   ],
+   "branch": "feat/M1b-02-llm-jp-moshi-engine-and-offline-replay"
+  },
+  {
+   "id": "M1b-03",
+   "milestone": "M1b",
+   "title": "Wire protocol and relay",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M1b-01"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "Carry audio between a browser and an engine with strict pacing.",
+   "files": [
+    "src/saplex/serve/protocol.py",
+    "src/saplex/serve/relay.py",
+    "tests/serve/test_protocol.py",
+    "tests/serve/test_relay.py"
+   ],
+   "steps": [
+    "`protocol.py`: pack/unpack of the 16-byte header and the JSON control messages of spec 07.",
+    "`relay.py`: ASGI WebSocket app; validates ticket, Origin and lease epoch; ring buffer to engine frames; closes on sequence gaps, stale input (> 400 ms), deadline, 45 s without speech."
+   ],
+   "tests": [
+    "Header round trip and malformed input.",
+    "With the fake engine and an in-process client: normal session, gap, duplicate, stale input, deadline, reused ticket, missing ticket."
+   ],
+   "done": [
+    "Tests pass without network"
+   ],
+   "branch": "feat/M1b-03-wire-protocol-and-relay"
+  },
+  {
+   "id": "M1b-04",
+   "milestone": "M1b",
+   "title": "Admission and ledger",
+   "size": "L",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M1b-03"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "Reserve budget and the single slot atomically; settle after the session.",
+   "files": [
+    "src/saplex/serve/ledger.py",
+    "src/saplex/serve/admission.py",
+    "tests/serve/test_ledger.py",
+    "tests/serve/test_admission.py"
+   ],
+   "steps": [
+    "`ledger.py`: schema of spec 07 on a DB-API connection; `reserve(request_key, visitor_hash, cents, now) -> Lease | Refusal`, `settle(lease_id, billed_cents, now)`, `reap(now)`. Integer cents only.",
+    "`admission.py`: HTTP API `POST /api/session`, `GET /api/session/{id}`, `DELETE /api/session/{id}`; quotas, queue (max 5), opening hours, kill switch; issues a single-use HMAC ticket when the engine is ready.",
+    "The store is passed in; tests use SQLite, production uses a managed store with transactions (decision record)."
+   ],
+   "tests": [
+    "Reserve just below, at and above the daily and monthly caps.",
+    "Duplicate request key; cancel before start; month rollover with an outstanding reservation; abnormal exit then reap; lost settle notice; two concurrent reserves give one slot."
+   ],
+   "done": [
+    "Tests pass; no code path starts the engine before `reserve` commits"
+   ],
+   "branch": "feat/M1b-04-admission-and-ledger"
+  },
+  {
+   "id": "M1b-05",
+   "milestone": "M1b",
+   "title": "Cloud deployment of the stack",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 15,
+   "human": true,
+   "depends": [
+    "M1b-02",
+    "M1b-04"
+   ],
+   "spec": [],
+   "goal": "Deploy admission, relay and the GPU worker; prove the GPU cannot be started from outside.",
+   "files": [
+    "src/saplex/serve/cloud_app.py",
+    "docs/reports/M1b-05-deploy.md",
+    "docs/decisions/0003-ledger-store.md"
+   ],
+   "steps": [
+    "GPU class with one container, proxy auth required, scale to zero after 180 s idle.",
+    "First check: do WebSockets work through proxy auth? If not, switch to the sandbox-with-connect-token variant and record the decision.",
+    "CPU app hosts admission and relay; ledger store chosen and provisioned."
+   ],
+   "tests": [
+    "Manual checks scripted in `scripts/smoke_deploy.py`: unauthenticated request to the GPU URL is rejected and starts nothing; a full fake-engine session settles in the ledger."
+   ],
+   "done": [
+    "Report with the checks and the measured cold start of the baseline"
+   ],
+   "branch": "feat/M1b-05-cloud-deployment-of-the-stack"
+  },
+  {
+   "id": "M1b-06",
+   "milestone": "M1b",
+   "title": "Web client",
+   "size": "L",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M1b-03"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "The page people use: consent, microphone check, queue, conversation.",
+   "files": [
+    "web/site/index.html",
+    "web/site/app.js",
+    "web/site/capture-worklet.js",
+    "web/site/playout-worklet.js"
+   ],
+   "steps": [
+    "Plain HTML and JavaScript, no framework, no build step.",
+    "Local microphone level check before anything is sent; AudioWorklets with resampling to and from 24 kHz (filter state kept across calls); playout buffer 60-240 ms.",
+    "States: available, queued, starting, in conversation, ended, closed for today. Shows model name and revision, remaining time, token strip.",
+    "End button stops playback and capture immediately. Japanese UI text."
+   ],
+   "tests": [
+    "Resampler unit test in Node (48 kHz and 44.1 kHz to 24 kHz, sample-count conservation over one minute).",
+    "Protocol packing shared test vectors with `tests/serve/test_protocol.py`."
+   ],
+   "done": [
+    "Works in desktop Chrome against the fake engine and the baseline"
+   ],
+   "branch": "feat/M1b-06-web-client"
+  },
+  {
+   "id": "M1b-07",
+   "milestone": "M1b",
+   "title": "Latency and billing measurement",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 20,
+   "human": true,
+   "depends": [
+    "M1b-05",
+    "M1b-06"
+   ],
+   "spec": [],
+   "goal": "Measure what a user in Japan experiences and what a session costs.",
+   "files": [
+    "web/site/measure.js",
+    "scripts/reconcile_billing.py",
+    "docs/reports/M1b-07-latency.md"
+   ],
+   "steps": [
+    "One client-side clock (worklet sample indices) with loopback calibration; response latency and stop latency.",
+    "Compare the default route with the alternatives of design-plan 9.6; record cost per session against the provider's bill."
+   ],
+   "tests": [
+    "Reconciliation logic unit-tested with a fake bill."
+   ],
+   "done": [
+    "Report with latency by route and the billed versus ledger amounts"
+   ],
+   "branch": "exp/M1b-07-latency-and-billing-measurement"
+  },
+  {
+   "id": "M1b-08",
+   "milestone": "M1b",
+   "title": "M1b gate review and optional soft launch",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": true,
+   "depends": [
+    "M1b-07"
+   ],
+   "spec": [],
+   "goal": "Decide whether to open the baseline demo.",
+   "files": [
+    "docs/reports/M1b-gate.md"
+   ],
+   "steps": [
+    "Each gate condition with evidence.",
+    "If the human decides to open it: page text names the baseline model; limits set to conservative defaults."
+   ],
+   "tests": [
+    "None."
+   ],
+   "done": [
+    "Human approves; nothing is public without that approval"
+   ],
+   "branch": "docs/M1b-08-m1b-gate-review-and-optional"
+  },
+  {
+   "id": "M2-01",
+   "milestone": "M2",
+   "title": "Thinker wrapper",
+   "size": "L",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M1-16"
+   ],
+   "spec": [
+    "04-thinker-training.md"
+   ],
+   "goal": "Wrap the frozen LLM with the trainable parts in the authors' checkpoint format.",
+   "files": [
+    "src/saplex/model/thinker.py",
+    "src/saplex/model/lora.py",
+    "tests/model/test_thinker.py"
+   ],
+   "steps": [
+    "Audio adapter, fusion `proj` (no bias, fp32, init [I, I]), `pin`, `pout`, LoRA on q/k/v/o; output head replaces 17 rows with `h @ pout.T`.",
+    "`save_trainable` / `load_trainable` with the key names of spec 04.",
+    "`trainable_parameters(model, stage)` is the single definition of what trains per stage."
+   ],
+   "tests": [
+    "Tiny random backbone: parameter-count formula gives 75.53M / 8.39M / 13.37M at real dimensions; `proj=[I, I]` equals user + previous token; `proj=[0, I]` removes the user contribution; save/load round trip; frozen parameters get no gradient."
+   ],
+   "done": [
+    "Tests pass on CPU"
+   ],
+   "branch": "feat/M2-01-thinker-wrapper"
+  },
+  {
+   "id": "M2-02",
+   "milestone": "M2",
+   "title": "Stage 1-2 datasets and losses",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M2-01"
+   ],
+   "spec": [
+    "04-thinker-training.md"
+   ],
+   "goal": "Collators and losses for read-out, distillation and pause learning.",
+   "files": [
+    "src/saplex/train/thinker_data.py",
+    "src/saplex/train/thinker_loss.py",
+    "tests/train/test_stage12.py"
+   ],
+   "steps": [
+    "Collators for 1a (transcription prompt), 1b (answering prompt shared by teacher and student), 2 (single stream, fed in and label out).",
+    "Losses: NLL, tau^2 KL at teacher answer positions, CE; denominators counted over the accumulation window."
+   ],
+   "tests": [
+    "Empty-denominator batches do not produce NaN and skip the update; prompt layouts match fixtures token by token."
+   ],
+   "done": [
+    "Tests pass"
+   ],
+   "branch": "feat/M2-02-stage-1-2-datasets-and-losses"
+  },
+  {
+   "id": "M2-03",
+   "milestone": "M2",
+   "title": "Thinker trainer and checks",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M2-02",
+    "M1-13"
+   ],
+   "spec": [
+    "04-thinker-training.md"
+   ],
+   "goal": "Reuse the generic loop with the thinker's safety checks.",
+   "files": [
+    "src/saplex/train/thinker_train.py",
+    "scripts/train_thinker.py",
+    "tests/train/test_thinker_train.py"
+   ],
+   "steps": [
+    "Per-stage config files under `configs/stages/`; freeze verification by optimizer groups and gradient assertions; causality test hook; state reset between examples.",
+    "`--overfit 32` mode."
+   ],
+   "tests": [
+    "On a tiny model: 32-example overfit of stage 2 reaches high pause accuracy; causality perturbation test passes; resume is exact."
+   ],
+   "done": [
+    "Tests pass on CPU"
+   ],
+   "branch": "feat/M2-03-thinker-trainer-and-checks"
+  },
+  {
+   "id": "M2-04",
+   "milestone": "M2",
+   "title": "Production data generation",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 180,
+   "human": true,
+   "depends": [
+    "M1-16"
+   ],
+   "spec": [],
+   "goal": "Generate the full dialogue set (tranche 2 needs approval).",
+   "files": [
+    "docs/reports/M2-04-data.md"
+   ],
+   "steps": [
+    "Human approves tranche 2 first.",
+    "12,000 dialogues plus the remaining single-turn data, with the M1 pipeline unchanged; monitor rejection by kind and voice; stop and fix if a slice exceeds 10%."
+   ],
+   "tests": [
+    "None beyond pipeline tests."
+   ],
+   "done": [
+    "Accepted counts, hours, yields and billed cost in the report"
+   ],
+   "branch": "exp/M2-04-production-data-generation"
+  },
+  {
+   "id": "M2-05",
+   "milestone": "M2",
+   "title": "Stage 1a and 1b runs",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 50,
+   "human": false,
+   "depends": [
+    "M2-03",
+    "M1-10"
+   ],
+   "spec": [],
+   "goal": "Train the audio adapter and verify the ear.",
+   "files": [
+    "docs/reports/M2-05-ear.md"
+   ],
+   "steps": [
+    "Overfit, 5% pilot, production for each run.",
+    "1a gate: CER through the new ear at most 5 points worse than the original ear on the same items.",
+    "1b: agreement with the original ear on 200 spoken questions; negative control with swapped audio."
+   ],
+   "tests": [
+    "None (experiment)."
+   ],
+   "done": [
+    "Gates met or the failure analyzed in the report"
+   ],
+   "branch": "exp/M2-05-stage-1a-and-1b-runs"
+  },
+  {
+   "id": "M2-06",
+   "milestone": "M2",
+   "title": "Stage 2 run",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 40,
+   "human": false,
+   "depends": [
+    "M2-05"
+   ],
+   "spec": [],
+   "goal": "Teach timed answers to single questions.",
+   "files": [
+    "docs/reports/M2-06-pauses.md"
+   ],
+   "steps": [
+    "Overfit, pilot, production.",
+    "Metrics: pause exact and +-1 accuracy, word-piece accuracy, lexical text recovered from gold grids."
+   ],
+   "tests": [
+    "None (experiment)."
+   ],
+   "done": [
+    "+-1 accuracy >= 85%"
+   ],
+   "branch": "exp/M2-06-stage-2-run"
+  },
+  {
+   "id": "M2-07",
+   "milestone": "M2",
+   "title": "Paper engine adapter (offline)",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 10,
+   "human": true,
+   "depends": [
+    "M2-06",
+    "M1-14",
+    "M1b-01"
+   ],
+   "spec": [],
+   "goal": "Run our thinker and talker through the authors' runtime behind the engine interface.",
+   "files": [
+    "src/saplex/serve/engines/paper_ja.py",
+    "configs/serve/profile_ja.yaml",
+    "tests/serve/test_paper_engine.py"
+   ],
+   "steps": [
+    "Japanese profile for the authors' engine; content-mask patch with the UTF-8 state (only if the default is on); session re-arm in `start`.",
+    "Works offline through `scripts/replay.py`."
+   ],
+   "tests": [
+    "With stub models: state reset between sessions; mask never lets a continuation-byte token through outside a character."
+   ],
+   "done": [
+    "A spoken Japanese question yields a spoken answer offline"
+   ],
+   "branch": "feat/M2-07-paper-engine-adapter-offline"
+  },
+  {
+   "id": "M2-08",
+   "milestone": "M2",
+   "title": "M2 gate review",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": true,
+   "depends": [
+    "M2-07"
+   ],
+   "spec": [],
+   "goal": "Half-duplex quality check before going full duplex.",
+   "files": [
+    "docs/reports/M2-gate.md"
+   ],
+   "steps": [
+    "Gate table; listen to 30 answers; decide on more stage 2 data if pause accuracy is low."
+   ],
+   "tests": [
+    "None."
+   ],
+   "done": [
+    "Human approves"
+   ],
+   "branch": "docs/M2-08-m2-gate-review"
+  },
+  {
+   "id": "M3-01",
+   "milestone": "M3",
+   "title": "Two-channel collator and Eq. 9 loss",
+   "size": "L",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M2-08"
+   ],
+   "spec": [
+    "04-thinker-training.md"
+   ],
+   "goal": "The full-duplex training objective with a correct reference mapping.",
+   "files": [
+    "src/saplex/train/duplex_data.py",
+    "src/saplex/train/duplex_loss.py",
+    "tests/train/test_duplex_loss.py"
+   ],
+   "steps": [
+    "`loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep)` as in Appendix C.2 of the design plan.",
+    "Reference pass in eval mode; `word_index` built by dialogue, turn and running word-piece index, with an assertion that matched target tokens are equal.",
+    "Optional top-128 cache of reference distributions, compared with exact KL on a 1% sample."
+   ],
+   "tests": [
+    "All-PAD batch gives zero KL and a finite loss; all-ignored window makes no update; mismatched word mapping raises; projection happens only at needed positions (shape assertion)."
+   ],
+   "done": [
+    "Tests pass on CPU"
+   ],
+   "branch": "feat/M3-01-two-channel-collator-and-eq.-9"
+  },
+  {
+   "id": "M3-02",
+   "milestone": "M3",
+   "title": "Stage 3a run",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 25,
+   "human": false,
+   "depends": [
+    "M3-01"
+   ],
+   "spec": [],
+   "goal": "Transfer the single-stream skill to two channels.",
+   "files": [
+    "docs/reports/M3-02-3a.md"
+   ],
+   "steps": [
+    "`proj` frozen at [I, I], beta 0.8, reference = stage 2 reading the same example in its own layout."
+   ],
+   "tests": [
+    "None (experiment)."
+   ],
+   "done": [
+    "Word-piece accuracy within 1 point of stage 2"
+   ],
+   "branch": "exp/M3-02-stage-3a-run"
+  },
+  {
+   "id": "M3-03",
+   "milestone": "M3",
+   "title": "Stage 3b run",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 50,
+   "human": false,
+   "depends": [
+    "M3-02",
+    "M2-04"
+   ],
+   "spec": [],
+   "goal": "Multi-turn dialogue with room tone.",
+   "files": [
+    "docs/reports/M3-03-3b.md"
+   ],
+   "steps": [
+    "Unfreeze `proj` and the audio adapter; beta 0.4 anchored to 3a; 2,048-frame crops.",
+    "Probe: facts stated only in the user's audio."
+   ],
+   "tests": [
+    "None (experiment)."
+   ],
+   "done": [
+    "SE/SS F1 improves over 3a on held-out dialogues; the fact probe passes"
+   ],
+   "branch": "exp/M3-03-stage-3b-run"
+  },
+  {
+   "id": "M3-04",
+   "milestone": "M3",
+   "title": "Evaluator part 1 (E1, E3, E7)",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 20,
+   "human": false,
+   "depends": [
+    "M2-07"
+   ],
+   "spec": [
+    "06-evaluation.md"
+   ],
+   "goal": "Offline evaluation harness with the scoring rules.",
+   "files": [
+    "src/saplex/eval/tasks.py",
+    "src/saplex/eval/scoring.py",
+    "src/saplex/eval/run.py",
+    "tests/eval/"
+   ],
+   "steps": [
+    "Task builders for E1, E3 and E7 (paths A and B); scoring by spec 06 (nearest-rank quantiles, all-case counts, blind path labels).",
+    "Runs any `Engine` offline."
+   ],
+   "tests": [
+    "Scoring functions on hand-made traces with known answers; quantile helper against small examples."
+   ],
+   "done": [
+    "Development-set numbers for the 3b model and for LLM-jp-Moshi-v1"
+   ],
+   "branch": "feat/M3-04-evaluator-part-1-e1-e3"
+  },
+  {
+   "id": "M3-05",
+   "milestone": "M3",
+   "title": "M3 gate review",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": true,
+   "depends": [
+    "M3-03",
+    "M3-04"
+   ],
+   "spec": [],
+   "goal": "Check turn-taking before adding overlap.",
+   "files": [
+    "docs/reports/M3-gate.md"
+   ],
+   "steps": [
+    "Gate table with E1 and E3 read together."
+   ],
+   "tests": [
+    "None."
+   ],
+   "done": [
+    "Human approves"
+   ],
+   "branch": "docs/M3-05-m3-gate-review"
+  },
+  {
+   "id": "M4-01",
+   "milestone": "M4",
+   "title": "Barge-in injection with heard-history consistency",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 40,
+   "human": false,
+   "depends": [
+    "M3-05"
+   ],
+   "spec": [
+    "03-data-pipeline.md"
+   ],
+   "goal": "Create interruption data whose continuation matches what was actually heard.",
+   "files": [
+    "src/saplex/datagen/barge_in.py",
+    "tests/datagen/test_barge_in_data.py"
+   ],
+   "steps": [
+    "Steps 1-6 of 'Barge-in on the data side' in spec 03, using `cut_for_barge_in`.",
+    "LLM judge for consistency; regenerate from the cut when inconsistent; record `heard_tokens`.",
+    "Minimal pairs and controls share the cut-and-fade processing."
+   ],
+   "tests": [
+    "Cut at a group boundary gives fed == heard; more than 2 unheard tokens rejects the example; controls and positives are processed identically (same function path)."
+   ],
+   "done": [
+    "500 examples reviewed with the viewer; regeneration rate reported"
+   ],
+   "branch": "feat/M4-01-barge-in-injection-with-heard-history-consistency"
+  },
+  {
+   "id": "M4-02",
+   "milestone": "M4",
+   "title": "Backchannel data",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 20,
+   "human": false,
+   "depends": [
+    "M4-01"
+   ],
+   "spec": [],
+   "goal": "Agent backchannels on user monologues, and user backchannels over agent speech.",
+   "files": [
+    "src/saplex/datagen/backchannel.py",
+    "tests/datagen/test_backchannel.py"
+   ],
+   "steps": [
+    "Rule-based placement at clause ends; optional experiment with a two-channel dialogue TTS for overlap realism (record the decision)."
+   ],
+   "tests": [
+    "Backchannels never overlap the agent's own turns; spacing >= 1 s; label sequence replays cleanly."
+   ],
+   "done": [
+    "2,000 monologue dialogues x 3 variants accepted"
+   ],
+   "branch": "feat/M4-02-backchannel-data"
+  },
+  {
+   "id": "M4-03",
+   "milestone": "M4",
+   "title": "Stage 4a and 4b runs",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 250,
+   "human": false,
+   "depends": [
+    "M4-02"
+   ],
+   "spec": [],
+   "goal": "Train interruption and backchannel behavior.",
+   "files": [
+    "docs/reports/M4-03-stage4.md"
+   ],
+   "steps": [
+    "4a anchored to 3b, 4b anchored to 4a, beta 0.4; 2,560-frame crops in 4b.",
+    "Track false interruption and missed interruption separately."
+   ],
+   "tests": [
+    "None (experiment)."
+   ],
+   "done": [
+    "Development-set E4 and E5 reported"
+   ],
+   "branch": "exp/M4-03-stage-4a-and-4b-runs"
+  },
+  {
+   "id": "M4-04",
+   "milestone": "M4",
+   "title": "Evaluator part 2 (E2, E4, E5)",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M3-04"
+   ],
+   "spec": [
+    "06-evaluation.md"
+   ],
+   "goal": "Overlap tasks with audible-triggered injection.",
+   "files": [
+    "src/saplex/eval/overlap.py",
+    "tests/eval/test_overlap.py"
+   ],
+   "steps": [
+    "Inject the interruption only while agent audio is audible and material remains; count 'no interruptible answer' as failure."
+   ],
+   "tests": [
+    "Trigger logic on synthetic agent tracks; stop-latency computation with and without a stop."
+   ],
+   "done": [
+    "Numbers for our model and the baseline"
+   ],
+   "branch": "feat/M4-04-evaluator-part-2-e2-e4"
+  },
+  {
+   "id": "M4-05",
+   "milestone": "M4",
+   "title": "Talker v1",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 80,
+   "human": true,
+   "depends": [
+    "M2-04",
+    "M1-14"
+   ],
+   "spec": [],
+   "goal": "Train the chosen talker candidate on the full data.",
+   "files": [
+    "docs/reports/M4-05-talker-v1.md",
+    "data/talker_canon_ja.json"
+   ],
+   "steps": [
+    "Full dialogue agent audio + coverage sentences; jitter augmentation of group heads (+-1-2 frames on 30%); compare text lead 3, 4, 5.",
+    "Build the Japanese canonicalizer table from token counts; refuse mappings that change pronunciation."
+   ],
+   "tests": [
+    "Canonicalizer builder unit-tested."
+   ],
+   "done": [
+    "Kana CER <= 8%; listening on dates, counters and names"
+   ],
+   "branch": "exp/M4-05-talker-v1"
+  },
+  {
+   "id": "M4-06",
+   "milestone": "M4",
+   "title": "M4 gate review",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": true,
+   "depends": [
+    "M4-03",
+    "M4-04",
+    "M4-05"
+   ],
+   "spec": [],
+   "goal": "Coupled-system check.",
+   "files": [
+    "docs/reports/M4-gate.md"
+   ],
+   "steps": [
+    "Gate table; listen to 30 coupled conversations offline."
+   ],
+   "tests": [
+    "None."
+   ],
+   "done": [
+    "Human approves and decides on tranche 3"
+   ],
+   "branch": "docs/M4-06-m4-gate-review"
+  },
+  {
+   "id": "M5-01",
+   "milestone": "M5",
+   "title": "Evaluation sets and registry",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": null,
+   "human": true,
+   "depends": [
+    "M4-06"
+   ],
+   "spec": [],
+   "goal": "Assemble development and sealed sets with usage tracking.",
+   "files": [
+    "src/saplex/eval/registry.py",
+    "tests/eval/test_registry.py",
+    "docs/reports/M5-01-sets.md"
+   ],
+   "steps": [
+    "Registry assigns every recording, script and voice family to train, dev or sealed from the start; counts each use of a dev item.",
+    "Recordings by the human and consenting volunteers for about 30% of each task, with written consent scope."
+   ],
+   "tests": [
+    "An item cannot be in two splits; opening the sealed set requires a frozen threshold file and a candidate revision."
+   ],
+   "done": [
+    "Sets built; consent forms stored outside the repository"
+   ],
+   "branch": "feat/M5-01-evaluation-sets-and-registry"
+  },
+  {
+   "id": "M5-02",
+   "milestone": "M5",
+   "title": "Full evaluation and baselines",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 110,
+   "human": true,
+   "depends": [
+    "M5-01"
+   ],
+   "spec": [],
+   "goal": "Run E1-E10 on our system and the baselines.",
+   "files": [
+    "docs/reports/M5-evaluation.md"
+   ],
+   "steps": [
+    "Fix thresholds, candidate revision and comparison order, then open the sealed set once.",
+    "E7 on paths A, B, C with blind scoring; E8 with the measurement floor (real recordings and a Mimi round trip); E9 mask on and off."
+   ],
+   "tests": [
+    "None (experiment)."
+   ],
+   "done": [
+    "Report with the pre-registered primary metric and per-task tables"
+   ],
+   "branch": "exp/M5-02-full-evaluation-and-baselines"
+  },
+  {
+   "id": "M5-03",
+   "milestone": "M5",
+   "title": "Improvement pass (optional)",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 400,
+   "human": true,
+   "depends": [
+    "M5-02"
+   ],
+   "spec": [],
+   "goal": "One targeted retraining if the evaluation shows a clear weakness.",
+   "files": [
+    "docs/reports/M5-03-improvement.md"
+   ],
+   "steps": [
+    "Choose one weakness; change data or settings; rerun the affected stages; re-evaluate on development data, then on a fresh sealed subset."
+   ],
+   "tests": [
+    "None (experiment)."
+   ],
+   "done": [
+    "Improvement shown on data not used for the decision"
+   ],
+   "branch": "exp/M5-03-improvement-pass-optional"
+  },
+  {
+   "id": "M5-04",
+   "milestone": "M5",
+   "title": "M5 gate review",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": true,
+   "depends": [
+    "M5-02"
+   ],
+   "spec": [],
+   "goal": "Decide whether to switch the public demo.",
+   "files": [
+    "docs/reports/M5-gate.md"
+   ],
+   "steps": [
+    "Gate table and the remaining risks."
+   ],
+   "tests": [
+    "None."
+   ],
+   "done": [
+    "Human approves"
+   ],
+   "branch": "docs/M5-04-m5-gate-review"
+  },
+  {
+   "id": "M6-01",
+   "milestone": "M6",
+   "title": "Paper engine in the live stack",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 30,
+   "human": true,
+   "depends": [
+    "M5-04",
+    "M1b-08"
+   ],
+   "spec": [],
+   "goal": "Serve our system through the relay.",
+   "files": [
+    "docs/reports/M6-01-live.md"
+   ],
+   "steps": [
+    "Deploy `paper_ja` on an H200 behind the same admission and relay; state reset test between sessions on the real engine; measure cold start three times."
+   ],
+   "tests": [
+    "Session-reset test on the deployed engine (marker `gpu`)."
+   ],
+   "done": [
+    "A 3-minute conversation works; frame time p95 <= 68 ms"
+   ],
+   "branch": "feat/M6-01-paper-engine-in-the-live"
+  },
+  {
+   "id": "M6-02",
+   "milestone": "M6",
+   "title": "Cost reduction experiments",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 40,
+   "human": false,
+   "depends": [
+    "M6-01"
+   ],
+   "spec": [],
+   "goal": "Try the three reductions and keep what holds up.",
+   "files": [
+    "docs/reports/M6-02-reductions.md"
+   ],
+   "steps": [
+    "Token-wise chunked prefill (new code; outputs equal and peak memory measured); 96 GB GPU; quantization judged by teacher-forced decision distributions and SS/SE shifts, then by E1/E3/E4; memory snapshot if supported."
+   ],
+   "tests": [
+    "Chunked prefill equals one-shot prefill on a tiny model."
+   ],
+   "done": [
+    "Decision record on the serving configuration"
+   ],
+   "branch": "exp/M6-02-cost-reduction-experiments"
+  },
+  {
+   "id": "M6-03",
+   "milestone": "M6",
+   "title": "Load, cap and device tests",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 40,
+   "human": true,
+   "depends": [
+    "M6-01"
+   ],
+   "spec": [],
+   "goal": "Prove the limits and the client on real devices.",
+   "files": [
+    "docs/reports/M6-03-tests.md"
+   ],
+   "steps": [
+    "20 consecutive sessions; hit the daily and monthly caps with small values and watch the service stop; iOS Safari and Android Chrome checks."
+   ],
+   "tests": [
+    "Cap test scripted against the deployed stack with a tiny budget."
+   ],
+   "done": [
+    "Dropouts <= 2%; caps hold; device notes"
+   ],
+   "branch": "exp/M6-03-load-cap-and-device-tests"
+  },
+  {
+   "id": "M6-04",
+   "milestone": "M6",
+   "title": "Release",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": null,
+   "human": true,
+   "depends": [
+    "M6-02",
+    "M6-03"
+   ],
+   "spec": [],
+   "goal": "Switch the public demo and publish what was decided.",
+   "files": [
+    "docs/reports/M6-release.md",
+    "MODEL_CARD.md"
+   ],
+   "steps": [
+    "Release checklist: licenses and NOTICE, model card with measured numbers and limits, page text, rollback to the baseline engine tested, weights published only if the human decided so."
+   ],
+   "tests": [
+    "None."
+   ],
+   "done": [
+    "Human approves; the page shows the model name and revision"
+   ],
+   "branch": "docs/M6-04-release"
+  }
+ ]
+}

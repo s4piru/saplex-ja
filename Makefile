@@ -1,0 +1,9 @@
+.PHONY: setup lint test check
+setup:
+	python -m pip install -e ".[dev]"
+lint:
+	ruff check .
+	ruff format --check .
+test:
+	pytest -q
+check: lint test

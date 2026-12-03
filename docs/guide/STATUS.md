@@ -1,0 +1,72 @@
+# Status
+
+Status is one of: todo, doing, done, waiting (needs the owner, see the issue), skipped.
+A status change rides in a pull request: the task's own, or the housekeeping one at the end of a run.
+
+| Task | Title | Depends on | Status | PR |
+|---|---|---|---|---|
+| M0-01 | Repository bootstrap | - | todo | |
+| M0-02 | Stream spec and grammar replay | M0-01 | todo | |
+| M0-03 | Group planner and stream builder | M0-02 | todo | |
+| M0-04 | Barge-in cut | M0-03 | todo | |
+| M0-05 | Cross-check against the upstream state machine | M0-04 | todo | |
+| M0-06 | Japanese text utilities | M0-01 | todo | |
+| M0-07 | Density simulation with the official tokenizer | M0-03, M0-06 | todo | |
+| M0-08 | Locks and doctor | M0-01 | todo | |
+| M0-09 | Cloud environment and model volume | M0-08 | todo | |
+| M0-10 | Run the upstream English demo and measure it | M0-09 | todo | |
+| M0-11 | Format diagnosis on the released model | M0-10, M0-05 | todo | |
+| M0-12 | Japanese behavior of the frozen model | M0-09, M0-06 | todo | |
+| M0-13 | Talker weight transplant audit | M0-09 | todo | |
+| M0-14 | M0 gate review | M0-05, M0-07, M0-11, M0-12, M0-13 | todo | |
+| M1-01 | Data schemas and manifest | M0-14 | todo | |
+| M1-02 | Text generation with saved token IDs | M1-01 | todo | |
+| M1-03 | TTS bake-off | M1-01 | todo | |
+| M1-04 | TTS synthesis and voice bank | M1-03 | todo | |
+| M1-05 | Alignment and token onsets | M1-04, M0-06 | todo | |
+| M1-06 | Stream building on real timings | M1-05, M0-04 | todo | |
+| M1-07 | Timeline composer | M1-06 | todo | |
+| M1-08 | Mimi encoding, shards and reader | M1-07 | todo | |
+| M1-09 | Quality gates | M1-08 | todo | |
+| M1-10 | Single-turn sets and coverage sentences | M1-09 | todo | |
+| M1-11 | Pilot dialogues | M1-09 | todo | |
+| M1-12 | Talker model | M0-13 | todo | |
+| M1-13 | Talker training loop | M1-12, M1-08 | todo | |
+| M1-14 | Talker v0 runs | M1-13, M1-10, M1-11 | todo | |
+| M1-15 | Listening viewer | M1-08 | todo | |
+| M1-16 | M1 gate review | M1-14 | todo | |
+| M1b-01 | Engine interface and fake engine | M0-01 | todo | |
+| M1b-02 | LLM-jp-Moshi engine and offline replay | M1b-01, M0-09 | todo | |
+| M1b-03 | Wire protocol and relay | M1b-01 | todo | |
+| M1b-04 | Admission and ledger | M1b-03 | todo | |
+| M1b-05 | Cloud deployment of the stack | M1b-02, M1b-04 | todo | |
+| M1b-06 | Web client | M1b-03 | todo | |
+| M1b-07 | Latency and billing measurement | M1b-05, M1b-06 | todo | |
+| M1b-08 | M1b gate review and optional soft launch | M1b-07 | todo | |
+| M2-01 | Thinker wrapper | M1-16 | todo | |
+| M2-02 | Stage 1-2 datasets and losses | M2-01 | todo | |
+| M2-03 | Thinker trainer and checks | M2-02, M1-13 | todo | |
+| M2-04 | Production data generation | M1-16 | todo | |
+| M2-05 | Stage 1a and 1b runs | M2-03, M1-10 | todo | |
+| M2-06 | Stage 2 run | M2-05 | todo | |
+| M2-07 | Paper engine adapter (offline) | M2-06, M1-14, M1b-01 | todo | |
+| M2-08 | M2 gate review | M2-07 | todo | |
+| M3-01 | Two-channel collator and Eq. 9 loss | M2-08 | todo | |
+| M3-02 | Stage 3a run | M3-01 | todo | |
+| M3-03 | Stage 3b run | M3-02, M2-04 | todo | |
+| M3-04 | Evaluator part 1 (E1, E3, E7) | M2-07 | todo | |
+| M3-05 | M3 gate review | M3-03, M3-04 | todo | |
+| M4-01 | Barge-in injection with heard-history consistency | M3-05 | todo | |
+| M4-02 | Backchannel data | M4-01 | todo | |
+| M4-03 | Stage 4a and 4b runs | M4-02 | todo | |
+| M4-04 | Evaluator part 2 (E2, E4, E5) | M3-04 | todo | |
+| M4-05 | Talker v1 | M2-04, M1-14 | todo | |
+| M4-06 | M4 gate review | M4-03, M4-04, M4-05 | todo | |
+| M5-01 | Evaluation sets and registry | M4-06 | todo | |
+| M5-02 | Full evaluation and baselines | M5-01 | todo | |
+| M5-03 | Improvement pass (optional) | M5-02 | todo | |
+| M5-04 | M5 gate review | M5-02 | todo | |
+| M6-01 | Paper engine in the live stack | M5-04, M1b-08 | todo | |
+| M6-02 | Cost reduction experiments | M6-01 | todo | |
+| M6-03 | Load, cap and device tests | M6-01 | todo | |
+| M6-04 | Release | M6-02, M6-03 | todo | |

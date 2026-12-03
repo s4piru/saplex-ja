@@ -1,0 +1,106 @@
+# 01 Architecture
+
+Details and reasoning are in `design-plan.md` (the full plan, v1.2). This file fixes the structure.
+
+## Runtime: one frame
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant R as Relay (CPU)
+    participant E as Mimi encoder
+    participant T as Thinker
+    participant K as Talker
+    participant D as Mimi decoder
+    B->>R: 20 ms PCM packets
+    R->>E: 1,920 samples (frame k)
+    E->>T: 8 user codes q[k]
+    Note over T: input = fuse(q[k], embed(fed[k-1]))<br/>mask by state, sample y[k]
+    T->>K: fed[k] (pause becomes PAD)
+    Note over K: returns audio codes of logical frame k-1
+    K->>D: 8 agent codes
+    D->>R: 1,920 samples
+    R->>B: PCM + token for display
+    T-->>T: fed[k] is the input of frame k+1
+```
+
+Facts from the authors' code [Code]: `fed[k]` enters the talker in the same tick; the talker returns
+logical frame `k-1`; nothing waits for the text lead at run time; after the input stops, `LEAD + 1` PAD frames
+are flushed; frame 0 is a forced SS but still consumes the user's first frame.
+
+## Training curriculum
+
+```mermaid
+flowchart TB
+    S1a[1a Read-out<br/>audio adapter, transcription NLL] --> S1b[1b Distillation<br/>audio adapter, KL to original ear]
+    S1b --> S2[2 Pauses<br/>LoRA + 15 rows, single stream]
+    S2 --> S3a[3a Format transfer<br/>two channels, KL beta 0.8]
+    S3a --> S3b[3b Multi-turn<br/>+ fusion, + adapter, noise]
+    S3b --> S4a[4a Barge-in]
+    S4a --> S4b[4b Backchannel]
+    TV0[Talker v0<br/>pilot data] --> TV1[Talker v1<br/>full data]
+    S4b --> SYS[Coupled system]
+    TV1 --> SYS
+```
+
+Each stage runs as: 32-example overfit test, 5% pilot, production run.
+The thinker and the talker share only token IDs, their meaning and the frame contract, so they train in parallel.
+
+## Data pipeline
+
+```mermaid
+flowchart LR
+    TXT[Text generation<br/>user simulator + frozen thinker<br/>token IDs saved] --> TTS[TTS<br/>designed voices]
+    TTS --> ALN[Alignment<br/>word level + phone level]
+    ALN --> PLAN[Group planning<br/>and stream building]
+    PLAN --> TL[Timeline composer<br/>two channels, pauses,<br/>barge-ins, noise]
+    TL --> QC[Quality gates<br/>replay, CER, splits]
+    QC --> ENC[Mimi encoding]
+    ENC --> SH[Shards + manifest]
+```
+
+## Package map
+
+| Package | Responsibility | May import |
+|---|---|---|
+| `saplex.stream` | Token spec, grammar replay, group planner, stream builder, barge-in cut | standard library only |
+| `saplex.text` | Character classes, kana and mora, bunsetsu and morpheme boundaries | `fugashi` |
+| `saplex.align` | Aligner wrappers, spelling-reading-token mapping, token onsets | `saplex.text` |
+| `saplex.datagen` | Prompts, text generation, TTS, timeline, quality gates, shards | `stream`, `text`, `align` |
+| `saplex.model` | Thinker wrapper (adapters, LoRA, rows), talker build and transplant | `torch`, `transformers`, `moshi` |
+| `saplex.train` | Datasets, losses, trainer, per-stage configs | `model`, `stream` |
+| `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
+| `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters |
+| `saplex.locks` | Pinned revisions, hashes and prices; `make doctor` | standard library only |
+
+Rules: `stream` and `locks` never import heavy dependencies, so their tests run anywhere.
+Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-line wrappers.
+
+## Repository layout
+
+```
+src/saplex/{stream,text,align,datagen,model,train,eval,serve,locks}/
+tests/<same tree>/            unit tests, deterministic, no GPU
+configs/                      yaml: persona, timeline, stages, talker, serving
+scripts/                      command-line entry points and issue tooling
+locks/                        code.json, models.json, prices.json
+third_party/awaken/           the authors' repository, pinned (git submodule), read-only
+reference/                    reference code from the design phase (ported by M0 tasks, then removed)
+docs/{spec,guide,logs,reports,decisions}/
+web/                          static demo site (M1b)
+```
+
+## Deployment view
+
+```mermaid
+flowchart TB
+    U[Visitor] -->|HTTPS| P[Static site + Turnstile]
+    P -->|POST /api/session| A[Admission, CPU]
+    A --- L[(Ledger<br/>transactions, unique keys)]
+    U -->|WSS with ticket| RL[Relay, CPU]
+    RL -->|WSS + proxy auth token| G[GPU worker<br/>max 1 container<br/>not public]
+    G --- V[(Model volume)]
+    A -. start only after the reservation commits .-> G
+```
+
+The GPU entry point is never public. See `07-serving.md`.

@@ -1,0 +1,67 @@
+# 04 Thinker and its training
+
+## Components
+
+| Part | Shape | Trained in | Init |
+|---|---|---|---|
+| Backbone | Qwen3-Omni-30B-A3B-Instruct thinker text decoder, 48 layers, hidden 2048 | never | public weights |
+| Token embedding, LM head | 151,936 x 2048 | never | public weights |
+| Audio adapter (`user_codebook_emb`, `user_in_proj`) | 8 x 2049 rows x 4096, summed; Linear 4096 -> 2048 with bias | stages 1, 3b+ | N(0, 0.02); default Linear [Inferred] |
+| Fusion `proj` | Linear 4096 -> 2048, **no bias**, fp32 | 3b+ | `[I, I]` (equals user + previous token) [Paper] |
+| `pin` | 17 x 2048 input rows, fp32 | 2+ | PAD row zero [Paper]; others mean of embeddings [Inferred] |
+| `pout` | 17 x 2048 output rows, fp32 | 2+ | mean of LM head rows [Inferred] |
+| LoRA | rank 16, alpha 32, dropout 0.05 on q/k/v/o of all 48 layers | 2+ | A kaiming, B zero [Code] |
+
+Parameter check: 8 x 2049 x 4096 + (4096 x 2048 + 2048) = 75.53M; 4096 x 2048 = 8.39M; LoRA 13.37M.
+Checkpoint keys match the authors' format so their inference engine loads our weights:
+`pin, pout, proj.weight, user_codebook_emb.weight, user_in_proj.{weight,bias}, lora.*`.
+
+Input layout: `<|im_start|>system\n{persona}<|im_end|>\n` prefilled as token embeddings, then one position per
+frame. Output: frozen LM head logits with the 17 rows replaced by `h @ pout.T`.
+
+## Stages
+
+| Run | Input format | Trains | Data | LR | Batch / steps | Loss |
+|---|---|---|---|---|---|---|
+| 1a read-out | transcription prompt + audio + transcript | audio adapter | 18,000 windows | 1e-4 | 16 / 2,000 | transcript NLL |
+| 1b distill | spoken question -> Japanese answer; same answering prompt for teacher (original ear) and student (new ear) | audio adapter | 4,000 questions | 1e-4 | 8 x 2 acc / 733 | tau^2 KL(teacher, student), tau 1.5, teacher answer positions |
+| 2 pauses | single stream: system + user audio + assistant (fed in, label out) | LoRA, 15 rows | 3,000 single turns | LoRA 1e-4, rows 1e-3 | 8 / 1,125 | CE |
+| 3a transfer | two channels, digital silence outside the question | LoRA, 17 rows; `proj` frozen at [I, I] | same 3,000 | same | 8 / 1,125 | Eq. 9, beta 0.8, ref = stage 2 |
+| 3b multi-turn | two channels + room tone | + `proj`, + audio adapter | 12,000 dialogues | LoRA 1e-5, rows and `proj` 1e-4, adapter 5e-5, cosine, 3% warmup | 12 / 1,000, 2,048 frames | Eq. 9, beta 0.4, ref = 3a |
+| 4a barge-in | same | same | 36,000 | same | 12 / 3,000 | Eq. 9, beta 0.4, ref = 3b |
+| 4b backchannel | same | same | 42,000 | same | 12 / 3,000, 2,560 frames | Eq. 9, beta 0.4, ref = 4a |
+
+AdamW, betas (0.9, 0.95), no weight decay, gradient clip 1.0. Backbone bf16; `proj`, `pin`, `pout` fp32.
+GPU-hour figures in the plan are projections; measure seconds per step on the first 100 to 200 steps.
+
+## Loss (stage 3 onward)
+
+```
+L = sum_t w[cls_t] CE(z_t, label_t) / sum_t w[cls_t]
+  + beta * mean over word-piece positions of KL(p_ref || p_student)
+w: PAD 0.3, SS and SE 1.5, word pieces 1.5 in 3a then 1.0, pause 1.0 [Inferred]
+KL vocabulary: renormalized after removing the 17 special rows [Inferred]
+```
+
+Rules (pseudo-code in `design-plan.md` Appendix C.2):
+
+- Count denominators from the labels of the whole accumulation window first; each micro-batch back-propagates
+  `ce_num / ce_den_total + beta * kl_sum / kl_cnt_total`. A window with no loss-carrying frame makes no update.
+  A batch without word pieces (all PAD is a valid silence example) contributes zero KL, never NaN.
+- The reference model runs in eval mode without gradients. Reference and student are matched by dialogue,
+  turn and running word-piece index, never by a shared time mask (their layouts differ in 3a). Assert that the
+  target tokens at matched positions are equal.
+- Project to the vocabulary only at positions that need it (all-position logits at B 12, T 2,048 are 7.47 GB in
+  bf16, per model).
+
+## Checks built into the trainer
+
+- Freeze verification: optimizer parameter groups list exactly the trainable names of the stage, and frozen
+  parameters have no gradient after a backward pass.
+- Causality: rewriting inputs after a random frame leaves earlier logits unchanged; streaming equals
+  teacher-forced replay.
+- State reset between examples: KV cache, codec state, grammar state.
+- `proj = [0, I]` makes the user-audio contribution vanish (the paper's failure case, kept as a test).
+- 1a gate: character error rate through the new ear at most 5 points worse than the original ear.
+- 1b negative control: swapping in another question's audio must sharply lower accuracy.
+- After 3b: the model answers facts stated only in the user's audio.

@@ -1,0 +1,52 @@
+# 08 Costs, licenses, risks, human checkpoints
+
+## Spending tranches (expected case, 20% contingency included)
+
+| Tranche | Scope | Allowance |
+|---|---|---|
+| 1 | M0 to M2: verification, pilot data, talker v0, stages 1 and 2, baseline demo stack | about $460 |
+| 2 | Production data, first run of stages 3 and 4, talker v1, one evaluation pass | about $790 |
+| 3 | Second full training run, re-evaluation, switch-over tests | about $580 |
+
+Total about $1,830 expected ($1,140 to $2,630). GPU hours are projections from the paper, not measurements.
+Hourly prices used (GPU + CPU + memory, no region): H200 $5.88, B200 $8.89, A100-80 $3.58, H100 $5.18,
+RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06. Host memory is unmeasured (H200 with 192 GiB: $6.90).
+
+## Licenses (recheck on the model card of the revision actually used)
+
+| Asset | Terms | Use here |
+|---|---|---|
+| Qwen3-Omni-30B-A3B-Instruct | Apache-2.0 | frozen base, reply generation, teacher |
+| Mimi | weights CC-BY 4.0 | codec |
+| Authors' inference code | Apache-2.0 | vendored read-only, small patches |
+| Authors' English weights and voice prompt | license undecided; research is the stated intended use | private verification in M0 only, if no term rules it out; never an initialization, never redistributed |
+| LLM-jp-Moshi-v1 | Apache-2.0 | talker initialization, baseline engine |
+| Qwen3-TTS, Qwen3-ASR, Qwen3-ForcedAligner | Apache-2.0 | data generation and checks |
+| Gemma 4 | Apache-2.0 | user simulator, judges |
+| Common Voice Japanese 27.0 | CC0; no speaker identification, no re-hosting | stage 1a real speech; keep IDs and hashes only |
+| ReazonSpeech, J-CHAT | restricted purposes | not used by default |
+| Haru-4B, KABURI-TTS | Apache-2.0 (code and weights) | optional baseline; optional overlap data |
+| M3-DuplexBench code | LICENCE.pdf unread | not used until confirmed |
+
+This project's authors are not lawyers. The human confirms every license before a public release.
+
+## Top risks
+
+| # | Risk | First signal | Response |
+|---|---|---|---|
+| R1 | Stream format misread (training code unpublished) | M0-02..05 replay tests, M0-11 diagnosis | fix the convention; stay self-consistent |
+| R2 | Pause prediction is harder in Japanese | stage 2 +-1 accuracy | more stage 2 data; talker jitter training |
+| R3 | Talker misreads kanji | talker v0 kana CER and listening | coverage sentences; longer lead; canonicalizer |
+| R4 | Ear trained on synthetic speech degrades on real microphones | stage 1a CER on Common Voice | more real speech; noise augmentation |
+| R5 | Memory and cold start make the demo expensive | M0-10 measurements | opening hours; reduction experiments; keep the baseline demo |
+| R11 | Cost attacks on the demo | ledger jump; a start without a ticket | proxy auth, relay, layered limits |
+| R13 | Effort overrun | M1 takes more than 6 weeks | ship M1b, then the M2 half-duplex demo |
+
+## Human checkpoints (only the owner; handed over as `docs/guide/AUTOPILOT.md` says)
+
+1. Before M0-09: provider account, tokens, workspace budgets; confirm the terms of every model to download.
+2. M0-10, M1-03, M1-14, M2-08 and every gate review: listening.
+3. Before each tranche: approve the gate review and the planned spend.
+4. Before any public deployment (M1b-05, M1b-08, M6-01, M6-04): approve the page text, limits and the model named on it.
+5. Any recording of volunteers: written consent with scope (training, evaluation, public playback).
+6. Decisions left open in `design-plan.md` section 15 (agent name and voice, monthly cap, region, weight release).
