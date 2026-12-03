@@ -18,8 +18,8 @@ SILENCE, _ = build_agent_turn(W[:3], [10, 11, 31], {2: 1}, [False, False, True],
 def cut(rows, lo):
     """The cut whose SS may come on frame `lo` at the earliest, whether the user's start or the cut time sets
     that frame. What is left of the turn replays without a violation (I10)."""
-    result = cut_for_barge_in(rows, lo - 2, lo - 9, SPEC)  # lo = u0_f + 2
-    assert cut_for_barge_in(rows, lo - 9, lo, SPEC) == result  # lo = c_f
+    result = cut_for_barge_in(rows, lo - 2, lo - 1, SPEC)  # lo = u0_f + 2, one frame after c_f
+    assert cut_for_barge_in(rows, lo - 3, lo, SPEC) == result  # lo = c_f, one frame after u0_f + 2
     if result[0] is not None:
         assert replay(*to_arrays(result[0], result[0][-1][0] + 1, SPEC), SPEC) == []
     return result
