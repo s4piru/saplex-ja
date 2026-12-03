@@ -106,8 +106,19 @@ def test_a_control_message_has_at_most_1024_bytes():
     assert unpack_control(hello(fits))["ticket"] == "t" * fits
     with pytest.raises(ValueError, match="at most 1024 bytes"):
         unpack_control(hello(fits + 1))
-    with pytest.raises(ValueError, match="at most 1024 bytes"):  # bytes, not characters
-        unpack_control(json.dumps(HELLO | {"ticket": "あ" * (fits // 3 + 1)}, ensure_ascii=False))
+    with pytest.raises(ValueError, match="at most 1024 bytes"):  # bytes, not characters: U+3042 has three
+        unpack_control(json.dumps(HELLO | {"ticket": "\u3042" * (fits // 3 + 1)}, ensure_ascii=False))
+
+
+def test_a_text_nested_deeper_than_the_interpreter_follows_is_refused(monkeypatch):
+    # Where the interpreter gives up depends on its version (Python 3.12 parses 1024 brackets and gives up before
+    # 100 000), so the test raises the error itself.
+    def loads(text):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(json, "loads", loads)
+    with pytest.raises(ValueError, match="one flat JSON object"):
+        unpack_control('{"type": "end"}')
 
 
 def test_an_error_never_quotes_the_message_because_it_may_hold_a_ticket():
