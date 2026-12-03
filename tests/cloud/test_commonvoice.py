@@ -99,6 +99,15 @@ def test_tables_are_read_without_quoting():
     ]
 
 
+def test_table_that_is_not_utf8_does_not_leave_with_the_error():
+    table = tsv(COLUMNS.split(), ROWS).encode()
+    with pytest.raises(RuntimeError, match=f"a table is not UTF-8 at byte {len(table)}") as error:
+        commonvoice.rows(table + b"\xff")
+    assert error.value.__cause__ is None and error.value.__suppress_context__  # the first error holds the table
+    sent = str(error.value) + repr(error.value) + pickle.dumps(error.value).decode(errors="replace")
+    assert not any(row["client_id"] in sent or row["sentence"] in sent for row in ROWS)
+
+
 def order(row):
     return digest(f"M0-12:{row['path']}".encode())
 

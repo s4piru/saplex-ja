@@ -136,7 +136,11 @@ def read_members(archive, names) -> dict[str, bytes]:
 
 def rows(data) -> list[dict]:
     """The rows of a TSV file of Common Voice. It is written without quoting: a sentence may start with a quote."""
-    return list(csv.DictReader(io.StringIO(data.decode("utf-8")), delimiter="\t", quoting=csv.QUOTE_NONE))
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:  # the error holds the whole table, and a job sends its error to the caller
+        raise RuntimeError(f"a table is not UTF-8 at byte {error.start}") from None
+    return list(csv.DictReader(io.StringIO(text), delimiter="\t", quoting=csv.QUOTE_NONE))
 
 
 def select(test, count) -> list[dict]:
