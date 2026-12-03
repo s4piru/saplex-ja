@@ -111,12 +111,39 @@ file; its `revision` and `size` are kept for the download and the report and are
   root. The command prints the lines to stderr and exits with status 1 if there are any, so `make doctor` fails.
 - A cloud job calls `verify` with `models.json` and the mounted volume before it does anything else, and does
   not start if a line comes back.
+- `scripts/fetch_models.py` writes `models.json` from what its fetch job hashed on the volume. Its second command
+  runs `verify` in a function that mounts the volume: `modal run scripts/fetch_models.py::verify`.
 
 `locks/prices.json` holds the unit prices of the provider with the date and the source of the price list: one
 GPU of each kind, one physical CPU core and one GiB of memory, in USD per second. The list shows prices per hour
 and bills per second, so a price is written as the exact quotient `"4.99/3600"` (the H200), never as a rounded
 decimal. An hourly price of `08-costs-licenses-risks.md` is 3600 times the sum over its host: one GPU, its cores
 and its GiB of memory (`tests/test_locks.py` checks each one).
+
+## Model volume and cloud jobs
+
+`saplex.cloud.volume` is the one place that names the volume and what is on it.
+
+| Name | Value |
+|---|---|
+| `NAME` | `saplex-models`, a Modal Volume |
+| `MOUNT` | `/models` |
+| `HF_HOME` | `/models/huggingface`: a Hugging Face cache, so a path of `models.json` is `huggingface/hub/models--<org>--<name>/snapshots/<commit>/<file>` |
+| `MODELS` | model repository -> pinned commit; `ONLY` names the files of a repository that is not taken whole |
+
+`refs/main` of every repository in the cache holds its pinned commit. A job that loads a model mounts the volume
+read-only and sets `HF_HOME` to the value above and `HF_HUB_OFFLINE=1`; a library that asks for the branch `main`
+then gets the pinned snapshot and nothing is downloaded.
+
+Rules for every cloud job (`docs/guide/WORKFLOW.md`, section 7):
+
+- The caller sets an absolute deadline once (seconds since the epoch) and passes it as an argument; the job calls
+  `check_deadline(deadline)` when it starts and between its steps. The timeout of the provider counts each attempt
+  separately, so it is only the backstop.
+- A job that costs money when it runs twice calls `claim(marker, commit)` first, with a marker path that contains
+  its run ID on a volume it may write, and with the commit of that volume. Modal starts a preempted or crashed
+  input again by itself whatever `retries` says; the second start finds the marker and raises.
+- `retries=0`, an explicit `timeout`, no region, nothing non-preemptible.
 
 ## Deployment view
 

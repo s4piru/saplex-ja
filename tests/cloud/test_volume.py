@@ -272,3 +272,7 @@ def test_fill_replaces_the_rows_of_the_table_and_nothing_else():
     assert volume.fill(empty, RESULT, "2026-12-03") == filled
     assert volume.fill(filled.replace("org/one", "org/old"), RESULT, "2026-12-03") == filled
     assert volume.fill(f"{volume.TABLE}| old |\n", RESULT, "2026-12-03") == volume.TABLE + rows
+
+
+def test_table_of_the_report_is_the_one_the_script_fills():
+    assert volume.TABLE in (ROOT / "docs" / "reports" / "M0-09-models.md").read_text(encoding="utf-8")
