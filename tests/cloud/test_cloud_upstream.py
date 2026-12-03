@@ -137,7 +137,10 @@ if not loop:
 assert sys.argv[1:3] == ["--format=csv,noheader,nounits", "--query-gpu=memory.used"]
 lines = os.environ.get("STAND_IN_SMI", "1000,3000,2000").split(",")
 while True:
-    print(lines.pop(0) if len(lines) > 1 else lines[0], flush=True)
+    line = lines.pop(0) if len(lines) > 1 else lines[0]
+    if line == "end":
+        raise SystemExit(255)
+    print(line, flush=True)
     time.sleep(int(loop[0].split("=")[1]) / 1000)
 """
 
@@ -258,6 +261,21 @@ def test_sampling_raises_what_stopped_its_reader(authors, tmp_path, monkeypatch)
         until(lambda: rows)
         time.sleep(0.1)
     assert [row[1] for row in rows] == [1000]
+
+
+def test_sampling_raises_when_the_sampler_ended_by_itself(authors, tmp_path, monkeypatch):
+    started, popen = [], subprocess.Popen
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda *args, **options: started.append(popen(*args, **options)) or started[-1]
+    )
+    monkeypatch.setenv("STAND_IN_SMI", "1000,2000,end")
+    with pytest.raises(RuntimeError, match="nvidia-smi ended with status 255 after 2 rows"):
+        with upstream.sampling(tmp_path):
+            until(lambda: started[0].poll() is not None)
+    # an error of the block itself is not hidden by the end of the sampler
+    with pytest.raises(KeyError, match="of the block"), upstream.sampling(tmp_path):
+        until(lambda: started[1].poll() is not None)
+        raise KeyError("of the block")
 
 
 def serving(tmp_path):

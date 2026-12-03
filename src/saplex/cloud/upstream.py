@@ -109,7 +109,8 @@ def sampling(cache):
 
     A row is the time, the MiB in use on the GPU as `nvidia-smi` prints them, `sample()`, and the number of entries
     in the compiler's folder `cache`, whose first entry marks the start of the first compilation. What stops the
-    reader of the rows is raised when the block ends.
+    reader of the rows is raised when the block ends, and so is an end of `nvidia-smi` by itself: the rows would
+    cover a part of the block only.
     """
     rows = []
 
@@ -122,9 +123,12 @@ def sampling(cache):
         reading = pool.submit(read, smi.stdout)
         try:
             yield rows
+            status = smi.poll()
         finally:
             smi.kill()
         reading.result()
+        if status is not None:
+            raise RuntimeError(f"nvidia-smi ended with status {status} after {len(rows)} rows")
 
 
 @contextmanager
