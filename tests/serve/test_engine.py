@@ -14,17 +14,19 @@ SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md
 FRAME = 1920
 ABOVE = float(np.nextafter(np.float32(1 / 32), np.float32(1)))  # the smallest float32 above the threshold of the fake
 
-# The test conversation: the level of each input frame, and whether the fake answers it. Seven frames, not five or
-# ten: the tone is back at phase zero every five frames (176 cycles), so a clock that `start` did not reset would
-# go unnoticed after a conversation of that length.
-LEVELS = (0.0, 0.5, 0.5, 0.03, 1.0, 0.5, 0.0)
-ANSWERED = (False, True, True, False, True, True, False)
+# The test conversation: the level of each input frame, and whether the fake answers it. It begins in silence and
+# ends on an answered frame, and backwards it does the opposite. Eight frames, not five or ten: the tone is back at
+# phase zero every five frames (176 cycles), so a clock that `start` did not reset would go unnoticed after a
+# conversation of that length.
+LEVELS = (0.0, 0.5, 0.5, 0.03, 1.0, 0.0, 0.5, 0.5)
+ANSWERED = (False, True, True, False, True, False, True, True)
+BACKWARDS = LEVELS[::-1]
 
 
-def converse(engine, seed=0):
-    """Run the test conversation and return the agent audio of all its frames."""
+def converse(engine, levels=LEVELS, seed=0):
+    """Run one conversation, a frame of constant level per entry, and return the agent audio of all its frames."""
     engine.start(seed)
-    return np.concatenate([engine.step(np.full(FRAME, level, np.float32)).pcm for level in LEVELS])
+    return np.concatenate([engine.step(np.full(FRAME, level, np.float32)).pcm for level in levels])
 
 
 def test_base_declares_the_interface_exactly_as_spec_07_writes_it():
@@ -66,13 +68,14 @@ def test_the_level_of_a_frame_is_its_peak_and_the_threshold_is_1_over_32(positio
     assert engine.step(frame).pcm.any() == answered
 
 
-def test_start_clears_all_state_so_two_conversations_give_identical_output():
+@pytest.mark.parametrize("earlier", [LEVELS, BACKWARDS])
+@pytest.mark.parametrize("later", [LEVELS, BACKWARDS])
+def test_start_clears_all_state_so_two_conversations_give_identical_output(earlier, later):
     engine = FakeEngine()
     engine.open()
-    first, second = converse(engine), converse(engine)
+    converse(engine, earlier)
+    assert np.array_equal(converse(engine, later), converse(FakeEngine(), later))  # as on a new engine
     engine.close()
-    assert first.any()  # the conversation is not silent
-    assert np.array_equal(first, second)
 
 
 def test_the_fake_engine_is_fully_deterministic():
