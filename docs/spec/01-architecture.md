@@ -126,7 +126,7 @@ and its GiB of memory (`tests/test_locks.py` checks each one).
 
 ## Model volume and cloud jobs
 
-`saplex.cloud.volume` is the one place that names the volume and what is on it.
+`saplex.cloud.volume` is the one place that names the two volumes and what is on the model volume.
 
 | Name | Value |
 |---|---|
@@ -134,6 +134,8 @@ and its GiB of memory (`tests/test_locks.py` checks each one).
 | `MOUNT` | `/models` |
 | `HF_HOME` | `/models/huggingface`: a Hugging Face cache, so a path of `models.json` is `huggingface/hub/models--<org>--<name>/snapshots/<commit>/<file>` |
 | `MODELS` | model repository -> pinned commit; `ONLY` names the files of a repository that is not taken whole |
+| `RUNS` | `saplex-runs`, the Modal Volume that jobs write: the marker of an attempt, and outputs that are larger than a return value, below `<TASK-ID>/<run id>/`. The first job that names it creates it |
+| `RUNS_MOUNT` | `/runs` |
 
 `refs/main` of every repository in the cache holds its pinned commit. A job that loads a model mounts the volume
 read-only and sets `HF_HOME` to the value above and `HF_HUB_OFFLINE=1`; a library that asks for the branch `main`
@@ -146,7 +148,8 @@ Rules for every cloud job (`docs/guide/WORKFLOW.md`, section 7):
   separately, so it is only the backstop.
 - A job that costs money when it runs twice calls `claim(marker, commit)` first, with a marker path that contains
   its run ID on a volume it may write, and with the commit of that volume. Modal starts a preempted or crashed
-  input again by itself whatever `retries` says; the second start finds the marker and raises.
+  input again by itself whatever `retries` says; the second start finds the marker and raises. A job that mounts
+  the model volume read-only puts its marker on the volume of the runs.
 - `retries=0`, an explicit `timeout`, no region, nothing non-preemptible.
 - At its start a job calls, in this order, `claim` (if it costs money when it runs twice), `check_deadline`, and
   `verify` (if it loads a model, see Locks).

@@ -14,6 +14,8 @@ from saplex.locks import sha256
 NAME = "saplex-models"
 MOUNT = "/models"
 HF_HOME = f"{MOUNT}/huggingface"  # a job that loads a model sets HF_HOME to this and HF_HUB_OFFLINE to 1
+RUNS = "saplex-runs"  # the volume that jobs write: attempt markers and outputs, below <TASK-ID>/<run id>/
+RUNS_MOUNT = "/runs"
 
 # Model repository -> pinned commit, read from the Hugging Face API on 2026-12-02. The owner confirmed the terms of
 # every one of them; nothing else is downloaded.
