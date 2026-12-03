@@ -14,6 +14,8 @@ from saplex.locks import sha256
 NAME = "saplex-models"
 MOUNT = "/models"
 HF_HOME = f"{MOUNT}/huggingface"  # a job that loads a model sets HF_HOME to this and HF_HUB_OFFLINE to 1
+RUNS = "saplex-runs"  # the volume for what a job writes: its attempt marker and its outputs
+RUNS_MOUNT = "/runs"  # a run writes below RUNS_MOUNT/<task>/<run id>/
 
 # Model repository -> pinned commit, read from the Hugging Face API on 2026-12-02. The owner confirmed the terms of
 # every one of them; nothing else is downloaded.
@@ -37,6 +39,11 @@ SMOKE_BYTES = 20_000_000  # a smoke run takes no larger file
 TABLE = (
     "| Repository | Revision | Files | Bytes | License lines of the model card | Checked |\n|---|---|---|---|---|---|\n"
 )
+
+
+def snapshot(repo):
+    """The directory in the cache on the volume that holds the files of `repo` at its pinned commit."""
+    return Path(HF_HOME, "hub", "models--" + repo.replace("/", "--"), "snapshots", MODELS[repo])
 
 
 def check_deadline(deadline):

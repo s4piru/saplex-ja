@@ -18,6 +18,9 @@ cloud = ["modal>=1.7,<1.8"]
 fetch = ["huggingface_hub==1.14.0"]
 tokenizer = ["tokenizers>=0.22,<0.24"]  # for scripts/density_sim.py; make setup does not install it
 upstream = ["torch>=2.7,<2.9"]  # the range third_party/awaken declares; for the marker `upstream`, not in `make setup`
+# The baseline engine saplex.serve.engines.llm_jp_moshi, the image of scripts/measure_baseline.py and the marker
+# `moshi`; not in `make setup`. The versions are those of the authors' lock file.
+moshi = ["moshi==0.2.13", "torch==2.8.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -28,9 +31,10 @@ pythonpath = ["src", "scripts"]
 markers = [
   "gpu: needs a GPU (never run in CI)",
   "upstream: needs third_party/awaken and torch",
+  "moshi: needs the extra moshi (the baseline engine on the CPU, with stand-ins for its weights)",
   "slow: takes more than 10 s",
 ]
-addopts = "-m 'not gpu and not upstream'"
+addopts = "-m 'not gpu and not upstream and not moshi'"
 
 [tool.ruff]
 line-length = 120
