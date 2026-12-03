@@ -19,6 +19,16 @@ make check
 
 No GPU is needed until task M0-09. GPU work runs on rented cloud instances (Modal) under explicit budgets.
 
+The authors' code is the git submodule `third_party/awaken` (read-only), pinned in `locks/code.json`. A fresh
+clone holds an empty directory there until the submodule is fetched:
+
+```
+git submodule update --init   # once per checkout
+make doctor                   # the checkout against locks/code.json; fails while the submodule is missing
+```
+
+`make setup` and `make check` do not need the submodule.
+
 ## License
 
 Code: Apache-2.0 (`LICENSE`, `NOTICE`). Models, datasets and voices keep their own terms; see

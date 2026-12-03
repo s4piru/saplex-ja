@@ -106,6 +106,8 @@ file; its `revision` and `size` are kept for the download and the report and are
 
 - `make doctor` runs `python -m saplex.locks` in the checkout: `verify` with `code.json` and the repository
   root. The command prints the lines to stderr and exits with status 1 if there are any, so `make doctor` fails.
+  `code.json` pins `third_party/awaken`, so a fresh clone needs `git submodule update --init` first: a submodule
+  that was not fetched is reported as missing.
 - A cloud job calls `verify` with `models.json` and the mounted volume before it does anything else, and does
   not start if a line comes back.
 
