@@ -26,7 +26,7 @@ sequenceDiagram
         A->>G: warm up (only now)
         V->>A: poll status
         A-->>V: ready + single-use ticket (60 s)
-        V->>R: WSS /ws?ticket
+        V->>R: WSS /ws, then hello with the ticket
         R->>G: WSS with proxy auth token
         Note over V,G: conversation, at most 180 s
         R->>L: settle actual seconds, release slot
@@ -68,9 +68,128 @@ Japanese profile). `start` must leave no state from the previous conversation (a
   first_sample`, then mono PCM16LE at 24 kHz. Uplink packets carry 480 samples (20 ms).
 - JSON control: client `hello{v, ticket}`, `end`; server `ready{engine, revision, frame_samples, deadline}`,
   `token{frame, id, kind, text}`, `closed{reason}`.
-- The relay closes on a gap or duplicate in `seq`, when the oldest unread input is more than 400 ms old,
+- The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 400 ms old,
   at the deadline, after 45 s without user speech, and on any engine error. It never replays late input fast.
 - The End button stops local playback and capture immediately, without waiting for the model.
+
+### Messages
+
+Audio is a binary WebSocket message, control a text message. `saplex.serve.protocol` packs and unpacks both; its
+test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the web client read too.
+
+- **Audio.** Each direction numbers its packets from `seq` 0, and `first_sample` is the place of the first sample
+  of the packet in the stream of its direction, counted from 0. A mic packet has exactly 480 samples, so its
+  `first_sample` is `480 * seq`. An agent packet carries the audio of one step of the engine, `frame_samples`
+  samples, so its `first_sample` is `frame_samples * seq`. A sample `x` of the engine (full scale is 1.0) goes on
+  the wire as the integer nearest to `32768 * x`, limited to -32768..32767; a sample `s` of the wire is
+  `s / 32768` for the engine.
+- **Control.** One JSON object: `type` names the message and the other keys are its fields, for example
+  `{"type": "hello", "v": 1, "ticket": "..."}`. The relay refuses a message of a client with a key missing or a
+  key too many.
+
+  | Message | Fields |
+  |---|---|
+  | `hello` | `v`: 1, the version of the protocol. `ticket`: the string that admission issued; it travels here, never in the URL |
+  | `end` | none |
+  | `ready` | `engine`, `revision`: the name of the engine and the revision of its weights. `frame_samples`: of the engine. `deadline`: seconds from this message until the relay ends the session |
+  | `token` | `frame`: the `seq` of the agent packet of the same step, which is sent just before. `id`, `kind`: `token` and `kind` of that step. `text`: the token as text, for display |
+  | `closed` | `reason`: why the relay closes the connection, one of the reasons under "A connection" |
+
+- **Size.** No message of a client is longer than 1024 bytes (a mic packet has 976). The server that hosts the
+  relay is set to refuse longer ones, and the relay refuses a longer control message.
+
+### A connection
+
+1. **Origin.** The relay answers the WebSocket handshake with HTTP 403 unless the `Origin` header is exactly one of
+   the allowed origins.
+2. **Hello.** The first message is `hello`, within 10 s of the handshake.
+3. **Ticket.** The relay redeems the ticket, which takes it out of use, and checks that the lease of the ticket
+   still holds the slot: its epoch is the epoch of the slot. The seconds of the session count from here.
+4. **Start.** `engine.start(seed)` with the epoch of the lease as the seed, then `ready`.
+5. **Conversation.** The browser sends mic packets from the moment it has `ready`, each one when its 20 ms are
+   captured. Audio that was captured earlier and is sent in one go arrives late by its length (see Pacing). For
+   every frame that the engine reads, the relay sends one agent packet and, if the step gave a token, one `token`.
+6. **Close.** The relay sends `closed{reason}` and closes with code 1000. It ends a connection that it accepted in
+   no other way: a close without `closed` means that the connection or the relay broke.
+
+| `reason` | The relay closes when |
+|---|---|
+| `end` | the browser sent `end` |
+| `deadline` | the seconds of the session are over (the cap of 180 s) |
+| `silence` | 45 s have passed since the last mic packet with a sample beyond ±1024, which is 1/32 of full scale or about -30 dBFS (since step 3 if there was none) |
+| `sequence` | a mic packet does not carry the next `seq` and the next `first_sample`: a gap or a duplicate |
+| `stale` | input is still unread 400 ms after it was due (see Pacing) |
+| `protocol` | a message has no place: a first message other than `hello` of version 1, or later anything but a mic packet of 480 samples and `end` |
+| `ticket` | no message came within the 10 s of step 2, the ticket is unknown, expired or used, or its lease has lost the slot |
+| `engine` | `start` or `step` of the engine raised |
+
+### Pacing
+
+The mic stream is the clock of the session: sample `n` is due at `origin + n / 24000`, where `origin` is the
+smallest `arrival - first_sample / 24000` over the packets received so far (the packet that travelled fastest
+sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pacing.md`.
+
+- **Stale input.** The relay closes when the oldest sample that the engine has not read was due 400 ms ago. The
+  delay counts wherever it arises: in the network, in a queue of the server, in an engine slower than real time.
+  Time that the browser itself loses counts too: a capture that stalls, or a clock that runs slow (0.1 % is
+  180 ms in 180 s).
+- **No fast replay.** The engine reads one frame per frame time (80 ms for 1920 samples), never sooner. When it
+  has to wait for input, the frame times count on from the arrival of that input, and when a step and its sends
+  take longer than a frame time, from the moment these are over: lost time is not made up, and input that came
+  late is read equally late until the session ends.
+- **Bounded buffer.** Unread input waits in a ring of 400 ms and one packet (10 080 samples). A browser that sends
+  faster than real time moves `origin` back, so its input is stale as soon as more than 400 ms are unread.
+
+## Relay interface
+
+`saplex.serve.relay` is an ASGI app for WebSocket connections and needs no web framework. Admission and the ledger
+reach it only through the arguments below: the tests of the relay pass small fakes, M1b-04 passes the real ones.
+
+```python
+@dataclass(frozen=True)
+class Grant:
+    """What a redeemed ticket grants: one session on a lease of the ledger."""
+
+    lease: str  # id of the lease, handed back to `ended`
+    epoch: int  # epoch of the slot when the lease claimed it
+    seconds: float  # the session ends this long after the ticket was redeemed
+
+
+def relay_app(
+    engine: Engine,
+    *,
+    revision: str,
+    token_text: Callable[[int], str],
+    origins: Collection[str],
+    redeem: Callable[[str], Grant | None],
+    slot_epoch: Callable[[], int],
+    ended: Callable[[str, str, float], None],
+):
+    """Return the ASGI WebSocket app of the relay for `engine`, which the caller opens and closes.
+
+    revision    revision of the weights of the engine, shown on the page next to `engine.name`
+    token_text  the text of a token of the engine, for display
+    origins     the values of the Origin header that may connect
+    redeem      takes a ticket out of use and returns its grant, or None if the ticket is unknown, expired or used
+    slot_epoch  returns the epoch that the slot of the ledger has now
+    ended       is told once after every session: the lease, why the session ended and how many seconds it lasted
+    """
+```
+
+- The relay calls, in this order: `redeem(ticket)`, `slot_epoch()`, `engine.start(grant.epoch)`, `engine.step`
+  once per frame, `ended(lease, reason, seconds)`. Only then does it tell the browser.
+- `ended` is called exactly once for every grant whose epoch is the epoch of the slot, whatever ends the session.
+  `reason` is a reason of `closed`, or `disconnect` (the browser went away) or `error` (the relay itself failed;
+  the exception goes on to the server), and `seconds` counts from the redemption. A grant with another epoch
+  starts nothing and `ended` does not hear of it: the ledger has given the slot to a later lease.
+- `Grant.seconds` is a duration, and every time of the relay is on the monotonic clock of the event loop: the
+  relay never reads the wall clock, and a test runs it on a fake clock. Admission sets `seconds` to the cap of
+  180 s, or to what is left of the lease if that is less.
+- The callables and `engine.step` are plain functions that run on the event loop: while one of them runs, nothing
+  else in the process does, and a session cannot end before a step returns. The relay reads input and checks
+  `stale` and `silence` between its sends: while a send to the browser does not return (a browser that has
+  stopped reading), only the deadline ends the session. M1b-05 decides where the engine runs, mounts the app at
+  `/ws` and sets the limit of 1024 bytes per message in the server.
 
 ## Ledger
 

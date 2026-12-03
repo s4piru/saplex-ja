@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 
-def _sha256(path):
+def sha256(path):
     """Hex digest of the file at `path`; None if there is no file."""
     if not path.is_file():
         return None
@@ -36,7 +36,7 @@ def verify(paths):
     problems = []
     for lock, root in paths.items():
         for name, record in json.loads(Path(lock).read_text(encoding="utf-8")).items():
-            key, read = ("sha256", _sha256) if "sha256" in record else ("revision", _revision)
+            key, read = ("sha256", sha256) if "sha256" in record else ("revision", _revision)
             found = read(Path(root, name))
             if found is None:
                 problems.append(f"{name}: missing")

@@ -13,7 +13,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M0-06 | Japanese text utilities | M0-01 | done | #27 |
 | M0-07 | Density simulation with the official tokenizer | M0-03, M0-06 | done | #31 |
 | M0-08 | Locks and doctor | M0-01 | done | #26 |
-| M0-09 | Cloud environment and model volume | M0-08 | todo | |
+| M0-09 | Cloud environment and model volume | M0-08 | done | #34 |
 | M0-10 | Run the upstream English demo and measure it | M0-09 | todo | |
 | M0-11 | Format diagnosis on the released model | M0-10, M0-05 | todo | |
 | M0-12 | Japanese behavior of the frozen model | M0-09, M0-06 | todo | |
@@ -37,7 +37,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1-16 | M1 gate review | M1-14 | todo | |
 | M1b-01 | Engine interface and fake engine | M0-01 | done | #25 |
 | M1b-02 | LLM-jp-Moshi engine and offline replay | M1b-01, M0-09 | todo | |
-| M1b-03 | Wire protocol and relay | M1b-01 | todo | |
+| M1b-03 | Wire protocol and relay | M1b-01 | done | #33 |
 | M1b-04 | Admission and ledger | M1b-03 | todo | |
 | M1b-05 | Cloud deployment of the stack | M1b-02, M1b-04 | todo | |
 | M1b-06 | Web client | M1b-03 | todo | |

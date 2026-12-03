@@ -720,7 +720,7 @@ Hypothesis (fixed in advance): this method, which uses a frozen 30B LLM, beats t
 [admission (lobby, CPU)]  ── ledger (a persistent store with transactions): reservations, the single slot, lease epoch, per-IP-hash counts
    │ ticket (HMAC-signed, valid 60 s, single use) + queue position
    ▼
-[relay (CPU)]  WSS /ws?ticket=…  checks the ticket, Origin and the slot's lease epoch, then connects to the GPU side
+[relay (CPU)]  WSS /ws, then hello{v, ticket}  checks the ticket, Origin and the slot's lease epoch, then connects to the GPU side
    │ WSS (with a Modal proxy auth token; not reachable from a browser directly)
    ▼
 [GPU worker: Modal class, max_containers=1, proxy auth required; L4 for the baseline model, H200 for the paper method]
@@ -869,7 +869,7 @@ Spending is released in three tranches, each opened only after the previous gate
 
 The GPU hours in this table are projections (the paper's values scaled by the Japanese data volume), not measurements. Measure seconds per step on the first 100 to 200 steps of each stage and fix the stage's reserved amount before the production run. Items to revise: step counts, the TTS acceptance rate (derive cost and time per accepted item from the first 100), host memory and evaluation time. Payments to volunteers are not included.
 
-Storage should fit in the free allowance of Modal Volumes (1 TiB a month): about 90 GB of models and about 150 GB of data.
+Storage should fit in the free allowance of Modal Volumes (1 TiB a month): about 110 GB of models (`docs/reports/M0-09-models.md`) and about 150 GB of data.
 
 ---
 
