@@ -343,8 +343,9 @@ Other facts from the runs:
   before a Japanese talker or a vocabulary mask is added. A paced frame leaves 11.1 to 17.2 ms of the 80 ms at
   the median and 7.7 to 14.7 ms at p90; the authors' talker takes 7.4 to 7.6 ms of a frame, the thinker 31.4 to
   33.2 ms, encoding 12.1 to 13.8 ms and decoding 11.4 to 13.8 ms. A talker that is slower than theirs takes the
-  difference out of that margin (M0-13 measures candidate D). The paced session is 3.6 to 5.5 ms slower at the
-  median than the unpaced one of the same container; the cause was not measured.
+  difference out of that margin (M0-13 measures candidate D). In the three starts of the full run the paced session
+  is 3.6 to 5.5 ms slower at the median than the unpaced one of the same container; in the smoke start (10 s of
+  input) there is no such difference (64.11 ms paced, 64.4 ms unpaced). The cause was not measured.
 - **The stall at frame 25.** Every paced session has two to four slow frames two seconds after its start, one of
   them 219 to 392 ms long, and no unpaced session has them. The server then runs behind until frame 39 to 82; in
   the third start 14 frames were answered more than 400 ms late. The place fits the authors' check of the
@@ -363,8 +364,8 @@ Other facts from the runs:
 - One session per start, of 44 to 47.5 s, fed from a recording through the loopback interface: no network, no
   browser, and nothing about a session of 180 s, in which the caches of the thinker and the talker are four times
   as long.
-- The sampler ran in the container during the sessions (`nvidia-smi` and three files of `/proc` every 0.5 s). What
-  it costs a frame was not measured; a server without it may be faster.
+- The sampler ran in the container during the sessions (`nvidia-smi`, two files of `/proc` and one directory
+  listing every 0.5 s). What it costs a frame was not measured; a server without it may be faster.
 - Memory is sampled every 0.5 s on the host and on the GPU: a shorter peak is missed. `MemTotal - MemFree` counts
   the pages of files, which the kernel can drop; the anonymous part is the floor.
 - One host shape only (8 to 24 cores, 128 to 192 GiB). Whether the load gets through with less memory, and whether
@@ -457,7 +458,8 @@ Open points for the owner:
 - The frame time of a session of 180 s, and of a server that no sampler runs next to.
 - Whether the stall at frame 25 is the check of the microphone, and whether the engine without the authors' server
   has it. M6 has to look before the relay's limit of 400 ms meets it.
-- Why a paced session is slower than an unpaced one.
+- Why the unpaced session was 3.6 to 5.5 ms faster at the median than the paced one in the three starts of the
+  full run and not in the smoke start.
 - Whether the link to `libcuda` that the wrapper prepares was needed: the compilation worked, and whether the link
   was made is not recorded.
 - The license of the three demo recordings is not stated apart from the repository. They are used as input inside
