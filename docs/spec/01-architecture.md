@@ -64,7 +64,7 @@ flowchart LR
 | Package | Responsibility | May import |
 |---|---|---|
 | `saplex.stream` | Token spec, grammar replay, group planner, stream builder, barge-in cut | standard library only |
-| `saplex.text` | Character classes, kana and mora, bunsetsu and morpheme boundaries | `fugashi` |
+| `saplex.text` | Character classes and the statistics of replies, the content mask over token bytes, the character error rate, kana and mora, bunsetsu and morpheme boundaries | `fugashi` |
 | `saplex.align` | Aligner wrappers, spelling-reading-token mapping, token onsets | `saplex.text` |
 | `saplex.datagen` | Prompts, text generation, TTS, timeline, quality gates, shards | `stream`, `text`, `align` |
 | `saplex.model` | Thinker wrapper (adapters, LoRA, rows), talker build and transplant | `torch`, `transformers`, `moshi`, `safetensors` |
@@ -72,13 +72,14 @@ flowchart LR
 | `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
 | `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters; `torch`, `moshi` and `sentencepiece` (the extra `moshi`) only inside the methods of `engines.llm_jp_moshi` |
 | `saplex.locks` | Pinned revisions, hashes and prices; `make doctor` | standard library only |
-| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job) and the volume of the runs; one attempt per run and the deadline of a cloud job; `upstream`: the authors' English demo, run as child processes and measured from outside | `locks`; `huggingface_hub` only inside the fetch job |
+| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job) and the volume of the runs; one attempt per run and the deadline of a cloud job; the Common Voice clips (pinned archive, download job, choice of the clips, manifest); `japanese`: the probe of the frozen thinker's Japanese (its three steps and the tables of its report); `upstream`: the authors' English demo, run as child processes and measured from outside | `locks`, `text`; `huggingface_hub` only inside the fetch job; `torch`, `transformers`, `soundfile` and `soxr` only inside the functions of `japanese` that run in the probe job |
 
 Rules: `stream` and `locks` never import heavy dependencies, so their tests run anywhere.
 Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-line wrappers.
 `cloud` never imports the provider's client: a script that defines a cloud job does (`pip install -e ".[cloud]"`,
 which needs Python 3.11 or newer because the Modal client 1.7 does not install on 3.10), so the tests of `cloud`
-need neither the client nor an account.
+need neither the client nor an account. What the image of a job installs is an extra of `pyproject.toml` that
+`make setup` leaves out (`fetch`, `thinker`); a test that needs such a package is skipped where it is absent.
 In `model`, the modules that only handle names, shapes and report text (`talker_keys`, `talker_report`) import
 nothing heavy and CI tests them. The modules that build or run a model (`talker_build`, `talker_bench`) import
 `torch`, `moshi` and `safetensors` (`pip install -e ".[moshi]"`); their tests carry the marker `moshi`, which the
@@ -90,7 +91,7 @@ default run deselects (`docs/decisions/0005-torch-tests.md`).
 src/saplex/{stream,text,align,datagen,model,train,eval,serve,cloud}/
 src/saplex/locks.py           compares the locks with the disk (make doctor)
 tests/<same tree>/            unit tests, deterministic, no GPU
-configs/                      yaml: persona, timeline, stages, talker, serving
+configs/                      persona_ja.txt (the system message); yaml: timeline, stages, talker, serving
 scripts/                      command-line entry points and issue tooling
 locks/                        code.json, models.json, prices.json
 third_party/awaken/           the authors' repository, pinned (git submodule), read-only
@@ -147,6 +148,11 @@ and its GiB of memory (`tests/test_locks.py` checks each one).
 | `MODELS` | model repository -> pinned commit; `ONLY` names the files of a repository that is not taken whole |
 | `snapshot(repo)` | the directory of that cache with the files of a repository at its pinned commit, for a job that loads a model by path |
 | `RUNS`, `RUNS_MOUNT` | `saplex-runs`, mounted at `/runs`: the volume a job writes to, below `/runs/<TASK-ID>/<run id>/` (attempt markers, outputs larger than a return value) |
+
+`saplex.cloud.commonvoice` names the third volume, `saplex-data` at `/data`: below `/data/common-voice-27.0-ja/` it
+holds the 200 chosen clips of Common Voice (`clips/<name>`) and their sentences (`references.json`). Only the
+download job writes it, and its command writes the manifest of the clips into the repository
+(`docs/reports/M0-12-clips.json`): names, ids, hashes and durations, no sentence and no speaker.
 
 `refs/main` of every repository in the cache holds its pinned commit. A job that loads a model mounts the volume
 read-only and sets `HF_HOME` to the value above and `HF_HUB_OFFLINE=1`; a library that asks for the branch `main`

@@ -17,9 +17,10 @@ and memory given in `design-plan.md` section 10.2), rounded to the cent.
 
 The host of the H200 is measured (`docs/reports/M0-10-english-baseline.md`): 8 cores and 128 GiB, $6.39 an hour.
 Loading the thinker holds 119.5 to 120.2 GiB of host memory at its peak, 54.9 to 55.6 GiB of it anonymous, and
-keeps about 8 cores busy; a host with less memory was not tried. The totals above were computed with 8 cores and
-64 GiB ($5.88): at $6.39 the 32 to 57 H200 hours of the plan cost $16 to $29 more, which the gate review of M0
-puts into the totals.
+keeps about 8 cores busy; a host with less memory was not tried. A job that loads the thinker alone with
+`from_pretrained` had a resident set of 119.9 GiB at its peak (`docs/reports/M0-12-japanese.md`). The totals above
+were computed with 8 cores and 64 GiB ($5.88): at $6.39 the 32 to 57 H200 hours of the plan cost $16 to $29 more,
+which the gate review of M0 puts into the totals. With 192 GiB, which no measured load needs, an H200 costs $6.90.
 
 ## Licenses (recheck on the model card of the revision actually used)
 
@@ -32,7 +33,7 @@ puts into the totals.
 | LLM-jp-Moshi-v1 | Apache-2.0 | talker initialization, baseline engine |
 | Qwen3-TTS, Qwen3-ASR, Qwen3-ForcedAligner | Apache-2.0 | data generation and checks |
 | Gemma 4 | Apache-2.0 | user simulator, judges |
-| Common Voice Japanese 27.0 | CC0; no speaker identification, no re-hosting | stage 1a real speech; keep IDs and hashes only |
+| Common Voice Japanese 27.0 | CC0; no speaker identification, no re-hosting | M0-12 probe and stage 1a real speech; the repository keeps clip names, sentence ids, hashes and durations only (`docs/decisions/0010-common-voice-clips.md`) |
 | ReazonSpeech, J-CHAT | restricted purposes | not used by default |
 | Haru-4B, KABURI-TTS | Apache-2.0 (code and weights) | optional baseline; optional overlap data |
 | M3-DuplexBench code | LICENCE.pdf unread | not used until confirmed |

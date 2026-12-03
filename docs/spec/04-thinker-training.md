@@ -62,6 +62,8 @@ Rules (pseudo-code in `design-plan.md` Appendix C.2):
   teacher-forced replay.
 - State reset between examples: KV cache, codec state, grammar state.
 - `proj = [0, I]` makes the user-audio contribution vanish (the paper's failure case, kept as a test).
-- 1a gate: character error rate through the new ear at most 5 points worse than the original ear.
+- 1a gate: character error rate through the new ear at most 5 points worse than the original ear. The original
+  ear has 20.52% on 200 Common Voice clips (`saplex.text.cer`; `docs/reports/M0-12-japanese.md`). A transcript
+  depends on the batch it is written in, so both ears are run on the same clips in the same batches.
 - 1b negative control: swapping in another question's audio must sharply lower accuracy.
 - After 3b: the model answers facts stated only in the user's audio.

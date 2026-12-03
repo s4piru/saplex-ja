@@ -24,7 +24,7 @@ PRICES = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8")
 # (design-plan 10.2), USD per hour.
 HOURLY = [
     ("H200", 8, 64, "5.88"),  # the host that the totals of spec 08 were computed with
-    ("H200", 8, 128, "6.39"),  # the host that M0-10 measured
+    ("H200", 8, 128, "6.39"),  # the host that M0-10 measured; the next size above the 119.9 GiB of M0-12
     ("B200", 8, 128, "8.89"),
     ("A100-80GB", 8, 64, "3.58"),
     ("H100", 8, 64, "5.18"),
