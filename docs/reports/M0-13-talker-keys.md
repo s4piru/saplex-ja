@@ -334,7 +334,7 @@ with status 0.
 | Run | Run id | Estimate before the run | In the job | Cost at $5.88 an hour | Upper bound at the timeout |
 |---|---|---|---|---|---|
 | Smoke run, 100 frames in each row | `20261203T161239Z` | 3 to 5 minutes, $0.30 to $0.50 | 52 s | $0.08 | 10 minutes, $0.98 |
-| Measurement, 3,000 frames in each row | `20261203T161356Z` | 217 s and $0.36 (from the smoke run) | 208 s | $0.34 | 10 minutes, $0.98 |
+| Measurement, 3,000 frames in each row | `20261203T161356Z` | 217 s and $0.35 (from the smoke run) | 208 s | $0.34 | 10 minutes, $0.98 |
 
 - The costs are the seconds of the job times the list price of the host. The start of the container before the
   function runs is billed as well and is not in them, nor in the bounds; the billed amount is in `costs.md`. Both
@@ -546,7 +546,7 @@ The smoke run, `20261203T161239Z`, is the same job with 100 frames in each row. 
 | D with LoRA merged, next to the stand-in for the thinker | 14.7 / 14.7 / 14.8 / 14.8 | 12.2 / 12.6 / 12.8 / 12.9 | 128.19 | 128.47 | 129.22 |
 
 and the line `52 s in the job, $0.08 at $5.88 an hour: 26 s for verify, 7 s to build D, 6 s in the measured frames.
-A run of N frames takes about 46 + 0.057 N seconds in the job.` For 3,000 frames that is 217 s and $0.36, far below
+A run of N frames takes about 46 + 0.057 N seconds in the job.` For 3,000 frames that is 217 s and $0.35, far below
 the 5 USD planned, so the measurement was started. It took 208 s and $0.34 and printed `A run of N frames takes
 about 41 + 0.055 N seconds in the job.`
 
@@ -565,7 +565,7 @@ about 41 + 0.055 N seconds in the job.`
   compiles and captures in them, the 112 GiB of the stand-in, the merge of the LoRA and three saves to the
   volume. Before the smoke run it was guessed at up to 2 minutes.
 - The two runs agree. The median of the talker step differs by 0.03 ms in the first row (15.13 and 15.10 ms), by
-  0.02 ms in the second (14.43 and 14.41 ms) and by 0.22 ms in the third (14.71 and 14.49 ms). All nine memory
+  0.02 ms in the second (14.43 and 14.41 ms) and by 0.21 ms in the third (14.706 and 14.493 ms). All nine memory
   numbers are the same to the byte.
 
 ## Reading of the numbers
