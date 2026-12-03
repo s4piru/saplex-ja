@@ -72,14 +72,18 @@ flowchart LR
 | `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
 | `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters |
 | `saplex.locks` | Pinned revisions, hashes and prices; `make doctor` | standard library only |
+| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job); one attempt per run and the deadline of a cloud job | `locks`; `huggingface_hub` only inside the fetch job |
 
 Rules: `stream` and `locks` never import heavy dependencies, so their tests run anywhere.
 Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-line wrappers.
+`cloud` never imports the provider's client: a script that defines a cloud job does (`pip install -e ".[cloud]"`,
+which needs Python 3.11 or newer because the Modal client 1.7 does not install on 3.10), so the tests of `cloud`
+need neither the client nor an account.
 
 ## Repository layout
 
 ```
-src/saplex/{stream,text,align,datagen,model,train,eval,serve}/
+src/saplex/{stream,text,align,datagen,model,train,eval,serve,cloud}/
 src/saplex/locks.py           compares the locks with the disk (make doctor)
 tests/<same tree>/            unit tests, deterministic, no GPU
 configs/                      yaml: persona, timeline, stages, talker, serving
@@ -106,14 +110,44 @@ file; its `revision` and `size` are kept for the download and the report and are
 
 - `make doctor` runs `python -m saplex.locks` in the checkout: `verify` with `code.json` and the repository
   root. The command prints the lines to stderr and exits with status 1 if there are any, so `make doctor` fails.
-- A cloud job calls `verify` with `models.json` and the mounted volume before it does anything else, and does
-  not start if a line comes back.
+- A cloud job that loads a model calls `verify` with `models.json` and the mounted volume before it loads
+  anything, and stops if a line comes back. The fetch job is the exception: it writes the files that `models.json`
+  records.
+- `scripts/fetch_models.py` writes `models.json` from what its fetch job hashed on the volume. Its second command
+  runs `verify` in a function that mounts the volume: `modal run scripts/fetch_models.py::verify`.
 
 `locks/prices.json` holds the unit prices of the provider with the date and the source of the price list: one
 GPU of each kind, one physical CPU core and one GiB of memory, in USD per second. The list shows prices per hour
 and bills per second, so a price is written as the exact quotient `"4.99/3600"` (the H200), never as a rounded
 decimal. An hourly price of `08-costs-licenses-risks.md` is 3600 times the sum over its host: one GPU, its cores
 and its GiB of memory (`tests/test_locks.py` checks each one).
+
+## Model volume and cloud jobs
+
+`saplex.cloud.volume` is the one place that names the volume and what is on it.
+
+| Name | Value |
+|---|---|
+| `NAME` | `saplex-models`, a Modal Volume of version 1 (the default; `docs/decisions/0004-model-volume.md`) |
+| `MOUNT` | `/models` |
+| `HF_HOME` | `/models/huggingface`: a Hugging Face cache, so a path of `models.json` is `huggingface/hub/models--<org>--<name>/snapshots/<commit>/<file>` |
+| `MODELS` | model repository -> pinned commit; `ONLY` names the files of a repository that is not taken whole |
+
+`refs/main` of every repository in the cache holds its pinned commit. A job that loads a model mounts the volume
+read-only and sets `HF_HOME` to the value above and `HF_HUB_OFFLINE=1`; a library that asks for the branch `main`
+then gets the pinned snapshot and nothing is downloaded.
+
+Rules for every cloud job (`docs/guide/WORKFLOW.md`, section 7):
+
+- The caller sets an absolute deadline once (seconds since the epoch) and passes it as an argument; the job calls
+  `check_deadline(deadline)` when it starts and between its steps. The timeout of the provider counts each attempt
+  separately, so it is only the backstop.
+- A job that costs money when it runs twice calls `claim(marker, commit)` first, with a marker path that contains
+  its run ID on a volume it may write, and with the commit of that volume. Modal starts a preempted or crashed
+  input again by itself whatever `retries` says; the second start finds the marker and raises.
+- `retries=0`, an explicit `timeout`, no region, nothing non-preemptible.
+- At its start a job calls, in this order, `claim` (if it costs money when it runs twice), `check_deadline`, and
+  `verify` (if it loads a model, see Locks).
 
 ## Deployment view
 

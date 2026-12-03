@@ -1,0 +1,149 @@
+"""The model volume: its name, its mount point, the model repositories pinned on it, and what every cloud job needs
+before it spends money (one attempt per run, an absolute deadline).
+
+Nothing here imports the provider's client. `fetch` runs in a container and imports `huggingface_hub` there.
+"""
+
+import time
+from concurrent.futures import ThreadPoolExecutor
+from itertools import dropwhile
+from pathlib import Path
+
+from saplex.locks import sha256
+
+NAME = "saplex-models"
+MOUNT = "/models"
+HF_HOME = f"{MOUNT}/huggingface"  # a job that loads a model sets HF_HOME to this and HF_HUB_OFFLINE to 1
+
+# Model repository -> pinned commit, read from the Hugging Face API on 2026-12-02. The owner confirmed the terms of
+# every one of them; nothing else is downloaded.
+MODELS = {
+    "Qwen/Qwen3-Omni-30B-A3B-Instruct": "26291f793822fb6be9555850f06dfe95f2d7e695",
+    "kyutai/moshiko-pytorch-bf16": "2bfc9ae6e89079a5cc7ed2a68436010d91a3d289",
+    "llm-jp/llm-jp-moshi-v1": "1b5ccfae9cb4f9e981af7538c55671175236af40",
+    "Qwen/Qwen3-TTS-12Hz-1.7B-Base": "fd4b254389122332181a7c3db7f27e918eec64e3",
+    "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign": "5ecdb67327fd37bb2e042aab12ff7391903235d3",
+    "Qwen/Qwen3-ASR-1.7B": "7278e1e70fe206f11671096ffdd38061171dd6e5",
+    "Qwen/Qwen3-ForcedAligner-0.6B": "c7cbfc2048c462b0d63a45797104fc9db3ad62b7",
+    # The authors' English release. Its license is undecided: private verification only, never an initialization,
+    # never redistributed.
+    "openmartdev/AwakenFullDuplex-Qwen3Omni": "d4f5f5295fe483e6437148a3663b86b51fcc96fc",
+}
+# The only files taken from a repository; one that is not named here is taken whole. The Moshiko repository gives the
+# Mimi codec; the owner did not confirm its language model.
+ONLY = {"kyutai/moshiko-pytorch-bf16": ("README.md", "tokenizer-e351c8d8-checkpoint125.safetensors")}
+SMOKE_BYTES = 20_000_000  # a smoke run takes no larger file
+
+TABLE = (
+    "| Repository | Revision | Files | Bytes | License lines of the model card | Checked |\n|---|---|---|---|---|---|\n"
+)
+
+
+def check_deadline(deadline):
+    """Raise once `deadline` has passed: the absolute end of a job in seconds since the epoch, set by its caller."""
+    if time.time() >= deadline:
+        raise TimeoutError(f"the deadline {time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(deadline))} UTC has passed")
+
+
+def claim(marker, commit):
+    """Take the only attempt of a run: create the file `marker` and call `commit`, or raise if the file is there.
+
+    The provider starts a preempted or crashed job again by itself, with the same arguments. A job therefore calls
+    this before any paid work, with a path on a volume that contains its run ID and with the commit of that volume,
+    so that the second start of the same run ends here.
+    """
+    marker = Path(marker)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        marker.touch(exist_ok=False)
+    except FileExistsError:
+        raise RuntimeError(f"{marker} exists: this run was attempted before and is not started again") from None
+    commit()
+
+
+def license_lines(card):
+    """The lines of a model card's front matter that state its license (`license`, `license_name`, `license_link`)."""
+    front = card.split("\n---", 1)[0] if card.startswith("---") else ""
+    return [line.strip() for line in front.splitlines() if line.startswith("license")]
+
+
+def record(path, size, lfs_sha256):
+    """Size and SHA-256 of the fetched file at `path`.
+
+    Raises unless they are what the model hub states for the file: its `size`, and its `lfs_sha256` if it has one
+    (the hub gives a SHA-256 only for a file kept in LFS; pass None for any other).
+    """
+    found = {"size": path.stat().st_size, "sha256": sha256(path)}
+    if found["size"] != size or lfs_sha256 not in (None, found["sha256"]):
+        raise RuntimeError(f"{path}: found {found}, the hub states size {size} and sha256 {lfs_sha256}")
+    return found
+
+
+def _fetch(repo, revision, cache, smoke, commit):
+    """One repository of `fetch`: download it into `cache`, point `refs/main` at `revision`, commit, hash."""
+    from huggingface_hub import HfApi, snapshot_download
+
+    started = time.time()
+    info = HfApi().model_info(repo, revision=revision, files_metadata=True)
+    if info.sha != revision:
+        raise RuntimeError(f"{repo}: asked for the revision {revision}, the hub answered with {info.sha}")
+    stated = {f.rfilename: (f.size, f.lfs and f.lfs.sha256) for f in info.siblings}
+    names = [name for name in ONLY.get(repo, stated) if not smoke or stated[name][0] <= SMOKE_BYTES]
+    snapshot = Path(snapshot_download(repo, revision=revision, cache_dir=cache, allow_patterns=names))
+    ref = snapshot.parents[1] / "refs" / "main"
+    ref.parent.mkdir(exist_ok=True)
+    ref.write_text(revision, encoding="utf-8")
+    commit()
+    fetched = time.time()
+    with ThreadPoolExecutor() as pool:
+        records = list(pool.map(lambda name: record(snapshot / name, *stated[name]), names))
+    hashed, total = time.time(), sum(found["size"] for found in records)
+    print(f"{repo}: {total} bytes, fetched in {fetched - started:.1f} s, hashed in {hashed - fetched:.1f} s")
+    return {
+        "repo": repo,
+        "revision": revision,
+        "license": license_lines((snapshot / "README.md").read_text(encoding="utf-8")),
+        "files": {str((snapshot / name).relative_to(MOUNT)): found for name, found in zip(names, records, strict=True)},
+    }
+
+
+def fetch(run_id, deadline, commit, smoke):
+    """Put every pinned repository into the Hugging Face cache on the volume and return what is there.
+
+    Runs in a container that mounts the volume at MOUNT with write access; `commit` makes the writes durable. Each
+    file is hashed where it lies, through its path in the snapshot. `refs/main` of each repository is pointed at the
+    pinned commit, because a library that asks for the branch `main` finds a snapshot offline only through that file.
+    A smoke run works below MOUNT/smoke and takes only the files up to SMOKE_BYTES.
+
+    Returns one dictionary per repository: `repo`, `revision`, `license` (the license lines of its model card) and
+    `files`, which maps the path of each file below MOUNT to its `size` and `sha256`.
+    """
+    root = Path(MOUNT, "smoke") if smoke else Path(MOUNT)
+    claim(root / "runs" / run_id, commit)
+    result = []
+    for repo, revision in MODELS.items():
+        check_deadline(deadline)
+        try:
+            result.append(_fetch(repo, revision, root / Path(HF_HOME).relative_to(MOUNT) / "hub", smoke, commit))
+        except Exception as error:  # an error of the hub client holds its request, whose headers hold the token
+            raise RuntimeError(f"{repo}: {type(error).__name__}: {error}") from None
+    return result
+
+
+def lock(result):
+    """The records of `locks/models.json` (docs/spec/01-architecture.md, Locks) for what `fetch` returned."""
+    return {path: {"revision": m["revision"], **found} for m in result for path, found in m["files"].items()}
+
+
+def fill(report, result, day):
+    """The text of a report with the rows of its model table replaced by one row for each repository of `result`.
+
+    `day` is the date on which the repositories were checked.
+    """
+    head, _, rest = report.partition(TABLE)
+    rows = []
+    for m in result:
+        size = sum(found["size"] for found in m["files"].values())
+        terms = "<br>".join(f"`{line}`" for line in m["license"])
+        rows.append(f"| `{m['repo']}` | `{m['revision']}` | {len(m['files'])} | {size:,} | {terms} | {day} |\n")
+    return head + TABLE + "".join(rows) + "".join(dropwhile(lambda line: line.startswith("|"), rest.splitlines(True)))
