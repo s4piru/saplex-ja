@@ -130,10 +130,21 @@ nearest-rank quantiles and the maximum of the number of frames a token is early 
 
 ## Barge-in cut
 
-`cut_for_barge_in(turn, u0_f, c_f)` places SS on the first decision frame in SPEECH at or after
-`max(c_f, u0_f + 2)`, never on a forced frame. If the cut falls inside an `SS ... SE` silence the turn simply
-does not resume. If the user starts before SE there is no agent turn. Data-side rules (audio cut time, heard
-versus fed tokens, consistency of what follows) are in `03-data-pipeline.md`.
+`cut_for_barge_in(rows, u0_f, c_f, spec)` takes the rows of one turn, the frame `u0_f` on which the user starts
+and the earliest frame `c_f` on which the agent may yield. It places SS on the first decision frame in SPEECH at
+or after `max(c_f, u0_f + 2)`, never on a forced frame, and drops the rows after it. It returns
+`(rows, kept_tokens, ss_frame)`: the rows that are left, the number of word pieces among them, and the frame of
+the SS that now ends the turn.
+
+- If the cut falls inside an `SS ... SE` silence the turn simply does not resume: it ends with the SS that
+  opened the silence, and `ss_frame` is the frame of that SS, which can be earlier than `max(c_f, u0_f + 2)`.
+- If the user starts before SE (`max(c_f, u0_f + 2)` is at or before the frame of SE) there is no agent turn:
+  `(None, 0, None)`.
+- If the turn ends before the cut (its own SS is at or before `max(c_f, u0_f + 2)`) it is returned unchanged:
+  `(rows, the number of its tokens, None)`.
+
+Data-side rules (audio cut time, heard versus fed tokens, consistency of what follows) are in
+`03-data-pipeline.md`.
 
 ## Invariants (each one is a test)
 
@@ -148,6 +159,6 @@ versus fed tokens, consistency of what follows) are in `03-data-pipeline.md`.
 | I7 | The planner terminates on every input, including `real = [10, 11, 32]` with candidates {1, 2} |
 | I8 | Gaps of 1 to 60 frames are legal in both encodings (13, 14, 26, 27 and 40 are regression cases) |
 | I9 | Empty input and a turn that would start before frame 1 are rejected with a reason |
-| I10 | After a barge-in cut the sequence is legal, SS is at or after `max(c_f, u0_f + 2)` and not on a forced frame |
+| I10 | After a barge-in cut the sequence is legal; the SS it places is at or after `max(c_f, u0_f + 2)` and not on a forced frame (a cut inside an `SS ... SE` silence places none) |
 | I11 | `[SS, SE, word, SS]` (no EPAD) is rejected by `replay` |
 | I12 | The same fed stream gives the same frames as the upstream `EventFeed` (marker `upstream`) |
