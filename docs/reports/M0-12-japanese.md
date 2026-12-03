@@ -420,8 +420,13 @@ allowed). It cannot stop Chinese written with shared characters; none was seen i
 - **Not an effect of the mask.** The probe does not score whether an answer is right. At least two answers are
   wrong on both sides: question 1 gives Mount Fuji 3,775 m, and question 41, asked for the minutes and seconds
   of an hour, answers for a minute.
-- **Time.** 7.6 s for the 50 questions with the mask and 7.6 s without. In the smoke run it was 5.3 s against
-  3.9 s for 32 questions; the rows that the mask bans are worked out when a state is first seen.
+- **Time.** 7.6 s for the 50 questions with the mask and 7.6 s without, but the two sides did not write the
+  same number of steps: with the mask the longest answers are shorter (question 37 ends at its first line), about
+  78 generation steps over the three batches against 99, counted by tokenizing `questions.json` again. The equal
+  seconds therefore do not show that the mask is free. In the smoke run both sides wrote 56 steps and the mask
+  cost 1.5 s (5.3 s against 3.9 s for 32 questions). The probe did not measure how that divides between the rows
+  that the mask bans, which are worked out once per job when a state is first seen, and the loop over the rows
+  of a batch at every step.
 
 ### A reply depends on its batch
 
