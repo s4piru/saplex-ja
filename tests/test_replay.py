@@ -1,0 +1,135 @@
+"""Tests of scripts/replay.py with the fake engine. Deterministic, CPU only, without torch or moshi."""
+
+import json
+import re
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+import numpy as np
+import pytest
+import replay
+
+from saplex.serve.engines.fake import FakeEngine
+
+ROOT = Path(__file__).resolve().parents[1]
+FRAME = 1920
+# The recording: the level of each frame, and whether the fake engine answers it. After the eight frames come 100
+# samples that fill no frame.
+LEVELS = (0.0, 0.5, 0.5, 0.03, 1.0, 0.0, 0.5, 0.5)
+ANSWERED = (False, True, True, False, True, False, True, True)
+REST = 100
+
+
+def wav(path, samples, channels=1, width=2, rate=24000):
+    """Write a WAV file with the standard library and return its path."""
+    with wave.open(str(path), "wb") as f:
+        f.setnchannels(channels)
+        f.setsampwidth(width)
+        f.setframerate(rate)
+        f.writeframes(samples.tobytes())
+    return path
+
+
+def fmt(path):
+    """Channels, bytes per sample, sample rate and int16 samples of a WAV file."""
+    with wave.open(str(path), "rb") as f:
+        samples = np.frombuffer(f.readframes(f.getnframes()), "<i2")
+        return f.getnchannels(), f.getsampwidth(), f.getframerate(), samples
+
+
+@pytest.fixture
+def recording(tmp_path):
+    levels = np.repeat(np.array([*LEVELS, 0.5]), FRAME)[: len(LEVELS) * FRAME + REST]
+    return wav(tmp_path / "in.wav", np.rint(levels * 32768).clip(max=32767).astype("<i2"))
+
+
+def tone():
+    """What the fake engine answers to the recording, as the samples of a PCM16 file."""
+    sine = 0.125 * np.sin(2 * np.pi * 440 * np.arange(len(LEVELS) * FRAME) / 24000)
+    return np.rint(32768 * sine * np.repeat(ANSWERED, FRAME)).astype(np.int16)
+
+
+def test_the_command_writes_the_answer_of_the_fake_engine_as_a_24_khz_file(recording, tmp_path):
+    replay.main(["--engine", "fake", str(recording), str(tmp_path / "out.wav")])
+    channels, width, rate, samples = fmt(tmp_path / "out.wav")
+    assert (channels, width, rate) == (1, 2, 24000)
+    assert samples.size == len(LEVELS) * FRAME  # every whole frame of the recording and nothing of the rest
+    assert np.array_equal(samples, tone())
+
+
+def test_the_script_runs_as_a_command(recording, tmp_path):
+    command = [sys.executable, ROOT / "scripts" / "replay.py", "--engine", "fake", recording, tmp_path / "out.wav"]
+    subprocess.run(command, check=True, env={"PYTHONPATH": str(ROOT / "src")})
+    assert np.array_equal(fmt(tmp_path / "out.wav")[3], tone())
+
+
+def test_a_recording_shorter_than_a_frame_gives_an_empty_file(tmp_path):
+    short = wav(tmp_path / "in.wav", np.full(FRAME - 1, 16384, "<i2"))
+    replay.main(["--engine", "fake", str(short), str(tmp_path / "out.wav")])
+    assert fmt(tmp_path / "out.wav")[:3] == (1, 2, 24000)
+    assert fmt(tmp_path / "out.wav")[3].size == 0
+
+
+@pytest.mark.parametrize("arguments", [["in.wav", "out.wav"], ["--engine", "moshi", "in.wav", "out.wav"]])
+def test_the_command_wants_one_of_the_engines(arguments, capsys):
+    with pytest.raises(SystemExit) as exit:
+        replay.main(arguments)
+    assert exit.value.code == 2
+    assert "--engine" in capsys.readouterr().err
+
+
+def test_the_baseline_engine_is_given_its_files_on_the_model_volume(monkeypatch):
+    monkeypatch.setattr(replay, "LlmJpMoshiEngine", lambda root: root)
+    root = replay.ENGINES["llm_jp_moshi"]()
+    assert sorted(replay.ENGINES) == ["fake", "llm_jp_moshi"]
+    lock = json.loads((ROOT / "locks" / "models.json").read_text(encoding="utf-8"))
+    for name in ("model.safetensors", "tokenizer-e351c8d8-checkpoint125.safetensors", "tokenizer_spm_32k_3.model"):
+        assert str((root / name).relative_to("/models")) in lock
+
+
+@pytest.mark.parametrize(("channels", "width", "rate"), [(2, 2, 24000), (1, 1, 24000), (1, 2, 16000)])
+def test_read_wav_takes_mono_pcm16_at_24_khz_only(tmp_path, channels, width, rate):
+    path = wav(tmp_path / "in.wav", np.zeros(4 * channels * width, np.uint8), channels, width, rate)
+    message = f"expected 1 channel, 16 bits, 24000 Hz, got ({channels}, {8 * width}, {rate})"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        replay.read_wav(path)
+
+
+def test_samples_are_written_and_read_by_the_rule_of_the_wire(tmp_path):
+    # Spec 07: a sample x is the integer nearest to 32768 * x, limited to -32768..32767, and comes back as s / 32768.
+    pcm = np.array([0.0, 0.5, -0.5, 1.0, -1.0, 2.0, -2.0, 1.4 / 32768, 1.6 / 32768, -1.6 / 32768], np.float32)
+    replay.write_wav(tmp_path / "x.wav", pcm)
+    channels, width, rate, samples = fmt(tmp_path / "x.wav")
+    assert (channels, width, rate) == (1, 2, 24000)
+    assert samples.tolist() == [0, 16384, -16384, 32767, -32768, 32767, -32768, 1, 2, -2]
+    back = replay.read_wav(tmp_path / "x.wav")
+    assert back.dtype == np.float32
+    assert np.array_equal(back, samples / 32768)
+
+
+class Recorder(FakeEngine):
+    """The fake engine, with a list of the calls made to it."""
+
+    def __init__(self):
+        self.calls = []
+
+    def start(self, seed):
+        self.calls.append(("start", seed))
+        super().start(seed)
+
+    def step(self, pcm):
+        self.calls.append(("step", pcm.shape, float(pcm[0])))
+        return super().step(pcm)
+
+
+def test_replay_is_one_conversation_over_the_whole_frames_and_times_every_step():
+    pcm = np.repeat(np.array([0.5, 0.0, 0.25, 0.75], np.float32), FRAME)[: 3 * FRAME + REST]
+    ticks = iter([10.0, 10.02, 20.0, 20.05, 30.0, 30.09])  # the clock is read before and after every step
+    engine = Recorder()
+    outs, seconds = replay.replay(engine, pcm, lambda: next(ticks))
+    assert engine.calls == [("start", 0), ("step", (FRAME,), 0.5), ("step", (FRAME,), 0.0), ("step", (FRAME,), 0.25)]
+    assert [bool(out.pcm.any()) for out in outs] == [True, False, True]
+    assert seconds == pytest.approx([0.02, 0.05, 0.09])
+    assert next(ticks, None) is None  # six readings, no more
