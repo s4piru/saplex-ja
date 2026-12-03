@@ -106,7 +106,7 @@ def converse(engine, frames, seed=SEED):
     return [engine.step(frame) for frame in frames]
 
 
-def run_inference(build, frames, seed=SEED):
+def run_inference(build, frames):
     """The text token and the audio of every frame as the loop of `moshi.run_inference` gives them.
 
     That loop steps the first frame twice: "Ensure that the first slice of codes is properly seen by the transformer
@@ -117,7 +117,7 @@ def run_inference(build, frames, seed=SEED):
 
     mimi, lm = build()
     gen = LMGen(lm)
-    torch.manual_seed(seed)
+    torch.manual_seed(SEED)
     out = []
     with torch.no_grad(), mimi.streaming(1), gen.streaming(1):
         for frame in frames:
@@ -137,6 +137,19 @@ def test_open_loads_the_three_files_of_the_repository_with_the_direct_functions(
         str(ROOT / "tokenizer_spm_32k_3.model"),
     ]
     assert "moshi.server" not in sys.modules
+
+
+@pytest.mark.moshi
+def test_open_runs_four_warm_up_frames(stand_ins):
+    shapes = []
+
+    class Counting(LlmJpMoshiEngine):
+        def step(self, pcm):
+            shapes.append(pcm.shape)
+            return super().step(pcm)
+
+    Counting(ROOT, device="cpu").open()
+    assert shapes == [(FRAME,)] * 4
 
 
 @pytest.mark.moshi
