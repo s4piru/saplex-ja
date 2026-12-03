@@ -126,8 +126,9 @@ def load(stand_in):
         )
         # The checkpoint also holds Qwen's own talker and its vocoder. Nothing of the thinker may be absent.
         other = {key.split(".")[0] for key in report["unexpected_keys"]} - {"talker", "code2wav"}
-        if report["missing_keys"] or report["mismatched_keys"] or other:
-            raise RuntimeError(f"the thinker did not load whole: {report['missing_keys']}, {other}")
+        absent = sorted(report["missing_keys"]) + [str(key) for key in report["mismatched_keys"]]
+        if absent or other:
+            raise RuntimeError(f"the thinker did not load whole: {len(absent)} keys, {absent[:3]}; unused {other}")
         thinker.to("cuda")
     if thinker.lm_head.weight.shape[0] != ROWS:
         raise RuntimeError(f"the LM head has {thinker.lm_head.weight.shape[0]} rows, expected {ROWS}")

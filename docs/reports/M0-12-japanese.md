@@ -297,7 +297,8 @@ gives the right name or number. The owner judges the naturalness.
   the rule; the table has that count for this reason.
 - **The archive is not kept.** It stays on the disk of the container that downloads it and is gone with it. A
   later use of Common Voice (stage 1a) downloads again, which spends one of the seven downloads a day. Keeping
-  the 15.4 GB on the private volume instead is a choice for that task.
+  the 15.4 GB on the private volume instead is a choice for that task
+  (`docs/decisions/0010-common-voice-clips.md`).
 - **Sentences and transcripts.** The sentences of the 200 clips are on the private volume `saplex-data`, the
   transcripts on `saplex-runs`. The repository has the names, the ids and the hashes of the clips and numbers
   only; this report quotes no sentence and no transcript of a clip. The speaker field of the dataset is read in
