@@ -251,7 +251,8 @@ The last column is `job` times the price per second of the host: $0.064 for the 
 seconds of the container, not those of `job`: 56.2, 119.7 and 167.3 s against 47.7, 106.2 and 50.8 s (the GPU rows
 of the bill divided by the unit price), each at the 4 cores and 16 GiB of the request, $0.112 for the three runs.
 In the detached A10 run the app stopped 114 s after `result.json` was written (`modal app list` and the times of
-the files on the volume). The memory rows are 16.0 GiB for every billed second: the `ru_maxrss` of 18.94 GiB was
+the files on the volume): its container was still listed after the command had returned, and the app was then
+stopped by hand with `modal app stop`. The memory rows are 16.0 GiB for every billed second: the `ru_maxrss` of 18.94 GiB was
 not billed above the request. The rows were read with the command under "Commands" at 17:00 UTC, after the hour of
 the runs had closed; the billed amount of the task is in `docs/reports/costs.md`.
 
@@ -371,7 +372,6 @@ Not changed, for the tasks that own them:
 - The frame time is that of the adapter as it is: the sampling settings of the package, batch size 1, no change to
   how `moshi` compiles its graphs.
 - Nobody listened. Level, length and text are all that was checked of the reply.
-- The bill of the task was not closed when this was written.
 
 ## Open points for the owner
 
