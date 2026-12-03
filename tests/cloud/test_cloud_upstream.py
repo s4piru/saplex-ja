@@ -23,7 +23,9 @@ LISTING = (
     "\tlibcuda.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libcuda.so.1\n"
 )
 # What a session folder of the authors holds: the files that are kept, and two recordings of what the engine heard.
-FILES = (*upstream.KEEP, "user.wav", "stereo.wav")
+# `transcript.txt` is written by their offline run only.
+KEPT = ["agent.wav", "codes.npz", "meta.json", "stream.json", "timing.json", "transcript.txt"]
+FILES = (*KEPT, "user.wav", "stereo.wav")
 # The keys of the authors' `meta.json` and `client.json` that the wrapper reads, with made-up values.
 PART = {"n": 150, "p50": 3.1, "p90": 3.4, "p99": 4.0, "max": 9.9}
 META = {
@@ -67,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/session":  # the stand-in client has talked: the conversation is recorded
             session = Path(a.rec_root, "demo_s7")
             session.mkdir(parents=True)
-            for name in FILES:
+            for name in set(FILES) - {"transcript.txt"}:
                 (session / name).write_text(name)
             (session / "meta.json").write_text(json.dumps(META))
         state = "error" if behaviour == "error" else "ready" if age > 1 else "loading"
@@ -316,8 +318,8 @@ def test_measure_runs_both_entry_points_and_keeps_what_m0_11_reads(authors, tmp_
 
     assert commits[0] == ["claimed"]
     assert commits[-1] == ["claimed", "offline", "offline.log", "result.json", "server", "server.log"]
-    assert sorted(os.listdir(out / "server")) == sorted([*upstream.KEEP, "client.json"])
-    assert sorted(os.listdir(out / "offline")) == sorted(upstream.KEEP)
+    assert sorted(os.listdir(out / "server")) == sorted([*KEPT[:-1], "client.json"])  # their server: no transcript
+    assert sorted(os.listdir(out / "offline")) == KEPT
     assert json.loads((out / "result.json").read_text()) == result
     assert "[server] loading openmartdev/AwakenFullDuplex-Qwen3Omni\n[client] done" in (out / "server.log").read_text()
     assert "--- the end of offline.log\n[offline] 150 frames\nTORCH " in capsys.readouterr().out

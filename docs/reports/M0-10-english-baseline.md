@@ -70,9 +70,10 @@ Where the weights are hashed: not in this job. The caller runs `verify` first (s
 part of their load and stays in the cold start.
 
 Kept on `saplex-runs` for every start: `claimed`, `result.json` (everything measured, with all samples),
-`server.log`, `offline.log`, and of both sessions `timing.json`, `meta.json`, `stream.json`, `codes.npz`,
-`agent.wav`, `transcript.txt`, plus `client.json`. The recordings of the input that the authors' server writes
-(`user.wav`, `stereo.wav`) stay in the container and end with it.
+`server.log`, `offline.log`, and of both sessions `timing.json`, `meta.json`, `stream.json`, `codes.npz` and
+`agent.wav`. `transcript.txt` is kept for the offline session only, because the authors' server writes none; the
+agent's text of the server session is `summary.text` of `client.json`, which is kept with it. The recordings of
+the input that the authors' server writes (`user.wav`, `stereo.wav`) stay in the container and end with it.
 
 ## Commands
 

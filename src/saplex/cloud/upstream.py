@@ -186,7 +186,8 @@ def run(command, env, log, deadline):
 def keep(session, out):
     """Copy the files of a session that task M0-11 reads from `session` to the new folder `out`.
 
-    `user.wav` and `stereo.wav`, the recordings of what the engine heard, are never copied.
+    `user.wav` and `stereo.wav`, the recordings of what the engine heard, are never copied. `transcript.txt` exists
+    for the offline session only: the authors' server writes none.
     """
     out.mkdir()
     for name in KEEP:
