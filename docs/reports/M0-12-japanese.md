@@ -131,7 +131,7 @@ configuration:
 ## Commands
 
 In this order, each from the root of the checkout, as the orchestrator ran them on 2026-12-03. `check` and
-`download` ran at commit `4c6911f`, the last one that changes code. The download wrote the manifest of the clips,
+`download` ran at commit `4c6911f`, the last one that changes what the jobs run. The download wrote the manifest of the clips,
 which is commit `73445e6`, and both probes ran at that commit.
 
 ```
@@ -186,7 +186,7 @@ code was written, the sixth by the orchestrator before the download:
 | 3 | a function with `timeout=20`, called with `with_options(timeout=75)`, that sleeps 45 s | it returned after 48 s: the timeout of the call replaces the shorter one of the decorator, as `--minutes 45` needs | 51 s |
 | 4 | a function with `timeout=120`, called with `with_options(timeout=25)`, that sleeps 60 s | `FunctionTimeoutError` after 28 s: the timeout of the call ends the job | 32 s |
 | 5 | `modal run scripts/probe_japanese.py::check` again, before the review of the code | status 0; the job took 32 s; every count of the tables is that of run 2 | 49 s |
-| 6 | the same at `4c6911f`, the last commit that changes code | status 0; the job took 34 s; 12 rows per step | 49 s |
+| 6 | the same at `4c6911f`, the last commit that changes what the jobs run | status 0; the job took 34 s; 12 rows per step | 49 s |
 
 What runs 2, 5 and 6 show, with a thinker of random weights and 12 clips of noise (MP3, 32 and 48 kHz) in the place
 of the real ones:

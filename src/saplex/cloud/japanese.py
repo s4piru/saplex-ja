@@ -3,7 +3,7 @@
 Step 1 transcribes Common Voice clips through the original audio encoder and counts the character errors. Step 2
 collects replies to user messages under the Japanese persona. Step 3 answers questions that need a proper name or a
 number, without and with the content mask of design-plan 4.4. Every text is written greedily, as the model card
-evaluates the model, so one prompt has one reply.
+evaluates the model.
 
 Nothing here imports the provider's client. torch, transformers, soundfile and soxr (the extra `thinker`) are
 imported inside the functions that run in a container.
@@ -337,7 +337,7 @@ def run(out, commit, deadline, lock, root, inputs, stand_in) -> dict:
     names = list(waves)
     ids, numbers = batched(names, hear, deadline)
     heard = [text(tokens, row) for row in ids]
-    alone = [text(tokens, hear([name])[0]) for name in names[:FIRST]]  # a batch may not change what a clip gives
+    alone = [text(tokens, hear([name])[0]) for name in names[:FIRST]]  # a batch can change what a clip gives
     pairs = [(references[name], hypothesis) for name, hypothesis in zip(names, heard, strict=True)]
     result["asr"] = numbers | cer(pairs)
     result["asr"] |= {
