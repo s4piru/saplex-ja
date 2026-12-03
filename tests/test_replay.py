@@ -72,6 +72,12 @@ def test_a_recording_shorter_than_a_frame_gives_an_empty_file(tmp_path):
     assert fmt(tmp_path / "out.wav")[3].size == 0
 
 
+def test_a_recording_of_whole_frames_is_replayed_to_its_last_frame(tmp_path):
+    whole = wav(tmp_path / "in.wav", np.full(FRAME, 16384, "<i2"))
+    replay.main(["--engine", "fake", str(whole), str(tmp_path / "out.wav")])
+    assert fmt(tmp_path / "out.wav")[3].size == FRAME
+
+
 @pytest.mark.parametrize("arguments", [["in.wav", "out.wav"], ["--engine", "moshi", "in.wav", "out.wav"]])
 def test_the_command_wants_one_of_the_engines(arguments, capsys):
     with pytest.raises(SystemExit) as exit:
@@ -114,6 +120,12 @@ class Recorder(FakeEngine):
     def __init__(self):
         self.calls = []
 
+    def open(self):
+        self.calls.append("open")
+
+    def close(self):
+        self.calls.append("close")
+
     def start(self, seed):
         self.calls.append(("start", seed))
         super().start(seed)
@@ -127,8 +139,22 @@ def test_replay_is_one_conversation_over_the_whole_frames_and_times_every_step()
     pcm = np.repeat(np.array([0.5, 0.0, 0.25, 0.75], np.float32), FRAME)[: 3 * FRAME + REST]
     ticks = iter([10.0, 10.02, 20.0, 20.05, 30.0, 30.09])  # the clock is read before and after every step
     engine = Recorder()
-    outs, seconds = replay.replay(engine, pcm, lambda: next(ticks))
-    assert engine.calls == [("start", 0), ("step", (FRAME,), 0.5), ("step", (FRAME,), 0.0), ("step", (FRAME,), 0.25)]
+
+    def clock():
+        engine.calls.append("clock")
+        return next(ticks)
+
+    outs, seconds = replay.replay(engine, pcm, clock)
+    steps = [("step", (FRAME,), level) for level in (0.5, 0.0, 0.25)]
+    assert engine.calls == [("start", 0), *(call for step in steps for call in ("clock", step, "clock"))]
     assert [bool(out.pcm.any()) for out in outs] == [True, False, True]
     assert seconds == pytest.approx([0.02, 0.05, 0.09])
     assert next(ticks, None) is None  # six readings, no more
+
+
+def test_the_command_opens_the_engine_before_the_conversation_and_closes_it_after(tmp_path, monkeypatch):
+    engine = Recorder()
+    monkeypatch.setitem(replay.ENGINES, "fake", lambda: engine)
+    one = wav(tmp_path / "in.wav", np.zeros(FRAME, "<i2"))
+    replay.main(["--engine", "fake", str(one), str(tmp_path / "out.wav")])
+    assert engine.calls == ["open", ("start", 0), ("step", (FRAME,), 0.0), "close"]
