@@ -1,4 +1,5 @@
-"""Which key of the LLM-jp-Moshi-v1 checkpoint becomes which key of a talker candidate (docs/spec/05-talker.md).
+"""Which key of the LLM-jp-Moshi-v1 checkpoint becomes which key of a talker candidate, and which keys each phase of
+training changes (docs/spec/05-talker.md).
 
 Names and shapes only, in plain Python: nothing here imports torch, so the classification is tested everywhere.
 `saplex.model.talker_build` builds the model and checks it against the classification.
