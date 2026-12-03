@@ -124,7 +124,7 @@ Points the code does not settle either are decided as [Inferred] in sections 4.3
 - Vocabulary breakdown: of 151,643 ordinary tokens, 14,467 consist only of JIS kanji, kana and Japanese punctuation. 22% of JIS level-1 kanji take two tokens per character (byte-level split).
 - Trainable-parameter check: audio adapter 8×2049×4096 + (4096×2048+2048) = 75.53M, fusion 4096×2048 = 8.39M, LoRA (48 layers, q/k/v/o, rank 16) = 13.37M. These match the paper.
 
-Caveats: the timing above is synthetic (constant mora length ±15%), the 91 sentences are hand-written, and the tokenizer was rebuilt from a vocabulary file. Verification with real TTS audio and the official tokenizer is the M1 gate. The sentences are kept in `tests/fixtures/sentences_ja.txt`, the measurement code and the random seed in `scripts/density_sim.py`. Hugging Face was unreachable from this working environment, so the authors' weights and the contents of `persona.txt` are unverified.
+Caveats: the timing above is synthetic (constant mora length ±15%), the 91 sentences are hand-written, and the tokenizer was rebuilt from a vocabulary file. The official tokenizer gives the same 1,834 tokens for the 91 sentences (`docs/reports/M0-07-density.md`). Verification with real TTS audio is the M1 gate. The sentences are kept in `tests/fixtures/sentences_ja.txt`, the measurement code and the random seed in `scripts/density_sim.py`. Hugging Face was unreachable from this working environment, so the authors' weights and the contents of `persona.txt` are unverified.
 
 ### 2.3 Out of scope for v1
 
@@ -1635,7 +1635,7 @@ What this shows:
 - The paper's design of pause_max = 12 and 17 added tokens was enough under these conditions (D5). Whether it is enough for Japanese in general is a hypothesis to check on real speech.
 - The finer the unit, the fewer frames are left for declaring pauses. "The bunsetsu is the smallest workable unit in Japanese" is also a hypothesis, checked by comparing placement by bunsetsu, by morpheme and by punctuation span on the same audio (P1-4).
 - Pause values are larger and more spread out than in English. This is the basis for R2.
-- These values come from 91 hand-written sentences, synthetic timings and a tokenizer rebuilt from llama.cpp's vocabulary file. They are provisional until re-measured with the official tokenizer and real TTS timings (P0-7, the M1 gate). The sentences are kept in `tests/fixtures/sentences_ja.txt`, the measurement code and the random seed (0) in `scripts/density_sim.py`.
+- These values come from 91 hand-written sentences, synthetic timings and a tokenizer rebuilt from llama.cpp's vocabulary file. P0-7 measured them again with the official tokenizer (`docs/reports/M0-07-density.md`): the tokens are the same, and the script of this appendix prints the last table again. That script could start a group inside a character whose bytes are split over two tokens (14 groups at every rate). The planner of `saplex` cannot, and of the 14 bunsetsu that begin with such a character 12 to 14 lose their group boundary; the report has the table under this rule. The values stay provisional until re-measured with real TTS timings (the M1 gate). The sentences are kept in `tests/fixtures/sentences_ja.txt`, the measurement code and the random seed (0) in `scripts/density_sim.py`.
 
 ## Appendix E. Modal skeleton (an example. API names follow the official documentation as of 2026-12; check before use)
 
