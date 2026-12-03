@@ -247,9 +247,13 @@ The three other characters of the A10 run are the digits `3` and `0` and the ASC
 | Full, L4 | 53.7 | 28.8 | 23.6 | 106.2 | 0.031 |
 | Full, A10 | 18.4 | 17.8 | 14.6 | 50.8 | 0.018 |
 
-The last column is `job` times the price per second of the host: $0.064 for the three runs. The bill also has what
-the provider charges before the function starts and for memory above the request; the billed amount of the task
-is in `docs/reports/costs.md`.
+The last column is `job` times the price per second of the host: $0.064 for the three runs. The provider billed the
+seconds of the container, not those of `job`: 56.2, 119.7 and 167.3 s against 47.7, 106.2 and 50.8 s (the GPU rows
+of the bill divided by the unit price), each at the 4 cores and 16 GiB of the request, $0.112 for the three runs.
+In the detached A10 run the app stopped 114 s after `result.json` was written (`modal app list` and the times of
+the files on the volume). The memory rows are 16.0 GiB for every billed second: the `ru_maxrss` of 18.94 GiB was
+not billed above the request. The rows were read with the command under "Commands" at 17:00 UTC, after the hour of
+the runs had closed; the billed amount of the task is in `docs/reports/costs.md`.
 
 ### The smoke run and its extrapolation
 
@@ -389,7 +393,8 @@ Not changed, for the tasks that own them:
    isolated visits for $100 against about 700). M1b-05 fixes it; say so if the L4 should be tried in a session
    first.
 3. **Optional: how long the model speaks into silence.** A run with 60 s of silence (the constant `SILENCE` of the
-   script) on the A10 is 803 frames and costs about $0.03 by the numbers above.
+   script) on the A10 is 803 frames and costs about $0.03 for `job` at the price of the request; the bill of the
+   A10 run above was about 3.3 times its figure for `job` ($0.061 against $0.018).
 
 ## What remains unknown
 
@@ -400,6 +405,5 @@ Not changed, for the tasks that own them:
   that the first 9 text tokens repeat on an L4.
 - The frame time in a session, and over 180 s. The replay runs its steps back to back; the relay runs one step per
   80 ms, with the GPU idle in between. M1b-07 measures the session.
-- The host memory during the conversation, and whether the provider bills the peak above the request: the `Memory`
-  rows of the bill, divided by the seconds and the unit price, tell.
+- The host memory during the conversation.
 - The cold start of the deployed worker, and what the provider bills before the function starts (M1b-05).
