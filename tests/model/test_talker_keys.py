@@ -390,3 +390,40 @@ def test_the_text_input_reads_the_table_or_the_control_rows_and_gives_zero_for_n
     assert found.shape == (1, 7, TINY["dim"])
     assert not found[0, 0].any() and found[0, 1].any()
     assert torch.equal(found[0, 1:], expected[1:])
+
+
+@pytest.mark.moshi
+def test_frame_times_steps_the_talker_with_the_forced_token_after_the_stand_in(tiny, monkeypatch):
+    import torch
+
+    from saplex.model import talker_bench
+    from saplex.model.talker_build import build_talker
+
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda: None)  # there is no GPU here
+    torch.manual_seed(0)
+    lm, _ = build_talker("D", tiny["cfg"])
+    lm.eval()
+    fed = []
+    lm.text_emb.register_forward_hook(lambda module, arguments, output: fed.append(arguments[0].item()))
+    shape = {
+        "layers": 3,
+        "width": 8,
+        "heads": 4,
+        "kv_heads": 2,
+        "head": 2,
+        "experts": 5,
+        "top": 2,
+        "hidden": 3,
+        "vocab": 11,
+    }
+    stub = talker_bench.ThinkerStub(shape, 5000, lm.context, "cpu")
+    held = sum(tensor.numel() * tensor.element_size() for tensor in vars(stub).values() if torch.is_tensor(tensor))
+    assert held == 5000
+
+    talker, before = talker_bench.frame_times(lm, 6, CONTROL.start, stub)
+    assert len(talker) == len(before) == 6 and min(talker + before) > 0
+    assert stub.frame == talker_bench.WARMUP + 6
+    # The first frame reads moshi's start token, every later one the token that was forced in the frame before.
+    assert fed == [TINY["text_card"]] + [CONTROL.start] * (talker_bench.WARMUP + 5)
+    alone, nothing = talker_bench.frame_times(lm, 2, CONTROL.start)
+    assert len(alone) == len(nothing) == 2 and stub.frame == talker_bench.WARMUP + 6
