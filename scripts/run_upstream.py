@@ -2,7 +2,7 @@
 
     modal run scripts/fetch_models.py::verify                                     first: the volume against the lock
     modal run scripts/run_upstream.py::main                                       smoke run: one cold start, 10 s
-    modal run scripts/run_upstream.py::main --starts 3 --seconds 0 --minutes 75   three cold starts, whole recordings
+    modal run scripts/run_upstream.py::main --starts 3 --seconds 0 --minutes 40   three cold starts, whole recordings
 
 A start is a new container: the authors' server until it is ready, one conversation at real-time pace through their
 headless client, then one session through their offline entry point. Start k hears demo recording k (at most 3:
