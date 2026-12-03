@@ -12,7 +12,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M0-05 | Cross-check against the upstream state machine | M0-04 | todo | |
 | M0-06 | Japanese text utilities | M0-01 | todo | |
 | M0-07 | Density simulation with the official tokenizer | M0-03, M0-06 | todo | |
-| M0-08 | Locks and doctor | M0-01 | todo | |
+| M0-08 | Locks and doctor | M0-01 | done | #26 |
 | M0-09 | Cloud environment and model volume | M0-08 | todo | |
 | M0-10 | Run the upstream English demo and measure it | M0-09 | todo | |
 | M0-11 | Format diagnosis on the released model | M0-10, M0-05 | todo | |
