@@ -26,6 +26,10 @@ make check                               # 233 passed, 2 deselected in 1.12s
 | torch | 2.8.0 from PyPI (the extra `upstream` allows `>=2.7,<2.9`, the range the authors declare); no GPU |
 | pytest | 9.2.0 |
 
+After the merge of `main` with M0-07 into the branch the last two commands give `2 passed, 255 deselected` and
+`254 passed, 1 skipped, 2 deselected` (the skipped test of M0-07 needs `tokenizers`); `src/` is the same, and so
+is every number below.
+
 Two modules of the submodule are imported from its checkout: `duplexaudio.inference.thinker.state_machine`
 (`EventFeed`, `validate_stream`) and `duplexaudio.inference.thinker.engine` (`ThinkerSpec`). Their only import
 outside the standard library is torch. Nothing is installed from the submodule and none of its scripts ran. The
