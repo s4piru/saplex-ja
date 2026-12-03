@@ -26,7 +26,7 @@ sequenceDiagram
         A->>G: warm up (only now)
         V->>A: poll status
         A-->>V: ready + single-use ticket (60 s)
-        V->>R: WSS /ws?ticket
+        V->>R: WSS /ws, then hello with the ticket
         R->>G: WSS with proxy auth token
         Note over V,G: conversation, at most 180 s
         R->>L: settle actual seconds, release slot
@@ -71,6 +71,32 @@ Japanese profile). `start` must leave no state from the previous conversation (a
 - The relay closes on a gap or duplicate in `seq`, when the oldest unread input is more than 400 ms old,
   at the deadline, after 45 s without user speech, and on any engine error. It never replays late input fast.
 - The End button stops local playback and capture immediately, without waiting for the model.
+
+### Messages
+
+Audio is a binary WebSocket message, control a text message. `saplex.serve.protocol` packs and unpacks both; its
+test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the web client read too.
+
+- **Audio.** Each direction numbers its packets from `seq` 0, and `first_sample` is the place of the first sample
+  of the packet in the stream of its direction, counted from 0. A mic packet has exactly 480 samples, so its
+  `first_sample` is `480 * seq`. An agent packet carries the audio of one step of the engine, `frame_samples`
+  samples, so its `first_sample` is `frame_samples * seq`. A sample `x` of the engine (full scale is 1.0) goes on
+  the wire as the integer nearest to `32768 * x`, limited to -32768..32767; a sample `s` of the wire is
+  `s / 32768` for the engine.
+- **Control.** One JSON object: `type` names the message and the other keys are its fields, for example
+  `{"type": "hello", "v": 1, "ticket": "..."}`. The relay refuses a message of a client with a key missing or a
+  key too many.
+
+  | Message | Fields |
+  |---|---|
+  | `hello` | `v`: 1, the version of the protocol. `ticket`: the string that admission issued; it travels here, never in the URL |
+  | `end` | none |
+  | `ready` | `engine`, `revision`: the name of the engine and the revision of its weights. `frame_samples`: of the engine. `deadline`: seconds from this message until the relay ends the session |
+  | `token` | `frame`: the `seq` of the agent packet of the same step, which is sent just before. `id`, `kind`: `token` and `kind` of that step. `text`: the token as text, for display |
+  | `closed` | `reason`: why the relay closes the connection |
+
+- **Size.** No message of a client is longer than 1024 bytes (a mic packet has 976). The server that hosts the
+  relay is set to refuse longer ones, and the relay refuses a longer control message.
 
 ## Ledger
 

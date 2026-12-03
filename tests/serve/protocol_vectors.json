@@ -1,0 +1,48 @@
+{
+  "about": "Test vectors of wire protocol v1 (docs/spec/07-serving.md). The relay (tests/serve/test_protocol.py) and the web client check their packing against this one file. `hex` is a whole binary message; a control message is compared as a JSON object, not as text.",
+  "audio": [
+    {"kind": 1, "seq": 0, "first_sample": 0, "samples": [], "hex": "01010000000000000000000000000000"},
+    {
+      "kind": 1,
+      "seq": 1,
+      "first_sample": 480,
+      "samples": [0, 1, -1, 32767, -32768, 256, -2],
+      "hex": "0101000001000000e00100000000000000000100ffffff7f00800001feff"
+    },
+    {
+      "kind": 2,
+      "seq": 258,
+      "first_sample": 495360,
+      "samples": [1, 2, 3],
+      "hex": "0102000002010000008f070000000000010002000300"
+    },
+    {
+      "kind": 2,
+      "seq": 4294967295,
+      "first_sample": 9007199254740991,
+      "samples": [12345, -12345],
+      "hex": "01020000ffffffffffffffffffff1f003930c7cf"
+    }
+  ],
+  "malformed_audio": [
+    {"why": "empty", "hex": ""},
+    {"why": "one byte short of a header", "hex": "010100000000000000000000000000"},
+    {"why": "version 0", "hex": "00010000000000000000000000000000"},
+    {"why": "version 2", "hex": "02010000000000000000000000000000"},
+    {"why": "kind 0", "hex": "01000000000000000000000000000000"},
+    {"why": "kind 3", "hex": "01030000000000000000000000000000"},
+    {"why": "flags 1", "hex": "01010100000000000000000000000000"},
+    {"why": "flags 256", "hex": "01010001000000000000000000000000"},
+    {"why": "half a sample", "hex": "0101000000000000000000000000000000"},
+    {"why": "one sample and a half", "hex": "01010000000000000000000000000000010002"}
+  ],
+  "client_control": [
+    {"type": "hello", "v": 1, "ticket": "bGVhc2U.7.1796256000.c2lnbmF0dXJl-_"},
+    {"type": "end"}
+  ],
+  "server_control": [
+    {"type": "ready", "engine": "fake", "revision": "r1", "frame_samples": 1920, "deadline": 179.5},
+    {"type": "token", "frame": 7, "id": 151645, "kind": "content", "text": "こんにちは"},
+    {"type": "closed", "reason": "deadline"}
+  ]
+}
