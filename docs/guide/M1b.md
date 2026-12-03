@@ -116,7 +116,7 @@ flowchart LR
 **Steps**
 
 1. `protocol.py`: pack/unpack of the 16-byte header and the JSON control messages of spec 07.
-2. `relay.py`: ASGI WebSocket app; validates ticket, Origin and lease epoch; ring buffer to engine frames; closes on sequence gaps, stale input (> 400 ms), deadline, 45 s without speech.
+2. `relay.py`: ASGI WebSocket app; validates ticket, Origin and lease epoch; ring buffer to engine frames; closes on sequence gaps, stale input (400 ms), deadline, 45 s without speech.
 
 **Tests**
 
