@@ -70,7 +70,7 @@ flowchart LR
 | `saplex.model` | Thinker wrapper (adapters, LoRA, rows), talker build and transplant | `torch`, `transformers`, `moshi` |
 | `saplex.train` | Datasets, losses, trainer, per-stage configs | `model`, `stream` |
 | `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
-| `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters |
+| `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters; `torch`, `moshi` and `sentencepiece` (the extra `moshi`) only inside the methods of `engines.llm_jp_moshi` |
 | `saplex.locks` | Pinned revisions, hashes and prices; `make doctor` | standard library only |
 | `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job); one attempt per run and the deadline of a cloud job | `locks`; `huggingface_hub` only inside the fetch job |
 

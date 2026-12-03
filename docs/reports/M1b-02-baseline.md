@@ -16,7 +16,8 @@ This file was written before any GPU run. The tables under "Results" are empty u
 - Image of `scripts/measure_baseline.py`: `debian_slim` with Python 3.12 and `moshi==0.2.13`, `torch==2.8.0` (the
   extra `moshi` of `pyproject.toml`, the versions of the authors' lock file). What the image resolved to on
   2026-12-03, read in a container: Python 3.12.16, torch 2.8.0 built for CUDA 12.8, sphn 0.2.1, sentencepiece 0.2.3,
-  numpy 2.2.6, safetensors 0.7.0, huggingface_hub 0.36.2. Every run records the first five in its `result.json`.
+  numpy 2.2.6, safetensors 0.7.0, huggingface_hub 0.36.2. Every run records the versions of torch, moshi, sphn,
+  sentencepiece and numpy in its `result.json`.
 - Model: `llm-jp/llm-jp-moshi-v1` at `1b5ccfae9cb4f9e981af7538c55671175236af40` on the volume `saplex-models`,
   mounted read-only at `/models`, with `HF_HOME=/models/huggingface` and `HF_HUB_OFFLINE=1`. The engine loads three
   files by path with the direct functions of `moshi` (`loaders.get_mimi`, `loaders.get_moshi_lm`,
