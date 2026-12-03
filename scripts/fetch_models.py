@@ -26,6 +26,7 @@ REPORT = ROOT / "docs" / "reports" / "M0-09-models.md"
 models = modal.Volume.from_name(volume.NAME, create_if_missing=True)
 image = (
     modal.Image.debian_slim(python_version="3.12")
+    # pyproject.toml declares this pin as the extra `fetch`.
     .uv_pip_install("huggingface_hub==1.14.0")  # the version the authors' code pins: it reads the cache this one writes
     .add_local_python_source("saplex")
     .add_local_file(LOCK, "/root/locks/models.json")
