@@ -109,8 +109,9 @@ file; its `revision` and `size` are kept for the download and the report and are
 
 - `make doctor` runs `python -m saplex.locks` in the checkout: `verify` with `code.json` and the repository
   root. The command prints the lines to stderr and exits with status 1 if there are any, so `make doctor` fails.
-- A cloud job calls `verify` with `models.json` and the mounted volume before it does anything else, and does
-  not start if a line comes back.
+- A cloud job that loads a model calls `verify` with `models.json` and the mounted volume before it loads
+  anything, and stops if a line comes back. The fetch job is the exception: it writes the files that `models.json`
+  records.
 - `scripts/fetch_models.py` writes `models.json` from what its fetch job hashed on the volume. Its second command
   runs `verify` in a function that mounts the volume: `modal run scripts/fetch_models.py::verify`.
 
@@ -144,6 +145,8 @@ Rules for every cloud job (`docs/guide/WORKFLOW.md`, section 7):
   its run ID on a volume it may write, and with the commit of that volume. Modal starts a preempted or crashed
   input again by itself whatever `retries` says; the second start finds the marker and raises.
 - `retries=0`, an explicit `timeout`, no region, nothing non-preemptible.
+- At its start a job calls, in this order, `claim` (if it costs money when it runs twice), `check_deadline`, and
+  `verify` (if it loads a model, see Locks).
 
 ## Deployment view
 
