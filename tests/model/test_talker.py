@@ -1,10 +1,48 @@
-"""Tests of the talker model (docs/spec/05-talker.md, "Text input").
+"""Tests of the talker model (docs/spec/05-talker.md, "Text input" and "Training phases").
 
-The tests marked `moshi` need torch (`pip install -e ".[moshi]"`, then `pytest -m moshi`); they are seeded and use the
+The rule of what each training phase changes is plain Python and runs on the key names of the real checkpoint. The
+tests marked `moshi` need torch (`pip install -e ".[moshi]"`, then `pytest -m moshi`); they are seeded and use the
 CPU only.
 """
 
 import pytest
+from test_talker_keys import LORA, TEXT, USER, real
+
+from saplex.model.talker_keys import PHASES, trained
+
+FROZEN = USER | {"text_linear.weight", "text_emb.table", "depformer_text_emb.table"}  # in a candidate without LoRA
+
+
+def names(candidate):
+    """Every key of a candidate for the real checkpoint, in the order of its state dict."""
+    return [key.name for key in real(candidate) if key.name]
+
+
+@pytest.mark.parametrize("candidate", "ABCD")
+def test_the_warm_up_changes_the_control_rows_and_the_projections_only(candidate):
+    assert PHASES == ("warmup", "main")
+    found = trained(names(candidate), "warmup", candidate == "D")
+    assert len(found) == 4 and set(found) == TEXT
+
+
+def test_the_main_phase_of_candidate_d_changes_the_lora_matrices_as_well():
+    found = trained(names("D"), "main", True)
+    assert len(found) == 4 + 128 and set(found) == TEXT | LORA
+
+
+@pytest.mark.parametrize("candidate", "ABC")
+def test_the_main_phase_of_a_candidate_with_fewer_layers_changes_all_but_the_frozen_keys(candidate):
+    every = names(candidate)
+    assert FROZEN < set(every)
+    assert trained(every, "main", False) == [name for name in every if name not in FROZEN]  # in the order given
+
+
+def test_a_phase_that_does_not_exist_raises():
+    with pytest.raises(ValueError, match=r"^full: no phase of the talker's training, which are \('warmup', 'main'\)$"):
+        trained(names("D"), "full", True)
+
+
+# The tests below need torch.
 
 
 @pytest.mark.moshi

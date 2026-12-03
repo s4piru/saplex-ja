@@ -7,7 +7,7 @@ Names and shapes only, in plain Python: nothing here imports torch, so the class
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import prod
 
 # Layers of the checkpoint's temporal transformer that a candidate keeps, in the order they get in the model.
@@ -16,11 +16,13 @@ LAYERS = {"A": range(8), "B": range(0, 32, 4), "C": range(16), "D": range(32)}
 # frozen layer and does not divide by the rank.
 LORA_RANK, LORA_SCALING = 16, 2.0
 QWEN_TABLE = "thinker.model.embed_tokens.weight"  # the embedding table in the checkpoint of Qwen3-Omni
+PHASES = ("warmup", "main")  # the phases of the talker's training, in their order
 
 _TEXT = (
     "text_emb.weight",
     "depformer_text_emb.weight",
 )  # replaced by the Qwen table, the control rows and a projection
+_INPUT = re.compile(r"(depformer_)?text_emb\.(control|proj\.weight)")  # what training changes of a text input
 _LAYER = re.compile(r"(transformer|depformer)\.layers\.(\d+)\.(.+)")
 # The file holds the attention weights of all codebook steps in one tensor; moshi 0.2.13 has one layer per step.
 _ATTENTION = {"self_attn.in_proj_weight": "self_attn.in_projs", "self_attn.out_proj.weight": "self_attn.out_projs"}
@@ -40,7 +42,7 @@ class Key:
     shape: tuple[int, ...]
     source: str | None = None  # the checkpoint key it is read from (copied), stands in for (zero) or is (discarded)
     rows: tuple[int, int] | None = None  # the rows of `source` a copied key takes, if it is one block of that tensor
-    trained: bool = False  # whether training may change it; everything else is frozen
+    trained: bool = False  # whether the main phase of training changes it; everything else is frozen
 
 
 KeyReport = list[Key]  # every key of the candidate and every key of the checkpoint, each exactly once
@@ -65,6 +67,29 @@ def sha256(path, name):
         return hashlib.sha256(f.read(end - begin)).hexdigest()
 
 
+def trained(names, phase, lora):
+    """The names in the list `names`, the parameters or the keys of a talker candidate, that training phase `phase`
+    changes.
+
+    "warmup": the control rows and the projections of the two text inputs. "main": these and, if `lora` says that the
+    candidate keeps its layers frozen under LoRA (D), the LoRA matrices; if not (A to C), everything but the Qwen
+    table, `text_linear` and the embeddings of the user's audio. Raises ValueError for a phase that is not in `PHASES`.
+    """
+    if phase not in PHASES:
+        raise ValueError(f"{phase}: no phase of the talker's training, which are {PHASES}")
+    steps = sum(name.startswith("linears.") for name in names)  # codebooks the depth transformer generates
+
+    def frozen(name):
+        """Whether a candidate that is fine-tuned in full leaves `name` as it is."""
+        user = name.startswith("emb.") and int(name.split(".")[1]) >= steps
+        return user or name == "text_linear.weight" or name.endswith(".table")
+
+    def changed(name):
+        return phase == "main" and (".lora_" in name if lora else not frozen(name))
+
+    return [name for name in names if _INPUT.fullmatch(name) or changed(name)]
+
+
 def classify(candidate, checkpoint, table, control):
     """The `KeyReport` of talker candidate `candidate` ("A" to "D").
 
@@ -72,7 +97,7 @@ def classify(candidate, checkpoint, table, control):
     table and `control` the number of control tokens. Raises KeyError for a key of the checkpoint that no rule explains
     and ValueError for an attention tensor that does not split into one block per codebook step.
     """
-    kept, frozen = LAYERS[candidate], candidate == "D"
+    kept, lora = LAYERS[candidate], candidate == "D"
     steps = sum(name.startswith("linears.") for name in checkpoint)  # codebooks the depth transformer generates
     keys = []
     for source, shape in checkpoint.items():
@@ -86,8 +111,8 @@ def classify(candidate, checkpoint, table, control):
             keys += [
                 Key(None, "discarded", shape, source),
                 Key(f"{module}.table", "new", table),
-                Key(f"{module}.control", "new", (control, table[1]), trained=True),
-                Key(f"{module}.proj.weight", "new", (shape[1], table[1]), trained=True),
+                Key(f"{module}.control", "new", (control, table[1])),
+                Key(f"{module}.proj.weight", "new", (shape[1], table[1])),
             ]
         elif not (layer and layer[3] in _ATTENTION or _SAME.fullmatch(source)):
             raise KeyError(f"{source}: no rule explains this key of the checkpoint")
@@ -101,19 +126,20 @@ def classify(candidate, checkpoint, table, control):
             for block in range(blocks):
                 stem = f"{name.removesuffix(layer[3])}{_ATTENTION[layer[3]]}.{block}"
                 rows = None if temporal else (block * size, (block + 1) * size)
-                if temporal and frozen:
+                if temporal and lora:
                     keys += [
                         Key(f"{stem}.frozen_W.weight", "copied", shape, source),
-                        Key(f"{stem}.lora_A.weight", "new", (LORA_RANK, shape[1]), trained=True),
-                        Key(f"{stem}.lora_B.weight", "new", (shape[0], LORA_RANK), trained=True),
+                        Key(f"{stem}.lora_A.weight", "new", (LORA_RANK, shape[1])),
+                        Key(f"{stem}.lora_B.weight", "new", (shape[0], LORA_RANK)),
                     ]
                 else:
-                    keys.append(Key(f"{stem}.weight", "copied", (size, *shape[1:]), source, rows, not frozen))
+                    keys.append(Key(f"{stem}.weight", "copied", (size, *shape[1:]), source, rows))
         elif source.startswith("emb.") and int(source.split(".")[1]) >= steps:  # the embeddings of the user's audio
             keys.append(Key(name, "zero", shape, source))
         else:
-            keys.append(Key(name, "copied", shape, source, trained=not frozen and source != "text_linear.weight"))
-    return keys
+            keys.append(Key(name, "copied", shape, source))
+    main = set(trained([key.name for key in keys if key.name], "main", lora))  # the one rule of what trains
+    return [replace(key, trained=key.name in main) for key in keys]
 
 
 def _span(values):

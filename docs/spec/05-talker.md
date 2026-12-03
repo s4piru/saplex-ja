@@ -9,7 +9,7 @@ embeddings fixed at zero) [Paper].
 | Candidates | D: all 32 layers frozen + rank-16 LoRA + text projections (tried first). A: first 8 layers, full fine-tune (the paper's shape). B: every 4th layer (0, 4, ..., 28). C: first 16 layers |
 | Text input | Frozen copy of the Qwen embedding table (152,064 x 2048, hash pinned) + trained linear projections, one for temporal (2048 -> 4096) and one for depth (2048 -> 1024) ("Text input" below) |
 | Control rows | The talker owns and trains its own rows for the 17 control tokens. It never depends on the thinker's `pin` (which does not exist when talker v0 is trained) |
-| Projection init | Ridge least squares over tokens whose surface form matches exactly between the Qwen and LLM-jp-Moshi tokenizers; below 1,000 pairs use random init with matched output RMS; always run a projection-only warm-up [Ext] (`ridge_init` in "Text input") |
+| Projection init | Ridge least squares over tokens whose surface form matches exactly between the Qwen and LLM-jp-Moshi tokenizers; below 1,000 pairs use random init with matched output RMS; always run a projection-only warm-up [Ext] (`ridge_init` in "Text input", the phase `warmup` in "Training phases") |
 | Input stream | The thinker's fed stream with pause -> PAD, after the Japanese canonicalizer |
 | Lead | `fed[t]` pairs with `codes[t]`. The lead is already in the stream (see 02). `text_lead_frames` is used only for the end flush of LEAD + 1 frames |
 | Voice | 60-frame voice prompt + transcript, then 12 silent frames. Designed (synthetic) voices only |
@@ -45,11 +45,12 @@ samples every 250 steps (teacher-forced loss misses collapse into silence). Loss
 with the weights of LLM-jp-Moshi-v1 (`model.safetensors`: 355 tensors in bf16). `cfg` names the checkpoint, the
 shard that holds the Qwen table, the ids of the control tokens and the device (see the docstring). `KeyReport` is a
 list with one `Key` for every key of the model and for every key of the checkpoint: its class (copied, new,
-discarded or zero), its shape, the key of the checkpoint it comes from with the rows it takes, and whether training
-may change it. The classes come from `saplex.model.talker_keys.classify`, plain Python over names and shapes that
-raises for a key no rule explains. `build_talker` loads with `load_state_dict(strict=False, assign=True)` and raises
-unless the keys reported as missing are exactly the new ones and no key is unexpected; a shape that differs raises
-as well. The tables for the real checkpoint are in `docs/reports/M0-13-talker-keys.md`.
+discarded or zero), its shape, the key of the checkpoint it comes from with the rows it takes, and whether the main
+phase of training changes it ("Training phases"). The classes come from `saplex.model.talker_keys.classify`, plain
+Python over names and shapes that raises for a key no rule explains. `build_talker` loads with
+`load_state_dict(strict=False, assign=True)` and raises unless the keys reported as missing are exactly the new ones
+and no key is unexpected; a shape that differs raises as well. The tables for the real checkpoint are in
+`docs/reports/M0-13-talker-keys.md`.
 
 | Part | What a candidate holds |
 |---|---|
@@ -60,7 +61,7 @@ as well. The tables for the real checkpoint are in `docs/reports/M0-13-talker-ke
 | Qwen table | `thinker.model.embed_tokens.weight`, read alone from shard 1 of the pinned Qwen3-Omni revision; the shard is pinned in `locks/models.json` and the SHA-256 of the tensor is in the report. It is a buffer and no parameter, so no optimizer holds it. Its two keys (the plan's two copies) are one tensor in memory, because both are frozen |
 | `text_linear` | Copied and frozen: the `LMModel` always evaluates this text head, and the talker's loss does not use it. `text_card` stays 32,000 as in the authors' config, so moshi's text start token reads row 32,000 of the Qwen table |
 | LoRA (D only) | moshi's `LoRALinear` with rank 16 and scaling 2.0 (it adds `2.0 * B(A(x))` and does not divide by the rank) on the two attention projections of each temporal layer (the plan's "temporal attention layers", section 6.3): 64 wrapped layers, 12,582,912 values. `lora_B` starts at zero, so a wrapped layer computes what the layer of the checkpoint computes until it is trained |
-| Trained | A to C: everything except the Qwen table, `text_linear` and the user's audio embeddings. D: the LoRA matrices, the two projections and the control rows |
+| Trained (in the phase `main`) | A to C: everything except the Qwen table, `text_linear` and the user's audio embeddings. D: the LoRA matrices, the two projections and the control rows |
 
 ## Text input
 
@@ -77,6 +78,24 @@ the projection replaces.
 | 1,000 or more (`MIN_PAIRS`) | The ridge least-squares solution: the `W` with the smallest `|x W^T - y|^2 + k |W|^2`, where `k` is `RIDGE` = 1e-3 times the mean diagonal entry of `x^T x` (a starting value, untested). It is solved in float64 |
 | 1 to 999 | Drawn from torch's default normal generator, then scaled so that the RMS of `x W^T` over the pairs is the RMS of `y` |
 | None | `ValueError`: there is no RMS to match |
+
+## Training phases
+
+`saplex.model.talker_keys.trained(names, phase, lora)` is the one rule of what trains: of the names of a candidate's
+parameters, those that a phase changes (`lora` says whether the candidate is D). It is plain Python over names that CI
+tests on the key names of the real checkpoint. The same rule fills the column "Trained" of the `KeyReport`, from which
+`build_talker` sets `requires_grad`, so a model is built ready for the phase `main`.
+
+| Phase | A to C | D |
+|---|---|---|
+| `warmup` | The control rows and the projections of the two text inputs | The same |
+| `main` | Everything except the Qwen table, `text_linear` and the user's audio embeddings | The LoRA matrices, the two projections and the control rows |
+
+- The plan gives the warm-up of D only (section 6.3: projections and control rows, 500 to 1,000 steps at 2e-4). A to
+  C run the same warm-up with the same starting values before their fine-tuning at 1e-4.
+- The plan's last resort for D (if speech stays unintelligible: unfreeze the last two blocks and the depth output
+  heads at 1e-5) is no phase. It is added to the rule when a run needs it.
+- A phase that does not exist raises `ValueError`.
 
 ## Speed and memory of candidate D
 
