@@ -67,7 +67,8 @@ Japanese profile). `start` must leave no state from the previous conversation (a
 step is the text token that the model writes in that frame, with the kind `content`; a frame without text (the
 tokens 0 and 3, `<unk>` and `[PAD]`) has no token and the kind `none`. `token_text(token)` of the engine is the
 text of a token for display. The model never reads the audio of the first step of a conversation, so `start` runs
-that step: every `step` returns a frame, and the model hears the user from the first frame on.
+that step: every `step` returns a frame, and the model hears the user from the first frame on
+(`docs/decisions/0011-baseline-first-frame.md`).
 
 ## Wire protocol v1 (browser <-> relay)
 
