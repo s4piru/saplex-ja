@@ -8,7 +8,7 @@ version = "0.0.1"
 description = "Japanese full-duplex spoken dialogue with a frozen LLM thinker"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
-dependencies = []
+dependencies = ["numpy>=1.26"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "ruff>=0.16,<0.18"]

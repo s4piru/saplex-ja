@@ -103,6 +103,13 @@ Inputs: `real[i]` (wanted frame per token), candidate boundaries `cand = {token 
 A token never wants an earlier frame than the token before it: the planner first raises such a `real[i]` to
 `real[i-1]`, and "late" and "early" are counted from the raised frames.
 
+`saplex.text.segment.candidates(token_spans, morphs)` builds `cand` from the char span of every token and the
+morphemes of the same text (`analyse(text)`). A token is a candidate only if it starts exactly where a bunsetsu
+starts (tier 1, rules of `design-plan.md` section 4.3.2) or where another morpheme starts (tier 2). A boundary
+that falls inside a token is dropped, punctuation never starts a group, and token 0 has no entry. A token that
+starts inside the span of the token before it continues a character (the byte tokens of a split character share
+its span, and a token can end with the first bytes of the next character); it is never a candidate.
+
 Dynamic programming over candidate boundaries; it always terminates. The first group starts on `real[0]`; a
 later group starts on the wanted frame of its first token, or after a gap of 1 frame if the group before it
 ends too late for that. `plan_groups` returns `(starts, first_frames, cost)`, the token index and the frame of

@@ -11,6 +11,8 @@
 Total about $1,830 expected ($1,140 to $2,630). GPU hours are projections from the paper, not measurements.
 Hourly prices used (GPU + CPU + memory, no region): H200 $5.88, B200 $8.89, A100-80 $3.58, H100 $5.18,
 RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06. Host memory is unmeasured (H200 with 192 GiB: $6.90).
+Each is 3600 times the per-second unit prices of `locks/prices.json` summed over the host (one GPU with the cores
+and memory given in `design-plan.md` section 10.2), rounded to the cent.
 
 ## Licenses (recheck on the model card of the revision actually used)
 

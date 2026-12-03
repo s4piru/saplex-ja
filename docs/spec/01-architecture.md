@@ -79,7 +79,8 @@ Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-l
 ## Repository layout
 
 ```
-src/saplex/{stream,text,align,datagen,model,train,eval,serve,locks}/
+src/saplex/{stream,text,align,datagen,model,train,eval,serve}/
+src/saplex/locks.py           compares the locks with the disk (make doctor)
 tests/<same tree>/            unit tests, deterministic, no GPU
 configs/                      yaml: persona, timeline, stages, talker, serving
 scripts/                      command-line entry points and issue tooling
@@ -89,6 +90,30 @@ reference/                    reference code from the design phase (ported by M0
 docs/{spec,guide,logs,reports,decisions}/
 web/                          static demo site (M1b)
 ```
+
+## Locks
+
+`locks/code.json` and `locks/models.json` map a path to the record made when that path was pinned.
+
+| Lock | Each path is | Record | Compared with the disk |
+|---|---|---|---|
+| `code.json` | a git checkout in the repository (`third_party/awaken`) | `{"revision": "<commit>"}` | `revision` and the commit checked out |
+| `models.json` | a file below the root of the model volume | `{"revision": "<revision of the model repository>", "size": <bytes>, "sha256": "<hex digest>"}` | `sha256` and the digest of the file |
+
+`saplex.locks.verify(paths)` takes `{lock file: directory that its paths are relative to}` and returns one line for
+every path that is missing or differs; an empty list means no drift. The digest alone pins the content of a model
+file; its `revision` and `size` are kept for the download and the report and are not compared.
+
+- `make doctor` runs `python -m saplex.locks` in the checkout: `verify` with `code.json` and the repository
+  root. The command prints the lines to stderr and exits with status 1 if there are any, so `make doctor` fails.
+- A cloud job calls `verify` with `models.json` and the mounted volume before it does anything else, and does
+  not start if a line comes back.
+
+`locks/prices.json` holds the unit prices of the provider with the date and the source of the price list: one
+GPU of each kind, one physical CPU core and one GiB of memory, in USD per second. The list shows prices per hour
+and bills per second, so a price is written as the exact quotient `"4.99/3600"` (the H200), never as a rounded
+decimal. An hourly price of `08-costs-licenses-risks.md` is 3600 times the sum over its host: one GPU, its cores
+and its GiB of memory (`tests/test_locks.py` checks each one).
 
 ## Deployment view
 

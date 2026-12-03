@@ -240,10 +240,11 @@
    "goal": "Show that our grammar equals the authors' `EventFeed` on random streams.",
    "files": [
     "third_party/awaken (git submodule at a83ed75)",
+    "locks/code.json",
     "tests/stream/test_upstream.py"
    ],
    "steps": [
-    "Add the authors' repository as a submodule pinned to commit a83ed751d316e8d94302dd6e8b4362f341399e91. Do not execute its scripts.",
+    "Add the authors' repository as a submodule pinned to commit a83ed751d316e8d94302dd6e8b4362f341399e91 and record that commit in `locks/code.json` (spec 01, Locks), so that `make doctor` checks it. Do not execute its scripts.",
     "Test (marker `upstream`, needs torch CPU): import `EventFeed` from the submodule, drive it and our `Feed` with the same legal random samples for 10,000 frames, compare fed tokens and state.",
     "Second test: sequences from `build_agent_turn` produce no violation in upstream `validate_stream`."
    ],
@@ -378,10 +379,10 @@
    "steps": [
     "Human first: provider account, token, two workspaces (demo, training) with budgets; confirm the terms on each model card.",
     "Fetch to a volume: Qwen3-Omni-30B-A3B-Instruct, Mimi, LLM-jp-Moshi-v1, Qwen3-TTS, Qwen3-ASR, Qwen3-ForcedAligner, and the authors' release only if its terms allow private verification.",
-    "Record revision, size and hash of each in `locks/models.json`."
+    "Record revision, size and hash of each file in `locks/models.json` (spec 01, Locks)."
    ],
    "tests": [
-    "No unit test (infrastructure); `make doctor` verifies the hashes on the volume."
+    "No unit test (infrastructure); `saplex.locks.verify`, called where the volume is mounted, verifies the hashes."
    ],
    "done": [
     "Report lists every model with revision, size, license line and the date checked"

@@ -1,0 +1,36 @@
+# Bunsetsu boundaries labelled by hand; tests/text/test_segment.py scores bunsetsu_starts against them.
+# One sentence per line. "|" stands in front of every bunsetsu except the first. After the tab: what the line covers.
+#
+# Convention: school grammar with the special cases of docs/spec/design-plan.md section 4.3.2.
+# - A bunsetsu is one independent word (noun, pronoun, verb, adjective, adjectival noun, adverb, adnominal,
+#   conjunction, interjection) with the particles, auxiliary verbs, suffixes and punctuation that follow it.
+#   Formal nouns (とき, こと, ころ) are nouns. そうだ after a sentence-final form is an auxiliary verb.
+# - A prefix opens the bunsetsu of its word: お名前を, ご飯を.
+# - A compound is one word: compound nouns (天気予報, 新大阪駅), numerals with their counters (二時間半),
+#   compound verbs (飲みすぎる), a noun made into a verb by する or できる (更新して, ダウンロードできます).
+#   Nouns that merely stand side by side are separate: 毎年|夏休みに, 一度|確認して.
+# - A subsidiary verb or adjective stays in the bunsetsu of the word before it: after a te-form, where school
+#   grammar cuts (思っています, 確認してみましょう, 返してください, うかがってもよろしい), and after a verb stem
+#   (歩きやすい).
+# - Used as the predicate of its own clause, such a word starts a bunsetsu like any other verb or adjective:
+#   三十分も|あれば, 寒く|なって, 習慣に|する, 洗うと|いいですよ, 見に|行く, 答えられないかも|しれません.
+この|靴は|軽いし、|それに|歩きやすいので、|旅行にも|おすすめです。	adnominal, conjunction, verb stem + やすい, prefix お
+すみません、|お名前を|うかがってもよろしいですか。	prefix お, te-form + も + subsidiary adjective
+明日の|天気予報に|よると、|午後から|雨が|降るそうです。	compound noun, に + よる, hearsay そうだ
+新しい|パソコンを|買ったら、|まず|ソフトウェアを|更新しておいてください。	loanwords, noun + する, te-form + おく + ください
+週末は|友達と|映画を|見に|行くのが|楽しみです。	行く as the main verb, nominalising の
+この|レシピなら、|三十分も|あれば|簡単に|作れますよ。	numeral + counter, ある as the main verb, adjectival noun
+ご飯を|炊く|ときは、|お米を|二回くらい|洗うと|いいですよ。	prefixes ご and お, formal noun とき, いい as the predicate
+昨日は|よく|眠れなかったので、|今日は|早めに|休みたいと|思っています。	auxiliaries ない, た, たい, te-form + いる
+コーヒーを|飲みすぎると、|夜に|眠れなく|なる|ことが|あります。	compound verb, なる and ある as main verbs, formal noun こと
+うーん、|その|質問には|うまく|答えられないかも|しれません。	filler, potential + ない, かもしれない
+図書館で|借りた|本は、|二週間以内に|返してくださいね。	numeral compound, te-form + ください
+東京駅から|新大阪駅までは、|新幹線で|二時間半ほどです。	place names, prefix 新, numerals
+メールを|送る|前に、|宛先を|もう|一度|確認してみましょう。	adverb + noun + noun, noun + する, te-form + みる
+私は|子どもの|ころ、|毎年|夏休みに|祖母の|家へ|遊びに|行っていました。	pronoun, nouns side by side, 行く as the main verb + ている
+運動を|続ける|コツは、|無理を|しないで|少しずつ|習慣に|する|ことです。	する as the main verb (twice), formal noun こと
+えっと、|たしか|会議は|三時からだったと|思います。	filler, adverb, particles and auxiliaries in a row
+その|アプリは|無料で|ダウンロードできますが、|一部の|機能は|有料です。	loanwords, noun + できる
+大丈夫ですよ。|ゆっくり|考えてから|決めてもらえれば|問題|ありません。	two sentences, te-form + もらう, noun without a particle + ある
+千五百円の|ランチセットには、|サラダと|飲み物が|ついてきます。	numerals, loanword compound, te-form + くる
+だいぶ|寒く|なってきたから、|温かい|お茶でも|飲んで|ゆっくり|しようか。	plain style, なる as the main verb + てくる, adverb + する
