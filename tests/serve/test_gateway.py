@@ -1,0 +1,463 @@
+"""Tests of the gateway: admission, the relay and the remote engine as a deployment composes them
+(docs/spec/07-serving.md, section "Deployment").
+
+No socket and no network. The ledger is a SQLite file, the worker is the app of a worker around the fake engine
+behind a `Wire`, and the two addresses that the gateway calls over HTTP (the worker and the bot check) are answered by
+`Net`. Admission reads the real clock here; a visit takes milliseconds of it. The relay runs on the fake clock.
+"""
+
+import asyncio
+import hmac
+import io
+import json
+import logging
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from fractions import Fraction
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import parse_qs
+
+import numpy as np
+import pytest
+from test_relay import ORIGIN, Browser, Scripted, fake_clock, kinds, mic, now, told
+from test_remote import Talker, Worker
+
+from saplex import locks
+from saplex.serve import gateway
+from saplex.serve.engines.base import StepOut
+from saplex.serve.engines.fake import FakeEngine
+from saplex.serve.ledger import Ledger, Limits
+from saplex.serve.protocol import pack_control
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC_07 = ROOT / "docs" / "spec" / "07-serving.md"
+WORKER = "https://worker.example"
+TOKEN = {"Modal-key": "wk-made-up", "Modal-secret": "ws-made-up"}  # as urllib writes the names of the two headers
+ENV = {
+    "SAPLEX_OPEN": "1",
+    "SAPLEX_HOURS": "",
+    "SAPLEX_ORIGINS": ORIGIN,
+    "SAPLEX_CLIENT_HEADER": "X-Forwarded-For",
+    "SAPLEX_TICKET_KEY": "a made-up key for the tickets",
+    "SAPLEX_VISITOR_SALT": "a made-up salt",
+    "SAPLEX_LEDGER_DSN": "not read by the gateway",
+    "SAPLEX_WORKER_KEY": "wk-made-up",
+    "SAPLEX_WORKER_SECRET": "ws-made-up",
+    "SAPLEX_TURNSTILE_SECRET": "a made-up secret of the bot check",
+}
+PRICE = Fraction(1, 6000)  # USD per second: a cent a minute
+COLD_S = 180.0
+RESERVED = 11  # a cent for each of the 420 s of a lease and the 200 s after it, a minute begun counts
+DAY = 60  # cents: an hour of the worker
+
+
+class Net:
+    """Answers the HTTP requests of the gateway: those to the worker with `worker` (a status), those to the bot
+    check with a yes for the token "human"."""
+
+    def __init__(self):
+        self.worker, self.verdict, self.requests = 503, None, []
+
+    def urlopen(self, request, timeout):
+        self.requests.append((request.full_url, dict(request.header_items()), request.data, timeout))
+        if request.full_url == WORKER:
+            if isinstance(self.worker, Exception):
+                raise self.worker
+            if self.worker != 200:
+                raise HTTPError(WORKER, self.worker, "refused", {}, None)
+            return io.BytesIO()
+        assert request.full_url == "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+        if isinstance(self.verdict, Exception):
+            raise self.verdict
+        human = parse_qs(request.data.decode())["response"] == ["human"]
+        return io.BytesIO(self.verdict if self.verdict is not None else json.dumps({"success": human}).encode())
+
+    def to(self, url):
+        return [request for request in self.requests if request[0] == url]
+
+
+class Stack:
+    """A gateway on a ledger file, with its worker and its net in the hands of the test."""
+
+    def __init__(self, monkeypatch, store, engine=None, env=ENV, price=PRICE):
+        self.net, self.worker, self.dialled = Net(), Worker(engine or FakeEngine()), []
+        self.witness = sqlite3.connect(store)  # a second connection: it sees what is committed and nothing else
+        monkeypatch.setattr(gateway, "urlopen", self.net.urlopen)
+        monkeypatch.setattr(gateway, "_dial", self.dial)
+        kind = FakeEngine if engine is None else engine
+        self.app = gateway.build(env, sqlite3.connect(store), WORKER, kind, "r1", price, COLD_S)
+
+    def dial(self, url, headers):
+        self.dialled.append((url, headers))
+        return self.worker.connect()
+
+    async def request(self, method, path, body=None, *, origin=ORIGIN, address="203.0.113.7", headers=None):
+        """Send one HTTP request as the proxy of the provider passes it on, and return the status and the answer."""
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": json.dumps(body).encode() if body is not None else b""}
+
+        async def send(event):
+            sent.append(event)
+
+        if headers is None:
+            headers = [(b"x-forwarded-for", address.encode())]
+        headers = headers + ([(b"origin", origin.encode())] if origin is not None else [])
+        scope = {"type": "http", "method": method, "path": path, "headers": headers, "client": ("10.0.0.1", 4000)}
+        await self.app(scope, receive, send)
+        return sent[0]["status"], json.loads(sent[1]["body"])
+
+    def call(self, *args, **kwargs):
+        return asyncio.run(self.request(*args, **kwargs))
+
+    def post(self, key="key-1", bot="human", **how):
+        return self.request("POST", "/api/session", {"key": key, "bot": bot}, **how)
+
+    def leases(self):
+        return self.witness.execute("SELECT state, visitor_hash, reserved_cents, billed_cents FROM lease").fetchall()
+
+    def books(self):
+        return {key: (reserved, billed) for key, reserved, billed in self.witness.execute("SELECT * FROM period")}
+
+
+@pytest.fixture
+def stack(monkeypatch, store):
+    return Stack(monkeypatch, store)
+
+
+def visitor_hash(address):
+    return hmac.new(b"a made-up salt", address.encode(), "sha256").hexdigest()
+
+
+def test_spec_07_names_the_settings_and_the_secrets_that_the_gateway_reads():
+    section = SPEC_07.read_text(encoding="utf-8").split("## Deployment\n")[1].split("\n## ")[0]
+    named = [line.split("`")[1] for line in section.splitlines() if line.startswith("| `SAPLEX_")]
+    assert named == ["SAPLEX_ENGINE", *gateway.SETTINGS, *gateway.SECRETS]
+    assert set(ENV) == {*gateway.SETTINGS, *gateway.SECRETS}
+
+
+@fake_clock
+async def test_a_visit_goes_from_the_page_through_the_gateway_to_the_worker_and_into_the_books(stack):
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    # The worker has no container: the visitor holds the slot, and `warm` has asked the worker to start, with the
+    # proxy token and a wait of 2 s. The address of the visitor is the last one that the proxy names.
+    status, session = await stack.post(address="198.51.100.9, 203.0.113.7")
+    assert (status, session) == (202, {"id": session["id"], "state": "starting"})
+    assert stack.net.to(WORKER) == [(WORKER, TOKEN, None, 2.0)]
+    assert stack.leases() == [("reserved", visitor_hash("203.0.113.7"), RESERVED, None)]
+    assert stack.dialled == []  # no connection to the worker before a ticket is redeemed
+
+    stack.net.worker = 200
+    status, session = await stack.request("GET", "/api/session/" + session["id"])
+    assert (status, session["state"]) == (200, "ready")
+
+    browser = Browser(stack.app)
+    browser.hello(session["ticket"])
+    await browser.speak(mic(False, True, True, False))
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    assert kinds(events) == "aR....Cc"
+    assert told(events) == [
+        {"type": "ready", "engine": "fake", "revision": "r1", "frame_samples": 1920, "deadline": 180.0},
+        {"type": "closed", "reason": "end"},
+    ]
+    answered = [bool(np.frombuffer(event["bytes"], "<i2", offset=16).any()) for event in events[2:6]]
+    assert answered == [False, True, True, False]  # the tone of the fake engine, through the worker and back
+
+    # One connection to the worker, with the proxy token, and it is over: nothing keeps the worker awake.
+    assert stack.dialled == [("wss://worker.example", {"Modal-Key": "wk-made-up", "Modal-Secret": "ws-made-up"})]
+    assert [wire.thread.is_alive() for wire in stack.worker.wires] == [False]
+    # The lease held the slot for milliseconds: it is billed the 200 s that follow a session, 4 minutes begun.
+    assert await stack.request("GET", "/api/session/" + session["id"]) == (200, {"id": session["id"], "state": "ended"})
+    assert stack.leases() == [("settled", visitor_hash("203.0.113.7"), RESERVED, 4)]
+    assert stack.books() == {day: (0, 4), day[:7]: (0, 4)}
+
+
+@fake_clock
+async def test_a_ticket_opens_the_worker_once_and_a_second_use_opens_nothing(stack):
+    stack.net.worker = 200
+    _, session = await stack.post()
+    for expected in ("end", "ticket"):
+        browser = Browser(stack.app)
+        browser.hello(session["ticket"])
+        browser.text(pack_control("end"))
+        assert told(await browser.closed())[-1] == {"type": "closed", "reason": expected}
+    assert len(stack.dialled) == 1
+
+
+@fake_clock
+async def test_an_engine_that_fails_in_the_worker_closes_the_session_and_the_lease_is_settled(monkeypatch, store):
+    script = [StepOut(np.zeros(3200, np.float32), 5, "content"), RuntimeError("the GPU is gone")]
+    stack = Stack(monkeypatch, store, engine=Scripted(script))
+    stack.net.worker = 200
+    _, session = await stack.post()
+    browser = Browser(stack.app)
+    browser.hello(session["ticket"])
+    await browser.speak(mic(True, True, True, True, frame=1920))  # 7680 samples: two frames of 3200 and a rest
+    events = await browser.closed()
+
+    assert kinds(events) == "aR.TCc" and told(events)[-1] == {"type": "closed", "reason": "engine"}
+    assert told(events)[1] == {"type": "token", "frame": 0, "id": 5, "kind": "content", "text": "5"}
+    assert [lease[0] for lease in stack.leases()] == ["settled"] and not stack.worker.wires[0].thread.is_alive()
+
+
+@fake_clock
+async def test_a_worker_that_does_not_answer_the_start_closes_the_session_with_engine(monkeypatch, store, stack):
+    stack.net.worker = 200
+    _, session = await stack.post()
+    monkeypatch.setattr(gateway, "_dial", lambda url, headers: (_ for _ in ()).throw(OSError("503 from the proxy")))
+    browser = Browser(stack.app)
+    browser.hello(session["ticket"])
+    events = await browser.closed()
+    assert told(events) == [{"type": "closed", "reason": "engine"}]
+    assert [lease[0] for lease in stack.leases()] == ["settled"]
+
+
+@fake_clock
+async def test_the_lease_is_settled_even_if_the_connection_to_the_worker_does_not_close(stack):
+    stack.net.worker = 200
+    _, session = await stack.post()
+    browser = Browser(stack.app)
+    browser.hello(session["ticket"])
+    await asyncio.sleep(0.01)
+    wire = stack.worker.wires[0]
+    wire.shut, wire.close = wire.close, lambda: (_ for _ in ()).throw(OSError("the connection is broken"))
+    browser.text(pack_control("end"))
+    with pytest.raises(OSError, match="the connection is broken"):
+        await browser.closed()
+    assert [lease[0] for lease in stack.leases()] == ["settled"]
+    wire.shut()
+
+
+def test_a_websocket_anywhere_but_at_ws_is_refused_and_any_http_request_goes_to_admission(stack):
+    async def elsewhere():
+        inbox, events = asyncio.Queue(), []
+        inbox.put_nowait({"type": "websocket.connect"})
+
+        async def send(event):
+            events.append(event)
+
+        scope = {"type": "websocket", "path": "/api/session", "headers": [(b"origin", ORIGIN.encode())]}
+        await stack.app(scope, inbox.get, send)
+        return events
+
+    assert asyncio.run(elsewhere()) == [{"type": "websocket.close"}]
+    assert stack.call("GET", "/") == (404, {"reason": "unknown"})
+    assert stack.call("GET", "/ws") == (404, {"reason": "unknown"})
+    assert stack.call("GET", "/api/session/nobody", origin="https://elsewhere.example") == (403, {"reason": "origin"})
+    assert stack.leases() == []
+
+
+def test_a_request_without_the_header_of_the_proxy_fails_and_names_no_value(stack):
+    headers = [(b"cookie", b"a-value-that-is-nobodys-business"), (b"x-real-ip", b"203.0.113.7")]
+    with pytest.raises(LookupError) as error:
+        stack.call("POST", "/api/session", {"key": "key-1", "bot": "human"}, headers=headers)
+    assert str(error.value) == "no header b'x-forwarded-for' among [b'cookie', b'origin', b'x-real-ip']"
+    assert stack.leases() == []
+
+
+def test_two_visitors_behind_the_same_proxy_have_a_quota_each(stack):
+    async def visits():
+        answers = []
+        for key, address in enumerate(3 * ["198.51.100.1"] + ["198.51.100.2"]):
+            status, session = await stack.post(f"key-{key}", address=address)
+            answers.append((status, session.get("reason")))
+            if status == 202:
+                await stack.request("DELETE", "/api/session/" + session["id"])
+        return answers
+
+    assert asyncio.run(visits()) == [(202, None), (202, None), (403, "quota"), (202, None)]
+
+
+@pytest.mark.parametrize(
+    ("origins", "allowed", "refused"),
+    [
+        (
+            "https://a.example,https://b.example",
+            ["https://a.example", "https://b.example"],
+            ["https://c.example", None],
+        ),
+        ("", [], [ORIGIN, None, ""]),  # nothing is set: nobody is let in, and no header is not an origin
+    ],
+)
+def test_the_origins_of_the_setting_and_no_other_may_call(monkeypatch, store, origins, allowed, refused):
+    stack = Stack(monkeypatch, store, env={**ENV, "SAPLEX_ORIGINS": origins})
+    for origin in allowed:
+        assert stack.call("GET", "/api/session/nobody", origin=origin) == (404, {"reason": "unknown"})
+    for origin in refused:
+        assert stack.call("GET", "/api/session/nobody", origin=origin) == (403, {"reason": "origin"})
+
+
+def test_a_deployment_that_sets_nothing_is_closed(monkeypatch, store):
+    secrets = {name: ENV[name] for name in gateway.SECRETS}
+    stack = Stack(monkeypatch, store, env={**gateway.SETTINGS, **secrets, "SAPLEX_ORIGINS": ORIGIN})
+    assert asyncio.run(stack.post()) == (403, {"reason": "closed"})
+    assert stack.net.requests == [] and stack.leases() == []
+
+
+def at(hour, minute=0):
+    """A time of day in Japan, as the aware UTC time that admission passes in."""
+    return datetime(2026, 12, 3, hour, minute, tzinfo=gateway.JST).astimezone(timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("switch", "hours", "open_at", "closed_at"),
+    [
+        ("1", "", [at(0), at(12), at(23, 59)], []),
+        ("0", "", [], [at(0), at(12)]),
+        ("", "", [], [at(12)]),
+        ("true", "", [], [at(12)]),  # only "1" opens
+        ("1", "19:00-23:00", [at(19), at(21), at(22, 59)], [at(18, 59), at(23), at(3), at(12)]),
+        ("0", "19:00-23:00", [], [at(21)]),
+        ("1", "22:00-01:30", [at(22), at(23, 59), at(0), at(1, 29)], [at(21, 59), at(1, 30), at(12)]),
+    ],
+)
+def test_admission_is_open_while_the_switch_is_on_and_the_time_in_japan_is_within_the_hours(
+    switch, hours, open_at, closed_at
+):
+    is_open = gateway.opening(switch, hours)
+    assert [is_open(moment) for moment in open_at] == [True] * len(open_at)
+    assert [is_open(moment) for moment in closed_at] == [False] * len(closed_at)
+    assert at(21) == datetime(2026, 12, 3, 12, tzinfo=timezone.utc)  # Japan is nine hours ahead of UTC
+
+
+def test_the_bot_check_sends_the_token_and_nothing_of_the_visitor_and_takes_only_a_yes_for_a_yes(stack):
+    async def answers():
+        return [(await stack.post(f"key-{n}", bot))[0] for n, bot in enumerate(["human", "robot"])]
+
+    assert asyncio.run(answers()) == [202, 403]
+    url, headers, data, timeout = stack.net.to(gateway.SITEVERIFY)[0]
+    assert parse_qs(data.decode()) == {"secret": ["a made-up secret of the bot check"], "response": ["human"]}
+    assert timeout == 3.0
+
+    check = gateway.turnstile("secret")
+    for verdict in (
+        b'{"success": "true"}',
+        b'{"success": 1}',
+        b"{}",
+        b"not json",
+        b"\xff",
+        OSError("no route"),
+        TimeoutError(),
+    ):
+        stack.net.verdict = verdict
+        assert check("human") is False
+    stack.net.verdict = b'{"success": true, "hostname": "demo.example"}'
+    assert check("anything") is True
+
+
+@pytest.mark.parametrize(
+    ("worker", "ready", "logged"),
+    [
+        (200, True, []),
+        (503, False, []),  # the proxy while no container is ready: the request has asked for one
+        (401, False, ["the worker answered 401"]),  # a wrong proxy token: said once per try, without the token
+        (429, False, ["the worker answered 429"]),
+        (TimeoutError("timed out"), False, []),
+        (OSError("no route to host"), False, []),
+    ],
+)
+def test_warm_reads_200_as_ready_and_anything_else_as_not_ready(stack, caplog, worker, ready, logged):
+    stack.net.worker = worker
+    status, session = asyncio.run(stack.post())
+    assert (status, session["state"]) == (202, "ready" if ready else "starting")
+    assert [record.getMessage() for record in caplog.records] == logged
+    assert all(record.levelno == logging.WARNING for record in caplog.records)
+    assert "made-up" not in caplog.text
+
+
+def test_a_lease_reserves_the_worst_case_and_a_day_has_an_hour_of_the_worker(stack):
+    async def arrive():
+        return [(await stack.post(f"key-{n}", address=f"198.51.100.{n}"))[0] for n in range(7)]
+
+    # One holds the slot and five wait: six reservations of 11 cents are 66, above the 60 of the day.
+    assert asyncio.run(arrive()) == [202, 202, 202, 202, 202, 403, 403]
+    assert [lease[2] for lease in stack.leases()] == 5 * [RESERVED]
+    assert stack.books()[datetime.now(timezone.utc).strftime("%Y-%m-%d")] == (5 * RESERVED, 0)
+    assert DAY < 6 * RESERVED and RESERVED == -(-(COLD_S + 60 + 180 + 180 + 20) // 60)
+
+
+def test_the_baseline_on_its_host_reserves_23_cents_of_the_131_of_a_day(monkeypatch, store):
+    prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
+    price = locks.usd_per_second(prices, "A10", 4, 16)  # 1.31 USD an hour (spec 07, "Cost model")
+    seen = []
+
+    class Seen(Ledger):
+        def __init__(self, db, limits):
+            seen.append(limits)
+            super().__init__(db, limits)
+
+    monkeypatch.setattr(gateway, "Ledger", Seen)
+    stack = Stack(monkeypatch, store, price=price)
+    assert asyncio.run(stack.post())[0] == 202
+    assert [lease[2] for lease in stack.leases()] == [23]  # 620 s: the lease, the idle time and the end
+
+    assert seen == [Limits(day_cents=131, lease_seconds=420.0, month_cents=10_000, visitor_sessions=2, queue=5)]
+
+
+class Sweeper:
+    """The gateway of a ledger whose `reap` is counted, as a server runs it: startup, then shutdown on demand."""
+
+    def __init__(self, fails=()):
+        self.reaped, self.fails, self.inbox, self.sent = [], list(fails), asyncio.Queue(), []
+        self.inbox.put_nowait({"type": "lifespan.startup"})
+        app = gateway.route(None, None, self.reap, b"x-forwarded-for")
+        self.app = asyncio.ensure_future(app({"type": "lifespan"}, self.inbox.get, self.send))
+
+    def reap(self):
+        self.reaped.append(now())
+        if self.fails and self.fails.pop(0):
+            raise sqlite3.OperationalError("the store is away")
+
+    async def send(self, event):
+        self.sent.append(event["type"])
+
+
+@fake_clock
+async def test_the_ledger_is_swept_once_a_minute_while_the_server_runs(caplog):
+    sweeper = Sweeper(fails=[False, True, False])
+    await asyncio.sleep(200)
+    assert sweeper.sent == ["lifespan.startup.complete"] and sweeper.reaped == [60.0, 120.0, 180.0]
+    assert [record.getMessage() for record in caplog.records] == ["the sweep of the ledger failed"]  # and goes on
+
+    sweeper.inbox.put_nowait({"type": "lifespan.shutdown"})
+    await sweeper.app
+    await asyncio.sleep(200)
+    assert sweeper.sent == ["lifespan.startup.complete", "lifespan.shutdown.complete"] and len(sweeper.reaped) == 3
+
+
+@fake_clock
+async def test_the_sweep_of_a_gateway_settles_a_lease_whose_visitor_has_left(stack):
+    _, session = await stack.post()
+    inbox = asyncio.Queue()
+    inbox.put_nowait({"type": "lifespan.startup"})
+
+    async def send(event):
+        pass
+
+    server = asyncio.ensure_future(stack.app({"type": "lifespan"}, inbox.get, send))
+    past = datetime.now(timezone.utc) - timedelta(seconds=COLD_S + 241)
+    stack.witness.execute("UPDATE lease SET deadline_at = ?", (past.isoformat(timespec="microseconds"),))
+    stack.witness.commit()
+    await asyncio.sleep(61)
+    assert stack.leases() == [("settled", visitor_hash("203.0.113.7"), RESERVED, RESERVED)]
+    inbox.put_nowait({"type": "lifespan.shutdown"})
+    await server
+
+
+@fake_clock
+async def test_a_token_of_the_worker_reaches_the_browser_with_its_text(monkeypatch, store):
+    stack = Stack(monkeypatch, store, engine=Talker())  # every second step gives a token
+    stack.net.worker = 200
+    _, session = await stack.post()
+    browser = Browser(stack.app)
+    browser.hello(session["ticket"])
+    await browser.speak(mic(True, True))
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    assert kinds(events) == "aR..TCc"
+    assert told(events)[1] == {"type": "token", "frame": 1, "id": 102, "kind": "content", "text": "102"}

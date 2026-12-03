@@ -61,8 +61,8 @@ body is not the object above, `404` with `unknown` for a session or a route that
   carries a new one. A body has at most 4096 bytes.
 - **Session.** `{"id": "...", "state": "..."}` and what the state adds. The server draws `id` at random, and it is
   all that GET and DELETE ask for, so the browser keeps it to itself. It travels in the path of those requests: who
-  reads an access log while a session is `ready` could ask for its ticket, so M1b-05 keeps the paths out of the
-  logs of the server, or the logs as closed as the key.
+  reads an access log while a session is `ready` could ask for its ticket, so the gateway writes no access log
+  (see "Deployment").
 
   | `state` | The session | Added |
   |---|---|---|
@@ -142,8 +142,9 @@ class Admission:
 - **No engine before the commit.** `warm` is called in one place only, and a ticket is made there only: for a lease
   that a committed transaction of the ledger has returned as the holder of the slot. The relay starts the engine
   only after `redeem`, which needs such a lease too.
-- **Visitor hash.** HMAC-SHA256 under `salt` of the address in `scope["client"]`, which the server sets to the
-  address of the visitor (M1b-05 configures the proxy headers). The address itself is neither stored nor logged.
+- **Visitor hash.** HMAC-SHA256 under `salt` of the address in `scope["client"]`, which the gateway sets to the
+  address of the visitor as the proxy of the provider names it (see "Deployment"). The address itself is neither
+  stored nor logged.
 - **Billing.** A session that the relay ends is billed `cost(seconds)` for the seconds from the claim of the slot
   until `ended` is called, on the wall clock: the cold start and a wait for the browser cost as much as the
   conversation. A lease that held the slot and is over in any other way (cancelled, or reaped at its deadline
@@ -437,6 +438,56 @@ the worst case. Tests use SQLite. A deployment uses PostgreSQL: `saplex.serve.st
 of psycopg (the extra `serve`) that takes the `?` marks of the ledger and that is opened again for the next
 transaction when the server or the network has ended it. Which provider holds the database is proposed in
 `docs/decisions/0003-ledger-store.md` and decided by the owner.
+
+## Deployment
+
+`saplex.serve.gateway.build(environ, db, worker, engine, revision, usd_per_second, cold_s)` returns the ASGI app of
+the gateway: admission, the relay and the remote engine, wired as "Admission interface" and "Relay interface" say.
+It imports nothing of the provider. What only the provider knows is passed in: the store, the address of the
+worker, the engine that the worker runs with the revision of its weights, the price of the host of the worker, and
+the seconds that the worker may take to start.
+
+A setting is read from the environment of the command that deploys and travels into the containers. A deployment
+that sets nothing runs the fake engine and admits nobody.
+
+| Setting | Unset | Meaning |
+|---|---|---|
+| `SAPLEX_ENGINE` | `fake` | the engine of the worker: `fake`, or `llm_jp_moshi` for the baseline |
+| `SAPLEX_OPEN` | `0` | the kill switch: admission is open only while this is `1` |
+| `SAPLEX_HOURS` | empty | the opening hours in Japan time, as `19:00-23:00` (from the first minute until just before the second, over midnight if the first is the later one); empty is the whole day |
+| `SAPLEX_ORIGINS` | empty | the origins of the page that may call the gateway, separated by commas; empty lets nobody in |
+| `SAPLEX_CLIENT_HEADER` | `x-forwarded-for` | the header in which the proxy of the provider names the address of the visitor |
+
+A secret is read by its name from the secret store of the provider (the Modal Secret `saplex-demo`), and its value
+is never logged or printed.
+
+| Secret | Use |
+|---|---|
+| `SAPLEX_TICKET_KEY` | key of the HMAC of the tickets |
+| `SAPLEX_VISITOR_SALT` | key of the HMAC that turns the address of a visitor into the visitor hash |
+| `SAPLEX_LEDGER_DSN` | connection string of the store of the ledger |
+| `SAPLEX_WORKER_KEY` | the proxy token that opens the worker: its ID |
+| `SAPLEX_WORKER_SECRET` | the secret of that token |
+| `SAPLEX_TURNSTILE_SECRET` | secret key of the bot check |
+
+- **Routing.** An HTTP request goes to admission, whatever its path; a WebSocket at `/ws` goes to the relay, and a
+  WebSocket anywhere else is refused with 403.
+- **Address of the visitor.** The last entry of the header `SAPLEX_CLIENT_HEADER`: the one that the proxy added. An
+  earlier entry is what the visitor sent. A request without the header fails, and the error names the headers that
+  came, never a value.
+- **Cost.** `cost(seconds)` is the price of the host of the worker for those seconds, the 180 s of idle time and
+  20 s for the end of the container, rounded up to a cent. The price is `saplex.locks.usd_per_second` of
+  `locks/prices.json`. A lease lasts the start of the worker, 60 s and 180 s, and the cap of a day is an hour of
+  the host. The baseline on its host (1.31 USD an hour, 180 s for the start): a lease of 420 s reserves 23 cents,
+  and a day has 131.
+- **`warm`.** A GET to the worker with the proxy token, 2 s at most. 200 is ready. While the worker has no
+  container the proxy answers 503, and that request has asked for one.
+- **Bot check.** Turnstile: the token goes to its `siteverify` with the secret key, and nothing of the visitor
+  with it. Anything but its yes within 3 s is a no.
+- **Sweep.** While the server of the gateway runs, it calls `Ledger.reap` once a minute (the ASGI lifespan).
+- **One loop.** Admission, the relay and every call above run on one event loop. A transaction of the ledger, the
+  bot check and `warm` hold up a conversation for as long as they wait
+  (`docs/decisions/0012-demo-on-modal-servers.md`).
 
 ## Limits (defaults, all configurable)
 
