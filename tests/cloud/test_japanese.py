@@ -6,6 +6,7 @@ needs the tokenizer of the model volume.
 
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 
@@ -237,3 +238,22 @@ def test_fill_replaces_one_section():
     assert (
         japanese.fill("# Report\n\n## Results\n\nOld.\n", "## Results", "New.\n") == "# Report\n\n## Results\n\nNew.\n"
     )
+
+
+@pytest.mark.parametrize("heading", ["## Smoke run", "## Results"])
+def test_the_report_has_the_tables_that_the_probe_fills(heading):
+    def labels(section):
+        return re.findall(r"^\| ([^|]*) \|", section, flags=re.M)
+
+    report = (ROOT / "docs" / "reports" / "M0-12-japanese.md").read_text(encoding="utf-8")
+    mine = report.partition(heading + "\n")[2].partition("\n## ")[0]
+    assert labels(mine) == labels(japanese.render(result(), 0))
+    # `fill` keeps the report but for that section.
+    filled = japanese.fill(report, heading, "New.\n")
+    assert filled.replace(heading + "\n\nNew.\n", heading + "\n" + mine) == report
+
+
+def test_the_image_of_the_script_installs_the_extra_thinker():
+    pins = re.findall(r'"([A-Za-z_]+==[0-9.]+)"', (ROOT / "scripts" / "probe_japanese.py").read_text(encoding="utf-8"))
+    project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert pins and pins == re.findall(r'"([^"]+)"', project.partition("thinker = [")[2].partition("]")[0])
