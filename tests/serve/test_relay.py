@@ -1,0 +1,727 @@
+"""Tests of the relay with the fake engine and an in-process client (docs/spec/07-serving.md).
+
+The client drives the ASGI interface of the relay as a server does for one browser: no socket, no network. Every
+test runs on an event loop with a fake clock, which jumps to the next timer where a real loop would sleep: a session
+of 45 s takes milliseconds, and the times that the tests assert are exact up to the rounding of floating point.
+"""
+
+import asyncio
+import functools
+import inspect
+import json
+import selectors
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from saplex.serve.engines.base import StepOut
+from saplex.serve.engines.fake import FakeEngine
+from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, MIC, pack_audio, pack_control, unpack_audio
+from saplex.serve.relay import Grant, relay_app
+
+SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md"
+ORIGIN = "https://demo.example"
+PACKET = 480  # samples of a mic packet, 20 ms
+FRAME = 1920  # samples of a frame of the fake engine, 80 ms
+ACCEPT = {"type": "websocket.accept"}
+CLOSE = {"type": "websocket.close", "code": 1000}
+
+
+class Clock(selectors.DefaultSelector):
+    """The selector of an event loop on a fake clock: where the loop would sleep, the clock jumps ahead."""
+
+    now = 0.0
+    turns = 0  # turns of the loop in a row that did not move the clock
+
+    def select(self, timeout=None):
+        if timeout is None:
+            raise RuntimeError("no timer is set: the relay and the test wait for each other")
+        self.turns = 0 if timeout else self.turns + 1
+        if self.turns > 100_000:
+            raise RuntimeError("the clock stands still: the relay or the test spins")
+        self.now += timeout
+        return super().select(0)
+
+
+def fake_clock(test):
+    """Run an async test on an event loop whose time is a fake clock that starts at 0."""
+
+    @functools.wraps(test)
+    def run(*args, **kwargs):
+        clock = Clock()
+        loop = asyncio.SelectorEventLoop(clock)
+        loop.clock = clock
+        loop.time = lambda: clock.now
+        try:
+            loop.run_until_complete(test(*args, **kwargs))
+        finally:
+            loop.close()
+
+    return run
+
+
+def now():
+    return asyncio.get_running_loop().time()
+
+
+class Desk:
+    """Stands in for admission and the ledger: one ticket, the epoch of the slot, and what the relay reports."""
+
+    def __init__(self, seconds=180.0):
+        self.tickets = {"ticket-1": Grant("lease-1", 7, seconds)}
+        self.epoch = 7
+        self.asked = []  # every ticket that the relay tried to redeem
+        self.ended = []  # every (lease, reason, seconds) that the relay reported
+
+    def redeem(self, ticket):
+        self.asked.append(ticket)
+        return self.tickets.pop(ticket, None)
+
+
+class Spy(FakeEngine):
+    """The fake engine, which also notes what the relay asks of it and when. Its start and each of its steps take
+    the given seconds, and like those of a real engine they hold up the event loop for that time."""
+
+    def __init__(self, start_seconds=0.0, step_seconds=0.0):
+        self.start_seconds, self.step_seconds = start_seconds, step_seconds
+        self.seeds, self.heard, self.times = [], [], []
+
+    def start(self, seed):
+        self.seeds.append(seed)
+        asyncio.get_running_loop().clock.now += self.start_seconds
+        super().start(seed)
+
+    def step(self, pcm):
+        self.heard.append(pcm)
+        self.times.append(now())
+        asyncio.get_running_loop().clock.now += self.step_seconds
+        return super().step(pcm)
+
+
+class Scripted:
+    """An engine with frames of 3200 samples that plays a script: what each step returns or raises."""
+
+    name = "scripted"
+    frame_samples = 3200
+
+    def __init__(self, script, start_error=None):
+        self.script, self.start_error, self.heard = script, start_error, []
+
+    def start(self, seed):
+        if self.start_error:
+            raise self.start_error
+        self.steps = iter(self.script)
+
+    def step(self, pcm):
+        self.heard.append(pcm)
+        out = next(self.steps)
+        if isinstance(out, Exception):
+            raise out
+        return out
+
+
+def relay(engine, desk, token_text=str):
+    return relay_app(
+        engine,
+        revision="r1",
+        token_text=token_text,
+        origins={ORIGIN},
+        redeem=desk.redeem,
+        slot_epoch=lambda: desk.epoch,
+        ended=lambda *told: desk.ended.append(told),
+    )
+
+
+class Browser:
+    """One connection to the relay, through the ASGI interface: scope, receive and send."""
+
+    def __init__(self, app, origin=ORIGIN):
+        self.packets = 0  # mic packets sent so far
+        self.gone = False  # set to make `send` fail, as a server does once the browser has gone
+        self.reads = True  # clear to make `send` wait, as a server does when the browser has stopped reading
+        self.inbox = asyncio.Queue()  # events for the relay
+        self.events = []  # events from the relay
+        self.inbox.put_nowait({"type": "websocket.connect"})
+        headers = [(b"host", b"relay.example")] + ([(b"origin", origin.encode())] if origin is not None else [])
+        scope = {"type": "websocket", "path": "/ws", "headers": headers}
+        self.app = asyncio.ensure_future(app(scope, self.inbox.get, self.send))
+
+    async def send(self, event):
+        if self.gone:
+            raise OSError("the browser has gone")
+        if not self.reads:
+            await asyncio.sleep(3600)
+        self.events.append(event)
+
+    def text(self, text):
+        self.inbox.put_nowait({"type": "websocket.receive", "bytes": None, "text": text})
+
+    def binary(self, data):
+        self.inbox.put_nowait({"type": "websocket.receive", "bytes": data})
+
+    def hello(self, ticket="ticket-1"):
+        self.text(pack_control("hello", v=1, ticket=ticket))
+
+    def packet(self, pcm):
+        """Send the next mic packet now."""
+        self.binary(pack_audio(MIC, self.packets, self.packets * PACKET, pcm))
+        self.packets += 1
+
+    async def speak(self, pcm):
+        """Send the samples in real time, a packet of 20 ms every 20 ms from now on, whatever the relay is doing."""
+        start = now()
+        for k, chunk in enumerate(pcm.reshape(-1, PACKET), 1):
+            self.packet(chunk)
+            await asyncio.sleep(start + k * 0.02 - now())
+
+    async def closed(self):
+        """Wait until the relay is done with the connection, and return the events that it sent."""
+        await self.app
+        return self.events
+
+
+def mic(*loud, frame=FRAME, seed=0):
+    """Seeded noise as int16 samples, a frame per argument: loud enough to count as speech, or too quiet."""
+    rng = np.random.default_rng(seed)
+    return np.concatenate([rng.integers(-level, level, frame, dtype=np.int16) for level in np.where(loud, 20000, 1000)])
+
+
+def told(events):
+    """The control messages among the events of the relay."""
+    return [json.loads(event["text"]) for event in events if event.get("text") is not None]
+
+
+def audio(events):
+    """The audio packets among the events of the relay, unpacked."""
+    return [unpack_audio(event["bytes"]) for event in events if event.get("bytes") is not None]
+
+
+def kinds(events):
+    """The events of the relay as one string: (a)ccept, (c)lose, a dot per audio packet, and per control message the
+    first letter of its type as a capital."""
+
+    def letter(event):
+        if event.get("bytes") is not None:
+            return "."
+        if event.get("text") is not None:
+            return json.loads(event["text"])["type"][0].upper()
+        return event["type"][len("websocket.")]
+
+    return "".join(letter(event) for event in events)
+
+
+def test_spec_07_shows_the_interface_of_the_relay_as_the_code_declares_it():
+    section = SPEC_07.read_text(encoding="utf-8").split("## Relay interface\n")[1]
+    block = section.split("```python\n")[1].split("```")[0]
+    assert block.startswith("@dataclass(frozen=True)\nclass Grant:") and "def relay_app(" in block
+    assert block in Path(inspect.getsourcefile(relay_app)).read_text(encoding="utf-8")
+
+
+LOUD = (False, True, True, False, True, False, True, True)
+
+
+@fake_clock
+async def test_a_normal_session_carries_the_mic_to_the_engine_and_its_answer_back():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    sent = np.concatenate([mic(*LOUD), mic(True)[:PACKET]])  # eight frames and the first packet of a ninth
+    await browser.speak(sent)
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    assert kinds(events) == "aR........Cc" and events[0] == ACCEPT and events[-1] == CLOSE
+    assert told(events) == [
+        {"type": "ready", "engine": "fake", "revision": "r1", "frame_samples": FRAME, "deadline": 180.0},
+        {"type": "closed", "reason": "end"},
+    ]
+    assert desk.asked == ["ticket-1"] and desk.ended == [("lease-1", "end", pytest.approx(33 * 0.02))]
+
+    # The engine was started once, with the epoch of the lease as its seed, and heard the mic frame by frame, each
+    # frame as soon as its fourth packet was there.
+    assert engine.seeds == [7]
+    assert engine.times == pytest.approx([0.06 + 0.08 * k for k in range(8)])
+    heard = np.concatenate(engine.heard)
+    assert heard.dtype == np.float32 and np.array_equal(heard, sent[: 8 * FRAME] / 32768)
+
+    # The browser got what a fake engine answers to those frames: a tone where the frame was loud.
+    reference = FakeEngine()
+    reference.start(0)
+    answer = np.concatenate([reference.step(frame).pcm for frame in engine.heard])
+    packets = audio(events)
+    assert [packet[:3] for packet in packets] == [(AGENT, k, k * FRAME) for k in range(8)]
+    got = np.concatenate([packet[3] for packet in packets])
+    assert np.array_equal(got, np.rint(answer * 32768))
+    assert [bool(frame.any()) for frame in got.reshape(8, FRAME)] == list(LOUD)
+
+
+@pytest.mark.parametrize(
+    ("seq", "first_sample"),
+    [
+        (7, 7 * PACKET),  # a gap: packet 6 is missing
+        (5, 5 * PACKET),  # a duplicate: packet 5 again
+        (0, 0),  # the stream starts again
+        (7, 6 * PACKET),  # a gap in seq only
+        (6, 7 * PACKET),  # a gap on the sample clock only
+        (6, 5 * PACKET),  # samples sent twice
+        (6, 6 * PACKET + 1),
+        (6, 6 * PACKET - 1),
+    ],
+)
+@fake_clock
+async def test_a_gap_or_a_duplicate_closes_the_session(seq, first_sample):
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(True, True)[: 6 * PACKET])  # packets 0 to 5
+    browser.binary(pack_audio(MIC, seq, first_sample, mic(True)[:PACKET]))
+    events = await browser.closed()
+
+    assert kinds(events) == "aR.Cc" and told(events)[-1] == {"type": "closed", "reason": "sequence"}
+    assert desk.ended == [("lease-1", "sequence", pytest.approx(0.12))]
+    assert len(engine.heard) == 1
+
+
+@fake_clock
+async def test_input_that_arrives_300_ms_late_is_read_300_ms_late_for_the_rest_of_the_session():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    sent = mic(True, True, True)
+    await browser.speak(sent[: 2 * PACKET])
+    await asyncio.sleep(0.3)  # the network stalls
+    await browser.speak(sent[2 * PACKET :])
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    assert kinds(events) == "aR...Cc" and told(events)[-1] == {"type": "closed", "reason": "end"}
+    assert engine.times == pytest.approx([0.36, 0.44, 0.52])  # 0.06, 0.14 and 0.22 without the stall
+    assert np.array_equal(np.concatenate(engine.heard), sent / 32768)
+
+
+@fake_clock
+async def test_input_that_waits_400_ms_is_stale_and_closes_the_session():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    sent = mic(True, True, True)
+    await browser.speak(sent[: 2 * PACKET])  # the first sample is due at 0
+    await asyncio.sleep(0.35)  # the stall: the fourth packet of the frame would arrive at 0.41
+    await browser.speak(sent[2 * PACKET :])
+    events = await browser.closed()
+
+    assert kinds(events) == "aRCc" and told(events)[-1] == {"type": "closed", "reason": "stale"}
+    assert desk.ended == [("lease-1", "stale", pytest.approx(0.4))]
+    assert engine.heard == []
+
+
+@fake_clock
+async def test_late_input_is_never_replayed_fast():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    sent = mic(*[True] * 10)
+    await browser.speak(sent[: 4 * PACKET])  # frame 0, in time
+    await asyncio.sleep(0.28)  # the network stalls until 0.36,
+    for chunk in sent[4 * PACKET : 19 * PACKET].reshape(-1, PACKET):
+        browser.packet(chunk)  # then delivers at once the 15 packets that were due meanwhile
+    await asyncio.sleep(0.02)
+    await browser.speak(sent[19 * PACKET :])  # and the browser goes on in real time until 0.80
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    # The frames that came in one burst are read one frame time apart, and so is every frame after them.
+    assert told(events)[-1] == {"type": "closed", "reason": "end"}
+    assert engine.times == pytest.approx([0.06, 0.36, 0.44, 0.52, 0.60, 0.68, 0.76])
+    assert np.array_equal(np.concatenate(engine.heard), sent[: 7 * FRAME] / 32768)
+
+
+@fake_clock
+async def test_input_faster_than_real_time_is_stale_before_the_buffer_is_full():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    for chunk in mic(*[True] * 50).reshape(-1, PACKET):
+        browser.packet(chunk)  # 4 s of audio at once
+    events = await browser.closed()
+
+    assert kinds(events) == "aR.Cc" and told(events)[-1] == {"type": "closed", "reason": "stale"}
+    assert desk.ended == [("lease-1", "stale", 0.0)]
+    # The engine read one frame, at once. The relay closed when 400 ms were unread: it took 25 packets of the 200
+    # (26 if the rounding of the times goes the other way).
+    assert len(engine.heard) == 1
+    assert 200 - browser.inbox.qsize() in (25, 26)
+
+
+@fake_clock
+async def test_the_session_ends_at_the_deadline_of_its_grant():
+    engine, desk = Spy(), Desk(seconds=2.0)
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(*[True] * 30))  # 2.4 s
+    events = await browser.closed()
+
+    assert kinds(events) == "aR" + "." * 25 + "Cc"  # the frames read at 0.06, 0.14, ... 1.98
+    assert told(events)[0]["deadline"] == 2.0 and told(events)[-1] == {"type": "closed", "reason": "deadline"}
+    assert desk.ended == [("lease-1", "deadline", pytest.approx(2.0))]
+
+
+@fake_clock
+async def test_a_packet_that_arrives_in_the_moment_of_the_deadline_does_not_keep_the_session_open():
+    # The deadline comes a picosecond after packet 100 arrives, so in the same turn of the event loop: the relay is
+    # told to stop while it takes the packet.
+    engine, desk = Spy(), Desk(seconds=2.0 + 1e-12)
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(*[True] * 30))  # 2.4 s
+    events = await browser.closed()
+
+    assert kinds(events) == "aR" + "." * 25 + "Cc" and told(events)[-1] == {"type": "closed", "reason": "deadline"}
+    assert desk.ended == [("lease-1", "deadline", pytest.approx(2.0))]
+
+
+@fake_clock
+async def test_the_seconds_of_a_grant_count_from_the_redemption_of_its_ticket():
+    engine, desk = Spy(start_seconds=0.25), Desk(seconds=2.0)
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await asyncio.sleep(0.25)  # a browser sends its first packet when it has `ready`
+    await browser.speak(mic(*[True] * 30))
+    events = await browser.closed()
+
+    # The engine took 0.25 s to start: `ready` says that 1.75 s are left, and the session ends 2 s after the hello.
+    assert told(events)[0]["deadline"] == 1.75 and told(events)[-1] == {"type": "closed", "reason": "deadline"}
+    assert engine.times == pytest.approx([0.31 + 0.08 * k for k in range(22)])
+    assert desk.ended == [("lease-1", "deadline", pytest.approx(2.0))]
+
+
+@fake_clock
+async def test_the_session_ends_at_the_deadline_even_if_the_browser_has_stopped_reading():
+    engine, desk = Spy(), Desk(seconds=2.0)
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(*[True] * 6))
+    browser.reads = False  # from 0.48 on, a `send` of the relay takes an hour
+    await browser.speak(mic(*[True] * 24, seed=1))
+    await browser.closed()
+
+    assert len(engine.heard) == 7  # the audio of the seventh frame is the `send` that holds the relay up
+    assert desk.ended == [("lease-1", "deadline", pytest.approx(2.0))]
+
+
+@fake_clock
+async def test_an_engine_slower_than_real_time_leaves_input_unread_until_it_is_stale():
+    engine, desk = Spy(step_seconds=0.11), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(*[True] * 25))  # 2 s
+    events = await browser.closed()
+
+    # A step of 110 ms for a frame of 80 ms: the engine reads every frame 30 ms later than the frame before it, and
+    # the first sample of the thirteenth frame, due at 0.96, is still unread at 1.36.
+    assert told(events)[-1] == {"type": "closed", "reason": "stale"}
+    assert engine.times == pytest.approx([0.06 + 0.11 * k for k in range(12)])
+    assert desk.ended == [("lease-1", "stale", pytest.approx(1.38))]
+
+
+@pytest.mark.parametrize(
+    ("peak", "closes_at"),
+    [(None, 45.0), (1024, 45.0), (1025, 55.0), (-1025, 55.0), (-32768, 55.0)],
+)
+@fake_clock
+async def test_the_session_ends_45_s_after_the_last_packet_with_a_sample_above_one_32nd_of_full_scale(peak, closes_at):
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await asyncio.sleep(10)
+    if peak is not None:  # one frame, with one sample at the peak
+        frame = mic(False)
+        frame[1000] = peak
+        for chunk in frame.reshape(-1, PACKET):
+            browser.packet(chunk)
+    events = await browser.closed()
+
+    assert told(events)[-1] == {"type": "closed", "reason": "silence"} and events[-1] == CLOSE
+    assert desk.ended == [("lease-1", "silence", pytest.approx(closes_at))]
+
+
+@fake_clock
+async def test_a_mic_that_stays_quiet_for_45_s_ends_the_session():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(*[True] * 6))  # the last packet with speech arrives at 0.46
+    await browser.speak(mic(*[False] * 570))  # 45.6 s
+    events = await browser.closed()
+
+    assert told(events)[-1] == {"type": "closed", "reason": "silence"}
+    assert desk.ended == [("lease-1", "silence", pytest.approx(45.46))]
+
+
+@fake_clock
+async def test_a_ticket_opens_one_session_only():
+    engine, desk = Spy(), Desk()
+    app = relay(engine, desk)
+    first = Browser(app)
+    first.hello()
+    await first.speak(mic(True))
+    again = Browser(app)  # the same ticket while its session runs
+    again.hello()
+    assert kinds(await again.closed()) == "aCc" and told(again.events) == [{"type": "closed", "reason": "ticket"}]
+    await first.speak(mic(True, seed=1))
+    first.text(pack_control("end"))
+    assert kinds(await first.closed()) == "aR..Cc"
+    after = Browser(app)  # and after it
+    after.hello()
+    assert kinds(await after.closed()) == "aCc" and told(after.events) == [{"type": "closed", "reason": "ticket"}]
+
+    assert desk.asked == ["ticket-1"] * 3
+    assert engine.seeds == [7] and len(engine.heard) == 2  # nothing but the one session reached the engine
+    assert desk.ended == [("lease-1", "end", pytest.approx(0.16))]
+
+
+@pytest.mark.parametrize(
+    ("first", "reason", "asked"),
+    [
+        ({"text": '{"type": "hello", "v": 1}'}, "protocol", []),
+        ({"text": '{"type": "hello", "v": 1, "ticket": null}'}, "protocol", []),
+        ({"text": '{"type": "hello", "v": 2, "ticket": "ticket-1"}'}, "protocol", []),
+        ({"text": '{"type": "end"}'}, "protocol", []),
+        ({"bytes": pack_audio(MIC, 0, 0, np.zeros(PACKET, np.int16))}, "protocol", []),
+        ({"text": '{"type": "hello", "v": 1, "ticket": ""}'}, "ticket", [""]),
+        ({"text": '{"type": "hello", "v": 1, "ticket": "ticket-2"}'}, "ticket", ["ticket-2"]),
+    ],
+)
+@fake_clock
+async def test_a_connection_without_a_ticket_starts_nothing(first, reason, asked):
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.inbox.put_nowait({"type": "websocket.receive", **first})
+    browser.hello()  # too late: the relay has closed
+    events = await browser.closed()
+
+    assert events == [ACCEPT, {"type": "websocket.send", "text": pack_control("closed", reason=reason)}, CLOSE]
+    assert (desk.asked, desk.ended, engine.seeds, engine.heard) == (asked, [], [], [])
+    assert now() == 0
+
+
+@fake_clock
+async def test_a_connection_that_does_not_say_hello_is_closed_after_10_s():
+    engine, desk = Spy(), Desk()
+    events = await Browser(relay(engine, desk)).closed()
+
+    assert kinds(events) == "aCc" and told(events) == [{"type": "closed", "reason": "ticket"}]
+    assert (desk.asked, desk.ended, engine.seeds) == ([], [], [])
+    assert now() == 10
+
+
+@fake_clock
+async def test_the_ticket_of_a_lease_that_lost_the_slot_starts_nothing():
+    engine, desk = Spy(), Desk()
+    desk.epoch = 8  # the ledger gave the slot to a later lease
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    events = await browser.closed()
+
+    assert kinds(events) == "aCc" and told(events) == [{"type": "closed", "reason": "ticket"}]
+    assert (desk.asked, desk.ended, engine.seeds) == (["ticket-1"], [], [])
+
+
+@pytest.mark.parametrize("origin", [None, "", "https://evil.example", ORIGIN + ".evil.example", ORIGIN.upper(), "null"])
+@fake_clock
+async def test_a_connection_from_another_origin_is_refused_before_it_is_accepted(origin):
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk), origin)
+    browser.hello()
+    events = await browser.closed()
+
+    assert events == [{"type": "websocket.close"}]
+    assert (desk.asked, desk.ended, engine.seeds) == ([], [], [])
+
+
+@fake_clock
+async def test_a_browser_that_leaves_ends_the_session():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(True))
+    browser.inbox.put_nowait({"type": "websocket.disconnect", "code": 1001})
+    events = await browser.closed()
+
+    assert kinds(events) == "aR."  # nobody is left to tell
+    assert desk.ended == [("lease-1", "disconnect", pytest.approx(0.08))]
+
+
+@fake_clock
+async def test_a_send_that_fails_because_the_browser_has_gone_ends_the_session():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(True))
+    browser.gone = True
+    await browser.speak(mic(True, True, seed=1))
+    events = await browser.closed()
+
+    assert kinds(events) == "aR." and len(engine.heard) == 2
+    assert desk.ended == [("lease-1", "disconnect", pytest.approx(0.14))]
+
+
+@fake_clock
+async def test_a_browser_that_leaves_before_hello_starts_nothing():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.inbox.put_nowait({"type": "websocket.disconnect", "code": 1001})
+
+    assert await browser.closed() == [ACCEPT]
+    assert (desk.asked, desk.ended, engine.seeds) == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"bytes": pack_audio(MIC, 4, 4 * PACKET, np.zeros(PACKET - 1, np.int16))},
+        {"bytes": pack_audio(MIC, 4, 4 * PACKET, np.zeros(PACKET + 1, np.int16))},
+        {"bytes": pack_audio(MIC, 4, 4 * PACKET, np.zeros(FRAME, np.int16))},
+        {"bytes": pack_audio(AGENT, 4, 4 * PACKET, np.zeros(PACKET, np.int16))},
+        {"bytes": b"\x02" + pack_audio(MIC, 4, 4 * PACKET, np.zeros(PACKET, np.int16))[1:]},  # version 2
+        {"bytes": pack_audio(MIC, 4, 4 * PACKET, np.zeros(PACKET, np.int16))[:-1]},
+        {"bytes": b""},
+        {"text": ""},
+        {"text": "end"},
+        {"text": pack_control("hello", v=1, ticket="ticket-1")},
+        {"text": pack_control("closed", reason="end")},
+        {"text": pack_control("end") + " " * MAX_CONTROL_BYTES},
+        {},
+    ],
+)
+@fake_clock
+async def test_a_message_that_is_not_a_mic_packet_of_480_samples_or_end_closes_the_session(event):
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(True))
+    browser.inbox.put_nowait({"type": "websocket.receive", **event})
+    events = await browser.closed()
+
+    assert kinds(events) == "aR.Cc" and told(events)[-1] == {"type": "closed", "reason": "protocol"}
+    assert desk.ended == [("lease-1", "protocol", pytest.approx(0.08))]
+
+
+def script(*steps):
+    """A script for the scripted engine: per step the level of its audio and its token, or the error it raises."""
+    return [
+        step if isinstance(step, Exception) else StepOut(np.full(3200, step[0], np.float32), *step[1:])
+        for step in steps
+    ]
+
+
+@fake_clock
+async def test_a_burst_of_390_ms_fills_the_buffer_and_is_read_whole():
+    engine, desk = Scripted(script(*[(0.0, None, "none")] * 7)), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    sent = mic(*[True] * 60, frame=PACKET)
+    await browser.speak(sent[: 2 * PACKET])
+    await asyncio.sleep(0.35)  # the network stalls until 0.39,
+    for chunk in sent[2 * PACKET : 20 * PACKET].reshape(-1, PACKET):
+        browser.packet(chunk)  # then delivers at once the 18 packets that were due meanwhile
+    await asyncio.sleep(0.01)
+    await browser.speak(sent[20 * PACKET :])  # and the browser goes on in real time until 1.20
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    # The engine reads every frame 390 ms after it was due. When it reads the second one, 9760 samples wait in the
+    # ring: more than 400 ms, less than 400 ms and a packet.
+    assert kinds(events) == "aR.......Cc" and told(events)[-1] == {"type": "closed", "reason": "end"}
+    assert np.array_equal(np.concatenate(engine.heard), sent[: 7 * 3200] / 32768)
+
+
+@fake_clock
+async def test_frames_of_3200_samples_and_tokens():
+    steps = script(
+        (0.0, None, "none"),
+        (0.25, 42, "content"),
+        (-0.25, 7, "pause"),
+        (0.5, 0, "ss"),
+        (0.0, None, "pause"),
+        (1 / 3, None, "none"),
+        (0.125, 9, "se"),
+    )
+    engine, desk = Scripted(steps), Desk()
+    browser = Browser(relay(engine, desk, token_text="<{}>".format))
+    browser.hello()
+    sent = mic(*[True] * 47, frame=PACKET)  # 47 packets: 7 frames and 160 samples
+    await browser.speak(sent)
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    # A token follows the audio of its frame; a step without a token sends none.
+    assert kinds(events) == "aR..T.T.T...TCc"
+    assert told(events) == [
+        {"type": "ready", "engine": "scripted", "revision": "r1", "frame_samples": 3200, "deadline": 180.0},
+        {"type": "token", "frame": 1, "id": 42, "kind": "content", "text": "<42>"},
+        {"type": "token", "frame": 2, "id": 7, "kind": "pause", "text": "<7>"},
+        {"type": "token", "frame": 3, "id": 0, "kind": "ss", "text": "<0>"},
+        {"type": "token", "frame": 6, "id": 9, "kind": "se", "text": "<9>"},
+        {"type": "closed", "reason": "end"},
+    ]
+    # A frame of 3200 samples is six packets and two thirds: the ring cuts the frames across the packets.
+    assert np.array_equal(np.concatenate(engine.heard), sent[: 7 * 3200] / 32768)
+    packets = audio(events)
+    assert [packet[:3] for packet in packets] == [(AGENT, k, k * 3200) for k in range(7)]
+    levels = (0, 8192, -8192, 16384, 0, 10923, 4096)
+    assert [packet[3].tolist() for packet in packets] == [[level] * 3200 for level in levels]
+
+
+@fake_clock
+async def test_agent_audio_is_rounded_to_int16_and_clipped():
+    levels = (1.0, -1.0, 2.0, -2.0, 32766.6 / 32768, 0.4 / 32768, 0.6 / 32768, -0.6 / 32768, -32767.6 / 32768)
+    engine, desk = Scripted(script(*[(level, None, "none") for level in levels])), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(*[True] * 60, frame=PACKET))  # 9 frames
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    assert [packet[3][0] for packet in audio(events)] == [32767, -32768, 32767, -32768, 32767, 0, 1, -1, -32768]
+
+
+@fake_clock
+async def test_an_engine_error_closes_the_session(caplog):
+    engine, desk = Scripted(script((0.0, None, "none"), RuntimeError("out of memory"))), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(*[True] * 20, frame=PACKET))  # three frames
+    events = await browser.closed()
+
+    assert kinds(events) == "aR.Cc" and told(events)[-1] == {"type": "closed", "reason": "engine"}
+    assert desk.ended == [("lease-1", "engine", pytest.approx(0.26))] and len(engine.heard) == 2
+    assert "the engine failed" in caplog.text and "RuntimeError: out of memory" in caplog.text
+
+
+@fake_clock
+async def test_an_engine_that_does_not_start_closes_the_session(caplog):
+    engine, desk = Scripted([], start_error=RuntimeError("no state")), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    events = await browser.closed()
+
+    assert kinds(events) == "aCc" and told(events) == [{"type": "closed", "reason": "engine"}]
+    assert desk.ended == [("lease-1", "engine", 0.0)]
+    assert "the engine did not start" in caplog.text and "RuntimeError: no state" in caplog.text
+
+
+@fake_clock
+async def test_the_ledger_hears_of_a_session_that_the_relay_itself_fails():
+    def token_text(token):
+        raise KeyError(token)
+
+    engine, desk = Scripted(script((0.0, 42, "content"))), Desk()
+    browser = Browser(relay(engine, desk, token_text))
+    browser.hello()
+    await browser.speak(mic(*[True] * 7, frame=PACKET))
+    with pytest.raises(KeyError):
+        await browser.closed()
+
+    assert desk.ended == [("lease-1", "error", pytest.approx(0.12))]

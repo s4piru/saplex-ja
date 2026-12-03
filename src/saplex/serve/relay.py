@@ -1,0 +1,212 @@
+"""The relay: an ASGI WebSocket app that carries audio between one browser and the engine (docs/spec/07-serving.md).
+
+A comment that begins with "Limit:" marks the place where a limit of spec 07 is enforced. Every time is in seconds
+on the clock of the running event loop, so a test runs a whole session on a loop with a fake clock.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from collections.abc import Callable, Collection
+from dataclasses import dataclass
+
+import numpy as np
+
+from saplex.serve.engines.base import Engine
+from saplex.serve.protocol import (
+    AGENT,
+    MIC,
+    MIC_SAMPLES,
+    SAMPLE_RATE,
+    pack_audio,
+    pack_control,
+    unpack_audio,
+    unpack_control,
+)
+
+HELLO_S = 10.0  # a connection has this long to say `hello`
+STALE_S = 0.4  # input is read within this time of the moment it was due
+SILENCE_S = 45.0  # a session ends after this long without user speech
+SPEECH_PEAK = 1 / 32  # a mic packet with a sample above this level (about -30 dBFS) is user speech
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Grant:
+    """What a redeemed ticket grants: one session on a lease of the ledger."""
+
+    lease: str  # id of the lease, handed back to `ended`
+    epoch: int  # epoch of the slot when the lease claimed it
+    seconds: float  # the session ends this long after the ticket was redeemed
+
+
+def relay_app(
+    engine: Engine,
+    *,
+    revision: str,
+    token_text: Callable[[int], str],
+    origins: Collection[str],
+    redeem: Callable[[str], Grant | None],
+    slot_epoch: Callable[[], int],
+    ended: Callable[[str, str, float], None],
+):
+    """Return the ASGI WebSocket app of the relay for `engine`, which the caller opens and closes.
+
+    revision    revision of the weights of the engine, shown on the page next to `engine.name`
+    token_text  the text of a token of the engine, for display
+    origins     the values of the Origin header that may connect
+    redeem      takes a ticket out of use and returns its grant, or None if the ticket is unknown, expired or used
+    slot_epoch  returns the epoch that the slot of the ledger has now
+    ended       is told once after every session: the lease, why the session ended and how many seconds it lasted
+    """
+
+    async def app(scope, receive, send) -> None:
+        loop = asyncio.get_running_loop()
+        await receive()  # websocket.connect
+        # Limit: Origin check. A close in place of the accept makes the server answer the handshake with 403.
+        if dict(scope["headers"]).get(b"origin", b"").decode("latin-1") not in origins:
+            await send({"type": "websocket.close"})
+            return
+        await send({"type": "websocket.accept"})
+        # Limit: no connection stays open without a ticket.
+        message = await _next(receive, HELLO_S)
+        if message is None:
+            return await _close(send, "ticket")
+        if message["type"] == "websocket.disconnect":
+            return
+        hello = _control(message)
+        if hello is None or hello["type"] != "hello":
+            return await _close(send, "protocol")
+        # Limit: single-use ticket, and lease epoch: a lease that lost the slot to a later one starts nothing.
+        grant = redeem(hello["ticket"])
+        if grant is None or grant.epoch != slot_epoch():
+            return await _close(send, "ticket")
+        began = loop.time()
+        reason = "error"  # what `ended` hears if the relay itself fails
+        try:
+            # Limit: the cap of the session. The wait ends at the deadline whatever the conversation is doing then,
+            # even if it is held up in a `send` to a browser that has stopped reading.
+            reason = await asyncio.wait_for(
+                _converse(engine, revision, token_text, grant, began, receive, send), grant.seconds
+            )
+        except asyncio.TimeoutError:
+            reason = "deadline"
+        except OSError:  # raised by `send` when the browser is gone
+            reason = "disconnect"
+        finally:
+            ended(grant.lease, reason, loop.time() - began)
+        if reason != "disconnect":
+            await _close(send, reason)
+
+    return app
+
+
+async def _converse(engine, revision, token_text, grant, began, receive, send) -> str:
+    """Run the conversation of one grant and return why it ended."""
+    loop = asyncio.get_running_loop()
+    frame = engine.frame_samples
+    # Limit: the input buffer is a ring of fixed size, 400 ms and one packet. A packet finds no room only when
+    # more than 400 ms are unread, and then the oldest of them is stale: the session closes before the engine reads
+    # what the packet has overwritten.
+    ring = np.zeros(int(STALE_S * SAMPLE_RATE) + MIC_SAMPLES, np.float32)
+    received = read = 0  # samples that the browser has sent, samples that the engine has read
+    origin = math.inf  # when sample 0 was due: the earliest arrival of a packet minus its place on the sample clock
+    spoke = began  # when the user last spoke
+    due = began  # the engine reads its next frame no earlier
+    woke = began  # the time that the last wait which ran out was to end at
+    try:
+        engine.start(grant.epoch)
+    except Exception:
+        log.exception("the engine did not start")
+        return "engine"
+    left = began + grant.seconds - loop.time()
+    await _say(send, "ready", engine=engine.name, revision=revision, frame_samples=frame, deadline=left)
+    while True:
+        now = max(loop.time(), woke)  # a timer may run out a tick of the clock early: its time has come all the same
+        # Limits: 45 s without user speech, and input that has waited 400 ms to be read.
+        stale = origin + read / SAMPLE_RATE + STALE_S if received > read else math.inf
+        limit, reason = min((spoke + SILENCE_S, "silence"), (stale, "stale"))
+        if now >= limit:
+            return reason
+        if received - read >= frame and now >= due:
+            try:
+                out = engine.step(ring[np.arange(read, read + frame) % ring.size])
+            except Exception:
+                log.exception("the engine failed")
+                return "engine"
+            await send(
+                {
+                    "type": "websocket.send",
+                    "bytes": pack_audio(AGENT, read // frame, read, np.clip(np.rint(out.pcm * 32768), -32768, 32767)),
+                }
+            )
+            if out.token is not None:
+                await _say(send, "token", frame=read // frame, id=out.token, kind=out.kind, text=token_text(out.token))
+            read += frame
+            due += frame / SAMPLE_RATE
+            continue
+        wake = min(limit, due) if received - read >= frame else limit
+        message = await _next(receive, wake - now)
+        if message is None:
+            woke = wake
+            continue
+        if message["type"] == "websocket.disconnect":
+            return "disconnect"
+        if message.get("bytes") is None:
+            return "end" if _control(message) == {"type": "end"} else "protocol"
+        try:
+            kind, seq, first_sample, pcm = unpack_audio(message["bytes"])
+        except ValueError:
+            return "protocol"
+        # Limit: the size of a message. A mic packet has exactly 480 samples.
+        if kind != MIC or pcm.size != MIC_SAMPLES:
+            return "protocol"
+        # Limit: no gap and no duplicate, in `seq` or on the sample clock.
+        if (seq, first_sample) != (received // MIC_SAMPLES, received):
+            return "sequence"
+        now = loop.time()
+        origin = min(origin, now - received / SAMPLE_RATE)
+        samples = pcm.astype(np.float32) / 32768
+        if np.abs(samples).max() > SPEECH_PEAK:
+            spoke = now
+        # Limit: late input is never replayed fast. The engine reads one frame per frame time; when it has to wait
+        # for input, the frame times count from the arrival of that input, so lost time is never made up.
+        if received - read < frame:
+            due = max(due, now)
+        ring[np.arange(received, received + MIC_SAMPLES) % ring.size] = samples
+        received += MIC_SAMPLES
+
+
+async def _next(receive, timeout: float) -> dict | None:
+    """Return the next event of the connection, or None if `timeout` seconds pass without one.
+
+    Not `asyncio.wait_for`: before Python 3.12 it loses a cancellation that comes in the moment an event arrives,
+    and the cancellation is how the deadline ends a session.
+    """
+    event = asyncio.ensure_future(receive())
+    try:
+        await asyncio.wait({event}, timeout=timeout)
+        return event.result() if event.done() else None
+    finally:
+        event.cancel()
+
+
+def _control(message: dict) -> dict | None:
+    """Return the control message that an event of the connection carries, or None if it carries none."""
+    try:
+        return unpack_control(message.get("text") or "")
+    except ValueError:
+        return None
+
+
+async def _say(send, type: str, **fields) -> None:
+    await send({"type": "websocket.send", "text": pack_control(type, **fields)})
+
+
+async def _close(send, reason: str) -> None:
+    """Say why and close: the relay ends every connection it accepted with `closed{reason}` and close code 1000."""
+    await _say(send, "closed", reason=reason)
+    await send({"type": "websocket.close", "code": 1000})
