@@ -6,3 +6,4 @@ A tranche opens only after the human approves the previous gate review.
 | Date | Task | Resource | Planned USD | Billed USD | Note |
 |---|---|---|---|---|---|
 | 2026-12-03 | M0-09 | Modal, CPU only (4 cores, 8 GiB): smoke runs, then the download of about 110 GB to the model volume | 5 | 0.14 | six smoke runs 0.002; download and `verify` 0.135 (CPU 0.042, memory 0.009, network egress 0.084) |
+| 2026-12-03 | M1b-02 | Modal, L4 and A10 (4 cores, 16 GiB each): smoke run on the L4, then one replay of a Japanese clip on each GPU; CPU-only checks of the image before them | 5 | | |
