@@ -64,7 +64,7 @@ flowchart LR
 | Package | Responsibility | May import |
 |---|---|---|
 | `saplex.stream` | Token spec, grammar replay, group planner, stream builder, barge-in cut | standard library only |
-| `saplex.text` | Character classes, kana and mora, bunsetsu and morpheme boundaries | `fugashi` |
+| `saplex.text` | Character classes and the statistics of replies, the content mask over token bytes, kana and mora, bunsetsu and morpheme boundaries | `fugashi` |
 | `saplex.align` | Aligner wrappers, spelling-reading-token mapping, token onsets | `saplex.text` |
 | `saplex.datagen` | Prompts, text generation, TTS, timeline, quality gates, shards | `stream`, `text`, `align` |
 | `saplex.model` | Thinker wrapper (adapters, LoRA, rows), talker build and transplant | `torch`, `transformers`, `moshi` |
