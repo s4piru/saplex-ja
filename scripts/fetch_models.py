@@ -68,6 +68,8 @@ def fetch(minutes: int = 10, full: bool = False):
 
 @app.local_entrypoint()
 def verify(minutes: int = 10):
+    if not json.loads(LOCK.read_text(encoding="utf-8")):
+        sys.exit(f"{LOCK} holds no record: run fetch first")
     problems = verify_job.with_options(timeout=60 * minutes).remote(time.time() + 60 * minutes)
     if problems:
         sys.exit("\n".join(problems))

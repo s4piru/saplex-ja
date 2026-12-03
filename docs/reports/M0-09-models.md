@@ -57,10 +57,11 @@ After the download: commit `locks/models.json` and this report, and write the bi
 sum of `cost` over the rows that `modal billing report --for today --resolution h --show-resources --tag-names task
 --json` gives for the tag `{"task": "M0-09"}` (the day of the report is the UTC day).
 
-If the local command dies during a detached run, the job goes on but nothing writes the lock. Wait until
-`modal app list` shows the app as stopped, then start the same command again: the new run finds the files in the
-cache, hashes them again and writes the lock and the table. Never start a second fetch while one is running; both
-would write the same files.
+If the local command dies during a detached run, the job goes on but nothing writes the lock. Until a fetch has
+written it, `verify` refuses to start: a lock without a record would compare nothing and report no problem. Wait
+until `modal app list` shows the app as stopped, then start the same command again: the new run finds the files in
+the cache, hashes them again and writes the lock and the table. Never start a second fetch while one is running;
+both would write the same files.
 
 ## Models on the volume
 
