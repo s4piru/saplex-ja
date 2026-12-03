@@ -136,3 +136,6 @@ def test_candidates_keep_the_byte_tokens_of_one_character_together():
     # The tokenizer gives every byte token of a split character the span of that character: here 京, 五 and 下.
     spans = [(0, 1), (0, 1), (1, 2), (2, 4), (4, 5), (5, 6), (5, 6), (5, 6), (6, 7), (7, 8), (8, 9), (8, 9), (9, 11)]
     assert candidates(spans, KYOTO) == {3: 2, 5: 1, 9: 2, 10: 1}
+    # A token can also end with the first bytes of the next character: here の with the head of 下, then the rest of 下.
+    spans = [(0, 2), (2, 4), (4, 5), (5, 7), (7, 9), (8, 9), (9, 10), (10, 11)]
+    assert candidates(spans, KYOTO) == {1: 2, 3: 1, 4: 2, 7: 2}

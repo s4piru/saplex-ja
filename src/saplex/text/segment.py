@@ -56,6 +56,6 @@ def candidates(token_spans, morphs) -> dict[int, int]:
     cand = {}
     for i in range(1, len(token_spans)):
         start = token_spans[i][0]
-        if start in spoken and start > token_spans[i - 1][0]:  # the byte tokens of one character share a start
+        if start in spoken and start >= token_spans[i - 1][1]:  # not the rest of a character the token before began
             cand[i] = 1 if start in bunsetsu else 2
     return cand
