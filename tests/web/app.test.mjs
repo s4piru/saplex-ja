@@ -278,3 +278,14 @@ test("a session that waits shows its place and asks every 2 s; a mic packet from
   assert.deepEqual([socket.readyState, world.micStopped], [WebSocket.CLOSED, true]);
   assert.deepEqual(shown(world), ["ended", "connection"]);
 });
+
+for (const text of ['{"type":"pong"}', hello("T"), "5", "not JSON"]) {
+  test(`a text that protocol v1 does not have ends the session as connection: ${text}`, async (t) => {
+    const world = await visit(t, [{ id: "s6", state: "ready", ticket: "T" }]);
+    await start(world);
+    const socket = open(world, READY);
+    socket.onmessage({ data: text });
+    assert.deepEqual([socket.readyState, socket.sent], [WebSocket.CLOSED, [hello("T")]]); // closed without `end`
+    assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "connection"]]);
+  });
+}

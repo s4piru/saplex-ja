@@ -195,6 +195,8 @@ function receive(data) {
     if (message.kind === "content") $("transcript").append(message.text);
   } else if (message.type === "closed") {
     finish("ended", message.reason);
+  } else {
+    throw new RangeError("a message that protocol v1 does not have");
   }
 }
 
