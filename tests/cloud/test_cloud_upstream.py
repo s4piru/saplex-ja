@@ -312,6 +312,19 @@ def test_wait_ready_ends_at_the_deadline(authors, tmp_path):
         upstream.wait_ready(server, time.time() + 0.3)
 
 
+def test_run_stops_a_child_at_the_deadline():
+    command = [sys.executable, "-c", "import time; time.sleep(20)"]
+    with pytest.raises(subprocess.TimeoutExpired):
+        upstream.run(command, None, subprocess.DEVNULL, time.time() + 0.3)
+
+
+def test_measure_starts_nothing_after_the_deadline(authors, tmp_path):
+    out, commits = tmp_path / "start0", []
+    with pytest.raises(TimeoutError):
+        upstream.measure(out, time.time() - 1, lambda: commits.append(sorted(os.listdir(out))), 0, 10.0)
+    assert commits == [["claimed"]]  # the attempt is taken first; no log, no result: nothing was started
+
+
 def test_measure_runs_both_entry_points_and_keeps_what_m0_11_reads(authors, tmp_path, capsys):
     out, commits = tmp_path / "runs" / "M0-10" / "run" / "start1", []
     result = upstream.measure(out, time.time() + 60, lambda: commits.append(sorted(os.listdir(out))), 1, 10.0)

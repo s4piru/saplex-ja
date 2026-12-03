@@ -48,6 +48,32 @@ def test_main_prints_the_figures_and_the_list_price_of_every_start(monkeypatch, 
         assert began + 1800 <= deadline <= time.time() + 1800 and 1795 < timeout <= 1801
 
 
+def test_main_gives_every_start_the_time_left_and_starts_none_after_the_deadline(monkeypatch):
+    clock, spawned = [1_000_000.0], []
+
+    class Start:  # a start that takes 20 minutes
+        object_id = "fc-1"
+
+        def with_options(self, timeout):
+            self.timeout = timeout
+            return self
+
+        def spawn(self, *arguments):
+            spawned.append(self.timeout)
+            return self
+
+        def get(self):
+            clock[0] += 1200.0
+            return {"booted": clock[0]}
+
+    monkeypatch.setattr(run_upstream, "start", Start())
+    monkeypatch.setattr(run_upstream.upstream, "figures", lambda result: {"ready_s": 300.0, "seconds": 600.0})
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    with pytest.raises(TimeoutError):
+        run_upstream.main.info.raw_f(starts=3, seconds=0.0, minutes=30)
+    assert spawned == [1801, 601]
+
+
 def test_main_refuses_more_starts_than_there_are_recordings(monkeypatch, capsys):
     monkeypatch.setattr(run_upstream, "start", None)  # anything that is spawned fails
     with pytest.raises(SystemExit, match="at most 3"):
