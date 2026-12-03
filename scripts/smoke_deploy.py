@@ -52,13 +52,18 @@ def tone(first: int, samples: int) -> np.ndarray:
 
 
 def ask(method: str, url: str, headers: dict, body=None):
-    """Send one HTTP request. Return the status and the answer as JSON, or None for an answer that is not JSON."""
+    """Send one HTTP request. Return the status and the answer as JSON, or None for an answer that is not JSON.
+
+    The status is 0 if no answer came within 10 s.
+    """
     data = None if body is None else json.dumps(body).encode()
     try:
         with urlopen(Request(url, data, headers, method=method), timeout=10) as answer:
             status, raw = answer.status, answer.read()
     except HTTPError as error:
         status, raw = error.code, error.read()
+    except OSError:
+        return 0, None
     try:
         return status, json.loads(raw)
     except ValueError:
@@ -97,7 +102,7 @@ def worker(url: str, engine: str) -> list:
     status = ask("GET", url, token)[0]
     # 503 is the proxy without a container. A worker that was running would make the three lines above say nothing.
     cold = check(status == 503, f"the first request with the token is answered with {status} (503: no container)")
-    while status == 503 and time.monotonic() - began < START_S:
+    while status in (503, 0) and time.monotonic() - began < START_S:
         time.sleep(1)
         status = ask("GET", url, token)[0]
     if status != 200:
@@ -190,7 +195,7 @@ def visit(url: str, origin: str, bot: str, seconds: float) -> list:
     headers, key = {"Origin": origin, "Content-Type": "application/json"}, secrets.token_urlsafe(16)
     began = time.monotonic()
     status, session = ask("POST", url + "/api/session", headers, {"key": key, "bot": bot})
-    while status == 503 and time.monotonic() - began < START_S:  # the proxy: the gateway has no container yet
+    while status in (503, 0) and time.monotonic() - began < START_S:  # the proxy: the gateway has no container yet
         time.sleep(1)
         status, session = ask("POST", url + "/api/session", headers, {"key": key, "bot": bot})  # safe: the same key
     if status != 202:
@@ -204,7 +209,9 @@ def visit(url: str, origin: str, bot: str, seconds: float) -> list:
         if state == "ended" or time.monotonic() - began > START_S:
             raise SystemExit(f"FAIL  the session is {state} after {time.monotonic() - began:.1f} s and was never ready")
         time.sleep(2)
-        session = ask("GET", poll, headers)[1]
+        status, session = ask("GET", poll, headers)
+        if status != 200:
+            raise SystemExit(f"FAIL  a poll of the session is answered with {status}")
     print(f"      ready at {time.monotonic() - began:.1f} s")
     print(f"      a transaction of the ledger adds {hold_up(url, headers):.1f} ms to a poll, on the loop of the relay")
 
@@ -217,7 +224,8 @@ def visit(url: str, origin: str, bot: str, seconds: float) -> list:
     ok.append(check(found["seconds"] >= seconds - 1, f"{seconds:.0f} s of a tone went up and {text}"))
     ok.append(check(found["reason"] == "end", f"the relay closed the session with the reason {found['reason']}"))
 
-    state = ask("GET", poll, headers)[1]["state"]
+    status, session = ask("GET", poll, headers)
+    state = session["state"] if status == 200 else f"unknown: the poll is answered with {status}"
     ok.append(check(state == "ended", f"admission says that the session is {state}"))
     cur = db.cursor()
     cur.execute("SELECT state, reserved_cents, billed_cents FROM lease WHERE request_key = ?", (key,))

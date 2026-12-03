@@ -128,6 +128,8 @@ def test_ask_returns_the_status_and_the_json_of_an_answer_also_of_a_refusal(monk
 
     def urlopen(request, timeout):
         asked.append((request.get_method(), request.full_url, dict(request.header_items()), request.data, timeout))
+        if request.full_url.endswith("/silent"):
+            raise TimeoutError("timed out")
         if request.full_url.endswith("/refused"):
             raise HTTPError(request.full_url, 401, "Unauthorized", {}, io.BytesIO(b"modal-http: missing credentials"))
         answer = io.BytesIO(b'{"state": "queued"}')
@@ -140,9 +142,11 @@ def test_ask_returns_the_status_and_the_json_of_an_answer_also_of_a_refusal(monk
         {"state": "queued"},
     )
     assert smoke_deploy.ask("GET", WORKER + "/refused", {}) == (401, None)
+    assert smoke_deploy.ask("GET", WORKER + "/silent", {}) == (0, None)
     assert asked == [
         ("POST", GATEWAY + "/api/session", {"Origin": ORIGIN}, b'{"key": "k"}', 10),
         ("GET", WORKER + "/refused", {}, None, 10),
+        ("GET", WORKER + "/silent", {}, None, 10),
     ]
 
 
@@ -238,8 +242,8 @@ def test_worker_fails_the_check_that_a_deployment_does_not_pass(monkeypatch, clo
 
 
 def test_worker_stops_when_the_token_does_not_open_the_worker(monkeypatch, clock):
-    Deployed(monkeypatch, with_token=[503, 401])
-    with pytest.raises(SystemExit, match="FAIL  the worker is not ready 1 s later: it answers 401"):
+    Deployed(monkeypatch, with_token=[503, 0, 401])  # no container, no answer in time, refused
+    with pytest.raises(SystemExit, match="FAIL  the worker is not ready 2 s later: it answers 401"):
         smoke_deploy.worker(WORKER, "fake")
 
 
@@ -401,3 +405,14 @@ def test_main_passes_the_arguments_on_and_its_status_says_whether_every_check_pa
         (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 160),
         (GATEWAY, ORIGIN, "a-token", 30.0),
     ]
+
+
+def test_visit_stops_when_a_poll_is_not_answered_with_a_session(monkeypatch, clock, tmp_path):
+    deployed = Gateway(monkeypatch, clock, tmp_path)
+    answer = deployed.ask
+    monkeypatch.setattr(
+        smoke_deploy, "ask", lambda method, *args: (500, None) if method == "GET" else answer(method, *args)
+    )
+    with pytest.raises(SystemExit, match="FAIL  a poll of the session is answered with 500"):
+        smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2)
+    assert deployed.dialled == []
