@@ -166,5 +166,5 @@ def report(token_spans, lines):
 
 if __name__ == "__main__":
     tokenizer = load_tokenizer(Path(sys.argv[1]))
-    sentences = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
+    sentences = [line.strip() for line in Path(sys.argv[2]).read_text(encoding="utf-8").splitlines() if line.strip()]
     print(report(lambda text: tokenizer.encode(text).offsets, sentences))
