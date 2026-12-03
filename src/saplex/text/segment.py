@@ -40,7 +40,7 @@ def bunsetsu_starts(morphs) -> set[int]:
             pos in CONTENT
             and before != "接頭辞"  # a word right after a prefix
             and not pos == before == "名詞"  # compound noun
-            # dependent verb or adjective after a particle, verb, adjective or auxiliary: -te iru, -te miru, -yasui
+            # dependent verb or adjective after a particle, verb, adjective or auxiliary: -te iru, -te miru, -te hoshii
             and not (sub == "非自立可能" and before in ("助詞", "動詞", "形容詞", "助動詞"))
         ):
             starts.add(m.start)

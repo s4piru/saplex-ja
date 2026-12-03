@@ -82,7 +82,7 @@ def test_particles_auxiliaries_suffixes_and_punctuation_attach_to_the_unit_befor
     ("pos", "starts"),
     [
         ((PREFIX, NOUN, PARTICLE), {0}),  # お 仕事 は: a word right after a prefix
-        ((PREFIX, VERB, AUXILIARY), {0}),  # お 待ち ください
+        ((PREFIX, VERB, AUXILIARY), {0}),  # お 待ち です
         ((NOUN, PREFIX, NOUN), {0, 1}),  # 東京 新 大阪: the prefix starts a unit even after a noun
         ((NOUN, NOUN, PARTICLE), {0}),  # 天気 予報 に: consecutive nouns
         ((NOUN, VERB), {0, 1}),  # 雨 降る
@@ -91,7 +91,7 @@ def test_particles_auxiliaries_suffixes_and_punctuation_attach_to_the_unit_befor
         ((ADVERB, ADVERB), {0, 1}),  # もう 少し: only nouns form compounds
         ((VERB, PARTICLE, DEPENDENT_VERB, AUXILIARY), {0}),  # 晴れ て い ます
         ((VERB, DEPENDENT_VERB), {0}),  # 飲み すぎる
-        ((VERB, DEPENDENT_ADJECTIVE), {0}),  # 伝わり にくい
+        ((VERB, DEPENDENT_ADJECTIVE), {0}),  # 住み よい
         ((ADJECTIVE, DEPENDENT_VERB), {0}),  # 暗く する
         ((NOUN, AUXILIARY, DEPENDENT_VERB), {0}),  # 楽 に なる
         ((VERB, PARTICLE, VERB), {0, 2}),  # 歩い て 帰る: a verb that is not dependent
