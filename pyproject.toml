@@ -16,13 +16,14 @@ text = ["fugashi>=1.3", "unidic-lite>=1.0.8"]
 cloud = ["modal>=1.7,<1.8"]
 # What the image of scripts/fetch_models.py installs. Nothing outside that image imports it.
 fetch = ["huggingface_hub==1.14.0"]
+tokenizer = ["tokenizers>=0.22,<0.24"]  # for scripts/density_sim.py; make setup does not install it
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "reference"]
-pythonpath = ["src"]
+testpaths = ["tests"]
+pythonpath = ["src", "scripts"]
 markers = [
   "gpu: needs a GPU (never run in CI)",
   "upstream: needs third_party/awaken and torch",
@@ -33,7 +34,7 @@ addopts = "-m 'not gpu and not upstream'"
 [tool.ruff]
 line-length = 120
 target-version = "py310"
-extend-exclude = ["third_party", "reference/density"]
+extend-exclude = ["third_party"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

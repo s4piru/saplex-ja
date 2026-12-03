@@ -73,7 +73,7 @@ Thresholds are starting values chosen by this project, not values from the paper
 | Added tokens | 17: PAD, EPAD, pause_0..pause_12, SS, SE (IDs from 151676) | Code |
 | Trainable parameters (thinker) | 97.4M: audio adapter 75.5M, fusion 8.4M, LoRA 13.4M, token rows 0.07M | Paper |
 | Text lead | 3 frames (240 ms) | Paper |
-| Japanese token density | 0.58 tokens per mora (rebuilt tokenizer, 91 sentences) | Measured, provisional |
+| Japanese token density | 0.58 tokens per mora (official tokenizer, 91 hand-written sentences) | Measured (`docs/reports/M0-07-density.md`) |
 | Reference serving | H200 141 GB, peak 112 GB, p90 52.6 ms per frame | Code (authors' measurement) |
 | Development budget | about $1,830 expected ($1,140 to $2,630), in three tranches | Plan v1.2 |
 

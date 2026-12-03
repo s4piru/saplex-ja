@@ -83,7 +83,8 @@ Records are packed as WebDataset tar shards. Audio is kept for 5% of records and
 
 1. Fix the audio facts first: user start `u0`, cut time `c`. Move `c` to a group boundary if one lies in range;
    then the tokens fed equal the tokens heard.
-2. `cut_for_barge_in(turn, u0_f, c_f)` with `c_f = round(c / 0.08) - LEAD`.
+2. `rows, kept_tokens, ss_frame = cut_for_barge_in(rows, u0_f, c_f, spec)` with `c_f = round(c / 0.08) - LEAD`
+   (the three values are described in `02-stream-format.md`).
 3. Cut the agent's audio with a 30 ms fade at `(ss_frame + LEAD) x 0.08`. Tokens fed but not fully voiced are
    recorded as not heard; drop examples with more than 2.
 4. Zero tokens kept: no agent audio in that turn. User starts before SE: not a barge-in, inject nothing.
