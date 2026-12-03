@@ -117,7 +117,7 @@ the first token of every group, or `(None, None, reason)`.
 
 Weights and limits are starting values [Ext], tuned in M1 on real TTS timings.
 
-For reports, `planner_stats(real, starts, first_frames)` returns
+For reports, `planner_stats(real, starts, firsts)`, with `starts` and `firsts` as returned by `plan_groups`, returns
 `{"late": {frames late: number of tokens}, "advance": {"p50", "p90", "p99", "max"}}`: `advance` holds
 nearest-rank quantiles and the maximum of the number of frames a token is early (0 for a token that is not).
 
