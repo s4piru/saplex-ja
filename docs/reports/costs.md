@@ -5,3 +5,4 @@ A tranche opens only after the human approves the previous gate review.
 
 | Date | Task | Resource | Planned USD | Billed USD | Note |
 |---|---|---|---|---|---|
+| 2026-12-03 | M0-09 | Modal, CPU only (4 cores, 8 GiB): smoke runs, then the download of about 110 GB to the model volume | 5 | | |
