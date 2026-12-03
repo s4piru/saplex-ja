@@ -113,8 +113,12 @@ file; its `revision` and `size` are kept for the download and the report and are
   `code.json` pins `third_party/awaken`, so a fresh clone needs `git submodule update --init` first: a submodule
   that was not fetched is reported as missing.
 - A cloud job that loads a model calls `verify` with `models.json` and the mounted volume before it loads
-  anything, and stops if a line comes back. The fetch job is the exception: it writes the files that `models.json`
-  records.
+  anything, and stops if a line comes back. Two kinds of job do not. The fetch job writes the files that
+  `models.json` records. A job with a GPU leaves the hashing to its caller, because one pass over the volume takes
+  about two and a half minutes: on an H200 that is about $0.25 at every start, and it would be a part of every cold
+  start. The caller runs `modal run scripts/fetch_models.py::verify` (one core, less than a cent) right before it
+  starts the job, and starts the job only if that command ends with status 0
+  (`docs/decisions/0009-gpu-jobs-do-not-hash.md`).
 - `scripts/fetch_models.py` writes `models.json` from what its fetch job hashed on the volume. Its second command
   runs `verify` in a function that mounts the volume: `modal run scripts/fetch_models.py::verify`.
 
@@ -152,7 +156,7 @@ Rules for every cloud job (`docs/guide/WORKFLOW.md`, section 7):
   the model volume read-only puts its marker on the volume of the runs.
 - `retries=0`, an explicit `timeout`, no region, nothing non-preemptible.
 - At its start a job calls, in this order, `claim` (if it costs money when it runs twice), `check_deadline`, and
-  `verify` (if it loads a model, see Locks).
+  `verify` (if it loads a model and has no GPU, see Locks).
 
 ## Deployment view
 
