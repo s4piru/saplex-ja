@@ -433,7 +433,10 @@ class Limits:
 ```
 
 Reserved amount = `cost(lease_seconds)` = price per second x (cold start + ticket + conversation + idle + teardown),
-the worst case. Tests use SQLite; production uses a managed store with transactions and unique keys (M1b-05).
+the worst case. Tests use SQLite. A deployment uses PostgreSQL: `saplex.serve.store.connect(dsn)` returns a connection
+of psycopg (the extra `serve`) that takes the `?` marks of the ledger and that is opened again for the next
+transaction when the server or the network has ended it. Which provider holds the database is proposed in
+`docs/decisions/0003-ledger-store.md` and decided by the owner.
 
 ## Limits (defaults, all configurable)
 

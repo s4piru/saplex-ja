@@ -22,6 +22,10 @@ upstream = ["torch>=2.7,<2.9"]  # the range third_party/awaken declares; for the
 # `moshi` and the images of scripts/measure_talker.py and scripts/measure_baseline.py; not in `make setup`.
 # moshi 0.2.13 is the version the authors' code pins.
 moshi = ["torch>=2.7,<2.9", "moshi==0.2.13", "safetensors>=0.4,<0.8"]
+# What the images of saplex.serve.cloud_app install and scripts/smoke_deploy.py imports: the server of the gateway and
+# of the worker, the WebSocket client between them, and the driver of the ledger store
+# (docs/decisions/0003-ledger-store.md). Not in `make setup`: the modules import them inside their functions.
+serve = ["uvicorn>=0.38,<1", "websockets>=15,<17", "psycopg[binary]>=3.2,<4"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
