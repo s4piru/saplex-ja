@@ -17,6 +17,8 @@ make setup
 make check
 ```
 
+`make check` also runs the tests of the web client with `node --test`: Node.js 22, no npm package.
+
 No GPU is needed until task M0-09. GPU work runs on rented cloud instances (Modal) under explicit budgets.
 
 The authors' code is the git submodule `third_party/awaken` (read-only), pinned in `locks/code.json`. A fresh
