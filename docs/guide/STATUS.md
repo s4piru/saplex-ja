@@ -35,7 +35,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1-14 | Talker v0 runs | M1-13, M1-10, M1-11 | todo | |
 | M1-15 | Listening viewer | M1-08 | todo | |
 | M1-16 | M1 gate review | M1-14 | todo | |
-| M1b-01 | Engine interface and fake engine | M0-01 | todo | |
+| M1b-01 | Engine interface and fake engine | M0-01 | done | #25 |
 | M1b-02 | LLM-jp-Moshi engine and offline replay | M1b-01, M0-09 | todo | |
 | M1b-03 | Wire protocol and relay | M1b-01 | todo | |
 | M1b-04 | Admission and ledger | M1b-03 | todo | |
