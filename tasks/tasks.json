@@ -967,7 +967,8 @@
     "Loader pairs `fed[t]` with `codes[t]` (no shift), prepends the voice prompt and spacer, crops 96 s.",
     "Loss: mean CE over 8 codebooks with the exclusions of spec 05.",
     "`loop.py`: one generic resumable loop (checkpoint every 250 steps, seed, manifest hash, absolute deadline, no retries) reused by the thinker later.",
-    "Sampler: free-running synthesis for listening every 250 steps."
+    "Sampler: free-running synthesis for listening every 250 steps.",
+    "`scripts/train_talker.py` makes the list of `(Qwen id, LLM-jp-Moshi id)` of the tokens whose surface form is the same in both tokenizers and gives it to `saplex.model.talker.talker` (spec 05, \"Text input\")."
    ],
    "tests": [
     "Pulse test: one word at tick 22 gives sound from logical frame 25 in the offline path and the streaming path.",
