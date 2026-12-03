@@ -7,7 +7,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 
 const SITE = new URL("../../web/site/", import.meta.url);
-const FILES = Object.fromEntries(readdirSync(SITE).map((name) => [name, readFileSync(new URL(name, SITE), "utf8")]));
+const names = readdirSync(SITE).filter((name) => !name.startsWith(".")); // not what Finder leaves behind
+const FILES = Object.fromEntries(names.map((name) => [name, readFileSync(new URL(name, SITE), "utf8")]));
 const PAGE = FILES["index.html"];
 const APP = FILES["app.js"];
 const SERVER = "http://127.0.0.1:8001"; // a server on this machine, until M1b-05 has deployed one
