@@ -105,7 +105,7 @@ every path that is missing or differs; an empty list means no drift. The digest 
 file; its `revision` and `size` are kept for the download and the report and are not compared.
 
 - `make doctor` runs `python -m saplex.locks` in the checkout: `verify` with `code.json` and the repository
-  root. It prints the lines and exits with status 1 if there are any.
+  root. The command prints the lines to stderr and exits with status 1 if there are any, so `make doctor` fails.
 - A cloud job calls `verify` with `models.json` and the mounted volume before it does anything else, and does
   not start if a line comes back.
 
