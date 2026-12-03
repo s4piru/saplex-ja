@@ -63,7 +63,7 @@ def claim(marker, commit):
 
 def license_lines(card):
     """The lines of a model card's front matter that state its license (`license`, `license_name`, `license_link`)."""
-    front = card.split("---", 2)[1] if card.startswith("---") else ""
+    front = card.split("\n---", 1)[0] if card.startswith("---") else ""
     return [line.strip() for line in front.splitlines() if line.startswith("license")]
 
 

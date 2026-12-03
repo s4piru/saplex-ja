@@ -127,6 +127,9 @@ def test_license_lines_come_from_the_front_matter_of_the_card():
     undecided = 'license: other  # TBD: the license of the weights is not decided yet (see "License")'
     card = f"---\n{undecided}\nlicense_link: LICENSE\n---\n"
     assert volume.license_lines(card) == [undecided, "license_link: LICENSE"]
+    # The front matter ends at its closing line, not at a `---` inside a value.
+    dashes = "---\nlicense_link: https://x/a---b\nlicense: mit\n---\n# Model\n"
+    assert volume.license_lines(dashes) == ["license_link: https://x/a---b", "license: mit"]
     assert volume.license_lines("# Model\nlicense: apache-2.0\n") == []
 
 
