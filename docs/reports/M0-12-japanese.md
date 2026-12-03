@@ -533,8 +533,19 @@ Owner's notes: none yet.
   and 1,448 on the pinned `vocab.json`: the count of the plan allowed seven characters that the character set of
   section 4.4 does not have (ゝゞヽヾゔゕ仝), and it counted a partial token by the U+FFFD in its decoded text, which
   nine complete tokens contain as a character. The design plan is corrected.
-- After the full run: the default of `content_mask` in design-plan 4.4, and the host memory of the thinker in
-  spec 08.
+- The default of `content_mask` was open in the design plan ("decided from the M0 measurement", `auto` in the
+  example config). It is on now: section 4.4 has the decision with its numbers and what the mask cost on the 50
+  questions, and sections 2.1, 2.4 (D10), 15 (item 8) and the config of Appendix B say "on". Item 8 names the
+  zero 〇 as the question that is open with it.
+- The plan assumed that Qwen "sometimes mixes in simplified Chinese, Latin letters and digits". Measured: line
+  breaks first, then Latin letters and digits, and one simplified character in 200 replies. Section 2.1 says so.
+- Spec 08 and design-plan 10.2 called host memory unmeasured and priced the H200 with 64 GiB. Both now have the
+  one number of this task: a resident set of 119.9 GiB at the peak when the thinker is loaded alone with
+  `from_pretrained`, and that the need of the serving engine is still unmeasured (task M0-10).
+- Spec 04, gate of stage 1a: the rate of the original ear on these 200 clips, and that both ears are run in the
+  same batches, because a transcript depends on its batch.
+- Not changed: `docs/guide/M2.md` asks for the patch of the content mask "only if the default is on". That
+  condition is now met.
 
 ## What remains unknown
 

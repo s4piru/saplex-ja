@@ -10,7 +10,10 @@
 
 Total about $1,830 expected ($1,140 to $2,630). GPU hours are projections from the paper, not measurements.
 Hourly prices used (GPU + CPU + memory, no region): H200 $5.88, B200 $8.89, A100-80 $3.58, H100 $5.18,
-RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06. Host memory is unmeasured (H200 with 192 GiB: $6.90).
+RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06. The H200 price assumes 64 GiB of host memory. The one measurement so far
+is above that: a job that loads the thinker alone with `from_pretrained` had a resident set of 119.9 GiB at its
+peak (`docs/reports/M0-12-japanese.md`; H200 with 128 GiB: $6.39, with 192 GiB: $6.90). What the serving engine
+needs is still unmeasured.
 Each is 3600 times the per-second unit prices of `locks/prices.json` summed over the host (one GPU with the cores
 and memory given in `design-plan.md` section 10.2), rounded to the cent.
 
