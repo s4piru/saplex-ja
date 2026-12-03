@@ -30,7 +30,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1-09 | Quality gates | M1-08 | todo | |
 | M1-10 | Single-turn sets and coverage sentences | M1-09 | todo | |
 | M1-11 | Pilot dialogues | M1-09 | todo | |
-| M1-12 | Talker model | M0-13 | todo | |
+| M1-12 | Talker model | M0-13 | done | #44 |
 | M1-13 | Talker training loop | M1-12, M1-08 | todo | |
 | M1-14 | Talker v0 runs | M1-13, M1-10, M1-11 | todo | |
 | M1-15 | Listening viewer | M1-08 | todo | |
