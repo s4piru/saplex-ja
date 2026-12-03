@@ -84,13 +84,15 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(("127.0.0.1", int(a.port)), Handler).serve_forever()
 """
 CLIENT = """
-import argparse, json, time, urllib.request
+import argparse, json, os, time, urllib.request
 from pathlib import Path
 
 ap = argparse.ArgumentParser()
 for name in ("--url", "--wav", "--out"):
     ap.add_argument(name, required=True)
 a = ap.parse_args()
+if os.environ.get("STAND_IN_CLIENT") == "exit":
+    raise SystemExit(1)
 assert "pan=1c|c0=c0" in Path(a.wav).read_text()
 time.sleep(1)
 urllib.request.urlopen(a.url.replace("ws://", "http://").replace("/ws", "/session")).read()
@@ -183,7 +185,7 @@ def authors(tmp_path, monkeypatch, proc):
     """Stand-ins for everything `measure` starts: the authors' checkout with its environment, and the tools.
 
     The server loads for one second and then is ready; STAND_IN_SERVER makes it fail (`error`) or end (`exit`), and
-    STAND_IN_OFFLINE makes the offline run end with status 1 (`exit`).
+    STAND_IN_CLIENT and STAND_IN_OFFLINE make the client and the offline run end with status 1 (`exit`).
     """
     checkout, tools = tmp_path / "awaken", tmp_path / "tools"
     (checkout / "assets" / "demos").mkdir(parents=True)
@@ -348,7 +350,32 @@ def test_measure_keeps_the_log_of_a_start_that_failed(authors, tmp_path, monkeyp
     assert commits == [["claimed"], ["claimed", "result.json", "server.log"]]
     assert "--- the end of server.log\n[server] loading" in capsys.readouterr().out
     result = json.loads((out / "result.json").read_text())
-    assert result["recording"] == "a" and result["gpu"].startswith("NVIDIA H200") and "server" not in result
+    assert result["recording"] == "a" and result["gpu"].startswith("NVIDIA H200")
+    assert set(result["server"]) == {"spawned", "rows"}
+
+
+def test_measure_keeps_the_cold_start_when_the_client_fails(authors, tmp_path, monkeypatch):
+    monkeypatch.setenv("STAND_IN_CLIENT", "exit")
+    out = tmp_path / "start0"
+    with pytest.raises(subprocess.CalledProcessError):
+        upstream.measure(out, time.time() + 60, lambda: None, 0, 10.0)
+    assert sorted(os.listdir(out)) == ["claimed", "result.json", "server.log"]
+    result = json.loads((out / "result.json").read_text())
+    paced = result["server"]
+    assert set(paced) == {"spawned", "rows", "listening", "ready", "rchar"} and "offline" not in result
+    assert paced["spawned"] < paced["listening"] < paced["ready"] and paced["rchar"] == 7158278826
+    assert paced["rows"][0][0] < paced["ready"]
+
+
+def test_measure_keeps_the_session_marks_when_the_sampler_fails(authors, tmp_path, monkeypatch):
+    monkeypatch.setenv("STAND_IN_SMI", "1000,1000,1000,[N/A]")
+    out = tmp_path / "start0"
+    with pytest.raises(ValueError, match="N/A"):
+        upstream.measure(out, time.time() + 60, lambda: None, 0, 10.0)
+    assert "[client] done" in (out / "server.log").read_text()
+    paced = json.loads((out / "result.json").read_text())["server"]
+    assert set(paced) == {"spawned", "rows", "listening", "ready", "rchar", "ended"}
+    assert paced["ready"] < paced["ended"] and [row[1] for row in paced["rows"]] == [1000, 1000, 1000]
 
 
 def test_measure_keeps_the_cold_start_when_the_offline_session_fails(authors, tmp_path, monkeypatch, capsys):

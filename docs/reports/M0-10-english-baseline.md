@@ -103,8 +103,9 @@ modal billing report --for today --resolution h --show-resources --tag-names tas
   `modal volume ls saplex-runs M0-10/<run id>/start<k>` then shows `claimed`, `offline`, `offline.log`,
   `result.json`, `server`, `server.log`.
 - Failure: the command ends with the error of the start; the last 30 lines of both logs are in its output, and
-  the logs and a `result.json` with the finished parts are on the volume. A run is never repeated with its run
-  ID. A start that the provider preempts is lost in the same way: its second attempt meets the marker.
+  the logs and a `result.json` with what was measured before the failure are on the volume. A run is never
+  repeated with its run ID. A start that the provider preempts is lost in the same way: its second attempt meets
+  the marker.
 - The command has to stay alive: it starts each start after the one before it returned.
 
 ## Checks without a GPU (2026-12-03)

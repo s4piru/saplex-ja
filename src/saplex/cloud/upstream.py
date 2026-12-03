@@ -194,16 +194,17 @@ def keep(session, out):
             shutil.copy(session / name, out)
 
 
-def serve(wav, work, out, env, deadline):
+def serve(wav, work, out, env, deadline, marks):
     """One conversation at real-time pace through the authors' server, driven by their client in the same container.
 
-    Returns the times of the marks (seconds since the epoch), `rchar` (the bytes the server got from read calls until
-    it was ready; pages of mapped files are not among them), the rows of `sampling`, the exit status of the server,
-    its `meta.json` and the summary of the client's `client.json`.
+    Fills `marks` as each is taken, so that a failure keeps what was measured before it: the times of the marks
+    (seconds since the epoch), `rchar` (the bytes the server got from read calls until it was ready; pages of mapped
+    files are not among them), the rows of `sampling`, the exit status of the server, its `meta.json` and the summary
+    of the client's `client.json`.
     """
     sessions, client = work / "sessions", work / "client"
-    marks = {"spawned": time.time()}
-    with (work / "server.log").open("w") as log, sampling(work / "inductor") as rows:
+    marks["spawned"] = time.time()
+    with (work / "server.log").open("w") as log, sampling(work / "inductor") as marks["rows"]:
         with serving(sessions, env, log) as server:
             marks["listening"], marks["ready"] = wait_ready(server, deadline)
             marks["rchar"] = int((PROC / str(server.pid) / "io").read_text().split()[1])
@@ -215,7 +216,7 @@ def serve(wav, work, out, env, deadline):
     shutil.copy(client / "client.json", out / "server")
     meta = json.loads((session / "meta.json").read_text())
     summary = json.loads((client / "client.json").read_text())["summary"]
-    return {**marks, "status": server.returncode, "rows": rows, "meta": meta, "client": summary}
+    marks |= {"status": server.returncode, "meta": meta, "client": summary}
 
 
 def offline(wav, work, out, env, deadline):
@@ -244,9 +245,9 @@ def measure(out, deadline, commit, recording, seconds):
     `client.json`, both logs and `result.json` go to `out`; everything else stays in the container. The end of
     both logs is printed, because the reason of a failed load is only there.
 
-    Returns the content of `result.json`: the container, the GPU, the times, and what `serve` and `offline` return.
-    `booted`, the start of the container, is the time of the first statement minus the age of the sandbox. A start
-    that fails leaves the logs and, in `result.json`, the parts that were finished.
+    Returns the content of `result.json`: the container, the GPU, the times, what `serve` fills and what `offline`
+    returns. `booted`, the start of the container, is the time of the first statement minus the age of the sandbox.
+    A start that fails leaves the logs and, in `result.json`, what was measured before the failure.
     """
     body = time.time()
     booted = body - float((PROC / "uptime").read_text().split()[0])
@@ -268,7 +269,8 @@ def measure(out, deadline, commit, recording, seconds):
         gpu = [*SMI, "--query-gpu=name,driver_version,memory.total"]
         result["gpu"] = subprocess.run(gpu, capture_output=True, text=True, check=True).stdout.strip()
         env = environment(work)
-        result["server"] = serve(work / "user.wav", work, out, env, deadline)
+        result["server"] = {}
+        serve(work / "user.wav", work, out, env, deadline, result["server"])
         result["offline"] = offline(work / "user.wav", work, out, env, deadline)
         result["ended"] = time.time()
     finally:
