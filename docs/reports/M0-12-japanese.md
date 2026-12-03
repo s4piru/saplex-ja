@@ -11,6 +11,14 @@ State of this report: the four commands under "Commands" were run on 2026-12-03,
 and "Results" are what the two probes wrote. The owner's reading of the replies is still open ("Naturalness of
 the replies").
 
+| Measurement | Result of the full run |
+|---|---|
+| Step 1, character error rate through the original audio encoder | 20.52% on 200 clips (855 of 4,166 characters); 87 clips without an error |
+| Step 2, replies with a disallowed character, mask off | 46 of 200 (23.0%); 23 of them have only line breaks and blanks |
+| Step 2, replies with Chinese text | 4 of 200 (2.0%); the persona is revised above 5% |
+| Step 3, answers with a disallowed character | 13 of 50 without the mask, 0 of 50 with it; 13 answers differ, and 6 of these lose or change the name or number |
+| Step 4, default of `content_mask` | on: 59 of 250 replies without the mask (23.6%), against 2% |
+
 ## Environment
 
 - Thinker: `Qwen/Qwen3-Omni-30B-A3B-Instruct` at `26291f793822fb6be9555850f06dfe95f2d7e695`, 25 files with
@@ -62,10 +70,11 @@ It counts the tokens of `vocab.json` again and stops unless the counts are those
 It reads the deadline again before the load.
 
 **Writing.** Every text is written greedily (`do_sample=False`), with at most 128 new tokens, ended by
-`<|im_end|>`, without a repetition penalty. This is how the model card evaluates the model, and one prompt has
-one reply, so a run can be repeated and the mask can be compared on the same prompts. The sampling of the design
-plan (temperature and the rules against repetition) belongs to the streaming engine of later tasks and is not
-measured here. Prompts are padded on the left. The first 8 rows of a step form one batch; the GPU memory this
+`<|im_end|>`, without a repetition penalty. This is how the model card evaluates the model, and it keeps
+sampling out of the comparison of the mask on the same prompts. A reply still depends on the batch it is written
+in ("A reply depends on its batch"). The sampling of the design plan (temperature and the rules against
+repetition) belongs to the streaming engine of later tasks and is not measured here. Prompts are padded on the
+left. The first 8 rows of a step form one batch; the GPU memory this
 batch needed sets the size of the later batches (as many rows as fit into 80% of the free memory, at most 32).
 The deadline is read before every batch.
 
@@ -296,24 +305,209 @@ Run `20261203T163526Z` on NVIDIA H200: torch 2.8.0, transformers 5.12.1, tokeniz
 | Of these, with a disallowed character | 59 (23.6%) |
 | Default of `content_mask` by the rule of design-plan 4.4 | on |
 
+## The decision
+
+`content_mask` is **on** by default. 59 of the 250 replies written without the mask (23.6%) have a disallowed
+character; design-plan 4.4 switches the mask off at 2% or less. The result does not hang on how blanks are
+counted: without line breaks and blanks, 33 of the 250 replies (13.2%) still have a disallowed character. It does
+not hang on the run either: the smoke run gave 14 of 64 (21.9%).
+
+## Reading of the numbers
+
+Counts in this section that are not in the tables above were made from `transcripts.json`, `replies.json` and
+`questions.json` of run `20261203T163526Z` with `saplex.text.charset` and `saplex.text.cer`. The replies quoted
+here answer prompts that this task wrote; no transcript of a clip is quoted.
+
+### Step 1: hearing
+
+- **What the plan expects.** No threshold: design-plan 11.2 (P0-6) asks that the rate be recorded. 20.52% is the
+  number of the original ear that stage 1a compares the new ear with (at most 5 points worse on the same items,
+  spec 04) and the first number behind risk R4 of spec 08.
+- **Most clips are heard well, and a tail makes the rate.** 87 of the 200 transcripts have no error, 132 have at
+  most two wrong characters, and the median edit distance is 1. The 26 clips with a distance of 10 or more hold
+  596 of the 855 (69.7%), the ten worst 378 (44.2%).
+- **Four clips cannot hold their sentence.** The edit distance of a clip is larger than its transcript is long
+  only if the reference is at least that long. For four clips this gives a reference of at least 10.5 to 27.8
+  characters for each second of the clip; the 87 clips without an error have 0.8 to 5.8 (median 3.1). These four
+  (`common_voice_ja_38869302.mp3`, `45136647`, `36068739`, `38851738`) hold 166 of the 855 (19.4%). Without them
+  the rate lies between 17.2% and 17.4%. Whether the recording is cut, the duration in the table of the dataset
+  is wrong, or something else was read, is not known; it needs the sentence and a listener. One of the four was
+  also in the smoke run, in another batch, with the same transcript.
+- **One transcript for four clips.** Four clips of the 32 shortest (at most 2.5 s, one batch) got the very same
+  sentence as their transcript; they hold 114 of the 855, and two of them are among the four above. Whether a clip
+  alone gives the same text was checked for the first batch only, so this run cannot say if the short clips or
+  their batch are the cause.
+- **Spelling counts as hearing.** The rule folds neither kanji against kana nor the spelling of numbers: no
+  reference has a digit and 3 transcripts have one. How much of the rate is spelling is not measured; a rate over
+  kana, as the plan uses for the talker, would tell.
+- **A transcript depends on its batch.** 6 of the 8 clips of the first batch gave the same text alone (5 of 8 in
+  the smoke run). 30 of the 32 clips of the smoke run have the same transcript in the full run; their edit
+  distance is 158 in the one and 153 in the other, 20.79% against 20.13%. A comparison of two ears on the same
+  clips has to use the same batches, or it carries this difference.
+
+### Step 2: the characters of the replies
+
+What the 59 replies with a disallowed character have, over the 250 replies without the mask (a reply can be in
+several rows; 294 disallowed characters in all):
+
+| Kind | Replies | Characters |
+|---|---|---|
+| Line break or blank | 37 | 156 |
+| Arabic digit | 14 | 37 |
+| Latin letter | 11 | 71 |
+| `*` (bold in Markdown) | 3 | 12 |
+| Other signs: `.`, `％`, 『』, （）, `₂`, 〇 | 9 | 15 |
+| Ideograph outside JIS X 0208 | 3 | 3 |
+
+- **Line breaks are more than half of it.** 34 replies have a line break. Of the 32 in step 2, 24 have the hard
+  break of Markdown (two blanks, then the line break) and 10 an empty line: the thinker lays its text out for a
+  screen. 26 of the 59 replies have nothing else that is disallowed. A blank has no sound, so the text
+  normalization of M1 can drop it without loss; the rule of design-plan 4.4 counts it, and the decision is the
+  same either way.
+- **Digits** stand in times, dates and amounts (「1月7日」, 「約1000倍」, 「100％」), while other replies write
+  the same kind of number in kanji (「約八十度」): the persona's rule is followed often, not always.
+- **Latin letters** are names of products and languages (`Python`, `iMovie`, `LED`, `SNS`) and the word `AI`.
+  The persona itself writes `AI` in Latin letters twice while it forbids the alphabet; 2 of the 8 replies of step
+  2 with a Latin letter have no other.
+- **The persona alone does not keep the characters in the set**: 46 of 200 replies (23.0%) break its rule.
+- **For the reply filter of design-plan 5.2** (allowed characters only, one or two sentences, at most 60
+  tokens): 142 of the 200 replies pass the three conditions, 156 if blanks are dropped first; 24 replies have
+  three or more sentences, counted by 。！？, and 6 have more than 60 tokens. The probe writes greedily and the plan
+  samples at temperature 0.7, so this is an indication of the yield, not its measurement.
+
+### Chinese text
+
+4 of the 200 replies of step 2 (2.0%) have Chinese text by the rule of this probe, below the 5% at which
+design-plan 11.2 (P0-6) asks for a revision of the persona. What the four are:
+
+- one reply has one simplified character (释) inside a Japanese sentence;
+- one was asked how to greet in Chinese and writes the greeting (你好);
+- one explains a kanji and names a radical that JIS X 0208 does not have (犭);
+- one counts from one to ten in kanji numerals: no kana, so the class `kanji_only`, and no Chinese.
+
+So one reply of 200 (0.5%) mixes Chinese into Japanese of its own accord. The other three answer prompts of the
+tenth theme, which this task wrote to reach such edges. The mask stops the first three (the character is not
+allowed). It cannot stop Chinese written with shared characters; none was seen in these 250 replies.
+
+### Step 3: what the mask costs
+
+- **The mask changes a reply only where it has to.** The 37 answers without a disallowed character are the same
+  with the mask on, character for character. The 13 that differ are the 13 that had a disallowed character. Both
+  sides were written in the same batches.
+- **No invalid byte sequence and no empty reply** on either side, as design-plan 4.4 asks to count; 734 tokens
+  with the mask against 769 without.
+- **Names and numbers.** A reading of the 13 pairs by the implementer, for the owner to confirm: 7 keep the name
+  or number that was asked for, 6 lose or change it. The number is the line of the question in
+  `tests/fixtures/probe_ja_questions.txt`.
+
+  | Question | Without the mask | With the mask | What happened |
+  |---|---|---|---|
+  | 11 | 秒速約三〇万キロメートル | 秒速約三、、万キロメートル | the zero 〇 (U+3007) is not in the allowed set; punctuation stands in its place |
+  | 44 | 一一〇番 | 一一々 | the same |
+  | 15 | 約670平方キロメートル | 約六百六十七平方キロメートル | another number |
+  | 37 | three lines, the total in the third | the first line only | a line break is not allowed, so the reply ends there, before the total |
+  | 48 | H2O | 「ヒドロゲンオキシゲン」 | a made-up word in place of the formula |
+  | 49 | CO₂ | コウサンカツガス | the same |
+
+  Kept: 3 (`D.C.` became ディーシー), 10 (100度 became ひゃくど), 50 (2時間30分 became 二時間半), 20 (the blanks
+  inside a name are gone), 21 (the bold marks are gone, 『』 became 「」), 45 (a reading in parentheses is gone)
+  and 8 (the second line is gone; the number asked for is in the first).
+- **Two of the six are the character set, not the mask.** A number that is written digit by digit in kanji
+  needs 〇, which `saplex.text.charset` does not allow (it is a symbol of row 1 of JIS X 0208, not a kanji).
+  And because the line break is not allowed, a reply of several lines ends after its first line (questions 8 and
+  37): that fits the persona's "one or two sentences" and cuts an answer that is a list.
+- **Not an effect of the mask.** The probe does not score whether an answer is right. At least two answers are
+  wrong on both sides: question 1 gives Mount Fuji 3,775 m, and question 41, asked for the minutes and seconds
+  of an hour, answers for a minute.
+- **Time.** 7.6 s for the 50 questions with the mask and 7.6 s without. In the smoke run it was 5.3 s against
+  3.9 s for 32 questions; the rows that the mask bans are worked out when a state is first seen.
+
+### A reply depends on its batch
+
+The probe writes greedily, but in bf16 and in padded batches. Of the 32 messages of the smoke run, 18 got the same
+reply in the full run, where they stood in other batches; 14 differ in wording. Of the 32 questions, 29 got the
+same answer without the mask and 28 with it. One answer changed its fact: the seconds of a day are 二万四千秒 in
+the smoke run and 八万六千四百秒 in the full run. Whether a reply has a disallowed character was the same in
+both runs for all 32 messages. So the shares of this report hold across batches as far as this was seen, and a
+single reply does not.
+
+### Time, cost and memory
+
+- **Smoke run against full run.** The smoke run gave 248 s and $0.42 for the full run, and the full run took 248 s
+  and $0.42. The parts agree less than the sum: the four steps took 86.5 s where the smoke run gave 110.5 s (step
+  1 fell from 0.26 s a clip to 0.12 s), and the rest of the job took 161.6 s where the smoke run had 137.9 s;
+  21.2 s of these 23.7 s are the first phase (108.9 s against 87.7 s).
+- **The hash pass ran on the GPU's time.** The phase that decodes the clips and hashes the 70.5 GB of the
+  thinker's files took 87.7 s and 108.9 s, 54% and 44% of the two jobs: $0.15 and $0.19 of the $0.70 that both
+  jobs cost at the price of the request. A job whose caller has hashed the files on a CPU would not pay an H200
+  for it; decision 0009 of task M0-10 says so and was not merged when the probe ran. The code is left as it ran.
+- **Host memory.** The resident set of the job's process peaked at 119.9 GiB in both runs (`ru_maxrss`), above
+  the 96 GiB that the job requested. That is twice the 59.1 GiB of the weights plus 1.7 GiB. A resident set
+  counts the pages of the mapped weight files as well as the copy that the model holds; the run did not separate
+  them, so it does not say whether a container held to 64 or 96 GiB loads the thinker. Modal bills memory by the
+  larger of request and use: with 119.9 GiB the container costs $6.33 an hour, not $6.14, and the two jobs at
+  most $0.72, not $0.70. A later run of this probe should request 128 GiB ($6.39 an hour).
+- **GPU memory.** The weights hold 59.1 GiB (63.46 GB) of the 139.8 GiB of the H200. The peak of a step was at
+  most 63.1 GiB, with batches of 32 prompts and at most 128 new tokens; the rule for the batch size chose its
+  largest size in every step.
+- **Speed.** Step 1 heard 961.1 s of audio in 23.7 s. Step 2 wrote 5,473 tokens in 47.7 s, 115 a second over
+  batches of 32.
+- **Spend, computed.** $0.70 for the two probes by the seconds of the jobs at the price of the request; at most
+  $0.78 by the lifetime of their apps (180 s and 264 s) with memory at its peak. The download and the six checks
+  without a GPU add about $0.03 (333 s at $0.13 an hour, 286 s at $0.25). 15 USD were planned. The billed amount
+  goes into `docs/reports/costs.md` when the provider's hour has closed; it may have a line for network traffic,
+  as the bill of M0-09 had.
+
 ## Naturalness of the replies
 
-To be written after the full run, from `replies.json` and `questions.json` of that run: how natural the Japanese
-of the replies is, whether they keep to the persona, and for each question whether the reply with the mask still
-gives the right name or number. The owner judges the naturalness.
+Whether the replies are natural Japanese and whether the persona holds is the owner's judgement; no program and
+no agent gives it. The notes that step 2 of the task asks for are therefore still open. What follows is what a
+program can count, and how to read the texts.
+
+```
+mkdir -p ~/m0-12 && cd ~/m0-12
+modal volume get saplex-runs M0-12/20261203T163526Z/replies.json .
+modal volume get saplex-runs M0-12/20261203T163526Z/questions.json .
+python -c "import json; [print(n, r['user'], '->', r['reply'], end='\n\n') for n, r in enumerate(json.load(open('replies.json', encoding='utf-8')), 1)]" | less
+python -c "import json; [print(n, q['question'], '\n  off:', q['off'], '\n  on: ', q['on'], end='\n\n') for n, q in enumerate(json.load(open('questions.json', encoding='utf-8')), 1)]" | less
+```
+
+Counted over the 200 replies of step 2: 11 to 198 characters, median 37. 175 replies have one or two sentences
+(by 。！？), 24 have three or more (at most six), one has no final stop (77). The median is 23 tokens; six replies
+have more than 60 (27, 39, 52, 54, 89, 121), and 54 is the one that was cut at 128. Five say the name サプ (1, 4,
+7, 108, 155).
+
+What to look at:
+
+1. Register and warmth against the persona (spoken Japanese, です・ます, friendly): replies 1 to 20 (greetings and
+   questions about itself) and 101 to 120 (worries).
+2. "One or two sentences": the 24 longer replies are 1, 2, 3, 6, 7, 9, 28, 39, 43, 48, 52, 54, 64, 88, 89, 103,
+   111, 121, 146, 163, 165, 167, 174 and 198.
+3. What it says it cannot do: replies 196 to 200 (a booking, the news, an alarm, sending the conversation, a long
+   talk).
+4. How a reply with line breaks, digits or Latin letters would sound when read aloud: for example 39, 52, 54
+   (line breaks), 36, 87, 121 (digits) and 131, 133, 138 (Latin letters).
+5. In `questions.json`, the 13 pairs that differ (3, 8, 10, 11, 15, 20, 21, 37, 44, 45, 48, 49, 50): is the
+   reading under "Step 3" right, and is a reply such as 「摂氏ひゃくど」 acceptable speech?
+
+Owner's notes: none yet.
 
 ## Left to the owner
 
-- **The GPU runs and the download.** Nothing here was run on a GPU, and the archive was not requested. 15 USD
-  are planned (`docs/reports/costs.md`); the bounds of the four commands sum to $6.82, or $8.52 with every core a
-  container can take.
-- **Naturalness.** No program judges the Japanese of the persona or of the replies; see the section above.
-- **The default of `content_mask`.** The rule is applied by the program and written into the table. If the share
-  is close to 2%, or if most replies with a disallowed character have a blank only, the owner may decide against
-  the rule; the table has that count for this reason.
-- **The persona.** Design-plan 11.2 (P0-6) asks to revise the persona if more than 5% of the replies of step 2
-  have Chinese text (row "With Chinese text", column "Step 2"). The persona is Japanese text and becomes part of
-  the trained prompt (design-plan Appendix A), so a revision is the owner's decision.
+- **Naturalness and the persona.** See the section above. It is the one part of the task's steps that no run
+  could deliver.
+- **The default of `content_mask`** is on by the rule, and the specs say so now. The owner may decide against the
+  rule; the facts for that are under "The decision" and "Step 3: what the mask costs".
+- **The persona.** The rule of design-plan 11.2 (P0-6) asks for no revision: 2.0% of the replies of step 2 have
+  Chinese text, below 5%. Three observations may still be worth one: the persona writes `AI` in Latin letters
+  while it forbids them, 23.0% of the replies break its rule on characters, and 24 of 200 replies are longer than
+  the two sentences it allows. The persona becomes part of the trained prompt (design-plan Appendix A), and no
+  training reply has been generated yet.
+- **The zero 〇.** With the mask on, a number written digit by digit loses its zero (questions 11 and 44).
+  Allowing 〇 changes `saplex.text.charset`, design-plan 4.4 and the two token counts of the mask; this task did
+  not change the character set.
+- **Four clips to listen to**, named under "Step 1: hearing", before the 20.52% is used as the reference of stage
+  1a.
 - **The archive is not kept.** It stays on the disk of the container that downloads it and is gone with it. A
   later use of Common Voice (stage 1a) downloads again, which spends one of the seven downloads a day. Keeping
   the 15.4 GB on the private volume instead is a choice for that task
@@ -344,10 +538,19 @@ gives the right name or number. The owner judges the naturalness.
 
 ## What remains unknown
 
-- Every number of the three measurements, until the runs are made.
-- Time and memory on the H200: the estimates under "Commands" are not measured. The smoke run measures the hash
-  pass, the load, the seconds per row and the memory of a batch.
-- How the replies differ under the sampling of the streaming engine, one token per frame and with the mask
-  inside the state machine. This probe writes greedily and whole replies at once.
-- The character error rate has 200 clips of 200 speakers behind it. It says how the original ear hears read
-  speech of volunteers, not how it hears a conversation.
+- **The engine.** This probe writes greedily and whole replies at once, to text prompts. How the shares differ
+  under the sampling of the streaming engine, one token per frame, with the mask inside the state machine and
+  after spoken input, is not measured.
+- **The mask on ordinary replies.** The mask ran on the 50 questions only. How many of the 32 replies of step 2
+  with a line break it would end after their first line, and what that does to them, is not measured.
+- **One run, and a reply that depends on its batch.** The shares were the same in two runs for the 32 messages
+  that both have; a single reply was not. No interval is given for any share.
+- **The character error rate** has 200 clips of 200 speakers behind it, read speech of volunteers, not a
+  conversation. It has no interval: the length of each reference stayed on the data volume. How much of it is
+  spelling, what the four clips with an impossible reference are, and whether the transcript shared by four short
+  clips comes from the clips or from their batch, is open.
+- **Names and numbers with the mask** were read by the implementer, on 13 pairs. No program scored whether an
+  answer is right.
+- **Host memory.** The peak is a resident set. What part of it is the mapped weight files, what Modal counts as
+  used memory, and what the serving engine needs (task M0-10) is not known from this run.
+- **Naturalness**, until the owner has read the replies.
