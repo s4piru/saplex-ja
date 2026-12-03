@@ -11,7 +11,8 @@ lines of its model card at that revision.
 - Provider: Modal, client 1.7.0 (`pip install -e ".[cloud]"`). There is one workspace, the owner's personal one, and
   every job of M0 runs in it. The demo workspace of step 1 does not exist yet; nothing in M0 waits for it.
 - Secret `huggingface` with the key `HF_TOKEN` (a read token). Only `huggingface_hub` reads it, inside the fetch job.
-- Volume `saplex-models`, created without a version (version 1, says the documentation), mounted at `/models`:
+- Volume `saplex-models`, created without a version (version 1, says the documentation; the reason is in
+  `docs/decisions/0004-model-volume.md`), mounted at `/models`:
 
 ```
 /models/huggingface/hub/models--<org>--<name>/blobs/<hash>            the content

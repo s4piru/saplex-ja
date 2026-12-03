@@ -126,7 +126,7 @@ and its GiB of memory (`tests/test_locks.py` checks each one).
 
 | Name | Value |
 |---|---|
-| `NAME` | `saplex-models`, a Modal Volume |
+| `NAME` | `saplex-models`, a Modal Volume of version 1 (the default; `docs/decisions/0004-model-volume.md`) |
 | `MOUNT` | `/models` |
 | `HF_HOME` | `/models/huggingface`: a Hugging Face cache, so a path of `models.json` is `huggingface/hub/models--<org>--<name>/snapshots/<commit>/<file>` |
 | `MODELS` | model repository -> pinned commit; `ONLY` names the files of a repository that is not taken whole |
