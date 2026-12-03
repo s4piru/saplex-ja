@@ -200,6 +200,11 @@ over the files in threads.
 - One pass of `verify` over the whole volume takes about two and a half minutes. Spec 01 asks a job that loads a
   model to call `verify` before it loads anything; inside an H200 container that is about $0.25 at each start and
   it is part of every cold start. M0-10 decides where its job hashes.
+- Plan section 10.3 (`design-plan.md`) expected about 90 GB of models on Modal Volumes. The eight repositories are
+  110.2 GB (102.6 GiB), and the plan now says about 110 GB. With its about 150 GB of data that is about 260 GB,
+  inside the free 1 TiB a month the plan names, so its conclusion stands. The list price of storage is $0.09 per
+  GiB-month (`modal billing rates --json`), $9.24 a month for 102.6 GiB; the billing report of the day, read at
+  12:20 UTC, has no row for storage.
 
 ## What remains unknown
 
