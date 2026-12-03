@@ -14,6 +14,8 @@ lines of its model card at that revision.
   one environment, `main` (`modal.environments.list_environments()`), and `modal workspace settings list` has no
   such setting. Whether one is set in the dashboard was not checked; setting or confirming it is the owner's step
   before the first GPU job (M0-10).
+- The Image Builder Version of the workspace is 2026.10 (`modal workspace settings list`, 2026-12-03). The
+  environment `main` sets no other: `modal environment list --json` shows `null` for it.
 - Secret `huggingface` with the key `HF_TOKEN` (a read token). Only `huggingface_hub` reads it, inside the fetch job.
 - Volume `saplex-models`, created without a version (version 1, says the documentation; the reason is in
   `docs/decisions/0004-model-volume.md`), mounted at `/models`:
@@ -215,4 +217,3 @@ over the files in threads.
   repository that is being downloaded survive a timeout: the download ended after about 500 s.
 - Whether every loader works with the cache on a read-only mount (some write `.no_exist` entries). `huggingface_hub`
   itself does (run 6); M0-10 finds out for the authors' code with its smoke run.
-- The Image Builder Version of the workspace: `modal environment list --json` shows `null`.
