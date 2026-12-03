@@ -72,13 +72,14 @@ flowchart LR
 | `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
 | `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters |
 | `saplex.locks` | Pinned revisions, hashes and prices; `make doctor` | standard library only |
-| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job); one attempt per run and the deadline of a cloud job; the Common Voice clips (pinned archive, download job, choice of the clips, manifest) | `locks`; `huggingface_hub` only inside the fetch job |
+| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job); one attempt per run and the deadline of a cloud job; the Common Voice clips (pinned archive, download job, choice of the clips, manifest); `japanese`: the probe of the frozen thinker's Japanese (its three steps and the tables of its report) | `locks`, `text`; `huggingface_hub` only inside the fetch job; `torch`, `transformers`, `soundfile` and `soxr` only inside the functions of `japanese` that run in the probe job |
 
 Rules: `stream` and `locks` never import heavy dependencies, so their tests run anywhere.
 Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-line wrappers.
 `cloud` never imports the provider's client: a script that defines a cloud job does (`pip install -e ".[cloud]"`,
 which needs Python 3.11 or newer because the Modal client 1.7 does not install on 3.10), so the tests of `cloud`
-need neither the client nor an account.
+need neither the client nor an account. What the image of a job installs is an extra of `pyproject.toml` that
+`make setup` leaves out (`fetch`, `thinker`); a test that needs such a package is skipped where it is absent.
 
 ## Repository layout
 
@@ -113,8 +114,8 @@ file; its `revision` and `size` are kept for the download and the report and are
   `code.json` pins `third_party/awaken`, so a fresh clone needs `git submodule update --init` first: a submodule
   that was not fetched is reported as missing.
 - A cloud job that loads a model calls `verify` with `models.json` and the mounted volume before it loads
-  anything, and stops if a line comes back. The fetch job is the exception: it writes the files that `models.json`
-  records.
+  anything, and stops if a line comes back. A job that loads one repository gives `verify` a lock with the records
+  of that repository only. The fetch job is the exception: it writes the files that `models.json` records.
 - `scripts/fetch_models.py` writes `models.json` from what its fetch job hashed on the volume. Its second command
   runs `verify` in a function that mounts the volume: `modal run scripts/fetch_models.py::verify`.
 
@@ -134,6 +135,12 @@ and its GiB of memory (`tests/test_locks.py` checks each one).
 | `MOUNT` | `/models` |
 | `HF_HOME` | `/models/huggingface`: a Hugging Face cache, so a path of `models.json` is `huggingface/hub/models--<org>--<name>/snapshots/<commit>/<file>` |
 | `MODELS` | model repository -> pinned commit; `ONLY` names the files of a repository that is not taken whole |
+| `RUNS`, `RUNS_MOUNT` | `saplex-runs`, mounted at `/runs`: the volume that jobs write, below `/runs/<TASK-ID>/<run id>/` (the marker of an attempt, outputs larger than a return value) |
+
+`saplex.cloud.commonvoice` names the third volume, `saplex-data` at `/data`: below `/data/common-voice-27.0-ja/` it
+holds the 200 chosen clips of Common Voice (`clips/<name>`) and their sentences (`references.json`). Only the
+download job writes it, and its command writes the manifest of the clips into the repository
+(`docs/reports/M0-12-clips.json`): names, ids, hashes and durations, no sentence and no speaker.
 
 `refs/main` of every repository in the cache holds its pinned commit. A job that loads a model mounts the volume
 read-only and sets `HF_HOME` to the value above and `HF_HUB_OFFLINE=1`; a library that asks for the branch `main`
@@ -146,7 +153,8 @@ Rules for every cloud job (`docs/guide/WORKFLOW.md`, section 7):
   separately, so it is only the backstop.
 - A job that costs money when it runs twice calls `claim(marker, commit)` first, with a marker path that contains
   its run ID on a volume it may write, and with the commit of that volume. Modal starts a preempted or crashed
-  input again by itself whatever `retries` says; the second start finds the marker and raises.
+  input again by itself whatever `retries` says; the second start finds the marker and raises. A job that mounts
+  the model volume read-only puts its marker on the volume of the runs.
 - `retries=0`, an explicit `timeout`, no region, nothing non-preemptible.
 - At its start a job calls, in this order, `claim` (if it costs money when it runs twice), `check_deadline`, and
   `verify` (if it loads a model, see Locks).
