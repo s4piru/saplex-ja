@@ -2,7 +2,7 @@
 
 import pytest
 
-from saplex.stream import plan_groups
+from saplex.stream import plan_groups, planner_stats
 
 
 def plan(real, cand, silence=(), **limits_and_weights):
@@ -87,3 +87,23 @@ def test_a_later_token_never_wants_an_earlier_frame():
     real = [10, 8, 12]
     assert plan(real, {}) == ([0], [10], 8.0)  # token 1 wants frame 10 like token 0, so frame 11 is 1 frame late
     assert real == [10, 8, 12]
+
+
+def test_planner_stats_counts_late_tokens_and_takes_nearest_rank_quantiles_of_the_advance():
+    real = [10, 15, 40, 39, 40, 41]
+    starts, firsts, _ = plan(real, {2: 1})
+    assert (starts, firsts) == ([0, 2], [10, 40])
+    # Frames 10 11 | 40 41 42 43 against the wanted frames 10 15 | 40 40 40 41: late by 0 0 | 0 1 2 2 frames, early
+    # by 0 4 | 0 0 0 0 (a late token is 0 frames early). Of 6 values, rank 3 is the 50% quantile and rank 6 the 90%
+    # and 99% quantiles.
+    stats = planner_stats(real, starts, firsts)
+    assert stats == {"late": {0: 3, 1: 1, 2: 2}, "advance": {"p50": 0, "p90": 4, "p99": 4, "max": 4}}
+    # One group of 110 tokens, token i is i frames early: ranks 55, 99 and 109 of the values 0 .. 109.
+    stats = planner_stats([2 * i for i in range(110)], [0], [0])
+    assert stats == {"late": {0: 110}, "advance": {"p50": 54, "p90": 98, "p99": 108, "max": 109}}
+
+
+@pytest.mark.parametrize("starts, firsts", [([0], [10, 12]), ([0, 1], [10]), ([1], [10])])
+def test_planner_stats_refuses_a_plan_that_does_not_fit_the_tokens(starts, firsts):
+    with pytest.raises(ValueError):
+        planner_stats([10, 11], starts, firsts)

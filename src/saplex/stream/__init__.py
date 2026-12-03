@@ -2,7 +2,7 @@
 
 from saplex.stream.builder import build_agent_turn, gap_fill, pause_run, to_arrays
 from saplex.stream.grammar import Feed, replay
-from saplex.stream.planner import plan_groups
+from saplex.stream.planner import plan_groups, planner_stats
 from saplex.stream.spec import IGNORE, PMAX, Spec
 
 __all__ = [
@@ -14,6 +14,7 @@ __all__ = [
     "gap_fill",
     "pause_run",
     "plan_groups",
+    "planner_stats",
     "replay",
     "to_arrays",
 ]

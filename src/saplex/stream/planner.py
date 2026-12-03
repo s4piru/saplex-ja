@@ -2,6 +2,9 @@
 
 `real[i]` is the wanted frame of token i. The caller has already subtracted the text lead; nothing here adds it."""
 
+from collections import Counter
+from itertools import accumulate
+
 from saplex.stream.spec import PMAX
 
 
@@ -67,3 +70,17 @@ def plan_groups(
         firsts.append(node[1])
         node = best[node][1]
     return starts[::-1], firsts[::-1], cost
+
+
+def planner_stats(real, starts, firsts):
+    """Statistics of a plan for reports. starts, firsts: what plan_groups returned for real.
+    Returns {"late": Counter {frames late: tokens}, "advance": {"p50", "p90", "p99", "max"}}. Advance is the number of
+    frames a token is early (0 if it is not), as nearest-rank quantiles. Wanted frames are raised as in plan_groups."""
+    n = len(real)
+    frames = [f + j for a, b, f in zip(starts, [*starts[1:], n], firsts, strict=True) for j in range(b - a)]
+    off = [t - want for t, want in zip(frames, accumulate(real, max), strict=True)]  # above 0 late, below 0 early
+    adv = sorted(max(0, -x) for x in off)
+    return {
+        "late": Counter(max(0, x) for x in off),
+        "advance": {f"p{p}": adv[-(-n * p // 100) - 1] for p in (50, 90, 99)} | {"max": adv[-1]},
+    }
