@@ -4,6 +4,7 @@ stand-in for `huggingface_hub` that lays out a cache the way the library does. N
 
 import hashlib
 import json
+import pickle
 import re
 import sys
 import time
@@ -230,8 +231,21 @@ def test_fetch_fails_when_the_download_left_a_file_out(mount, hub, monkeypatch):
         return str(snapshot)
 
     monkeypatch.setattr(hub, "snapshot_download", incomplete)
-    with pytest.raises(FileNotFoundError, match="config.json"):
+    with pytest.raises(RuntimeError, match="config.json"):
         volume.fetch("run-1", later(), lambda: None, smoke=False)
+
+
+def test_error_of_the_hub_client_leaves_fetch_without_its_request(mount, hub, monkeypatch):
+    def model_info(*args, **kwargs):  # like the hub client: the error holds the request, whose headers hold the token
+        error = OSError("404 Client Error")
+        error.request = {"authorization": "Bearer made-up-token"}
+        raise error
+
+    monkeypatch.setattr(hub.HfApi, "model_info", model_info)
+    with pytest.raises(RuntimeError, match="Qwen3-Omni-30B-A3B-Instruct: OSError: 404 Client Error") as raised:
+        volume.fetch("run-1", later(), lambda: None, smoke=False)
+    assert type(raised.value) is RuntimeError
+    assert b"made-up-token" not in pickle.dumps(raised.value)  # the provider sends the pickled error of a failed job
 
 
 RESULT = [

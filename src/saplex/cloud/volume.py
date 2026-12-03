@@ -123,7 +123,10 @@ def fetch(run_id, deadline, commit, smoke):
     result = []
     for repo, revision in MODELS.items():
         check_deadline(deadline)
-        result.append(_fetch(repo, revision, root / Path(HF_HOME).relative_to(MOUNT) / "hub", smoke, commit))
+        try:
+            result.append(_fetch(repo, revision, root / Path(HF_HOME).relative_to(MOUNT) / "hub", smoke, commit))
+        except Exception as error:  # an error of the hub client holds its request, whose headers hold the token
+            raise RuntimeError(f"{repo}: {type(error).__name__}: {error}") from None
     return result
 
 

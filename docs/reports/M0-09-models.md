@@ -99,7 +99,10 @@ What the runs show about the service:
 
 - **LFS.** Five of the 67 files are kept in LFS; for each the SHA-256 that the job computed is the one the hub states.
 - **The secret.** Modal checks `required_keys=["HF_TOKEN"]` when the function is created. The job never reads the
-  value; `huggingface_hub` takes it from the environment.
+  value; `huggingface_hub` takes it from the environment. An error of the hub client holds its request, whose
+  headers hold the token, and Modal sends the pickled error of a failed input back to the caller; `fetch` therefore
+  raises such an error again as a `RuntimeError` that has only its text (checked offline with a made-up token, not
+  in a smoke run).
 - **A restart is not a retry.** Run 4 had `retries=0` and Modal still ran the input a second time after its container
   was stopped. The exception of the refused attempt was final.
 - **Settings as Modal reports them** (`modal function info`, `modal function variants`): 4.0 cores, 8192 MiB, no
