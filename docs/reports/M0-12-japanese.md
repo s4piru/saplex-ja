@@ -130,7 +130,7 @@ modal run --detach scripts/probe_japanese.py::probe --full --minutes 45
 
 | Command | Deadline and timeout | At most, at the price of the request | Expected | Success is |
 |---|---|---|---|---|
-| `check` | 10 min | $0.04 | 25 s, measured | status 0; the tables are printed with 12 rows per step and 0 replies with a disallowed character in the column "Step 3, mask on" |
+| `check` | 10 min | $0.04 | 25 to 50 s, measured | status 0; the tables are printed with 12 rows per step and 0 replies with a disallowed character in the column "Step 3, mask on" |
 | `download` | 60 min (`--minutes`) | $0.13 | 5 to 15 min, not measured | status 0; `docs/reports/M0-12-clips.json` is written and has 200 entries under `clips` |
 | `probe` | 20 min (`--minutes`) | $2.05 | 6 to 10 min, not measured: $0.60 to $1.00 | status 0; the section "Smoke run" of this report is written, 32 rows per step, and its last line gives the time and the cost of the full run |
 | `probe --full --minutes 45` | 45 min | $4.60 | 10 to 15 min, not measured: $1.00 to $1.50 | status 0; the section "Results" is written with 200, 200 and 50 rows and the default of `content_mask` |
@@ -156,7 +156,7 @@ modal run --detach scripts/probe_japanese.py::probe --full --minutes 45
 
 ## Checks without a GPU
 
-Four runs on Modal, 2026-12-03, all without a GPU, none longer than 80 s:
+Five runs on Modal, 2026-12-03, all without a GPU, none longer than 80 s:
 
 | Run | Command | Result | Time of the command |
 |---|---|---|---|
@@ -164,8 +164,9 @@ Four runs on Modal, 2026-12-03, all without a GPU, none longer than 80 s:
 | 2 | the same | status 0; the job took 13 s | 25 s |
 | 3 | a function with `timeout=20`, called with `with_options(timeout=75)`, that sleeps 45 s | it returned after 48 s: the timeout of the call replaces the shorter one of the decorator, as `--minutes 45` needs | 51 s |
 | 4 | a function with `timeout=120`, called with `with_options(timeout=25)`, that sleeps 60 s | `FunctionTimeoutError` after 28 s: the timeout of the call ends the job | 32 s |
+| 5 | `modal run scripts/probe_japanese.py::check` again, at the last commit of the code | status 0; the job took 32 s; every count of the tables is that of run 2 | 49 s |
 
-What run 2 shows, with a thinker of random weights and 12 clips of noise (MP3, 32 and 48 kHz) in the place of the
+What runs 2 and 5 show, with a thinker of random weights and 12 clips of noise (MP3, 32 and 48 kHz) in the place of the
 real ones:
 
 - The image has what the job imports, and `torch` reports CUDA 12.8.
