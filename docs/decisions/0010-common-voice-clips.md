@@ -24,7 +24,9 @@
 ## Consequences
 
 - Any task that needs other clips (the Common Voice windows of stage 1a) downloads the archive again, which
-  takes one of the seven downloads of that day, or decides to keep the archive on the private volume.
+  takes one of the seven downloads of that day. Keeping the archive on the private volume instead needs the
+  owner's reading of the platform's terms (Data Consumer Terms 2.b (ix): no storing of a dataset on another
+  platform) and is not decided here.
 - The 200 clips of the probe can be found again from the manifest alone, in any copy of the same release.
 - Deleting the volume `saplex-data` removes every copy of the audio that this project holds.
 

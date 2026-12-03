@@ -511,14 +511,15 @@ Owner's notes: none yet.
   1a.
 - **The archive is not kept.** It stays on the disk of the container that downloads it and is gone with it. A
   later use of Common Voice (stage 1a) downloads again, which spends one of the seven downloads a day. Keeping
-  the 15.4 GB on the private volume instead is a choice for that task
-  (`docs/decisions/0010-common-voice-clips.md`).
+  the 15.4 GB on the private volume instead is the owner's reading of the platform's terms (Data Consumer Terms
+  2.b (ix)), not a choice of that task (`docs/decisions/0010-common-voice-clips.md`).
 - **Sentences and transcripts.** The sentences of the 200 clips are on the private volume `saplex-data`, the
   transcripts on `saplex-runs`. The repository has, per clip, its name, its sentence id, the SHA-256 of its file
   and its duration in milliseconds (the one field beyond "IDs and hashes"; it is read from `clip_durations.tsv`
   of the dataset), and the numbers of the measurements; this report quotes no sentence and no transcript of a
   clip. The speaker field of the dataset is read in memory to choose one clip per speaker and is not written
-  anywhere.
+  anywhere. Whether a report may quote a sentence or a transcript as an example of an error is the owner's
+  decision; until then reports give numbers only.
 
 ## What this changes in the specs
 
