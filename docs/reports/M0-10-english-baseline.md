@@ -101,6 +101,12 @@ modal run scripts/run_upstream.py::main
 modal run scripts/run_upstream.py::main --starts 3 --seconds 0 --minutes 40
 ```
 
+All three ran in the working copy of this branch with the code of commit `3ece4ff`. A run does not record the
+commit; it follows from the times: `3ece4ff` was committed at 16:20 UTC, the commands ran from 16:24 to 16:47 UTC,
+and the next commit is from 17:02 UTC. The only change that the branch made to `scripts/` or `src/` after
+`3ece4ff`, before `main` was merged into it, is one line of the docstring of `scripts/run_upstream.py`
+(`--minutes 75` became `--minutes 40`).
+
 | Command | What it is | Run | Time in containers, list price | Hard upper bound |
 |---|---|---|---|---|
 | `verify` | the volume against `locks/models.json`, one core, no GPU | ended at 16:24 UTC with status 0 and no line of drift | less than $0.01 | 10 min |
