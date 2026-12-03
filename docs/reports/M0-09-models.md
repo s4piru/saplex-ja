@@ -111,8 +111,9 @@ What the runs show about the service:
   GPU, `timeout` 600, `max_retries` 0, `nonpreemptible` false, no region, no cloud; the `with_options` call of the
   entry point is a variant with `timeout: 600`. A timeout longer than the 600 s of the decorator is first used by
   the download. If it did not apply, that run would end after 10 minutes with its finished files kept.
-- **Billing.** `modal billing report` answers in this workspace and shows the tag `task`. Run 1 cost $0.00172:
-  96.75 core-seconds and 194.9 GiB-seconds, which is 24 s of the requested 4 cores and 8 GiB.
+- **Billing.** `modal billing report` answers in this workspace and shows the tag `task`. Run 1 cost $0.00172: CPU
+  $0.00127 (96.75 core-seconds) and memory $0.00043 (194.9 GiB-seconds), which is 24 s of the requested 4 cores and
+  8 GiB, and network egress $0.00002. Run 4, which found every file in the cache, has no egress row.
 
 The license lines that run 1 read from the eight cards agree with the table of spec 08.
 
@@ -140,6 +141,11 @@ price of 20 cores, against 5 USD planned. Below 15.3 MB/s the run ends unfinishe
 committed and a second run skips its files; whether the files of the repository that was being downloaded survive
 the timeout is not verified. `verify` with 1 core and 1 GiB costs $0.055 an hour.
 
+The table and both caps leave out network egress, the third resource in the billing rows of a run that downloads:
+$0.0000167 for the 27,322,524 bytes of run 1. If it grows with the bytes fetched, the download adds about $0.07.
+Like the 1.37 MB/s, that figure comes from 67 small requests and is no measured share for large files. The billing
+report shows it before the egress allowance of the plan. The comparison with 5 USD planned does not change.
+
 The progress bars of `snapshot_download` in the log of the run show the real rate within the first minute.
 
 ## What this changes
@@ -151,7 +157,8 @@ The progress bars of `snapshot_download` in the log of the run show the real rat
 
 ## What remains unknown
 
-- The download rate and the hashing rate for large files (see the estimate).
+- The download rate and the hashing rate for large files, and how network egress grows with the bytes fetched
+  (see the estimate).
 - Whether every loader works with the cache on a read-only mount (some write `.no_exist` entries). `huggingface_hub`
   itself does (run 6); M0-10 finds out for the authors' code with its smoke run.
 - The Image Builder Version of the workspace: `modal environment list --json` shows `null`.
