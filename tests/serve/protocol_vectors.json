@@ -1,5 +1,6 @@
 {
   "about": "Test vectors of wire protocol v1 (docs/spec/07-serving.md). The relay (tests/serve/test_protocol.py) and the web client check their packing against this one file. `hex` is a whole binary message; a control message is compared as a JSON object, not as text.",
+  "kinds": {"mic": 1, "agent": 2},
   "audio": [
     {"kind": 1, "seq": 0, "first_sample": 0, "samples": [], "hex": "01010000000000000000000000000000"},
     {

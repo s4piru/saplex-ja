@@ -21,6 +21,10 @@ VECTORS = json.loads((Path(__file__).parent / "protocol_vectors.json").read_text
 HELLO = {"type": "hello", "v": 1, "ticket": "t"}
 
 
+def test_the_kinds_are_those_of_spec_07():
+    assert {"mic": MIC, "agent": AGENT} == VECTORS["kinds"] == {"mic": 1, "agent": 2}
+
+
 @pytest.mark.parametrize("vector", VECTORS["audio"], ids=lambda vector: vector["hex"][:8] + "-" + str(vector["seq"]))
 def test_an_audio_packet_is_packed_and_unpacked_as_the_shared_vectors_say(vector):
     data = bytes.fromhex(vector["hex"])
