@@ -72,14 +72,17 @@ flowchart LR
 | `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
 | `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters |
 | `saplex.locks` | Pinned revisions, hashes and prices; `make doctor` | standard library only |
+| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job); one attempt per run and the deadline of a cloud job | `locks`; `huggingface_hub` only inside the fetch job |
 
 Rules: `stream` and `locks` never import heavy dependencies, so their tests run anywhere.
 Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-line wrappers.
+`cloud` never imports the provider's client: a script that defines a cloud job does (`pip install -e ".[cloud]"`),
+so the tests of `cloud` need neither the client nor an account.
 
 ## Repository layout
 
 ```
-src/saplex/{stream,text,align,datagen,model,train,eval,serve}/
+src/saplex/{stream,text,align,datagen,model,train,eval,serve,cloud}/
 src/saplex/locks.py           compares the locks with the disk (make doctor)
 tests/<same tree>/            unit tests, deterministic, no GPU
 configs/                      yaml: persona, timeline, stages, talker, serving
