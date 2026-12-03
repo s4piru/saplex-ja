@@ -8,7 +8,7 @@ filled from the files of those runs. The owner's own step, talking to the demo, 
 | Cold start: start of the container to the server's first "ready" | 159.0, 163.5 and 209.5 s | about 8 min (spec 07) |
 | GPU memory at its peak | 130,461 MiB (127.4 GiB) of 143,771 MiB on the device; 111.58 GiB allocated and 126.5 GiB reserved in the allocator | "about 112 GB" (the authors) |
 | Host memory at its peak | 119.5 to 120.2 GiB in use during the load, 54.9 to 55.6 GiB of it anonymous; 9.6 to 9.8 GiB while a session runs | 64 GiB, or 192 GiB (spec 08) |
-| Cores busy | 7.9 at the peak of the load, 1.8 to 2.5 over the whole load, 0.9 to 1.0 during a session | 8 |
+| Cores busy | 7.9 at the peak of the server's load, 1.8 to 2.5 over the whole load, 0.9 to 1.0 during a session | 8 |
 | Frame time at real-time pace, p50 / p90 / p99 | 62.79 to 68.94 / 65.35 to 72.31 / 72.69 to 80.63 ms | p90 52.6 ms (the authors) |
 | Frame time unpaced, p50 / p90 / p99 | 59.15 to 63.41 / 60.58 to 65.85 / 61.79 to 71.31 ms | |
 | Bytes read until "ready" | 9.47 GiB through read calls, and 64.6 GiB of file pages at the peak | |
@@ -325,9 +325,11 @@ Other facts from the runs:
   of reduction 3; nothing here measures it across containers.
 - **Host.** Not 64 GiB and not 192 GiB: the load holds 119.5 to 120.2 GiB for a moment, and 54.9 to 55.6 GiB of
   that is anonymous memory that the kernel cannot drop, the rest pages of the mapped weight files. The request of
-  128 GiB covers the whole peak. A loaded server needs less than 10 GiB. The load never kept more than 8 cores
-  busy although 24 were usable (check 5 saw `OMP_NUM_THREADS=8` in a container with this request), and a session
-  keeps less than one core busy. The measured host is 8 cores and 128 GiB: $6.39 an hour instead of $5.88.
+  128 GiB covers the whole peak. A loaded server needs less than 10 GiB. The load kept about 8 cores busy although
+  24 were usable (check 5 saw `OMP_NUM_THREADS=8` in a container with this request): the largest average over
+  4.5 s is 7.86 to 7.95 in the server's load and up to 8.27 in the load of the offline process (full run, start 1),
+  and single samples of 0.5 s reach 9.1 (from `rows` of `result.json`; `cores_busy` covers the server only). A
+  session keeps less than one core busy. The measured host is 8 cores and 128 GiB: $6.39 an hour instead of $5.88.
 - **GPU memory.** 127.4 GiB of 140.4 GiB on the device at the peak, so 13.0 GiB are free: that is the room for a
   larger talker. The device holds 82.8 GiB when the server is ready and reaches the peak when a session starts and
   the persona is prefilled. The authors' "about 112 GB" is none of the three measures in the unit of their code

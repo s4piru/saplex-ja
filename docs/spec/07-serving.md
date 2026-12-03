@@ -442,7 +442,7 @@ The row of the H200 is measured with the authors' English demo (`docs/reports/M0
   three new containers, after 2.3 to 4.5 s in the provider's queue. The row uses the slowest. A second load in a
   container that still holds the compiled code took 76.8 to 119.1 s.
 - Host: the load holds 119.5 to 120.2 GiB at its peak (54.9 to 55.6 GiB anonymous, the rest pages of the weight
-  files) and keeps at most 8 cores busy; a loaded server holds less than 10 GiB and keeps less than one core busy.
+  files) and keeps about 8 cores busy; a loaded server holds less than 10 GiB and keeps less than one core busy.
   A host with less than 128 GiB was not tried.
 
 Prices as of 2026-12-03 live in `locks/prices.json`. Privacy: no audio or text of public sessions is stored; only
