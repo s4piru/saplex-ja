@@ -440,7 +440,6 @@ Open points for the owner:
   about that, and no impression is noted yet.
 - The operating mode of the demo (plan, section 15, decision 1) can now be decided with a measured wait: a first
   visitor waits about 3 minutes, and such a visit costs about $1.
-- The billed amount next to the $2.36 of list price, once the provider's hour has closed.
 - The frame-time gate of M6 (spec 00: p95 <= 68 ms, p99 < 80 ms): the authors' own engine on the H200 meets it at
   real-time pace in none of the three sessions (p95 68.31, 67.52, 73.44 ms; p99 72.69, 80.63, 77.21 ms), before a
   Japanese talker or a vocabulary mask is added. The step of candidate D, 14.5 ms (M0-13), is about 7 ms longer
