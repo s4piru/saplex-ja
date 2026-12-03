@@ -71,6 +71,14 @@ Bytes is the sum over the files fetched; Checked is the day of the run that wrot
 
 | Repository | Revision | Files | Bytes | License lines of the model card | Checked |
 |---|---|---|---|---|---|
+| `Qwen/Qwen3-Omni-30B-A3B-Instruct` | `26291f793822fb6be9555850f06dfe95f2d7e695` | 25 | 70,530,595,574 | `license: other`<br>`license_name: apache-2.0` | 2026-12-03 |
+| `kyutai/moshiko-pytorch-bf16` | `2bfc9ae6e89079a5cc7ed2a68436010d91a3d289` | 2 | 384,650,559 | `license: cc-by-4.0` | 2026-12-03 |
+| `llm-jp/llm-jp-moshi-v1` | `1b5ccfae9cb4f9e981af7538c55671175236af40` | 7 | 15,760,962,950 | `license: apache-2.0` | 2026-12-03 |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | `fd4b254389122332181a7c3db7f27e918eec64e3` | 13 | 4,544,229,700 | `license: apache-2.0` | 2026-12-03 |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | `5ecdb67327fd37bb2e042aab12ff7391903235d3` | 13 | 4,520,163,832 | `license: apache-2.0` | 2026-12-03 |
+| `Qwen/Qwen3-ASR-1.7B` | `7278e1e70fe206f11671096ffdd38061171dd6e5` | 12 | 4,703,114,308 | `license: apache-2.0` | 2026-12-03 |
+| `Qwen/Qwen3-ForcedAligner-0.6B` | `c7cbfc2048c462b0d63a45797104fc9db3ad62b7` | 10 | 1,840,072,459 | `license: apache-2.0` | 2026-12-03 |
+| `openmartdev/AwakenFullDuplex-Qwen3Omni` | `d4f5f5295fe483e6437148a3663b86b51fcc96fc` | 13 | 7,907,625,339 | `license: other  # TBD: the license of the weights is not decided yet (see "License")` | 2026-12-03 |
 
 ## Smoke runs (2026-12-03)
 
@@ -149,17 +157,54 @@ report shows it before the egress allowance of the plan. The comparison with 5 U
 
 The progress bars of `snapshot_download` in the log of the run show the real rate within the first minute.
 
+## The download (2026-12-03)
+
+`modal run --detach scripts/fetch_models.py::fetch --full --minutes 120` at commit `1c58329`, run ID
+`20261203T113037Z`. The command took 8 min 38 s (11:30:35 to 11:39:13 UTC) and ended with status 0. The job printed
+one line per repository; "fetched" is the download, `refs/main` and the commit of the volume, "hashed" is the pass
+over the files in threads.
+
+| Repository | Bytes | Fetched in | Hashed in |
+|---|---|---|---|
+| `Qwen/Qwen3-Omni-30B-A3B-Instruct` | 70,530,595,574 | 261.7 s | 8.6 s |
+| `kyutai/moshiko-pytorch-bf16` | 384,650,559 | 5.4 s | 0.7 s |
+| `llm-jp/llm-jp-moshi-v1` | 15,760,962,950 | 77.6 s | 15.4 s |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | 4,544,229,700 | 19.9 s | 3.8 s |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | 4,520,163,832 | 21.7 s | 3.8 s |
+| `Qwen/Qwen3-ASR-1.7B` | 4,703,114,308 | 22.6 s | 4.3 s |
+| `Qwen/Qwen3-ForcedAligner-0.6B` | 1,840,072,459 | 8.9 s | 1.9 s |
+| `openmartdev/AwakenFullDuplex-Qwen3Omni` | 7,907,625,339 | 35.5 s | 7.0 s |
+| All eight | 110,191,414,721 | 453.3 s | 45.5 s |
+
+- **Rates.** 243 MB/s for the download with its commits (110,191,414,721 bytes in 453.3 s) and 2.4 GB/s for the
+  hashing in threads, of files the same container had just written.
+- **What the job checked.** The size of each of the 95 files and the SHA-256 of each file kept in LFS are the ones
+  the hub states for the pinned commit; the job would have stopped otherwise. `locks/models.json` has 95 records.
+- **`verify` afterwards.** `modal run scripts/fetch_models.py::verify --minutes 30` with that lock: a new container
+  with the volume mounted read-only hashed the 95 files one after the other, printed no line and ended with status
+  0. The command took 2 min 34 s (11:39:26 to 11:42:00 UTC) with the start of the container, so one pass over the
+  volume reads and hashes at 0.7 GB/s or more. On an H200 the same pass would cost about $0.21 at each start
+  (`locks/prices.json`); in this function with one core it costs less than a cent.
+- **The timeout.** The job ended after about 500 s, below the 600 s of the decorator, so this run does not show
+  whether the timeout of 7,200 s that `with_options` set would have applied.
+- **Billed.** $0.137 for the whole task (`modal billing report`, tag `task: M0-09`, read at 12:04 UTC): $0.002 for
+  the six smoke runs and $0.135 for the download with its `verify`, of which CPU $0.042, memory $0.009 and network
+  egress $0.084. The estimate gave $0.04 at 200 MB/s plus about $0.07 of egress; 5 USD were planned.
+
 ## What this changes
 
 - Spec 01: the package `saplex.cloud` and the section "Model volume and cloud jobs" (names, `refs/main`, the two
   rules for a job). Spec 08 is unchanged: the license lines agree with its table.
 - `WORKFLOW.md` section 7 asks for "no automatic retries"; on Modal `retries=0` does not give that (run 4). Every
   job that costs money when it runs twice needs `claim`; the section now says so.
+- One pass of `verify` over the whole volume takes about two and a half minutes. Spec 01 asks a job that loads a
+  model to call `verify` before it loads anything; inside an H200 container that is about $0.21 at each start and
+  it is part of every cold start. M0-10 decides where its job hashes.
 
 ## What remains unknown
 
-- The download rate and the hashing rate for large files, and how network egress grows with the bytes fetched
-  (see the estimate).
+- Whether a timeout above the 600 s of the decorator, set with `with_options`, applies, and whether the files of a
+  repository that is being downloaded survive a timeout: the download ended after about 500 s.
 - Whether every loader works with the cache on a read-only mount (some write `.no_exist` entries). `huggingface_hub`
   itself does (run 6); M0-10 finds out for the authors' code with its smoke run.
 - The Image Builder Version of the workspace: `modal environment list --json` shows `null`.
