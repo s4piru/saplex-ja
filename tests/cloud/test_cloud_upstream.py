@@ -69,6 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/session":  # the stand-in client has talked: the conversation is recorded
             session = Path(a.rec_root, "demo_s7")
             session.mkdir(parents=True)
+            io.write_text("rchar: 7999999999\\n")  # it has read on since it was ready
             for name in set(FILES) - {"transcript.txt"}:
                 (session / name).write_text(name)
             (session / "meta.json").write_text(json.dumps(META))
@@ -95,7 +96,7 @@ for name in ("--url", "--wav", "--out"):
 a = ap.parse_args()
 if os.environ.get("STAND_IN_CLIENT") == "exit":
     raise SystemExit(1)
-assert "pan=1c|c0=c0" in Path(a.wav).read_text()
+assert Path(a.wav).read_text().endswith("pan=1c|c0=c0\\n-t\\n10.0")  # the first 10 s of the left channel
 time.sleep(1)
 urllib.request.urlopen(a.url.replace("ws://", "http://").replace("/ws", "/session")).read()
 Path(a.out).mkdir()
@@ -175,7 +176,7 @@ def proc(tmp_path, monkeypatch):
     (folder / "stat").write_text(f"cpu  {3 * ticks} 0 {ticks} 9000 0 0 0 0 0 0\ncpu0 21 0 4 162 0 0 0 0 0 0\n")
     (folder / "uptime").write_text("2.50 0.00\n")
     (folder / "meminfo").write_text(
-        "MemTotal:        1000000 kB\nMemFree:          400000 kB\nMemAvailable:     400000 kB\nBuffers:      0 kB\n"
+        "MemTotal:        1000000 kB\nMemFree:          400000 kB\nMemAvailable:     650000 kB\nBuffers:      0 kB\n"
         "Cached:           250000 kB\nAnonPages:        350000 kB\nMapped:           250000 kB\nShmem:        0 kB\n"
     )
     monkeypatch.setattr(upstream, "PROC", folder)
@@ -349,7 +350,7 @@ def test_measure_runs_both_entry_points_and_keeps_what_m0_11_reads(authors, tmp_
     assert paced["rows"][0][1:] == [1000, 4.0, 600000, 350000, 250000, 0] and paced["rows"][-1][-1] == 1
 
     numbers = upstream.figures(result)
-    assert numbers["body_s"] == 2.5 <= numbers["spawned_s"] < numbers["listening_s"] < numbers["compiling_s"]
+    assert numbers["body_s"] == 2.5 <= numbers["spawned_s"] <= numbers["listening_s"] < numbers["compiling_s"]
     assert numbers["compiling_s"] < numbers["ready_s"] < numbers["seconds"]
     assert numbers["server"]["gpu_mib_peak"] == 3000 and numbers["offline"]["torch_gib"] == [100.0, 110.0]
 
@@ -407,9 +408,11 @@ def test_measure_keeps_the_cold_start_when_the_offline_session_fails(authors, tm
 def start():
     """What `measure` returns for a start that was ready after 10 s, with made-up rows every half second.
 
-    The CPU seconds grow by 4.0 a row over the first nine rows, by 1.0 until the server is ready and by 0.5 after.
+    The CPU seconds grow by 4.0 a row over the first nine rows, by 1.0 until the server is ready, by 0.5 during
+    the session and by 2.0 after its end.
     """
-    cpu = [10.0 + 4.0 * min(i, 9) + 1.0 * max(0, min(i, 11) - 9) + 0.5 * max(0, i - 11) for i in range(24)]
+    steps = [4.0] * 9 + [1.0] * 2 + [0.5] * 10 + [2.0] * 2
+    cpu = [10.0 + sum(steps[:i]) for i in range(24)]
     rows = [[1004.5 + 0.5 * i, 1000 * i, cpu[i], 5000 * i, 2000 * i, 3000 * i, 3 * (i >= 6)] for i in range(24)]
     paced = {"spawned": 1004.0, "listening": 1006.0, "ready": 1010.0, "rchar": 7158278826, "ended": 1015.0}
     paced |= {"status": -15, "rows": rows, "meta": META, "client": SUMMARY}
