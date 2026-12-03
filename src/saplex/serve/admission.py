@@ -91,7 +91,8 @@ class Admission:
             return (403, {"reason": lease.reason}) if isinstance(lease, Refusal) else (202, self._session(lease, at))
         lease, at = None, self.now()
         if method == "GET" and path.startswith("/api/session/"):
-            lease = self.ledger.poll(path.removeprefix("/api/session/"), at)
+            # Limit: opening hours and kill switch. While admission is closed, nobody takes the slot from the queue.
+            lease = self.ledger.poll(path.removeprefix("/api/session/"), at, self.is_open(at))
         elif method == "DELETE" and path.startswith("/api/session/"):
             lease = self.ledger.cancel(path.removeprefix("/api/session/"), at)
         return (200, self._session(lease, at)) if lease else (404, {"reason": "unknown"})
@@ -131,7 +132,7 @@ class Admission:
         """Settle the lease of a session that the relay has ended: it is billed the time for which it held the slot,
         from its claim until now, whatever the session did with that time."""
         at = self.now()
-        lease = self.ledger.poll(lease_id, at)
+        lease = self.ledger.poll(lease_id, at, False)  # read only: the lease of a session does not wait
         held = self.ledger.limits.lease_seconds - (lease.deadline - at).total_seconds()
         self.ledger.settle(lease_id, self.cost(held), at)
         log.info("lease %s ended after %.1f s of session: %s", lease_id, seconds, reason)

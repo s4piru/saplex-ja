@@ -377,6 +377,30 @@ def test_admission_is_closed_outside_the_opening_hours_and_by_the_kill_switch(de
     assert desk.get(before)[1]["state"] == "ready"
 
 
+def test_nobody_takes_the_slot_from_the_queue_while_admission_is_closed(desk):
+    desk.ready = True
+    holder, second, third = desk.arrive(1, 2, 3)
+    desk.open = False  # the kill switch
+    desk.asked.clear()
+
+    # The session that holds the slot runs on, and gives the slot up.
+    assert desk.get(holder)[1]["state"] == "ready" and desk.asked == [desk.time]
+    desk.delete(holder)
+    assert len(desk.warmed) == 2 and slot(desk.ledger) == (None, 1)
+
+    # The slot is free and it is the turn of the second visitor: the session is over, and it has cost nothing.
+    desk.wait(2)
+    assert desk.get(second) == (200, {"id": second["id"], "state": "ended"})
+    assert len(desk.warmed) == 2 and slot(desk.ledger) == (None, 1)  # no start of the engine, no claim, no ticket
+    assert books(desk.ledger) == {DAY: (RESERVED, RESERVED), MONTH: (RESERVED, RESERVED)}
+    billed = desk.witness.execute("SELECT billed_cents FROM lease WHERE id = ?", (second["id"],)).fetchone()
+    assert billed == (0,)
+
+    # A session that still waits when admission opens again takes its turn.
+    desk.open = True
+    assert desk.get(third)[1]["state"] == "ready" and slot(desk.ledger) == (third["id"], 2)
+
+
 def test_a_visitor_who_fails_the_bot_check_is_refused(desk):
     assert desk.post(bot="robot") == (403, {"reason": "bot"})
     assert desk.asked == [T0, "robot"] and desk.warmed == [] and desk.leases() == 0
@@ -527,7 +551,8 @@ def test_an_answer_lets_the_page_on_its_origin_read_it_and_is_not_kept(desk):
     assert desk.post("key-2", bot="robot")[0] == 403 and desk.headers == allowed
     assert desk.call("GET", "/")[0] == 404 and desk.headers == allowed
     assert desk.call("GET", "/", origin="https://evil.example")[0] == 403 and desk.headers == always
-    assert desk.asked == [T0, "human", T0, "robot"] and len(desk.warmed) == 2  # an OPTIONS asks for nothing
+    # An OPTIONS asks for nothing; the GET of a session asks whether admission is open.
+    assert desk.asked == [T0, "human", T0, T0, "robot"] and len(desk.warmed) == 2
 
 
 def test_delete_cancels_a_session_that_has_not_begun(desk):

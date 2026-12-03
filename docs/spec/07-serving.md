@@ -74,7 +74,8 @@ body is not the object above, `404` with `unknown` for a session or a route that
   `ended` when the key is that of a session that is over. Unless it is `ready` or `ended`, the browser sends a GET
   every 2 s until the state is one of the two. The GET moves the queue: the first session of the queue takes the
   slot when it asks and the slot is free. A session that is `queued` and has not asked for 30 s loses its place and
-  is `ended`. Every answer with `ready` carries a new ticket.
+  is `ended`. While admission is closed (opening hours, kill switch) nobody takes the slot from the queue: the GET
+  of a session that is `queued` ends it, at no cost. Every answer with `ready` carries a new ticket.
 - **Time.** From the moment it takes the slot, a session has the seconds of its lease (`Limits.lease_seconds`: cold
   start, 60 s for the ticket, 180 s of conversation) to be over. A session whose engine is not ready or whose ticket
   is not redeemed in that time is `ended`, and a ticket that is redeemed late opens a shorter conversation.
@@ -87,7 +88,7 @@ body is not the object above, `404` with `unknown` for a session or a route that
   | `reason` | The request is refused when |
   |---|---|
   | `origin` | (any request) the `Origin` header is not exactly one of the allowed origins |
-  | `closed` | it comes outside the opening hours, or the kill switch is on; sessions admitted before run on |
+  | `closed` | it comes outside the opening hours, or the kill switch is on; a session that holds the slot runs on, one that waits is `ended` at its next GET |
   | `bot` | the bot check does not accept the token |
   | `mismatch` | the books of the ledger do not agree (see Ledger) |
   | `budget` | the reservation would take the day or the month above its cap |
@@ -337,7 +338,7 @@ stateDiagram-v2
     queued --> reserved: reserve or poll, when the slot is free and the lease is first: slot epoch + 1
     reserved --> active: activate (a ticket is redeemed)
     active --> settled: settle (billed as the caller says)
-    queued --> settled: cancel, or 30 s without a poll (billed 0)
+    queued --> settled: cancel, a poll while admission is closed, or 30 s without a poll (billed 0)
     reserved --> settled: cancel or deadline (billed its reservation)
     active --> settled: deadline (billed its reservation)
 ```
@@ -345,7 +346,7 @@ stateDiagram-v2
 | Method | One transaction that |
 |---|---|
 | `reserve(request_key, visitor_hash, cents, now) -> Lease \| Refusal` | returns the lease of a request key that it has seen; else checks the books, the caps, the quota and the queue, inserts the lease, adds `cents` to the reservations of the day and the month, and gives the lease the slot if it is free and nobody waits |
-| `poll(lease_id, now) -> Lease \| None` | keeps a queued lease for 30 s more, gives it the slot when its turn has come, and returns the lease |
+| `poll(lease_id, now, is_open) -> Lease \| None` | while admission is open: keeps a queued lease for 30 s more and gives it the slot when its turn has come; while it is closed: settles a queued lease and gives the slot to nobody; returns the lease |
 | `activate(lease_id, epoch, now) -> Lease \| None` | moves the lease from `reserved` to `active`, once |
 | `cancel(lease_id, now) -> Lease \| None` | settles a lease that is `queued` or `reserved`, and returns the lease |
 | `settle(lease_id, billed_cents, now)` | replaces the reservation of the lease by `billed_cents` and frees the slot; the first settlement of a lease stands |

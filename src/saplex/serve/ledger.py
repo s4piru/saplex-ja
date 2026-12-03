@@ -105,15 +105,21 @@ class Ledger:
             self._turn(cur, lease_id, now)
             return self._lease(cur, lease_id)
 
-    def poll(self, lease_id: str, now: datetime) -> Lease | None:
-        """Return the lease as it is at `now`, or None if there is none. A poll keeps a lease in the queue, and gives
-        it the slot when its turn has come."""
+    def poll(self, lease_id: str, now: datetime, is_open: bool) -> Lease | None:
+        """Return the lease as it is at `now`, or None if there is none. While admission is open, a poll keeps a
+        lease in the queue and gives it the slot when its turn has come. While it is closed, a poll settles a lease
+        that waits, at no cost, and gives the slot to nobody."""
         with self._transaction(now) as cur:
-            cur.execute(
-                "UPDATE lease SET deadline_at = ? WHERE id = ? AND state = 'queued'",
-                (_text(now + timedelta(seconds=QUEUE_S)), lease_id),
-            )
-            self._turn(cur, lease_id, now)
+            if is_open:
+                cur.execute(
+                    "UPDATE lease SET deadline_at = ? WHERE id = ? AND state = 'queued'",
+                    (_text(now + timedelta(seconds=QUEUE_S)), lease_id),
+                )
+                self._turn(cur, lease_id, now)
+            else:
+                cur.execute("SELECT 1 FROM lease WHERE id = ? AND state = 'queued'", (lease_id,))
+                if cur.fetchone():
+                    self._settle(cur, lease_id, None, now)
             return self._lease(cur, lease_id)
 
     def activate(self, lease_id: str, epoch: int, now: datetime) -> Lease | None:

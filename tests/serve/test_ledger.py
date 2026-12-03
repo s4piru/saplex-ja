@@ -170,7 +170,7 @@ def test_a_lease_that_left_the_queue_without_the_slot_is_no_session_of_its_visit
     cancelled = ledger.reserve("key-1", "visitor", CENTS, at(1))
     ledger.cancel(cancelled.id, at(2))
     dropped = ledger.reserve("key-2", "visitor", CENTS, at(3))
-    assert ledger.poll(dropped.id, at(3 + QUEUE_S)).state == "settled"  # not polled for 30 s
+    assert ledger.poll(dropped.id, at(3 + QUEUE_S), True).state == "settled"  # not polled for 30 s
 
     # Two leases of the visitor wait now, and those do count.
     assert ledger.reserve("key-3", "visitor", CENTS, at(40)).position == 1
@@ -190,7 +190,7 @@ def test_five_leases_wait_in_the_order_they_came_and_a_sixth_is_refused(ledger):
 
     # A lease that leaves makes room, and those behind it move up.
     ledger.cancel(waiting[1].id, at(7))
-    assert [ledger.poll(lease.id, at(8)).position for lease in waiting] == [1, 0, 2, 3, 4]
+    assert [ledger.poll(lease.id, at(8), True).position for lease in waiting] == [1, 0, 2, 3, 4]
     late = take(ledger, 6, at(9))
     assert late == Lease(late.id, "queued", 0, at(9 + QUEUE_S), 5)
     assert slot(ledger) == (holder.id, 1)
@@ -211,26 +211,47 @@ def test_the_slot_goes_to_the_first_of_the_queue_when_that_lease_polls(ledger):
     assert slot(ledger) == (None, 1)
 
     # The slot is free, and it is not the turn of the third lease, nor of one that comes now.
-    assert ledger.poll(third.id, at(11)) == Lease(third.id, "queued", 0, at(11 + QUEUE_S), 2)
+    assert ledger.poll(third.id, at(11), True) == Lease(third.id, "queued", 0, at(11 + QUEUE_S), 2)
     assert take(ledger, 3, at(12)).position == 3
     assert slot(ledger) == (None, 1)
 
-    assert ledger.poll(second.id, at(13)) == Lease(second.id, "reserved", 2, at(13 + LEASE_S), 0)
+    assert ledger.poll(second.id, at(13), True) == Lease(second.id, "reserved", 2, at(13 + LEASE_S), 0)
     assert slot(ledger) == (second.id, 2) and ledger.slot_epoch() == 2
-    assert ledger.poll(third.id, at(14)).position == 1
-    assert ledger.poll(second.id, at(15)) == Lease(second.id, "reserved", 2, at(13 + LEASE_S), 0)  # no more time
+    assert ledger.poll(third.id, at(14), True).position == 1
+    assert ledger.poll(second.id, at(15), True) == Lease(second.id, "reserved", 2, at(13 + LEASE_S), 0)  # no more time
+
+
+def test_a_poll_while_admission_is_closed_ends_a_lease_that_waits_and_no_other(ledger):
+    holder, second, third = (take(ledger, n, at(n)) for n in range(3))
+
+    # A lease that holds the slot stays as it is, before and after its session has begun.
+    assert ledger.poll(holder.id, at(3), False) == holder
+    ledger.activate(holder.id, 1, at(4))
+    assert ledger.poll(holder.id, at(5), False) == Lease(holder.id, "active", 1, at(LEASE_S), 0)
+    ledger.settle(holder.id, 9, at(10))
+
+    # The slot is free and the lease is the first of the queue: it does not take the slot, it is settled at no cost.
+    assert ledger.poll(second.id, at(11), False) == Lease(second.id, "settled", 0, at(1 + QUEUE_S), 0)
+    assert stored(ledger, second) == ("settled", 0, CENTS, 0, "2026-12-03T12:00:11.000000+00:00")
+    assert slot(ledger) == (None, 1) and books(ledger) == {DAY: (CENTS, 9), MONTH: (CENTS, 9)}
+    assert ledger.poll("no such lease", at(12), False) is None
+
+    # A lease that was not polled in that time waits on, and takes its turn when admission is open again.
+    assert ledger.poll(third.id, at(13), True) == Lease(third.id, "reserved", 2, at(13 + LEASE_S), 0)
 
 
 def test_a_queued_lease_that_is_not_polled_for_30_s_loses_its_place_and_costs_nothing(ledger):
     take(ledger, 0, at())
     gone, stays = take(ledger, 1, at()), take(ledger, 2, at(1))
 
-    assert ledger.poll(stays.id, at(QUEUE_S - 0.001)) == Lease(stays.id, "queued", 0, at(2 * QUEUE_S - 0.001), 2)
+    assert ledger.poll(stays.id, at(QUEUE_S - 0.001), True) == Lease(stays.id, "queued", 0, at(2 * QUEUE_S - 0.001), 2)
     assert stored(ledger, gone)[0] == "queued"
-    assert ledger.poll(stays.id, at(QUEUE_S)).position == 1
+    assert ledger.poll(stays.id, at(QUEUE_S), True).position == 1
     assert stored(ledger, gone) == ("settled", 0, CENTS, 0, "2026-12-03T12:00:30.000000+00:00")
     assert books(ledger) == {DAY: (2 * CENTS, 0), MONTH: (2 * CENTS, 0)}
-    assert ledger.poll(gone.id, at(QUEUE_S + 1)) == Lease(gone.id, "settled", 0, at(QUEUE_S), 0)  # a poll is too late
+    assert ledger.poll(gone.id, at(QUEUE_S + 1), True) == Lease(
+        gone.id, "settled", 0, at(QUEUE_S), 0
+    )  # a poll is too late
 
 
 def test_settle_replaces_the_reservation_by_the_bill_and_frees_the_slot(ledger):
@@ -305,7 +326,7 @@ def test_month_rollover_with_an_outstanding_reservation(store):
     # The books of both months agree, and December has what it had before: room for 6 cents more, not for 7.
     assert take(ledger, 3, eve + timedelta(seconds=85), cents=7) == Refusal("budget")
     assert isinstance(take(ledger, 3, eve + timedelta(seconds=85), cents=6), Lease)
-    assert ledger.poll(new.id, eve + timedelta(seconds=86)).state == "reserved"
+    assert ledger.poll(new.id, eve + timedelta(seconds=86), True).state == "reserved"
 
 
 @pytest.mark.parametrize("redeemed", [False, True])
@@ -334,9 +355,9 @@ def test_a_lost_settle_notice_keeps_neither_the_slot_nor_the_reservation(ledger)
     # The session ends at 240 s and the notice of the relay is lost. No sweep runs either: the visitor who waits
     # polls, and the poll that comes at the deadline of the lease finds the slot free.
     for seconds in range(240, 420, 20):
-        assert ledger.poll(waiting.id, at(seconds)).state == "queued"
+        assert ledger.poll(waiting.id, at(seconds), True).state == "queued"
 
-    assert ledger.poll(waiting.id, at(LEASE_S)) == Lease(waiting.id, "reserved", 2, at(2 * LEASE_S), 0)
+    assert ledger.poll(waiting.id, at(LEASE_S), True) == Lease(waiting.id, "reserved", 2, at(2 * LEASE_S), 0)
     assert slot(ledger) == (waiting.id, 2)
     assert stored(ledger, lease) == ("settled", 1, CENTS, CENTS, "2026-12-03T12:07:00.000000+00:00")
     assert books(ledger) == {DAY: (CENTS, CENTS), MONTH: (CENTS, CENTS)}
