@@ -245,7 +245,7 @@ exit, lost termination notice, failed connection (still billed), ticket reuse, r
 The baseline was measured in M1b-02 (`docs/reports/M1b-02-baseline.md`). One step of the engine takes 48.1 ms on an
 A10 and 77.5 ms on an L4 (means over 303 frames; the slowest step took 49.0 and 80.2 ms), and a frame lasts 80 ms:
 the L4 leaves the relay 2.5 ms per frame. The measurement points to the A10; the choice is the owner's (open point 2
-of the report) and M1b-05 fixes the GPU class. The model has 16.8 GiB of the 22.1 GiB of either GPU in use.
+of the report) and M1b-05 fixes the GPU class. The model has 16.8 to 16.9 GiB of the 22.1 GiB of either GPU in use.
 The high-water mark of the host memory of the process (`ru_maxrss`, read at the end of the job) is 18.9 GiB, above
 the 16 GiB of the row; it is the same after 100 and after 303 frames, so it is probably reached while the model
 loads (the moment was not recorded). 4 GiB more are $0.03 an hour. The cold start of the baseline is still an

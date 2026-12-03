@@ -825,7 +825,7 @@ Two operating modes can be switched.
 | User-simulator LLM | A100 80 GB, or L40S with quantization | Gemma 4 31B |
 | Reply generation with the frozen thinker | H100 or A100 80 GB | About 61 GB in bf16 for text only |
 | Evaluation, demo | H200 141 GB | The configuration the authors measured |
-| Demo stack on the baseline model (M1b) | L4 or A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB (M1b-02: 16.8 GiB in use; only the A10 keeps up with the 80 ms frame with room to spare) |
+| Demo stack on the baseline model (M1b) | L4 or A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB (M1b-02: 16.8 to 16.9 GiB in use; only the A10 keeps up with the 80 ms frame with room to spare) |
 
 ### 10.2 Prices (checked 2026-12-02; they move a lot, so check again before use)
 

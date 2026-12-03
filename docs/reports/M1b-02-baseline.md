@@ -11,9 +11,9 @@ The sections up to "Checks without a GPU" were written before any GPU run and sa
 "Results" and everything after it were written after the three GPU runs of 2026-12-03.
 
 **In short.** The model loads and answers under `moshi==0.2.13` on both GPUs: a reply at 24 kHz that is not silent,
-with Japanese text. It uses 16.8 GiB of the 22.1 GiB of either GPU. A frame takes 48.1 ms on the A10 and 77.5 ms
-on the L4, where a frame lasts 80 ms: the L4 has no margin, and the A10 is the GPU this measurement points to.
-Nobody has listened to the reply yet; that is the owner's step ("Open points for the owner").
+with Japanese text. It uses 16.8 to 16.9 GiB of the 22.1 GiB of either GPU. A frame takes 48.1 ms on the A10 and
+77.5 ms on the L4, where a frame lasts 80 ms: the L4 has no margin, and the A10 is the GPU this measurement points
+to. Nobody has listened to the reply yet; that is the owner's step ("Open points for the owner").
 
 ## Environment
 
@@ -294,9 +294,9 @@ and computes its cost on the L4.
 
 **Memory: the plan's "runs in 24 GB" holds.**
 
-- GPU: 16.8 GiB are in use on the device at the end, of 22.1 GiB; 5.2 GiB stay free. The peak of what torch
-  allocated is 16.23 GiB, 1.55 GiB more than the two weight files (14.32 GiB and 0.36 GiB). A GPU with 16 GB is
-  too small.
+- GPU: 16.8 GiB (L4) and 16.9 GiB (A10) are in use on the device at the end, of 22.1 GiB; 5.3 and 5.2 GiB stay
+  free. The peak of what torch allocated is 16.23 GiB, 1.55 GiB more than the two weight files (14.32 GiB and
+  0.36 GiB). A GPU with 16 GB is too small.
 - Host: `ru_maxrss` is 18.94 GiB in the three runs, above the 16 GiB that the function requests (on Modal a request
   is not a limit; no run was stopped). It is the base of 4.16 GiB found in the check without a GPU plus the two
   weight files, 18.84 GiB, to within about 0.1 GiB. This suggests that the weights pass through the memory of the
