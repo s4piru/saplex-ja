@@ -4,6 +4,7 @@
 serving stack imports without them. `moshi.server` is never imported: it starts a server when it is imported.
 """
 
+import gc
 from pathlib import Path
 
 import numpy as np
@@ -78,4 +79,5 @@ class LlmJpMoshiEngine:
         import torch
 
         del self._mimi, self._gen, self._pieces
+        gc.collect()  # the streaming state of the package holds the models in reference cycles
         torch.cuda.empty_cache()

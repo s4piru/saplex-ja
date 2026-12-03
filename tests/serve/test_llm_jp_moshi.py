@@ -8,6 +8,7 @@ language model and a codec with random values, on the CPU. They need the extra `
 import inspect
 import subprocess
 import sys
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -183,3 +184,12 @@ def test_the_seed_of_start_decides_what_is_sampled(engine):
 @pytest.mark.moshi
 def test_token_text_is_the_piece_with_a_space_for_the_word_mark(engine):
     assert engine.token_text(5) == " 5"
+
+
+@pytest.mark.moshi
+def test_close_frees_the_models(stand_ins):
+    engine = LlmJpMoshiEngine(ROOT, device="cpu")
+    engine.open()
+    models = [weakref.ref(engine._gen.lm_model), weakref.ref(engine._mimi)]
+    engine.close()
+    assert [model() for model in models] == [None, None]
