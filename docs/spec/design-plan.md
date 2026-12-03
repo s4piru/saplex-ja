@@ -723,7 +723,7 @@ Hypothesis (fixed in advance): this method, which uses a frozen 30B LLM, beats t
 [relay (CPU)]  WSS /ws, then hello{v, ticket}  checks the ticket, Origin and the slot's lease epoch, then connects to the GPU side
    │ WSS (with a Modal proxy auth token; not reachable from a browser directly)
    ▼
-[GPU worker: Modal class, max_containers=1, proxy auth required; A10 or L4 for the baseline model (M1b-05), H200 for the paper method]
+[GPU worker: Modal Server, max_containers=1, proxy auth required; A10 for the baseline model (saplex.serve.cloud_app), H200 for the paper method]
    up: int16 PCM 24 kHz (20 ms)  down: PCM per frame + tokens
    RealtimeEngine (the authors' implementation + Japanese profile). Holds one conversation at a time
    Modal Volume: Qwen3-Omni 70 GB, saplex-ja weights, LLM-jp-Moshi-v1, Mimi
@@ -1639,6 +1639,10 @@ What this shows:
 - These values come from 91 hand-written sentences, synthetic timings and a tokenizer rebuilt from llama.cpp's vocabulary file. P0-7 measured them again with the official tokenizer (`docs/reports/M0-07-density.md`): the tokens are the same, and the script of this appendix prints the last table again. That script could start a group inside a character whose bytes are split over two tokens (14 groups at every rate). The planner of `saplex` cannot, and of the 14 bunsetsu that begin with such a character 12 to 14 lose their group boundary; the report has the table under this rule. The values stay provisional until re-measured with real TTS timings (the M1 gate). The sentences are kept in `tests/fixtures/sentences_ja.txt`, the measurement code and the random seed (0) in `scripts/density_sim.py`.
 
 ## Appendix E. Modal skeleton (an example. API names follow the official documentation as of 2026-12; check before use)
+
+The demo of M1b is built differently: two Modal Servers in `src/saplex/serve/cloud_app.py`
+(`07-serving.md`, section "Deployment"; `docs/decisions/0012-demo-on-modal-servers.md`). The skeleton below is the
+plan that came before it.
 
 ```python
 import modal

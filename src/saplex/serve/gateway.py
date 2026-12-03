@@ -87,7 +87,7 @@ def build(environ, db, worker: str, engine, revision: str, usd_per_second: Fract
 
     # Limit: 60 GPU-minutes a day, as cents at the price of the host of the worker.
     ledger = Ledger(db, Limits(day_cents=math.ceil(cents * 3600), lease_seconds=cold_s + TICKET_S + SESSION_S))
-    remote = RemoteEngine(lambda: _dial(worker.replace("http", "ws", 1), token), engine.name, engine.frame_samples)
+    remote = RemoteEngine(lambda: dial(worker.replace("http", "ws", 1), token), engine.name, engine.frame_samples)
     admission = Admission(
         ledger,
         key=environ["SAPLEX_TICKET_KEY"].encode(),
@@ -193,7 +193,7 @@ def turnstile(secret: str):
     return bot_check
 
 
-def _dial(url: str, headers: dict):
+def dial(url: str, headers: dict):
     """Return a new WebSocket connection to the worker. websockets comes with the extra `serve`."""
     from websockets.sync.client import connect
 

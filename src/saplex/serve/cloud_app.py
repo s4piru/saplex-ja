@@ -1,0 +1,147 @@
+"""The demo on Modal: the worker with the engine and the gateway in front of it (docs/spec/07-serving.md, section
+"Deployment"; docs/reports/M1b-05-deploy.md has the commands and what they cost).
+
+    modal deploy -m saplex.serve.cloud_app                               the fake engine, admission closed
+    SAPLEX_ENGINE=llm_jp_moshi modal deploy -m saplex.serve.cloud_app    the baseline on its GPU
+
+Deploying makes the gateway reachable from the internet: it is the owner's step. The workspace and the environment
+are those of the Modal profile of the command; the settings are read from its environment and travel into the
+containers. This is the only module of the package that imports the client of the provider.
+"""
+
+import json
+import os
+import threading
+import time
+from pathlib import Path
+
+import modal
+
+from saplex import locks
+from saplex.cloud import volume
+from saplex.serve import gateway, store
+from saplex.serve.engines.fake import FakeEngine
+from saplex.serve.engines.llm_jp_moshi import LlmJpMoshiEngine
+from saplex.serve.engines.remote import worker_app
+from saplex.serve.protocol import MAX_CONTROL_BYTES
+
+APP = "saplex-demo"
+SECRET = "saplex-demo"  # the Modal Secret with the keys `saplex.serve.gateway.SECRETS`
+MODEL = "llm-jp/llm-jp-moshi-v1"
+LOCKS = "/root/locks"  # where the images hold the directory `locks` of the repository
+PORT = 8000
+STARTUP_S = 600  # the provider ends a container that does not listen by then; a lease waits `cold_s` and no longer
+# Engine -> its class, the revision of its weights, and the host of its worker: the GPU, the physical cores, the GiB
+# of memory (what the cost model of spec 07 prices) and `cold_s`, the seconds that a lease gives the worker to start.
+ENGINES = {
+    "fake": (FakeEngine, "none", None, 1, 1, 60),
+    "llm_jp_moshi": (LlmJpMoshiEngine, volume.MODELS[MODEL], "A10", 4, 16, 180),
+}
+ENGINE = os.environ.get("SAPLEX_ENGINE", "fake")
+KIND, REVISION, GPU, CORES, GIB, COLD_S = ENGINES[ENGINE]
+SETTINGS = {name: os.environ.get(name, unset) for name, unset in gateway.SETTINGS.items()} | {"SAPLEX_ENGINE": ENGINE}
+
+# pyproject.toml declares these as the dependencies of the package and its extras `serve` and `moshi`. The package
+# `moshi` brings the numpy that it works with.
+SERVER = ("uvicorn==0.55.0", "websockets==16.1.1")
+NUMPY = "numpy==2.5.5"
+slim = modal.Image.debian_slim(python_version="3.12")
+worker_image = slim.uv_pip_install(*SERVER, *(("moshi==0.2.13", "torch==2.8.0") if GPU else (NUMPY,)))
+gateway_image = slim.uv_pip_install(*SERVER, NUMPY, "psycopg[binary]==3.3.9")
+checkout = Path(__file__).resolve().parents[3]  # of the command that deploys; a container reads LOCKS
+worker_image, gateway_image = (
+    image.add_local_python_source("saplex").add_local_dir(checkout / "locks", LOCKS)
+    for image in (worker_image, gateway_image)
+)
+app = modal.App(APP)
+
+
+def _serve(make, **how) -> None:
+    """Serve the ASGI app that `make` returns on PORT, and return once the server listens.
+
+    `make` and the server run in one thread, so an engine is stepped by the thread that opened it.
+    """
+    import uvicorn
+
+    servers, errors = [], []
+
+    def run() -> None:
+        try:
+            config = uvicorn.Config(make(), host="0.0.0.0", port=PORT, access_log=False, log_level="warning", **how)
+            servers.append(uvicorn.Server(config))
+            servers[0].run()
+        except BaseException as error:  # also the SystemExit of a server that cannot listen
+            errors.append(error)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    while not (servers and servers[0].started):
+        if not thread.is_alive():
+            raise RuntimeError("the server ended before it listened") from (errors[0] if errors else None)
+        time.sleep(0.1)
+
+
+def _worker():
+    """Return the app of the worker around its engine, which is verified and opened here. The lines that are
+    printed are the phases of a cold start, in seconds since the container called its class."""
+    began = time.monotonic()
+    if GPU is None:
+        engine, token_text = KIND(), str
+    else:
+        engine = KIND(volume.snapshot(MODEL))
+        token_text = engine.token_text
+        if problems := volume.drift(f"{LOCKS}/models.json", engine.root, "/tmp/models.json"):
+            raise RuntimeError("\n".join(problems))
+        print(f"cold start: the weights are verified at {time.monotonic() - began:.1f} s")
+    engine.open()
+    print(f"cold start: the engine is open at {time.monotonic() - began:.1f} s")
+    return worker_app(engine, token_text)
+
+
+def _gateway():
+    """Return the app of the gateway: the ledger in the store of the secret, and the worker at its address."""
+    worker = modal.Server.from_name(APP, "Worker").get_url()
+    if not worker:
+        raise RuntimeError("the worker has no address")
+    prices = json.loads(Path(LOCKS, "prices.json").read_text(encoding="utf-8"))
+    price = locks.usd_per_second(prices, GPU, CORES, GIB)
+    db = store.connect(os.environ["SAPLEX_LEDGER_DSN"])
+    return gateway.build({**os.environ, **SETTINGS}, db, worker, KIND, REVISION, price, COLD_S)
+
+
+# Not public: the proxy of the provider refuses a request without a proxy token before it reaches a container, and a
+# refused request starts none. Limit: one GPU container at most, and none 180 s after the last request.
+@app.server(
+    image=worker_image,
+    env={**SETTINGS, "HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1"},
+    gpu=GPU,
+    cpu=CORES,
+    memory=1024 * GIB,
+    volumes={volume.MOUNT: modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)} if GPU else {},
+    max_containers=1,
+    scaledown_window=gateway.IDLE_S,
+    startup_timeout=STARTUP_S,
+    port=PORT,
+)
+class Worker:
+    @modal.enter()
+    def start(self) -> None:
+        _serve(_worker, lifespan="off")
+
+
+# The only public address. It writes no access log: the path of a poll is the lease ID of a visitor.
+@app.server(
+    image=gateway_image,
+    env=SETTINGS,
+    secrets=[modal.Secret.from_name(SECRET, required_keys=list(gateway.SECRETS))],
+    cpu=1,
+    memory=1024,
+    max_containers=1,
+    startup_timeout=60,
+    port=PORT,
+    unauthenticated=True,
+)
+class Gateway:
+    @modal.enter()
+    def start(self) -> None:
+        _serve(_gateway, ws_max_size=MAX_CONTROL_BYTES)  # Limit: no message of a client is longer than 1024 bytes

@@ -70,15 +70,16 @@ flowchart LR
 | `saplex.model` | Thinker wrapper (adapters, LoRA, rows), talker build and transplant | `torch`, `transformers`, `moshi`, `safetensors` |
 | `saplex.train` | Datasets, losses, trainer, per-stage configs | `model`, `stream` |
 | `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
-| `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters; `torch`, `moshi` and `sentencepiece` (the extra `moshi`) only inside the methods of `engines.llm_jp_moshi` |
+| `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger, the store adapter, the gateway, the Modal app of the demo | `locks`, `cloud`; `model` only inside engine adapters; `torch`, `moshi` and `sentencepiece` (the extra `moshi`) only inside the methods of `engines.llm_jp_moshi`; `websockets`, `psycopg` and `uvicorn` (the extra `serve`) only inside the functions that connect or serve; `modal` only in `cloud_app` |
 | `saplex.locks` | Pinned revisions, hashes and prices; `make doctor` | standard library only |
-| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job); one attempt per run and the deadline of a cloud job | `locks`; `huggingface_hub` only inside the fetch job |
+| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job, the check of one model against the lock); one attempt per run and the deadline of a cloud job | `locks`; `huggingface_hub` only inside the fetch job |
 
 Rules: `stream` and `locks` never import heavy dependencies, so their tests run anywhere.
 Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-line wrappers.
 `cloud` never imports the provider's client: a script that defines a cloud job does (`pip install -e ".[cloud]"`,
 which needs Python 3.11 or newer because the Modal client 1.7 does not install on 3.10), so the tests of `cloud`
-need neither the client nor an account.
+need neither the client nor an account. In `serve` one module imports it, `cloud_app`, which nothing else imports;
+its tests put a stand-in in the place of the client.
 In `model`, the modules that only handle names, shapes and report text (`talker_keys`, `talker_report`) import
 nothing heavy and CI tests them. The modules that build or run a model (`talker_build`, `talker_bench`) import
 `torch`, `moshi` and `safetensors` (`pip install -e ".[moshi]"`); their tests carry the marker `moshi`, which the
@@ -118,9 +119,11 @@ file; its `revision` and `size` are kept for the download and the report and are
   that was not fetched is reported as missing.
 - A cloud job that loads a model calls `verify` with `models.json` and the mounted volume before it loads
   anything, and stops if a line comes back. A job that reads only some of the pinned files may give `verify` a lock
-  that holds only their records (a pass over the whole volume reads about 110 GB): `scripts/measure_baseline.py`
-  hashes the 15.8 GB of LLM-jp-Moshi-v1 in 18 to 54 s. The fetch job is the exception: it writes the files that
-  `models.json` records.
+  that holds only their records (a pass over the whole volume reads about 110 GB):
+  `saplex.cloud.volume.drift(lock, directory, subset)` writes the records of the files in one directory of the
+  volume to the lock file `subset` and verifies those, and a directory without a record is a problem too.
+  `scripts/measure_baseline.py` and the worker of the demo hash the 15.8 GB of LLM-jp-Moshi-v1 with it, in 18 to
+  54 s. The fetch job is the exception: it writes the files that `models.json` records.
 - `scripts/fetch_models.py` writes `models.json` from what its fetch job hashed on the volume. Its second command
   runs `verify` in a function that mounts the volume: `modal run scripts/fetch_models.py::verify`.
 

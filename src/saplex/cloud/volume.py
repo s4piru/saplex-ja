@@ -4,12 +4,13 @@ before it spends money (one attempt per run, an absolute deadline).
 Nothing here imports the provider's client. `fetch` runs in a container and imports `huggingface_hub` there.
 """
 
+import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import dropwhile
 from pathlib import Path
 
-from saplex.locks import sha256
+from saplex.locks import sha256, verify
 
 NAME = "saplex-models"
 MOUNT = "/models"
@@ -68,6 +69,21 @@ def claim(marker, commit):
     except FileExistsError:
         raise RuntimeError(f"{marker} exists: this run was attempted before and is not started again") from None
     commit()
+
+
+def drift(lock, directory, subset):
+    """What `saplex.locks.verify` finds in `directory` on the mounted volume: a line per file that is missing or
+    differs from the lock file `lock`, and one line if the lock has no record of a file there.
+
+    The records of the files that lie directly in `directory` are written to the lock file `subset`, and only those
+    files are read: a job that loads one model does not hash the whole volume.
+    """
+    records = json.loads(Path(lock).read_text(encoding="utf-8"))
+    mine = {path: record for path, record in records.items() if Path(MOUNT, path).parent == Path(directory)}
+    if not mine:
+        return [f"{directory}: {lock} has no record of a file in it"]
+    Path(subset).write_text(json.dumps(mine, indent=2), encoding="utf-8")
+    return verify({subset: MOUNT})
 
 
 def license_lines(card):

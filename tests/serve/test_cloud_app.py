@@ -1,0 +1,276 @@
+"""Tests of the Modal app of the demo, without the client of the provider, without a server and without a network.
+
+`modal` and `uvicorn` are stand-ins that note what the module asks of them: the options of the two servers, the
+images, and the ASGI apps that the containers would serve. Those apps are then driven as `test_gateway.py` drives a
+gateway. The last test imports the module with the real client where that is installed: the client checks the
+options of a server when the class is decorated.
+"""
+
+import importlib
+import json
+import sqlite3
+import sys
+import types
+from importlib.metadata import requires
+from pathlib import Path
+
+import pytest
+from packaging.requirements import Requirement
+from test_gateway import ENV, WORKER, Stack
+from test_relay import Browser, fake_clock, kinds, mic, told
+
+from saplex.cloud import volume
+from saplex.serve import gateway
+from saplex.serve.protocol import pack_control
+
+ROOT = Path(__file__).resolve().parents[2]
+SECRETS = {name: ENV[name] for name in gateway.SECRETS}
+
+
+class Image:
+    """An image as the list of the steps that built it."""
+
+    def __init__(self, steps=()):
+        self.steps = steps
+
+    def __getattr__(self, step):
+        return lambda *args, **how: Image((*self.steps, (step, *args, *how.values())))
+
+
+def stand_in_for_modal():
+    modal = types.ModuleType("modal")
+    modal.servers = {}
+
+    class App:
+        def __init__(self, name):
+            modal.app = name
+
+        def server(self, **options):
+            def register(cls):
+                modal.servers[cls.__name__] = options
+                return cls
+
+            return register
+
+    modal.App = App
+    modal.Image = Image()
+    modal.enter = lambda: lambda method: method
+    modal.Secret = types.SimpleNamespace(from_name=lambda name, required_keys: (name, required_keys))
+    mounted = types.SimpleNamespace(with_mount_options=lambda read_only: ("read-only", read_only))
+    modal.Volume = types.SimpleNamespace(from_name=lambda name: {volume.NAME: mounted}[name])
+    address = types.SimpleNamespace(get_url=lambda: modal.worker)
+    modal.Server = types.SimpleNamespace(from_name=lambda app, name: {("saplex-demo", "Worker"): address}[app, name])
+    modal.worker = WORKER
+    return modal
+
+
+def stand_in_for_uvicorn():
+    """A server that listens at once and serves nothing: `served` holds what it was given."""
+    uvicorn = types.ModuleType("uvicorn")
+    uvicorn.served = []
+    uvicorn.Config = lambda app, **how: (app, how)
+
+    class Server:
+        def __init__(self, config):
+            self.config, self.started = config, False
+
+        def run(self):
+            uvicorn.served.append(self.config)
+            self.started = True
+
+    uvicorn.Server = Server
+    return uvicorn
+
+
+@pytest.fixture
+def deploy(monkeypatch):
+    """Import the module as `modal deploy` does in an environment with the settings `env`, and return it."""
+
+    def deploy(**env):
+        for name in ("SAPLEX_ENGINE", *gateway.SETTINGS):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setitem(sys.modules, "modal", stand_in_for_modal())
+        monkeypatch.setitem(sys.modules, "uvicorn", stand_in_for_uvicorn())
+        sys.modules.pop("saplex.serve.cloud_app", None)
+        return importlib.import_module("saplex.serve.cloud_app")
+
+    yield deploy
+    sys.modules.pop("saplex.serve.cloud_app", None)
+
+
+def test_the_worker_opens_to_a_proxy_token_only_and_the_gateway_is_the_one_public_address(deploy):
+    servers = deploy().modal.servers
+    assert list(servers) == ["Worker", "Gateway"]
+    assert "unauthenticated" not in servers["Worker"] and servers["Gateway"]["unauthenticated"] is True
+    assert "secrets" not in servers["Worker"]  # the worker holds no key
+    assert servers["Gateway"]["secrets"] == [("saplex-demo", list(gateway.SECRETS))]
+
+
+@pytest.mark.parametrize(
+    ("engine", "host"),
+    [
+        ("fake", {"gpu": None, "cpu": 1, "memory": 1024, "volumes": {}}),
+        ("llm_jp_moshi", {"gpu": "A10", "cpu": 4, "memory": 16384, "volumes": {"/models": ("read-only", True)}}),
+    ],
+)
+def test_the_worker_is_one_container_on_the_host_of_its_engine_that_ends_180_s_after_its_last_request(
+    deploy, engine, host
+):
+    cloud = deploy(SAPLEX_ENGINE=engine)
+    worker, front = cloud.modal.servers["Worker"], cloud.modal.servers["Gateway"]
+    assert {name: worker[name] for name in host} == host
+    assert (worker["max_containers"], worker["scaledown_window"], worker["port"]) == (1, 180, 8000)
+    assert worker["env"]["HF_HOME"] == "/models/huggingface" and worker["env"]["HF_HUB_OFFLINE"] == "1"
+    # The gateway is a small CPU host whatever the engine is, and one process: the relay holds one engine.
+    assert "gpu" not in front and "volumes" not in front
+    assert (front["cpu"], front["memory"], front["max_containers"], front["port"]) == (1, 1024, 1, 8000)
+
+
+def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy):
+    servers = deploy().modal.servers
+    closed = {"SAPLEX_ENGINE": "fake", "SAPLEX_OPEN": "0", "SAPLEX_HOURS": "", "SAPLEX_ORIGINS": ""}
+    assert servers["Gateway"]["env"] == {**closed, "SAPLEX_CLIENT_HEADER": "x-forwarded-for"}
+    assert servers["Gateway"]["env"].items() <= servers["Worker"]["env"].items()
+
+
+def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(deploy):
+    env = {
+        "SAPLEX_ENGINE": "llm_jp_moshi",
+        "SAPLEX_OPEN": "1",
+        "SAPLEX_HOURS": "19:00-23:00",
+        "SAPLEX_ORIGINS": "https://demo.example",
+        "SAPLEX_CLIENT_HEADER": "x-real-ip",
+    }
+    servers = deploy(**env).modal.servers
+    assert servers["Gateway"]["env"] == env and servers["Gateway"]["env"].items() <= servers["Worker"]["env"].items()
+    with pytest.raises(KeyError):
+        deploy(SAPLEX_ENGINE="an engine that is not there")
+
+
+@pytest.mark.parametrize("engine", ["fake", "llm_jp_moshi"])
+def test_the_images_hold_the_package_the_locks_and_pinned_versions_that_pyproject_declares(deploy, engine):
+    declared = [Requirement(line) for line in requires("saplex-ja")]  # of the package and of every extra
+    servers = deploy(SAPLEX_ENGINE=engine).modal.servers
+    for name in ("Worker", "Gateway"):
+        base, install, package, locks = servers[name]["image"].steps
+        assert base == ("debian_slim", "3.12") and package == ("add_local_python_source", "saplex")
+        assert locks == ("add_local_dir", ROOT / "locks", "/root/locks")
+        for pin in map(Requirement, install[1:]):
+            (version,) = (spec.version for spec in pin.specifier if spec.operator == "==")
+            assert any(pin.name == one.name and version in one.specifier for one in declared), str(pin)
+    packages = {name: {Requirement(pin).name for pin in servers[name]["image"].steps[1][1:]} for name in servers}
+    assert packages["Gateway"] == {"numpy", "uvicorn", "websockets", "psycopg"}
+    assert packages["Worker"] == {"uvicorn", "websockets"} | ({"numpy"} if engine == "fake" else {"moshi", "torch"})
+
+
+@fake_clock
+async def test_a_visit_runs_through_the_apps_that_the_two_containers_serve(deploy, monkeypatch, store):
+    cloud = deploy(SAPLEX_OPEN="1", SAPLEX_ORIGINS=ENV["SAPLEX_ORIGINS"])
+    monkeypatch.setattr(cloud, "LOCKS", str(ROOT / "locks"))  # the prices of the repository
+    for name, value in SECRETS.items():
+        monkeypatch.setenv(name, value)
+    opened = []
+
+    def connect(dsn):  # in the thread of the server; the ledger is then used on the loop of the test
+        opened.append(dsn)
+        return sqlite3.connect(store, check_same_thread=False)
+
+    monkeypatch.setattr(cloud.store, "connect", connect)
+    stack = Stack(monkeypatch, store)  # for its net, its browser side and its witness of the ledger
+    cloud.Worker().start()
+    cloud.Gateway().start()
+    (stack.worker.app, worker), (stack.app, front) = sys.modules["uvicorn"].served
+    listens = {"host": "0.0.0.0", "port": 8000, "access_log": False, "log_level": "warning"}
+    assert worker == {**listens, "lifespan": "off"}
+    assert front == {**listens, "ws_max_size": 1024}  # no message of a client is longer
+    assert opened == [SECRETS["SAPLEX_LEDGER_DSN"]]
+
+    stack.net.worker = 200
+    status, session = await stack.post()
+    assert (status, session["state"]) == (202, "ready")
+    browser = Browser(stack.app)
+    browser.hello(session["ticket"])
+    await browser.speak(mic(True, False))
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    assert kinds(events) == "aR..Cc"
+    ready = {"type": "ready", "engine": "fake", "revision": "none", "frame_samples": 1920, "deadline": 180.0}
+    assert told(events)[0] == ready
+    assert stack.dialled == [("wss://worker.example", {"Modal-Key": "wk-made-up", "Modal-Secret": "ws-made-up"})]
+    # The host of the fake engine is a core and a GiB: 5.53 cents an hour, so a lease reserves a cent of the 6 of a day.
+    assert [(lease[0], *lease[2:]) for lease in stack.leases()] == [("settled", 1, 1)]
+
+
+def test_a_gateway_whose_worker_has_no_address_does_not_start(deploy, monkeypatch):
+    cloud = deploy()
+    cloud.modal.worker = None
+    with pytest.raises(RuntimeError, match="the server ended before it listened") as error:
+        cloud.Gateway().start()
+    assert str(error.value.__cause__) == "the worker has no address" and sys.modules["uvicorn"].served == []
+
+
+class Model:
+    """Stands in for the baseline engine: it notes that it was opened."""
+
+    name, frame_samples, opened = "llm-jp-moshi-v1", 1920, []
+
+    def __init__(self, root):
+        self.root = root
+
+    def open(self):
+        self.opened.append(self.root)
+
+    def token_text(self, token):
+        return f"<{token}>"
+
+
+@pytest.fixture
+def baseline(deploy, monkeypatch, tmp_path):
+    """The module for the baseline, with a directory in the place of the model volume and the locks beside it."""
+    cloud = deploy(SAPLEX_ENGINE="llm_jp_moshi")
+    monkeypatch.setattr(volume, "MOUNT", str(tmp_path))
+    monkeypatch.setattr(volume, "HF_HOME", f"{tmp_path}/huggingface")
+    monkeypatch.setattr(cloud, "LOCKS", str(tmp_path))
+    monkeypatch.setattr(cloud, "KIND", Model)
+    monkeypatch.setattr(Model, "opened", [])
+    root = volume.snapshot("llm-jp/llm-jp-moshi-v1")
+    root.mkdir(parents=True)
+    (root / "model.safetensors").write_bytes(b"weights")
+    pinned = {"revision": "r", "size": 7, "sha256": volume.sha256(root / "model.safetensors")}
+    record = {str(root.relative_to(tmp_path) / "model.safetensors"): pinned}
+    (tmp_path / "models.json").write_text(json.dumps(record), encoding="utf-8")
+    return cloud, root
+
+
+def test_the_worker_of_the_baseline_opens_no_weights_that_differ_from_the_lock(baseline):
+    cloud, root = baseline
+    (root / "model.safetensors").write_bytes(b"other weights")
+    with pytest.raises(RuntimeError, match="the server ended before it listened") as error:
+        cloud.Worker().start()
+    assert Model.opened == [] and sys.modules["uvicorn"].served == []
+    assert "model.safetensors: sha256 is" in str(error.value.__cause__)  # the log of the container shows the file
+
+
+def test_the_worker_of_the_baseline_verifies_its_weights_opens_the_engine_and_then_listens(baseline, capsys):
+    cloud, root = baseline
+    cloud.Worker().start()
+    assert Model.opened == [root] and len(sys.modules["uvicorn"].served) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.rsplit(" at ", 1)[0] for line in lines] == [
+        "cold start: the weights are verified",
+        "cold start: the engine is open",
+    ]
+
+
+def test_the_real_client_accepts_the_two_servers_for_both_engines(monkeypatch):
+    modal = pytest.importorskip("modal")
+    for engine in ("fake", "llm_jp_moshi"):
+        monkeypatch.setenv("SAPLEX_ENGINE", engine)
+        sys.modules.pop("saplex.serve.cloud_app", None)
+        cloud = importlib.import_module("saplex.serve.cloud_app")
+        assert isinstance(cloud.Worker, modal.Server) and isinstance(cloud.Gateway, modal.Server)
+        assert cloud.app.name == "saplex-demo"
+    sys.modules.pop("saplex.serve.cloud_app", None)

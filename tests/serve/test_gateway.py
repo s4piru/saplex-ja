@@ -84,7 +84,7 @@ class Stack:
         self.net, self.worker, self.dialled = Net(), Worker(engine or FakeEngine()), []
         self.witness = sqlite3.connect(store)  # a second connection: it sees what is committed and nothing else
         monkeypatch.setattr(gateway, "urlopen", self.net.urlopen)
-        monkeypatch.setattr(gateway, "_dial", self.dial)
+        monkeypatch.setattr(gateway, "dial", self.dial)
         kind = FakeEngine if engine is None else engine
         self.app = gateway.build(env, sqlite3.connect(store), WORKER, kind, "r1", price, COLD_S)
 
@@ -208,7 +208,7 @@ async def test_an_engine_that_fails_in_the_worker_closes_the_session_and_the_lea
 async def test_a_worker_that_does_not_answer_the_start_closes_the_session_with_engine(monkeypatch, store, stack):
     stack.net.worker = 200
     _, session = await stack.post()
-    monkeypatch.setattr(gateway, "_dial", lambda url, headers: (_ for _ in ()).throw(OSError("503 from the proxy")))
+    monkeypatch.setattr(gateway, "dial", lambda url, headers: (_ for _ in ()).throw(OSError("503 from the proxy")))
     browser = Browser(stack.app)
     browser.hello(session["ticket"])
     events = await browser.closed()

@@ -135,10 +135,11 @@ class Admission:
     ) -> None:
 ```
 
-- What admission cannot work out itself comes in as an argument, and M1b-05 passes the real ones: the bot check of
-  the provider, the opening hours with their time zone and the kill switch behind `is_open`, the prices behind
-  `cost`, and the start of the GPU worker behind `warm`. The relay gets `redeem=admission.redeem`,
-  `slot_epoch=ledger.slot_epoch` and `ended=admission.ended`.
+- What admission cannot work out itself comes in as an argument, and the gateway passes the real ones (see
+  "Deployment"): the bot check of the provider, the opening hours with their time zone and the kill switch behind
+  `is_open`, the prices behind `cost`, and the start of the GPU worker behind `warm`. The relay gets
+  `redeem=admission.redeem`, `slot_epoch=ledger.slot_epoch`, and an `ended` that closes the connection to the
+  worker and then calls `admission.ended`.
 - **No engine before the commit.** `warm` is called in one place only, and a ticket is made there only: for a lease
   that a committed transaction of the ledger has returned as the holder of the slot. The relay starts the engine
   only after `redeem`, which needs such a lease too.
@@ -489,6 +490,29 @@ is never logged or printed.
   bot check and `warm` hold up a conversation for as long as they wait
   (`docs/decisions/0012-demo-on-modal-servers.md`).
 
+`saplex.serve.cloud_app` is the Modal app `saplex-demo`, and the only module that imports the client of the
+provider. `modal deploy -m saplex.serve.cloud_app` deploys it into the workspace and the environment of the Modal
+profile of the command. It is two Modal Servers. Each is a container that serves its ASGI app with uvicorn on port
+8000, from the thread that built the app, so an engine is stepped by the thread that opened it.
+
+| Server | Reached by | Host | Containers | Serves |
+|---|---|---|---|---|
+| `Worker` | a request with the proxy token; the proxy answers any other with 401 and starts nothing for it | of its engine. `fake`: 1 core, 1 GiB. `llm_jp_moshi`: an A10, 4 cores, 16 GiB, the model volume read-only | at most 1; it ends 180 s after its last request | `worker_app` around the engine |
+| `Gateway` | anyone | 1 core, 1 GiB | at most 1 | `gateway.build` |
+
+- **Start of the worker.** It verifies the files of its model against `locks/models.json`
+  (`saplex.cloud.volume.drift`), opens the engine, and listens only then: a 200 says that the engine is ready. It
+  prints the seconds of both steps. A lease gives the worker of the baseline 180 s to start (`cold_s`), and that of
+  the fake engine 60 s. A container that does not listen after 600 s is ended by the provider.
+- **Start of the gateway.** It asks the provider for the address of `Worker` by name, reads the price of the host
+  of the worker from the `locks/prices.json` of its image, and connects to the store.
+- **Server of the gateway.** It refuses a WebSocket message of more than 1024 bytes, and it writes no access log:
+  the path of a poll is the lease ID of a visitor.
+- **Images.** Debian with Python 3.12, the package, the directory `locks`, and pinned versions of what
+  `pyproject.toml` declares: the extra `serve`, and for the worker of the baseline `moshi` and `torch`.
+- **Checks from outside.** `scripts/smoke_deploy.py worker <address>` and `scripts/smoke_deploy.py visit <address>`
+  (`docs/reports/M1b-05-deploy.md`).
+
 ## Limits (defaults, all configurable)
 
 | Layer | Mechanism | Default |
@@ -517,12 +541,14 @@ exit, lost termination notice, failed connection (still billed), ticket reuse, r
 
 The baseline was measured in M1b-02 (`docs/reports/M1b-02-baseline.md`). One step of the engine takes 48.1 ms on an
 A10 and 77.5 ms on an L4 (means over 303 frames; the slowest step took 49.0 and 80.2 ms), and a frame lasts 80 ms:
-the L4 leaves the relay 2.5 ms per frame. The measurement points to the A10; the choice is the owner's (open point 2
-of the report) and M1b-05 fixes the GPU class. The model has 16.8 to 16.9 GiB of the 22.1 GiB of either GPU in use.
+the L4 leaves the relay 2.5 ms per frame. The measurement points to the A10, and the Modal app deploys the baseline
+on it (`saplex.serve.cloud_app.ENGINES`); the choice stays the owner's (open point 2 of the report). The model has
+16.8 to 16.9 GiB of the 22.1 GiB of either GPU in use.
 The high-water mark of the host memory of the process (`ru_maxrss`, read at the end of the job) is 18.9 GiB, above
 the 16 GiB of the row; it is the same after 100 and after 303 frames, so it is probably reached while the model
 loads (the moment was not recorded). 4 GiB more are $0.03 an hour. The cold start of the baseline is still an
-assumption (the job loaded the model in 18 to 29 s); M1b-05 measures it.
+assumption (the job loaded the model in 18 to 29 s). The first deployment measures it, three times, with
+`scripts/smoke_deploy.py worker`; `docs/reports/M1b-05-deploy.md` has the table.
 
 Cold start and host memory of the paper engine are unmeasured; M0-10 measures them. Prices as of 2026-12-03 live in
 `locks/prices.json`. Privacy: no audio or text of public sessions is stored; only metrics. Of a visitor the
