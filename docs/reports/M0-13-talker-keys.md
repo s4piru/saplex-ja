@@ -6,8 +6,10 @@ Load LLM-jp-Moshi-v1 into each of the four talker candidates of spec 05 and acco
 and of the checkpoint. Then measure the frame time and the GPU memory of the untrained candidate D on an H200,
 alone and next to a stand-in for the thinker, before any training money goes into it.
 
-State of this report: the key tables are final. The table under "Speed and memory" is empty until the two GPU
-runs under "Commands" have been made.
+Result in short: every key of the four candidates is explained (the tables under "Key tables"). On one H200 a
+step of the untrained candidate D takes 14.4 ms at the median and 14.5 ms at p99 with its LoRA merged, and 14.5 ms
+and 14.6 ms next to 112 GiB that stand for the thinker. D peaks at 16.2 GiB of GPU memory; next to those 112 GiB,
+129.2 of the 139.8 GiB of the device are in use. The real thinker was not part of the measurement.
 
 ## Environment
 
@@ -22,7 +24,8 @@ runs under "Commands" have been made.
   12.8), moshi 0.2.13 and safetensors 0.7.0. Modal client 1.7.0.
 - Key audit: a container with 2 cores, 8 GiB and no GPU.
 - Measurement: one H200 with 8 cores and 64 GiB of host memory, $5.88 an hour (`locks/prices.json`). No region,
-  no retries, nothing non-preemptible.
+  no retries, nothing non-preemptible. The device names itself `NVIDIA H200` and gives CUDA 150,123,511,808
+  bytes: 139.81 GiB, or 150.1 GB. Both GPU runs took the code of commit `d1bdda9` of this branch.
 - Volume `saplex-runs`, mounted at `/runs`: the attempt marker `/runs/M0-13/<run id>/attempt` and the result
   `/runs/M0-13/<run id>/result.json` of a measurement.
 
@@ -295,7 +298,7 @@ into the warm-up frames of the first row and into the time of the job.
 - The Mimi codec is not loaded and not part of any number.
 
 The stand-in for the thinker. The task asks for D "next to the thinker stub", and neither spec 05 nor the design
-plan defines one; M0-10, which runs the authors' engine, has no numbers yet. The stand-in is
+plan defines one; M0-10, which runs the authors' engine, had no numbers when the runs were made. The stand-in is
 `saplex.model.talker_bench.ThinkerStub`, and it is no model:
 
 - It holds tensors of zeros in bf16 with the shapes of the thinker's text decoder as the `config.json` of the
@@ -322,28 +325,35 @@ it ended as `timeout` after 30.0 s). M0-09 had left that open.
 ```
 modal run scripts/measure_talker.py::keys                                          # no GPU: fixture and key tables
 modal run --detach scripts/measure_talker.py::measure                              # smoke run: 100 frames, 10 minutes
-modal run --detach scripts/measure_talker.py::measure --frames 3000 --minutes 25   # the measurement
+modal run --detach scripts/measure_talker.py::measure --frames 3000 --minutes 10   # the measurement
 ```
 
-| Run | Expected | Cost at $5.88 an hour | Upper bound at the timeout |
-|---|---|---|---|
-| Smoke run, 100 frames in each row | 3 to 5 minutes | $0.30 to $0.50 | 10 minutes, $0.98 |
-| Measurement, 3,000 frames in each row | 9 to 19 minutes | $0.90 to $1.90 | 25 minutes, $2.45 |
+The two GPU commands were run once each, in this order, on 2026-12-03 with the code of commit `d1bdda9`; both ended
+with status 0.
 
-- The estimates are sums of what is known and what is guessed: `verify` 26 s and the read of the checkpoint 17 s
-  (both measured on a CPU); then, guessed, up to 2 minutes for the copy to the GPU, the `torch.compile` of moshi's
-  functions and the CUDA graphs, and 40 to 100 ms for a frame with its stand-in. The smoke run replaces the guesses.
-- The bounds leave out the start of the container before the function runs, which is billed as well. Both
-  bounds together are $3.43 of the 5 USD planned in `costs.md`.
+| Run | Run id | Estimate before the run | In the job | Cost at $5.88 an hour | Upper bound at the timeout |
+|---|---|---|---|---|---|
+| Smoke run, 100 frames in each row | `20261203T161239Z` | 3 to 5 minutes, $0.30 to $0.50 | 52 s | $0.08 | 10 minutes, $0.98 |
+| Measurement, 3,000 frames in each row | `20261203T161356Z` | 217 s and $0.36 (from the smoke run) | 208 s | $0.34 | 10 minutes, $0.98 |
+
+- The costs are the seconds of the job times the list price of the host. The start of the container before the
+  function runs is billed as well and is not in them, nor in the bounds; the billed amount is in `costs.md`. Both
+  runs together are $0.42 of the 5 USD planned there, and both bounds together $1.96.
+- Before the smoke run the measurement was planned with `--minutes 25` and estimated at 9 to 19 minutes. Those
+  estimates were sums of what was known, `verify` 26 s and the read of the checkpoint 17 s (both measured on a
+  CPU), and of two guesses: up to 2 minutes for the copy to the GPU, the `torch.compile` of moshi's functions and
+  the CUDA graphs, and 40 to 100 ms for a frame with its stand-in. The smoke run put 12.5 s and 27 ms in the place
+  of the guesses ("The two runs" below), so the measurement got the default of 10 minutes and used 208 s of them.
 - A run succeeded if the command ends with status 0 and prints the table with three rows of numbers, followed by
-  one line such as `132 s in the job, $0.21 at $5.88 an hour: ... A run of N frames takes about 121 + 0.111 N
-  seconds in the job.` The same table is then in this file under "Speed and memory". A row that shows an error
-  text in the place of its numbers ran out of GPU memory.
-- The last line of the smoke run gives the duration of the measurement: put 3000 for N. If that is more than 20
-  minutes, lower `--frames`; `--minutes` stays at 25.
+  one line such as `52 s in the job, $0.08 at $5.88 an hour: 26 s for verify, 7 s to build D, 6 s in the measured
+  frames. A run of N frames takes about 46 + 0.057 N seconds in the job.` The same table is then in this file
+  under "Speed and memory". A row that shows an error text in the place of its numbers ran out of GPU memory.
+- The last line of the smoke run gives the duration of the measurement: put 3000 for N. Give a larger `--minutes`
+  only if that is more than 8 minutes.
 - A run is attempted once: the job writes `/runs/M0-13/<run id>/attempt` first and does not start a second time.
   It writes `result.json` next to it after each row, so a run that was cut off keeps the rows it finished:
-  `modal volume get saplex-runs M0-13/<run id>/result.json -`.
+  `modal volume get saplex-runs M0-13/<run id>/result.json -`. The result holds the seconds of every measured
+  step, so every number of this report can be computed again from it.
 - The key audit costs under $0.01: about one minute of 2 cores and 8 GiB (three runs: 79 s, 57 s and 51 s for
   the command, 63 s in the function of the first, $0.003). It succeeded if it ends with status 0 and
   `git status --short` shows no change: the fixture and the tables below are what the volume gives.
@@ -513,13 +523,98 @@ The model has 571 keys: 429 copied, 134 new, 8 zero. 2 keys of the checkpoint ar
 
 ## Speed and memory
 
-No GPU run has been made yet.
+Run `20261203T161356Z`: 3000 frames in each row after 4 warm-up frames, on one NVIDIA H200 with 139.81 GiB, torch 2.8.0+cu128, 8 cores and 64 GiB of host memory. `verify` took 23 s, building D 6 s and the whole job 208 s.
 
 | Measured | Talker step, ms (p50 / p90 / p99 / max) | Stand-in step, ms (p50 / p90 / p99 / max) | Peak allocated, GiB | Peak reserved, GiB | In use on the device, GiB |
 |---|---|---|---|---|---|
-| D alone, LoRA not merged | | | | | |
-| D alone, LoRA merged | | | | | |
-| D with LoRA merged, next to the stand-in for the thinker | | | | | |
+| D alone, LoRA not merged | 15.1 / 15.1 / 15.2 / 16.1 | - | 16.19 | 16.45 | 17.18 |
+| D alone, LoRA merged | 14.4 / 14.4 / 14.5 / 14.9 | - | 16.14 | 16.42 | 17.17 |
+| D with LoRA merged, next to the stand-in for the thinker | 14.5 / 14.5 / 14.6 / 15.0 | 11.4 / 12.3 / 13.4 / 14.5 | 128.19 | 128.47 | 129.22 |
+
+## The two runs
+
+The table above is the measurement, as `scripts/measure_talker.py` wrote it. Every number of this section and of the
+next is computed from the two files `M0-13/<run id>/result.json` on the volume `saplex-runs`, which hold the seconds
+of every measured step, or is a line the commands printed.
+
+The smoke run, `20261203T161239Z`, is the same job with 100 frames in each row. It printed:
+
+| Measured | Talker step, ms (p50 / p90 / p99 / max) | Stand-in step, ms (p50 / p90 / p99 / max) | Peak allocated, GiB | Peak reserved, GiB | In use on the device, GiB |
+|---|---|---|---|---|---|
+| D alone, LoRA not merged | 15.1 / 15.2 / 15.6 / 15.7 | - | 16.19 | 16.45 | 17.18 |
+| D alone, LoRA merged | 14.4 / 14.5 / 14.5 / 14.5 | - | 16.14 | 16.42 | 17.17 |
+| D with LoRA merged, next to the stand-in for the thinker | 14.7 / 14.7 / 14.8 / 14.8 | 12.2 / 12.6 / 12.8 / 12.9 | 128.19 | 128.47 | 129.22 |
+
+and the line `52 s in the job, $0.08 at $5.88 an hour: 26 s for verify, 7 s to build D, 6 s in the measured frames.
+A run of N frames takes about 46 + 0.057 N seconds in the job.` For 3,000 frames that is 217 s and $0.36, far below
+the 5 USD planned, so the measurement was started. It took 208 s and $0.34 and printed `A run of N frames takes
+about 41 + 0.055 N seconds in the job.`
+
+| Part of the job | Smoke run | Measurement |
+|---|---|---|
+| `verify` of the two files (20.4 GB) | 26.3 s | 23.2 s |
+| Build of D on the GPU | 7.3 s | 6.4 s |
+| The measured frames of the three rows | 5.7 s | 166.4 s |
+| Everything else | 12.5 s | 11.7 s |
+| Whole job | 51.8 s | 207.8 s |
+
+- The extrapolation was 9 s, or 4%, above what the measurement took. `verify` was 3.1 s shorter, the build 0.9 s
+  and the rest 0.8 s; the frames took 55.5 ms for each N in the place of 56.5 ms, which is 3.2 s; the rounding of
+  the printed line is the last 1.3 s.
+- "Everything else" was not timed in its parts: the attempt marker, the 12 warm-up frames with what moshi
+  compiles and captures in them, the 112 GiB of the stand-in, the merge of the LoRA and three saves to the
+  volume. Before the smoke run it was guessed at up to 2 minutes.
+- The two runs agree. The median of the talker step differs by 0.03 ms in the first row (15.13 and 15.10 ms), by
+  0.02 ms in the second (14.43 and 14.41 ms) and by 0.22 ms in the third (14.71 and 14.49 ms). All nine memory
+  numbers are the same to the byte.
+
+## Reading of the numbers
+
+Speed:
+
+- With its LoRA merged, a step of D takes 14.41 ms at the median, 14.50 ms at p99 and 14.92 ms at the most in
+  3,000 frames: 18% of the frame of 80 ms.
+- The step does not slow down while the context fills. A row has 3,004 frames and the context of the model is
+  3,000, so the last frames run on a full context. The mean of the first 300 measured frames and of the last 300
+  is 15.12 and 15.11 ms in the first row, 14.43 and 14.40 ms in the second, 14.49 and 14.49 ms in the third.
+  Of the 3,000 frames of a row 5, 2 and 1 are more than 3% above the median of their row.
+- A row is 240 s of conversation; a session of the demo ends after 180 s (spec 07).
+- Not merged, the LoRA costs 0.69 ms a step at the median (15.10 ms, 4.8% more) and 54 MB at the peak. Training
+  runs D that way; serving should merge.
+- Next to the stand-in the step is 0.08 ms longer at the median (14.49 ms) and 0.13 ms at p99 (14.63 ms); in the
+  smoke run it was 0.28 ms at the median. A device that is 92% full and has just done other work costs the
+  talker less than 2% of its step.
+- Against the plan. Spec 00 and the design plan (section 9.4) ask of the whole frame in M6 a p95 of at most 68 ms
+  and a p99 below 80 ms. D takes 14.54 ms of it at p95 and 14.63 ms at p99 (third row), which leaves 53.5 ms
+  and 65.4 ms for the thinker, the codec in both directions and the server. The authors measured a p90 of
+  52.6 ms for their frame on an H200 (spec 00, "Reference serving"), with their talker of 8 temporal layers. If
+  that number is their whole frame and all of D's step came on top of it, the frame would be 67.1 ms at p90:
+  at the line of M6, with nothing to spare. It is an upper bound, since D takes the place of their talker and
+  is not added to it, and section 1.3 of the plan reports a thinker step of about 10 ms with CUDA graphs. What
+  their talker and their thinker take of a frame is for M0-10 to measure; this report only gives D's share.
+
+Memory:
+
+- D alone peaks at 16.19 GiB of allocated tensors (17.39 GB), 16.45 GiB reserved by PyTorch and 17.18 GiB in use
+  on the device (18.45 GB) with the CUDA context and the graphs. The weights are 14.64 GiB of it by the counts
+  of the CPU run above (7,547,022,336 values of parameters and the Qwen table of 311,427,072 values, 2 bytes
+  each); the other 1.56 GiB are moshi's streaming state and what a step needs.
+- The peak is the same to the byte after 104 frames and after 3,004: a conversation does not make it grow.
+- The design plan (section 4.5, point 6) adds "about 16 GB for the talker (bf16)" to the thinker's peak. That holds
+  as 16.2 GiB; in decimal units D needs 1.4 GB more than the plan says.
+- The plan lets D and the thinker's peak of about 112 GB fit "in the H200's 141 GB on paper but with little
+  headroom". Measured with 112 GiB for the thinker: 128.19 GiB allocated, which is those 112 GiB, the 16.14 GiB
+  of the merged D alone and 0.05 GiB more (the stand-in's step allocates too), and 129.22 GiB of the 139.81 GiB
+  in use. 10.59 GiB stay free, 7.6% of the device. The sum of the plan holds when its three numbers are read as
+  GiB: the device gives CUDA 139.81 GiB, which is 150.1 GB.
+- If the authors' "about 112 GB" is a decimal number (104.3 GiB), 18.3 GiB stay free. That is computed from the
+  third row, not measured.
+- The plan reads the 112 GB as a transient of the persona prefill and expects about 68 GB in the steady state
+  (sections 1.3 and 9.4). If that is right, the 10.59 GiB are the margin of the worst moment of a session and
+  not of every frame. Nothing here measures it.
+
+The job: `verify` of the two files took 23 s and 26 s, and the build of D from the volume onto the GPU 6.4 s and
+7.3 s (16.6 s on a CPU). A host of 8 cores and 64 GiB is enough for D alone.
 
 ## What this changes in the specs
 
@@ -532,12 +627,44 @@ No GPU run has been made yet.
   `saplex-runs`; a job may give `verify` the lock records of the files it reads.
 - `docs/decisions/0005-torch-tests.md`: which tests of the talker run in CI and which need torch and moshi.
 
+## Limits of the measurement
+
+- The stand-in is no thinker. It holds 112 GiB and does matrix products between two talker steps; its own step
+  time (11.4 ms at the median) says nothing about the thinker's. The real thinker has its own CUDA graphs, a
+  prefill that allocates and frees tens of GiB, and a server around it, and none of that ran here.
+- The time is the GPU step alone, read around `LMGen.step` with `torch.cuda.synchronize()`. The Mimi codec, the
+  audio path, the web socket and the server loop are not in it; the frame time of E10 holds all of them.
+- One conversation with a batch of one, one container, one device, one row of 3,000 frames for each case and a
+  smoke run of 100. How much the numbers move between containers and hosts is seen only in the difference of
+  these two runs.
+- D is untrained, the text token is PAD in every frame and the user codes are 0. A trained D has the same shapes
+  and does the same work in a step, so its time and memory should be these; that was not measured.
+- Nothing past 3,004 frames (240 s) was measured.
+- The memory numbers are those of one process. A thinker in a process of its own would bring a second CUDA
+  context, about 0.7 GiB here (what is in use on the device above what PyTorch reserved).
+- The costs are computed from the seconds of the job and the list price. The bill is in `costs.md`.
+
 ## What remains unknown
 
-- The speed and the memory of D, until the GPU runs are made. No part of the measurement has run on a GPU: that
-  `TextEmb` and the stand-in work there, inside moshi's CUDA graphs and with the functions that moshi compiles
-  only on a GPU, is first seen in the smoke run.
-- What the real thinker costs next to D: its memory with a filled cache and its step time (M0-10, M1).
+- What the real thinker takes next to D: its step time on this host, its peak with a filled cache, and whether
+  its peak comes while the talker's memory is already held (M0-10 for the authors' engine, M1 and M6 for ours).
+- Whether the whole frame with D holds the lines of M6. This report gives 14.5 ms of it.
+- Whether the authors' "about 112 GB" is 112 GiB or 104.3 GiB.
 - Whether a talker with these weights speaks after training. The audit shows that every weight is where the
   design wants it, not that the design works.
 - Mimi's share of time and memory (M1b-02 measures the codec with the unmodified model).
+
+## Open points for the owner
+
+- The gate review of M0 (M0-14) has to say whether the third row answers the rule of spec 05, "measure speed and
+  peak memory of D next to the thinker before training it for long". It was measured next to 112 GiB that stand
+  for the thinker. The guides of M0 and M1 name no task that runs D next to the real thinker, and M1-14 plans
+  60 USD for the first training runs, D first. The job for it would need the authors' engine, which M0-10 runs.
+- Candidate D is not ruled out by speed or memory: 14.5 ms a step and 16.2 GiB. Its margin against the frame
+  time of M6 depends on what the thinker and the codec take of a frame ("Reading of the numbers"); the numbers
+  of M0-10 decide that.
+- Of the 5 USD planned, the two GPU runs took $0.42 at list price. The billed amount of the task, its CPU runs
+  included, goes into `costs.md` when the provider has closed the hour.
+- Lines 219, 584 and 1550 of the design plan still say that the Qwen table has 151,936 rows; it has 152,064.
+- The job sampled audio codes and dropped them. No audio was decoded, kept or listened to in this task, and
+  nothing in it needs a judgement by ear.

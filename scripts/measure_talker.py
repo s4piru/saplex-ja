@@ -1,14 +1,15 @@
 """The keys of the talker candidates on the real checkpoint, and the frame time and memory of candidate D on an H200.
 
     modal run scripts/measure_talker.py::keys                                           no GPU: the key audit
-    modal run --detach scripts/measure_talker.py::measure                               smoke run: 100 frames
-    modal run --detach scripts/measure_talker.py::measure --frames 3000 --minutes 25    the measurement
+    modal run --detach scripts/measure_talker.py::measure                               smoke run: 100 frames, 52 s
+    modal run --detach scripts/measure_talker.py::measure --frames 3000 --minutes 10    the measurement, 208 s
 
 `keys` builds all four candidates on the device "meta" from the files on the model volume, so moshi's own classes are
 checked against the classification and no weight stays in memory; it writes `tests/fixtures/llm_jp_moshi_v1_keys.json`
 and the key tables of `docs/reports/M0-13-talker-keys.md`. `measure` writes the table of speed and memory of that
-report, also in a smoke run. A job ends at its deadline, `--minutes` after the command started; `measure` is attempted
-once per run and keeps what it measured on the volume of the runs.
+report, also in a smoke run. A job ends at its deadline, `--minutes` after the command started (10 by default, which
+was given to both runs of the report); `measure` is attempted once per run and keeps what it measured on the volume of
+the runs.
 """
 
 import json
