@@ -83,7 +83,9 @@ and one user message. The mask is off. Counted per reply (`saplex.text.charset`)
 character outside JIS X 0208 kanji, kana, ー, 々 and 、。！？・…〜「」), its classes (`space`, `digit`, `latin`, `han` for
 an ideograph outside JIS X 0208, `other`), and `kanji_only` for a reply that has kanji and no kana. "Chinese
 text" is `han` or `kanji_only`. Also counted: replies whose only disallowed characters are blanks, replies whose
-bytes are not valid UTF-8 (a reply cut inside a character), empty replies, and replies cut at 128 tokens.
+bytes are not valid UTF-8 (a reply cut inside a character), empty replies, and replies cut at 128 tokens. A
+character left unfinished, or any other invalid byte sequence, is counted as an invalid byte sequence and not as a
+disallowed character.
 
 **Step 3, names and numbers.** The 50 questions are answered twice with the same prompt, without the mask and
 with it. The mask is a logits processor over `saplex.text.mask.allowed_ids`: after each token it reads the bytes

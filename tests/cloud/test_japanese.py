@@ -171,12 +171,16 @@ def test_reply_numbers_count_the_replies_of_a_step():
         "はい。",
     ]
     numbers = japanese.reply_numbers(TOKENS, written)
-    assert numbers == charset.reply_stats([japanese.text(TOKENS, ids) for ids in written]) | {
+    # The reply that was cut inside あ is counted without the open character: it has no disallowed one.
+    counted = ["はい。", "はい。　", "ok はい。", "はい。你好", "はい。", "", "はい。"]
+    assert numbers == charset.reply_stats(counted) | {
         "blanks_only": 1,  # the ideographic space
         "invalid": 1,  # the reply that was cut inside あ
         "empty": 1,
     }
-    assert (numbers["replies"], numbers["disallowed"], numbers["chinese"]) == (7, 4, 1)
+    assert (numbers["replies"], numbers["disallowed"], numbers["chinese"]) == (7, 3, 1)
+    alone = japanese.reply_numbers(TOKENS, [[1]])  # an open character alone is not an empty reply
+    assert (alone["disallowed"], alone["invalid"], alone["empty"]) == (0, 1, 0)
 
 
 def test_price_is_the_sum_over_the_host():

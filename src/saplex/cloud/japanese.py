@@ -262,14 +262,18 @@ def text(tokens, ids) -> str:
 
 def reply_numbers(tokens, written) -> dict:
     """`charset.reply_stats` of the replies with the ids `written`, and how many of them have no other disallowed
-    character than blanks, hold an invalid byte sequence, or are empty."""
+    character than blanks, hold an invalid byte sequence, or are empty.
+
+    Bytes that are not UTF-8, such as a character that the last id left open, count as an invalid byte sequence and
+    not as a disallowed character.
+    """
     data = [mask.reply_bytes(tokens, ids, END) for ids in written]
-    replies = [reply.decode(errors="replace") for reply in data]
+    replies = [reply.decode(errors="ignore") for reply in data]
     return {
         **charset.reply_stats(replies),
         "blanks_only": sum(charset.reply_classes(reply) - {"kanji_only"} == {"space"} for reply in replies),
         "invalid": sum(mask.invalid_sequences(reply) > 0 for reply in data),
-        "empty": sum(not reply for reply in replies),
+        "empty": sum(not reply for reply in data),
     }
 
 
