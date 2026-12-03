@@ -22,6 +22,8 @@ IGNORE = -100  # label value that carries no loss
 PMAX = 12
 ```
 
+`Spec.from_first_id(first=151676)` returns the spec with the 17 IDs in the order above.
+
 ## Two sequences per frame
 
 - `label[t]`: what the thinker should emit at frame t. Loss target.
