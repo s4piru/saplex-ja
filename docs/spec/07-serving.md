@@ -186,8 +186,10 @@ def relay_app(
   relay never reads the wall clock, and a test runs it on a fake clock. Admission sets `seconds` to the cap of
   180 s, or to what is left of the lease if that is less.
 - The callables and `engine.step` are plain functions that run on the event loop: while one of them runs, nothing
-  else in the process does, and a session cannot end before a step returns. M1b-05 decides where the engine runs,
-  mounts the app at `/ws` and sets the limit of 1024 bytes per message in the server.
+  else in the process does, and a session cannot end before a step returns. The relay reads input and checks
+  `stale` and `silence` between its sends: while a send to the browser does not return (a browser that has
+  stopped reading), only the deadline ends the session. M1b-05 decides where the engine runs, mounts the app at
+  `/ws` and sets the limit of 1024 bytes per message in the server.
 
 ## Ledger
 
