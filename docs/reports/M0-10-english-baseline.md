@@ -173,15 +173,22 @@ Cold start (seconds since the start of the container; `queued_s` is the time bef
 `ready_s` of the full run: median 163.5 s, largest 209.5 s. With the queue a caller waited 161.3, 166.3 and 214.0 s.
 
 Phases of the load, read from the samples of `result.json` (seconds since the start of the container). The
-thinker is first loaded into host memory, which ends at the peak of host memory; it is on the GPU at the first
-later sample with less than 8 GiB of host memory in use, when the GPU holds more than 119,000 MiB:
+thinker is first loaded into host memory, which ends at the peak of host memory; its weights are on the GPU at the
+first later sample with less than 8 GiB of host memory in use, when the device holds 61,181 to 61,699 MiB:
 
-| Run | Start | Peak of host memory | Thinker on the GPU | First compilation (`compiling_s`) | Ready (`ready_s`) |
+| Run | Start | Peak of host memory | Weights on the GPU (host memory below 8 GiB) | First compilation (`compiling_s`) | Ready (`ready_s`) |
 |---|---|---|---|---|---|
-| smoke | 0 | 61.3 | 82.4 | 137.7 | 169.0 |
-| full | 0 | 56.6 | 75.6 | 131.2 | 159.0 |
-| full | 1 | 61.7 | 81.8 | 136.4 | 163.5 |
-| full | 2 | 86.9 | 118.0 | 178.2 | 209.5 |
+| smoke | 0 | 61.3 | 72.4 | 137.7 | 169.0 |
+| full | 0 | 56.6 | 67.1 | 131.2 | 159.0 |
+| full | 1 | 61.7 | 72.2 | 136.4 | 163.5 |
+| full | 2 | 86.9 | 104.9 | 178.2 | 209.5 |
+
+8 to 13 s after that sample (at 81.9, 75.1, 81.3 and 117.5 s) the device rises from one sample to the next by
+45,658 to 45,718 MiB, to about 119,800 MiB, while the host stays at 5.0 to 5.4 GiB. A step of that size comes once
+more before "ready" and a third time when the session starts (below), where it is the prefill of the persona. The
+two steps of the load fit the prefill and the second prefill of the authors' warm-up
+(`inference/thinker/engine.py`); that is a reading of their code and not a measured cause, but neither step is
+weights.
 
 `offline.load_s`, the second load of a start: the duration of the offline process minus the `wall_sec` of its
 session. The folder of the compiler's cache (`TORCHINDUCTOR_CACHE_DIR`, the same for both processes) held 39
@@ -308,8 +315,8 @@ Other facts from the runs:
 ## Reading
 
 - **Cold start.** 2.7 to 3.5 minutes where spec 07 and the plan assumed about 8. 57 to 87 s pass until the
-  thinker is in host memory, 19 to 31 s more until it is on the GPU, 55 to 60 s until the first compilation starts
-  and 27 to 31 s from there to "ready". The third start of the full run was slower in every phase, most of all in
+  thinker is in host memory, 10.5 to 18.0 s more until its weights are on the GPU, 64 to 73 s until the first
+  compilation starts and 27 to 31 s from there to "ready". The third start of the full run was slower in every phase, most of all in
   the first (83.8 s from the start of the server to the peak of host memory, against 53.7 and 58.6 s), and it used
   513.6 CPU seconds for the load against 282.3 and 301.9. It is the one start that Modal placed at OCI; whether
   that is the cause was not measured.
