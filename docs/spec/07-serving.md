@@ -127,7 +127,7 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 
 The mic stream is the clock of the session: sample `n` is due at `origin + n / 24000`, where `origin` is the
 smallest `arrival - first_sample / 24000` over the packets received so far (the packet that travelled fastest
-sets it).
+sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pacing.md`.
 
 - **Stale input.** The relay closes when the oldest sample that the engine has not read was due 400 ms ago. The
   delay counts wherever it arises: in the network, in a queue of the server, in an engine slower than real time.
