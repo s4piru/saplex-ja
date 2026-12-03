@@ -17,7 +17,15 @@ from saplex.text import charset
 
 ROOT = Path(__file__).resolve().parents[2]
 END = japanese.END
-TOKENS = {0: "はい。".encode(), 1: b"\xe3\x81", 2: b"\x82", 3: b"ok ", 4: "你好".encode(), 5: "　".encode()}
+TOKENS = {
+    0: "はい。".encode(),
+    1: b"\xe3\x81",
+    2: b"\x82",
+    3: b"ok ",
+    4: "你好".encode(),
+    5: "　".encode(),
+    6: "�".encode(),
+}
 
 
 def step(rows, seconds, **more):
@@ -87,11 +95,11 @@ def test_batched_writes_the_first_rows_and_then_whole_batches(monkeypatch):
 
     def write(rows):
         sizes.append(len(rows))
-        return [[row, END] if row % 2 else [row] * 3 for row in rows]
+        return [[row, END, japanese.PAD] if row % 3 else [row] * 3 for row in rows]
 
     ids, numbers = japanese.batched(list(range(50)), write, time.time() + 60)
     assert sizes == [8, 32, 10] and [row[0] for row in ids] == list(range(50))
-    assert numbers | {"seconds": 0} == {"rows": 50, "seconds": 0, "batch": 32, "peak": 0, "tokens": 125, "cut": 25}
+    assert numbers | {"seconds": 0} == {"rows": 50, "seconds": 0, "batch": 32, "peak": 0, "tokens": 117, "cut": 17}
     with pytest.raises(TimeoutError):
         japanese.batched(list(range(50)), write, time.time() - 1)
     assert sizes[3:] == [8]  # the deadline is read before every later batch
@@ -160,7 +168,7 @@ def test_stand_in_clips_are_read_like_the_clips_of_the_data_volume(tmp_path):
 
 
 def test_reply_numbers_count_the_replies_of_a_step():
-    written = [[0, END], [0, 5, END], [3, 0], [0, 4, END], [0, 1], [END], [0, END, 3, 4]]
+    written = [[0, END], [0, 5, END], [3, 0], [0, 4, END], [0, 1], [END], [0, END, 3, 4], [0, 6, END], [1, 0, 1]]
     assert [japanese.text(TOKENS, ids) for ids in written] == [
         "はい。",
         "はい。　",
@@ -169,16 +177,18 @@ def test_reply_numbers_count_the_replies_of_a_step():
         "はい。�",
         "",
         "はい。",
+        "はい。�",
+        "�はい。�",
     ]
     numbers = japanese.reply_numbers(TOKENS, written)
-    # The reply that was cut inside あ is counted without the open character: it has no disallowed one.
-    counted = ["はい。", "はい。　", "ok はい。", "はい。你好", "はい。", "", "はい。"]
+    # A reply that was cut inside あ is counted without the open character: it has no disallowed one.
+    counted = ["はい。", "はい。　", "ok はい。", "はい。你好", "はい。", "", "はい。", "はい。�", "はい。"]
     assert numbers == charset.reply_stats(counted) | {
         "blanks_only": 1,  # the ideographic space
-        "invalid": 1,  # the reply that was cut inside あ
+        "invalid": 2,  # the two replies cut inside あ, each once; not the one whose token spells U+FFFD
         "empty": 1,
     }
-    assert (numbers["replies"], numbers["disallowed"], numbers["chinese"]) == (7, 3, 1)
+    assert (numbers["replies"], numbers["disallowed"], numbers["chinese"]) == (9, 4, 1)
     alone = japanese.reply_numbers(TOKENS, [[1]])  # an open character alone is not an empty reply
     assert (alone["disallowed"], alone["invalid"], alone["empty"]) == (0, 1, 0)
 
