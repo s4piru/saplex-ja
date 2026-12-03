@@ -96,14 +96,20 @@ Audible response delay is about `(se_offset + 6) x 80 ms` plus decoding, network
 
 Inputs: `real[i]` (wanted frame per token), candidate boundaries `cand = {token index: tier}`
 (tier 1 = bunsetsu start, tier 2 = morpheme start), `sil_before[i]` (real silence >= 0.6 s before token i).
+A token never wants an earlier frame than the token before it: the planner first raises such a `real[i]` to
+`real[i-1]`, and "late" and "early" are counted from the raised frames.
 
-Dynamic programming over candidate boundaries; it always terminates.
+Dynamic programming over candidate boundaries; it always terminates. The first group starts on `real[0]`; a
+later group starts on the wanted frame of its first token, or after a gap of 1 frame if the group before it
+ends too late for that. `plan_groups` returns `(starts, first_frames, cost)`, the token index and the frame of
+the first token of every group, or `(None, None, reason)`.
 
 - Hard limits: a group head at most `lag_head = 1` frame late; any token at most `lag_tok = 2` frames late
   (still 1 frame before its sound); any token at most `adv_hard = 25` frames early.
 - Cost: `w_late` per late frame, `w_adv` per frame of advance beyond `adv_soft = 6`, `w_drop` per dropped tier-1
   boundary, `w_split` per tier-2 boundary used, `w_chain` per extra chained pause.
-- No solution: return a reason; the caller re-synthesizes slower or drops the utterance.
+- No solution: the reason is `empty`, `token lag` or `token too early`; the caller re-synthesizes slower or
+  drops the utterance.
 
 Weights and limits are starting values [Ext], tuned in M1 on real TTS timings.
 
@@ -123,7 +129,7 @@ versus fed tokens, consistency of what follows) are in `03-data-pipeline.md`.
 | I3 | SE is always followed by one forced (IGNORE, EPAD) frame |
 | I4 | `pause_m` occupies exactly m+1 frames and feeds PAD x m then EPAD (pause_0 feeds EPAD) |
 | I5 | Frames of a turn are contiguous and strictly increasing; tokens keep their order |
-| I6 | No token is more than `lag_tok` frames after `real[i]` |
+| I6 | No token is more than `lag_tok` frames after `real[i]` (as raised by the planner) |
 | I7 | The planner terminates on every input, including `real = [10, 11, 32]` with candidates {1, 2} |
 | I8 | Gaps of 1 to 60 frames are legal in both encodings (13, 14, 26, 27 and 40 are regression cases) |
 | I9 | Empty input and a turn that would start before frame 1 are rejected with a reason |
