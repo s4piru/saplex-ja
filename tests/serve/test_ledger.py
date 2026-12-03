@@ -195,6 +195,11 @@ def test_five_leases_wait_in_the_order_they_came_and_a_sixth_is_refused(ledger):
     assert late == Lease(late.id, "queued", 0, at(9 + QUEUE_S), 5)
     assert slot(ledger) == (holder.id, 1)
 
+    # The queue is as full while the slot is free, before the first of the queue has asked for it.
+    ledger.settle(holder.id, 9, at(10))
+    assert slot(ledger) == (None, 1)
+    assert take(ledger, 7, at(11)) == Refusal("full")
+
 
 def test_without_a_queue_a_lease_is_admitted_when_the_slot_is_free(store):
     ledger = open_ledger(store, queue=0)
@@ -519,6 +524,29 @@ class Fallible(sqlite3.Connection):
         if self.gone:
             raise sqlite3.OperationalError("the store is gone")
         super().commit()
+
+
+class Counting(sqlite3.Connection):
+    """A connection to the store that counts the commits of the ledger."""
+
+    commits = 0
+
+    def commit(self):
+        self.commits += 1
+        super().commit()
+
+
+def test_every_call_of_the_ledger_is_one_transaction(store):
+    ledger = Ledger(sqlite3.connect(store, factory=Counting), Limits(day_cents=1000, lease_seconds=LEASE_S))
+
+    first, second = take(ledger, 1, at()), take(ledger, 2, at(1))
+    ledger.poll(second.id, at(2), True)
+    ledger.activate(first.id, first.epoch, at(3))
+    ledger.cancel(second.id, at(4))
+    ledger.settle(first.id, 9, at(5))
+    ledger.reap(at(6))
+
+    assert ledger.db.commits == 7
 
 
 def test_a_transaction_that_does_not_commit_leaves_nothing_in_the_store(store):

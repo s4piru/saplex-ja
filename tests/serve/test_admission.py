@@ -457,7 +457,7 @@ def test_the_first_check_that_fails_answers(store):
     desk.open = True
     assert desk.post("key-2", bot="robot") == (403, {"reason": "bot"})
     assert desk.post("key-2") == (403, {"reason": "budget"})  # and not `quota`
-    desk.ledger.db.execute("UPDATE period SET billed_cents = 1 WHERE key = ?", (DAY,))
+    desk.ledger.db.execute("UPDATE period SET billed_cents = 1 WHERE key = ?", (MONTH,))
     desk.ledger.db.commit()
     assert desk.post("key-2") == (403, {"reason": "mismatch"})  # and not `budget`
     assert desk.leases() == 1
@@ -505,6 +505,10 @@ def test_a_body_may_have_4096_bytes_and_come_in_pieces(desk):
     longer = json.dumps({**GOOD, "key": "key-2"}).encode().ljust(6000)
     assert desk.call("POST", "/api/session", chunks=[longer[:4097], longer[4097:5000], longer[5000:]])[0] == 400
     assert desk.chunks == [longer[4097:5000], longer[5000:]] and desk.leases() == 1
+
+    # The limit holds too where a piece ends exactly at it and more is to come.
+    assert desk.call("POST", "/api/session", chunks=[longer[:4096], longer[4096:]]) == (400, {"reason": "request"})
+    assert desk.leases() == 1
 
 
 def test_what_is_no_session_and_no_route_is_unknown(desk):
@@ -581,10 +585,11 @@ def test_delete_leaves_a_conversation_that_runs(desk):
 
 def test_a_ticket_is_good_for_60_s(desk):
     session = desk.visitor(1)
-    ticket = desk.ticket(session)  # made 2 s after T0
+    desk.wait(0.75)
+    ticket = desk.ticket(session)  # made 2.75 s after T0: it expires 60 s after the second in which it was made
     assert ticket == sign(session["id"], 1, EXPIRY + 2)
 
-    desk.wait(60)
+    desk.wait(59.25)
     assert desk.app.redeem(ticket) is None and desk.get(session)[1]["state"] == "ready"
     desk.wait(-0.001)
     assert desk.app.redeem(ticket) == Grant(session["id"], 1, 180.0)
@@ -666,18 +671,18 @@ def test_a_ticket_that_admission_did_not_make_is_not_redeemed(desk, monkeypatch)
     assert desk.app.redeem(ticket) == Grant(session["id"], 1, 180.0)
 
 
+@pytest.mark.parametrize(("held", "billed"), [(120, 11), (120.001, 12)])
 @pytest.mark.parametrize("reason", ["end", "deadline", "silence", "disconnect", "engine", "error"])
-def test_a_session_is_billed_the_time_for_which_its_lease_held_the_slot(desk, reason):
+def test_a_session_is_billed_the_time_for_which_its_lease_held_the_slot(desk, reason, held, billed):
     session = desk.visitor(1)
-    desk.wait(118)
-    grant = desk.app.redeem(desk.ticket(session))  # the engine started cold: the ticket is 120 s after the claim
+    desk.wait(held - 2)
+    grant = desk.app.redeem(desk.ticket(session))  # the engine started cold: the ticket is `held` s after the claim
 
-    # The connection fails in the moment it is made. The 120 s are billed all the same: 330 s, a cent for every 30 s.
-    # A millisecond more would be a cent more.
+    # The connection fails in the moment it is made. The time is billed all the same, with the 210 s that follow it,
+    # a cent for every 30 s: 120 s are 11 cents, and a millisecond more is a cent more.
     desk.app.ended(grant.lease, reason, 0.0)
 
-    assert (cost(120), cost(120.001)) == (11, 12)
-    assert books(desk.ledger) == {DAY: (0, 11), MONTH: (0, 11)} and slot(desk.ledger) == (None, 1)
+    assert books(desk.ledger) == {DAY: (0, billed), MONTH: (0, billed)} and slot(desk.ledger) == (None, 1)
     assert desk.get(session)[1]["state"] == "ended"
     assert desk.visitor(2)["state"] == "ready"  # the slot is free and the books agree
 
