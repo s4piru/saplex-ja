@@ -67,7 +67,7 @@ flowchart LR
 | `saplex.text` | Character classes, kana and mora, bunsetsu and morpheme boundaries | `fugashi` |
 | `saplex.align` | Aligner wrappers, spelling-reading-token mapping, token onsets | `saplex.text` |
 | `saplex.datagen` | Prompts, text generation, TTS, timeline, quality gates, shards | `stream`, `text`, `align` |
-| `saplex.model` | Thinker wrapper (adapters, LoRA, rows), talker build and transplant | `torch`, `transformers`, `moshi` |
+| `saplex.model` | Thinker wrapper (adapters, LoRA, rows), talker build and transplant | `torch`, `transformers`, `moshi`, `safetensors` |
 | `saplex.train` | Datasets, losses, trainer, per-stage configs | `model`, `stream` |
 | `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
 | `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters |
@@ -79,6 +79,10 @@ Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-l
 `cloud` never imports the provider's client: a script that defines a cloud job does (`pip install -e ".[cloud]"`,
 which needs Python 3.11 or newer because the Modal client 1.7 does not install on 3.10), so the tests of `cloud`
 need neither the client nor an account.
+In `model`, the modules that only handle names, shapes and report text (`talker_keys`, `talker_report`) import
+nothing heavy and CI tests them. The modules that build or run a model (`talker_build`, `talker_bench`) import
+`torch`, `moshi` and `safetensors` (`pip install -e ".[moshi]"`); their tests carry the marker `moshi`, which the
+default run deselects (`docs/decisions/0005-torch-tests.md`).
 
 ## Repository layout
 
@@ -113,8 +117,9 @@ file; its `revision` and `size` are kept for the download and the report and are
   `code.json` pins `third_party/awaken`, so a fresh clone needs `git submodule update --init` first: a submodule
   that was not fetched is reported as missing.
 - A cloud job that loads a model calls `verify` with `models.json` and the mounted volume before it loads
-  anything, and stops if a line comes back. The fetch job is the exception: it writes the files that `models.json`
-  records.
+  anything, and stops if a line comes back. A job that reads only some of the pinned files may give `verify` a lock
+  that holds only their records (a pass over the whole volume reads about 110 GB). The fetch job is the exception:
+  it writes the files that `models.json` records.
 - `scripts/fetch_models.py` writes `models.json` from what its fetch job hashed on the volume. Its second command
   runs `verify` in a function that mounts the volume: `modal run scripts/fetch_models.py::verify`.
 
@@ -134,6 +139,7 @@ and its GiB of memory (`tests/test_locks.py` checks each one).
 | `MOUNT` | `/models` |
 | `HF_HOME` | `/models/huggingface`: a Hugging Face cache, so a path of `models.json` is `huggingface/hub/models--<org>--<name>/snapshots/<commit>/<file>` |
 | `MODELS` | model repository -> pinned commit; `ONLY` names the files of a repository that is not taken whole |
+| `RUNS`, `RUNS_MOUNT` | `saplex-runs`, mounted at `/runs`: the volume a job writes to, below `/runs/<TASK-ID>/<run id>/` (attempt markers, outputs larger than a return value) |
 
 `refs/main` of every repository in the cache holds its pinned commit. A job that loads a model mounts the volume
 read-only and sets `HF_HOME` to the value above and `HF_HUB_OFFLINE=1`; a library that asks for the branch `main`
