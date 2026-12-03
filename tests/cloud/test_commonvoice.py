@@ -173,13 +173,14 @@ def test_store_writes_nothing_when_a_chosen_clip_is_not_in_the_archive(tmp_path)
     assert not (tmp_path / "root").exists()
 
 
-def test_a_clip_name_that_is_a_path_is_not_used(tmp_path):
-    test = [dict(ROWS[0], path="../" + ROWS[0]["path"]), *ROWS[1:]]
+@pytest.mark.parametrize("path", ["../" + ROWS[0]["path"], "README.md", ROWS[0]["path"] + ".txt"])
+def test_a_path_that_is_not_the_name_of_a_clip_is_not_used(tmp_path, path):
+    test = [dict(ROWS[0], path=path), *ROWS[1:]]
     assert test[0] in commonvoice.select(test, 200)
     archive = make_archive(tmp_path / "archive.tar.gz", True, test)
     with pytest.raises(RuntimeError, match="200 rows chosen, 199 of their clips are in the archive"):
         commonvoice.store(archive, tmp_path / "root", lambda: None)
-    assert not list(tmp_path.rglob("*.mp3"))
+    assert not (tmp_path / "root").exists()
 
 
 class Dropped(io.BytesIO):
@@ -411,7 +412,23 @@ def test_second_attempt_of_a_download_asks_the_platform_for_nothing(job):
     assert job.requests == []
 
 
-def test_download_asks_the_platform_for_nothing_after_the_deadline(job):
+def test_download_asks_the_platform_for_nothing_after_the_deadline(job, tmp_path):
     with pytest.raises(TimeoutError):
         commonvoice.download("run-1", time.time() - 1, KEY, lambda: None)
     assert job.requests == []
+    assert (tmp_path / "data" / "common-voice-27.0-ja" / "runs" / "run-1").exists()  # the attempt is taken first
+
+
+def test_download_keeps_no_clip_when_the_deadline_passes_during_the_fetch(job, monkeypatch, tmp_path):
+    now, fetch = [0.0], commonvoice.fetch_archive
+
+    def slow(key, dest):  # the fetch ends at the deadline
+        fetch(key, dest)
+        now[0] = 100.0
+
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    monkeypatch.setattr(commonvoice, "fetch_archive", slow)
+    with pytest.raises(TimeoutError):
+        commonvoice.download("run-1", 100.0, KEY, lambda: None)
+    assert len(job.requests) == 2
+    assert not (tmp_path / "data" / "common-voice-27.0-ja" / "clips").exists()
