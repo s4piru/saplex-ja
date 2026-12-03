@@ -17,7 +17,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M0-10 | Run the upstream English demo and measure it | M0-09 | todo | |
 | M0-11 | Format diagnosis on the released model | M0-10, M0-05 | todo | |
 | M0-12 | Japanese behavior of the frozen model | M0-09, M0-06 | todo | |
-| M0-13 | Talker weight transplant audit | M0-09 | todo | |
+| M0-13 | Talker weight transplant audit | M0-09 | done | #38 |
 | M0-14 | M0 gate review | M0-05, M0-07, M0-11, M0-12, M0-13 | todo | |
 | M1-01 | Data schemas and manifest | M0-14 | todo | |
 | M1-02 | Text generation with saved token IDs | M1-01 | todo | |
