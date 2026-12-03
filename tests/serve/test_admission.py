@@ -1,0 +1,647 @@
+"""Tests of admission: its HTTP API, its tickets and its seam to the relay (docs/spec/07-serving.md).
+
+A test drives the ASGI interface of the app as a server does for one request: no socket, no network. The ledger is a
+SQLite file of the test, the clock is a value that the test moves, and whatever a deployment passes in (the bot check,
+the opening hours, the engine) is in the hands of the test.
+"""
+
+import asyncio
+import hmac
+import inspect
+import json
+import logging
+import math
+import sqlite3
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from test_ledger import DAY, MONTH, T0, Fallible, books, slot
+from test_relay import ORIGIN, Browser, told
+
+from saplex.serve import admission as admission_module
+from saplex.serve import ledger as ledger_module
+from saplex.serve.admission import Admission
+from saplex.serve.engines.fake import FakeEngine
+from saplex.serve.ledger import Ledger, Limits
+from saplex.serve.protocol import pack_control
+from saplex.serve.relay import Grant, relay_app
+
+SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md"
+KEY, SALT = b"a made-up key for the tickets", b"a made-up salt"
+ADDRESS = "203.0.113.7"
+LEASE_S = 420.0  # the seconds of a lease in these tests: a cold start of 180 s, the ticket and the session
+RESERVED = 21  # cost(LEASE_S)
+EXPIRY = int(T0.timestamp()) + 60  # of a ticket made at T0
+GOOD = {"key": "key-1", "bot": "human"}  # the body of a POST that is admitted
+
+
+def cost(seconds):
+    """A cent for every 30 s begun, of the seconds for which the engine is held and of 210 s that follow them."""
+    return math.ceil((seconds + 210) / 30)
+
+
+class Desk:
+    """Admission on the ledger in a file, with everything that a deployment passes in under the control of the test."""
+
+    def __init__(self, store, cost=cost, factory=sqlite3.Connection, **limits):
+        self.time = T0  # the wall clock
+        self.open = True  # the opening hours and the kill switch
+        self.ready = False  # the engine
+        self.asked = []  # what `is_open` and `bot_check` were asked
+        self.warmed = []  # for every call of `warm`: the holder of the slot and its state, as the witness sees them
+        self.witness = sqlite3.connect(store)  # a second connection: it sees what is committed and nothing else
+        limits = Limits(**{"day_cents": 1000, "lease_seconds": LEASE_S, **limits})
+        self.ledger = Ledger(sqlite3.connect(store, factory=factory), limits)
+        self.app = Admission(
+            self.ledger,
+            key=KEY,
+            salt=SALT,
+            origins={ORIGIN},
+            cost=cost,
+            bot_check=self.bot_check,
+            is_open=self.is_open,
+            warm=self.warm,
+            now=lambda: self.time,
+        )
+
+    def is_open(self, at):
+        self.asked.append(at)
+        return self.open
+
+    def bot_check(self, token):
+        self.asked.append(token)
+        return token == "human"
+
+    def warm(self):
+        holder = "SELECT lease.id, lease.state FROM slot JOIN lease ON lease.id = slot.lease_id"
+        self.warmed.append(self.witness.execute(holder).fetchone())
+        return self.ready
+
+    def wait(self, seconds):
+        self.time += timedelta(seconds=seconds)
+
+    async def request(self, method, path, body=None, *, origin=ORIGIN, address=ADDRESS, chunks=None):
+        """Send one request and return the status and the body of the answer. Its headers are kept in `headers`,
+        and the pieces of the body that the app did not read in `chunks`."""
+        self.chunks = [json.dumps(body).encode() if body is not None else b""] if chunks is None else list(chunks)
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": self.chunks.pop(0), "more_body": bool(self.chunks)}
+
+        async def send(event):
+            sent.append(event)
+
+        headers = [(b"host", b"api.example")] + ([(b"origin", origin.encode())] if origin is not None else [])
+        scope = {"type": "http", "method": method, "path": path, "headers": headers, "client": (address, 50000)}
+        await self.app(scope, receive, send)
+        start, end = sent
+        assert start["type"] == "http.response.start" and end["type"] == "http.response.body"
+        self.headers = dict(start["headers"])
+        return start["status"], json.loads(end["body"])
+
+    def call(self, method, path, body=None, **how):
+        return asyncio.run(self.request(method, path, body, **how))
+
+    def post(self, key="key-1", bot="human", **how):
+        return self.call("POST", "/api/session", {"key": key, "bot": bot}, **how)
+
+    def get(self, session):
+        return self.call("GET", "/api/session/" + session["id"])
+
+    def delete(self, session):
+        return self.call("DELETE", "/api/session/" + session["id"])
+
+    def visitor(self, n):
+        """Admit visitor `n`, who comes from an address of their own, and return the session."""
+        status, session = self.post(f"key-{n}", address=f"198.51.100.{n}")
+        assert status == 202
+        return session
+
+    def arrive(self, *ns):
+        """Admit these visitors, each a second after the one before, and return their sessions."""
+        sessions = []
+        for n in ns:
+            sessions.append(self.visitor(n))
+            self.wait(1)
+        return sessions
+
+    def ticket(self, session):
+        """Let the engine be ready 2 s from now, and return the ticket that a GET gives then."""
+        self.ready = True
+        self.wait(2)
+        return self.get(session)[1]["ticket"]
+
+    def leases(self):
+        """The number of leases that are committed to the store."""
+        return self.witness.execute("SELECT COUNT(*) FROM lease").fetchone()[0]
+
+
+@pytest.fixture
+def desk(store):
+    return Desk(store)
+
+
+def sign(lease_id, epoch, expiry, key=KEY):
+    """A ticket as spec 07 writes it, made here and not by the code under test."""
+    body = f"{lease_id}.{epoch}.{expiry}"
+    return body + "." + hmac.new(key, body.encode(), "sha256").hexdigest()
+
+
+def test_spec_07_shows_the_interface_of_admission_as_the_code_declares_it():
+    section = SPEC_07.read_text(encoding="utf-8").split("### Admission interface\n")[1]
+    block = section.split("```python\n")[1].split("```")[0]
+    assert block.startswith("class Admission:\n") and block.endswith(") -> None:\n")
+    assert block in Path(inspect.getsourcefile(Admission)).read_text(encoding="utf-8")
+
+
+def test_a_visitor_is_admitted_waits_for_the_engine_talks_and_is_billed(desk, caplog):
+    caplog.set_level(logging.DEBUG)
+    status, session = desk.post()
+    lease_id = session["id"]
+
+    # The slot is free: the visitor holds it at once, and the engine has been asked to start.
+    assert (status, session) == (202, {"id": lease_id, "state": "starting"})
+    assert desk.warmed == [(lease_id, "reserved")] and desk.asked == [T0, "human"]
+    assert slot(desk.ledger) == (lease_id, 1) and books(desk.ledger) == {DAY: (RESERVED, 0), MONTH: (RESERVED, 0)}
+    desk.wait(2)
+    assert desk.get(session) == (200, {"id": lease_id, "state": "starting"}) and len(desk.warmed) == 2
+
+    # The engine is ready: the next GET carries a ticket, which binds the lease, its epoch and 60 s from now.
+    desk.ready = True
+    desk.wait(2)
+    ticket = sign(lease_id, 1, EXPIRY + 4)
+    assert desk.get(session) == (200, {"id": lease_id, "state": "ready", "ticket": ticket})
+
+    desk.wait(1)
+    grant = desk.app.redeem(ticket)
+    assert grant == Grant(lease_id, 1, 180.0) and desk.ledger.slot_epoch() == grant.epoch
+    assert desk.get(session) == (200, {"id": lease_id, "state": "active"})
+    assert len(desk.warmed) == 3  # a session that has begun asks the engine for nothing
+
+    # The relay ends the session 95 s later. The lease held the slot for 100 s: 310 s at a cent for every 30 s.
+    desk.wait(95)
+    desk.app.ended(grant.lease, "end", 95.0)
+    assert desk.get(session) == (200, {"id": lease_id, "state": "ended"})
+    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, 11), MONTH: (0, 11)}
+    assert f"lease {lease_id} ended after 95.0 s of session: end" in caplog.text
+
+    # No key, no ticket and no address is in the log.
+    assert not any(secret in caplog.text for secret in (KEY.decode(), SALT.decode(), ticket, ADDRESS))
+
+
+class Seeds(FakeEngine):
+    """The fake engine, which notes the seed of every conversation that the relay starts."""
+
+    def __init__(self):
+        self.seeds = []
+
+    def start(self, seed):
+        self.seeds.append(seed)
+        super().start(seed)
+
+
+def test_a_ticket_of_admission_opens_a_session_of_the_relay_and_the_relay_settles_it(desk):
+    """Admission, the ledger and the relay with the fake engine, joined as a deployment joins them."""
+    engine = Seeds()
+    relay = relay_app(
+        engine,
+        revision="r1",
+        token_text=str,
+        origins={ORIGIN},
+        redeem=desk.app.redeem,
+        slot_epoch=desk.ledger.slot_epoch,
+        ended=desk.app.ended,
+    )
+    desk.ready = True
+
+    async def visit():
+        without = Browser(relay)  # a connection without a ticket of admission
+        without.hello(sign("no such lease", 1, EXPIRY, key=b"another key"))
+        assert told(await without.closed()) == [{"type": "closed", "reason": "ticket"}]
+
+        status, session = await desk.request("POST", "/api/session", GOOD)
+        assert status == 202 and session["state"] == "ready" and engine.seeds == []
+        browser = Browser(relay)
+        browser.hello(session["ticket"])
+        while len(browser.events) < 2:  # the accept and `ready`
+            await asyncio.sleep(0)
+        assert await desk.request("GET", "/api/session/" + session["id"]) == (
+            200,
+            {"id": session["id"], "state": "active"},
+        )
+        desk.wait(100)
+        browser.text(pack_control("end"))
+        first = told(await browser.closed())
+
+        again = Browser(relay)  # the ticket a second time
+        again.hello(session["ticket"])
+        return session, first, told(await again.closed())
+
+    session, (ready, closed), again = asyncio.run(visit())
+
+    assert (ready["type"], ready["engine"], ready["revision"]) == ("ready", "fake", "r1")
+    assert ready["deadline"] == pytest.approx(180, abs=1) and closed == {"type": "closed", "reason": "end"}
+    assert again == [{"type": "closed", "reason": "ticket"}]
+    assert engine.seeds == [1]  # one session reached the engine, with the epoch of its lease as the seed
+    assert desk.get(session) == (200, {"id": session["id"], "state": "ended"})
+    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, 11), MONTH: (0, 11)}
+
+
+def test_the_engine_is_asked_to_start_only_for_a_lease_whose_claim_of_the_slot_is_committed(desk):
+    # `desk.warmed` holds what a second connection to the store saw each time the engine was asked to start.
+    first, second = desk.arrive(1, 2)
+    assert desk.warmed == [(first["id"], "reserved")]  # nobody asked for the visitor who waits
+
+    desk.wait(2)
+    assert desk.get(second) == (200, {"id": second["id"], "state": "queued", "position": 1})
+    assert desk.delete(first) == (200, {"id": first["id"], "state": "ended"})
+    assert desk.warmed == [(first["id"], "reserved")]
+
+    # The GET that gives the slot to the second visitor asks for it, when the claim is in the store.
+    desk.ready = True
+    desk.wait(2)
+    assert desk.get(second)[1]["state"] == "ready"
+    assert desk.warmed == [(first["id"], "reserved"), (second["id"], "reserved")]
+
+
+def test_a_claim_of_the_slot_that_does_not_commit_starts_nothing_and_gives_no_ticket(store):
+    desk = Desk(store, factory=Fallible)
+    desk.ready = True
+    desk.ledger.db.gone = True
+
+    with pytest.raises(sqlite3.OperationalError, match="the store is gone"):
+        desk.post()
+    assert desk.warmed == [] and desk.leases() == 0
+
+    # The same for a visitor who waited: the GET that would give the slot fails with the store.
+    desk.ledger.db.gone = False
+    first, second = desk.arrive(1, 2)
+    desk.delete(first)
+    desk.ledger.db.gone = True
+    with pytest.raises(sqlite3.OperationalError, match="the store is gone"):
+        desk.get(second)
+    assert desk.warmed == [(first["id"], "reserved")]
+    assert desk.witness.execute("SELECT lease_id FROM slot").fetchone() == (None,)
+
+
+def test_no_ticket_is_redeemed_for_a_lease_that_does_not_hold_the_slot_in_the_store(store, monkeypatch):
+    desk = Desk(store, factory=Fallible)
+    ids = iter(["rolled-back", "holder", "waiting"])
+    monkeypatch.setattr(ledger_module.secrets, "token_urlsafe", lambda nbytes: next(ids))
+    desk.ledger.db.gone = True
+    with pytest.raises(sqlite3.OperationalError, match="the store is gone"):
+        desk.post("key-0")
+    desk.ledger.db.gone = False
+    desk.arrive(1, 2)
+    assert slot(desk.ledger) == ("holder", 1) and desk.leases() == 2
+
+    # Every one of these tickets has a good MAC: the key is not what stops them.
+    assert desk.app.redeem(sign("never-reserved", 1, EXPIRY)) is None
+    assert desk.app.redeem(sign("rolled-back", 1, EXPIRY)) is None  # its reserve did not commit
+    assert desk.app.redeem(sign("waiting", 0, EXPIRY)) is None and desk.app.redeem(sign("waiting", 1, EXPIRY)) is None
+    assert desk.app.redeem(sign("holder", 2, EXPIRY)) is None  # not the epoch of its claim
+    assert desk.app.redeem(sign("holder", 1, EXPIRY)) == Grant("holder", 1, 180.0)
+
+
+def test_visitors_wait_in_a_queue_that_moves_when_its_first_asks(desk):
+    first, second, third = desk.arrive(1, 2, 3)
+    assert first == {"id": first["id"], "state": "starting"}
+    assert second == {"id": second["id"], "state": "queued", "position": 1}
+    assert third == {"id": third["id"], "state": "queued", "position": 2}
+
+    desk.wait(2)
+    desk.delete(first)
+    assert desk.get(third) == (200, {"id": third["id"], "state": "queued", "position": 2})  # not its turn
+    assert desk.get(second) == (200, {"id": second["id"], "state": "starting"})
+    assert desk.get(third) == (200, {"id": third["id"], "state": "queued", "position": 1})
+
+    # A visitor who does not ask for 30 s has left.
+    desk.wait(30)
+    assert desk.get(third) == (200, {"id": third["id"], "state": "ended"})
+    assert desk.get(second) == (200, {"id": second["id"], "state": "starting"})
+
+
+def test_a_post_with_the_same_key_gives_the_same_session(desk):
+    status, session = desk.post("key-1")
+    desk.wait(1)
+
+    assert desk.post("key-1") == (202, session) and desk.leases() == 1
+    assert books(desk.ledger) == {DAY: (RESERVED, 0), MONTH: (RESERVED, 0)}
+
+
+def test_admission_is_closed_outside_the_opening_hours_and_by_the_kill_switch(desk):
+    before = desk.visitor(1)
+    desk.asked.clear()
+    desk.open = False
+    desk.wait(5)
+
+    assert desk.post("key-2", bot="robot") == (403, {"reason": "closed"})
+    assert desk.asked == [T0 + timedelta(seconds=5)]  # `is_open` got the time, and the bot check was not asked
+    assert desk.leases() == 1
+
+    # A session that was admitted before runs on.
+    desk.ready = True
+    assert desk.get(before)[1]["state"] == "ready"
+
+
+def test_a_visitor_who_fails_the_bot_check_is_refused(desk):
+    assert desk.post(bot="robot") == (403, {"reason": "bot"})
+    assert desk.asked == [T0, "robot"] and desk.warmed == [] and desk.leases() == 0
+
+
+def test_an_address_gets_two_sessions_a_day_and_the_ledger_keeps_only_its_hash(desk, store):
+    desk.post("key-1")
+    desk.post("key-2")
+
+    assert desk.post("key-3") == (403, {"reason": "quota"})
+    assert desk.post("key-3", address="203.0.113.8")[0] == 202
+
+    hashes = [hmac.new(SALT, address.encode(), "sha256").hexdigest() for address in (ADDRESS, "203.0.113.8")]
+    kept = desk.witness.execute("SELECT visitor_hash FROM lease ORDER BY request_key").fetchall()
+    assert kept == [(hashes[0],), (hashes[0],), (hashes[1],)]
+    assert b"203.0.113" not in store.read_bytes()  # no address is anywhere in the store
+
+
+def test_a_reservation_above_the_cap_is_refused(store):
+    desk = Desk(store, day_cents=2 * RESERVED - 1)
+    desk.visitor(1)
+
+    assert desk.post("key-2") == (403, {"reason": "budget"})
+    assert books(desk.ledger) == {DAY: (RESERVED, 0), MONTH: (RESERVED, 0)}
+
+
+def test_a_seventh_visitor_finds_the_queue_full(desk):
+    sessions = desk.arrive(*range(6))
+    assert [session.get("position") for session in sessions] == [None, 1, 2, 3, 4, 5]
+
+    assert desk.post("key-6", address="198.51.100.6") == (403, {"reason": "full"})
+
+
+def test_books_that_do_not_agree_close_admission(desk):
+    session = desk.visitor(1)
+    desk.ledger.db.execute("UPDATE period SET billed_cents = 1 WHERE key = ?", (MONTH,))
+    desk.ledger.db.commit()
+
+    assert desk.post("key-2") == (403, {"reason": "mismatch"})
+    assert desk.get(session) == (200, {"id": session["id"], "state": "starting"})
+
+
+def test_the_first_check_that_fails_answers(store):
+    # After the first session the cap of the day is reached and the address has had its session of the day.
+    desk = Desk(store, day_cents=RESERVED, visitor_sessions=1)
+    desk.post("key-1")
+    desk.open = False
+    desk.asked.clear()
+
+    assert desk.post("key-2", bot="robot", origin="https://evil.example") == (403, {"reason": "origin"})
+    assert desk.call("POST", "/api/session", {"key": "key-2"}) == (400, {"reason": "request"})
+    assert desk.asked == []
+    assert desk.post("key-2", bot="robot") == (403, {"reason": "closed"})
+    desk.open = True
+    assert desk.post("key-2", bot="robot") == (403, {"reason": "bot"})
+    assert desk.post("key-2") == (403, {"reason": "budget"})  # and not `quota`
+    desk.ledger.db.execute("UPDATE period SET billed_cents = 1 WHERE key = ?", (DAY,))
+    desk.ledger.db.commit()
+    assert desk.post("key-2") == (403, {"reason": "mismatch"})  # and not `budget`
+    assert desk.leases() == 1
+
+
+def test_the_quota_is_checked_before_the_queue(store):
+    desk = Desk(store, visitor_sessions=1, queue=0)
+    desk.post("key-1")
+
+    assert desk.post("key-2") == (403, {"reason": "quota"})
+    assert desk.post("key-2", address="203.0.113.8") == (403, {"reason": "full"})
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"not json",
+        b"\xff\xfe",
+        b"[" * 4000,
+        b"null",
+        b'["key-1", "human"]',
+        b'{"key": "key-1"}',
+        b'{"bot": "human"}',
+        b'{"key": "key-1", "bot": "human", "more": 1}',
+        b'{"key": 1, "bot": "human"}',
+        b'{"key": "key-1", "bot": null}',
+        b'{"key": "", "bot": "human"}',
+        json.dumps({**GOOD, "key": "k" * 65}).encode(),
+        b'{"key": "\\u9375", "bot": "human"}',
+        b'{"key": "\\ud800", "bot": "human"}',
+        json.dumps(GOOD).encode().ljust(4097),
+    ],
+)
+def test_a_post_whose_body_is_not_the_request_is_refused(desk, body):
+    assert desk.call("POST", "/api/session", chunks=[body]) == (400, {"reason": "request"})
+    assert desk.asked == [] and desk.warmed == [] and desk.leases() == 0
+
+
+def test_a_body_may_have_4096_bytes_and_come_in_pieces(desk):
+    body = json.dumps({**GOOD, "key": "k" * 64}).encode().ljust(4096)
+    assert desk.call("POST", "/api/session", chunks=[body[:7], b"", body[7:4000], body[4000:]])[0] == 202
+
+    # A body that is too long is refused as soon as one byte too many has come: the rest is not read.
+    longer = json.dumps({**GOOD, "key": "key-2"}).encode().ljust(6000)
+    assert desk.call("POST", "/api/session", chunks=[longer[:4097], longer[4097:5000], longer[5000:]])[0] == 400
+    assert desk.chunks == [longer[4097:5000], longer[5000:]] and desk.leases() == 1
+
+
+def test_what_is_no_session_and_no_route_is_unknown(desk):
+    session = desk.visitor(1)
+    unknown = (404, {"reason": "unknown"})
+
+    assert desk.call("GET", "/api/session/no-such-session") == unknown
+    assert desk.call("DELETE", "/api/session/no-such-session") == unknown
+    assert desk.call("GET", "/api/session/") == unknown and desk.call("GET", "/api/session") == unknown
+    assert desk.call("GET", "/") == unknown and desk.call("PUT", "/api/session/" + session["id"]) == unknown
+    assert desk.call("POST", "/api/session/" + session["id"], GOOD) == unknown
+    assert desk.call("DELETE", "/api/session", GOOD) == unknown
+    assert desk.get(session) == (200, session) and desk.leases() == 1  # none of them touched the session
+
+
+@pytest.mark.parametrize("origin", [None, "", "https://evil.example", ORIGIN + ".evil.example", ORIGIN.upper(), "null"])
+def test_a_request_from_another_origin_is_refused(desk, origin):
+    session = desk.visitor(1)
+    desk.asked.clear()
+    path = "/api/session/" + session["id"]
+
+    for method, to in [("POST", "/api/session"), ("GET", path), ("DELETE", path), ("OPTIONS", path)]:
+        assert desk.call(method, to, {"key": "key-2", "bot": "human"}, origin=origin) == (403, {"reason": "origin"})
+        assert b"access-control-allow-origin" not in desk.headers
+    assert desk.asked == [] and len(desk.warmed) == 1
+    assert desk.get(session) == (200, session) and desk.leases() == 1  # nothing was reserved or cancelled
+
+
+def test_an_answer_lets_the_page_on_its_origin_read_it_and_is_not_kept(desk):
+    always = {b"content-type": b"application/json", b"cache-control": b"no-store"}
+    allowed = {
+        **always,
+        b"access-control-allow-origin": ORIGIN.encode(),
+        b"access-control-allow-methods": b"POST, GET, DELETE",
+        b"access-control-allow-headers": b"content-type",
+        b"vary": b"origin",
+    }
+
+    assert desk.call("OPTIONS", "/api/session") == (200, {}) and desk.headers == allowed
+    status, session = desk.post()
+    assert status == 202 and desk.headers == allowed
+    assert desk.call("OPTIONS", "/api/session/" + session["id"]) == (200, {}) and desk.headers == allowed
+    assert desk.get(session)[0] == 200 and desk.headers == allowed
+    assert desk.post("key-2", bot="robot")[0] == 403 and desk.headers == allowed
+    assert desk.call("GET", "/")[0] == 404 and desk.headers == allowed
+    assert desk.call("GET", "/", origin="https://evil.example")[0] == 403 and desk.headers == always
+    assert desk.asked == [T0, "human", T0, "robot"] and len(desk.warmed) == 2  # an OPTIONS asks for nothing
+
+
+def test_delete_cancels_a_session_that_has_not_begun(desk):
+    holder, waiting = desk.arrive(1, 2)
+    ticket = desk.ticket(holder)
+
+    # In the queue: the place is given up and nothing is billed.
+    assert desk.delete(waiting) == (200, {"id": waiting["id"], "state": "ended"})
+    assert books(desk.ledger) == {DAY: (RESERVED, 0), MONTH: (RESERVED, 0)}
+
+    # With the slot: it is given up, the ticket is void, and the whole reservation is billed.
+    assert desk.delete(holder) == (200, {"id": holder["id"], "state": "ended"})
+    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, RESERVED), MONTH: (0, RESERVED)}
+    assert desk.app.redeem(ticket) is None
+    assert desk.delete(holder) == (200, {"id": holder["id"], "state": "ended"})  # and once more: nothing changes
+    assert books(desk.ledger) == {DAY: (0, RESERVED), MONTH: (0, RESERVED)}
+
+
+def test_delete_leaves_a_conversation_that_runs(desk):
+    session = desk.visitor(1)
+    grant = desk.app.redeem(desk.ticket(session))
+
+    assert desk.delete(session) == (200, {"id": session["id"], "state": "active"})
+    assert slot(desk.ledger) == (session["id"], 1) and desk.ledger.slot_epoch() == grant.epoch
+
+
+def test_a_ticket_is_good_for_60_s(desk):
+    session = desk.visitor(1)
+    ticket = desk.ticket(session)  # made 2 s after T0
+    assert ticket == sign(session["id"], 1, EXPIRY + 2)
+
+    desk.wait(60)
+    assert desk.app.redeem(ticket) is None and desk.get(session)[1]["state"] == "ready"
+    desk.wait(-0.001)
+    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 180.0)
+
+
+def test_a_ticket_opens_one_session_also_after_a_restart(desk, store):
+    session = desk.visitor(1)
+    first, second = desk.ticket(session), desk.ticket(session)
+    assert first != second  # every GET of a session that is ready gives a new ticket
+
+    assert desk.app.redeem(second) == Grant(session["id"], 1, 180.0)
+    assert desk.app.redeem(second) is None
+    assert desk.app.redeem(first) is None  # the other ticket of the lease is void too
+
+    # The process starts again: other connections to the store, another app, the same key.
+    again = Desk(store)
+    again.time = desk.time
+    assert again.app.redeem(first) is None and again.app.redeem(second) is None
+    assert again.get(session) == (200, {"id": session["id"], "state": "active"})
+
+
+def test_a_ticket_that_is_redeemed_late_opens_a_shorter_session(desk):
+    session = desk.visitor(1)
+    desk.wait(298)
+    ticket = desk.ticket(session)  # the engine took 300 s to start, where the lease allows it 180 s
+
+    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 120.0)
+
+
+def test_the_ticket_of_a_lease_whose_seconds_are_over_is_void(desk):
+    session = desk.visitor(1)
+    desk.wait(LEASE_S - 3)
+    ticket = desk.ticket(session)  # 1 s before the deadline of the lease
+    desk.wait(1)
+
+    assert desk.app.redeem(ticket) is None
+    assert desk.get(session) == (200, {"id": session["id"], "state": "ended"})
+    assert books(desk.ledger) == {DAY: (0, RESERVED), MONTH: (0, RESERVED)}  # the engine was started: it is billed
+
+
+def test_a_ticket_that_admission_did_not_make_is_not_redeemed(desk, monkeypatch):
+    session = desk.visitor(1)
+    ticket = desk.ticket(session)
+    lease_id, epoch, expiry, mac = ticket.split(".")
+    forged = [
+        "",
+        ".",
+        "...",
+        "ticket-1",
+        mac,
+        f"{lease_id}.{epoch}.{expiry}",
+        f"{lease_id}.{epoch}.{expiry}.",
+        f"{lease_id}.{epoch}.{expiry}.{mac[:-1]}",
+        f"{lease_id}.{epoch}.{expiry}.{mac}0",
+        f"{lease_id}.{epoch}.{expiry}.{mac.upper()}",
+        f"{lease_id}.{epoch}.{int(expiry) + 1}.{mac}",  # a later expiry
+        f"{lease_id}.{int(epoch) + 1}.{expiry}.{mac}",  # another epoch
+        f"{lease_id}x.{epoch}.{expiry}.{mac}",  # another lease
+        f"{lease_id}.{epoch}.{expiry}.{mac}.{mac}",
+        sign(lease_id, epoch, expiry, key=b"another key"),
+        sign(lease_id, epoch, expiry, key=b""),
+        f"{lease_id}.{epoch}.{expiry}.鍵",
+        f"{lease_id}.{epoch}.{expiry}.\ud800",  # what the JSON text "\ud800" in a hello becomes
+        "\x00" * 1000,
+    ]
+    compared = []
+    compare_digest = hmac.compare_digest
+
+    def spy(a, b):
+        compared.append((a, b))
+        return compare_digest(a, b)
+
+    monkeypatch.setattr(admission_module.hmac, "compare_digest", spy)
+
+    assert [desk.app.redeem(ticket) for ticket in forged] == [None] * len(forged)
+    # Each one was turned down by a comparison in constant time with a MAC under the key.
+    assert len(compared) == len(forged) and all(type(a) is bytes and len(b) == 64 for a, b in compared)
+    # None of them took the ticket out of use.
+    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 180.0)
+
+
+@pytest.mark.parametrize("reason", ["end", "deadline", "silence", "disconnect", "engine", "error"])
+def test_a_session_is_billed_the_time_for_which_its_lease_held_the_slot(desk, reason):
+    session = desk.visitor(1)
+    desk.wait(118)
+    grant = desk.app.redeem(desk.ticket(session))  # the engine started cold: the ticket is 120 s after the claim
+
+    # The connection fails in the moment it is made. The 120 s are billed all the same: 330 s, a cent for every 30 s.
+    desk.app.ended(grant.lease, reason, 0.0)
+
+    assert books(desk.ledger) == {DAY: (0, 11), MONTH: (0, 11)} and slot(desk.ledger) == (None, 1)
+    assert desk.get(session)[1]["state"] == "ended"
+    desk.wait(0.001)
+    assert cost(120.001) == 12 and desk.visitor(2)["state"] == "ready"  # the slot is free and the books agree
+
+
+@pytest.mark.parametrize("late", [-0.001, 0, 30])
+def test_a_session_that_ends_at_the_deadline_of_its_lease_is_billed_its_reservation_and_no_more(desk, late):
+    session = desk.visitor(1)
+    grant = desk.app.redeem(desk.ticket(session))
+    desk.wait(LEASE_S - 2 + late)
+
+    # The notice of the relay comes just before the lease is reaped, in the moment it is, or 30 s after.
+    desk.app.ended(grant.lease, "deadline", grant.seconds)
+
+    assert cost(LEASE_S + 0.001) == RESERVED + 1
+    assert books(desk.ledger) == {DAY: (0, RESERVED), MONTH: (0, RESERVED)}
+    assert desk.visitor(2)["state"] == "ready"  # no lease is billed above its reservation: admission stays open
+
+
+def test_a_cost_that_is_not_a_whole_number_of_cents_reserves_nothing(store):
+    desk = Desk(store, cost=lambda seconds: seconds / 20)  # 21.0 for a lease
+
+    with pytest.raises(ValueError, match="whole number of cents"):
+        desk.post()
+    assert desk.warmed == [] and desk.leases() == 0
