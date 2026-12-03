@@ -75,6 +75,11 @@ def test_i9_empty_input_is_rejected_with_a_reason():
         # stays, a cheaper one found later replaces it.
         ([10, 20, 40], {1: 2, 2: 1}, {"silence": {2}}, ([0, 2], [10, 40], 3.0)),
         ([10, 20, 40], {1: 1, 2: 1}, {"silence": {2}}, ([0, 1, 2], [10, 20, 40], 0.0)),
+        # Token 2 can start on frame 13 (after the group 0-1) or on frame 14 (after token 1 alone on frame 12): both
+        # starts are kept. Only the dearer start on 14 leaves token 3 at most 25 frames early; without token 3 the
+        # cheaper start on 13 wins.
+        ([10, 11, 13, 40], {1: 1, 2: 1}, {}, ([0, 1, 2], [10, 12, 14], 35.0)),
+        ([10, 11, 13], {1: 1, 2: 1}, {}, ([0, 2], [10, 13], 2.0)),
     ],
 )
 def test_limits_prices_and_reasons(real, cand, options, expected):
