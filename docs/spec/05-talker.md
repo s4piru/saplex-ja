@@ -31,7 +31,8 @@ Rules:
   converted to kana can hide misreadings), plus listening for dates, counters and names.
 - **Order of experiments.** D first (isolates the text-input replacement), then A to C on the same data,
   vocabulary, voice and test set. Measure speed and peak memory of D next to the thinker before training it
-  for long.
+  for long (M0-13 measured D alone and next to a stand-in of the thinker's size: "Speed and memory of
+  candidate D" below).
 
 Training (starting values): batch 4, cosine, 5% warm-up, 96 s crops; D: projections and control rows only for
 500 to 1,000 steps at 2e-4, then LoRA 2e-5 and projections 1e-4; A to C: 1e-4. Listen to free-running
@@ -60,3 +61,21 @@ as well. The tables for the real checkpoint are in `docs/reports/M0-13-talker-ke
 | `text_linear` | Copied and frozen: the `LMModel` always evaluates this text head, and the talker's loss does not use it. `text_card` stays 32,000 as in the authors' config, so moshi's text start token reads row 32,000 of the Qwen table |
 | LoRA (D only) | moshi's `LoRALinear` with rank 16 and scaling 2.0 (it adds `2.0 * B(A(x))` and does not divide by the rank) on the two attention projections of each temporal layer (the plan's "temporal attention layers", section 6.3): 64 wrapped layers, 12,582,912 values. `lora_B` starts at zero, so a wrapped layer computes what the layer of the checkpoint computes until it is trained |
 | Trained | A to C: everything except the Qwen table, `text_linear` and the user's audio embeddings. D: the LoRA matrices, the two projections and the control rows |
+
+## Speed and memory of candidate D
+
+Measured in M0-13 on one H200, which gives CUDA 139.81 GiB: D untrained and in bf16, one conversation, stepped by
+moshi's `LMGen` with CUDA graphs for 3,000 frames after 4 warm-up frames, without the codec
+(`docs/reports/M0-13-talker-keys.md`).
+
+| Case | Step, ms (p50 / p99) | Peak allocated, GiB | In use on the device, GiB |
+|---|---|---|---|
+| D alone, LoRA not merged (as it is trained) | 15.1 / 15.2 | 16.19 | 17.18 |
+| D alone, LoRA merged | 14.4 / 14.5 | 16.14 | 17.17 |
+| D with LoRA merged, next to 112 GiB that stand for the thinker | 14.5 / 14.6 | 128.19 | 129.22 |
+
+- Serve D with its LoRA merged into the frozen weights (moshi's `replace_lora_with_linear`).
+- Over the 3,000 frames of the context the step does not slow down, and the peak of the memory is the same after
+  104 frames as after 3,004.
+- The stand-in is no thinker. The step of the real thinker and the codec are in none of these numbers, so the frame
+  time of the whole system with D is still to be measured.

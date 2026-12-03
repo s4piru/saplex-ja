@@ -621,6 +621,12 @@ The job: `verify` of the two files took 23 s and 26 s, and the build of D from t
 - `docs/spec/05-talker.md` has the new section "Build and key audit" with what the audit had to decide: the
   layers of each candidate, the place and the size of the LoRA of D, the three keys of a text input, the text
   head, the zero embeddings, and what training may change.
+- `docs/spec/05-talker.md` has the new section "Speed and memory of candidate D" with the three rows of the
+  measurement and the rule to serve D with its LoRA merged; the rule "Order of experiments" points to it.
+- `docs/spec/00-overview.md`, "Key numbers": a row for the measured step and memory of D.
+- `docs/spec/design-plan.md`, section 4.5, point 6: the sentence tagged [Inferred] (about 16 GB for the talker,
+  fits in 141 GB "on paper") gives way to the measured numbers. The measurement confirms it when its numbers
+  are read as GiB. What it asked to measure first, the frame time together with the thinker, stays open there.
 - `docs/spec/04-thinker-training.md`: the token embedding has 152,064 rows, not 151,936. Lines 219, 584 and 1550
   of the design plan still carry the old number; its logit memory of 7.47 GB does not change.
 - `docs/spec/01-architecture.md`: which modules of `saplex.model` import torch and moshi; the volume
