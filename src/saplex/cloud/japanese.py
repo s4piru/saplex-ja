@@ -278,6 +278,16 @@ def reply_numbers(tokens, written) -> dict:
     }
 
 
+def decision(step2, off) -> dict:
+    """The default of `content_mask` from the numbers of the replies written without the mask: step 2 and step 3."""
+    disallowed, replies = (step2[key] + off[key] for key in ("disallowed", "replies"))
+    return {
+        "replies": replies,
+        "disallowed": disallowed,
+        "content_mask": charset.content_mask_default(disallowed, replies),
+    }
+
+
 def run(out, commit, deadline, lock, root, inputs, stand_in) -> dict:
     """The three steps of the probe; returns their numbers.
 
@@ -352,12 +362,7 @@ def run(out, commit, deadline, lock, root, inputs, stand_in) -> dict:
         for question, a, b in zip(inputs["questions"], off, on, strict=True)
     ]
     result["questions"] = {"off": plain, "on": masked, "changed": sum(row["off"] != row["on"] for row in answers)}
-    disallowed, replies = (result["replies"][key] + plain[key] for key in ("disallowed", "replies"))
-    result["decision"] = {
-        "replies": replies,
-        "disallowed": disallowed,
-        "content_mask": charset.content_mask_default(disallowed, replies),
-    }
+    result["decision"] = decision(result["replies"], plain)
     keep("questions", answers)
     if not all(charset.is_allowed_text(mask.split(mask.reply_bytes(tokens, row, END))[0]) for row in on):
         raise RuntimeError("the content mask let a disallowed character through")

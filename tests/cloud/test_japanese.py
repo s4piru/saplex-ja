@@ -205,6 +205,16 @@ def test_reply_numbers_count_the_replies_of_a_step():
     assert (alone["disallowed"], alone["invalid"], alone["empty"]) == (0, 1, 0)
 
 
+def test_decision_counts_the_replies_of_step_2_and_step_3_without_the_mask():
+    step2 = {"replies": 200, "disallowed": 3}
+    assert japanese.decision(step2, {"replies": 50, "disallowed": 2}) == {
+        "replies": 250,
+        "disallowed": 5,  # 2.0%
+        "content_mask": "off",
+    }
+    assert japanese.decision(step2, {"replies": 50, "disallowed": 3})["content_mask"] == "on"
+
+
 def test_price_is_the_sum_over_the_host():
     prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
     assert 3600 * japanese.price(prices, 8, 96, "H200") == pytest.approx(4.99 + 8 * 0.0473 + 96 * 0.008)
