@@ -146,6 +146,7 @@ def test_doctor_prints_the_problems_and_exits_with_1(tmp_path):
 
 def exact(price):
     """A price of the lock as an exact number of USD per second: "4.99/3600" is 4.99 USD an hour."""
+    assert price.endswith("/3600")
     return Fraction(price.removesuffix("/3600")) / 3600
 
 
