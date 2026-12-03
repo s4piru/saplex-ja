@@ -327,13 +327,16 @@ here answer prompts that this task wrote; no transcript of a clip is quoted.
   most two wrong characters, and the median edit distance is 1. The 26 clips with a distance of 10 or more hold
   596 of the 855 (69.7%), the ten worst 378 (44.2%).
 - **Four clips are too short for their sentence.** An edit distance that is larger than the transcript is long
-  means a reference of at least that many characters. For four clips this gives a reference of at least 10.5 to
-  27.8 characters for each second of the clip; the 87 clips without an error have 0.8 to 5.8 (median 3.1), so
-  this is a strong sign and no proof. These four (`common_voice_ja_38869302.mp3`, `45136647`, `36068739`,
-  `38851738`) hold 166 of the 855 (19.4%). Without them the rate lies between 17.2% and 17.4%. Whether the
-  recording is cut, the duration in the table of the dataset is wrong, or something else was read, is not known;
-  it needs the sentence and a listener. One of the four was also in the smoke run, in another batch, with the
-  same transcript.
+  means a reference of at least that many characters. Ten clips have such a distance. For the four of them
+  whose bound is at least 10 characters a second, this gives a reference of at least 10.5 to 27.8 characters for
+  each second of the clip; the 87 clips without an error have 0.8 to 5.8 (median 3.1), so this is a strong sign
+  and no proof. These four (`common_voice_ja_38869302.mp3`, `45136647`, `36068739`, `38851738`) hold 166 of the
+  855 (19.4%). Without them the rate lies between 17.2% and 17.4%. Three further clips of the ten have a bound
+  above the 5.8 of the clips without an error: `common_voice_ja_44937849.mp3` (8.6), `35862289` (6.5) and
+  `36041296` (6.4). They hold another 102 of the 855; without all seven (268 of 855, 31.3%) the rate lies
+  between 15.1% and 15.5%. Whether the recording is cut, the duration in the table of the dataset is wrong, or
+  something else was read, is not known; it needs the sentence and a listener. One of the four was also in the
+  smoke run, in another batch, with the same transcript.
 - **One transcript for four clips.** Four clips of the 32 shortest (at most 2.5 s, one batch) got the very same
   sentence as their transcript; they hold 114 of the 855, and two of them are among the four above. Whether a clip
   alone gives the same text was checked for the first batch only, so this run cannot say if the short clips or
@@ -513,7 +516,7 @@ Owner's notes: none yet.
   Allowing 〇 changes `saplex.text.charset`, design-plan 4.4 and the two token counts of the mask; this task did
   not change the character set.
 - **Four clips to listen to**, named under "Step 1: hearing", before the 20.52% is used as the reference of stage
-  1a.
+  1a. The three further clips named there are worth listening to as well.
 - **The archive is not kept.** It stays on the disk of the container that downloads it and is gone with it. A
   later use of Common Voice (stage 1a) downloads again, which spends one of the seven downloads a day. Keeping
   the 15.4 GB on the private volume instead is the owner's reading of the platform's terms (Data Consumer Terms
