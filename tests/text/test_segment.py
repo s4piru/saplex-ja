@@ -55,6 +55,8 @@ def test_analyse_keeps_offsets_across_blanks_and_repeated_words():
     ]
     assert [m.reading for m in morphs] == ["ハイ", "", "ハイ", "", "ソー", "デス"]
     assert bunsetsu_starts(morphs) == {1, 5, 8}
+    # Adjacent repeats, and an inflected word keeps its surface: the search starts exactly where the last one ended.
+    assert [(m.surface, m.start, m.end) for m in analyse("見てて")] == [("見", 0, 1), ("て", 1, 2), ("て", 2, 3)]
 
 
 def test_a_word_the_dictionary_does_not_know_is_read_as_written():
@@ -95,6 +97,8 @@ def test_particles_auxiliaries_suffixes_and_punctuation_attach_to_the_unit_befor
         ((VERB, PARTICLE, VERB), {0, 2}),  # 歩い て 帰る: a verb that is not dependent
         ((NOUN, DEPENDENT_VERB), {0, 1}),  # 確認 する: dependent only after a particle, verb, adjective or auxiliary
         ((ADVERB, DEPENDENT_ADJECTIVE), {0, 1}),  # とても いい
+        ((NOUN, COMMA, NOUN), {0, 2}),  # 肉 、 魚: nothing attaches across punctuation
+        ((VERB, PARTICLE, COMMA, DEPENDENT_VERB), {0, 3}),  # 歩い て 、 見る
     ],
 )
 def test_exceptions_that_attach_to_the_unit_before(pos, starts):
@@ -122,6 +126,8 @@ def test_candidates_are_tier_1_at_a_bunsetsu_start_and_tier_2_at_another_morphem
     spans = [(m.start, m.end) for m in KYOTO]  # one token per morpheme
     # Token 0 opens the first group and the comma is not spoken: neither is a candidate.
     assert candidates(spans, KYOTO) == {1: 2, 3: 1, 4: 2, 5: 1, 6: 2}
+    # 天気 予報 に: the second noun of a compound starts a morpheme, not a bunsetsu.
+    assert candidates([(0, 1), (1, 2), (2, 3)], row(NOUN, NOUN, PARTICLE)) == {1: 2, 2: 2}
 
 
 def test_candidates_drop_a_boundary_that_falls_inside_a_token():
