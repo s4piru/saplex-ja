@@ -10,7 +10,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M0-03 | Group planner and stream builder | M0-02 | todo | |
 | M0-04 | Barge-in cut | M0-03 | todo | |
 | M0-05 | Cross-check against the upstream state machine | M0-04 | todo | |
-| M0-06 | Japanese text utilities | M0-01 | todo | |
+| M0-06 | Japanese text utilities | M0-01 | done | #27 |
 | M0-07 | Density simulation with the official tokenizer | M0-03, M0-06 | todo | |
 | M0-08 | Locks and doctor | M0-01 | done | #26 |
 | M0-09 | Cloud environment and model volume | M0-08 | todo | |
