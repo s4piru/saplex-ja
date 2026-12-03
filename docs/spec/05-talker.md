@@ -10,7 +10,7 @@ embeddings fixed at zero) [Paper].
 | Text input | Frozen copy of the Qwen embedding table (152,064 x 2048, hash pinned) + trained linear projections, one for temporal (2048 -> 4096) and one for depth (2048 -> 1024) ("Text input" below) |
 | Control rows | The talker owns and trains its own rows for the 17 control tokens. It never depends on the thinker's `pin` (which does not exist when talker v0 is trained) |
 | Projection init | Ridge least squares over tokens whose surface form matches exactly between the Qwen and LLM-jp-Moshi tokenizers; below 1,000 pairs use random init with matched output RMS; always run a projection-only warm-up [Ext] (`ridge_init` in "Text input", the phase `warmup` in "Training phases") |
-| Input stream | The thinker's fed stream with pause -> PAD, after the Japanese canonicalizer |
+| Input stream | The thinker's fed stream with pause -> PAD, after the Japanese canonicalizer (the hook `canon` in "Model") |
 | Lead | `fed[t]` pairs with `codes[t]`. The lead is already in the stream (see 02). `text_lead_frames` is used only for the end flush of LEAD + 1 frames |
 | Voice | 60-frame voice prompt + transcript, then 12 silent frames. Designed (synthetic) voices only |
 | Sampling | coarse codebook temperature 0.8, top-k 250 |
@@ -21,7 +21,8 @@ Rules:
   zero. Unexplained missing keys and shape mismatches must be zero (the upstream loader uses `strict=False`
   and does not check missing keys).
 - **Optimizer audit.** The big embedding table must not be registered with the optimizer (upstream leaves it
-  trainable by default).
+  trainable by default). An optimizer is given the parameters that `trainable_parameters` names and no other
+  ("Training phases").
 - **Pulse test.** One word at tick 22 produces sound starting at logical frame 25, offline and streaming.
 - **Canonicalizer.** Map tokens unseen in talker training to seen equivalents (punctuation variants, brackets
   to PAD). Refuse a mapping that changes the word or its pronunciation.
@@ -79,12 +80,38 @@ the projection replaces.
 | 1 to 999 | Drawn from torch's default normal generator, then scaled so that the RMS of `x W^T` over the pairs is the RMS of `y` |
 | None | `ValueError`: there is no RMS to match |
 
+`saplex.model.talker.talker(candidate, cfg, pairs)` builds a candidate with `build_talker` and sets both projections
+this way. Here `pairs` lists `(Qwen id, LLM-jp-Moshi id)` for the tokens whose surface form is the same in both
+tokenizers; `x` holds their rows of the Qwen table and `y` their rows of `text_emb.weight` (for the temporal
+transformer) or of `depformer_text_emb.weight` (for the depth transformer) in the checkpoint. The caller makes the
+list from the two tokenizers; nothing in `saplex.model` reads a tokenizer.
+
+## Model
+
+`saplex.model.talker.forward(lm, fed, codes, canon=None) -> (logits, mask)` is the talker under teacher forcing, for
+the loss of training. `fed` [B, T] is the thinker's fed stream and `codes` [B, 8, T] are the codes of the agent's
+audio in the same frames, with no shift between them. It calls moshi's `LMModel` with 17 streams: the fed stream as
+the text, the agent's codes, and zeros for the 8 streams of the user, whose embeddings are zero, so that no code there
+changes anything. The delays between the codebooks are moshi's and stay inside the call: `logits` [B, 8, T, card] at
+`[b, k, t]` predict `codes[b, k, t]`. The first codebook of frame t is predicted from the fed stream up to `fed[t]`;
+moshi predicts the codebooks 1 to 7 of frame t one step later, so they read `fed[t + 1]` as well. `mask` [B, 8, T] is
+False where there is nothing to predict: where a code is -1, and in the last frame of the codebooks 1 to 7, whose
+logits are NaN there.
+
+**Canonicalizer hook.** `canon` is a tensor of token ids with one entry for each row of the Qwen table: the talker
+reads token `canon[i]` wherever the fed stream has token `i`. Without it the talker reads the fed stream as it is,
+which is what talker v0 does (the table is built from the token counts of the training data in M4-05). The hook only
+applies a table; building one and refusing a mapping that changes the word or its pronunciation belong to its
+builder. It acts on the fed stream and not inside `TextEmb`, which also reads moshi's own start token. A path that
+feeds the talker frame by frame applies the same table to a fed token before it forces it. The fed stream has PAD
+and EPAD in the place of the pause labels already (spec 02), so nothing here maps a pause.
+
 ## Training phases
 
-`saplex.model.talker_keys.trained(names, phase, lora)` is the one rule of what trains: of the names of a candidate's
-parameters, those that a phase changes (`lora` says whether the candidate is D). It is plain Python over names that CI
-tests on the key names of the real checkpoint. The same rule fills the column "Trained" of the `KeyReport`, from which
-`build_talker` sets `requires_grad`, so a model is built ready for the phase `main`.
+`saplex.model.talker.trainable_parameters(model, phase) -> list[str]` is the one place that says what trains: the
+names of the parameters that a phase changes. It applies `saplex.model.talker_keys.trained`, plain Python over names
+that CI tests on the key names of the real checkpoint; the same rule fills the column "Trained" of the `KeyReport`,
+from which `build_talker` sets `requires_grad`, so a model is built ready for the phase `main`.
 
 | Phase | A to C | D |
 |---|---|---|

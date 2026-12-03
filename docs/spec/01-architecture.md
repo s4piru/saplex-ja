@@ -81,9 +81,9 @@ which needs Python 3.11 or newer because the Modal client 1.7 does not install o
 need neither the client nor an account. What the image of a job installs is an extra of `pyproject.toml` that
 `make setup` leaves out (`fetch`, `thinker`); a test that needs such a package is skipped where it is absent.
 In `model`, the modules that only handle names, shapes and report text (`talker_keys`, `talker_report`) import
-nothing heavy and CI tests them. The modules that build or run a model (`talker_build`, `talker_bench`, `text_emb`)
-import `torch`, `moshi` and `safetensors` (`pip install -e ".[moshi]"`); their tests carry the marker `moshi`, which
-the default run deselects (`docs/decisions/0005-torch-tests.md`).
+nothing heavy and CI tests them. The modules that build or run a model (`talker_build`, `talker_bench`, `talker`,
+`text_emb`) import `torch`, `moshi` and `safetensors` (`pip install -e ".[moshi]"`); their tests carry the marker
+`moshi`, which the default run deselects (`docs/decisions/0005-torch-tests.md`).
 
 ## Repository layout
 
