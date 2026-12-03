@@ -28,7 +28,7 @@ make doctor                              # the checkout against locks/code.json;
 python -m pip install -e ".[upstream]"   # torch, for the next line only; no GPU is used
 pytest -m upstream                       # our grammar against the authors' state machine
 python -m pip install -e ".[moshi]"      # torch and moshi 0.2.13, for the next line only; no GPU is used
-pytest -m moshi                          # the talker candidates, built from a tiny random checkpoint
+pytest -m moshi                          # the talker candidates and the baseline engine, with stand-ins for the weights
 ```
 
 `make setup` and `make check` need neither the submodule nor torch, and CI runs only these two.

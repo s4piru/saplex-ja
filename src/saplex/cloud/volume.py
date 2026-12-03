@@ -43,6 +43,11 @@ TABLE = (
 )
 
 
+def snapshot(repo):
+    """The directory in the cache on the volume that holds the files of `repo` at its pinned commit."""
+    return Path(HF_HOME, "hub", "models--" + repo.replace("/", "--"), "snapshots", MODELS[repo])
+
+
 def check_deadline(deadline):
     """Raise once `deadline` has passed: the absolute end of a job in seconds since the epoch, set by its caller."""
     if time.time() >= deadline:

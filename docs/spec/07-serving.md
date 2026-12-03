@@ -186,6 +186,14 @@ class StepOut:
 Adapters: `fake` (tests), `llm_jp_moshi` (baseline, M1b), `paper_ja` (M6, wraps the authors' engine with the
 Japanese profile). `start` must leave no state from the previous conversation (a test asserts it).
 
+`llm_jp_moshi` is `LlmJpMoshiEngine(root)`: `root` is the directory with the files of `llm-jp/llm-jp-moshi-v1`, and
+`open` needs the extra `moshi` (`moshi==0.2.13`), which nothing else in `saplex.serve` imports. The `token` of a
+step is the text token that the model writes in that frame, with the kind `content`; a frame without text (the
+tokens 0 and 3, `<unk>` and `[PAD]`) has no token and the kind `none`. `token_text(token)` of the engine is the
+text of a token for display. The model never reads the audio of the first step of a conversation, so `start` runs
+that step: every `step` returns a frame, and the model hears the user from the first frame on
+(`docs/decisions/0011-baseline-first-frame.md`).
+
 ## Wire protocol v1 (browser <-> relay)
 
 - Binary audio: 16-byte little-endian header `<BBHIQ` = `version=1, kind (1 mic, 2 agent), flags=0, seq,
@@ -415,11 +423,21 @@ exit, lost termination notice, failed connection (still billed), ticket reuse, r
 
 | Configuration | P ($/h) | t_cold | Isolated | Visits per $100 (isolated / back-to-back) |
 |---|---|---|---|---|
-| Baseline LLM-jp-Moshi-v1 on L4 (4 cores, 16 GiB) | 1.06 | ~2 min | $0.14 | ~700 / ~1,900 |
+| Baseline LLM-jp-Moshi-v1 on A10 (4 cores, 16 GiB) | 1.31 | ~2 min | $0.17 | ~570 / ~1,500 |
+| Baseline on L4 (4 cores, 16 GiB): no margin against the frame | 1.06 | ~2 min | $0.14 | ~700 / ~1,900 |
 | Paper engine on H200 (8 cores, 64 GiB) | 5.88 | ~8 min | $1.37 | ~70 / ~340 |
 | Same with 192 GiB host memory | 6.90 | ~8 min | $1.61 | ~62 / ~290 |
 
-Cold start and host memory are unmeasured; M0-10 measures them. Prices as of 2026-12-02 live in
+The baseline was measured in M1b-02 (`docs/reports/M1b-02-baseline.md`). One step of the engine takes 48.1 ms on an
+A10 and 77.5 ms on an L4 (means over 303 frames; the slowest step took 49.0 and 80.2 ms), and a frame lasts 80 ms:
+the L4 leaves the relay 2.5 ms per frame. The measurement points to the A10; the choice is the owner's (open point 2
+of the report) and M1b-05 fixes the GPU class. The model has 16.8 to 16.9 GiB of the 22.1 GiB of either GPU in use.
+The high-water mark of the host memory of the process (`ru_maxrss`, read at the end of the job) is 18.9 GiB, above
+the 16 GiB of the row; it is the same after 100 and after 303 frames, so it is probably reached while the model
+loads (the moment was not recorded). 4 GiB more are $0.03 an hour. The cold start of the baseline is still an
+assumption (the job loaded the model in 18 to 29 s); M1b-05 measures it.
+
+Cold start and host memory of the paper engine are unmeasured; M0-10 measures them. Prices as of 2026-12-03 live in
 `locks/prices.json`. Privacy: no audio or text of public sessions is stored; only metrics. Of a visitor the
 ledger keeps the hash, never the address.
 Routing: provider functions enter through US East by default; options and costs are in

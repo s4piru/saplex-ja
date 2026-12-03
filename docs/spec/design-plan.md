@@ -46,7 +46,7 @@ The five main risks each have a numeric gate early in the plan.
 Cost outlook (reviewed in section 13, itemized in section 10):
 
 - Development, training and evaluation: **about $1,830 expected** (range about $1,140 to $2,630, assuming one to three full thinker training runs, and including the CPU and memory that are billed on top of the GPU). GPU hours are projections from the paper's values, not measurements. Spending is split into three tranches of about $460, $790 and $580, and each opens only after the previous gate is passed
-- Public demo: run under a monthly cap you choose. With one session at a time and 3-minute sessions, the paper's method on an H200 gets **about 60 to 70 isolated visits or about 290 to 340 back-to-back visits for $100 a month** (the range covers 64 to 192 GiB of host memory, which, like the start-up time, is unmeasured). The demo stack is built first on an existing Japanese model (LLM-jp-Moshi-v1 on an L4), where the same $100 buys about 700 or about 1,900 visits
+- Public demo: run under a monthly cap you choose. With one session at a time and 3-minute sessions, the paper's method on an H200 gets **about 60 to 70 isolated visits or about 290 to 340 back-to-back visits for $100 a month** (the range covers 64 to 192 GiB of host memory, which, like the start-up time, is unmeasured). The demo stack is built first on an existing Japanese model (LLM-jp-Moshi-v1 on an L4), where the same $100 buys about 700 or about 1,900 visits (on the A10 that the measurement of M1b-02 points to: about 570 or about 1,500)
 
 Effort is 46 to 62 focused working days (at 6 to 7 hours a day). At 15 to 20 hours a week that is 3 to 6 months. GPU wall-clock time is separate and runs in parallel.
 
@@ -723,7 +723,7 @@ Hypothesis (fixed in advance): this method, which uses a frozen 30B LLM, beats t
 [relay (CPU)]  WSS /ws, then hello{v, ticket}  checks the ticket, Origin and the slot's lease epoch, then connects to the GPU side
    │ WSS (with a Modal proxy auth token; not reachable from a browser directly)
    ▼
-[GPU worker: Modal class, max_containers=1, proxy auth required; L4 for the baseline model, H200 for the paper method]
+[GPU worker: Modal class, max_containers=1, proxy auth required; A10 or L4 for the baseline model (M1b-05), H200 for the paper method]
    up: int16 PCM 24 kHz (20 ms)  down: PCM per frame + tokens
    RealtimeEngine (the authors' implementation + Japanese profile). Holds one conversation at a time
    Modal Volume: Qwen3-Omni 70 GB, saplex-ja weights, LLM-jp-Moshi-v1, Mimi
@@ -776,6 +776,7 @@ cost of one back-to-back visit  = P × 3 / 60
 | Configuration | P (2026-12-02) | t_cold | Isolated visit | Back-to-back visit | Visits for $100 a month |
 |---|---|---|---|---|---|
 | Baseline model: LLM-jp-Moshi-v1 on L4 24 GB | 1.06 | about 2 min (to be measured) | $0.14 | $0.05 | about 700 isolated / about 1,900 back-to-back |
+| Baseline model on A10 24 GB (M1b-02: a frame takes 48.1 ms there and 77.5 of the 80 ms on the L4, `docs/reports/M1b-02-baseline.md`) | 1.31 | about 2 min (to be measured) | $0.17 | $0.07 | about 570 isolated / about 1,500 back-to-back |
 | Paper method, baseline configuration: H200 141 GB, bf16 | 5.88 | about 8 min (to be measured) | $1.37 | $0.29 | about 70 / about 340 |
 | Reduction 1: RTX PRO 6000 96 GB (fit by adding token-wise chunking of the prefill) | 4.28 | same | $1.00 | $0.21 | about 100 / about 470 |
 | Reduction 2: L40S 48 GB (thinker quantized to 4 to 8 bits) | 2.44 | computed with about 8 min | $0.57 | $0.12 | about 175 / about 820 |
@@ -824,7 +825,7 @@ Two operating modes can be switched.
 | User-simulator LLM | A100 80 GB, or L40S with quantization | Gemma 4 31B |
 | Reply generation with the frozen thinker | H100 or A100 80 GB | About 61 GB in bf16 for text only |
 | Evaluation, demo | H200 141 GB | The configuration the authors measured |
-| Demo stack on the baseline model (M1b) | L4 or A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB |
+| Demo stack on the baseline model (M1b) | L4 or A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB (M1b-02: 16.8 to 16.9 GiB in use; only the A10 keeps up with the 80 ms frame with room to spare) |
 
 ### 10.2 Prices (checked 2026-12-02; they move a lot, so check again before use)
 
@@ -1004,7 +1005,7 @@ On the local machine (no NVIDIA GPU) the unit tests pass on CPU alone (grammar, 
 | R7 | Too many backchannels, or none | Medium | Medium | Frequency on E2 | Adjust the 4b share, `se_bias` |
 | R8 | Stops on a user backchannel, or ignores a stop phrase | Medium | Medium | E5 and accuracy on short stop phrases | Adjust the shares of the two kinds in 4a |
 | R9 | No B200 available, or frequent preemption | Medium | Low | Waiting to start | H200 with gradient accumulation, another provider |
-| R10 | Version mismatch of dependencies (transformers 5.x, moshi 0.2.13 against 0.2.2 for LLM-jp-Moshi) | Medium | Medium | P0-8 | Pin versions, build a key mapping table |
+| R10 | Version mismatch of dependencies (transformers 5.x, moshi 0.2.13 against 0.2.2 for LLM-jp-Moshi) | Medium | Medium | P0-8 | Pin versions, build a key mapping table. M1b-02: LLM-jp-Moshi-v1 loads and answers under moshi 0.2.13 (`docs/reports/M1b-02-baseline.md`); listening is open |
 | R11 | Abuse of the public demo, cost attacks (including requests that hit the GPU entry point directly) | Medium | Medium | A jump in the budget ledger, a start triggered by a request without a ticket | The layered limits of section 9.3. Proxy auth on the GPU side and the relay (section 9.1) |
 | R12 | A missed license condition | Low | High | - | Recheck the table in section 14 before release |
 | R13 | Effort overrun | High | Medium | M1 takes more than 6 weeks | Release the minimum path first (the baseline-model demo of M1b, then the half-duplex demo of M2) and follow with full duplex |
