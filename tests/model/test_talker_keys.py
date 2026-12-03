@@ -2,8 +2,11 @@
 
 The classification is plain Python and runs on the names and shapes of the real checkpoint, which
 `scripts/measure_talker.py::keys` read from the model volume into `tests/fixtures/llm_jp_moshi_v1_keys.json`.
+The tests marked `moshi` build a tiny random model with torch and moshi (`pip install -e ".[moshi]"`, then
+`pytest -m moshi`); they are seeded and use the CPU only.
 """
 
+import dataclasses
 import hashlib
 import json
 from collections import Counter
@@ -12,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from saplex.model.talker_keys import classify, sha256, shapes, table
+from saplex.model.talker_keys import QWEN_TABLE, classify, sha256, shapes, table
 
 FIXTURE = json.loads((Path(__file__).parents[1] / "fixtures" / "llm_jp_moshi_v1_keys.json").read_text(encoding="utf-8"))
 CHECKPOINT = {name: tuple(shape) for name, shape in FIXTURE["checkpoint"].items()}
@@ -200,3 +203,190 @@ def test_table_writes_the_indices_of_a_row_as_a_range_only_if_they_are_one():
     for rest, (found, span) in layers.items():
         name = f"`transformer.layers.{span}.{rest}`"
         assert f"| {name} | {len(found)} | copied | no | {name} | `[1, 1, 4]` | {4 * len(found)} |\n" in text
+
+
+# The tests below need torch and moshi.
+
+TINY = {  # an `LMModel` like the real one (32 temporal layers, 8 + 8 codebooks, 6 depth layers of moshi's defaults
+    "dim": 16,  # are cut to 2 here), small enough for a CPU
+    "num_heads": 2,
+    "context": 8,
+    "card": 8,
+    "text_card": 20,
+    "depformer_dim": 8,
+    "depformer_num_heads": 2,
+    "depformer_num_layers": 2,
+    "depformer_dim_feedforward": 33,
+}
+CONTROL = range(30, 47)  # 17 control tokens in a Qwen table of 64 rows
+
+
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory):
+    """Random weights in the layout of the LLM-jp-Moshi-v1 file, a random Qwen table, and the `cfg` that names both."""
+    import torch
+    from moshi.models import loaders
+    from moshi.models.lm import LMModel
+    from safetensors.torch import save_file
+
+    torch.manual_seed(0)
+    state = {}  # the file has one attention tensor for all codebooks, where moshi 0.2.13 has a layer for each
+    for name, tensor in LMModel(**{**loaders._lm_kwargs, **TINY}).state_dict().items():
+        for new, old in (("in_projs", "in_proj_weight"), ("out_projs", "out_proj.weight")):
+            if f".{new}." in name:
+                name = f"{name.split(new)[0]}{old}"
+        state[name] = torch.cat([state[name], tensor]) if name in state else tensor
+    folder = tmp_path_factory.mktemp("tiny")
+    save_file(state, folder / "model.safetensors")
+    qwen = torch.randn(64, 6)
+    save_file({QWEN_TABLE: qwen}, folder / "qwen.safetensors")
+    cfg = {"moshi": folder / "model.safetensors", "qwen": folder / "qwen.safetensors", "lm": TINY, "control": CONTROL}
+    return {"cfg": cfg | {"device": "cpu"}, "state": state, "qwen": qwen, "folder": folder}
+
+
+@pytest.mark.moshi
+@pytest.mark.parametrize("candidate", "ABCD")
+def test_a_tiny_model_holds_every_key_of_its_report(tiny, candidate):
+    import torch
+
+    from saplex.model.talker_build import build_talker
+
+    lm, report = build_talker(candidate, tiny["cfg"])
+    built = lm.state_dict()
+    assert set(built) == {key.name for key in report if key.name}
+    assert {key.source for key in report if key.source} == set(tiny["state"])
+    for key in report:
+        if key.kind == "copied":
+            source = tiny["state"][key.source]
+            assert torch.equal(built[key.name], source if key.rows is None else source[slice(*key.rows)])
+        elif key.kind == "zero":
+            assert built[key.name].shape == key.shape and not built[key.name].any()
+        elif key.kind == "new":
+            assert built[key.name].shape == key.shape
+    for module in (lm.text_emb, lm.depformer_text_emb):
+        assert torch.equal(module.table, tiny["qwen"])
+        assert torch.equal(module.control, tiny["qwen"][CONTROL.start : CONTROL.stop])
+    assert all(not tensor.any() for name, tensor in built.items() if "lora_B" in name)
+    assert candidate != "D" or sum("lora_B" in name for name in built) == 64
+
+
+@pytest.mark.moshi
+@pytest.mark.parametrize("candidate", "ABCD")
+def test_only_what_the_report_calls_trained_takes_a_gradient(tiny, candidate):
+    from saplex.model.talker_build import build_talker
+
+    lm, report = build_talker(candidate, tiny["cfg"])
+    parameters = dict(lm.named_parameters())
+    assert {name for name, parameter in parameters.items() if parameter.requires_grad} == {
+        key.name for key in report if key.trained
+    }
+    # The Qwen table is a buffer, so no optimizer that is given the parameters can hold it.
+    buffers = dict(lm.named_buffers(remove_duplicate=False))  # both text inputs hold the one table
+    assert {"text_emb.table", "depformer_text_emb.table"} <= buffers.keys() - parameters.keys()
+    assert lm.text_emb.table is lm.depformer_text_emb.table
+    assert not any(parameters[name].requires_grad or parameters[name].any() for name in USER)
+
+
+@pytest.mark.moshi
+def test_candidate_d_computes_what_moshis_own_loader_computes_until_it_is_trained(tiny):
+    import torch
+    from moshi.models import loaders
+
+    from saplex.model.talker_build import build_talker
+
+    @torch.no_grad()
+    def outputs(model, codes):
+        """The hidden states of the temporal transformer, the text logits and the logits of the 8 codebooks."""
+        hidden, text = model.forward_text(codes)
+        return hidden, text, model.forward_depformer_training(codes, hidden)
+
+    reference = loaders.get_moshi_lm(tiny["cfg"]["moshi"], {**loaders._lm_kwargs, **TINY}, dtype=torch.float32)
+    lm, _ = build_talker("D", tiny["cfg"])
+    codes = torch.randint(TINY["card"], (2, 17, 5), generator=torch.Generator().manual_seed(0))
+    codes[:, 0] = -1  # no text: the text inputs are the part that was replaced
+    codes[:, 9:] = -1  # no user audio: moshi's loader keeps the embeddings that the talker has at zero
+    found = outputs(lm, codes)
+    for ours, theirs in zip(found, outputs(reference, codes), strict=True):
+        torch.testing.assert_close(ours, theirs, rtol=0, atol=1e-5)
+    codes[:, 9:] = 1  # the talker does not hear the user
+    assert all(torch.equal(ours, same) for ours, same in zip(outputs(lm, codes), found, strict=True))
+
+
+@pytest.mark.moshi
+def test_the_checks_of_the_real_layout_also_run_on_the_device_meta(tiny):
+    from saplex.model.talker_build import build_talker
+
+    for candidate in "ABCD":
+        lm, report = build_talker(candidate, tiny["cfg"] | {"device": "meta"})
+        assert set(lm.state_dict()) == {key.name for key in report if key.name}
+        assert all(tensor.is_meta for tensor in lm.state_dict().values())
+
+
+@pytest.mark.moshi
+def test_a_renamed_or_a_lost_key_of_the_file_raises(tiny):
+    from safetensors.torch import save_file
+
+    from saplex.model.talker_build import build_talker
+
+    renamed = {"out_norm.gamma" if name == "out_norm.alpha" else name: tensor for name, tensor in tiny["state"].items()}
+    save_file(renamed, tiny["folder"] / "renamed.safetensors")
+    with pytest.raises(KeyError, match=r"out_norm\.gamma"):
+        build_talker("D", tiny["cfg"] | {"moshi": tiny["folder"] / "renamed.safetensors"})
+    lost = {name: tensor for name, tensor in tiny["state"].items() if name != "out_norm.alpha"}
+    save_file(lost, tiny["folder"] / "lost.safetensors")
+    with pytest.raises(KeyError, match=r"keys of the model that nothing explains \['out_norm\.alpha'\]"):
+        build_talker("D", tiny["cfg"] | {"moshi": tiny["folder"] / "lost.safetensors"})
+
+
+@pytest.mark.moshi
+@pytest.mark.parametrize(
+    ("name", "change", "error", "message"),
+    [
+        (
+            "out_norm.alpha",
+            {"name": "out_norm.gamma"},
+            KeyError,
+            r"nothing explains \['out_norm\.alpha'\].* unexpected keys \['out_norm\.gamma'\]",
+        ),
+        ("text_emb.control", {"shape": (16, 6)}, ValueError, r"than classified: \['text_emb\.control'\]"),
+    ],
+)
+def test_a_model_that_differs_from_its_classification_raises(tiny, monkeypatch, name, change, error, message):
+    from saplex.model import talker_build
+
+    def changed(*arguments):
+        return [dataclasses.replace(key, **change) if key.name == name else key for key in classify(*arguments)]
+
+    monkeypatch.setattr(talker_build, "classify", changed)
+    with pytest.raises(error, match=message):
+        talker_build.build_talker("A", tiny["cfg"])
+
+
+@pytest.mark.moshi
+@pytest.mark.parametrize("device", ["cpu", "meta"])
+def test_a_model_of_another_shape_than_the_file_raises(tiny, device):
+    from saplex.model.talker_build import build_talker
+
+    cfg = tiny["cfg"] | {"device": device}
+    with pytest.raises(RuntimeError, match=r"size mismatch for emb\.0\.weight"):  # one more code in every codebook
+        build_talker("A", cfg | {"lm": TINY | {"card": 9}})
+    with pytest.raises(KeyError, match=r"nothing explains \['depformer\.layers\.2\."):  # a layer the file lacks
+        build_talker("A", cfg | {"lm": TINY | {"depformer_num_layers": 3}})
+
+
+@pytest.mark.moshi
+def test_the_text_input_reads_the_table_or_the_control_rows_and_gives_zero_for_no_input(tiny):
+    import torch
+
+    from saplex.model.talker_build import build_talker
+
+    lm, _ = build_talker("A", tiny["cfg"])
+    module = lm.text_emb
+    with torch.no_grad():
+        module.control += 1  # training moves the control rows away from the rows of the table
+        found = module(torch.tensor([[-1, 0, 29, 30, 46, 47, 63]]))
+        rows = torch.stack([tiny["qwen"][i] for i in (0, 0, 29)] + [module.control[0], module.control[16]])
+        expected = module.proj(torch.cat([rows, tiny["qwen"][[47, 63]]]))
+    assert found.shape == (1, 7, TINY["dim"])
+    assert not found[0, 0].any() and found[0, 1].any()
+    assert torch.equal(found[0, 1:], expected[1:])

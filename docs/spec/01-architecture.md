@@ -79,6 +79,10 @@ Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-l
 `cloud` never imports the provider's client: a script that defines a cloud job does (`pip install -e ".[cloud]"`,
 which needs Python 3.11 or newer because the Modal client 1.7 does not install on 3.10), so the tests of `cloud`
 need neither the client nor an account.
+In `model`, the modules that only handle names, shapes and report text (`talker_keys`, `talker_report`) import
+nothing heavy and CI tests them. The modules that build or run a model (`talker_build`, `talker_bench`) import
+`torch` and `moshi` (`pip install -e ".[moshi]"`); their tests carry the marker `moshi`, which the default run
+deselects (`docs/decisions/0005-torch-tests.md`).
 
 ## Repository layout
 
