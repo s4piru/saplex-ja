@@ -167,6 +167,8 @@ def test_fetch_fills_the_cache_and_describes_every_file(mount, hub):
     lock.write_text(json.dumps(volume.lock(result)))
     assert verify({lock: mount}) == []
     assert len(volume.lock(result)) == 7 * len(FILES) + 2
+    on_volume = {str(p.relative_to(mount)) for p in mount.glob("huggingface/hub/*/snapshots/*/*")}
+    assert on_volume == set(volume.lock(result))  # nothing else was downloaded
 
 
 def test_smoke_run_stays_below_its_prefix_and_takes_small_files_only(mount, hub):
@@ -178,6 +180,8 @@ def test_smoke_run_stays_below_its_prefix_and_takes_small_files_only(mount, hub)
         assert all(path.startswith("smoke/huggingface/hub/models--") for path in m["files"])
     assert sorted(path.name for path in mount.iterdir()) == ["smoke"]
     assert (mount / "smoke" / "runs" / "run-1").is_file()
+    on_volume = {str(p.relative_to(mount)) for p in mount.glob("smoke/huggingface/hub/*/snapshots/*/*")}
+    assert on_volume == set(volume.lock(result))  # nothing else was downloaded
 
 
 def test_second_attempt_of_a_run_is_refused_before_anything_is_fetched(mount, hub):
@@ -202,6 +206,12 @@ def test_fetch_stops_at_the_deadline_between_two_repositories(mount, hub, monkey
     with pytest.raises(TimeoutError):
         volume.fetch("run-1", 100.0, lambda: None, smoke=True)
     assert hub.downloads == list(volume.MODELS)[:2]
+
+
+def test_fetch_downloads_nothing_when_the_deadline_passed_before_it_started(mount, hub):
+    with pytest.raises(TimeoutError):
+        volume.fetch("run-1", time.time() - 1, lambda: None, smoke=True)
+    assert hub.downloads == []
 
 
 def test_fetch_fails_when_the_hub_answers_with_another_revision(mount, hub, monkeypatch):
@@ -264,7 +274,7 @@ RESULT = [
     {
         "repo": "org/two",
         "revision": "2" * 40,
-        "license": ["license: cc-by-4.0"],
+        "license": ["license: cc-by-4.0", "license_link: LICENSE"],
         "files": {"hub/two/README.md": {"size": 5, "sha256": "cc"}},
     },
 ]
@@ -282,7 +292,7 @@ def test_lock_has_one_record_per_file_in_the_format_of_spec_01():
 def test_fill_replaces_the_rows_of_the_table_and_nothing_else():
     rows = (
         f"| `org/one` | `{'1' * 40}` | 2 | 70,530,595,574 | `license: other`<br>`license_name: apache-2.0` | 2026-12-03"
-        f" |\n| `org/two` | `{'2' * 40}` | 1 | 5 | `license: cc-by-4.0` | 2026-12-03 |\n"
+        f" |\n| `org/two` | `{'2' * 40}` | 1 | 5 | `license: cc-by-4.0`<br>`license_link: LICENSE` | 2026-12-03 |\n"
     )
     empty = f"# Report\n\nBefore.\n\n{volume.TABLE}\nAfter.\n| not | this | table |\n"
     filled = f"# Report\n\nBefore.\n\n{volume.TABLE}{rows}\nAfter.\n| not | this | table |\n"
