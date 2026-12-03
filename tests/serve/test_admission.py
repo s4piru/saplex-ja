@@ -81,14 +81,17 @@ class Desk:
     def wait(self, seconds):
         self.time += timedelta(seconds=seconds)
 
-    async def request(self, method, path, body=None, *, origin=ORIGIN, address=ADDRESS, chunks=None):
+    async def request(self, method, path, body=None, *, origin=ORIGIN, address=ADDRESS, chunks=None, hold=None):
         """Send one request and return the status and the body of the answer. Its headers are kept in `headers`,
-        and the pieces of the body that the app did not read in `chunks`."""
-        self.chunks = [json.dumps(body).encode() if body is not None else b""] if chunks is None else list(chunks)
+        and the pieces of the body that the app did not read in `chunks`. A piece of the body comes when `hold`,
+        if there is one, has returned."""
+        self.chunks = chunks = [json.dumps(body).encode() if body is not None else b""] if chunks is None else [*chunks]
         sent = []
 
         async def receive():
-            return {"type": "http.request", "body": self.chunks.pop(0), "more_body": bool(self.chunks)}
+            if hold:
+                await hold()
+            return {"type": "http.request", "body": chunks.pop(0), "more_body": bool(chunks)}
 
         async def send(event):
             sent.append(event)
@@ -329,6 +332,34 @@ def test_a_post_with_the_same_key_gives_the_same_session(desk):
 
     assert desk.post("key-1") == (202, session) and desk.leases() == 1
     assert books(desk.ledger) == {DAY: (RESERVED, 0), MONTH: (RESERVED, 0)}
+
+
+def test_a_post_is_admitted_at_the_time_at_which_its_body_has_come(desk):
+    desk.ready = True
+
+    async def late():
+        desk.wait(20.5)
+
+    # The slot is free, and the body comes 20.5 s after the headers: that is when the ticket is made.
+    status, holder = desk.post("key-1", address="198.51.100.1", hold=late)
+    assert (status, holder) == (
+        202,
+        {"id": holder["id"], "state": "ready", "ticket": sign(holder["id"], 1, EXPIRY + 20)},
+    )
+    assert desk.asked == [T0 + timedelta(seconds=20.5), "human"]  # the opening hours are those of that time too
+
+    async def overtaken():
+        desk.wait(10)
+        between.append(await desk.request("POST", "/api/session", {**GOOD, "key": "key-2"}, address="198.51.100.2"))
+        desk.wait(10)
+
+    # The slot is held, and a visitor comes while a body is on its way: the session of that body waits behind.
+    between = []
+    status, slow = desk.post("key-3", address="198.51.100.3", hold=overtaken)
+    assert [(status, session.get("position")) for status, session in between] == [(202, 1)]
+    assert (status, slow) == (202, {"id": slow["id"], "state": "queued", "position": 2})
+    created = desk.witness.execute("SELECT created_at FROM lease WHERE id = ?", (slow["id"],)).fetchone()
+    assert created == ("2026-12-03T12:00:40.500000+00:00",)
 
 
 def test_admission_is_closed_outside_the_opening_hours_and_by_the_kill_switch(desk):

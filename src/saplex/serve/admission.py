@@ -71,13 +71,14 @@ class Admission:
         await send({"type": "http.response.body", "body": json.dumps(answer).encode()})
 
     async def _answer(self, scope, receive) -> tuple[int, dict]:
-        method, path, at = scope["method"], scope["path"], self.now()
+        method, path = scope["method"], scope["path"]
         if method == "OPTIONS":  # what a browser asks before it sends a request to another origin
             return 200, {}
         if (method, path) == ("POST", "/api/session"):
             request = await _request(receive)
             if request is None:
                 return 400, {"reason": "request"}
+            at = self.now()  # read when the body has come: the time of a request is not that of its headers
             # Limit: opening hours and kill switch.
             if not self.is_open(at):
                 return 403, {"reason": "closed"}
@@ -88,7 +89,7 @@ class Admission:
             visitor = hmac.new(self.salt, scope["client"][0].encode(), "sha256").hexdigest()
             lease = self.ledger.reserve(request["key"], visitor, self.cost(self.ledger.limits.lease_seconds), at)
             return (403, {"reason": lease.reason}) if isinstance(lease, Refusal) else (202, self._session(lease, at))
-        lease = None
+        lease, at = None, self.now()
         if method == "GET" and path.startswith("/api/session/"):
             lease = self.ledger.poll(path.removeprefix("/api/session/"), at)
         elif method == "DELETE" and path.startswith("/api/session/"):
