@@ -17,6 +17,8 @@ from saplex.text.cer import cer, edit_distance, normalize
         ("a​b﻿", "ab"),  # format characters: a zero-width space, a byte order mark
         ("3月〜5月（約2か月）", "3月5月約2か月"),
         ("髙橋", "髙橋"),  # no folding of kanji variants
+        ("葛\U000e0100飾", "葛飾"),  # a mark that NFKC does not compose: a variation selector
+        ("１０００円＋税～♪", "1000円税"),  # symbols, the full-width tilde among them (NFKC gives ~)
         ("", ""),
     ],
 )
@@ -36,6 +38,8 @@ def test_normalize(text, normalized):
         ("あい", "", 2),
         ("あいう", "あいう", 0),
         ("あいう", "いう", 1),
+        ("あいう", "あう", 1),  # a character left out in the middle, and at the end
+        ("あいう", "あい", 1),
         ("あいう", "あえいう", 1),
     ],
 )

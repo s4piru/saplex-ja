@@ -62,12 +62,12 @@ def test_characters_outside_the_allowed_set_are_listed(text, bad):
 
 
 def test_every_disallowed_character_has_one_class():
-    classes = {c: char_class(c) for c in "\n\u3000 3３٣WＪé髙你𠮷-（😀ｶ한ゔ\U000f0000"}
+    classes = {c: char_class(c) for c in "\n\u3000 3３٣WＪé髙你𠮷㐂﨑-（😀ｶ한ゔ\U000f0000"}
     assert classes == {
         **dict.fromkeys("\n\u3000 ", "space"),
         **dict.fromkeys("3３٣", "digit"),
         **dict.fromkeys("WＪé", "latin"),
-        **dict.fromkeys("髙你𠮷", "han"),
+        **dict.fromkeys("髙你𠮷㐂﨑", "han"),  # with extension A and the compatibility block
         **dict.fromkeys("-（😀ｶ한ゔ\U000f0000", "other"),  # the last one is a private-use character
     }
 
