@@ -76,8 +76,9 @@ flowchart LR
 
 Rules: `stream` and `locks` never import heavy dependencies, so their tests run anywhere.
 Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-line wrappers.
-`cloud` never imports the provider's client: a script that defines a cloud job does (`pip install -e ".[cloud]"`),
-so the tests of `cloud` need neither the client nor an account.
+`cloud` never imports the provider's client: a script that defines a cloud job does (`pip install -e ".[cloud]"`,
+which needs Python 3.11 or newer because the Modal client 1.7 does not install on 3.10), so the tests of `cloud`
+need neither the client nor an account.
 
 ## Repository layout
 
