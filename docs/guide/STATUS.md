@@ -14,7 +14,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M0-07 | Density simulation with the official tokenizer | M0-03, M0-06 | done | #31 |
 | M0-08 | Locks and doctor | M0-01 | done | #26 |
 | M0-09 | Cloud environment and model volume | M0-08 | done | #34 |
-| M0-10 | Run the upstream English demo and measure it | M0-09 | todo | |
+| M0-10 | Run the upstream English demo and measure it | M0-09 | done | #45 |
 | M0-11 | Format diagnosis on the released model | M0-10, M0-05 | todo | |
 | M0-12 | Japanese behavior of the frozen model | M0-09, M0-06 | done | #42 |
 | M0-13 | Talker weight transplant audit | M0-09 | done | #38 |
