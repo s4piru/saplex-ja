@@ -114,7 +114,8 @@ file; its `revision` and `size` are kept for the download and the report and are
   that was not fetched is reported as missing.
 - A cloud job that loads a model calls `verify` with `models.json` and the mounted volume before it loads
   anything, and stops if a line comes back. The fetch job is the exception: it writes the files that `models.json`
-  records.
+  records. A job that loads one model may call `verify` with the records of that model only:
+  `scripts/measure_baseline.py` hashes the 15.8 GB of LLM-jp-Moshi-v1 in about 20 s, not the 110 GB of the volume.
 - `scripts/fetch_models.py` writes `models.json` from what its fetch job hashed on the volume. Its second command
   runs `verify` in a function that mounts the volume: `modal run scripts/fetch_models.py::verify`.
 
@@ -134,6 +135,8 @@ and its GiB of memory (`tests/test_locks.py` checks each one).
 | `MOUNT` | `/models` |
 | `HF_HOME` | `/models/huggingface`: a Hugging Face cache, so a path of `models.json` is `huggingface/hub/models--<org>--<name>/snapshots/<commit>/<file>` |
 | `MODELS` | model repository -> pinned commit; `ONLY` names the files of a repository that is not taken whole |
+| `snapshot(repo)` | the directory of that cache with the files of a repository at its pinned commit, for a job that loads a model by path |
+| `RUNS`, `RUNS_MOUNT` | `saplex-runs`, mounted at `/runs`: what a job writes, below `/runs/<task>/<run id>/` (its attempt marker and its outputs), because jobs mount the model volume read-only |
 
 `refs/main` of every repository in the cache holds its pinned commit. A job that loads a model mounts the volume
 read-only and sets `HF_HOME` to the value above and `HF_HUB_OFFLINE=1`; a library that asks for the branch `main`

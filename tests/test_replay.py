@@ -80,10 +80,9 @@ def test_the_command_wants_one_of_the_engines(arguments, capsys):
     assert "--engine" in capsys.readouterr().err
 
 
-def test_the_baseline_engine_is_given_its_files_on_the_model_volume(monkeypatch):
-    monkeypatch.setattr(replay, "LlmJpMoshiEngine", lambda root: root)
-    root = replay.ENGINES["llm_jp_moshi"]()
+def test_the_baseline_engine_is_given_its_files_on_the_model_volume():
     assert sorted(replay.ENGINES) == ["fake", "llm_jp_moshi"]
+    root = replay.ENGINES["llm_jp_moshi"]().root
     lock = json.loads((ROOT / "locks" / "models.json").read_text(encoding="utf-8"))
     for name in ("model.safetensors", "tokenizer-e351c8d8-checkpoint125.safetensors", "tokenizer_spm_32k_3.model"):
         assert str((root / name).relative_to("/models")) in lock

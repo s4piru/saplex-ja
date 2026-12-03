@@ -31,15 +31,15 @@ class LlmJpMoshiEngine:
     frame_samples = 1920
 
     def __init__(self, root, device="cuda"):
-        self._root, self._device = Path(root), device
+        self.root, self._device = Path(root), device
 
     def open(self) -> None:
         import sentencepiece
         from moshi.models import LMGen, loaders
 
-        self._mimi = loaders.get_mimi(self._root / loaders.MIMI_NAME, device=self._device)
-        self._gen = LMGen(loaders.get_moshi_lm(self._root / loaders.MOSHI_NAME, device=self._device))
-        self._pieces = sentencepiece.SentencePieceProcessor(str(self._root / loaders.TEXT_TOKENIZER_NAME))
+        self._mimi = loaders.get_mimi(self.root / loaders.MIMI_NAME, device=self._device)
+        self._gen = LMGen(loaders.get_moshi_lm(self.root / loaders.MOSHI_NAME, device=self._device))
+        self._pieces = sentencepiece.SentencePieceProcessor(str(self.root / loaders.TEXT_TOKENIZER_NAME))
         self._mimi.streaming_forever(1)
         self._gen.streaming_forever(1)
         self.start(0)
