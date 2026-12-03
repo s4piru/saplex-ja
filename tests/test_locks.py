@@ -40,9 +40,13 @@ def lock(path, records):
 
 
 def git(*args, cwd):
-    """Run git without settings or state from outside the test: no signing, no hooks, never the real repository."""
+    """Run git without settings or state from outside the test: no signing, no hooks, never the real repository.
+
+    The dates are fixed, so every run makes the same commit.
+    """
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+    env |= dict.fromkeys(["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"], "2026-12-03T00:00:00+00:00")
     command = ["git", "-c", "user.name=saplex", "-c", "user.email=saplex@example.com", *args]
     return subprocess.run(command, cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
