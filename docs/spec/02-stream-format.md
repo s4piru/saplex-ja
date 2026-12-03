@@ -72,6 +72,9 @@ SE, EPAD, [group 1 tokens], gap, [group 2 tokens], gap, ..., [group n tokens], S
 - `G <= 13`: `pause_(G-1)` and its forced frames. `G > 13`: either an `SS ... SE EPAD` event (when a real silence
   of 0.6 s or more precedes the next group and `long_gap = "ss_se"`) or chained pauses of at most 13 frames.
   Which one the released model uses inside an utterance is unknown; it is checked in M0-11 [Inferred].
+- `build_agent_turn` returns the turn as rows `(frame, label, fed)`, or a reason: one of the planner's, or
+  `turn starts too early` if SE would fall before `lo`, the first frame the turn may use (1 by default, because
+  frame 0 is the forced SS). `to_arrays` puts the rows of one or more turns on a timeline of T frames.
 
 Example at 7.5 morae per second (token split is illustrative):
 
