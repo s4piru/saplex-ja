@@ -9,7 +9,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M0-02 | Stream spec and grammar replay | M0-01 | done | #24 |
 | M0-03 | Group planner and stream builder | M0-02 | done | #29 |
 | M0-04 | Barge-in cut | M0-03 | done | #30 |
-| M0-05 | Cross-check against the upstream state machine | M0-04 | todo | |
+| M0-05 | Cross-check against the upstream state machine | M0-04 | done | #35 |
 | M0-06 | Japanese text utilities | M0-01 | done | #27 |
 | M0-07 | Density simulation with the official tokenizer | M0-03, M0-06 | done | #31 |
 | M0-08 | Locks and doctor | M0-01 | done | #26 |

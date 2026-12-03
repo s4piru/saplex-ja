@@ -1,0 +1,3 @@
+[submodule "third_party/awaken"]
+	path = third_party/awaken
+	url = https://github.com/avera-labs/AwakenFullDuplex-Qwen3Omni
