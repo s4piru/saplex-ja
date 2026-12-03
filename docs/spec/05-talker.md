@@ -7,7 +7,7 @@ embeddings fixed at zero) [Paper].
 |---|---|
 | Base | LLM-jp-Moshi-v1 (Apache-2.0): temporal 32 layers x 4096, depth 6 layers x 1024, 8 codebooks |
 | Candidates | D: all 32 layers frozen + rank-16 LoRA + text projections (tried first). A: first 8 layers, full fine-tune (the paper's shape). B: every 4th layer (0, 4, ..., 28). C: first 16 layers |
-| Text input | Frozen copy of the Qwen embedding table (152,064 x 2048, hash pinned) + trained linear projections, one for temporal (2048 -> 4096) and one for depth (2048 -> 1024) |
+| Text input | Frozen copy of the Qwen embedding table (152,064 x 2048, hash pinned) + trained linear projections, one for temporal (2048 -> 4096) and one for depth (2048 -> 1024) ("Text input" below) |
 | Control rows | The talker owns and trains its own rows for the 17 control tokens. It never depends on the thinker's `pin` (which does not exist when talker v0 is trained) |
 | Projection init | Ridge least squares over tokens whose surface form matches exactly between the Qwen and LLM-jp-Moshi tokenizers; below 1,000 pairs use random init with matched output RMS; always run a projection-only warm-up [Ext] |
 | Input stream | The thinker's fed stream with pause -> PAD, after the Japanese canonicalizer |
@@ -56,11 +56,17 @@ as well. The tables for the real checkpoint are in `docs/reports/M0-13-talker-ke
 | Temporal layers | A: layers 0 to 7 of the checkpoint. B: layers 0, 4, ..., 28 as its layers 0 to 7. C: layers 0 to 15. D: all 32. The other layers are discarded |
 | Depth transformer, `emb.0` to `emb.7` (the agent's audio), output heads | Copied. The checkpoint has the attention weights of the depth transformer as one tensor for the 8 codebooks and moshi 0.2.13 has one layer per codebook, so each layer takes its block of rows |
 | `emb.8` to `emb.15` (the user's audio) | Zero and frozen. The weights are zero, not only the input: in its first frames moshi feeds the start token 2048 to every audio stream |
-| `text_emb`, `depformer_text_emb` | The two embeddings of the checkpoint are discarded (the projection init reads them from the file). Each text input has three keys instead: `table`, the Qwen table; `control`, the talker's own rows for the 17 control tokens, which start as a copy of those rows of the table; `proj.weight`, the projection |
+| `text_emb`, `depformer_text_emb` | The two embeddings of the checkpoint are discarded (the projection init reads them from the file). Each text input (`TextEmb`, "Text input" below) has three keys instead: `table`, the Qwen table; `control`, the talker's own rows for the 17 control tokens, which start as a copy of those rows of the table; `proj.weight`, the projection |
 | Qwen table | `thinker.model.embed_tokens.weight`, read alone from shard 1 of the pinned Qwen3-Omni revision; the shard is pinned in `locks/models.json` and the SHA-256 of the tensor is in the report. It is a buffer and no parameter, so no optimizer holds it. Its two keys (the plan's two copies) are one tensor in memory, because both are frozen |
 | `text_linear` | Copied and frozen: the `LMModel` always evaluates this text head, and the talker's loss does not use it. `text_card` stays 32,000 as in the authors' config, so moshi's text start token reads row 32,000 of the Qwen table |
 | LoRA (D only) | moshi's `LoRALinear` with rank 16 and scaling 2.0 (it adds `2.0 * B(A(x))` and does not divide by the rank) on the two attention projections of each temporal layer (the plan's "temporal attention layers", section 6.3): 64 wrapped layers, 12,582,912 values. `lora_B` starts at zero, so a wrapped layer computes what the layer of the checkpoint computes until it is trained |
 | Trained | A to C: everything except the Qwen table, `text_linear` and the user's audio embeddings. D: the LoRA matrices, the two projections and the control rows |
+
+## Text input
+
+`saplex.model.text_emb.TextEmb` is the module that `build_talker` puts in the place of both text embeddings. It reads
+the row of a token in the frozen Qwen table, or the talker's own row if the token is one of the 17 control tokens, and
+takes it through its projection. Moshi's id -1 ("no input") gives the zero vector.
 
 ## Speed and memory of candidate D
 
