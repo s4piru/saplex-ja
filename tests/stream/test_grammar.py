@@ -1,5 +1,7 @@
 """Tests of the token spec and the grammar (docs/spec/02-stream-format.md). Deterministic, CPU only."""
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from saplex.stream import IGNORE, PMAX, Feed, Spec, replay
@@ -34,6 +36,14 @@ def test_from_first_id_yields_17_distinct_consecutive_ids():
     assert len(ids) == 17 and ids == list(range(151676, 151693))
     assert len(spec.pause) == PMAX + 1
     assert Spec.from_first_id(first=1) == Spec(pad=1, epad=2, pause=tuple(range(3, 16)), ss=16, se=17)
+
+
+def test_ignore_is_minus_100_and_spec_is_frozen_with_fields_in_the_declared_order():
+    assert IGNORE == -100  # the value spec 02 declares; label.npy stores it
+    spec = Spec(1, 2, 3, 4, (5,))
+    assert spec == Spec(pad=1, epad=2, ss=3, se=4, pause=(5,))
+    with pytest.raises(FrozenInstanceError):
+        spec.pad = 0
 
 
 def test_i2_frame_0_is_ignore_ss():
