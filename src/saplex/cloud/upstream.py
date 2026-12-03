@@ -94,7 +94,7 @@ def convert(recording, wav, seconds):
 def sample():
     """One reading of the whole container, in the order of COLUMNS[2:6].
 
-    The CPU seconds used so far, and memory in kB: in use, of that anonymous, of that pages of files.
+    The CPU seconds used so far, and memory in KiB: in use, of that anonymous, of that pages of files.
     """
     ticks = (PROC / "stat").read_text().split("\n", 1)[0].split()[1:4]  # user, nice, system
     lines = (line.split(":") for line in (PROC / "meminfo").read_text().splitlines())
@@ -285,7 +285,7 @@ def numbers(meta, rows):
     """One session: its frame times as the authors' `meta.json` states them, and the largest samples of `rows`.
 
     `tick_ms` is p50, p90 and p99 of the time of a frame without the first five frames; `rtf_p90` is its p90 over
-    the 80 ms of a frame. The peaks are MiB on the GPU and kB of the container.
+    the 80 ms of a frame. The peaks are MiB on the GPU and KiB of the container.
     """
     ticks, columns = meta["tick_ms_ex_first5"], ("gpu_mib", "used_kib", "anon_kib", "cached_kib")
     return {
