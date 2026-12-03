@@ -13,6 +13,7 @@ import re
 from collections import Counter
 from math import prod
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -157,11 +158,12 @@ def test_shapes_and_sha256_read_a_safetensors_file_without_a_library(tmp_path):
         "__metadata__": {"format": "pt"},
         "a.weight": {"dtype": "BF16", "shape": [2, 3], "data_offsets": [0, 12]},
         "b": {"dtype": "F32", "shape": [], "data_offsets": [12, 16]},
+        "c": {"dtype": "F32", "shape": [], "data_offsets": [16, 20]},
     }
     text = json.dumps(header).encode()
     path = tmp_path / "model.safetensors"
-    path.write_bytes(len(text).to_bytes(8, "little") + text + bytes(12) + b"abcd")
-    assert shapes(path) == {"a.weight": (2, 3), "b": ()}
+    path.write_bytes(len(text).to_bytes(8, "little") + text + bytes(12) + b"abcdefgh")
+    assert shapes(path) == {"a.weight": (2, 3), "b": (), "c": ()}
     assert sha256(path, "a.weight") == hashlib.sha256(bytes(12)).hexdigest()
     assert sha256(path, "b") == hashlib.sha256(b"abcd").hexdigest()
 
@@ -295,6 +297,7 @@ def test_only_what_the_report_calls_trained_takes_a_gradient(tiny, candidate):
 def test_candidate_d_computes_what_moshis_own_loader_computes_until_it_is_trained(tiny):
     import torch
     from moshi.models import loaders
+    from moshi.modules.lora import LoRALinear
 
     from saplex.model.talker_build import build_talker
 
@@ -306,6 +309,7 @@ def test_candidate_d_computes_what_moshis_own_loader_computes_until_it_is_traine
 
     reference = loaders.get_moshi_lm(tiny["cfg"]["moshi"], {**loaders._lm_kwargs, **TINY}, dtype=torch.float32)
     lm, _ = build_talker("D", tiny["cfg"])
+    assert {module.scaling for module in lm.modules() if isinstance(module, LoRALinear)} == {2.0}  # spec 05
     codes = torch.randint(TINY["card"], (2, 17, 5), generator=torch.Generator().manual_seed(0))
     codes[:, 0] = -1  # no text: the text inputs are the part that was replaced
     codes[:, 9:] = -1  # no user audio: moshi's loader keeps the embeddings that the talker has at zero
@@ -381,6 +385,8 @@ def test_a_model_of_another_shape_than_the_file_raises(tiny, device):
         build_talker("A", cfg | {"lm": TINY | {"card": 9}})
     with pytest.raises(KeyError, match=r"nothing explains \['depformer\.layers\.2\."):  # a layer the file lacks
         build_talker("A", cfg | {"lm": TINY | {"depformer_num_layers": 3}})
+    with pytest.raises(KeyError, match=r"nothing explains \[\], .* unexpected keys \['depformer\.layers\.1\."):
+        build_talker("A", cfg | {"lm": TINY | {"depformer_num_layers": 1}})  # a layer the model lacks
 
 
 @pytest.mark.moshi
@@ -393,6 +399,7 @@ def test_the_text_input_reads_the_table_or_the_control_rows_and_gives_zero_for_n
     module = lm.text_emb
     with torch.no_grad():
         module.control += 1  # training moves the control rows away from the rows of the table
+        assert torch.equal(module.table, tiny["qwen"])  # and leaves the table as it was
         found = module(torch.tensor([[-1, 0, 29, 30, 46, 47, 63]]))
         rows = torch.stack([tiny["qwen"][i] for i in (0, 0, 29)] + [module.control[0], module.control[16]])
         expected = module.proj(torch.cat([rows, tiny["qwen"][[47, 63]]]))
@@ -408,7 +415,23 @@ def test_frame_times_steps_the_talker_with_the_forced_token_after_the_stand_in(t
     from saplex.model import talker_bench
     from saplex.model.talker_build import build_talker
 
-    monkeypatch.setattr(torch.cuda, "synchronize", lambda: None)  # there is no GPU here
+    events, clock = [], [0]  # no GPU and no time here: step n of the stand-in takes 100 n, step n of the talker n
+
+    def read():
+        events.append("clock")
+        return clock[0]
+
+    def lasting(name, ticks, step):
+        def timed(*arguments):
+            events.append(name)
+            clock[0] += ticks * events.count(name)
+            return step(*arguments)
+
+        return timed
+
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda: events.append("sync"))
+    monkeypatch.setattr(talker_bench, "time", SimpleNamespace(perf_counter=read))
+    monkeypatch.setattr(talker_bench.LMGen, "step", lasting("talker", 1, talker_bench.LMGen.step))
     torch.manual_seed(0)
     lm, _ = build_talker("D", tiny["cfg"])
     lm.eval()
@@ -428,11 +451,17 @@ def test_frame_times_steps_the_talker_with_the_forced_token_after_the_stand_in(t
     stub = talker_bench.ThinkerStub(shape, 5000, lm.context, "cpu")
     held = sum(tensor.numel() * tensor.element_size() for tensor in vars(stub).values() if torch.is_tensor(tensor))
     assert held == 5000
+    stub.step = lasting("stub", 100, stub.step)
 
-    talker, before = talker_bench.frame_times(lm, 6, CONTROL.start, stub)
-    assert len(talker) == len(before) == 6 and min(talker + before) > 0
+    # The 4 warm-up frames are left out, and each clock is read after a synchronize.
+    assert talker_bench.frame_times(lm, 6, CONTROL.start, stub) == (
+        [5, 6, 7, 8, 9, 10],
+        [500, 600, 700, 800, 900, 1000],
+    )
+    assert events == ["sync", "clock", "stub", "sync", "clock", "talker", "sync", "clock"] * 10
     assert stub.frame == talker_bench.WARMUP + 6
     # The first frame reads moshi's start token, every later one the token that was forced in the frame before.
     assert fed == [TINY["text_card"]] + [CONTROL.start] * (talker_bench.WARMUP + 5)
-    alone, nothing = talker_bench.frame_times(lm, 2, CONTROL.start)
-    assert len(alone) == len(nothing) == 2 and stub.frame == talker_bench.WARMUP + 6
+    assert talker_bench.frame_times(lm, 2, CONTROL.start) == ([15, 16], [0, 0])
+    assert events[80:] == ["sync", "clock", "clock", "talker", "sync", "clock"] * 6
+    assert stub.frame == talker_bench.WARMUP + 6
