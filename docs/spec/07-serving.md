@@ -23,7 +23,7 @@ sequenceDiagram
     A->>L: one transaction: claim slot, reserve worst case, record launch, lease epoch
     alt committed
         A->>G: warm up (only now, and only for the lease that holds the slot)
-        A-->>V: 202 queued or starting
+        A-->>V: 202 queued or starting (ready at once if the engine is warm)
         V->>A: poll status
         A-->>V: ready + single-use ticket (60 s)
         V->>R: WSS /ws, then hello with the ticket
@@ -58,7 +58,9 @@ body is not the object above, `404` with `unknown` for a session or a route that
   nothing twice. `bot` is the token of the bot check; a token is good for one request, so a POST that is sent again
   carries a new one. A body has at most 4096 bytes.
 - **Session.** `{"id": "...", "state": "..."}` and what the state adds. The server draws `id` at random, and it is
-  all that GET and DELETE ask for, so the browser keeps it to itself.
+  all that GET and DELETE ask for, so the browser keeps it to itself. It travels in the path of those requests: who
+  reads an access log while a session is `ready` could ask for its ticket, so M1b-05 keeps the paths out of the
+  logs of the server, or the logs as closed as the key.
 
   | `state` | The session | Added |
   |---|---|---|
@@ -68,9 +70,11 @@ body is not the object above, `404` with `unknown` for a session or a route that
   | `active` | has redeemed a ticket: the conversation runs | |
   | `ended` | is over, however it ended | |
 
-- **Polling.** After the POST the browser sends a GET every 2 s until the state is `ready` or `ended`. The GET moves
-  the queue: the first session of the queue takes the slot when it asks and the slot is free. A session that is
-  `queued` and has not asked for 30 s loses its place and is `ended`. Every answer with `ready` carries a new ticket.
+- **Polling.** The answer to the POST has any of the states: `ready` when the slot is free and the engine warm,
+  `ended` when the key is that of a session that is over. Unless it is `ready` or `ended`, the browser sends a GET
+  every 2 s until the state is one of the two. The GET moves the queue: the first session of the queue takes the
+  slot when it asks and the slot is free. A session that is `queued` and has not asked for 30 s loses its place and
+  is `ended`. Every answer with `ready` carries a new ticket.
 - **Time.** From the moment it takes the slot, a session has the seconds of its lease (`Limits.lease_seconds`: cold
   start, 60 s for the ticket, 180 s of conversation) to be over. A session whose engine is not ready or whose ticket
   is not redeemed in that time is `ended`, and a ticket that is redeemed late opens a shorter conversation.
