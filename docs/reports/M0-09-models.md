@@ -57,6 +57,11 @@ After the download: commit `locks/models.json` and this report, and write the bi
 sum of `cost` over the rows that `modal billing report --for today --resolution h --show-resources --tag-names task
 --json` gives for the tag `{"task": "M0-09"}` (the day of the report is the UTC day).
 
+If the local command dies during a detached run, the job goes on but nothing writes the lock. Wait until
+`modal app list` shows the app as stopped, then start the same command again: the new run finds the files in the
+cache, hashes them again and writes the lock and the table. Never start a second fetch while one is running; both
+would write the same files.
+
 ## Models on the volume
 
 Bytes is the sum over the files fetched; Checked is the day of the run that wrote the row.
@@ -66,8 +71,8 @@ Bytes is the sum over the files fetched; Checked is the day of the run that wrot
 
 ## Smoke runs (2026-12-03)
 
-Six runs, all without a GPU, with a timeout of 600 s (the probe: 300 s) and all on
-`/models/smoke`. The time is that of the whole command on the local machine.
+Six runs, all without a GPU, with a timeout of 600 s (the probe: 300 s) and all on `/models/smoke`. The time is that
+of the whole command on the local machine.
 
 | Run | Command | Result | Time |
 |---|---|---|---|
@@ -110,8 +115,8 @@ The license lines that run 1 read from the eight cards agree with the table of s
 
 The download is 95 files with 110,191,414,721 bytes; the largest file has 15,375,500,136 bytes (public API, the
 pinned revisions, 2026-12-03). The fetch container costs $0.2532 an hour at its request (`locks/prices.json`: 4 cores
-and 8 GiB). Modal bills the larger of request and use, and a container may use 16 cores more than it requests, so the
-highest possible price of this container with 8 GiB is $1.01 an hour.
+and 8 GiB). Modal bills the larger of request and use, and a container may use 16 cores more than it requests, so
+with 8 GiB this container costs at most $1.01 an hour. Memory above the request would be billed as used.
 
 A smoke run may not take a file above 20 MB, so it measured the cost per request and not the bandwidth: 0.3 s per
 file (19.9 s for 67 files) and 1.0 to 1.2 s per repository when nothing is left to download (run 4). Hashing took
@@ -126,8 +131,9 @@ figure is the latency of 67 small requests and is not the estimate.
 | 15.3 MB/s | 120 min, the deadline | $0.51 |
 
 Whatever the rate, `--minutes 120` ends the run after two hours: at most $0.51 at the request price and $2.02 at the
-highest possible price, against 5 USD planned. Below 15.3 MB/s the run ends unfinished; the files it committed stay,
-and a second run with a new run ID skips them. `verify` with 1 core and 1 GiB costs $0.055 an hour.
+price of 20 cores, against 5 USD planned. Below 15.3 MB/s the run ends unfinished. Every finished repository is
+committed and a second run skips its files; whether the files of the repository that was being downloaded survive
+the timeout is not verified. `verify` with 1 core and 1 GiB costs $0.055 an hour.
 
 The progress bars of `snapshot_download` in the log of the run show the real rate within the first minute.
 
@@ -136,7 +142,7 @@ The progress bars of `snapshot_download` in the log of the run show the real rat
 - Spec 01: the package `saplex.cloud` and the section "Model volume and cloud jobs" (names, `refs/main`, the two
   rules for a job). Spec 08 is unchanged: the license lines agree with its table.
 - `WORKFLOW.md` section 7 asks for "no automatic retries"; on Modal `retries=0` does not give that (run 4). Every
-  job that costs money when it runs twice needs `claim`.
+  job that costs money when it runs twice needs `claim`; the section now says so.
 
 ## What remains unknown
 
