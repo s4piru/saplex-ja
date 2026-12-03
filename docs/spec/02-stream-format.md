@@ -97,6 +97,13 @@ Audible response delay is about `(se_offset + 6) x 80 ms` plus decoding, network
 Inputs: `real[i]` (wanted frame per token), candidate boundaries `cand = {token index: tier}`
 (tier 1 = bunsetsu start, tier 2 = morpheme start), `sil_before[i]` (real silence >= 0.6 s before token i).
 
+`saplex.text.segment.candidates(token_spans, morphs)` builds `cand` from the char span of every token and the
+morphemes of the same text (`analyse(text)`). A token is a candidate only if it starts exactly where a bunsetsu
+starts (tier 1, rules of `design-plan.md` section 4.3.2) or where another morpheme starts (tier 2). A boundary
+that falls inside a token is dropped, punctuation never starts a group, and token 0 has no entry. A token that
+starts inside the span of the token before it continues a character (the byte tokens of a split character share
+its span, and a token can end with the first bytes of the next character); it is never a candidate.
+
 Dynamic programming over candidate boundaries; it always terminates.
 
 - Hard limits: a group head at most `lag_head = 1` frame late; any token at most `lag_tok = 2` frames late
