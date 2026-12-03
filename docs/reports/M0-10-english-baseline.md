@@ -435,6 +435,14 @@ Open points for the owner:
 - The operating mode of the demo (plan, section 15, decision 1) can now be decided with a measured wait: a first
   visitor waits about 3 minutes, and such a visit costs about $1.
 - The billed amount next to the $2.36 of list price, once the provider's hour has closed.
+- The frame-time gate of M6 (spec 00: p95 <= 68 ms, p99 < 80 ms): the authors' own engine on the H200 meets it at
+  real-time pace in none of the three sessions (p95 68.31, 67.52, 73.44 ms; p99 72.69, 80.63, 77.21 ms), before a
+  Japanese talker or a vocabulary mask is added. The step of candidate D, 14.5 ms (M0-13), is about 7 ms longer
+  than the 7.4 to 7.6 ms of their talker; derived and not measured, that puts a paced p90 at about 72 to 79 ms.
+  The gate is unchanged here. Whether the gate, the GPU, the engine path or the order of the talker candidates
+  changes is the owner's call, at the gate review of M0 or later. The limits above apply (the authors' server, a
+  sampler running next to it, sessions of 44 to 47.5 s, one day), so the decision can wait for the measurement of
+  our own engine in M6.
 - For the gate review of M0: whether candidate D fits into GPU memory next to the real engine is open. M0-13
   measured it next to 112 GiB that stand for the thinker; the authors' engine holds 127.4 GiB on the device at its
   peak, about 15 GiB more, with 13.0 GiB free ("Reading" and "What remains unknown").
