@@ -111,7 +111,7 @@ Points the code does not settle either are decided as [Inferred] in sections 4.3
 | Spelling and reading | Nearly one-to-one | Kanji readings depend on context | Add vocabulary-coverage data for the talker. Judge by kana CER |
 | Backchannels | Few | Many (reported overlap in real Japanese conversation is about 8 s per minute, against about 3 s in English) | Add training data where the agent keeps talking through a user backchannel |
 | End of turn | Clear at sentence end | Trailing-off endings ("... nan desu kedo...") are common | Design data so trailing-off endings and thinking pauses can be told apart |
-| Characters the LLM emits | English only | Qwen sometimes mixes in simplified Chinese, Latin letters and digits | Persona + filtering of training data. Whether the inference-time vocabulary mask is on by default is decided from the M0 measurement (section 4.4) |
+| Characters the LLM emits | English only | Qwen mixes in line breaks, Latin letters and digits, and now and then a simplified Chinese character ([Measured] section 4.4) | Persona + filtering of training data. The inference-time vocabulary mask is on by default (section 4.4) |
 | Benchmarks | Full-Duplex-Bench, InteractionBench | Public equivalents are still being prepared | Our own JA-FDB-mini, M3-DuplexBench and Full-Duplex-Bench-JA once available, and comparison with existing Japanese models |
 
 ### 2.2 Checked while preparing this plan [Measured]
@@ -121,7 +121,7 @@ Points the code does not settle either are decided as [Inferred] in sections 4.3
   - At 7.5 morae per second that is 3.6 tokens per elapsed second, including the silences at punctuation (4.3 tokens per second of speech). With 12.5 frames per second there is room on average.
   - Finer groups leave too few frames for declaring pauses. At 7.5 to 9.5 morae per second, morpheme-level groups have text lagging audio at 9 to 18% of group heads; token-level groups at 21 to 38%.
   - With the planner that takes bunsetsu as candidates (Appendix C.1), 99.9% of all tokens are on time and the rest are 1 frame late. Gaps above 13 frames are 0.2 to 0.9%, all after punctuation. No sentence was rejected (Appendix D). The "0% lag" reported up to v1.1 looked only at group heads and did not look at the timing of tokens inside a group.
-- Vocabulary breakdown: of 151,643 ordinary tokens, 14,467 consist only of JIS kanji, kana and Japanese punctuation. 22% of JIS level-1 kanji take two tokens per character (byte-level split).
+- Vocabulary breakdown: of 151,643 ordinary tokens, 14,460 consist only of JIS kanji, kana and Japanese punctuation (counted again in M0-12, see 4.4). 22% of JIS level-1 kanji take two tokens per character (byte-level split).
 - Trainable-parameter check: audio adapter 8×2049×4096 + (4096×2048+2048) = 75.53M, fusion 4096×2048 = 8.39M, LoRA (48 layers, q/k/v/o, rank 16) = 13.37M. These match the paper.
 
 Caveats: the timing above is synthetic (constant mora length ±15%), the 91 sentences are hand-written, and the tokenizer was rebuilt from a vocabulary file. The official tokenizer gives the same 1,834 tokens for the 91 sentences (`docs/reports/M0-07-density.md`). Verification with real TTS audio is the M1 gate. The sentences are kept in `tests/fixtures/sentences_ja.txt`, the measurement code and the random seed in `scripts/density_sim.py`. Hugging Face was unreachable from this working environment, so the authors' weights and the contents of `persona.txt` are unverified.
@@ -146,7 +146,7 @@ Caveats: the timing above is synthetic (constant mora length ±15%), the 91 sent
 | D7 | Choose the TTS by a bake-off with Qwen3-TTS as first candidate. Voices are created by voice design | Apache 2.0; no real speakers | Existing character voices; cloning real speakers |
 | D8 | Alignment combines Qwen3-ForcedAligner (nagisa word units for Japanese) with MFA (phone units) | Word units alone give no timing for tokens inside a word. Two systems can check each other | A single aligner |
 | D9 | Data is synthetic plus CC0 real speech | Same policy as the paper; clear licensing | Large corpora with usage conditions |
-| D10 | Limit Japanese-specific extensions to four (more Stage 2 data, user backchannels and short stop phrases, the vocabulary mask, talker jitter robustness) | They answer the differences in section 2.1. Each can be switched off in config. The default of the vocabulary mask is decided from the M0 measurement | Making echo-leak handling mandatory |
+| D10 | Limit Japanese-specific extensions to four (more Stage 2 data, user backchannels and short stop phrases, the vocabulary mask, talker jitter robustness) | They answer the differences in section 2.1. Each can be switched off in config. The vocabulary mask is on by default, by the M0 measurement (section 4.4) | Making echo-leak handling mandatory |
 | D11 | Evaluate with our own JA-FDB-mini and baseline models | Public Japanese benchmarks are still being prepared | Waiting for a public benchmark |
 | D12 | Put everything on Modal, with separate workspaces for the demo and for training | Per-second billing, scale to zero, budget caps, WebSockets. Caps can be set per purpose | Splitting providers by task |
 | D13 | Demo on H200 as the baseline, with cost-reduction experiments as a separate track | Start from the configuration the authors measured | Assuming quantization from the start |
@@ -336,11 +336,12 @@ Section 3.4 of the paper defines the talker input as ỹ_t = y_{t+3}: the thinke
 
 For inference the authors' `EventFeed` / `apply_state_machine` are used unchanged. Training data are checked by passing every frame through the grammar with `replay` from Appendix C.1 (forced frames, the mask for each state, the relation between fed and label). The authors' `validate_stream` looks only at the SS / SE structure and accepts a sequence that lacks the EPAD after SE, so it is only a secondary check [Code].
 
-[Ext] Japanese vocabulary mask: a mechanism that narrows the vocabulary available in the CONTENT state. It is switched in config (`content_mask: off / on`).
+[Ext] Japanese vocabulary mask: a mechanism that narrows the vocabulary available in the CONTENT state. It is switched in config (`content_mask: off / on`); the default is **on**.
 
 - Choosing the default: in M0, look at 200 answers generated without the mask and at the answers to 50 questions asking for proper names or numbers. If 2% or fewer of the answers contain disallowed characters, the default is off and the mask is kept as a safeguard; otherwise the default is on. When comparing on and off, count invalid byte sequences separately from cases where a correct name or number could no longer be produced (E9).
-- Allowed when on: tokens made only of JIS X 0208 kanji, hiragana, katakana and Japanese punctuation (、。！？・…〜「」) ([Measured] 14,467 tokens), pause_0..12, SS. `saplex.text.charset` holds the character set: the kanji and kana rows of JIS X 0208, the punctuation above, and the two marks that kana and kanji spellings need, the long-vowel mark ー and the repetition mark 々 (コーヒー, 人々)
-- Partial-byte tokens ([Measured] 1,457): a static per-token allowance would let a continuation-byte-only token through on its own. One UTF-8 state is kept, and a token that starts with a continuation byte is allowed only while the bytes so far end inside a character. Only lead bytes 0xE3 to 0xE9 may start a character. 22% of JIS level-1 kanji split into two tokens, so banning partial bytes would make characters such as 「痩」 and 「腎」 impossible
+- [Measured] The default is on (`docs/reports/M0-12-japanese.md`): 59 of 250 answers (23.6%) contain a disallowed character under the persona of Appendix A, written greedily. More than half of the disallowed characters are line breaks and blanks, then Latin letters, digits and `*`; without blanks 33 of 250 (13.2%) still have one. 4 of 200 answers (2.0%) have Chinese text, one of them a simplified character inside a Japanese sentence. With the mask on, none of the 50 answers to questions about names or numbers has a disallowed character or an invalid byte sequence; 13 answers differ and 6 of these lose or change the name or number: the zero 〇 is not in the character set (一一〇 cannot be written), a reply ends where it would have a line break, and a formula such as H2O becomes a made-up word
+- Allowed when on: tokens made only of JIS X 0208 kanji, hiragana, katakana and Japanese punctuation (、。！？・…〜「」) ([Measured] 14,460 tokens; the earlier count of 14,467 also allowed ゝゞヽヾゔゕ仝, which the character set does not have), pause_0..12, SS. `saplex.text.charset` holds the character set: the kanji and kana rows of JIS X 0208, the punctuation above, and the two marks that kana and kanji spellings need, the long-vowel mark ー and the repetition mark 々 (コーヒー, 人々)
+- Partial-byte tokens ([Measured] 1,448; the earlier count of 1,457 took every token with U+FFFD in its decoded text, and nine complete tokens contain that character): a static per-token allowance would let a continuation-byte-only token through on its own. One UTF-8 state is kept, and a token that starts with a continuation byte is allowed only while the bytes so far end inside a character. Only lead bytes 0xE3 to 0xE9 may start a character. 22% of JIS level-1 kanji split into two tokens, so banning partial bytes would make characters such as 「痩」 and 「腎」 impossible
 - Blocked: ASCII letters, digits and symbols, simplified-only Chinese characters, emoji, other scripts
 - Limits: Chinese text made only of characters shared with Japanese (such as 「的」 and 「是」) is not blocked. Four-byte characters (such as 「𠮷」) cannot be produced. With the mask on, "JR", "Wi-Fi", "3月" and model numbers cannot be emitted as such and may be replaced by other words. Whether the content came across in Japanese, and whether names and numbers kept their meaning, is checked by listening
 - Implementation: a small patch that adds a `content_mask` argument to `apply_state_machine`. Not used in training. Display text, reading and the original token IDs are stored separately
@@ -392,7 +393,7 @@ Constraints inherited from the authors' implementation: one conversation per pro
 
 - **Synthetic first.** The paper is also mostly synthetic; even the 17,210 windows of Stage 1a are cut from 8,000 dialogues [Paper].
 - **Only open models are used for generation** (sections 5.2 to 5.4).
-- **Real speech is added only to harden the ear**: Common Voice Japanese (CC0) is mixed into Stage 1a [JA]. Use release 27.0 (published 2026-09-17, about 373 validated hours). The distributor forbids identifying speakers and re-hosting the dataset, so the corpus itself is not redistributed; keep only the release name, the extraction script and hashes of clip IDs. ReazonSpeech and J-CHAT carry a condition limiting use to the purposes of Article 30-4 of the Japanese Copyright Act, so they are not used by default.
+- **Real speech is added only to harden the ear**: Common Voice Japanese (CC0) is mixed into Stage 1a [JA]. Use release 27.0 (published 2026-09-17, about 373 validated hours). The distributor forbids identifying speakers and re-hosting the dataset, so the corpus itself is not redistributed; the repository keeps only the release name, the extraction script and, per clip used, its name, sentence id, hash and duration (`docs/decisions/0010-common-voice-clips.md`). ReazonSpeech and J-CHAT carry a condition limiting use to the purposes of Article 30-4 of the Japanese Copyright Act, so they are not used by default.
 - **Reproducibility**: everything generated can be regenerated from `(script version, random seed, model ID)`, recorded in manifests.
 - **Split by group, not by sequence**: training, development and evaluation splits are made by speaker (including synthetic voice IDs), script family, augmentation parent and recording session, and CI checks that nothing overlaps.
 - **Rights register**: one row per asset records whether it may be used for training, hosted inference, public playback and weight release, and exports are checked against the requested use.
@@ -843,7 +844,7 @@ Modal is preemptible by default. Non-preemptible execution costs 3 times as much
 
 CPU ($0.0000131 per physical core per second) and memory ($0.00000222 per GiB per second) are billed on top of the GPU. Sandboxes pay 3 times those CPU and memory rates. The estimates below use these hourly prices: $5.88 for an H200, $3.58 for an A100 80 GB, $5.18 for an H100 and $4.28 for an RTX PRO 6000 (each with 8 cores and 64 GiB), $8.89 for a B200 (8 cores, 128 GiB), $2.44 for an L40S (4 cores, 32 GiB) and $1.06 for an L4 (4 cores, 16 GiB). The core and memory figures are planning values on the high side; replace them with measurements.
 
-Host memory has a large effect on the estimates. An H200 with 8 cores and 192 GiB costs $6.90 an hour, and a B200 with 8 cores and 192 GiB costs $9.40. Measure this first in M0.
+Host memory has a large effect on the estimates. An H200 with 8 cores and 192 GiB costs $6.90 an hour, and a B200 with 8 cores and 192 GiB costs $9.40. Measure this first in M0. [Measured] One number so far (`docs/reports/M0-12-japanese.md`): a job that loads the thinker class alone with `from_pretrained` and moves it to an H200 has a resident set of 119.9 GiB at its peak, twice the 59.1 GiB of the weights plus 1.7 GiB. So the 64 GiB of the planning price is below what that way of loading used (an H200 with 8 cores and 128 GiB costs $6.39 an hour); how much of the peak is mapped file pages, and what the serving engine needs, is not measured by it.
 
 Choice of platform (D12): **put everything on Modal**. Data-generation batches, training, evaluation and the demo run on one system, and budget caps can be set per purpose with separate workspaces. Only the long thinker runs are about 20% cheaper on pods from providers such as RunPod; switch there if cost matters most.
 
@@ -1170,7 +1171,7 @@ I am not a lawyer. Read each license yourself before release.
 5. The demo's region (cost first or latency first)
 6. Whether to offer opt-in recording (leaving it out reduces the implementation)
 7. Whether to open the baseline-model demo to the public or keep it for internal checks (if public, the model name is shown)
-8. The default for the vocabulary mask (decided from the M0 measurement by the rule in section 4.4)
+8. The default for the vocabulary mask. Settled by the M0 measurement and the rule in section 4.4: on. Open with it: whether the zero 〇 joins the allowed characters
 9. How much to spend on regenerating what follows a barge-in (section 5.5; about $40 in the expected case)
 
 ---
@@ -1267,7 +1268,7 @@ minimal_pairs:   {frac: 0.15}               # same opening, different continuati
 control_sounds:  {prob: 0.05}               # cough and noise overlays (optional)
 barge_in_followup: {judge: llm, regenerate_if_inconsistent: true, max_unheard_tokens: 2}
 stream:          {lag_head: 1, lag_tok: 2, adv_soft: 6, adv_hard: 25, long_gap: ss_se}   # Appendix C.1
-content_mask:    auto                       # off / on / auto (decided from the M0 measurement; section 4.4)
+content_mask:    on                         # off / on (on by the M0 measurement; section 4.4)
 backchannel:     {rate_per_clause: [0.4, 0.6], delay_s: [0.1, 0.5], min_gap_s: 1.0}
 room_tone_dbfs:  {stage3b: [-75, -45], stage4: [-78, -63]}
 agent_rate_mora_per_s: [7.0, 7.5]
