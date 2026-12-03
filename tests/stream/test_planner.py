@@ -96,10 +96,11 @@ def test_a_later_token_never_wants_an_earlier_frame():
     real = [10, 8, 12]
     assert plan(real, {}) == ([0], [10], 8.0)  # token 1 wants frame 10 like token 0, so frame 11 is 1 frame late
     assert real == [10, 8, 12]
+    assert plan([10, 8, 9], {}) == ([0], [10], 24.0)  # tokens 1 and 2 both want frame 10
 
 
 def test_planner_stats_counts_late_tokens_and_takes_nearest_rank_quantiles_of_the_advance():
-    real = [10, 15, 40, 39, 40, 41]
+    real = [10, 15, 40, 38, 39, 41]
     starts, firsts, _ = plan(real, {2: 1})
     assert (starts, firsts) == ([0, 2], [10, 40])
     # Frames 10 11 | 40 41 42 43 against the wanted frames 10 15 | 40 40 40 41: late by 0 0 | 0 1 2 2 frames, early
