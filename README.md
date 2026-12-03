@@ -23,11 +23,13 @@ The authors' code is the git submodule `third_party/awaken` (read-only), pinned 
 clone holds an empty directory there until the submodule is fetched:
 
 ```
-git submodule update --init   # once per checkout
-make doctor                   # the checkout against locks/code.json; fails while the submodule is missing
+git submodule update --init              # once per checkout
+make doctor                              # the checkout against locks/code.json; fails while the submodule is missing
+python -m pip install -e ".[upstream]"   # torch, for the next line only; no GPU is used
+pytest -m upstream                       # our grammar against the authors' state machine
 ```
 
-`make setup` and `make check` do not need the submodule.
+`make setup` and `make check` need neither the submodule nor torch, and CI runs only these two.
 
 ## License
 
