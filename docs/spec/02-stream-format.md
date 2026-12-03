@@ -72,6 +72,10 @@ SE, EPAD, [group 1 tokens], gap, [group 2 tokens], gap, ..., [group n tokens], S
 - `G <= 13`: `pause_(G-1)` and its forced frames. `G > 13`: either an `SS ... SE EPAD` event (when a real silence
   of 0.6 s or more precedes the next group and `long_gap = "ss_se"`) or chained pauses of at most 13 frames.
   Which one the released model uses inside an utterance is unknown; it is checked in M0-11 [Inferred].
+- `build_agent_turn` returns `(rows, None)`, the turn as rows `(frame, label, fed)`, or `(None, reason)`: a
+  reason of the planner, or `turn starts too early` if SE would fall before `lo`, the first frame the turn may
+  use (1 by default, because frame 0 is the forced SS). `to_arrays(rows, T, spec)` returns `(label, fed)` with
+  the rows of one or more turns on a timeline of T frames.
 
 Example at 7.5 morae per second (token split is illustrative):
 
@@ -96,6 +100,8 @@ Audible response delay is about `(se_offset + 6) x 80 ms` plus decoding, network
 
 Inputs: `real[i]` (wanted frame per token), candidate boundaries `cand = {token index: tier}`
 (tier 1 = bunsetsu start, tier 2 = morpheme start), `sil_before[i]` (real silence >= 0.6 s before token i).
+A token never wants an earlier frame than the token before it: the planner first raises such a `real[i]` to
+`real[i-1]`, and "late" and "early" are counted from the raised frames.
 
 `saplex.text.segment.candidates(token_spans, morphs)` builds `cand` from the char span of every token and the
 morphemes of the same text (`analyse(text)`). A token is a candidate only if it starts exactly where a bunsetsu
@@ -104,15 +110,23 @@ that falls inside a token is dropped, punctuation never starts a group, and toke
 starts inside the span of the token before it continues a character (the byte tokens of a split character share
 its span, and a token can end with the first bytes of the next character); it is never a candidate.
 
-Dynamic programming over candidate boundaries; it always terminates.
+Dynamic programming over candidate boundaries; it always terminates. The first group starts on `real[0]`; a
+later group starts on the wanted frame of its first token, or after a gap of 1 frame if the group before it
+ends too late for that. `plan_groups` returns `(starts, first_frames, cost)`, the token index and the frame of
+the first token of every group, or `(None, None, reason)`.
 
 - Hard limits: a group head at most `lag_head = 1` frame late; any token at most `lag_tok = 2` frames late
   (still 1 frame before its sound); any token at most `adv_hard = 25` frames early.
 - Cost: `w_late` per late frame, `w_adv` per frame of advance beyond `adv_soft = 6`, `w_drop` per dropped tier-1
   boundary, `w_split` per tier-2 boundary used, `w_chain` per extra chained pause.
-- No solution: return a reason; the caller re-synthesizes slower or drops the utterance.
+- No solution: the reason is `empty`, `token lag` or `token too early`; the caller re-synthesizes slower or
+  drops the utterance.
 
 Weights and limits are starting values [Ext], tuned in M1 on real TTS timings.
+
+For reports, `planner_stats(real, starts, firsts)`, with `starts` and `firsts` as returned by `plan_groups`, returns
+`{"late": {frames late: number of tokens}, "advance": {"p50", "p90", "p99", "max"}}`: `advance` holds
+nearest-rank quantiles and the maximum of the number of frames a token is early (0 for a token that is not).
 
 ## Barge-in cut
 
@@ -130,7 +144,7 @@ versus fed tokens, consistency of what follows) are in `03-data-pipeline.md`.
 | I3 | SE is always followed by one forced (IGNORE, EPAD) frame |
 | I4 | `pause_m` occupies exactly m+1 frames and feeds PAD x m then EPAD (pause_0 feeds EPAD) |
 | I5 | Frames of a turn are contiguous and strictly increasing; tokens keep their order |
-| I6 | No token is more than `lag_tok` frames after `real[i]` |
+| I6 | No token is more than `lag_tok` frames after `real[i]` (as raised by the planner) |
 | I7 | The planner terminates on every input, including `real = [10, 11, 32]` with candidates {1, 2} |
 | I8 | Gaps of 1 to 60 frames are legal in both encodings (13, 14, 26, 27 and 40 are regression cases) |
 | I9 | Empty input and a turn that would start before frame 1 are rejected with a reason |
