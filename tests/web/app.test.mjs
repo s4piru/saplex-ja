@@ -289,3 +289,17 @@ for (const text of ['{"type":"pong"}', hello("T"), "5", "not JSON"]) {
     assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "connection"]]);
   });
 }
+
+test("the page ends a session that the relay has not closed 3 s after its deadline, as connection", async (t) => {
+  const world = await visit(t, [{ id: "s7", state: "ready", ticket: "T" }]);
+  await start(world);
+  const socket = open(world, READY);
+  world.now = 1000 * READY.deadline + 3000;
+  world.mic(0);
+  assert.deepEqual([packets(socket).length, world.$("remaining").textContent], [1, "0:00"]);
+  assert.deepEqual(shown(world), ["conversation"]);
+  world.now += 1;
+  world.mic(0);
+  assert.deepEqual([packets(socket).length, socket.sent.at(-1)], [1, END]);
+  assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "connection"]]);
+});

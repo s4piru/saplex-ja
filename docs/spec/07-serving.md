@@ -291,7 +291,9 @@ admission and the relay, whose address is a constant of `app.js`.
   and a microphone that goes away end the session at once: the page stops the microphone and closes the
   `AudioContext`, sends `end` if it is connected to the relay, and sends admission a DELETE if the relay has not said
   `ready`, so that a session which has not begun gives up its place or the slot. It waits for no answer. A connection
-  that closes without `closed`, or a message that the protocol does not have, ends the session as `connection`.
+  that closes without `closed`, or a message that the protocol does not have, ends the session as `connection`. So
+  does a relay that has not closed the session 3 s after the deadline of `ready`: the page keeps that time itself, so
+  that the microphone does not stay open when the relay hangs.
 - **A hidden tab** ends nothing: the page goes on asking, sending and playing.
 
 ## Relay interface

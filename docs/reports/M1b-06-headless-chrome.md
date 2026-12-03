@@ -87,6 +87,18 @@ rate holds.
 | Microphone refused, missing, in use; no `mediaDevices` | available, each with its text; nothing sent | after the three first a second check heard the voice |
 | Microphone at -40 dBFS | available; the start button stays off | |
 
+## Added after the review
+
+Three cases on the page of the commit that adds this section, which ends a session that the relay has not closed 3 s
+after its deadline and ends one on a text of an unknown type. Same Chrome and microphone; a stand-in answered for
+admission, and for the relay in the rows marked *. 127.0.0.1 only, nothing recorded, every process stopped.
+
+| Case | What the page showed | What went over the wire |
+|---|---|---|
+| The relay says `ready` with a deadline of 3 s, then nothing * | ended 6.0 s after `ready`, text of `connection`; microphone and context closed. The same with the tab hidden | 300 mic packets, then `end` |
+| The real relay, a session of 4 s | ended, text of `deadline` | 200 mic packets; the relay closed with `deadline` after 4.002 s |
+| The text `{"type":"pong"}` 0.5 s after `ready` * | ended, text of `connection`; microphone and context closed | 25 mic packets; the page closed the socket without `end` |
+
 ## What it changed
 
 - **Page and server are two origins.** With both on one origin Chrome sends a GET without an `Origin` header, and

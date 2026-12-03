@@ -32,6 +32,7 @@ const relay = () => new WebSocket(`${SERVER.replace(/^http/, "ws")}/ws`);
 
 const SPEECH_PEAK = 1024; // the relay takes a mic packet with a sample beyond this for speech (spec 07)
 const WARN_S = 20; // the page warns when this much of the session is left
+const OVERRUN_MS = 3000; // the page ends a session that the relay has not closed this long after its deadline
 
 const $ = (id) => document.getElementById(id);
 const meters = document.querySelectorAll("meter");
@@ -122,6 +123,7 @@ function onPacket(pcm) {
     $("start").disabled = false;
   }
   if (seq === null) return;
+  if (performance.now() - ends > OVERRUN_MS) return leave("connection");
   socket.send(packAudio(MIC, seq, seq * MIC_SAMPLES, pcm));
   seq += 1;
   const left = Math.max(0, Math.ceil((ends - performance.now()) / 1000));
