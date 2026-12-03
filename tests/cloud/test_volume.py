@@ -169,6 +169,9 @@ def test_fetch_fills_the_cache_and_describes_every_file(mount, hub):
     assert len(volume.lock(result)) == 7 * len(FILES) + 2
     on_volume = {str(p.relative_to(mount)) for p in mount.glob("huggingface/hub/*/snapshots/*/*")}
     assert on_volume == set(volume.lock(result))  # nothing else was downloaded
+    # A job that loads a model by path finds its files in `snapshot`.
+    for m in result:
+        assert {(mount / path).parent for path in m["files"]} == {volume.snapshot(m["repo"])}
 
 
 def test_smoke_run_stays_below_its_prefix_and_takes_small_files_only(mount, hub):

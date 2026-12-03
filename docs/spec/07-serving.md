@@ -22,22 +22,146 @@ sequenceDiagram
     V->>A: POST /api/session (bot token)
     A->>L: one transaction: claim slot, reserve worst case, record launch, lease epoch
     alt committed
-        A-->>V: 202 queued or starting
-        A->>G: warm up (only now)
+        A->>G: warm up (only now, and only for the lease that holds the slot)
+        A-->>V: 202 queued or starting (ready at once if the engine is warm)
         V->>A: poll status
         A-->>V: ready + single-use ticket (60 s)
         V->>R: WSS /ws, then hello with the ticket
         R->>G: WSS with proxy auth token
         Note over V,G: conversation, at most 180 s
-        R->>L: settle actual seconds, release slot
+        R->>L: settle the time that the lease held the slot, release slot
     else refused
-        A-->>V: reason (budget, quota, closed) and the sample gallery
+        A-->>V: 403 and the reason (budget, quota, closed, ...), the page shows the sample gallery
     end
 ```
 
 A request that never passed admission cannot start the GPU: the GPU endpoint rejects anything without the
 proxy token, and only the relay holds it. Whether proxy auth works with WebSockets on the chosen provider is
 verified first in M1b-05; the fallback is a sandbox created by admission and reached with a connect token.
+
+## Admission API (browser <-> admission)
+
+`saplex.serve.admission.Admission` is an ASGI app for HTTP requests and needs no web framework. The body of a request
+and of an answer is one JSON object; the server does not read `Content-Type`.
+
+| Request | Answer |
+|---|---|
+| `POST /api/session` with `{"key": "...", "bot": "..."}` | `202` and the session |
+| `GET /api/session/{id}` | `200` and the session |
+| `DELETE /api/session/{id}` | `200` and the session as the request leaves it |
+
+Every other answer is `{"reason": "..."}`: `403` for a refusal (table below), `400` with `request` for a POST whose
+body is not the object above, `404` with `unknown` for a session or a route that does not exist.
+
+- **Request.** `key` is the request key: 1 to 64 ASCII characters that the browser draws at random (a UUID) when the
+  visitor presses start. A POST that is sent again with the same key is answered with the same session and reserves
+  nothing twice. `bot` is the token of the bot check; a token is good for one request, so a POST that is sent again
+  carries a new one. A body has at most 4096 bytes.
+- **Session.** `{"id": "...", "state": "..."}` and what the state adds. The server draws `id` at random, and it is
+  all that GET and DELETE ask for, so the browser keeps it to itself. It travels in the path of those requests: who
+  reads an access log while a session is `ready` could ask for its ticket, so M1b-05 keeps the paths out of the
+  logs of the server, or the logs as closed as the key.
+
+  | `state` | The session | Added |
+  |---|---|---|
+  | `queued` | waits for the slot | `position`: 1 is next |
+  | `starting` | holds the slot; the engine has been asked to start and is not ready | |
+  | `ready` | holds the slot and the engine is ready: the browser connects to the relay | `ticket`: goes into `hello` |
+  | `active` | has redeemed a ticket: the conversation runs | |
+  | `ended` | is over, however it ended | |
+
+- **Polling.** The answer to the POST has any of the states: `ready` when the slot is free and the engine warm,
+  `ended` when the key is that of a session that is over. Unless it is `ready` or `ended`, the browser sends a GET
+  every 2 s until the state is one of the two. The GET moves the queue: the first session of the queue takes the
+  slot when it asks and the slot is free. A session that is `queued` and has not asked for 30 s loses its place and
+  is `ended`. While admission is closed (opening hours, kill switch) nobody takes the slot from the queue: the GET
+  of a session that is `queued` ends it, at no cost. Every answer with `ready` carries a new ticket.
+- **Time.** From the moment it takes the slot, a session has the seconds of its lease (`Limits.lease_seconds`: cold
+  start, 60 s for the ticket, 180 s of conversation) to be over. A session whose engine is not ready or whose ticket
+  is not redeemed in that time is `ended`, and a ticket that is redeemed late opens a shorter conversation.
+- **DELETE** cancels a session that has not begun. `queued`: it leaves the queue and costs nothing. `starting` and
+  `ready`: it gives up the slot, its tickets are void, and its lease is billed the whole reservation, because the
+  start of the engine cannot be taken back. `active` stays as it is (the browser ends a conversation with `end` on
+  the WebSocket), and `ended` stays `ended`.
+- **Refusals.** A request is checked in the order of this table, and the first check that fails answers.
+
+  | `reason` | The request is refused when |
+  |---|---|
+  | `origin` | (any request) the `Origin` header is not exactly one of the allowed origins |
+  | `closed` | it comes outside the opening hours, or the kill switch is on; a session that holds the slot runs on, one that waits is `ended` at its next GET |
+  | `bot` | the bot check does not accept the token |
+  | `mismatch` | the books of the ledger do not agree (see Ledger) |
+  | `budget` | the reservation would take the day or the month above its cap |
+  | `quota` | the visitor has had the sessions of the day |
+  | `full` | 5 sessions wait for the slot |
+
+- **Origins.** The page lives on another origin than the API, so the browser sends `Origin` with every request and
+  asks with `OPTIONS` before a POST with a JSON content type and before a DELETE. An answer to an allowed origin
+  names it in `Access-Control-Allow-Origin` and allows the methods POST, GET and DELETE and the header
+  `Content-Type`; `OPTIONS` is answered with `200` and `{}`. Every answer carries `Cache-Control: no-store`.
+
+### Admission interface
+
+```python
+class Admission:
+    """The ASGI app of the HTTP API of admission; its `redeem` and `ended` are those that the relay asks for.
+
+    ledger     the ledger; its `slot_epoch` is the third thing that the relay asks for
+    key        key of the HMAC of the tickets, from the secret store of the deployment
+    salt       key of the HMAC that turns the address of a visitor into the visitor hash
+    origins    the values of the Origin header that may call the API
+    cost       the price in cents of holding the engine for the given seconds, with the idle time and the teardown
+               that follow them; `cost(ledger.limits.lease_seconds)` is what a lease reserves
+    bot_check  says whether the token of the bot check is good
+    is_open    says whether admission is open at the given time: the opening hours and the kill switch
+    warm       asks the engine to start, as often as it is called, and says whether the engine is ready
+    now        the wall clock, as an aware datetime
+    """
+
+    def __init__(
+        self,
+        ledger: Ledger,
+        *,
+        key: bytes,
+        salt: bytes,
+        origins: Collection[str],
+        cost: Callable[[float], int],
+        bot_check: Callable[[str], bool],
+        is_open: Callable[[datetime], bool],
+        warm: Callable[[], bool],
+        now: Callable[[], datetime],
+    ) -> None:
+```
+
+- What admission cannot work out itself comes in as an argument, and M1b-05 passes the real ones: the bot check of
+  the provider, the opening hours with their time zone and the kill switch behind `is_open`, the prices behind
+  `cost`, and the start of the GPU worker behind `warm`. The relay gets `redeem=admission.redeem`,
+  `slot_epoch=ledger.slot_epoch` and `ended=admission.ended`.
+- **No engine before the commit.** `warm` is called in one place only, and a ticket is made there only: for a lease
+  that a committed transaction of the ledger has returned as the holder of the slot. The relay starts the engine
+  only after `redeem`, which needs such a lease too.
+- **Visitor hash.** HMAC-SHA256 under `salt` of the address in `scope["client"]`, which the server sets to the
+  address of the visitor (M1b-05 configures the proxy headers). The address itself is neither stored nor logged.
+- **Billing.** A session that the relay ends is billed `cost(seconds)` for the seconds from the claim of the slot
+  until `ended` is called, on the wall clock: the cold start and a wait for the browser cost as much as the
+  conversation. A lease that held the slot and is over in any other way (cancelled, or reaped at its deadline
+  because the notice of the relay was lost, the GPU died or the browser never came) is billed its whole reservation.
+- The callables are plain functions that run on the event loop of the server, as those of the relay do. Every
+  call of the ledger is a transaction that writes to the store, also the one of a GET.
+
+### Ticket
+
+`<lease>.<epoch>.<expiry>.<mac>`: the id of the lease, the epoch of the slot when the lease claimed it, the time
+from which the ticket is refused (whole seconds since 1970-01-01 UTC: 60 s after the second in which the ticket was
+made), and the HMAC-SHA256 of the text before the last dot as hexadecimal digits. The key is passed to `Admission`
+and never logged.
+
+- `redeem` compares the MAC in constant time, then the expiry with the clock, then asks the ledger to begin the
+  session of the lease (`Ledger.activate`). The grant has the cap of 180 s, or what is left of the lease if that is
+  less.
+- **Single use** is that step of the ledger: one transaction moves the lease from `reserved` to `active` if it still
+  holds the slot with the epoch of the ticket. It lives in the store, so a ticket stays used across a restart of the
+  process, and of the tickets of one lease the first that is redeemed voids the others.
 
 ## Engine interface
 
@@ -61,6 +185,14 @@ class StepOut:
 
 Adapters: `fake` (tests), `llm_jp_moshi` (baseline, M1b), `paper_ja` (M6, wraps the authors' engine with the
 Japanese profile). `start` must leave no state from the previous conversation (a test asserts it).
+
+`llm_jp_moshi` is `LlmJpMoshiEngine(root)`: `root` is the directory with the files of `llm-jp/llm-jp-moshi-v1`, and
+`open` needs the extra `moshi` (`moshi==0.2.13`), which nothing else in `saplex.serve` imports. The `token` of a
+step is the text token that the model writes in that frame, with the kind `content`; a frame without text (the
+tokens 0 and 3, `<unk>` and `[PAD]`) has no token and the kind `none`. `token_text(token)` of the engine is the
+text of a token for display. The model never reads the audio of the first step of a conversation, so `start` runs
+that step: every `step` returns a frame, and the model hears the user from the first frame on
+(`docs/decisions/0011-baseline-first-frame.md`).
 
 ## Wire protocol v1 (browser <-> relay)
 
@@ -143,7 +275,8 @@ sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pac
 ## Relay interface
 
 `saplex.serve.relay` is an ASGI app for WebSocket connections and needs no web framework. Admission and the ledger
-reach it only through the arguments below: the tests of the relay pass small fakes, M1b-04 passes the real ones.
+reach it only through the arguments below: the tests of the relay pass small fakes, and the real ones are
+`Admission.redeem`, `Ledger.slot_epoch` and `Admission.ended` (see "Admission interface").
 
 ```python
 @dataclass(frozen=True)
@@ -193,35 +326,96 @@ def relay_app(
 
 ## Ledger
 
+`saplex.serve.ledger.Ledger` keeps the slot, the queue and the money in a store with transactions: a DB-API
+connection that the caller opens and passes in. `create(db)` runs this schema once in an empty store.
+
 ```sql
 CREATE TABLE lease (
   id TEXT PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, epoch INTEGER NOT NULL,
-  state TEXT NOT NULL,              -- queued | reserved | starting | ready | active | closing | settled
+  state TEXT NOT NULL,              -- queued | reserved | active | settled
   visitor_hash TEXT NOT NULL, reserved_cents INTEGER NOT NULL, billed_cents INTEGER,
   created_at TEXT NOT NULL, deadline_at TEXT NOT NULL, settled_at TEXT);
 CREATE TABLE slot (id INTEGER PRIMARY KEY CHECK (id = 1), lease_id TEXT, epoch INTEGER NOT NULL);
 CREATE TABLE period (key TEXT PRIMARY KEY, reserved_cents INTEGER NOT NULL, billed_cents INTEGER NOT NULL);
+INSERT INTO slot VALUES (1, NULL, 0);
 ```
 
-Rules: integer cents; `reserve` is one transaction (claim slot, check day and month totals including
-outstanding reservations, insert lease, bump epoch); `settle` replaces the reservation with the actual cost;
-a reaper settles leases past `deadline_at`; any accounting mismatch closes admission.
-Reserved amount = price per second x (cold start + conversation + idle + teardown) for the worst case.
-Tests use SQLite; production uses a managed store with transactions and unique keys.
+```mermaid
+stateDiagram-v2
+    [*] --> queued: reserve
+    queued --> reserved: reserve or poll, when the slot is free and the lease is first: slot epoch + 1
+    reserved --> active: activate (a ticket is redeemed)
+    active --> settled: settle (billed as the caller says)
+    queued --> settled: cancel, a poll while admission is closed, or 30 s without a poll (billed 0)
+    reserved --> settled: cancel or deadline (billed its reservation)
+    active --> settled: deadline (billed its reservation)
+```
+
+| Method | One transaction that |
+|---|---|
+| `reserve(request_key, visitor_hash, cents, now) -> Lease \| Refusal` | returns the lease of a request key that it has seen; else checks the books, the caps, the quota and the queue, inserts the lease, adds `cents` to the reservations of the day and the month, and gives the lease the slot if it is free and nobody waits |
+| `poll(lease_id, now, is_open) -> Lease \| None` | while admission is open: keeps a queued lease for 30 s more and gives it the slot when its turn has come; while it is closed: settles a queued lease and gives the slot to nobody; returns the lease |
+| `activate(lease_id, epoch, now) -> Lease \| None` | moves the lease from `reserved` to `active`, once |
+| `cancel(lease_id, now) -> Lease \| None` | settles a lease that is `queued` or `reserved`, and returns the lease |
+| `settle(lease_id, billed_cents, now)` | replaces the reservation of the lease by `billed_cents` and frees the slot; the first settlement of a lease stands |
+| `reap(now)` | settles every lease past `deadline_at` |
+| `slot_epoch() -> int` | reads the epoch of the slot |
+
+- **Integer cents.** `reserve` and `settle` raise `ValueError` for an amount that is not an `int` or is negative: no
+  float enters the books, not even a whole one.
+- **Time.** The ledger reads no clock: `now` is an aware datetime that the caller passes in. The store keeps times as
+  UTC text of one width (`2026-12-03T04:05:06.000000+00:00`). Days and months are those of UTC, and the keys of
+  `period` are `2026-12-03` and `2026-12`. A lease belongs to the day and the month of its `created_at`: its
+  reservation is added there and its bill replaces the reservation there, also when it is settled after midnight or
+  after the end of the month.
+- **One at a time.** Every transaction begins by writing to the row of the slot, so a second one waits there until
+  the first has committed: two concurrent `reserve` give one slot. Every transaction then reaps before it does
+  anything else, so no decision is made on a slot or a reservation that is past its deadline. A sweep that calls
+  `reap` every minute keeps the totals current when nobody asks.
+- **Deadline.** A queued lease has 30 s from its last poll. A lease that takes the slot has `Limits.lease_seconds`
+  from that moment, and nothing extends them. A lost notice of the relay or an abnormal exit therefore keeps neither
+  the slot nor the reservation: the reaper bills the lease its reservation, the worst case.
+- **Queue.** Leases wait in the order of `created_at`, at most `Limits.queue` of them. A lease that finds the slot
+  free and nobody waiting takes the slot at once and is not counted. The slot is never handed to a lease that does
+  not ask: a visitor who has left the queue cannot hold it.
+- **Caps.** A reservation is refused with `budget` when the reserved and billed cents of the day or of the month,
+  plus the new reservation, are above the cap; a total that reaches the cap exactly is allowed. Leases that wait in
+  the queue have reserved too.
+- **Quota.** A visitor hash gets `Limits.visitor_sessions` leases a day. A lease that left the queue without ever
+  holding the slot does not count.
+- **Books.** The books agree when every row of `period` is the sum over the leases of its day or month (the
+  reservations of those not settled, the bills of those settled), every lease has the rows of its day and its
+  month, and no lease is billed more than it reserved. `reserve` checks every period of the store, not only the day
+  and the month of `now`, and refuses with `mismatch` until the owner has corrected the store: a mismatch does not
+  go away at midnight or at the end of the month. Leases that exist are polled, settled and reaped as before.
+
+```python
+@dataclass(frozen=True)
+class Limits:
+    day_cents: int  # cap of a day (UTC): the price of 60 GPU-minutes of the engine
+    lease_seconds: float  # a lease holds the slot at most this long: cold start, ticket and session
+    month_cents: int = 10_000  # cap of a month (UTC): $100
+    visitor_sessions: int = 2  # sessions of one visitor hash a day
+    queue: int = 5  # leases that may wait for the slot
+```
+
+Reserved amount = `cost(lease_seconds)` = price per second x (cold start + ticket + conversation + idle + teardown),
+the worst case. Tests use SQLite; production uses a managed store with transactions and unique keys (M1b-05).
 
 ## Limits (defaults, all configurable)
 
 | Layer | Mechanism | Default |
 |---|---|---|
 | 1 | Provider workspace budget, separate workspaces for demo and training | $120 a month for the demo |
-| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day |
+| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents) |
 | 3 | One GPU container; one conversation enforced by the slot and the engine | 1 |
 | 4 | Session | 180 s cap, 45 s without speech, GPU stops after 180 s idle |
 | 5 | Visitor | 2 sessions per visitor hash per day, bot check, Origin check, single-use ticket |
 | 6 | Switches | opening hours, kill switch; auto-close on accounting mismatch, repeated silent replies, playback faults |
 
 Failure paths tested without a GPU: cancel before start, duplicate request, month rollover, abnormal GPU
-exit, lost termination notice, failed connection (still billed), ticket reuse, request without a ticket.
+exit, lost termination notice, failed connection (still billed), ticket reuse, request without a ticket
+(`tests/serve/test_ledger.py`, `test_admission.py` and `test_relay.py`).
 
 ## Cost model
 
@@ -229,11 +423,22 @@ exit, lost termination notice, failed connection (still billed), ticket reuse, r
 
 | Configuration | P ($/h) | t_cold | Isolated | Visits per $100 (isolated / back-to-back) |
 |---|---|---|---|---|
-| Baseline LLM-jp-Moshi-v1 on L4 (4 cores, 16 GiB) | 1.06 | ~2 min | $0.14 | ~700 / ~1,900 |
+| Baseline LLM-jp-Moshi-v1 on A10 (4 cores, 16 GiB) | 1.31 | ~2 min | $0.17 | ~570 / ~1,500 |
+| Baseline on L4 (4 cores, 16 GiB): no margin against the frame | 1.06 | ~2 min | $0.14 | ~700 / ~1,900 |
 | Paper engine on H200 (8 cores, 64 GiB) | 5.88 | ~8 min | $1.37 | ~70 / ~340 |
 | Same with 192 GiB host memory | 6.90 | ~8 min | $1.61 | ~62 / ~290 |
 
-Cold start and host memory are unmeasured; M0-10 measures them. Prices as of 2026-12-02 live in
-`locks/prices.json`. Privacy: no audio or text of public sessions is stored; only metrics.
+The baseline was measured in M1b-02 (`docs/reports/M1b-02-baseline.md`). One step of the engine takes 48.1 ms on an
+A10 and 77.5 ms on an L4 (means over 303 frames; the slowest step took 49.0 and 80.2 ms), and a frame lasts 80 ms:
+the L4 leaves the relay 2.5 ms per frame. The measurement points to the A10; the choice is the owner's (open point 2
+of the report) and M1b-05 fixes the GPU class. The model has 16.8 to 16.9 GiB of the 22.1 GiB of either GPU in use.
+The high-water mark of the host memory of the process (`ru_maxrss`, read at the end of the job) is 18.9 GiB, above
+the 16 GiB of the row; it is the same after 100 and after 303 frames, so it is probably reached while the model
+loads (the moment was not recorded). 4 GiB more are $0.03 an hour. The cold start of the baseline is still an
+assumption (the job loaded the model in 18 to 29 s); M1b-05 measures it.
+
+Cold start and host memory of the paper engine are unmeasured; M0-10 measures them. Prices as of 2026-12-03 live in
+`locks/prices.json`. Privacy: no audio or text of public sessions is stored; only metrics. Of a visitor the
+ledger keeps the hash, never the address.
 Routing: provider functions enter through US East by default; options and costs are in
 `design-plan.md` section 9.6 and are measured in M1b-07.
