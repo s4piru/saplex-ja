@@ -28,6 +28,11 @@ def per_morpheme(text):
     return [(m.start, m.end) for m in analyse(text)]
 
 
+def split_third_char(text):
+    """Fake tokenizer: every char is a token, but the third char is two tokens with the same span."""
+    return [(i, i + 1) for i in range(len(text)) for _ in range(2 if i == 2 else 1)]
+
+
 class Mid:
     """In place of random.Random: every draw is the middle of its range. A mora lasts exactly 1 / rate seconds,
     a comma 0.25 s and a full stop 0.475 s."""
@@ -97,6 +102,14 @@ def test_char_onsets_spreads_a_morpheme_over_its_chars(text, onsets):
         # オーストラリア (7 morae) wants 10 and を 24. In one group を would be 13 frames early, which costs more than
         # the cut at a morpheme: gap 24 - 11 = 13 frames, pause_12.
         (per_morpheme, ["オーストラリアを"], 6.25, counts(1.28, 2, 2, tier2_used=1, pauses=Counter({12: 1}))),
+        # Tokens want 10 12 14 14 16 18. Only the first token of た is a candidate; a group there would put the
+        # second one 1 frame late (8), so the bunsetsu boundary is dropped (2) and the tokens are 0 1 2 1 2 3 early.
+        (
+            split_third_char,
+            ["すしたべる"],
+            6.25,
+            counts(0.8, 6, 1, tier1=1, tier1_dropped=1, advance={"p50": 1, "p90": 3, "p99": 3, "max": 3}),
+        ),
         # Wanted 10, 24 (the full stop, 13 frames early in the first group) and 30. Gap 30 - 12 = 18 frames after
         # punctuation: an SS ... SE event.
         (
