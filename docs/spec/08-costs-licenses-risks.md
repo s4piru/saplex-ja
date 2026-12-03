@@ -10,8 +10,8 @@
 
 Total about $1,830 expected ($1,140 to $2,630). GPU hours are projections from the paper, not measurements.
 Hourly prices used (GPU + CPU + memory, no region): H200 $5.88, B200 $8.89, A100-80 $3.58, H100 $5.18,
-RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06, A10 $1.31 (on the host of the L4, 4 cores and 16 GiB; M1b-02 compares the
-two). Host memory is unmeasured (H200 with 192 GiB: $6.90).
+RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06, A10 $1.31 (on the host of the L4, 4 cores and 16 GiB; M1b-02 measured
+the baseline on both, `docs/reports/M1b-02-baseline.md`). Host memory is unmeasured (H200 with 192 GiB: $6.90).
 Each is 3600 times the per-second unit prices of `locks/prices.json` summed over the host (one GPU with the cores
 and memory given in `design-plan.md` section 10.2), rounded to the cent.
 
@@ -42,6 +42,7 @@ This project's authors are not lawyers. The human confirms every license before 
 | R3 | Talker misreads kanji | talker v0 kana CER and listening | coverage sentences; longer lead; canonicalizer |
 | R4 | Ear trained on synthetic speech degrades on real microphones | stage 1a CER on Common Voice | more real speech; noise augmentation |
 | R5 | Memory and cold start make the demo expensive | M0-10 measurements | opening hours; reduction experiments; keep the baseline demo |
+| R10 | Version mismatch of dependencies (LLM-jp-Moshi-v1 asks for `moshi<=0.2.2`, the project pins 0.2.13; transformers 5.x) | M1b-02: the baseline on a GPU; M0-13: every key of the talker accounted for | pin versions; key mapping table. The baseline loads and answers under 0.2.13 with a reply that is not silent and Japanese text (`docs/reports/M1b-02-baseline.md`); open until the owner has listened to it |
 | R11 | Cost attacks on the demo | ledger jump; a start without a ticket | proxy auth, relay, layered limits |
 | R13 | Effort overrun | M1 takes more than 6 weeks | ship M1b, then the M2 half-duplex demo |
 

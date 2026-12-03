@@ -115,7 +115,7 @@ file; its `revision` and `size` are kept for the download and the report and are
 - A cloud job that loads a model calls `verify` with `models.json` and the mounted volume before it loads
   anything, and stops if a line comes back. The fetch job is the exception: it writes the files that `models.json`
   records. A job that loads one model may call `verify` with the records of that model only:
-  `scripts/measure_baseline.py` hashes the 15.8 GB of LLM-jp-Moshi-v1 in about 20 s, not the 110 GB of the volume.
+  `scripts/measure_baseline.py` hashes the 15.8 GB of LLM-jp-Moshi-v1 in 18 to 54 s, not the 110 GB of the volume.
 - `scripts/fetch_models.py` writes `models.json` from what its fetch job hashed on the volume. Its second command
   runs `verify` in a function that mounts the volume: `modal run scripts/fetch_models.py::verify`.
 
