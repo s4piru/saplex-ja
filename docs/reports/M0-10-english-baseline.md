@@ -128,7 +128,7 @@ cannot be dropped and 64.5 GiB of file pages that the kernel may drop; whether a
 therefore not known, and a container that is stopped for memory costs a whole start. 128 GiB with a limit of
 192 GiB lets the load finish; the peak of `AnonPages` in the results says how much a later job has to ask for.
 
-`tests/cloud/test_cloud_upstream.py` (17 tests) and `tests/test_run_upstream.py` (2 tests) cover the logic with
+`tests/cloud/test_cloud_upstream.py` (22 tests) and `tests/test_run_upstream.py` (4 tests) cover the logic with
 small programs in the place of the server, the client, the offline run, `nvidia-smi`, `ldconfig` and `ffmpeg`.
 
 ## Results
@@ -144,7 +144,10 @@ Cold start (seconds since the start of the container):
 | full | 1 | | | | | | | | |
 | full | 2 | | | | | | | | |
 
-`offline.load_s`, the second load of a start, in a container that already holds the files in its page cache:
+`offline.load_s`, the second load of a start (the duration of the offline process minus the `wall_sec` of its
+session), in a container that already holds the files in its page cache and the server's compiled code in the
+folder of the compiler's cache (`TORCHINDUCTOR_CACHE_DIR` is the same for both processes): a warm load in both
+respects, which says nothing about the time of a first compilation:
 
 | Run | Start | `offline.load_s` |
 |---|---|---|
@@ -210,9 +213,11 @@ What specs 07 and 08 take from these tables:
 ## For the owner
 
 Step 4 of the task is the owner talking to the demo. No agent starts this and no agent has ever run it; only the
-owner may put something on the internet. One command does it:
+owner may put something on the internet. Two commands do it; the second is started only if the first ended with
+status 0 (spec 01 "Locks": about 2.5 minutes, less than a cent):
 
 ```
+modal run scripts/fetch_models.py::verify
 modal run scripts/run_upstream.py::talk --i-am-the-owner
 ```
 
