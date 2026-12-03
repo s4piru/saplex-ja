@@ -29,7 +29,8 @@ HOURLY = [
     ("RTX PRO 6000", 8, 64, "4.28"),
     ("L40S", 4, 32, "2.44"),
     ("L4", 4, 16, "1.06"),
-    ("H200", 8, 192, "6.90"),  # the host memory is unmeasured; this is the larger case of spec 08
+    ("H200", 8, 128, "6.39"),  # the next size above the 119.9 GiB that M0-12 measured
+    ("H200", 8, 192, "6.90"),  # the larger case of spec 08
 ]
 
 
