@@ -51,10 +51,12 @@ def test_i9_empty_input_is_rejected_with_a_reason():
         ([10, 18], {}, {}, ([0], [10], 1.0)),
         ([10, 20], {}, {"w_adv": 0.5}, ([0], [10], 1.5)),
         ([10, 12], {}, {"adv_soft": 0}, ([0], [10], 1.0)),
+        ([10, 18, 19], {}, {}, ([0], [10], 2.0)),  # every early token pays: 1 + 1 frames beyond adv_soft
         # w_drop = 2.0 per dropped tier-1 boundary: cheaper than a head that is 1 frame late.
         ([10, 11], {1: 1}, {}, ([0], [10], 2.0)),
         ([10, 12], {1: 1}, {}, ([0, 1], [10, 12], 0.0)),
         ([10, 11], {1: 1}, {"w_drop": 9.0}, ([0, 1], [10, 12], 8.0)),
+        ([10, 11, 12], {1: 1, 2: 1}, {}, ([0], [10], 4.0)),  # two dropped boundaries
         # w_split = 3.0 per tier-2 boundary used; at equal cost the group stays whole.
         ([10, 19], {1: 2}, {}, ([0], [10], 2.0)),
         ([10, 20], {1: 2}, {}, ([0], [10], 3.0)),
@@ -68,6 +70,7 @@ def test_i9_empty_input_is_rejected_with_a_reason():
         ([10, 51], {1: 1}, {}, ([0, 1], [10, 51], 12.0)),
         ([10, 25], {1: 1}, {"w_chain": 7.0}, ([0, 1], [10, 25], 7.0)),
         ([10, 25], {1: 1}, {"silence": {1}}, ([0, 1], [10, 25], 0.0)),
+        ([10, 10, 30], {2: 1}, {}, ([0, 2], [10, 30], 12.0)),  # gap of 18: 4.0 added to the 8.0 of the late token 1
         # Two ways to start a group at token 2 on frame 40: at equal cost the first one found (the longer group)
         # stays, a cheaper one found later replaces it.
         ([10, 20, 40], {1: 2, 2: 1}, {"silence": {2}}, ([0, 2], [10, 40], 3.0)),
