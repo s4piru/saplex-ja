@@ -72,7 +72,7 @@ flowchart LR
 | `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
 | `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters |
 | `saplex.locks` | Pinned revisions, hashes and prices; `make doctor` | standard library only |
-| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job); one attempt per run and the deadline of a cloud job | `locks`; `huggingface_hub` only inside the fetch job |
+| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job); one attempt per run and the deadline of a cloud job; the Common Voice clips (pinned archive, download job, choice of the clips, manifest) | `locks`; `huggingface_hub` only inside the fetch job |
 
 Rules: `stream` and `locks` never import heavy dependencies, so their tests run anywhere.
 Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-line wrappers.
