@@ -146,7 +146,7 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
             if out.token is not None:
                 await _say(send, "token", frame=read // frame, id=out.token, kind=out.kind, text=token_text(out.token))
             read += frame
-            due += frame / SAMPLE_RATE
+            due += max(frame / SAMPLE_RATE, loop.time() - now)  # a slow step or send moves the frame times too
             continue
         wake = min(limit, due) if received - read >= frame else limit
         message = await _next(receive, wake - now)
@@ -173,7 +173,8 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
         if np.abs(samples).max() > SPEECH_PEAK:
             spoke = now
         # Limit: late input is never replayed fast. The engine reads one frame per frame time; when it has to wait
-        # for input, the frame times count from the arrival of that input, so lost time is never made up.
+        # for input, the frame times count from the arrival of that input, and when a step and its sends took longer
+        # than a frame time, from their end (`due` above), so lost time is never made up.
         if received - read < frame:
             due = max(due, now)
         ring[np.arange(received, received + MIC_SAMPLES) % ring.size] = samples

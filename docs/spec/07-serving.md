@@ -134,8 +134,9 @@ sets it).
   Time that the browser itself loses counts too: a capture that stalls, or a clock that runs slow (0.1 % is
   180 ms in 180 s).
 - **No fast replay.** The engine reads one frame per frame time (80 ms for 1920 samples), never sooner. When it
-  has to wait for input, the frame times count on from the arrival of that input: lost time is not made up, and
-  input that came late is read equally late until the session ends.
+  has to wait for input, the frame times count on from the arrival of that input, and when a step and its sends
+  take longer than a frame time, from the moment these are over: lost time is not made up, and input that came
+  late is read equally late until the session ends.
 - **Bounded buffer.** Unread input waits in a ring of 400 ms and one packet (10 080 samples). A browser that sends
   faster than real time moves `origin` back, so its input is stale as soon as more than 400 ms are unread.
 

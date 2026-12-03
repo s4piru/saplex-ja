@@ -338,6 +338,26 @@ async def test_late_input_is_never_replayed_fast():
 
 
 @fake_clock
+async def test_the_time_of_a_step_longer_than_a_frame_time_is_never_made_up():
+    class Hiccups(Spy):
+        def step(self, pcm):
+            self.step_seconds = 0.2 if len(self.heard) in (2, 6) else 0.0
+            return super().step(pcm)
+
+    engine, desk = Hiccups(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(*[True] * 16))  # 1.28 s in real time
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    # The steps at 0.22 and at 0.66 take 200 ms. Each time the next frame is read when the step is over and the
+    # frames after it one frame time apart: also after the second step, when a whole frame waits in the ring already.
+    assert told(events)[-1] == {"type": "closed", "reason": "end"}
+    assert engine.times == pytest.approx([0.06, 0.14, 0.22, 0.42, 0.50, 0.58, 0.66, 0.86, 0.94, 1.02, 1.10, 1.18, 1.26])
+
+
+@fake_clock
 async def test_input_faster_than_real_time_is_stale_before_the_buffer_is_full():
     engine, desk = Spy(), Desk()
     browser = Browser(relay(engine, desk))
