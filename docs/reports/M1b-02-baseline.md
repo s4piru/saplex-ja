@@ -7,7 +7,13 @@ needs to know about it: the time of one frame against the 80 ms that a frame las
 the host, on an L4 and on an A10. The first run on a GPU is also the check of risk R10 of the plan: the model card
 asks for `moshi<=0.2.2`, and this project runs the model on `moshi==0.2.13`.
 
-This file was written before any GPU run. The tables under "Results" are empty until the runs are over.
+The sections up to "Checks without a GPU" were written before any GPU run and say what was planned and expected.
+"Results" and everything after it were written after the three GPU runs of 2026-12-03.
+
+**In short.** The model loads and answers under `moshi==0.2.13` on both GPUs: a reply at 24 kHz that is not silent,
+with Japanese text. It uses 16.8 GiB of the 22.1 GiB of either GPU. A frame takes 48.1 ms on the A10 and 77.5 ms
+on the L4, where a frame lasts 80 ms: the L4 has no margin, and the A10 is the GPU this measurement points to.
+Nobody has listened to the reply yet; that is the owner's step ("Open points for the owner").
 
 ## Environment
 
@@ -95,7 +101,8 @@ The three commands run the same function; the smoke run differs in the number of
 prints `run <run id>, function call <id>` and then `result.json`. The run ID ends with the name of the GPU.
 `--minutes` (10 unless given) sets the deadline of the job, counted from the start of the command, and the timeout
 of the function. If the local command dies during a detached run, the job goes on and its numbers are in
-`/runs/M1b-02/<run id>/result.json` (`modal volume get saplex-runs M1b-02/<run id>/result.json -`).
+`/runs/M1b-02/<run id>/result.json` (`modal volume get saplex-runs M1b-02/<run id>/result.json -`; the client
+prints one line of its own after the file).
 
 **A run succeeded** when the command ends with status 0 and its output has `"frames"` equal to the frames asked for
 (100 in the smoke run; `12.5 * (clip.seconds + 20)`, rounded down, in a full run), `reply.sample_rate` 24000,
@@ -107,9 +114,9 @@ of the function. If the local command dies during a detached run, the job goes o
 not silent, and `japanese_chars` above 0 with `other_chars` near 0 says that the model writes Japanese text. A
 smoke run ends 8 s after the clip begins, so it may end before the model answers.
 
-**Expected duration and cost.** Before the first GPU run these are estimates: `verify` took 19.5 and 22.3 s in the
-two runs without a GPU, loading the 15.4 GB of the language model took 6.9 s after that, and a model that keeps up
-with real time needs at most 80 ms per frame.
+**Expected duration and cost.** These were the estimates before the first GPU run (what the runs took is under
+"Seconds and cost"): `verify` took 19.5 and 22.3 s in the two runs without a GPU, loading the 15.4 GB of the
+language model took 6.9 s after that, and a model that keeps up with real time needs at most 80 ms per frame.
 
 | Run | Expected job | Expected cost | Timeout | Cost at the timeout |
 |---|---|---|---|---|
@@ -130,7 +137,7 @@ with real time needs at most 80 ms per frame.
   `{"task": "M1b-02"}` (the day is the UTC day). In the two runs without a GPU the billed seconds were those of the
   function plus 10 to 20 s.
 - The reply for the owner's ear: `modal volume get saplex-runs M1b-02/<run id>/reply.wav <a folder outside the
-  repository>`.
+  repository>` (the commands for the runs that were made are under "Open points for the owner").
 - "CUDA driver initialization failed" on an L4 is a known fault of some L4 hosts of the provider, not a result:
   start the command again (a new command is a new run).
 
@@ -172,61 +179,226 @@ Billed for the two runs: $0.062 (`modal billing report`, tag `task: M1b-02`, rea
 
 ## Results
 
-Filled after the GPU runs.
+Three runs on 2026-12-03, started by the orchestrator with the three commands above from the working copy of this
+branch at commit `5f9c812` (no uncommitted change; a run does not record the commit). Every number below is from
+`result.json` or `step_ms.json` of the run on the volume `saplex-runs`, or from the output the command printed.
 
 ### Runs
 
-| Run ID | GPU the job saw | Commit | Frames | Clip (file name) | SHA-256 of the clip | Clip length (s) |
-|---|---|---|---|---|---|---|
-| | | | | | | |
+| Run | Run ID | GPU the job saw | Frames | Exit status |
+|---|---|---|---|---|
+| Smoke, L4 | `20261203T163132Z-L4` | NVIDIA L4 | 100 | 0 |
+| Full, L4 | `20261203T163530Z-L4` | NVIDIA L4 | 303 | 0 |
+| Full, A10 | `20261203T163737Z-A10` | NVIDIA A10 | 303 | 0 |
+
+- The clip, the same in the three runs: `common_voice_ja_20023549.mp3`, SHA-256
+  `063ef7344cabbe49e9ae269de55a3a3660bff7c9075997a2e2e066d2a4b6444e`, 4.309 s after decoding (103,424 samples at
+  24 kHz). With 20 s of silence that is 303 whole frames, 24.24 s.
+- Versions in the three runs: torch 2.8.0, moshi 0.2.13, sphn 0.2.1, sentencepiece 0.2.3, numpy 2.2.6.
+- Every run meets "A run succeeded": the frames asked for, 24,000 Hz, 1,920 samples per frame, the GPU asked for,
+  and the five files in its folder. `reply.wav` has 384,044 bytes in the smoke run and 1,163,564 in the full runs:
+  a header of 44 bytes and two bytes per sample.
+- `with_options(gpu="A10")` gives an A10.
 
 ### Frame time (ms; a frame lasts 80 ms)
 
-| GPU | Frames | Mean | Median | p90 | p99 | Max | Steps above 80 ms |
+| Run | Frames | Mean | Median | p90 | p99 | Max | Steps above 80 ms |
 |---|---|---|---|---|---|---|---|
-| L4 | | | | | | | |
-| A10 | | | | | | | |
+| Smoke, L4 | 100 | 75.1 | 75.1 | 75.3 | 76.7 | 78.9 | 0 |
+| Full, L4 | 303 | 77.5 | 77.6 | 78.0 | 78.9 | 80.2 | 1 |
+| Full, A10 | 303 | 48.1 | 48.1 | 48.3 | 48.9 | 49.0 | 0 |
+
+- From `step_ms.json`: the fastest step of the full L4 run took 76.4 ms, so every one of its 303 steps used more
+  than 95 % of a frame. The step above 80 ms is frame 229 with 80.17 ms. The fastest step on the A10 took 47.8 ms.
+- No drift over the 24 s: the means of 50 steps in a row lie between 77.2 and 77.8 ms on the L4 and between 48.0
+  and 48.2 ms on the A10.
 
 ### Memory (GiB)
 
-| GPU | Allocated, peak | Reserved, peak | In use on the device | Device total | Host, `ru_maxrss` |
+| Run | Allocated, peak | Reserved, peak | In use on the device | Device total | Host, `ru_maxrss` |
 |---|---|---|---|---|---|
-| L4 | | | | | |
-| A10 | | | | | |
+| Smoke, L4 | 16.23 | 16.52 | 16.82 | 22.08 | 18.94 |
+| Full, L4 | 16.23 | 16.52 | 16.82 | 22.08 | 18.94 |
+| Full, A10 | 16.23 | 16.52 | 16.86 | 22.08 | 18.94 |
 
 ### The reply
 
-| GPU | Sample rate (Hz) | Samples | Peak | RMS | Frames above 1/32 (count, first, last) | Text tokens | Japanese / other characters |
+| Run | Sample rate (Hz) | Samples | Peak | RMS | Frames above 1/32 (count, first, last) | Text tokens | Japanese / other characters |
 |---|---|---|---|---|---|---|---|
-| L4 | | | | | | | |
-| A10 | | | | | | | |
+| Smoke, L4 | 24,000 | 192,000 | 0.367 | 0.042 | 27, 69, 99 | 9 | 11 / 0 |
+| Full, L4 | 24,000 | 581,760 | 0.523 | 0.074 | 197, 69, 302 | 51 | 97 / 0 |
+| Full, A10 | 24,000 | 581,760 | 0.531 | 0.061 | 169, 69, 302 | 55 | 92 / 3 |
 
-The text the model wrote, per run:
+The text the model wrote, per run (the model's own words, not the sentence of the clip, which nobody read):
+
+- Smoke, L4: `はい。あの私ですね私と`
+- Full, L4:
+  `はい。あの私ですね私と母が小学生の時に小学校に図書館があったと思うんですけど。あのその小学校の方の職場の図書館じゃなくて多分母の職場の方の書店の出版社にあってで小学生の頃からの私の想像のとおりの`
+- Full, A10:
+  `はい。あの私小説を書くのにもう30年がたちましてようやくですね自分の中での勉強が整ったので。今回はお買い求めして小説書こうかと思ってるんですけどお二人は何か書いてらっしゃることはありますか?`
+
+The three other characters of the A10 run are the digits `3` and `0` and the ASCII question mark.
 
 ### Seconds and cost
 
-| Run | `verify` | `load` | `replay` | `job` | Billed USD |
+| Run | `verify` | `load` | `replay` | `job` | USD for `job` at the price of the request |
 |---|---|---|---|---|---|
-| Smoke, L4 | | | | | |
-| Full, L4 | | | | | |
-| Full, A10 | | | | | |
+| Smoke, L4 | 18.0 | 22.0 | 7.6 | 47.7 | 0.014 |
+| Full, L4 | 53.7 | 28.8 | 23.6 | 106.2 | 0.031 |
+| Full, A10 | 18.4 | 17.8 | 14.6 | 50.8 | 0.018 |
+
+The last column is `job` times the price per second of the host: $0.064 for the three runs. The bill also has what
+the provider charges before the function starts and for memory above the request; the billed amount of the task
+is in `docs/reports/costs.md`.
+
+### The smoke run and its extrapolation
+
+By the rule under "Commands" the smoke run gave a fixed part of 40.1 s (`job` less `replay`) and 0.0759 s per frame.
+The clip of 4.309 s makes 303 frames, so the full run on the L4 was expected to take 40.1 + 303 x 0.0759 = 63.1 s
+and to cost $0.019. That is far below the planned 5 USD, so the full runs were started.
+
+The full run on the L4 took 106.2 s and $0.031, 1.7 times the estimate:
+
+| Part | Expected from the smoke run (s) | Full run on the L4 (s) |
+|---|---|---|
+| `verify` | 18.0 | 53.7 |
+| `load` | 22.0 | 28.8 |
+| `replay` | 23.0 | 23.6 |
+| `job` | 63.1 | 106.2 |
+
+- The part that grows with the length was right to 2.4 %: 0.0778 s per frame against 0.0759 s.
+- The fixed part was not. Hashing the 15.8 GB took three times as long (0.29 GB/s against 0.87 GB/s in the smoke
+  run and 0.86 GB/s on the A10), and loading took 6.8 s longer. Both read the model files from the volume, and how
+  fast a container reads them was not the same from one container to the next.
+- For later jobs: a smoke run fixes the cost per frame or per step, but the time to read the weights from the
+  volume has to be taken with a factor of about 3.
+- Against the estimates made before the first GPU run (table under "Commands"): the smoke run took 47.7 s, less
+  than the 1 to 2 minutes expected; the full runs took 1.8 and 0.8 minutes, where 1.5 to 3 were expected.
+
+## Reading the numbers
+
+**The L4 has no margin against the frame; the A10 has 40 %.** The plan names "L4 or A10, 24 GB" for the baseline
+and computes its cost on the L4.
+
+- On the L4 a step takes 77.5 ms of the 80 ms on average (97 %), and 2.4 ms are left at the median. The smoke run,
+  in another container, was at 75.1 ms: two containers of the same GPU class are 3.2 % apart, which is more than
+  the margin of the slower one.
+- The measured step is the engine alone. In a session the relay also converts and sends the packets of every frame,
+  and `engine.step` runs on its event loop (`docs/decisions/0006-relay-pacing.md`), which the L4 would hold for
+  97 % of the time. The relay never makes up lost time: if a frame took 81 ms in all, the session would be 400 ms
+  behind after 400 frames, that is after 32 s, and end as `stale` (arithmetic from the rule, not a measurement).
+- On the A10 a step takes 48.1 ms (60 % of a frame), the slowest of 303 took 49.0 ms, and 31.9 ms are left at the
+  median. The A10 host costs 1.24 times the L4 host per hour and steps 1.61 times as fast.
+- So the memory of both GPUs fits and only the A10 keeps up with room to spare. M1b-05 fixes the GPU class of the
+  deployment; this measurement points to the A10.
+
+**Memory: the plan's "runs in 24 GB" holds.**
+
+- GPU: 16.8 GiB are in use on the device at the end, of 22.1 GiB; 5.2 GiB stay free. The peak of what torch
+  allocated is 16.23 GiB, 1.55 GiB more than the two weight files (14.32 GiB and 0.36 GiB). A GPU with 16 GB is
+  too small.
+- Host: `ru_maxrss` is 18.94 GiB in the three runs, above the 16 GiB that the function requests (on Modal a request
+  is not a limit; no run was stopped). It is the base of 4.16 GiB found in the check without a GPU plus the two
+  weight files, 18.84 GiB, to within about 0.1 GiB. This suggests that the weights pass through the memory of the
+  process on their way to the GPU and that the peak is reached while loading. What the process holds during the
+  conversation was not recorded.
+- At the unit price, 4 GiB above the request are $0.03 an hour, about 3 % of the hourly price of the host.
+
+**Risk R10 (the card's `moshi<=0.2.2`): no sign of a mismatch under `moshi==0.2.13`.**
+
+- The checkpoint loads with the strict loader (check without a GPU). On both GPUs the reply has 24,000 Hz and one
+  frame per frame of input, it is not silent (peak 0.52 and 0.53 of full scale; 197 and 169 frames above the speech
+  level of the relay), and the text is Japanese: 97 of 97 characters on the L4, 92 of 95 on the A10.
+- The reply stays below the speech level while the clip speaks and for 1.21 s after it: the clip ends at 4.31 s and
+  the first loud frame is frame 69, at 5.52 s, in all three runs.
+- What this does not show: that the audio is intelligible Japanese, that it says the text, or that it is a fitting
+  answer. A wrong version could still leave a reply that has the right level and sounds wrong. That is the owner's
+  judgement by ear.
+
+**The reply did not end.** The full runs were to give the model "enough silence for the reply to end". In both, the
+last loud frame is the last frame of the run (302), and 84 % (L4) and 72 % (A10) of the frames from frame 69 on are
+above the speech level. The text of the L4 run ends without a full stop. So 20 s of silence were not enough, and
+these runs do not say how long the model goes on when the user says nothing. In a session the relay ends the
+conversation after 45 s without user speech.
+
+**The seed.** The text of the smoke run is the beginning of the text of the full run on the L4, and the first loud
+frame is the same: the same seed and input gave the same first 9 text tokens in two containers with an L4. On the
+A10 the text is the same for six characters (`はい。あの私`) and then differs. So a seed does not carry a
+conversation from one GPU class to another. Whether it repeats sample for sample on one class was not measured.
+
+**Start-up, as far as this job saw it.** `load` (decoding the clip, the weights to the GPU, the first step and four
+warm-up frames) took 17.8 to 28.8 s. The times of the files on the volume put the first line of the function 10 s
+(L4) and 6 s (A10) after the start of the command in the full runs, and 167 s in the smoke run, the first use of
+the image. The cost model assumes a cold start of about 2 minutes for the baseline; these numbers suggest less
+than one minute once the image is in place. They are not a measurement of the cold start of the deployed worker,
+which M1b-05 makes.
 
 ## What this changes
 
-Filled after the GPU runs: the row of the baseline in the cost model of spec 07 (host memory, the GPU), and risk R10.
+The measurement changes these statements of the specs and of the plan; they are corrected in this branch:
 
-Already in this branch: spec 07 describes the adapter and its first frame; spec 01 names the runs volume and lets a
-job hash only the model it loads; spec 08 and `locks/prices.json` have the price of the A10.
+- Spec 07, cost model: a row for the baseline on the A10 ($1.31 an hour, $0.17 for an isolated visit, about 570
+  isolated or 1,500 back-to-back visits for $100) before the row of the L4, and under the table what was measured:
+  the frame times, the memory, and that the cold start of the baseline is still an assumption until M1b-05.
+- Spec 08: the risk R10 enters the table of top risks with its first signal (this report) and its state; the line
+  of hourly prices points here for the comparison of the two GPUs.
+- Spec 01: hashing the files of the model took 18 to 54 s, not "about 20 s".
+- `design-plan.md`: the summary, the worker in the diagram of 9.1, a row for the A10 in the cost table of 9.4, the
+  row of the demo stack in 10.1 and the row of R10 name what was measured. Nothing else of the plan was changed.
+- Earlier in this branch: spec 07 describes the adapter and its first frame; spec 01 names the runs volume and lets
+  a job hash only the model it loads; spec 08 and `locks/prices.json` have the price of the A10.
+
+Not changed, for the tasks that own them:
+
+- The spending table of the plan counts 20 hours of demo development on the L4. On the A10 the same hours cost
+  $5 more.
+- `docs/decisions/0006-relay-pacing.md` says that the bound of 400 ms or the pacing rule has to change if a real
+  engine overruns. On the A10 no step came near 80 ms; M1b-07 measures the session.
+
+## Limits of the measurement
+
+- One clip and one conversation of 24.2 s per run; one container per run, two with an L4. A session lasts up to
+  180 s (2,250 frames), and nothing here says how the frame time behaves after the first 303 frames.
+- The steps run back to back. In a session the GPU is idle between two steps, and the relay shares the process.
+- The spread between hosts of one GPU class is known from two containers only (3.2 % on the L4).
+- `ru_maxrss` in the sandbox starts from a base of about 4 GiB and counts what the process maps; it is a
+  high-water mark of the whole job, not the memory of the conversation.
+- The frame time is that of the adapter as it is: the sampling settings of the package, batch size 1, no change to
+  how `moshi` compiles its graphs.
+- Nobody listened. Level, length and text are all that was checked of the reply.
+- The bill of the task was not closed when this was written.
+
+## Open points for the owner
+
+1. **Listen to the reply of the two full runs** (this decides risk R10 and is the only check of the audio). In a
+   folder outside the repository, with the Modal client of the project's environment:
+
+   ```
+   mkdir -p ~/saplex-listen/L4 ~/saplex-listen/A10 ~/saplex-listen/input
+   modal volume get saplex-runs M1b-02/20261203T163530Z-L4/reply.wav ~/saplex-listen/L4
+   modal volume get saplex-runs M1b-02/20261203T163737Z-A10/reply.wav ~/saplex-listen/A10
+   modal volume get saplex-data common-voice-27.0-ja/clips/common_voice_ja_20023549.mp3 ~/saplex-listen/input
+   ```
+
+   Each `reply.wav` is 24.24 s of the model alone (mono, 24 kHz): by its level it is quiet for the first 5.5 s,
+   while the clip of 4.3 s plays on the other side, and then loud to the end. The third file is the clip the model
+   heard. To judge: is the reply Japanese speech that can be understood, and does it say the text quoted under "The
+   reply". The files are not to be committed, and the clip is not to be passed on.
+2. **The GPU of the baseline demo.** The measurement points to the A10 ($1.31 an hour against $1.06; about 570
+   isolated visits for $100 against about 700). M1b-05 fixes it; say so if the L4 should be tried in a session
+   first.
+3. **Optional: how long the model speaks into silence.** A run with 60 s of silence (the constant `SILENCE` of the
+   script) on the A10 is 803 frames and costs about $0.03 by the numbers above.
 
 ## What remains unknown
 
-- Everything a GPU decides: the frame time, the memory, and whether `with_options(gpu="A10")` gives an A10 (the
-  result names the GPU the job saw).
-- Whether the reply to Japanese speech is speech, and sensible Japanese: the numbers above show the first, the owner
-  hears the second.
-- Whether 20 s of silence are enough for the reply to end.
+- Whether the reply is sensible Japanese (point 1 above).
+- Whether and when the model stops speaking when the user stays silent.
 - Whether a second conversation on a GPU repeats the first one sample for sample. The test with the stand-ins shows
-  it for the adapter on a CPU; on a GPU the random numbers are drawn inside the CUDA graphs.
-- The frame time in a session. The replay runs its steps back to back; the relay runs one step per 80 ms, with the
-  GPU idle in between. M1b-07 measures the session.
-- What the provider bills before the function starts (the start of the container with an image of several GB).
+  it for the adapter on a CPU; on a GPU the random numbers are drawn inside the CUDA graphs, and the runs show only
+  that the first 9 text tokens repeat on an L4.
+- The frame time in a session, and over 180 s. The replay runs its steps back to back; the relay runs one step per
+  80 ms, with the GPU idle in between. M1b-07 measures the session.
+- The host memory during the conversation, and whether the provider bills the peak above the request: the `Memory`
+  rows of the bill, divided by the seconds and the unit price, tell.
+- The cold start of the deployed worker, and what the provider bills before the function starts (M1b-05).
