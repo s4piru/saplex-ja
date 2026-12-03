@@ -120,13 +120,15 @@ file; its `revision` and `size` are kept for the download and the report and are
 - A cloud job that loads a model calls `verify` with `models.json` and the mounted volume before it loads
   anything, and stops if a line comes back. A job that reads only some of the pinned files may give `verify` a lock
   that holds only their records (a pass over the whole volume reads about 110 GB): `scripts/measure_baseline.py`
-  hashes the 15.8 GB of LLM-jp-Moshi-v1 in 18 to 54 s. Two kinds of job do not call it. The fetch job writes the
-  files that `models.json` records. A job with a GPU whose files are most of the volume leaves the hashing to its
-  caller (`scripts/run_upstream.py` loads 78.8 GB): one pass over the volume takes about two and a half minutes,
-  which on an H200 is about $0.27 at every start and would add its 154 s to a cold start of 159 to 210 s
-  (`docs/reports/M0-10-english-baseline.md`). The caller runs `modal run scripts/fetch_models.py::verify` (one
+  hashes the 15.8 GB of LLM-jp-Moshi-v1 in 18 to 54 s. The fetch job does not call it: it writes the files that
+  `models.json` records. A job with a GPU whose files are most of the volume may leave the hashing to its caller,
+  as `scripts/run_upstream.py` does (it loads 78.8 GB): one pass over the volume takes about two and a half
+  minutes, which on an H200 is about $0.27 at every start and would add its 154 s to a cold start of 159 to 210 s
+  (`docs/reports/M0-10-english-baseline.md`). The caller then runs `modal run scripts/fetch_models.py::verify` (one
   core, less than a cent) right before it starts the job, and starts the job only if that command ends with status
-  0 (`docs/decisions/0009-gpu-jobs-do-not-hash.md`).
+  0 (`docs/decisions/0009-gpu-jobs-do-not-hash.md`). `scripts/probe_japanese.py` did not: it hashed the 70.5 GB of
+  the thinker inside its H200 job, 87.7 and 108.9 s together with the decoding of its clips
+  (`docs/reports/M0-12-japanese.md`).
 - `scripts/fetch_models.py` writes `models.json` from what its fetch job hashed on the volume. Its second command
   runs `verify` in a function that mounts the volume: `modal run scripts/fetch_models.py::verify`.
 
