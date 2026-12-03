@@ -1,8 +1,8 @@
 """Measure the baseline engine on a GPU: one Japanese clip replayed through LLM-jp-Moshi-v1.
 
-    modal run scripts/measure_baseline.py --frames 100            smoke run on an L4: the first 100 frames (8 s)
-    modal run --detach scripts/measure_baseline.py                the clip and 20 s of silence on an L4
-    modal run --detach scripts/measure_baseline.py --gpu A10      the same on an A10
+    modal run scripts/measure_baseline.py --frames 100 --minutes 5   smoke run on an L4: the first 100 frames (8 s)
+    modal run --detach scripts/measure_baseline.py                   the clip and 20 s of silence on an L4
+    modal run --detach scripts/measure_baseline.py --gpu A10         the same on an A10
 
 The job takes the first clip of Common Voice Japanese on the data volume (in the order of the paths), writes it as a
 24 kHz file with SILENCE seconds of silence after it and replays that file with `scripts/replay.py`. The reply and
@@ -24,6 +24,7 @@ import replay
 
 from saplex import locks
 from saplex.cloud import volume
+from saplex.serve.relay import SPEECH_PEAK
 from saplex.text.charset import ALLOWED
 
 TASK = "M1b-02"
@@ -89,7 +90,7 @@ def measure(run_id: str, deadline: float, frames: int) -> dict:
     replay.write_wav(out / "reply.wav", reply)
     with wave.open(str(out / "reply.wav"), "rb") as f:
         rate, samples = f.getframerate(), f.getnframes()
-    loud = [k for k, step in enumerate(outs) if np.abs(step.pcm).max() > 1 / 32]  # the speech level of the relay
+    loud = [k for k, step in enumerate(outs) if np.abs(step.pcm).max() > SPEECH_PEAK]  # what the relay calls speech
     text = "".join(engine.token_text(step.token) for step in outs if step.token is not None)
     ms = 1000 * np.array(seconds)
     free, total = torch.cuda.mem_get_info()
