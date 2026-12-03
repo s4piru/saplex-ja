@@ -5,7 +5,7 @@
 | Part | Shape | Trained in | Init |
 |---|---|---|---|
 | Backbone | Qwen3-Omni-30B-A3B-Instruct thinker text decoder, 48 layers, hidden 2048 | never | public weights |
-| Token embedding, LM head | 151,936 x 2048 | never | public weights |
+| Token embedding, LM head | 152,064 x 2048 | never | public weights |
 | Audio adapter (`user_codebook_emb`, `user_in_proj`) | 8 x 2049 rows x 4096, summed; Linear 4096 -> 2048 with bias | stages 1, 3b+ | N(0, 0.02); default Linear [Inferred] |
 | Fusion `proj` | Linear 4096 -> 2048, **no bias**, fp32 | 3b+ | `[I, I]` (equals user + previous token) [Paper] |
 | `pin` | 17 x 2048 input rows, fp32 | 2+ | PAD row zero [Paper]; others mean of embeddings [Inferred] |

@@ -121,7 +121,7 @@ Points the code does not settle either are decided as [Inferred] in sections 4.3
   - At 7.5 morae per second that is 3.6 tokens per elapsed second, including the silences at punctuation (4.3 tokens per second of speech). With 12.5 frames per second there is room on average.
   - Finer groups leave too few frames for declaring pauses. At 7.5 to 9.5 morae per second, morpheme-level groups have text lagging audio at 9 to 18% of group heads; token-level groups at 21 to 38%.
   - With the planner that takes bunsetsu as candidates (Appendix C.1), 99.9% of all tokens are on time and the rest are 1 frame late. Gaps above 13 frames are 0.2 to 0.9%, all after punctuation. No sentence was rejected (Appendix D). The "0% lag" reported up to v1.1 looked only at group heads and did not look at the timing of tokens inside a group.
-- Vocabulary breakdown: of 151,643 ordinary tokens, 14,467 consist only of JIS kanji, kana and Japanese punctuation. 22% of JIS level-1 kanji take two tokens per character (byte-level split).
+- Vocabulary breakdown: of 151,643 ordinary tokens, 14,460 consist only of JIS kanji, kana and Japanese punctuation (counted again in M0-12, see 4.4). 22% of JIS level-1 kanji take two tokens per character (byte-level split).
 - Trainable-parameter check: audio adapter 8×2049×4096 + (4096×2048+2048) = 75.53M, fusion 4096×2048 = 8.39M, LoRA (48 layers, q/k/v/o, rank 16) = 13.37M. These match the paper.
 
 Caveats: the timing above is synthetic (constant mora length ±15%), the 91 sentences are hand-written, and the tokenizer was rebuilt from a vocabulary file. The official tokenizer gives the same 1,834 tokens for the 91 sentences (`docs/reports/M0-07-density.md`). Verification with real TTS audio is the M1 gate. The sentences are kept in `tests/fixtures/sentences_ja.txt`, the measurement code and the random seed in `scripts/density_sim.py`. Hugging Face was unreachable from this working environment, so the authors' weights and the contents of `persona.txt` are unverified.
@@ -216,7 +216,7 @@ One frame is 80 ms, 12.5 frames per second. Both models run every frame, includi
 | Part | Shape | Trained | Initial value |
 |---|---|---|---|
 | Backbone | Thinker text decoder of Qwen3-Omni-30B-A3B-Instruct. 48 layers, hidden 2048, MoE (128 experts, top 8) | Frozen | Public weights |
-| Token embeddings, LM head | 151,936 rows × 2048 | Frozen | Public weights |
+| Token embeddings, LM head | 152,064 rows × 2048 | Frozen | Public weights |
 | Audio adapter `FrontEnd` | Embedding table of 8×2049 rows × 4096 (offset per codebook), summed, then Linear 4096→2048 | Stage 1, and from 3b on | Embeddings N(0, 0.02), default Linear init [Inferred] |
 | Channel fusion `proj` | Linear(4096→2048, no bias), fp32 | From 3b on | Two identity matrices side by side, [I, I] (equivalent to u_t + e_{t-1}) [Paper] |
 | Input rows of the 17 tokens `pin` | 17 × 2048, fp32 | From Stage 2 on | PAD is zero [Paper]. The others are the mean of existing embeddings [Inferred] |
@@ -339,8 +339,8 @@ For inference the authors' `EventFeed` / `apply_state_machine` are used unchange
 [Ext] Japanese vocabulary mask: a mechanism that narrows the vocabulary available in the CONTENT state. It is switched in config (`content_mask: off / on`).
 
 - Choosing the default: in M0, look at 200 answers generated without the mask and at the answers to 50 questions asking for proper names or numbers. If 2% or fewer of the answers contain disallowed characters, the default is off and the mask is kept as a safeguard; otherwise the default is on. When comparing on and off, count invalid byte sequences separately from cases where a correct name or number could no longer be produced (E9).
-- Allowed when on: tokens made only of JIS X 0208 kanji, hiragana, katakana and Japanese punctuation (、。！？・…〜「」) ([Measured] 14,467 tokens), pause_0..12, SS. `saplex.text.charset` holds the character set: the kanji and kana rows of JIS X 0208, the punctuation above, and the two marks that kana and kanji spellings need, the long-vowel mark ー and the repetition mark 々 (コーヒー, 人々)
-- Partial-byte tokens ([Measured] 1,457): a static per-token allowance would let a continuation-byte-only token through on its own. One UTF-8 state is kept, and a token that starts with a continuation byte is allowed only while the bytes so far end inside a character. Only lead bytes 0xE3 to 0xE9 may start a character. 22% of JIS level-1 kanji split into two tokens, so banning partial bytes would make characters such as 「痩」 and 「腎」 impossible
+- Allowed when on: tokens made only of JIS X 0208 kanji, hiragana, katakana and Japanese punctuation (、。！？・…〜「」) ([Measured] 14,460 tokens; the earlier count of 14,467 also allowed ゝゞヽヾゔゕ仝, which the character set does not have), pause_0..12, SS. `saplex.text.charset` holds the character set: the kanji and kana rows of JIS X 0208, the punctuation above, and the two marks that kana and kanji spellings need, the long-vowel mark ー and the repetition mark 々 (コーヒー, 人々)
+- Partial-byte tokens ([Measured] 1,448; the earlier count of 1,457 took every token with U+FFFD in its decoded text, and nine complete tokens contain that character): a static per-token allowance would let a continuation-byte-only token through on its own. One UTF-8 state is kept, and a token that starts with a continuation byte is allowed only while the bytes so far end inside a character. Only lead bytes 0xE3 to 0xE9 may start a character. 22% of JIS level-1 kanji split into two tokens, so banning partial bytes would make characters such as 「痩」 and 「腎」 impossible
 - Blocked: ASCII letters, digits and symbols, simplified-only Chinese characters, emoji, other scripts
 - Limits: Chinese text made only of characters shared with Japanese (such as 「的」 and 「是」) is not blocked. Four-byte characters (such as 「𠮷」) cannot be produced. With the mask on, "JR", "Wi-Fi", "3月" and model numbers cannot be emitted as such and may be replaced by other words. Whether the content came across in Japanese, and whether names and numbers kept their meaning, is checked by listening
 - Implementation: a small patch that adds a `content_mask` argument to `apply_state_machine`. Not used in training. Display text, reading and the original token IDs are stored separately
@@ -581,7 +581,7 @@ KL vocabulary: the distribution renormalized after removing the 17 special rows 
 - Causality checks: rewriting the input after a random point must not change earlier logits. Streaming execution must match teacher-forced replay. KV cache, codec state and grammar state are always reset when the example changes
 - Denominators and empty batches: numerators and denominators of the CE and the KL are accumulated separately per accumulation window. On a batch without word pieces (every frame PAD is a valid example of silence) only the KL is set to 0, and if no frame carries a loss no update is made (Appendix C.2)
 - The reference model is fixed in eval mode (LoRA dropout off)
-- Logit memory: holding logits for every position with B = 12, T = 2,048 and V = 151,936 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560). Projection to the vocabulary is done only at the positions needed
+- Logit memory: holding logits for every position with B = 12, T = 2,048 and V = 152,064 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560). Projection to the vocabulary is done only at the positions needed
 
 ### 6.2 Settings per stage
 
@@ -1547,7 +1547,7 @@ def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep):
 
 - Denominators are counted first, from the labels of every micro-batch in one accumulation window (they do not depend on the model). Each micro-batch back-propagates `ce_num / ce_den_total + beta * kl_sum / kl_cnt_total`. A window with `ce_den_total = 0` makes no update. With `kl_cnt_total = 0` only the KL term is set to 0.
 - The reference log-probabilities come from the reference model in eval mode (no LoRA dropout), without gradients, at word-piece positions only. In stages where the reference and the student use different layouts, such as 3a, the mapping is built by dialogue, turn and the running index of the word piece inside the answer, not by time. It is used only after checking that the target tokens at matched positions agree. The user information available up to each word piece is also made the same on both sides.
-- Projection to the vocabulary is done only at the positions needed. Holding logits for every position with B = 12, T = 2,048 and V = 151,936 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560).
+- Projection to the vocabulary is done only at the positions needed. Holding logits for every position with B = 12, T = 2,048 and V = 152,064 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560).
 
 ### C.3 Barge-in injection
 
