@@ -98,7 +98,6 @@ def keys_job(deadline: float) -> dict:
 )
 def measure_job(run_id: str, deadline: float, frames: int) -> dict:
     import torch
-    from moshi.modules.lora import replace_lora_with_linear
 
     from saplex.model import talker_bench
     from saplex.model.talker_build import build_talker
@@ -119,39 +118,18 @@ def measure_job(run_id: str, deadline: float, frames: int) -> dict:
         "torch": torch.__version__,
         "total": torch.cuda.mem_get_info()[1],
         "seconds": {"verify": verified - started, "build": time.time() - verified},
-        "rows": [],
     }
 
-    def row(name, make_stub=None):
-        """Measure `frames` frames and keep the row on the volume. A row that runs out of GPU memory says so."""
-        volume.check_deadline(deadline)
-        torch.cuda.empty_cache()
-        torch.cuda.reset_peak_memory_stats()
-        try:
-            talker, before = talker_bench.frame_times(lm, frames, SPEC.pad, make_stub and make_stub())
-        except torch.OutOfMemoryError as error:
-            found = {"error": str(error)}
-        else:
-            found = {
-                "talker": talker,
-                "stub": before if make_stub else None,
-                "allocated": torch.cuda.max_memory_allocated(),
-                "reserved": torch.cuda.max_memory_reserved(),
-                "used": result["total"] - torch.cuda.mem_get_info()[0],
-            }
-        result["rows"].append({"name": name, **found})
+    def save(rows):
+        """Keep the rows that are measured on the volume; then the job ends if its deadline has passed."""
+        result["rows"] = rows
         result["seconds"]["job"] = time.time() - started
         (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
         runs.commit()
+        volume.check_deadline(deadline)
 
-    row("D alone, LoRA not merged")
-    with torch.no_grad():
-        replace_lora_with_linear(lm.transformer)
-    row("D alone, LoRA merged")
-    row(
-        "D with LoRA merged, next to the stand-in for the thinker",
-        lambda: talker_bench.ThinkerStub(talker_bench.THINKER, THINKER_BYTES, lm.context, "cuda"),
-    )
+    volume.check_deadline(deadline)
+    talker_bench.measure(lm, frames, SPEC.pad, THINKER_BYTES, save)
     return result
 
 

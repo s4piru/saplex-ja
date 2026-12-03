@@ -1,4 +1,4 @@
-"""Time the frames of a talker on a GPU, alone or next to a stand-in for the thinker
+"""Time the frames of a talker on a GPU and read its memory, alone or next to a stand-in for the thinker
 (docs/reports/M0-13-talker-keys.md).
 
 Needs torch and moshi 0.2.13 (`pip install -e ".[moshi]"`).
@@ -8,6 +8,7 @@ import time
 
 import torch
 from moshi.models import LMGen
+from moshi.modules.lora import replace_lora_with_linear
 
 WARMUP = 4  # frames before the clock counts, as in moshi's server; moshi captures its CUDA graphs in the second one
 
@@ -99,3 +100,44 @@ def frame_times(lm, frames, token, stub=None):
             talker.append(time.perf_counter() - middle)
             before.append(middle - start)
     return talker[WARMUP:], before[WARMUP:]
+
+
+def measure(lm, frames, token, thinker_bytes, save):
+    """The rows of the report's table of speed and memory for `lm`: candidate D in eval mode on a GPU, untrained.
+
+    Three rows of `frames` frames each (`frame_times` with `token`): D as it is built, D with its LoRA merged into the
+    frozen weights, which this does to `lm`, and the merged D next to a `ThinkerStub` of `thinker_bytes` bytes. A row
+    has its `name`, the seconds of the `talker` steps and of the `stub` steps (None without one) and, in bytes, the
+    peak `allocated`, the peak `reserved` and what is `used` on the device at its end; a row that ran out of GPU memory
+    has its `name` and the `error` text. `save` is called with the rows so far after each row. Returns the rows.
+    """
+    rows = []
+
+    def row(name, make_stub=None):
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+        try:
+            talker, before = frame_times(lm, frames, token, make_stub and make_stub())
+        except torch.OutOfMemoryError as error:
+            found = {"error": str(error)}
+        else:
+            free, total = torch.cuda.mem_get_info()
+            found = {
+                "talker": talker,
+                "stub": before if make_stub else None,
+                "allocated": torch.cuda.max_memory_allocated(),
+                "reserved": torch.cuda.max_memory_reserved(),
+                "used": total - free,
+            }
+        rows.append({"name": name, **found})
+        save(rows)
+
+    row("D alone, LoRA not merged")
+    with torch.no_grad():
+        replace_lora_with_linear(lm.transformer)
+    row("D alone, LoRA merged")
+    row(
+        "D with LoRA merged, next to the stand-in for the thinker",
+        lambda: ThinkerStub(THINKER, thinker_bytes, lm.context, lm.device),
+    )
+    return rows

@@ -225,6 +225,17 @@ TINY = {  # an `LMModel` like the real one (32 temporal layers, 8 + 8 codebooks,
     "depformer_dim_feedforward": 33,
 }
 CONTROL = range(30, 47)  # 17 control tokens in a Qwen table of 64 rows
+STUB = {  # a stand-in for a thinker of 3 layers
+    "layers": 3,
+    "width": 8,
+    "heads": 4,
+    "kv_heads": 2,
+    "head": 2,
+    "experts": 5,
+    "top": 2,
+    "hidden": 3,
+    "vocab": 11,
+}
 
 
 @pytest.fixture(scope="module")
@@ -437,18 +448,7 @@ def test_frame_times_steps_the_talker_with_the_forced_token_after_the_stand_in(t
     lm.eval()
     fed = []
     lm.text_emb.register_forward_hook(lambda module, arguments, output: fed.append(arguments[0].item()))
-    shape = {
-        "layers": 3,
-        "width": 8,
-        "heads": 4,
-        "kv_heads": 2,
-        "head": 2,
-        "experts": 5,
-        "top": 2,
-        "hidden": 3,
-        "vocab": 11,
-    }
-    stub = talker_bench.ThinkerStub(shape, 5000, lm.context, "cpu")
+    stub = talker_bench.ThinkerStub(STUB, 5000, lm.context, "cpu")
     held = sum(tensor.numel() * tensor.element_size() for tensor in vars(stub).values() if torch.is_tensor(tensor))
     assert held == 5000
     stub.step = lasting("stub", 100, stub.step)
@@ -465,3 +465,62 @@ def test_frame_times_steps_the_talker_with_the_forced_token_after_the_stand_in(t
     assert talker_bench.frame_times(lm, 2, CONTROL.start) == ([15, 16], [0, 0])
     assert events[80:] == ["sync", "clock", "clock", "talker", "sync", "clock"] * 6
     assert stub.frame == talker_bench.WARMUP + 6
+
+
+@pytest.mark.moshi
+def test_measure_keeps_each_of_its_three_rows_and_a_row_without_memory_says_so(tiny, monkeypatch):
+    import torch
+    from moshi.modules.lora import LoRALinear
+
+    from saplex.model import talker_bench
+    from saplex.model.talker_build import build_talker
+    from saplex.model.talker_report import speed
+
+    gib = 2**30
+    answers = {  # there is no GPU here: 8 GiB of which 2 are free, and peaks of 3 and 4 GiB
+        "synchronize": None,
+        "empty_cache": None,
+        "reset_peak_memory_stats": None,
+        "max_memory_allocated": 3 * gib,
+        "max_memory_reserved": 4 * gib,
+        "mem_get_info": (2 * gib, 8 * gib),
+    }
+    for name, answer in answers.items():
+        monkeypatch.setattr(torch.cuda, name, lambda answer=answer: answer)
+    monkeypatch.setattr(talker_bench, "THINKER", STUB)
+    names = [
+        "D alone, LoRA not merged",
+        "D alone, LoRA merged",
+        "D with LoRA merged, next to the stand-in for the thinker",
+    ]
+    head = {"run": "r", "frames": 3, "warmup": 4, "gpu": "none", "torch": "2", "total": 8 * gib}
+    head["seconds"] = {"verify": 1, "build": 1, "job": 3}
+
+    def measured():
+        """The rows for a new tiny D, and after each row: the names so far and whether the LoRA is still unmerged."""
+        torch.manual_seed(0)
+        lm, _ = build_talker("D", tiny["cfg"])
+        lm.eval()
+        saved = []
+
+        def save(rows):
+            saved.append(([row["name"] for row in rows], any(isinstance(m, LoRALinear) for m in lm.modules())))
+
+        return talker_bench.measure(lm, 3, CONTROL.start, 5000, save), saved
+
+    rows, saved = measured()
+    assert saved == [(names[:1], True), (names[:2], False), (names, False)]
+    assert [(len(row["talker"]), row["stub"] and len(row["stub"])) for row in rows] == [(3, None), (3, None), (3, 3)]
+    assert all((row["allocated"], row["reserved"], row["used"]) == (3 * gib, 4 * gib, 6 * gib) for row in rows)
+    table = speed(head | {"rows": rows}, 8, 64).splitlines()[4:]
+    assert [line.split(" | ")[0] for line in table] == [f"| {name}" for name in names]
+    assert all(line.endswith(" | 3.00 | 4.00 | 6.00 |") for line in table) and table[1].split(" | ")[2] == "-"
+
+    def full(*arguments):
+        raise torch.OutOfMemoryError("CUDA out of memory. Tried to allocate 112.00 GiB.")
+
+    monkeypatch.setattr(talker_bench, "ThinkerStub", full)
+    rows, saved = measured()
+    assert [len(kept) for kept, _ in saved] == [1, 2, 3] and "error" not in rows[0] | rows[1]
+    assert rows[2] == {"name": names[2], "error": "CUDA out of memory. Tried to allocate 112.00 GiB."}
+    assert speed(head | {"rows": rows}, 8, 64).splitlines()[6] == f"| {names[2]} | {rows[2]['error']} | | | | |"
