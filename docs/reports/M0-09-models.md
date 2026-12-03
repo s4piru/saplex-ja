@@ -183,8 +183,8 @@ over the files in threads.
 - **`verify` afterwards.** `modal run scripts/fetch_models.py::verify --minutes 30` with that lock: a new container
   with the volume mounted read-only hashed the 95 files one after the other, printed no line and ended with status
   0. The command took 2 min 34 s (11:39:26 to 11:42:00 UTC) with the start of the container, so one pass over the
-  volume reads and hashes at 0.7 GB/s or more. On an H200 the same pass would cost about $0.21 at each start
-  (`locks/prices.json`); in this function with one core it costs less than a cent.
+  volume reads and hashes at 0.7 GB/s or more. On an H200 the same pass would cost about $0.25 at each start
+  (154 s at the $5.88 an hour of spec 08); in this function with one core it costs less than a cent.
 - **The timeout.** The job ended after about 500 s, below the 600 s of the decorator, so this run does not show
   whether the timeout of 7,200 s that `with_options` set would have applied.
 - **Billed.** $0.137 for the whole task (`modal billing report`, tag `task: M0-09`, read at 12:04 UTC): $0.002 for
@@ -198,7 +198,7 @@ over the files in threads.
 - `WORKFLOW.md` section 7 asks for "no automatic retries"; on Modal `retries=0` does not give that (run 4). Every
   job that costs money when it runs twice needs `claim`; the section now says so.
 - One pass of `verify` over the whole volume takes about two and a half minutes. Spec 01 asks a job that loads a
-  model to call `verify` before it loads anything; inside an H200 container that is about $0.21 at each start and
+  model to call `verify` before it loads anything; inside an H200 container that is about $0.25 at each start and
   it is part of every cold start. M0-10 decides where its job hashes.
 
 ## What remains unknown
