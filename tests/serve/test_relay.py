@@ -283,6 +283,26 @@ async def test_a_gap_or_a_duplicate_closes_the_session(seq, first_sample):
     assert len(engine.heard) == 1
 
 
+@pytest.mark.parametrize(
+    ("seq", "first_sample"),
+    [
+        (1, PACKET),  # the stream starts at packet 1
+        (1, 0),  # in seq only
+        (0, PACKET),  # on the sample clock only
+    ],
+)
+@fake_clock
+async def test_the_first_packet_is_packet_0(seq, first_sample):
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    browser.binary(pack_audio(MIC, seq, first_sample, mic(True)[:PACKET]))
+    events = await browser.closed()
+
+    assert told(events)[-1] == {"type": "closed", "reason": "sequence"}
+    assert desk.ended == [("lease-1", "sequence", 0.0)] and engine.heard == []
+
+
 @fake_clock
 async def test_input_that_arrives_300_ms_late_is_read_300_ms_late_for_the_rest_of_the_session():
     engine, desk = Spy(), Desk()
@@ -405,6 +425,7 @@ async def test_a_packet_that_arrives_in_the_moment_of_the_deadline_does_not_keep
 async def test_the_seconds_of_a_grant_count_from_the_redemption_of_its_ticket():
     engine, desk = Spy(start_seconds=0.25), Desk(seconds=2.0)
     browser = Browser(relay(engine, desk))
+    await asyncio.sleep(3)  # the hello comes 3 s after the handshake
     browser.hello()
     await asyncio.sleep(0.25)  # a browser sends its first packet when it has `ready`
     await browser.speak(mic(*[True] * 30))
@@ -412,7 +433,7 @@ async def test_the_seconds_of_a_grant_count_from_the_redemption_of_its_ticket():
 
     # The engine took 0.25 s to start: `ready` says that 1.75 s are left, and the session ends 2 s after the hello.
     assert told(events)[0]["deadline"] == 1.75 and told(events)[-1] == {"type": "closed", "reason": "deadline"}
-    assert engine.times == pytest.approx([0.31 + 0.08 * k for k in range(22)])
+    assert engine.times == pytest.approx([3.31 + 0.08 * k for k in range(22)])
     assert desk.ended == [("lease-1", "deadline", pytest.approx(2.0))]
 
 
@@ -445,13 +466,30 @@ async def test_an_engine_slower_than_real_time_leaves_input_unread_until_it_is_s
     assert desk.ended == [("lease-1", "stale", pytest.approx(1.38))]
 
 
+@fake_clock
+async def test_a_whole_frame_that_waits_in_the_buffer_is_not_read_once_it_is_stale():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    sent = mic(*[True] * 4)
+    await browser.speak(sent[: 4 * PACKET])  # frame 0 is read at 0.06
+    engine.step_seconds = 0.25  # from now on a step takes 250 ms
+    for chunk in sent[4 * PACKET :].reshape(-1, PACKET):
+        browser.packet(chunk)  # three frames at once at 0.08: the first sample of frame 2 is due at -0.06
+    events = await browser.closed()
+
+    assert told(events)[-1] == {"type": "closed", "reason": "stale"}
+    assert engine.times == pytest.approx([0.06, 0.14])  # frame 2 waits whole and due at 0.39, stale since 0.34
+    assert desk.ended == [("lease-1", "stale", pytest.approx(0.39))]
+
+
 @pytest.mark.parametrize(
     ("peak", "closes_at"),
     [(None, 45.0), (1024, 45.0), (1025, 55.0), (-1025, 55.0), (-32768, 55.0)],
 )
 @fake_clock
 async def test_the_session_ends_45_s_after_the_last_packet_with_a_sample_above_one_32nd_of_full_scale(peak, closes_at):
-    engine, desk = Spy(), Desk()
+    engine, desk = Spy(start_seconds=0.25), Desk()  # the 45 s count from the ticket, not from `ready`
     browser = Browser(relay(engine, desk))
     browser.hello()
     await asyncio.sleep(10)
