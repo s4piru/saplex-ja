@@ -20,9 +20,11 @@ ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"  # SHA-
 EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"  # SHA-256 of b""
 PINNED = "a83ed751d316e8d94302dd6e8b4362f341399e91"  # the commit M0-05 pins; no checkout made here has it
 PRICES = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
-# Spec 08, "Hourly prices used": GPU, physical cores and GiB of memory of its host (design-plan 10.2), USD per hour.
+# Spec 08, "Hourly prices used" and the measured host of the H200: GPU, physical cores and GiB of memory of its host
+# (design-plan 10.2), USD per hour.
 HOURLY = [
-    ("H200", 8, 64, "5.88"),
+    ("H200", 8, 64, "5.88"),  # the host that the totals of spec 08 were computed with
+    ("H200", 8, 128, "6.39"),  # the host that M0-10 measured; the next size above the 119.9 GiB of M0-12
     ("B200", 8, 128, "8.89"),
     ("A100-80GB", 8, 64, "3.58"),
     ("H100", 8, 64, "5.18"),
@@ -30,8 +32,7 @@ HOURLY = [
     ("L40S", 4, 32, "2.44"),
     ("L4", 4, 16, "1.06"),
     ("A10", 4, 16, "1.31"),  # on the host of the L4, for the comparison of M1b-02
-    ("H200", 8, 128, "6.39"),  # the next size above the 119.9 GiB that M0-12 measured
-    ("H200", 8, 192, "6.90"),  # the larger case of spec 08
+    ("H200", 8, 192, "6.90"),  # design-plan 10.2: the larger case, which the measured load does not need
 ]
 
 

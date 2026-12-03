@@ -72,7 +72,7 @@ flowchart LR
 | `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
 | `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters; `torch`, `moshi` and `sentencepiece` (the extra `moshi`) only inside the methods of `engines.llm_jp_moshi` |
 | `saplex.locks` | Pinned revisions, hashes and prices; `make doctor` | standard library only |
-| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job); one attempt per run and the deadline of a cloud job; the Common Voice clips (pinned archive, download job, choice of the clips, manifest); `japanese`: the probe of the frozen thinker's Japanese (its three steps and the tables of its report) | `locks`, `text`; `huggingface_hub` only inside the fetch job; `torch`, `transformers`, `soundfile` and `soxr` only inside the functions of `japanese` that run in the probe job |
+| `saplex.cloud` | The model volume (name, mount point, pinned model repositories, the fetch job) and the volume of the runs; one attempt per run and the deadline of a cloud job; the Common Voice clips (pinned archive, download job, choice of the clips, manifest); `japanese`: the probe of the frozen thinker's Japanese (its three steps and the tables of its report); `upstream`: the authors' English demo, run as child processes and measured from outside | `locks`, `text`; `huggingface_hub` only inside the fetch job; `torch`, `transformers`, `soundfile` and `soxr` only inside the functions of `japanese` that run in the probe job |
 
 Rules: `stream` and `locks` never import heavy dependencies, so their tests run anywhere.
 Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-line wrappers.
@@ -120,8 +120,15 @@ file; its `revision` and `size` are kept for the download and the report and are
 - A cloud job that loads a model calls `verify` with `models.json` and the mounted volume before it loads
   anything, and stops if a line comes back. A job that reads only some of the pinned files may give `verify` a lock
   that holds only their records (a pass over the whole volume reads about 110 GB): `scripts/measure_baseline.py`
-  hashes the 15.8 GB of LLM-jp-Moshi-v1 in 18 to 54 s. The fetch job is the exception: it writes the files that
-  `models.json` records.
+  hashes the 15.8 GB of LLM-jp-Moshi-v1 in 18 to 54 s. The fetch job does not call it: it writes the files that
+  `models.json` records. A job with a GPU whose files are most of the volume may leave the hashing to its caller,
+  as `scripts/run_upstream.py` does (it loads 78.8 GB): one pass over the volume takes about two and a half
+  minutes, which on an H200 is about $0.27 at every start and would add its 154 s to a cold start of 159 to 210 s
+  (`docs/reports/M0-10-english-baseline.md`). The caller then runs `modal run scripts/fetch_models.py::verify` (one
+  core, less than a cent) right before it starts the job, and starts the job only if that command ends with status
+  0 (`docs/decisions/0009-gpu-jobs-do-not-hash.md`). `scripts/probe_japanese.py` did not: it hashed the 70.5 GB of
+  the thinker inside its H200 job, 87.7 and 108.9 s together with the decoding of its clips
+  (`docs/reports/M0-12-japanese.md`).
 - `scripts/fetch_models.py` writes `models.json` from what its fetch job hashed on the volume. Its second command
   runs `verify` in a function that mounts the volume: `modal run scripts/fetch_models.py::verify`.
 
@@ -133,7 +140,7 @@ and its GiB of memory (`tests/test_locks.py` checks each one).
 
 ## Model volume and cloud jobs
 
-`saplex.cloud.volume` is the one place that names the volume and what is on it.
+`saplex.cloud.volume` is the one place that names the two volumes and what is on the model volume.
 
 | Name | Value |
 |---|---|
@@ -164,7 +171,7 @@ Rules for every cloud job (`docs/guide/WORKFLOW.md`, section 7):
   the model volume read-only puts its marker on the volume of the runs.
 - `retries=0`, an explicit `timeout`, no region, nothing non-preemptible.
 - At its start a job calls, in this order, `claim` (if it costs money when it runs twice), `check_deadline`, and
-  `verify` (if it loads a model, see Locks).
+  `verify` (if it loads a model, unless its caller verified the volume, see Locks).
 
 ## Deployment view
 
