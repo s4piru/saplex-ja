@@ -88,18 +88,176 @@ What the tables show and the specs did not say (now in spec 05):
 ### Values on the real files
 
 The tables come from names and shapes. One CPU run (8 cores, 48 GiB, no GPU, 67 s in the function) checked the
-values, with a script that is not in the repository. In the image above it built candidate D on the CPU from the
-real files (16.6 s after 26.3 s of `verify`) and loaded the same checkpoint with moshi's own strict loader:
+values. In the image above it built candidate D on the CPU from the real files (16.6 s after 26.3 s of `verify`),
+loaded the same checkpoint with moshi's own strict loader and compared the two. The script below was run once and
+is kept in this report only (here in the line breaks of `ruff format`). Saved as a file outside the repository, it
+ran from the repository root, with the extra `cloud` installed, as
+
+```
+modal run <folder of the file>/probe_real_cpu.py
+```
+
+and printed the numbers of the table that follows it (84 s for the command, 67.3 s in the function).
 
 ```python
-lm, report = build_talker("D", cfg)  # cfg as in scripts/measure_talker.py, with the device "cpu"
-reference = loaders.get_moshi_lm(cfg["moshi"], device="cpu")
-theirs, ours = reference.state_dict(), lm.state_dict()
-[
-    key.name
-    for key in report
-    if key.kind == "copied" and not torch.equal(ours[key.name], theirs[key.name.replace("frozen_W.", "")])
-]  # []
+"""One-off probe outside the repository, no GPU, one function run of at most 10 minutes.
+
+In the image of scripts/measure_talker.py: which torch build is installed; candidate D built from the real files on the
+CPU; every copied tensor compared with the model that moshi's own strict loader builds from the same file; if the CPU
+is fast enough, one frame through both models with no text and no user audio.
+"""
+
+import json
+import tempfile
+import time
+from pathlib import Path
+
+import modal
+
+from saplex import locks
+from saplex.cloud import volume
+
+ROOT = Path.cwd()
+LOCK = ROOT / "locks" / "models.json"
+MOSHI = ("llm-jp/llm-jp-moshi-v1", "model.safetensors")
+QWEN = ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "model-00001-of-00015.safetensors")
+CONTROL = range(151676, 151693)
+
+models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
+runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
+image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .uv_pip_install("torch==2.8.0", "moshi==0.2.13")
+    .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1"})
+    .add_local_python_source("saplex")
+    .add_local_file(LOCK, "/root/locks/models.json")
+)
+app = modal.App("saplex-probe-m0-13", image=image, tags={"task": "M0-13"})
+
+
+@app.function(cpu=8, memory=49152, retries=0, timeout=600, volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs})
+def probe(run_id: str, deadline: float) -> dict:
+    import os
+    import platform
+
+    import moshi
+    import safetensors
+    import torch
+    from moshi.models import loaders
+
+    from saplex.model.talker_build import build_talker
+
+    started = time.time()
+    out = {}
+
+    def say(key, value):
+        out[key] = value
+        print(f"[{time.time() - started:6.1f} s] {key}: {value}", flush=True)
+
+    volume.claim(Path(volume.RUNS_MOUNT, "M0-13", "probe", run_id, "attempt"), runs.commit)  # no second start
+    volume.check_deadline(deadline)
+    say("python", platform.python_version())
+    say("torch", torch.__version__)
+    say("torch.version.cuda", torch.version.cuda)
+    say("torch.backends.cuda.is_built", torch.backends.cuda.is_built())
+    say("torch.cuda.is_available", torch.cuda.is_available())
+    say("moshi", moshi.__version__)
+    say("safetensors", safetensors.__version__)
+    say("cpu_count / torch threads", (os.cpu_count(), torch.get_num_threads()))
+    flags = next((line for line in open("/proc/cpuinfo") if line.startswith("flags")), "")
+    say("avx512_bf16", "avx512_bf16" in flags)
+
+    files = [
+        Path(volume.HF_HOME, "hub", "models--" + repo.replace("/", "--"), "snapshots", volume.MODELS[repo], name)
+        for repo, name in (MOSHI, QWEN)
+    ]
+    lock = json.loads(Path("/root/locks/models.json").read_text(encoding="utf-8"))
+    mine = Path(tempfile.mkdtemp(), "models.json")
+    mine.write_text(json.dumps({key: lock[key] for key in (str(f.relative_to(volume.MOUNT)) for f in files)}))
+    begun = time.time()
+    say("verify problems", locks.verify({mine: volume.MOUNT}))
+    say("verify seconds", round(time.time() - begun, 1))
+
+    cfg = {"moshi": files[0], "qwen": files[1], "lm": {}, "control": CONTROL, "device": "cpu"}
+    begun = time.time()
+    lm, report = build_talker("D", cfg)
+    say("build D on cpu seconds", round(time.time() - begun, 1))
+    say("dtype / device", (str(lm.dtype), str(lm.device)))
+    say("keys of the model", len(lm.state_dict()))
+    parameters = dict(lm.named_parameters())
+    say("parameters / values", (len(parameters), sum(p.numel() for p in parameters.values())))
+    trained = {name for name, p in parameters.items() if p.requires_grad}
+    say("trained tensors / values", (len(trained), sum(parameters[name].numel() for name in trained)))
+    say("trained are what the report says", trained == {key.name for key in report if key.trained})
+    say("table is one tensor", lm.text_emb.table is lm.depformer_text_emb.table)
+    say("table shape / dtype", (tuple(lm.text_emb.table.shape), str(lm.text_emb.table.dtype)))
+    say("user embeddings zero", all(not lm.emb[i].weight.any() for i in range(8, 16)))
+    say("lora_B zero", all(not p.any() for name, p in parameters.items() if "lora_B" in name))
+    say("control rows equal the rows of the table", torch.equal(lm.text_emb.control, lm.text_emb.table[151676:151693]))
+    say("control rows abs mean", lm.text_emb.control.float().abs().mean().item())
+    say("table abs mean", lm.text_emb.table[:1000].float().abs().mean().item())
+
+    volume.check_deadline(deadline)
+    begun = time.time()
+    reference = loaders.get_moshi_lm(files[0], device="cpu")
+    say("moshi's own loader seconds", round(time.time() - begun, 1))
+    theirs, ours = reference.state_dict(), lm.state_dict()
+    say("keys of moshi's model", len(theirs))
+    begun = time.time()
+    copied = [key for key in report if key.kind == "copied"]
+    differ = [key.name for key in copied if not torch.equal(ours[key.name], theirs[key.name.replace("frozen_W.", "")])]
+    say("copied keys compared / differing", (len(copied), differ[:5]))
+    say("values compared", sum(ours[key.name].numel() for key in copied))
+    say("compare seconds", round(time.time() - begun, 1))
+    say("user embeddings of the file are not zero", all(theirs[f"emb.{i}.weight"].any().item() for i in range(8, 16)))
+
+    # One frame, if the CPU does bf16 fast enough: 92 M products of the kind a frame has about 7.2 G of.
+    lm.eval()
+    weight = parameters["transformer.layers.0.gating.linear_in.weight"]
+    x = torch.randn(1, 4096, dtype=weight.dtype)
+    begun = time.time()
+    with torch.no_grad():
+        torch.nn.functional.linear(x, weight)
+    unit = time.time() - begun
+    estimate = unit * 7.2e9 / weight.numel()
+    say("one linear of 92 M values, seconds", round(unit, 3))
+    say("estimated seconds per frame per model", round(estimate, 1))
+    left = deadline - time.time()
+    if 2 * estimate < left - 120:
+        codes = torch.randint(2048, (1, 17, 1), generator=torch.Generator().manual_seed(0))
+        codes[:, 0] = -1
+        codes[:, 9:] = -1
+        found = []
+        with torch.no_grad():
+            for name, model in (("candidate D", lm), ("moshi's loader", reference)):
+                begun = time.time()
+                hidden, text = model.forward_text(codes)
+                audio = model.forward_depformer_training(codes, hidden)
+                say(f"one frame of {name}, seconds", round(time.time() - begun, 1))
+                found.append((hidden.float(), text.float(), audio.float()))
+        for what, a, b in zip(("hidden", "text logits", "audio logits"), *found, strict=True):
+            say(
+                f"{what}: finite / abs mean / max abs difference",
+                (torch.isfinite(a).all().item(), a.abs().mean().item(), (a - b).abs().max().item()),
+            )
+        codes[:, 0] = 151676
+        with torch.no_grad():
+            hidden, _ = lm.forward_text(codes)
+        say(
+            "frame with PAD as text: finite / abs mean",
+            (torch.isfinite(hidden.float()).all().item(), hidden.float().abs().mean().item()),
+        )
+    else:
+        say("frames skipped, seconds left", round(left))
+    say("job seconds", round(time.time() - started, 1))
+    return out
+
+
+@app.local_entrypoint()
+def main():
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    result = probe.remote(run_id, time.time() + 540)
+    print(json.dumps(result, indent=1, default=str))
 ```
 
 | Checked | Found |
