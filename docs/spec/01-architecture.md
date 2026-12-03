@@ -80,7 +80,7 @@ Nothing imports from `serve` or `eval`. Scripts in `scripts/` are thin command-l
 
 ```
 src/saplex/{stream,text,align,datagen,model,train,eval,serve}/
-src/saplex/locks.py           compares the locks with the disk
+src/saplex/locks.py           compares the locks with the disk (make doctor)
 tests/<same tree>/            unit tests, deterministic, no GPU
 configs/                      yaml: persona, timeline, stages, talker, serving
 scripts/                      command-line entry points and issue tooling
@@ -102,9 +102,12 @@ web/                          static demo site (M1b)
 
 `saplex.locks.verify(paths)` takes `{lock file: directory that its paths are relative to}` and returns one line for
 every path that is missing or differs; an empty list means no drift. The digest alone pins the content of a model
-file; its `revision` and `size` are kept for the download and the report and are not compared. A cloud job calls
-`verify` with `models.json` and the mounted volume before it does anything else, and does not start if a line
-comes back.
+file; its `revision` and `size` are kept for the download and the report and are not compared.
+
+- `make doctor` runs `python -m saplex.locks` in the checkout: `verify` with `code.json` and the repository
+  root. It prints the lines and exits with status 1 if there are any.
+- A cloud job calls `verify` with `models.json` and the mounted volume before it does anything else, and does
+  not start if a line comes back.
 
 ## Deployment view
 

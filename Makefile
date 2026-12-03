@@ -7,3 +7,6 @@ lint:
 test:
 	pytest -q
 check: lint test
+.PHONY: doctor
+doctor:
+	python -m saplex.locks

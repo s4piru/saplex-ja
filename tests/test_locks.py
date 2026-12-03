@@ -1,14 +1,20 @@
-"""Tests of the locks: `verify` on temporary trees with pinned files and git checkouts. No network."""
+"""Tests of the locks: `verify` and the doctor command on temporary trees with pinned files and git checkouts.
+
+No network.
+"""
 
 import hashlib
 import json
 import os
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
 from saplex.locks import verify
 
+ROOT = Path(__file__).resolve().parents[1]
 ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"  # SHA-256 of b"abc"
 EMPTY = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"  # SHA-256 of b""
 PINNED = "a83ed751d316e8d94302dd6e8b4362f341399e91"  # the commit M0-05 pins; no checkout made here has it
@@ -96,3 +102,26 @@ def test_every_record_of_every_lock_is_compared_in_the_order_given(tmp_path):
     files = lock(tmp_path / "models.json", dict.fromkeys(["kept", "lost", "gone"], {"sha256": ABC}))
     problems = ["third_party/awaken: missing", "lost: missing", "gone: missing"]
     assert verify({code: tmp_path, files: tmp_path}) == problems
+
+
+def doctor(cwd):
+    """Run `python -m saplex.locks`, the command behind `make doctor`, in the directory `cwd`."""
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+    return subprocess.run([sys.executable, "-m", "saplex.locks"], cwd=cwd, env=env, capture_output=True, text=True)
+
+
+def test_doctor_prints_nothing_and_exits_with_0_when_the_checkout_matches_its_code_lock(tmp_path):
+    commit = checkout(tmp_path / "third_party" / "awaken")
+    (tmp_path / "locks").mkdir()
+    lock(tmp_path / "locks" / "code.json", {"third_party/awaken": {"revision": commit}})
+    done = doctor(tmp_path)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+
+
+def test_doctor_prints_the_problems_and_exits_with_1(tmp_path):
+    commit = checkout(tmp_path / "third_party" / "awaken")
+    (tmp_path / "locks").mkdir()
+    lock(tmp_path / "locks" / "code.json", dict.fromkeys(["third_party/awaken", "gone"], {"revision": PINNED}))
+    done = doctor(tmp_path)
+    problems = f"third_party/awaken: revision is {commit}, the lock says {PINNED}\ngone: missing\n"
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", problems)

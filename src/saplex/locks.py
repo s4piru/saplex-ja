@@ -1,4 +1,4 @@
-"""Pinned revisions and hashes, compared with what is on disk.
+"""Pinned revisions and hashes, compared with what is on disk (`make doctor`).
 
 A lock file is a JSON object that maps a path to the record made when that path was pinned. A record with
 `sha256` pins a file by its content. Any other record pins a git checkout by the `revision` checked out.
@@ -7,6 +7,7 @@ A lock file is a JSON object that maps a path to the record made when that path 
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -42,3 +43,7 @@ def verify(paths):
             elif found != record[key]:
                 problems.append(f"{name}: {key} is {found}, the lock says {record[key]}")
     return problems
+
+
+if __name__ == "__main__":  # the checkout against its code lock; a text makes sys.exit print it and exit with 1
+    sys.exit("\n".join(verify({"locks/code.json": "."})) or 0)
