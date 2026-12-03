@@ -627,8 +627,8 @@ The job: `verify` of the two files took 23 s and 26 s, and the build of D from t
 - `docs/spec/design-plan.md`, section 4.5, point 6: the sentence tagged [Inferred] (about 16 GB for the talker,
   fits in 141 GB "on paper") gives way to the measured numbers. The measurement confirms it when its numbers
   are read as GiB. What it asked to measure first, the frame time together with the thinker, stays open there.
-- `docs/spec/04-thinker-training.md`: the token embedding has 152,064 rows, not 151,936. Lines 219, 584 and 1550
-  of the design plan still carry the old number; its logit memory of 7.47 GB does not change.
+- `docs/spec/04-thinker-training.md` and lines 219, 584 and 1550 of the design plan: the token embedding has
+  152,064 rows, not 151,936. The logit memory of the plan, 7.47 GB, does not change.
 - `docs/spec/01-architecture.md`: which modules of `saplex.model` import torch and moshi; the volume
   `saplex-runs`; a job may give `verify` the lock records of the files it reads.
 - `docs/decisions/0005-torch-tests.md`: which tests of the talker run in CI and which need torch and moshi.
@@ -671,6 +671,5 @@ The job: `verify` of the two files took 23 s and 26 s, and the build of D from t
   of M0-10 decide that.
 - Of the 5 USD planned, the two GPU runs took $0.42 at list price. The billed amount of the task, its CPU runs
   included, goes into `costs.md` when the provider has closed the hour.
-- Lines 219, 584 and 1550 of the design plan still say that the Qwen table has 151,936 rows; it has 152,064.
 - The job sampled audio codes and dropped them. No audio was decoded, kept or listened to in this task, and
   nothing in it needs a judgement by ear.

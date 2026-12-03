@@ -216,7 +216,7 @@ One frame is 80 ms, 12.5 frames per second. Both models run every frame, includi
 | Part | Shape | Trained | Initial value |
 |---|---|---|---|
 | Backbone | Thinker text decoder of Qwen3-Omni-30B-A3B-Instruct. 48 layers, hidden 2048, MoE (128 experts, top 8) | Frozen | Public weights |
-| Token embeddings, LM head | 151,936 rows × 2048 | Frozen | Public weights |
+| Token embeddings, LM head | 152,064 rows × 2048 | Frozen | Public weights |
 | Audio adapter `FrontEnd` | Embedding table of 8×2049 rows × 4096 (offset per codebook), summed, then Linear 4096→2048 | Stage 1, and from 3b on | Embeddings N(0, 0.02), default Linear init [Inferred] |
 | Channel fusion `proj` | Linear(4096→2048, no bias), fp32 | From 3b on | Two identity matrices side by side, [I, I] (equivalent to u_t + e_{t-1}) [Paper] |
 | Input rows of the 17 tokens `pin` | 17 × 2048, fp32 | From Stage 2 on | PAD is zero [Paper]. The others are the mean of existing embeddings [Inferred] |
@@ -581,7 +581,7 @@ KL vocabulary: the distribution renormalized after removing the 17 special rows 
 - Causality checks: rewriting the input after a random point must not change earlier logits. Streaming execution must match teacher-forced replay. KV cache, codec state and grammar state are always reset when the example changes
 - Denominators and empty batches: numerators and denominators of the CE and the KL are accumulated separately per accumulation window. On a batch without word pieces (every frame PAD is a valid example of silence) only the KL is set to 0, and if no frame carries a loss no update is made (Appendix C.2)
 - The reference model is fixed in eval mode (LoRA dropout off)
-- Logit memory: holding logits for every position with B = 12, T = 2,048 and V = 151,936 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560). Projection to the vocabulary is done only at the positions needed
+- Logit memory: holding logits for every position with B = 12, T = 2,048 and V = 152,064 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560). Projection to the vocabulary is done only at the positions needed
 
 ### 6.2 Settings per stage
 
@@ -1547,7 +1547,7 @@ def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep):
 
 - Denominators are counted first, from the labels of every micro-batch in one accumulation window (they do not depend on the model). Each micro-batch back-propagates `ce_num / ce_den_total + beta * kl_sum / kl_cnt_total`. A window with `ce_den_total = 0` makes no update. With `kl_cnt_total = 0` only the KL term is set to 0.
 - The reference log-probabilities come from the reference model in eval mode (no LoRA dropout), without gradients, at word-piece positions only. In stages where the reference and the student use different layouts, such as 3a, the mapping is built by dialogue, turn and the running index of the word piece inside the answer, not by time. It is used only after checking that the target tokens at matched positions agree. The user information available up to each word piece is also made the same on both sides.
-- Projection to the vocabulary is done only at the positions needed. Holding logits for every position with B = 12, T = 2,048 and V = 151,936 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560).
+- Projection to the vocabulary is done only at the positions needed. Holding logits for every position with B = 12, T = 2,048 and V = 152,064 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560).
 
 ### C.3 Barge-in injection
 
