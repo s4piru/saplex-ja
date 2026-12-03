@@ -35,6 +35,7 @@ def test_i9_empty_input_is_rejected_with_a_reason():
         ([10, 36], {}, {"adv_hard": 24}, (None, None, "token too early")),
         ([10, 37], {}, {"adv_hard": 26}, ([0], [10], 20.0)),
         ([10, 10, 10, 40], {}, {}, (None, None, "token too early")),  # 2 frames late is allowed, 27 frames early is not
+        ([10, 37, 37], {}, {}, (None, None, "token too early")),  # token 1 is 26 frames early, the last token only 25
         # A group stops growing at the first token that breaks a limit: token 1 is 26 frames early. (With 30 more
         # tokens in that group one of them would be late as well.)
         ([10] + [37] * 31, {2: 1}, {}, (None, None, "token too early")),
