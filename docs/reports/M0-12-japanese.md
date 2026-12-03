@@ -7,9 +7,9 @@ character error rate of its transcripts of real Japanese speech, the characters 
 persona, and what the content mask of design-plan 4.4 does to answers that need a proper name or a number. The
 second and third measurement decide the default of `content_mask`.
 
-State of this report: the code is written and was run without a GPU, with stand-ins for the thinker and the
-clips. The clips are not downloaded and no GPU run was made, so the sections "Smoke run" and "Results" hold empty
-tables. The commands under "Commands" fill them.
+State of this report: the four commands under "Commands" were run on 2026-12-03, and the sections "Smoke run"
+and "Results" are what the two probes wrote. The owner's reading of the replies is still open ("Naturalness of
+the replies").
 
 ## Environment
 
@@ -43,8 +43,9 @@ tables. The commands under "Commands" fill them.
   | `download_job` | 2 cores, 4 GiB | 0.13 |
   | `check_job` | 4 cores, 8 GiB | 0.25 |
 
-  96 GiB of host memory, because the 59 GiB of weights pass through the host on their way to the GPU and spec 08
-  has no measured number yet; the run reports the peak.
+  96 GiB of host memory were requested, because the 59 GiB of weights pass through the host on their way to the
+  GPU and spec 08 had no measured number. Both probes peaked at 119.9 GiB, above the request ("Time, cost and
+  memory").
 - Volumes: `saplex-models` at `/models` (read-only), `saplex-data` at `/data` (the clips and their sentences,
   below `/data/common-voice-27.0-ja/`; written by the download only), `saplex-runs` at `/runs` (the attempt marker
   and the outputs of a probe, below `/runs/M0-12/<run id>/`).
@@ -120,28 +121,34 @@ configuration:
 
 ## Commands
 
-In this order, each from the root of the checkout. The commit of the checkout is written here when the runs are
-made.
+In this order, each from the root of the checkout, as the orchestrator ran them on 2026-12-03. `check` and
+`download` ran at commit `4c6911f`, the last one that changes code. The download wrote the manifest of the clips,
+which is commit `73445e6`, and both probes ran at that commit.
 
 ```
 pip install -e ".[cloud]"
 modal run scripts/probe_japanese.py::check
 modal run --detach scripts/probe_japanese.py::download
 modal run --detach scripts/probe_japanese.py::probe
-modal run --detach scripts/probe_japanese.py::probe --full --minutes 45
+modal run --detach scripts/probe_japanese.py::probe --full --minutes 20
 ```
 
-| Command | Deadline and timeout | At most, at the price of the request | Expected | Success is |
+| Command | Deadline and timeout | At most, at the price of the request | Measured | Outcome |
 |---|---|---|---|---|
-| `check` | 10 min | $0.04 | 25 to 50 s, measured | status 0; the tables are printed with 12 rows per step and 0 replies with a disallowed character in the column "Step 3, mask on" |
-| `download` | 60 min (`--minutes`) | $0.13 | 5 to 15 min, not measured | status 0; `docs/reports/M0-12-clips.json` is written and has 200 entries under `clips` |
-| `probe` | 20 min (`--minutes`) | $2.05 | 6 to 10 min, not measured: $0.60 to $1.00 | status 0; the section "Smoke run" of this report is written, 32 rows per step, and its last line gives the time and the cost of the full run |
-| `probe --full --minutes 45` | 45 min | $4.60 | 10 to 15 min, not measured: $1.00 to $1.50 | status 0; the section "Results" is written with 200, 200 and 50 rows and the default of `content_mask` |
+| `check` | 10 min | $0.04 | job 34 s, app 49 s | status 0; the tables were printed with 12 rows per step and 0 replies with a disallowed character in the column "Step 3, mask on" |
+| `download` | 60 min (`--minutes`) | $0.13 | run `20261203T162522Z`: 15,417,014,005 bytes read in 142 s over one connection, app 333 s | status 0; `docs/reports/M0-12-clips.json` has 200 clips with 961.1 s of audio; `test.tsv` has 9,020 rows of 2,303 speakers |
+| `probe` | 20 min (`--minutes`) | $2.05 | run `20261203T163123Z`: job 162 s, app 180 s | status 0; it wrote the section "Smoke run", 32 rows per step; its last line gives 248 s and $0.42 for the full run |
+| `probe --full --minutes 20` | 20 min | $2.05 | run `20261203T163526Z`: job 248 s, app 264 s | status 0; it wrote the section "Results" with 200, 200 and 50 rows and the default of `content_mask` |
+
+"Job" is the time that the job measured itself, from its first line to its last. "App" is the time between the
+creation and the stop of the Modal app (`modal app list`); it also holds the upload of the code and the start of
+the container. After the runs `modal app list` shows no app of this task running.
 
 - **The bound.** `--minutes` is the absolute deadline, counted from the start of the command, and the timeout of
-  the function. The four bounds sum to $6.82 of the 15 USD planned. A container may use up to 16 cores more than
-  it requested and is billed for them: at that price the bounds are $0.17, $0.88, $2.30 and $5.17, together
-  $8.52. Memory above the request is billed as used.
+  the function. The four bounds as run sum to $4.27 of the 15 USD planned (the full run was planned with 45
+  minutes, $4.60; the smoke run gave 248 s, so it got 20). A container may use up to 16 cores more than
+  it requested and is billed for them: at that price the bounds are $0.17, $0.88, $2.30 and $2.30, together
+  $5.65. Memory above the request is billed as used.
 - **One attempt.** A download and a probe take a marker before any paid work (`/data/common-voice-27.0-ja/runs/`
   and `/runs/M0-12/<run id>/attempt`). If Modal starts a preempted job again, the second start ends at the marker
   within seconds. Such a run is lost and the command has to be given again; for the download this spends a
@@ -154,14 +161,14 @@ modal run --detach scripts/probe_japanese.py::probe --full --minutes 45
   the manifest of a download; for a probe it prints the dictionary that is also in `result.json` on the volume.
 - **Read the smoke run before the full run**: the last line of its section, the batch size, the GPU memory at
   the peak and the host memory. A smoke run writes 8 and then at most 24 rows per step, so its largest batch and
-  its GPU peak belong to 24 rows, while the full run writes batches of up to 32. Start the full run only if that
-  line stays below the 45 minutes of the deadline with room to spare; otherwise give more `--minutes` and say so
-  here.
+  its GPU peak belong to 24 rows, while the full run writes batches of up to 32. The full run is started only if
+  that line stays below its deadline with room to spare.
 - A smoke run and the full run have their own run IDs, so the outputs of both stay on the volume.
 
 ## Checks without a GPU
 
-Five runs on Modal, 2026-12-03, all without a GPU, none longer than 80 s:
+Six runs on Modal, 2026-12-03, all without a GPU, none longer than 80 s. The first five were made while the
+code was written, the sixth by the orchestrator before the download:
 
 | Run | Command | Result | Time of the command |
 |---|---|---|---|
@@ -169,10 +176,11 @@ Five runs on Modal, 2026-12-03, all without a GPU, none longer than 80 s:
 | 2 | the same | status 0; the job took 13 s | 25 s |
 | 3 | a function with `timeout=20`, called with `with_options(timeout=75)`, that sleeps 45 s | it returned after 48 s: the timeout of the call replaces the shorter one of the decorator, as `--minutes 45` needs | 51 s |
 | 4 | a function with `timeout=120`, called with `with_options(timeout=25)`, that sleeps 60 s | `FunctionTimeoutError` after 28 s: the timeout of the call ends the job | 32 s |
-| 5 | `modal run scripts/probe_japanese.py::check` again, at the last commit of the code | status 0; the job took 32 s; every count of the tables is that of run 2 | 49 s |
+| 5 | `modal run scripts/probe_japanese.py::check` again, before the review of the code | status 0; the job took 32 s; every count of the tables is that of run 2 | 49 s |
+| 6 | the same at `4c6911f`, the last commit that changes code | status 0; the job took 34 s; 12 rows per step | 49 s |
 
-What runs 2 and 5 show, with a thinker of random weights and 12 clips of noise (MP3, 32 and 48 kHz) in the place of the
-real ones:
+What runs 2, 5 and 6 show, with a thinker of random weights and 12 clips of noise (MP3, 32 and 48 kHz) in the place
+of the real ones:
 
 - The image has what the job imports, and `torch` reports CUDA 12.8.
 - On the read-only model volume and offline: the tokenizer, the feature extractor and the configuration load from
@@ -184,107 +192,109 @@ real ones:
   had an invalid byte sequence. The 8 clips of the first batch gave the same text alone.
 - Peak of the host memory: 6.0 GiB of the 8 requested.
 
-Not shown by these runs: the load of the 59 GiB of weights and its key check, the GPU path (bf16, the grouped
+These runs could not show the load of the 59 GiB of weights and its key check, the GPU path (bf16, the grouped
 matrix product of the experts, which torch 2.8 has for a GPU only), the memory of a batch, any speed, and the real
-clips.
+clips. The smoke run was the first to show them.
 
 ## Smoke run
 
-Not run yet. `modal run --detach scripts/probe_japanese.py::probe` writes this section.
+Run `20261203T163123Z` on NVIDIA H200: torch 2.8.0, transformers 5.12.1, tokenizers 0.22.2, numpy 2.5.5, soundfile 0.14.0, soxr 1.2.0, CUDA 12.8, Unicode 15.0.0. The job took 162 s, which is $0.28 at the price of its container. GPU memory: 139.8 GiB, of which the weights hold 59.1 GiB. Host memory at its peak: 119.9 GiB.
 
 | Phase | Seconds | Rows | Largest batch | Tokens written | Texts cut at 128 tokens | GPU memory at the peak, GiB |
 | --- | --- | --- | --- | --- | --- | --- |
-| Clips decoded, files of the thinker hashed |  |  |  |  |  |  |
-| Thinker loaded |  |  |  |  |  |  |
-| Step 1, transcripts |  |  |  |  |  |  |
-| Step 2, replies |  |  |  |  |  |  |
-| Step 3, mask off |  |  |  |  |  |  |
-| Step 3, mask on |  |  |  |  |  |  |
+| Clips decoded, files of the thinker hashed | 87.7 |  |  |  |  |  |
+| Thinker loaded | 34.4 |  |  |  |  |  |
+| Step 1, transcripts | 8.4 | 32 | 24 | 565 | 0 | 61.1 |
+| Step 2, replies | 7.0 | 32 | 24 | 827 | 0 | 62.0 |
+| Step 3, mask off | 3.9 | 32 | 24 | 496 | 0 | 62.0 |
+| Step 3, mask on | 5.3 | 32 | 24 | 476 | 0 | 62.0 |
 
 | Step 1 |  |
 | --- | --- |
-| Clips |  |
-| Audio, seconds |  |
-| Sample rate and channels |  |
-| References with a digit |  |
-| Characters of the references |  |
-| Edit distance |  |
-| Character error rate |  |
-| Empty transcripts |  |
-| Transcripts with a digit |  |
-| Clips of the first batch with the same transcript alone |  |
+| Clips | 32 |
+| Audio, seconds | 175.0 |
+| Sample rate and channels | 32000 Hz, 1 ch: 31, 48000 Hz, 1 ch: 1 |
+| References with a digit | 0 |
+| Characters of the references | 760 |
+| Edit distance | 158 |
+| Character error rate | 20.79% |
+| Empty transcripts | 0 |
+| Transcripts with a digit | 0 |
+| Clips of the first batch with the same transcript alone | 5 of 8 |
 
 | Replies | Step 2 | Step 3, mask off | Step 3, mask on |
 | --- | --- | --- | --- |
-| All |  |  |  |
-| With a disallowed character |  |  |  |
-| Of these, with blanks only |  |  |  |
-| With Chinese text |  |  |  |
-| Class `space` |  |  |  |
-| Class `digit` |  |  |  |
-| Class `latin` |  |  |  |
-| Class `han` |  |  |  |
-| Class `other` |  |  |  |
-| Class `kanji_only` |  |  |  |
-| With an invalid byte sequence |  |  |  |
-| Empty |  |  |  |
-| Most frequent disallowed characters |  |  |  |
+| All | 32 | 32 | 32 |
+| With a disallowed character | 7 (21.9%) | 7 (21.9%) | 0 (0.0%) |
+| Of these, with blanks only | 3 | 2 | 0 |
+| With Chinese text | 0 (0.0%) | 0 (0.0%) | 0 (0.0%) |
+| Class `space` | 4 | 2 | 0 |
+| Class `digit` | 2 | 2 | 0 |
+| Class `latin` | 1 | 1 | 0 |
+| Class `han` | 0 | 0 | 0 |
+| Class `other` | 1 | 3 | 0 |
+| Class `kanji_only` | 0 | 0 | 0 |
+| With an invalid byte sequence | 0 | 0 | 0 |
+| Empty | 0 | 0 | 0 |
+| Most frequent disallowed characters | U+0020 6, U+000A 5, `*` 4, `i` 3, `p` 2, `1` 1, `7` 1, `5` 1, `M` 1, `o` 1, `v` 1, `e` 1, `C` 1, `l` 1, `c` 1, `h` 1, `a` 1, `m` 1 | U+0020 4, `*` 4, `0` 3, `.` 2, `D` 1, `C` 1, U+000A 1, `1` 1, `〇` 1, `6` 1, `7` 1, `『` 1, `』` 1 |  |
 
 | Step 3 and the decision |  |
 | --- | --- |
-| Questions with another reply when the mask is on |  |
-| Replies without the mask, steps 2 and 3 |  |
-| Of these, with a disallowed character |  |
-| Default of `content_mask` by the rule of design-plan 4.4 |  |
+| Questions with another reply when the mask is on | 7 of 32 |
+| Replies without the mask, steps 2 and 3 | 64 |
+| Of these, with a disallowed character | 14 (21.9%) |
+| Default of `content_mask` by the rule of design-plan 4.4 | on |
+
+By the seconds per row of this run, the full run (200 clips, 200 messages, 50 questions) takes about 248 s, which is $0.42.
 
 ## Results
 
-Not run yet. `modal run --detach scripts/probe_japanese.py::probe --full --minutes 45` writes this section.
+Run `20261203T163526Z` on NVIDIA H200: torch 2.8.0, transformers 5.12.1, tokenizers 0.22.2, numpy 2.5.5, soundfile 0.14.0, soxr 1.2.0, CUDA 12.8, Unicode 15.0.0. The job took 248 s, which is $0.42 at the price of its container. GPU memory: 139.8 GiB, of which the weights hold 59.1 GiB. Host memory at its peak: 119.9 GiB.
 
 | Phase | Seconds | Rows | Largest batch | Tokens written | Texts cut at 128 tokens | GPU memory at the peak, GiB |
 | --- | --- | --- | --- | --- | --- | --- |
-| Clips decoded, files of the thinker hashed |  |  |  |  |  |  |
-| Thinker loaded |  |  |  |  |  |  |
-| Step 1, transcripts |  |  |  |  |  |  |
-| Step 2, replies |  |  |  |  |  |  |
-| Step 3, mask off |  |  |  |  |  |  |
-| Step 3, mask on |  |  |  |  |  |  |
+| Clips decoded, files of the thinker hashed | 108.9 |  |  |  |  |  |
+| Thinker loaded | 32.9 |  |  |  |  |  |
+| Step 1, transcripts | 23.7 | 200 | 32 | 2997 | 0 | 62.0 |
+| Step 2, replies | 47.7 | 200 | 32 | 5473 | 1 | 63.0 |
+| Step 3, mask off | 7.6 | 50 | 32 | 769 | 0 | 63.1 |
+| Step 3, mask on | 7.6 | 50 | 32 | 734 | 0 | 63.1 |
 
 | Step 1 |  |
 | --- | --- |
-| Clips |  |
-| Audio, seconds |  |
-| Sample rate and channels |  |
-| References with a digit |  |
-| Characters of the references |  |
-| Edit distance |  |
-| Character error rate |  |
-| Empty transcripts |  |
-| Transcripts with a digit |  |
-| Clips of the first batch with the same transcript alone |  |
+| Clips | 200 |
+| Audio, seconds | 961.1 |
+| Sample rate and channels | 32000 Hz, 1 ch: 194, 48000 Hz, 1 ch: 6 |
+| References with a digit | 0 |
+| Characters of the references | 4166 |
+| Edit distance | 855 |
+| Character error rate | 20.52% |
+| Empty transcripts | 0 |
+| Transcripts with a digit | 3 |
+| Clips of the first batch with the same transcript alone | 6 of 8 |
 
 | Replies | Step 2 | Step 3, mask off | Step 3, mask on |
 | --- | --- | --- | --- |
-| All |  |  |  |
-| With a disallowed character |  |  |  |
-| Of these, with blanks only |  |  |  |
-| With Chinese text |  |  |  |
-| Class `space` |  |  |  |
-| Class `digit` |  |  |  |
-| Class `latin` |  |  |  |
-| Class `han` |  |  |  |
-| Class `other` |  |  |  |
-| Class `kanji_only` |  |  |  |
-| With an invalid byte sequence |  |  |  |
-| Empty |  |  |  |
-| Most frequent disallowed characters |  |  |  |
+| All | 200 | 50 | 50 |
+| With a disallowed character | 46 (23.0%) | 13 (26.0%) | 0 (0.0%) |
+| Of these, with blanks only | 23 | 3 | 0 |
+| With Chinese text | 4 (2.0%) | 0 (0.0%) | 0 (0.0%) |
+| Class `space` | 33 | 4 | 0 |
+| Class `digit` | 10 | 4 | 0 |
+| Class `latin` | 8 | 3 | 0 |
+| Class `han` | 3 | 0 | 0 |
+| Class `other` | 5 | 6 | 0 |
+| Class `kanji_only` | 1 | 0 | 0 |
+| With an invalid byte sequence | 0 | 0 | 0 |
+| Empty | 0 | 0 | 0 |
+| Most frequent disallowed characters | U+000A 75, U+0020 68, `0` 10, `*` 8, `i` 8, `1` 7, `o` 6, `n` 5, `e` 4, `A` 3, `2` 3, `5` 3, `％` 3, `t` 3, `v` 3, `a` 3, `S` 3, `I` 2, `D` 2, `P` 2 | U+0020 10, `0` 4, `*` 4, U+000A 3, `.` 2, `C` 2, `〇` 2, `2` 2, `O` 2, `D` 1, `1` 1, `6` 1, `7` 1, `『` 1, `』` 1, `（` 1, `）` 1, `H` 1, `₂` 1, `3` 1 |  |
 
 | Step 3 and the decision |  |
 | --- | --- |
-| Questions with another reply when the mask is on |  |
-| Replies without the mask, steps 2 and 3 |  |
-| Of these, with a disallowed character |  |
-| Default of `content_mask` by the rule of design-plan 4.4 |  |
+| Questions with another reply when the mask is on | 13 of 50 |
+| Replies without the mask, steps 2 and 3 | 250 |
+| Of these, with a disallowed character | 59 (23.6%) |
+| Default of `content_mask` by the rule of design-plan 4.4 | on |
 
 ## Naturalness of the replies
 
