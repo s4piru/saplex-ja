@@ -16,7 +16,7 @@
   SHA-256 of the Qwen table, read from the safetensors headers on the model volume (20 kB, no weights).
 - The tests that build a tiny random `LMModel` (in `tests/model/test_talker_keys.py`) carry the marker `moshi`.
   The default run deselects it, as it does `gpu` and `upstream`.
-- `torch` and `moshi==0.2.13` are the extra `moshi` of `pyproject.toml`. `make setup` does not install it.
+- `torch`, `moshi==0.2.13` and `safetensors` are the extra `moshi` of `pyproject.toml`. `make setup` does not install it.
 
 ## Consequences
 

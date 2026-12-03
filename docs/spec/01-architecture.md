@@ -67,7 +67,7 @@ flowchart LR
 | `saplex.text` | Character classes, kana and mora, bunsetsu and morpheme boundaries | `fugashi` |
 | `saplex.align` | Aligner wrappers, spelling-reading-token mapping, token onsets | `saplex.text` |
 | `saplex.datagen` | Prompts, text generation, TTS, timeline, quality gates, shards | `stream`, `text`, `align` |
-| `saplex.model` | Thinker wrapper (adapters, LoRA, rows), talker build and transplant | `torch`, `transformers`, `moshi` |
+| `saplex.model` | Thinker wrapper (adapters, LoRA, rows), talker build and transplant | `torch`, `transformers`, `moshi`, `safetensors` |
 | `saplex.train` | Datasets, losses, trainer, per-stage configs | `model`, `stream` |
 | `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
 | `saplex.serve` | Engine interface and adapters, wire protocol, relay, admission, ledger | `model` only inside engine adapters |
@@ -81,8 +81,8 @@ which needs Python 3.11 or newer because the Modal client 1.7 does not install o
 need neither the client nor an account.
 In `model`, the modules that only handle names, shapes and report text (`talker_keys`, `talker_report`) import
 nothing heavy and CI tests them. The modules that build or run a model (`talker_build`, `talker_bench`) import
-`torch` and `moshi` (`pip install -e ".[moshi]"`); their tests carry the marker `moshi`, which the default run
-deselects (`docs/decisions/0005-torch-tests.md`).
+`torch`, `moshi` and `safetensors` (`pip install -e ".[moshi]"`); their tests carry the marker `moshi`, which the
+default run deselects (`docs/decisions/0005-torch-tests.md`).
 
 ## Repository layout
 
