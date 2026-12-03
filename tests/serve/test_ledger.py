@@ -433,9 +433,33 @@ def test_a_lease_billed_more_than_it_reserved_closes_admission(ledger):
     assert books(ledger) == {DAY: (0, CENTS + 1), MONTH: (0, CENTS + 1)}  # what was spent is on the books
     assert take(ledger, 2, at(110)) == Refusal("mismatch")
     assert take(ledger, 2, at(days=1)) == Refusal("mismatch")  # another day of the same month
+    assert take(ledger, 2, at(days=29)) == Refusal("mismatch")  # 1 January: another month
     ledger.db.execute("UPDATE lease SET reserved_cents = billed_cents")  # the owner has looked into it
     ledger.db.commit()
-    assert take(ledger, 2, at(days=1)).state == "reserved"
+    assert take(ledger, 2, at(days=29)).state == "reserved"
+
+
+def test_books_that_do_not_agree_keep_admission_closed_after_midnight(ledger):
+    lease = take(ledger, 1, at())
+    ledger.settle(lease.id, 9, at(100))
+    ledger.db.execute("UPDATE period SET billed_cents = billed_cents + 1 WHERE key = ?", (DAY,))  # of the day only
+    ledger.db.commit()
+
+    assert take(ledger, 2, at(hours=12, seconds=-1)) == Refusal("mismatch")
+    assert take(ledger, 2, at(hours=12)) == Refusal("mismatch")  # midnight in UTC: the day of the damage is over
+    assert take(ledger, 2, at(days=29)) == Refusal("mismatch")  # and its month
+    ledger.db.execute("UPDATE period SET billed_cents = billed_cents - 1 WHERE key = ?", (DAY,))
+    ledger.db.commit()
+    assert take(ledger, 2, at(hours=12)).state == "reserved"
+
+
+def test_a_lease_billed_more_than_it_reserved_in_the_month_after_its_own_closes_admission(ledger):
+    eve = datetime(2026, 11, 30, 23, 59, 0, tzinfo=timezone.utc)
+    lease = take(ledger, 1, eve)
+    ledger.settle(lease.id, CENTS + 1, eve + timedelta(seconds=120))  # at 00:01 on 1 December
+
+    assert books(ledger) == {"2026-11-30": (0, CENTS + 1), "2026-11": (0, CENTS + 1)}
+    assert take(ledger, 2, eve + timedelta(seconds=121)) == Refusal("mismatch")  # in a month whose own books agree
 
 
 def test_two_concurrent_reserves_give_one_slot(store):

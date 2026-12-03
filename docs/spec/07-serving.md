@@ -374,10 +374,11 @@ stateDiagram-v2
   the queue have reserved too.
 - **Quota.** A visitor hash gets `Limits.visitor_sessions` leases a day. A lease that left the queue without ever
   holding the slot does not count.
-- **Books.** The books of a period agree when its row in `period` is the sum over its leases (the reservations of
-  those not settled, the bills of those settled) and none of its leases is billed more than it reserved. `reserve`
-  checks the day and the month of `now` and refuses with `mismatch` until the owner has corrected the store. Leases
-  that exist are polled, settled and reaped as before.
+- **Books.** The books agree when every row of `period` is the sum over the leases of its day or month (the
+  reservations of those not settled, the bills of those settled), every lease has the rows of its day and its
+  month, and no lease is billed more than it reserved. `reserve` checks every period of the store, not only the day
+  and the month of `now`, and refuses with `mismatch` until the owner has corrected the store: a mismatch does not
+  go away at midnight or at the end of the month. Leases that exist are polled, settled and reaped as before.
 
 ```python
 @dataclass(frozen=True)

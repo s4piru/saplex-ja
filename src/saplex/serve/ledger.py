@@ -76,9 +76,9 @@ class Ledger:
             known = cur.fetchone()
             if known:
                 return self._lease(cur, known[0])
-            # Limit: any accounting mismatch closes admission.
             books = [(self._total(cur, key), cap) for key, cap in periods]
-            if any(total is None for total, _ in books):
+            # Limit: any accounting mismatch closes admission.
+            if not self._agree(cur):
                 return Refusal("mismatch")
             # Limit: the caps of the day and of the month, counted with the reservations that are outstanding.
             if any(total + cents > cap for total, cap in books):
@@ -234,21 +234,31 @@ class Ledger:
         position = self._queue(cur).index(lease_id) + 1 if state == "queued" else 0
         return Lease(lease_id, state, epoch, datetime.fromisoformat(deadline), position)
 
-    def _total(self, cur, key: str) -> int | None:
-        """Return the cents that the period has reserved and billed, or None if its books do not agree: its row is
-        not the sum over its leases, or one of its leases was billed more than it had reserved."""
+    def _total(self, cur, key: str) -> int:
+        """Return the cents that the period has reserved and billed. A period that has no row gets one."""
         cur.execute("SELECT reserved_cents, billed_cents FROM period WHERE key = ?", (key,))
         row = cur.fetchone()
         if row is None:
             row = (0, 0)
             cur.execute("INSERT INTO period VALUES (?, 0, 0)", (key,))
-        cur.execute(
-            "SELECT COALESCE(SUM(CASE WHEN settled_at IS NULL THEN reserved_cents END), 0),"
-            " COALESCE(SUM(billed_cents), 0), COUNT(CASE WHEN billed_cents > reserved_cents THEN 1 END)"
-            " FROM lease WHERE created_at LIKE ?",
-            (key + "%",),
-        )
-        return sum(row) if tuple(cur.fetchone()) == (*row, 0) else None
+        return sum(row)
+
+    def _agree(self, cur) -> bool:
+        """Say whether the books agree: every row of `period` is the sum over the leases of its day or month, every
+        lease has both of its rows, and no lease was billed more than it had reserved."""
+        cur.execute("SELECT key, reserved_cents, billed_cents FROM period")
+        rows = {key: (reserved, billed) for key, reserved, billed in cur.fetchall()}
+        sums = dict.fromkeys(rows, (0, 0))
+        for width in (10, 7):  # of the key of a day and of a month
+            cur.execute(
+                "SELECT substr(created_at, 1, ?),"
+                " COALESCE(SUM(CASE WHEN settled_at IS NULL THEN reserved_cents END), 0),"
+                " COALESCE(SUM(billed_cents), 0) FROM lease GROUP BY 1",
+                (width,),
+            )
+            sums.update((key, (reserved, billed)) for key, reserved, billed in cur.fetchall())
+        cur.execute("SELECT COUNT(*) FROM lease WHERE billed_cents > reserved_cents")
+        return rows == sums and cur.fetchone()[0] == 0
 
 
 def _whole(cents) -> None:
