@@ -1,7 +1,7 @@
 # 02 Agent stream format
 
-This is the contract everything else depends on. The reference implementation is `reference/stream_ref.py`
-(tested); M0-02 to M0-04 port it into `saplex.stream`.
+This is the contract everything else depends on. The package `saplex.stream` implements it; its tests are in
+`tests/stream/`.
 
 ## Tokens
 
