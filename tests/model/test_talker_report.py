@@ -47,6 +47,7 @@ def test_section_replaces_what_stands_below_a_heading_up_to_the_next_of_its_leve
     )
     assert section(report, "## Commands", "new") == report.replace("kept", "new")  # the last section
     assert section("## Commands\n", "## Commands", "new\n") == "## Commands\n\nnew\n"  # an empty one
+    assert section("## A\n## B\n\ntext\n", "## A", "new") == "## A\n\nnew\n\n## B\n\ntext\n"  # empty, with a next
     once = section(report, "## Key tables", "new")
     assert section(once, "## Key tables", "new") == once
 

@@ -15,6 +15,7 @@ def section(report, heading, body):
     head, found, rest = f"\n{report}".partition(f"\n{heading}\n")  # a whole line, not the end of a deeper heading
     if not found:
         raise ValueError(f"the report has no heading {heading!r}")
+    rest = f"\n{rest}"  # the next heading may stand on the very next line
     start = rest.find(f"\n{heading.split()[0]} ")
     return f"{head}\n{heading}\n\n{body.strip()}\n{rest[start:] if start >= 0 else ''}"[1:]
 
