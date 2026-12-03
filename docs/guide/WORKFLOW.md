@@ -82,7 +82,9 @@ gh pr merge --merge --delete-branch
 - Tasks marked `GPU` state a budget in dollars. Before starting, write the planned spend in
   `docs/reports/costs.md`; after finishing, write the billed amount.
 - Start every GPU job with a 32-example or 100-step smoke run and extrapolate the cost before the full run.
-- Jobs have no automatic retries and carry an absolute deadline.
+- Jobs have no automatic retries and carry an absolute deadline. On Modal neither is a setting (`retries=0` does
+  not stop the restart of a preempted input, and a timeout counts each attempt): a job gets both from `claim` and
+  `check_deadline` of `saplex.cloud.volume` (spec 01, "Model volume and cloud jobs").
 - A new spending tranche opens only after the human approves the gate review of the previous milestone.
 - GPU jobs run only when the owner's prompt switched GPU spending on for that milestone (`AUTOPILOT.md`).
 
