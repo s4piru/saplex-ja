@@ -131,8 +131,8 @@ configuration:
 ## Commands
 
 In this order, each from the root of the checkout, as the orchestrator ran them on 2026-12-03. `check` and
-`download` ran at commit `4c6911f`, the last one that changes what the jobs run. The download wrote the manifest of the clips,
-which is commit `73445e6`, and both probes ran at that commit.
+`download` ran at commit `4c6911f`, the last one that changes what the jobs run. The download wrote the manifest
+of the clips, which is commit `73445e6`, and both probes ran at that commit.
 
 ```
 pip install -e ".[cloud]"
@@ -154,10 +154,10 @@ creation and the stop of the Modal app (`modal app list`); it also holds the upl
 the container. After the runs `modal app list` shows no app of this task running.
 
 - **The bound.** `--minutes` is the absolute deadline, counted from the start of the command, and the timeout of
-  the function. The four bounds as run sum to $4.27 of the 15 USD planned (the full run was planned with 45
-  minutes, $4.60; the smoke run gave 248 s, so it got 20). A container may use up to 16 cores more than
-  it requested and is billed for them: at that price the bounds are $0.17, $0.88, $2.30 and $2.30, together
-  $5.65. Memory above the request is billed as used.
+  the function. The four bounds as run sum to $4.26 before rounding, of the 15 USD planned (the full run was
+  planned with 45 minutes, $4.60; the smoke run gave 248 s, so it got 20). A container may use up to 16 cores
+  more than it requested and is billed for them: at that price the bounds are $0.17, $0.88, $2.30 and $2.30,
+  together $5.65. Memory above the request is billed as used.
 - **One attempt.** A download and a probe take a marker before any paid work (`/data/common-voice-27.0-ja/runs/`
   and `/runs/M0-12/<run id>/attempt`). If Modal starts a preempted job again, the second start ends at the marker
   within seconds. Such a run is lost and the command has to be given again; for the download this spends a
