@@ -28,7 +28,7 @@ the bytes it reads. Before this report spec 07 ("Cost model") stated the cold st
   `task=M0-10`. `modal run` only: no deployment, no web endpoint. No secret is attached to any function.
 - One container per start: one H200, 8 cores requested and at most 24, 128 GiB requested and at most 192 GiB,
   `retries=0`, `max_containers=1`, `single_use_containers=True`, no region, preemptible. List price
-  (`locks/prices.json`, 2026-12-02): $6.39 an hour for the request, $7.66 an hour if all 24 cores and 192 GiB are
+  (`locks/prices.json`): $6.39 an hour for the request, $7.66 an hour if all 24 cores and 192 GiB are
   used. Specs 07 and 08 assumed 8 cores and 64 GiB ($5.88) before this report; 128 GiB is asked for because of
   check 3 below.
 - What the containers of the GPU runs reported: `NVIDIA H200`, driver 620.70.06, 143,771 MiB; 24 cores visible.

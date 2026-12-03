@@ -31,6 +31,7 @@ HOURLY = [
     ("RTX PRO 6000", 8, 64, "4.28"),
     ("L40S", 4, 32, "2.44"),
     ("L4", 4, 16, "1.06"),
+    ("A10", 4, 16, "1.31"),  # on the host of the L4, for the comparison of M1b-02
     ("H200", 8, 192, "6.90"),  # design-plan 10.2: the larger case, which the measured load does not need
 ]
 

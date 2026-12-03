@@ -46,7 +46,7 @@ The five main risks each have a numeric gate early in the plan.
 Cost outlook (reviewed in section 13, itemized in section 10):
 
 - Development, training and evaluation: **about $1,830 expected** (range about $1,140 to $2,630, assuming one to three full thinker training runs, and including the CPU and memory that are billed on top of the GPU). GPU hours are projections from the paper's values, not measurements. Spending is split into three tranches of about $460, $790 and $580, and each opens only after the previous gate is passed
-- Public demo: run under a monthly cap you choose. With one session at a time and 3-minute sessions, the paper's method on an H200 gets **about 99 isolated visits or about 310 back-to-back visits for $100 a month** (measured in M0-10 with the authors' English demo: a host of 8 cores and 128 GiB at $6.39 an hour and a cold start of up to 3.5 minutes). The demo stack is built first on an existing Japanese model (LLM-jp-Moshi-v1 on an L4), where the same $100 buys about 700 or about 1,900 visits
+- Public demo: run under a monthly cap you choose. With one session at a time and 3-minute sessions, the paper's method on an H200 gets **about 99 isolated visits or about 310 back-to-back visits for $100 a month** (measured in M0-10 with the authors' English demo: a host of 8 cores and 128 GiB at $6.39 an hour and a cold start of up to 3.5 minutes). The demo stack is built first on an existing Japanese model (LLM-jp-Moshi-v1 on an L4), where the same $100 buys about 700 or about 1,900 visits (on the A10 that the measurement of M1b-02 points to: about 570 or about 1,500)
 
 Effort is 46 to 62 focused working days (at 6 to 7 hours a day). At 15 to 20 hours a week that is 3 to 6 months. GPU wall-clock time is separate and runs in parallel.
 
@@ -216,7 +216,7 @@ One frame is 80 ms, 12.5 frames per second. Both models run every frame, includi
 | Part | Shape | Trained | Initial value |
 |---|---|---|---|
 | Backbone | Thinker text decoder of Qwen3-Omni-30B-A3B-Instruct. 48 layers, hidden 2048, MoE (128 experts, top 8) | Frozen | Public weights |
-| Token embeddings, LM head | 151,936 rows × 2048 | Frozen | Public weights |
+| Token embeddings, LM head | 152,064 rows × 2048 | Frozen | Public weights |
 | Audio adapter `FrontEnd` | Embedding table of 8×2049 rows × 4096 (offset per codebook), summed, then Linear 4096→2048 | Stage 1, and from 3b on | Embeddings N(0, 0.02), default Linear init [Inferred] |
 | Channel fusion `proj` | Linear(4096→2048, no bias), fp32 | From 3b on | Two identity matrices side by side, [I, I] (equivalent to u_t + e_{t-1}) [Paper] |
 | Input rows of the 17 tokens `pin` | 17 × 2048, fp32 | From Stage 2 on | PAD is zero [Paper]. The others are the mean of existing embeddings [Inferred] |
@@ -364,7 +364,7 @@ Japanese-specific measures:
 3. **Lookahead check**: compare text leads of 3, 4 and 5 frames. Kanji readings are decided by the following characters, so a longer lookahead may help in Japanese. Each extra frame delays responses by 80 ms, so stay at 3 unless kana CER improves by at least 1 point.
 4. **Timing-jitter tolerance** [Ext]: in 30% of training sequences, shift group onset frames by ±1 to 2. This keeps the talker stable when the thinker's pause prediction is off (mitigates R2).
 5. **Japanese canonicalizer**: map tokens that never appeared in talker training data to equivalent tokens that did. Full-width and half-width punctuation, 「〜」 and 「～」, variants of the ellipsis, corner brackets (to PAD). The mechanism of the authors' `c1` table is used as is; the English spacing rules (C2, C2u) are not. A mapping that would produce a different word or a different pronunciation is refused.
-6. **Where candidate D stands**: cutting to 8 layers follows the paper and is light at inference, but removing layers from a pretrained 32-layer model may damage its ability to speak Japanese. Keeping all layers is the opposite: a better starting quality, at the price of running about 7B parameters every frame. Memory adds about 16 GB for the talker (bf16) to the thinker's peak of about 112 GB, which fits in the H200's 141 GB on paper but with little headroom [Inferred]. First measure whether it fits the frame time of E10 (section 8.1) together with the thinker on an H200.
+6. **Where candidate D stands**: cutting to 8 layers follows the paper and is light at inference, but removing layers from a pretrained 32-layer model may damage its ability to speak Japanese. Keeping all layers is the opposite: a better starting quality, at the price of running about 7B parameters every frame. Memory: the untrained D peaks at 16.2 GiB in bf16, and next to 112 GiB that stand for the thinker's peak, 129.2 GiB of the 139.8 GiB that an H200 gives are in use, so 10.6 GiB stay free. A step of D takes 14.5 ms at p99 with its LoRA merged (measured in M0-13, `docs/reports/M0-13-talker-keys.md`). Whether the frame time of E10 (section 8.1) holds together with the real thinker on an H200 is still to be measured.
 7. **Clock check**: the 3-frame text lead is applied in one place only, the stream builder (section 4.3.5). Pass a sequence with one word at tick 22 through both the offline and the streaming path and confirm that its audio starts at the same logical frame, 25. The stereo channel order (which side is the agent) is written in the manifest and checked with a tone signal.
 8. **Checking the weight transplant**: classify every key of the modified model as copied, new, explicitly discarded or fixed at zero, and bring unexplained missing keys and shape mismatches to zero. The authors' loader reads with `strict=False` and does not check missing keys.
 
@@ -581,7 +581,7 @@ KL vocabulary: the distribution renormalized after removing the 17 special rows 
 - Causality checks: rewriting the input after a random point must not change earlier logits. Streaming execution must match teacher-forced replay. KV cache, codec state and grammar state are always reset when the example changes
 - Denominators and empty batches: numerators and denominators of the CE and the KL are accumulated separately per accumulation window. On a batch without word pieces (every frame PAD is a valid example of silence) only the KL is set to 0, and if no frame carries a loss no update is made (Appendix C.2)
 - The reference model is fixed in eval mode (LoRA dropout off)
-- Logit memory: holding logits for every position with B = 12, T = 2,048 and V = 151,936 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560). Projection to the vocabulary is done only at the positions needed
+- Logit memory: holding logits for every position with B = 12, T = 2,048 and V = 152,064 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560). Projection to the vocabulary is done only at the positions needed
 
 ### 6.2 Settings per stage
 
@@ -723,7 +723,7 @@ Hypothesis (fixed in advance): this method, which uses a frozen 30B LLM, beats t
 [relay (CPU)]  WSS /ws, then hello{v, ticket}  checks the ticket, Origin and the slot's lease epoch, then connects to the GPU side
    │ WSS (with a Modal proxy auth token; not reachable from a browser directly)
    ▼
-[GPU worker: Modal class, max_containers=1, proxy auth required; L4 for the baseline model, H200 for the paper method]
+[GPU worker: Modal class, max_containers=1, proxy auth required; A10 or L4 for the baseline model (M1b-05), H200 for the paper method]
    up: int16 PCM 24 kHz (20 ms)  down: PCM per frame + tokens
    RealtimeEngine (the authors' implementation + Japanese profile). Holds one conversation at a time
    Modal Volume: Qwen3-Omni 70 GB, saplex-ja weights, LLM-jp-Moshi-v1, Mimi
@@ -766,7 +766,7 @@ The failure paths of admission and the ledger are tested without a GPU: cancella
 
 ### 9.4 Cost model
 
-Let a session be 3 minutes, the idle window 3 minutes, the cold start t_cold minutes, and the hourly price P dollars. P is the GPU plus CPU and memory (Modal bills them separately). The table assumes 8 cores and 64 GiB for the H200-class rows and 4 cores with 16 to 32 GiB for L4 and L40S, with no region selected. The baseline row of the H200 is measured (M0-10, `docs/reports/M0-10-english-baseline.md`): the load holds up to 120.2 GiB of host memory, so its host is 8 cores and 128 GiB ($6.39 an hour), and three cold starts took 159 to 210 s. The row of the L4 and the rows of reductions 1 and 2 are still assumptions, the 8 minutes of their t_cold included.
+Let a session be 3 minutes, the idle window 3 minutes, the cold start t_cold minutes, and the hourly price P dollars. P is the GPU plus CPU and memory (Modal bills them separately). The table assumes 8 cores and 64 GiB for the H200-class rows and 4 cores with 16 to 32 GiB for L4 and L40S, with no region selected. The baseline row of the H200 is measured (M0-10, `docs/reports/M0-10-english-baseline.md`): the load holds up to 120.2 GiB of host memory, so its host is 8 cores and 128 GiB ($6.39 an hour), and three cold starts took 159 to 210 s. The cold starts of the two rows of the baseline model and the rows of reductions 1 and 2 are still assumptions, the 8 minutes of the reductions included.
 
 ```
 cost of one isolated visit      = P × (t_cold + 3 + 3) / 60
@@ -776,6 +776,7 @@ cost of one back-to-back visit  = P × 3 / 60
 | Configuration | P (2026-12-02) | t_cold | Isolated visit | Back-to-back visit | Visits for $100 a month |
 |---|---|---|---|---|---|
 | Baseline model: LLM-jp-Moshi-v1 on L4 24 GB | 1.06 | about 2 min (to be measured) | $0.14 | $0.05 | about 700 isolated / about 1,900 back-to-back |
+| Baseline model on A10 24 GB (M1b-02: a frame takes 48.1 ms there and 77.5 of the 80 ms on the L4, `docs/reports/M1b-02-baseline.md`) | 1.31 | about 2 min (to be measured) | $0.17 | $0.07 | about 570 isolated / about 1,500 back-to-back |
 | Paper method, baseline configuration: H200 141 GB, bf16 | 6.39 | 3.5 min (measured: 159 to 210 s) | $1.01 | $0.32 | about 99 / about 310 |
 | Reduction 1: RTX PRO 6000 96 GB (fit by adding token-wise chunking of the prefill) | 4.28 | computed with about 8 min | $1.00 | $0.21 | about 100 / about 470 |
 | Reduction 2: L40S 48 GB (thinker quantized to 4 to 8 bits) | 2.44 | computed with about 8 min | $0.57 | $0.12 | about 175 / about 820 |
@@ -824,7 +825,7 @@ Two operating modes can be switched.
 | User-simulator LLM | A100 80 GB, or L40S with quantization | Gemma 4 31B |
 | Reply generation with the frozen thinker | H100 or A100 80 GB | About 61 GB in bf16 for text only |
 | Evaluation, demo | H200 141 GB | The configuration the authors measured |
-| Demo stack on the baseline model (M1b) | L4 or A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB |
+| Demo stack on the baseline model (M1b) | L4 or A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB (M1b-02: 16.8 to 16.9 GiB in use; only the A10 keeps up with the 80 ms frame with room to spare) |
 
 ### 10.2 Prices (checked 2026-12-02; they move a lot, so check again before use)
 
@@ -1004,7 +1005,7 @@ On the local machine (no NVIDIA GPU) the unit tests pass on CPU alone (grammar, 
 | R7 | Too many backchannels, or none | Medium | Medium | Frequency on E2 | Adjust the 4b share, `se_bias` |
 | R8 | Stops on a user backchannel, or ignores a stop phrase | Medium | Medium | E5 and accuracy on short stop phrases | Adjust the shares of the two kinds in 4a |
 | R9 | No B200 available, or frequent preemption | Medium | Low | Waiting to start | H200 with gradient accumulation, another provider |
-| R10 | Version mismatch of dependencies (transformers 5.x, moshi 0.2.13 against 0.2.2 for LLM-jp-Moshi) | Medium | Medium | P0-8 | Pin versions, build a key mapping table |
+| R10 | Version mismatch of dependencies (transformers 5.x, moshi 0.2.13 against 0.2.2 for LLM-jp-Moshi) | Medium | Medium | P0-8 | Pin versions, build a key mapping table. M1b-02: LLM-jp-Moshi-v1 loads and answers under moshi 0.2.13 (`docs/reports/M1b-02-baseline.md`); listening is open |
 | R11 | Abuse of the public demo, cost attacks (including requests that hit the GPU entry point directly) | Medium | Medium | A jump in the budget ledger, a start triggered by a request without a ticket | The layered limits of section 9.3. Proxy auth on the GPU side and the relay (section 9.1) |
 | R12 | A missed license condition | Low | High | - | Recheck the table in section 14 before release |
 | R13 | Effort overrun | High | Medium | M1 takes more than 6 weeks | Release the minimum path first (the baseline-model demo of M1b, then the half-duplex demo of M2) and follow with full duplex |
@@ -1547,7 +1548,7 @@ def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep):
 
 - Denominators are counted first, from the labels of every micro-batch in one accumulation window (they do not depend on the model). Each micro-batch back-propagates `ce_num / ce_den_total + beta * kl_sum / kl_cnt_total`. A window with `ce_den_total = 0` makes no update. With `kl_cnt_total = 0` only the KL term is set to 0.
 - The reference log-probabilities come from the reference model in eval mode (no LoRA dropout), without gradients, at word-piece positions only. In stages where the reference and the student use different layouts, such as 3a, the mapping is built by dialogue, turn and the running index of the word piece inside the answer, not by time. It is used only after checking that the target tokens at matched positions agree. The user information available up to each word piece is also made the same on both sides.
-- Projection to the vocabulary is done only at the positions needed. Holding logits for every position with B = 12, T = 2,048 and V = 151,936 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560).
+- Projection to the vocabulary is done only at the positions needed. Holding logits for every position with B = 12, T = 2,048 and V = 152,064 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560).
 
 ### C.3 Barge-in injection
 
