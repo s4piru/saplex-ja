@@ -330,12 +330,22 @@ Other facts from the runs:
   4.5 s is 7.86 to 7.95 in the server's load and up to 8.27 in the load of the offline process (full run, start 1),
   and single samples of 0.5 s reach 9.1 (from `rows` of `result.json`; `cores_busy` covers the server only). A
   session keeps less than one core busy. The measured host is 8 cores and 128 GiB: $6.39 an hour instead of $5.88.
-- **GPU memory.** 127.4 GiB of 140.4 GiB on the device at the peak, so 13.0 GiB are free: that is the room for a
-  larger talker. The device holds 82.8 GiB when the server is ready and reaches the peak when a session starts and
-  the persona is prefilled. The authors' "about 112 GB" is none of the three measures in the unit of their code
-  (10^9 bytes: 119.8 allocated, 135.8 reserved, 136.8 on the device); it is the allocated peak in GiB (111.58).
-  Planning has to use the figure of the device: reduction 1 of the plan (a card with 96 GB) has to bring the
-  136.8 GB of the device below 96, not the 112.
+- **GPU memory.** 127.4 GiB of 140.4 GiB on the device at the peak, so at least 13.0 GiB are free: that is the
+  room for a larger talker. The device holds 82.8 GiB when the server is ready and reaches the peak when a session
+  starts and the persona is prefilled. The authors' "about 112 GB" is none of the three measures in the unit of
+  their code (10^9 bytes: 119.8 allocated, 135.8 reserved, 136.8 on the device); it matches the allocated peak in
+  GiB (111.58); the authors do not say how they measured. Planning cannot use the 112: what has to fit lies
+  between the allocated peak (119.8 GB, plus about 0.8 GB that the device holds outside the allocator) and the
+  136.8 GB of the device, of which about 16 GB is the allocator's cache (`cached_gb` 16.2 before the prefill,
+  reserved minus allocated 16.0 at the peak); reduction 1 of the plan (a card with 96 GB) has to bring at least
+  the 119.8 GB below 96.
+- **Candidate D in that room.** M0-13 measured the peak of candidate D at 16.2 GiB, next to 112 GiB that stand
+  for the thinker: 129.2 GiB in use on the device and 10.6 GiB free (plan, section 4.5, item 6). The authors'
+  engine alone holds 127.4 GiB on the device at its peak, about 15 GiB more than that stand-in, and the 16.2 GiB
+  of D are more than the 13.0 GiB that are free: the 10.6 GiB of the plan do not carry over to the real engine.
+  Whether D fits is not decided by these runs. D takes the place of the authors' talker (a file of 6.45 GB; its
+  share of GPU memory was not measured), and 14.9 GiB of the 127.4 are the allocator's reserve (126.5 reserved
+  against 111.58 allocated).
 - **Frame time.** Below a frame at the median and at p90 in every session, but 15% to 25% above the authors'
   p90 of 52.6 ms when unpaced and 24% to 37% above it at real-time pace. The gate of M6 (spec 00: p95 <= 68 ms,
   p99 < 80 ms) is met by all three unpaced sessions of the full run and by none of the three paced ones (p95
@@ -425,6 +435,9 @@ Open points for the owner:
 - The operating mode of the demo (plan, section 15, decision 1) can now be decided with a measured wait: a first
   visitor waits about 3 minutes, and such a visit costs about $1.
 - The billed amount next to the $2.36 of list price, once the provider's hour has closed.
+- For the gate review of M0: whether candidate D fits into GPU memory next to the real engine is open. M0-13
+  measured it next to 112 GiB that stand for the thinker; the authors' engine holds 127.4 GiB on the device at its
+  peak, about 15 GiB more, with 13.0 GiB free ("Reading" and "What remains unknown").
 
 ## What this changes
 
@@ -436,7 +449,8 @@ Open points for the owner:
 - Spec 00 ("Key numbers"): a row with what was measured next to the authors' own figures.
 - `design-plan.md`: the summary of the demo's cost, the session cap in section 4.6, the cost model of section 9.4
   (the baseline row, reduction 3 on the same host, the region prices, the frame-time question) and the host of
-  section 10.2.
+  section 10.2; the measured peak of GPU memory in risk R5 of the summary, and one sentence in section 4.5, item 6:
+  the 10.6 GiB that M0-13 found free next to its stand-in are not the margin next to the real engine.
 - Not changed: the totals and tranches of the development cost (the gate review of M0 recomputes them; the 32 to
   57 H200 hours of the plan cost $16 to $29 more at $6.39), and the gate of M6 for the frame time, which the
   reading above marks as tight.
@@ -455,6 +469,9 @@ Open points for the owner:
 - Whether the load gets through on a host with less than 128 GiB. 64 GiB would leave 8.4 to 9.1 GiB next to the
   anonymous memory of the load.
 - Why the third start was slower, and how cold starts spread over days and hosts.
+- What the authors' talker holds on the GPU, and with it whether candidate D (16.2 GiB, M0-13) fits next to the
+  real thinker at the peak of the prefill. It also depends on whether the allocator's reserve (126.5 against
+  111.58 GiB) can be used again; neither was tried.
 - The frame time of a session of 180 s, and of a server that no sampler runs next to.
 - Whether the stall at frame 25 is the check of the microphone, and whether the engine without the authors' server
   has it. M6 has to look before the relay's limit of 400 ms meets it.
