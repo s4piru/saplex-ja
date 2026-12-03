@@ -234,10 +234,13 @@ def test_ridge_init_reproduces_a_known_linear_map():
     found = ridge_init((x, x @ known.T))
     assert found.shape == (16, 6) and found.dtype == torch.float32
     torch.testing.assert_close(found, known, rtol=0, atol=1e-2)
-    # With orthogonal columns of the same length the penalty shrinks every weight by the same known factor.
-    x = torch.linalg.qr(x.double())[0]
+    # With orthogonal columns the penalty shrinks each column of the weight by a known factor. The columns have
+    # different lengths, so the factor shows that the penalty is RIDGE times the mean diagonal entry of x^T x.
+    lengths = torch.arange(1, 7, dtype=torch.float64)
+    x = torch.linalg.qr(x.double())[0] * lengths
     found = ridge_init((x, x @ known.double().T))
-    torch.testing.assert_close(found * (1 + RIDGE), known.double(), rtol=0, atol=1e-9)
+    shrink = 1 + RIDGE * lengths.square().mean() / lengths.square()
+    torch.testing.assert_close(found * shrink, known.double(), rtol=0, atol=1e-9)
     # The tables of the checkpoints are bf16.
     found = ridge_init((x.bfloat16(), (x @ known.double().T).bfloat16()))
     assert found.dtype == torch.bfloat16
