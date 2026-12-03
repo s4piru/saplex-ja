@@ -48,6 +48,13 @@ def test_main_prints_the_figures_and_the_list_price_of_every_start(monkeypatch, 
         assert began + 1800 <= deadline <= time.time() + 1800 and 1795 < timeout <= 1801
 
 
+def test_main_refuses_more_starts_than_there_are_recordings(monkeypatch, capsys):
+    monkeypatch.setattr(run_upstream, "start", None)  # anything that is spawned fails
+    with pytest.raises(SystemExit, match="at most 3"):
+        run_upstream.main.info.raw_f(starts=4)
+    assert capsys.readouterr().out == ""
+
+
 def test_talk_refuses_without_the_flag_of_the_owner(tmp_path):
     with pytest.raises(SystemExit, match="the owner alone"):
         run_upstream.talk.info.raw_f()

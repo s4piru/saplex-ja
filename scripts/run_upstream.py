@@ -5,10 +5,11 @@
     modal run scripts/run_upstream.py::main --starts 3 --seconds 0 --minutes 75   three cold starts, whole recordings
 
 A start is a new container: the authors' server until it is ready, one conversation at real-time pace through their
-headless client, then one session through their offline entry point. Start k hears demo recording k. The command
-prints one line of JSON per start (`saplex.cloud.upstream.figures`, and the list price of the start) and leaves the
-files of the sessions on the volume `saplex-runs`, below `M0-10/<run id>/start<k>/`. It starts the starts one after
-the other, so it has to stay alive; everything ends at the deadline, `--minutes` after the command started.
+headless client, then one session through their offline entry point. Start k hears demo recording k (at most 3:
+the authors' repository has three). The command prints one line of JSON per start (`saplex.cloud.upstream.figures`,
+and the list price of the start) and leaves the files of the sessions on the volume `saplex-runs`, below
+`M0-10/<run id>/start<k>/`. It starts the starts one after the other, so it has to stay alive; everything ends at
+the deadline, `--minutes` after the command started.
 
 `talk` is for the owner alone and no agent ever runs it: `docs/reports/M0-10-english-baseline.md`, "For the owner".
 """
@@ -70,6 +71,8 @@ def start(out: str, deadline: float, recording: int, seconds: float) -> dict:
 
 @app.local_entrypoint()
 def main(starts: int = 1, seconds: float = 10.0, minutes: int = 30):
+    if starts > 3:
+        sys.exit("--starts is at most 3: start k hears demo recording k and the authors' repository has three")
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     deadline = time.time() + 60 * minutes
     prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
