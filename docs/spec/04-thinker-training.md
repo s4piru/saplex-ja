@@ -16,8 +16,9 @@ Parameter check: 8 x 2049 x 4096 + (4096 x 2048 + 2048) = 75.53M; 4096 x 2048 = 
 Checkpoint keys match the authors' format so their inference engine loads our weights:
 `pin, pout, proj.weight, user_codebook_emb.weight, user_in_proj.{weight,bias}, lora.*`.
 
-Input layout: `<|im_start|>system\n{persona}<|im_end|>\n` prefilled as token embeddings, then one position per
-frame. Output: frozen LM head logits with the 17 rows replaced by `h @ pout.T`.
+Input layout [Code]: `<|im_start|>system\n{persona}<|im_end|>\n` prefilled as token embeddings, then one position
+per frame (the authors' engine prefills the persona file as it is; the framing is in the file, `design-plan.md`
+section 4.3.4). Output: frozen LM head logits with the 17 rows replaced by `h @ pout.T`.
 
 ## Stages
 

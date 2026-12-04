@@ -1,6 +1,9 @@
 # Spending ledger
 
-Tranches (plan v1.2): 1 = about $460 (M0 to M2 and the baseline demo), 2 = about $790, 3 = about $580.
+Tranches (plan v1.2, recomputed in `docs/reports/M0-gate.md` with the measured host of the H200; they were about
+$460, $790 and $580): 1 = about $470 (M0 to M2 and the baseline demo), 2 = about $800, 3 = about $590.
+These figures are estimates and no permission to spend: work in tranche 1 stops at the earlier about $460
+(`docs/decisions/0025-m0-gate-approved.md`), and the owner sets the amounts of tranches 2 and 3 when opening them.
 A tranche opens only after the human approves the previous gate review.
 
 | Date | Task | Resource | Planned USD | Billed USD | Note |

@@ -13,7 +13,7 @@ Tags used in the text:
 |---|---|
 | [Paper] | A value or procedure stated in the paper or the authors' README |
 | [Code] | A specification confirmed by reading the authors' public inference code (commit `a83ed75`, 2026-11-11) |
-| [Inferred] | Not stated in the paper or the code; filled in by this plan. To be verified in M0 |
+| [Inferred] | Not stated in the paper or the code; filled in by this plan. To be verified in M0: the gate review of M0 lists every such item with what was measured, with the task that settles it, or with the reason why no task can (`docs/reports/M0-gate.md`) |
 | [JA] | Changed from the paper for Japanese |
 | [Ext] | An addition not in the paper. The system works without it; added for Japanese or for the public demo |
 | [Measured] | A number computed or run while preparing this plan |
@@ -45,7 +45,7 @@ The five main risks each have a numeric gate early in the plan.
 
 Cost outlook (reviewed in section 13, itemized in section 10):
 
-- Development, training and evaluation: **about $1,830 expected** (range about $1,140 to $2,630, assuming one to three full thinker training runs, and including the CPU and memory that are billed on top of the GPU). GPU hours are projections from the paper's values, not measurements. Spending is split into three tranches of about $460, $790 and $580, and each opens only after the previous gate is passed
+- Development, training and evaluation: **about $1,860 expected** (range about $1,170 to $2,670, assuming one to three full thinker training runs, and including the CPU and memory that are billed on top of the GPU). GPU hours are projections from the paper's values, not measurements. Spending is split into three tranches of about $470, $800 and $590, and each opens only after the previous gate is passed. The gate review of M0 recomputed these figures with the measured host of the H200 (they were about $1,830, in tranches of about $460, $790 and $580; `docs/reports/M0-gate.md`)
 - Public demo: run under a monthly cap you choose. With one session at a time and 3-minute sessions, the paper's method on an H200 gets **about 99 isolated visits or about 310 back-to-back visits for $100 a month** (measured in M0-10 with the authors' English demo: a host of 8 cores and 128 GiB at $6.39 an hour and a cold start of up to 3.5 minutes). The demo stack is built first on an existing Japanese model (LLM-jp-Moshi-v1 on an A10, `docs/decisions/0014-baseline-demo-gpu.md`), where the same $100 buys about 570 or about 1,500 visits
 
 Effort is 46 to 62 focused working days (at 6 to 7 hours a day). At 15 to 20 hours a week that is 3 to 6 months. GPU wall-clock time is separate and runs in parallel.
@@ -96,7 +96,7 @@ With no training code, the following were filled in from the inference code. The
 | Checker | `validate_stream` looks only at the SS / SE structure. It does not check pause expansion lengths or the EPAD after SE |
 | Talker loading | Loaded with `load_state_dict(strict=False)`; only unexpected keys are checked (missing keys are not). By default `install_qwen_text` leaves the embedding table trainable (`freeze_embed=False`) |
 
-Points the code does not settle either are decided as [Inferred] in sections 4.3 and 6 and verified in M0.
+Points the code does not settle either are decided as [Inferred] in sections 4.3 and 6 and verified in M0. What M0 could verify are those of section 4.3; the initial values and loss weights of sections 4.2 and 6 are starting values that only a training run tests (`docs/reports/M0-gate.md`, "The [Inferred] items").
 
 ---
 
@@ -312,17 +312,17 @@ state : S  P    C    C    C   P   P   P   P   P    C  C  C  C   P   P   P    C
   - Trailing-off ending: median 6, range 3 to 12 frames, giving a median of 0.96 s
   - These are config values, tuned from the M3 results. The paper's 0.44 s on Full-Duplex-Bench v1.0 was measured from the output audio by the benchmark's scripts; it is not the time until sound reaches a browser
   - [Measured] The released English model in the replays of M0-10 (M0-11, three demo recordings): the SE comes 8 to 11 frames after the user's end (median 10, 24 turns), and the first sound of a turn 4 to 8 frames after its first token (median 6), so its audible delay is about `(se_offset + 9) × 80 ms`, 1.52 s at the medians. In the authors' own recordings of the same conversations the agent's first word starts a median 6 frames (0.48 s) after the user's end and ends a median 7.5 frames earlier than in the replays at the same 12 places; the cause is not known, so the 8 to 11 frames describe the replays and not the released model in general. The values above stay as starting values (`docs/decisions/0023-timing-not-copied.md`)
-- Response end: SS on the frame after the last token. Audio continues for LEAD plus the remaining speech.
+- Response end: SS on the frame after the last token. Audio continues for LEAD plus the remaining speech. [Measured] In the six sessions of the released model the SS follows the last word piece directly in 33 of 33 turn ends, and the first word piece comes 2 frames after the SE in 39 of 39 turns (`docs/reports/M0-11-format.md`)
 - Yielding to a barge-in: cut at token granularity and place SS, as in section 5.5.
 
-#### 4.3.4 Input layout [Inferred]
+#### 4.3.4 Input layout [Code]
 
 ```
 <|im_start|>system\n{Japanese persona}<|im_end|>\n   ← prefilled as token embeddings
 x_0, x_1, x_2, ...                                   ← one position per frame (fused vector)
 ```
 
-Stages 1 and 2 are turn-based and use the ordinary chat template (section 6.2). The actual `persona.txt` from the authors is checked in M0 and the layout is matched to it if it differs.
+Stages 1 and 2 are turn-based and use the ordinary chat template (section 6.2). The layout was a guess of this plan and is now read from the authors' code at the pinned commit (gate review of M0, `docs/reports/M0-gate.md`): the engine reads the persona file verbatim (`read_persona`, `serving/realtime/thinker.py` L24-27: "the trailing '<|im_end|>\n' is part of the trained prompt"), tokenizes it and prefills it through the token embedding of the backbone (`inference/thinker/engine.py` L170 and L208-252), and the frames follow. The framing is in the file itself: the authors' tests write `<|im_start|>system\n...<|im_end|>\n` (`tests/test_engine.py` L26, `tests/test_thinker.py` L62 and L72). So the persona file of a profile for the authors' engine has to carry the framing (M2-07). The released `persona.txt` (634 tokens, M0-10) is a file of the weight release and was not read; whether a line break stands before its `<|im_end|>` is not known, and nothing here depends on it, because our persona is our own text.
 
 #### 4.3.5 Where the text lead is applied [Ext]
 
@@ -809,7 +809,7 @@ Two operating modes can be switched.
 
 - Browser: `AudioContext({sampleRate: 24000})`, echo cancellation and noise suppression on, automatic gain off (the defaults of the authors' client). Recommend headphones.
 - Latency budget (rough): capture 20 ms + uplink + up to 80 ms waiting for a frame + about 50 ms of compute + 240 ms text lead + downlink + 60 to 160 ms playback buffer.
-- Routing and region: by default, input to a Modal Function passes through an entry point in the US East (Virginia) before it reaches the container. From Japan expect roughly 150 to 200 ms of round-trip time to that entry point (a general guide, to be measured), plus a further hop if the container is in another area. There are three options. (a) Leave the default (cheapest). (b) Set `routing_region` and the container region both to US West (a narrow region, 1.75 times the price; roughly 100 to 130 ms from Japan). `routing_region` can only be set at the first deployment. The documentation says routes other than US East work for HTTP calls to web functions but does not mention WebSockets, so check this first in M1b. Japan (`jp`) appears in the narrow-region column, but its multiplier is not stated explicitly. (c) Put a Sandbox in Japan and connect from the browser directly (no relay; 1.75 times for the region, and Sandbox CPU and memory cost 3 times the Function rate; about $13.4 an hour for an H200 with 8 cores and 64 GiB). Avoid placing only the container in Japan while the entry point stays in the US East, since the audio would then cross the Pacific twice in each direction. Measure latency with (a) first, and try (b) if response delay and barge-in stop time miss their targets.
+- Routing and region: by default, input to a Modal Function passes through an entry point in the US East (Virginia) before it reaches the container. From Japan expect roughly 150 to 200 ms of round-trip time to that entry point (a general guide, to be measured), plus a further hop if the container is in another area. There are three options. (a) Leave the default (cheapest). (b) Set `routing_region` and the container region both to US West (a narrow region, 1.75 times the price; roughly 100 to 130 ms from Japan). `routing_region` can only be set at the first deployment. The documentation says routes other than US East work for HTTP calls to web functions but does not mention WebSockets, so check this first in M1b. Japan (`jp`) appears in the narrow-region column, but its multiplier is not stated explicitly. (c) Put a Sandbox in Japan and connect from the browser directly (no relay; 1.75 times for the region, and Sandbox CPU and memory cost 3 times the Function rate; about $16.1 an hour for an H200 with 8 cores and 128 GiB, the host that M0-10 measured). Avoid placing only the container in Japan while the entry point stays in the US East, since the audio would then cross the Pacific twice in each direction. Measure latency with (a) first, and try (b) if response delay and barge-in stop time miss their targets.
 - Device sample rate: on devices that cannot create a 24 kHz AudioContext (some mobile devices and Bluetooth routes), resample from 44.1 or 48 kHz in the worklet. Support starts with Chrome and Edge on desktop; iOS Safari and Android Chrome are checked on real devices in M6.
 - Discarding playback on a barge-in (optional experiment) [Ext]: if the user is still speaking when the thinker emits SS, drop the unplayed audio on the device to stop sooner. Do not drop it for an SS that ends an ordinary utterance (the last syllables would be cut). Log it against the model-only behavior and enable it only if it helps.
 
@@ -843,9 +843,9 @@ Two operating modes can be switched.
 
 Modal is preemptible by default. Non-preemptible execution costs 3 times as much, and region selection 1.15 times (broad) or 1.75 times (narrow). The Starter plan includes $30 of free credit a month. Prices are a few percent to 20% above the values in articles from mid-2026 (the B200 went from 6.25 to 7.49) and are trending up.
 
-CPU ($0.0000131 per physical core per second) and memory ($0.00000222 per GiB per second) are billed on top of the GPU. Sandboxes pay 3 times those CPU and memory rates. The estimates below use these hourly prices: $5.88 for an H200, $3.58 for an A100 80 GB, $5.18 for an H100 and $4.28 for an RTX PRO 6000 (each with 8 cores and 64 GiB), $8.89 for a B200 (8 cores, 128 GiB), $2.44 for an L40S (4 cores, 32 GiB) and $1.06 for an L4 (4 cores, 16 GiB). The core and memory figures are planning values on the high side; replace them with measurements.
+CPU ($0.0000131 per physical core per second) and memory ($0.00000222 per GiB per second) are billed on top of the GPU. Sandboxes pay 3 times those CPU and memory rates. The estimates below use these hourly prices: $6.39 for an H200 (8 cores, 128 GiB: the host that M0-10 measured), $3.58 for an A100 80 GB, $5.18 for an H100 and $4.28 for an RTX PRO 6000 (each with 8 cores and 64 GiB), $8.89 for a B200 (8 cores, 128 GiB), $2.44 for an L40S (4 cores, 32 GiB), and $1.31 for an A10 and $1.06 for an L4 (4 cores, 16 GiB). Except for the H200, the core and memory figures are planning values; replace them with measurements. A job that loads the thinker alone held 119.9 GiB of host memory at the peak of its load (M0-12, on an H200). Reply generation on an H100 or A100 loads the thinker the same way, so 128 GiB is the planning value there too, $0.51 an hour above these prices; this is not measured on those GPUs, and the plan does not state those hours, so the row of data generation is not recomputed.
 
-Host memory has a large effect on the estimates. An H200 with 8 cores and 192 GiB costs $6.90 an hour, and a B200 with 8 cores and 192 GiB costs $9.40. Measure this first in M0. [Measured] Two tasks of M0 measured it for the H200. M0-12 (`docs/reports/M0-12-japanese.md`): a job that loads the thinker class alone with `from_pretrained` and moves it to an H200 has a resident set of 119.9 GiB at its peak, twice the 59.1 GiB of the weights plus 1.7 GiB. So the 64 GiB of the planning price is below what that way of loading used; how much of the peak is mapped file pages, and what the serving engine needs, is not measured by it. M0-10 (`docs/reports/M0-10-english-baseline.md`) answers both for the authors' engine: its load holds 119.5 to 120.2 GiB at the peak, 54.9 to 55.6 GiB of it anonymous and the rest pages of the mapped weight files. 128 GiB cover that, which is $6.39 an hour, and 192 GiB are not needed. The estimates of section 10.3 still use $5.88: its 32 to 57 H200 hours cost $16 to $29 more at $6.39.
+Host memory has a large effect on the estimates. An H200 with 8 cores and 192 GiB costs $6.90 an hour, and a B200 with 8 cores and 192 GiB costs $9.40. Measure this first in M0. [Measured] Two tasks of M0 measured it for the H200. M0-12 (`docs/reports/M0-12-japanese.md`): a job that loads the thinker class alone with `from_pretrained` and moves it to an H200 has a resident set of 119.9 GiB at its peak, twice the 59.1 GiB of the weights plus 1.7 GiB. So the 64 GiB of the planning price is below what that way of loading used; how much of the peak is mapped file pages, and what the serving engine needs, is not measured by it. M0-10 (`docs/reports/M0-10-english-baseline.md`) answers both for the authors' engine: its load holds 119.5 to 120.2 GiB at the peak, 54.9 to 55.6 GiB of it anonymous and the rest pages of the mapped weight files. 128 GiB cover that, which is $6.39 an hour, and 192 GiB are not needed. Section 10.3 uses $6.39 since the gate review of M0 (`docs/reports/M0-gate.md`, "Cost model"): its 32 to 57 H200 hours cost $16 to $29 more than at the $5.88 of the planning host.
 
 Choice of platform (D12): **put everything on Modal**. Data-generation batches, training, evaluation and the demo run on one system, and budget caps can be set per purpose with separate workspaces. Only the long thinker runs are about 20% cheaper on pods from providers such as RunPod; switch there if cost matters most.
 
@@ -853,22 +853,24 @@ Choice of platform (D12): **put everything on Modal**. Data-generation batches, 
 
 | Item | Breakdown | Low | Expected | High |
 |---|---|---|---|---|
-| M0 verification | 6 to 10 hours of H200 | 35 | 47 | 59 |
+| M0 verification | 6 to 10 hours of H200 (billed: $4.04 for M0-09 to M0-13, `docs/reports/costs.md`) | 38 | 51 | 64 |
 | Data generation | 580 to 740 hours of TTS output (including regenerated continuations after barge-ins), LLM, ASR, alignment, encoding | 165 | 280 | 440 |
 | Thinker training | 12 hours of debugging + 1 to 3 full runs (about 40 hours × 8.89 each) | 462 | 818 | 1,174 |
 | Talker training | 30 to 40 hours in total, including the four-candidate comparison | 107 | 143 | 207 |
-| Evaluation | 20 to 32 hours of H200 + baseline models | 128 | 158 | 199 |
-| Demo development and testing | 20 hours on the baseline model (L4) + 6 to 15 hours of H200 | 56 | 80 | 109 |
-| Contingency (20%) | | 191 | 305 | 438 |
-| **Total (USD)** | | **about 1,140** | **about 1,830** | **about 2,630** |
+| Evaluation | 20 to 32 hours of H200 + baseline models | 138 | 170 | 215 |
+| Demo development and testing | 20 hours on the baseline model (A10) + 6 to 15 hours of H200 | 65 | 90 | 122 |
+| Contingency (20%) | | 195 | 310 | 444 |
+| **Total (USD)** | | **about 1,170** | **about 1,860** | **about 2,670** |
 
 Spending is released in three tranches, each opened only after the previous gate is passed (expected case, including the 20% contingency).
 
 | Tranche | Scope | Allowance |
 |---|---|---|
-| 1 | M0 to M2: verification, pilot data, talker v0, Stages 1 and 2, the demo stack on the baseline model | about $460 |
-| 2 | Production data, the first run of Stages 3 and 4, talker v1, one evaluation pass | about $790 |
-| 3 | A second full training run for improvement, re-evaluation, switch-over tests for the paper-method engine | about $580 |
+| 1 | M0 to M2: verification, pilot data, talker v0, Stages 1 and 2, the demo stack on the baseline model | about $470 |
+| 2 | Production data, the first run of Stages 3 and 4, talker v1, one evaluation pass | about $800 |
+| 3 | A second full training run for improvement, re-evaluation, switch-over tests for the paper-method engine | about $590 |
+
+Recomputed in the gate review of M0 (`docs/reports/M0-gate.md`, "Cost model") from `locks/prices.json`: the H200 at $6.39 instead of $5.88, in the three rows that name H200 hours (6, 8 and 10 for M0; 6, 10 and 15 for the demo; for the evaluation 20, 25 and 32 with $10.6 for the baseline models, which is how the old row comes out: the plan gives neither the 25 nor the $10.6), and the 20 hours of the baseline demo on the A10 ($1.31) instead of the L4 ($1.06). The totals were about 1,140, 1,830 and 2,630, and the tranches about $460, $790 and $580. The increase of a tranche is that of the hours that fall into it, with the contingency: the H200 hours of M0 and the A10 hours in tranche 1, the H200 hours of the demo in tranche 3, and the H200 hours of the evaluation half in tranche 2 and half in tranche 3 (the plan does not say how its two evaluation passes divide them). The recomputed tranche figures are estimates and no permission to spend: the amount at which work in tranche 1 stops (section 9.3) stays the earlier about $460 (`docs/decisions/0025-m0-gate-approved.md`), and the owner sets the amounts of tranches 2 and 3 when approving the gate before each.
 
 The GPU hours in this table are projections (the paper's values scaled by the Japanese data volume), not measurements. Measure seconds per step on the first 100 to 200 steps of each stage and fix the stage's reserved amount before the production run. Items to revise: step counts, the TTS acceptance rate (derive cost and time per accepted item from the first 100), host memory and evaluation time. Payments to volunteers are not included.
 
@@ -915,7 +917,7 @@ On the local machine (no NVIDIA GPU) the unit tests pass on CPU alone (grammar, 
 | P0-0 | **CPU frame-contract tests** (no GPU; done first). Run the reference implementation of Appendix C on artificial IDs and compare it with the authors' `EventFeed`. Covers: expansion of pause_0 to pause_12, EPAD after SE, frame 0, gaps above 13 frames, cuts at barge-ins, empty utterances, negative frames | Everything matches. No grammar violation on random inputs |
 | P0-1 | Create the Modal environment and Volume; place Qwen3-Omni, Mimi, the authors' weights and LLM-jp-Moshi-v1 on it | All four load |
 | P0-2 | Run the authors' `awaken-server` and `awaken-offline` on an H200 | A conversation in English works. Peak memory, frame time p90 and start-up time are recorded |
-| P0-3 | Read `persona.txt`, `talker_canon.json` and `default.yaml`, and settle the [Inferred] items of section 4.3.4 | A list of differences |
+| P0-3 | Read `persona.txt`, `talker_canon.json` and `default.yaml`, and settle the [Inferred] items of section 4.3.4 | A list of differences. No task of M0 carried this item. The gate review of M0 read what the code repository holds (`default.yaml`, the engine and its tests): the layout of section 4.3.4 is the one of the code. `persona.txt` and `talker_canon.json` are files of the weight release and were not read (`docs/reports/M0-gate.md`) |
 | P0-4 | Tabulate the fed sequences of offline outputs (pause distribution, frames from SE to the first word, frames from the user's end to SE, whether a pause declaration always comes between words, and how silences longer than 12 frames are expressed) | They match the rules of section 4.3, or the rules are corrected |
 | P0-5 | **Format diagnosis** (only if the terms of the English weights do not rule out private verification for research). Force-align the released model's agent audio, build a sequence from (token, onset) with our builder, and compare it with the actual fed sequence. Check the observable conventions: whether a pause always follows a word, how long silences are expressed, whether the first word comes 2 frames after SE, and whether audio follows its token by lead + 1 frames | Record the ±1-frame agreement of group heads (about 90% expected). This agreement diagnoses the alignment; it does not uniquely determine the unpublished training format. [Measured] 41.2% (225 of 546 heads, six sessions): the distance from a token to the aligned start of its word scatters by about two frames (talker and aligner together, not separated), and 92 of 93 punctuation marks start a group in the authors' stream (`docs/reports/M0-11-format.md`) |
 | P0-6 | Japanese with the frozen Qwen3-Omni: ASR character error rate through the original ear (200 Common Voice utterances), and character classes and naturalness of 200 replies under the Japanese persona | Error rate and Chinese-leakage rate recorded. Revise the persona if leakage exceeds 5% |
@@ -1012,6 +1014,7 @@ On the local machine (no NVIDIA GPU) the unit tests pass on CPU alone (grammar, 
 | R12 | A missed license condition | Low | High | - | Recheck the table in section 14 before release |
 | R13 | Effort overrun | High | Medium | M1 takes more than 6 weeks | Release the minimum path first (the baseline-model demo of M1b, then the half-duplex demo of M2) and follow with full duplex |
 | R14 | Latency from Japan is high on the default route (through the US East) | Medium | Medium | The latency measurements of M1b | Options (b) and (c) of section 9.6, decided against their cost |
+| R15 | Our engine with talker candidate D misses the frame time of M6 or does not fit the H200 | High for the frame time (derived, not measured) | Medium | M0-10 and M0-13: the authors' engine has a p95 of 67.5 to 73.4 ms at real-time pace, and with D's step of 14.5 ms in the place of their talker's 7.4 to 7.6 ms the derived p95 is 74.5 to 80.2 ms; D with the Japanese persona needs 128.3 of 150.1 GB by the accounting of M0-10 | M2-07 measures our engine (`docs/decisions/0018-frame-time-gate.md`, `0019-talker-d-memory.md`). Then, in this order: a shorter persona, the prefill in chunks of tokens (M6-02) brought forward, the best of candidates A to C from M1-14 |
 
 Pre-mortem (assume it failed and name the reasons in advance): the most likely is "the talker's Japanese sounds unnatural and drags down the whole impression". Next is "the synthetic conversations are monotonous and do not match how real users talk". For the first, the plan finishes and checks the talker alone at M1. For the second, M5 always uses the recorded subset and reserves a slot to pick one weakness and retrain.
 

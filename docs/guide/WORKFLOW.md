@@ -57,7 +57,8 @@ measurement tasks). The task ID is always in the branch name.
   the task says "no tests" (pure documentation or a measurement report).
 - `make check` before every push. Paste its last line into the PR.
 - Tests are deterministic: seed every random generator, no network, no GPU. GPU and third-party checks carry
-  the markers `gpu`, `upstream` and `moshi` and are excluded by default.
+  the markers `gpu`, `upstream` and `moshi` and are excluded by default. CI runs the marker `upstream` in a step
+  of its own after `make check` (`docs/decisions/0024-upstream-check-in-ci.md`).
 - Never change an assertion to make a test pass without understanding why it failed. If the spec is wrong,
   fix the spec in the same PR and say so.
 

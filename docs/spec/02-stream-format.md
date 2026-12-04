@@ -190,4 +190,4 @@ authors' groups are English words (1.3 word pieces per group); ours are bunsetsu
 | I9 | Empty input and a turn that would start before frame 1 are rejected with a reason |
 | I10 | After a barge-in cut the sequence is legal; the SS it places is at or after `max(c_f, u0_f + 2)` and not on a forced frame (a cut inside an `SS ... SE` silence places none) |
 | I11 | `[SS, SE, word, SS]` (no EPAD) is rejected by `replay` |
-| I12 | With the same legal samples, `Feed` and the upstream `EventFeed` (set up as the released engine does: `events_in_input=True`, silent before frame 1) hold the same state and feed the same token on every frame, and built timelines have no violation in the upstream `validate_stream` (marker `upstream`) |
+| I12 | With the same legal samples, `Feed` and the upstream `EventFeed` (set up as the released engine does: `events_in_input=True`, silent before frame 1) hold the same state and feed the same token on every frame, and built timelines have no violation in the upstream `validate_stream` (marker `upstream`: not in `make check`; CI runs it in a step of its own in the job `check`) |
