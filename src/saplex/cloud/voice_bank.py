@@ -37,6 +37,21 @@ def lines(folder, count) -> list[dict]:
     return [row for role in ("agent", "user") for row in spread([row for row in rows if row["role"] == role], count)]
 
 
+def voice(role, number, description) -> dict:
+    """The voice number `number` of a role as `tts_bakeoff.synthesize` takes it: its seed is its number."""
+    text = voices.REFERENCE[role]
+    made = {"id": f"{role}{number:03d}", "seed": number, "description": description}
+    return made | {"text": text, "morae": count_morae(to_kana(text))}
+
+
+def cell(name, who, seed, rows) -> dict:
+    """The cell `name` of the voice `who` with the utterances `rows`, the shortest first. A user voice continues
+    its reference, the agent is cloned from its speaker embedding alone."""
+    rows = [{"id": row["id"], "text": row["text"], "morae": count_morae(said(row))} for row in rows]
+    rows.sort(key=lambda row: row["morae"])
+    return {"name": name, "voice": who["id"], "icl": who["id"][0] == "u", "seed": seed, "rows": rows}
+
+
 def plan(spoken, seeds, users, speakers, variants) -> tuple[list, list, list]:
     """The voices and the cells of a run, as `tts_bakeoff.synthesize` takes them, and the sentences that
     `tts_bakeoff.tabulate` compares the clips with.
@@ -47,16 +62,6 @@ def plan(spoken, seeds, users, speakers, variants) -> tuple[list, list, list]:
     from its speaker embedding alone. The first `speakers` user voices share out the user utterances of `spoken`
     (`line`) and say the user's backchannels (`bc`), each continuing its reference.
     """
-
-    def voice(role, number, description):
-        text = voices.REFERENCE[role]
-        made = {"id": f"{role}{number:03d}", "seed": number, "description": description}
-        return made | {"text": text, "morae": count_morae(to_kana(text))}
-
-    def cell(name, who, seed, rows):
-        rows = [{"id": row["id"], "text": row["text"], "morae": count_morae(said(row))} for row in rows]
-        rows.sort(key=lambda row: row["morae"])
-        return {"name": name, "voice": who["id"], "icl": who["id"][0] == "u", "seed": seed, "rows": rows}
 
     backs = {
         role: [
