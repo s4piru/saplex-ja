@@ -30,7 +30,8 @@ the ledger; only this adapter exists. psycopg 3 is the driver (the extra `serve`
 - The sweep of the gateway queries once a minute, so the database is awake while a gateway container runs and
   asleep otherwise. A gateway kept running day and night uses 186 CU-hours a month at the smallest compute: more
   than the free plan gives, and about $20 on the Launch plan.
-- A transaction is 6 to 14 statements, each a round trip from the gateway on the loop of the relay
+- A transaction is 6 to 14 statements, each a round trip from the gateway. Those of a request run in a thread;
+  the relay waits for its own on its loop when a session starts and ends
   (`docs/decisions/0012-demo-on-modal-servers.md`). `scripts/smoke_deploy.py` prints what a poll costs.
 - The owner creates the account and the database and accepts the terms of the provider. Any PostgreSQL works with
   the same code: only the secret changes.

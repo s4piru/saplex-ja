@@ -213,7 +213,7 @@ def visit(url: str, origin: str, bot: str, seconds: float) -> list:
         if status != 200:
             raise SystemExit(f"FAIL  a poll of the session is answered with {status}")
     print(f"      ready at {time.monotonic() - began:.1f} s")
-    print(f"      a transaction of the ledger adds {hold_up(url, headers):.1f} ms to a poll, on the loop of the relay")
+    print(f"      a transaction of the ledger adds {hold_up(url, headers):.1f} ms to a poll")
 
     socket = gateway.dial(url.replace("http", "ws", 1) + "/ws", {"Origin": origin})
     found = summary(converse(socket, session["ticket"], seconds))

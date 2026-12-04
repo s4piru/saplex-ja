@@ -10,6 +10,7 @@ import functools
 import inspect
 import json
 import selectors
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 import numpy as np
@@ -44,6 +45,16 @@ class Clock(selectors.DefaultSelector):
         return super().select(0)
 
 
+class Joined(ThreadPoolExecutor):
+    """The threads of a loop on the fake clock: the loop waits for the work that it hands to one, so the clock
+    does not move meanwhile."""
+
+    def submit(self, *work):
+        future = super().submit(*work)
+        wait([future])
+        return future
+
+
 def fake_clock(test):
     """Run an async test on an event loop whose time is a fake clock that starts at 0."""
 
@@ -53,6 +64,7 @@ def fake_clock(test):
         loop = asyncio.SelectorEventLoop(clock)
         loop.clock = clock
         loop.time = lambda: clock.now
+        loop.set_default_executor(Joined(1))
         try:
             loop.run_until_complete(test(*args, **kwargs))
         finally:

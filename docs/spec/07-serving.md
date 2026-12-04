@@ -150,8 +150,9 @@ class Admission:
   until `ended` is called, on the wall clock: the cold start and a wait for the browser cost as much as the
   conversation. A lease that held the slot and is over in any other way (cancelled, or reaped at its deadline
   because the notice of the relay was lost, the GPU died or the browser never came) is billed its whole reservation.
-- The callables are plain functions that run on the event loop of the server, as those of the relay do. Every
-  call of the ledger is a transaction that writes to the store, also the one of a GET.
+- The callables are plain functions that may wait. The gateway answers every request in a thread (see
+  "Deployment"), so their wait holds up no conversation; `redeem` and `ended` are called by the relay, on its
+  event loop. Every call of the ledger is a transaction that writes to the store, also the one of a GET.
 
 ### Ticket
 
@@ -486,8 +487,11 @@ is never logged or printed.
 - **Bot check.** Turnstile: the token goes to its `siteverify` with the secret key, and nothing of the visitor
   with it. Anything but its yes within 3 s is a no.
 - **Sweep.** While the server of the gateway runs, it calls `Ledger.reap` once a minute (the ASGI lifespan).
-- **One loop.** Admission, the relay and every call above run on one event loop. A transaction of the ledger, the
-  bot check and `warm` hold up a conversation for as long as they wait
+- **Threads.** The relay paces a conversation on the event loop of the server, and ends it with `stale` when the
+  loop is held up for 400 ms. So the gateway reads the body of an HTTP request on the loop and lets admission
+  answer it in a thread, and the sweep runs in one: the bot check, `warm` and their transactions of the ledger wait
+  there. The ledger is one connection and takes one call at a time. What the relay asks of it stays on the loop:
+  two calls when a ticket is redeemed and two when a session ends
   (`docs/decisions/0012-demo-on-modal-servers.md`).
 
 `saplex.serve.cloud_app` is the Modal app `saplex-demo`, and the only module that imports the client of the

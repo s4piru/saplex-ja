@@ -12,6 +12,8 @@ import io
 import json
 import logging
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from pathlib import Path
@@ -20,7 +22,7 @@ from urllib.parse import parse_qs
 
 import numpy as np
 import pytest
-from test_relay import ORIGIN, Browser, Scripted, fake_clock, kinds, mic, now, told
+from test_relay import ORIGIN, Browser, Scripted, fake_clock, kinds, mic, told
 from test_remote import Talker, Worker
 
 from saplex import locks
@@ -86,7 +88,8 @@ class Stack:
         monkeypatch.setattr(gateway, "urlopen", self.net.urlopen)
         monkeypatch.setattr(gateway, "dial", self.dial)
         kind = FakeEngine if engine is None else engine
-        self.app = gateway.build(env, sqlite3.connect(store), WORKER, kind, "r1", price, COLD_S)
+        db = sqlite3.connect(store, check_same_thread=False)  # admission answers a request in a thread
+        self.app = gateway.build(env, db, WORKER, kind, "r1", price, COLD_S)
 
     def dial(self, url, headers):
         self.dialled.append((url, headers))
@@ -230,6 +233,33 @@ async def test_the_lease_is_settled_even_if_the_connection_to_the_worker_does_no
         await browser.closed()
     assert [lease[0] for lease in stack.leases()] == ["settled"]
     wire.shut()
+
+
+@fake_clock
+async def test_a_bot_check_that_waits_does_not_hold_up_a_running_conversation(monkeypatch, stack):
+    stack.net.worker = 200
+    _, session = await stack.post()
+    over, waited, answer = threading.Event(), [], stack.net.urlopen
+
+    def slow(request, timeout):  # the bot check of another visitor is answered when the conversation is over
+        if request.full_url == gateway.SITEVERIFY:
+            waited.append(over.wait(5))
+        return answer(request, timeout)
+
+    monkeypatch.setattr(gateway, "urlopen", slow)
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))  # the loop goes on while a thread works
+    other = asyncio.ensure_future(stack.post("key-2", "robot", address="198.51.100.2"))
+    browser = Browser(stack.app)
+    browser.hello(session["ticket"])
+    await browser.speak(mic(True, True))
+    browser.text(pack_control("end"))
+    assert told(await browser.closed())[-1] == {"type": "closed", "reason": "end"}
+
+    over.set()
+    while not other.done():
+        await asyncio.sleep(0.001)
+    assert waited == [True] and other.result() == (403, {"reason": "bot"})  # it waited until the session was over
+    assert [lease[0] for lease in stack.leases()] == ["settled"]
 
 
 def test_a_websocket_anywhere_but_at_ws_is_refused_and_any_http_request_goes_to_admission(stack):
@@ -403,12 +433,13 @@ class Sweeper:
 
     def __init__(self, fails=()):
         self.reaped, self.fails, self.inbox, self.sent = [], list(fails), asyncio.Queue(), []
+        self.clock = asyncio.get_running_loop().clock  # `reap` runs in a thread, which has no loop
         self.inbox.put_nowait({"type": "lifespan.startup"})
         app = gateway.route(None, None, self.reap, b"x-forwarded-for")
         self.app = asyncio.ensure_future(app({"type": "lifespan"}, self.inbox.get, self.send))
 
     def reap(self):
-        self.reaped.append(now())
+        self.reaped.append(self.clock.now)
         if self.fails and self.fails.pop(0):
             raise sqlite3.OperationalError("the store is away")
 

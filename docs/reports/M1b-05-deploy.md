@@ -362,5 +362,5 @@ measured value, and decisions 0003 and 0012 get their final status.
 
 - Everything in "What only a deployment can show".
 - What a round trip between gateway and worker costs per frame, and what a visitor in Japan hears: M1b-07.
-- Whether the relay should move next to the engine, and whether admission needs a thread of its own: decided by
-  the numbers of M1b-07 and by "a transaction adds ... ms" above.
+- Whether the relay should move next to the engine: decided by the numbers of M1b-07. "A transaction adds ... ms"
+  above is what the relay waits on its loop, twice when a session starts and twice when it ends.

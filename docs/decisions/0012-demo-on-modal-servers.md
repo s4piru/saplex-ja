@@ -19,7 +19,8 @@
   most one container, 180 s of idle time. The gateway is the only one with `unauthenticated=True`.
 - The engine stays in the worker. The relay holds `RemoteEngine`: one WebSocket per conversation, opened in `start`
   with the Proxy Token, one request and one answer per frame, closed when the relay reports the end of the session.
-- Admission and the relay are one process with one event loop behind one address, as the page expects.
+- Admission and the relay are one process behind one address, as the page expects. The relay has the event loop;
+  admission answers each request in a thread.
 
 ## Consequences
 
@@ -29,8 +30,11 @@
   and the headers of the worker in `saplex.serve.gateway`; nothing else knows how the worker is reached.
 - Every frame pays a round trip between gateway and worker inside its 80 ms: a step takes 48.1 ms on the A10, which
   leaves about 31 ms. M1b-07 measures it. If it is not enough, the relay moves next to the engine.
-- A ledger transaction, the bot check and `warm` run on the loop of the relay and hold up a conversation for as
-  long as they wait. `scripts/smoke_deploy.py` prints what a poll costs; the remedy is a thread for admission.
+- The relay ends a conversation with `stale` when its loop is held up for 400 ms, and the bot check alone may
+  wait 3 s. On the loop, one request with an allowed `Origin` and a bad token ended the conversation of another
+  visitor (seen on the loopback interface with a bot check of 0.45 s). So admission and the sweep run in threads,
+  and one lock gives the ledger one call at a time. The relay still calls the ledger on its loop when a ticket is
+  redeemed and when a session ends; `scripts/smoke_deploy.py` prints what a transaction costs.
 - A Server does not queue. While the gateway has no container, a request gets 503 from the proxy, so the page sends
   its POST again (the request key makes that safe), or the owner keeps one gateway container running.
 

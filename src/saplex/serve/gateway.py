@@ -12,13 +12,14 @@ import asyncio
 import json
 import logging
 import math
+import threading
 from datetime import datetime, time, timedelta, timezone
 from fractions import Fraction
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from saplex.serve.admission import SESSION_S, TICKET_S, Admission
+from saplex.serve.admission import MAX_BODY_BYTES, SESSION_S, TICKET_S, Admission
 from saplex.serve.engines.remote import START_S, STEP_S, RemoteEngine
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.relay import relay_app
@@ -86,7 +87,8 @@ def build(environ, db, worker: str, engine, revision: str, usd_per_second: Fract
         return True
 
     # Limit: 60 GPU-minutes a day, as cents at the price of the host of the worker.
-    ledger = Ledger(db, Limits(day_cents=math.ceil(cents * 3600), lease_seconds=cold_s + TICKET_S + SESSION_S))
+    limits = Limits(day_cents=math.ceil(cents * 3600), lease_seconds=cold_s + TICKET_S + SESSION_S)
+    ledger = _Serial(Ledger(db, limits))
     remote = RemoteEngine(lambda: dial(worker.replace("http", "ws", 1), token), engine.name, engine.frame_samples)
     admission = Admission(
         ledger,
@@ -118,8 +120,29 @@ def build(environ, db, worker: str, engine, revision: str, usd_per_second: Fract
     return route(admission, relay, lambda: ledger.reap(now()), environ["SAPLEX_CLIENT_HEADER"].lower().encode())
 
 
+class _Serial:
+    """The ledger for the threads of the gateway: one call at a time, because the store is one connection."""
+
+    def __init__(self, ledger: Ledger) -> None:
+        self._ledger, self._lock = ledger, threading.Lock()
+
+    def __getattr__(self, name):
+        value = getattr(self._ledger, name)
+        if not callable(value):  # `limits`
+            return value
+
+        def call(*args):
+            with self._lock:
+                return value(*args)
+
+        return call
+
+
 def route(admission, relay, reap, client_header: bytes):
     """Return the ASGI app of the gateway: an HTTP request goes to `admission`, a WebSocket at /ws to `relay`.
+
+    `admission` answers each request in a thread and `reap` runs in one: what they wait for (the store, the bot
+    check, the worker) does not hold up the event loop, on which the relay paces a conversation.
 
     reap           settles the leases past their deadline; called once a minute while the server runs
     client_header  the header, in lower case, whose last entry is the address of the visitor as the proxy of the
@@ -139,7 +162,20 @@ def route(admission, relay, reap, client_header: bytes):
             if client_header not in headers:  # the names only: a value may be an address or a key
                 raise LookupError(f"no header {client_header!r} among {sorted(headers)}")
             address = headers[client_header].decode("latin-1").rpartition(",")[2].strip()
-            await admission({**scope, "client": (address, 0)}, receive, send)
+            body, more, answer = b"", True, []
+            while more and len(body) <= MAX_BODY_BYTES:  # admission refuses a longer one
+                message = await receive()
+                body, more = body + message.get("body", b""), message.get("more_body", False)
+
+            async def read() -> dict:
+                return {"type": "http.request", "body": body}
+
+            async def write(message) -> None:
+                answer.append(message)
+
+            await asyncio.to_thread(asyncio.run, admission({**scope, "client": (address, 0)}, read, write))
+            for message in answer:
+                await send(message)
         elif scope["path"] == "/ws":
             await relay(scope, receive, send)
         else:
@@ -155,7 +191,7 @@ async def _sweep(reap) -> None:
     while True:
         await asyncio.sleep(SWEEP_S)
         try:
-            reap()
+            await asyncio.to_thread(reap)
         except Exception:
             log.exception("the sweep of the ledger failed")
 
