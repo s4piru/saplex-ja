@@ -100,19 +100,21 @@ ITEMS = [("statement", "a000", False)] * 60 + [("question", "u000", False)] * 19
 def test_a_set_passes_its_gates_and_fails_each_of_them():
     manifest = [Entry("d1", "train", "u000", "f1", None), Entry("d2", "train", "u001", "f2", None)]
     assert quality.late([meta((40, 0), (60, 1)), meta((100, 1))]) == (2, 200)
-    assert quality.check_set([meta((40, 0), (60, 1)), meta((100, 1))], manifest, ITEMS) == []  # 1% late, 1.25% lost
-    assert quality.check_set([meta((40, 0), (59, 1))], manifest, ITEMS) == [
+    assert (
+        quality.check_set(quality.late([meta((40, 0), (60, 1)), meta((100, 1))]), manifest, ITEMS) == []
+    )  # 1% late, 1.25% lost
+    assert quality.check_set(quality.late([meta((40, 0), (59, 1))]), manifest, ITEMS) == [
         "1 of 99 tokens are more than one frame late"
     ]
-    leak = quality.check_set([], [*manifest, Entry("d3", "dev", "u000", "f3", None)], ITEMS)
+    leak = quality.check_set((0, 0), [*manifest, Entry("d3", "dev", "u000", "f3", None)], ITEMS)
     assert len(leak) == 1 and leak[0].startswith("speaker u000: ")
     lost = [("short", f"u{number:03d}", True) for number in range(1, 5)]  # four voices, one utterance each
-    assert quality.check_set([], manifest, ITEMS + lost) == ["5 of 84 utterances rejected (all), above 5%"]
-    assert quality.check_set([], manifest, ITEMS + [("question", "u000", True)] * 2) == [
+    assert quality.check_set((0, 0), manifest, ITEMS + lost) == ["5 of 84 utterances rejected (all), above 5%"]
+    assert quality.check_set((0, 0), manifest, ITEMS + [("question", "u000", True)] * 2) == [
         "3 of 22 utterances rejected (u000), above 10%"
     ]
     few = [*ITEMS, ("backchannel", "u001", True), ("stop_phrase", "u001", False)]  # one of two: too few to judge
-    assert quality.check_set([], manifest, few) == []
+    assert quality.check_set((0, 0), manifest, few) == []
     assert quality.rates(few) == {
         "all": [2, 82],
         "ordinary": [1, 80],

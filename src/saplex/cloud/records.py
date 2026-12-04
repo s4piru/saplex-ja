@@ -145,7 +145,8 @@ def judged(records, items) -> dict:
     metas = [one["meta"] for one in records]
     manifest = [Entry(meta.id, meta.split, meta.user_voice, meta.id, None) for meta in metas]
     lost = [(kind, voice, bool(tries[-1])) for _, kind, voice, tries in items]
-    return {"late": list(late(metas)), "set": check_set(metas, manifest, lost)}
+    counted = late(metas)
+    return {"late": list(counted), "set": check_set(counted, manifest, lost)}
 
 
 def render(result) -> str:

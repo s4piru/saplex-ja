@@ -87,6 +87,18 @@ def vocabulary() -> dict[int, bytes]:
     return tokens
 
 
+def tokenizer():
+    """The tokenizer of the thinker from the cache on the model volume, checked against the ids of this module."""
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(REPO, revision=volume.MODELS[REPO])
+    tok.padding_side = "left"  # a reply follows its prompt at once; the processor of the model pads text this way
+    special = [tok.convert_tokens_to_ids(token) for token in ("<|im_end|>", "<|endoftext|>", "<|audio_pad|>")]
+    if not tok.is_fast or len(tok) != IDS or special != [END, PAD, AUDIO]:
+        raise RuntimeError(f"the tokenizer has {len(tok)} ids and {special} for the three special tokens")
+    return tok
+
+
 def load(stand_in):
     """The thinker, its tokenizer and its feature extractor from the cache on the model volume.
 
@@ -95,18 +107,13 @@ def load(stand_in):
     code.
     """
     import torch
-    from transformers import AutoTokenizer, WhisperFeatureExtractor
+    from transformers import WhisperFeatureExtractor
     from transformers.models.qwen3_omni_moe.configuration_qwen3_omni_moe import Qwen3OmniMoeThinkerConfig
     from transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe import (
         Qwen3OmniMoeThinkerForConditionalGeneration as Thinker,
     )
 
-    revision = volume.MODELS[REPO]
-    tok = AutoTokenizer.from_pretrained(REPO, revision=revision)
-    tok.padding_side = "left"  # a reply follows its prompt at once; the processor of the model pads text this way
-    special = [tok.convert_tokens_to_ids(token) for token in ("<|im_end|>", "<|endoftext|>", "<|audio_pad|>")]
-    if not tok.is_fast or len(tok) != IDS or special != [END, PAD, AUDIO]:
-        raise RuntimeError(f"the tokenizer has {len(tok)} ids and {special} for the three special tokens")
+    revision, tok = volume.MODELS[REPO], tokenizer()
     extractor = WhisperFeatureExtractor.from_pretrained(REPO, revision=revision)
     if stand_in:
         torch.manual_seed(0)
@@ -198,10 +205,10 @@ def transcribe(thinker, tok, extractor, waves) -> list[list[int]]:
     return generate(thinker, tok, prompts, audio)
 
 
-def batched(rows, write, deadline, end=END, pad=PAD) -> tuple[list, dict]:
+def batched(rows, write, deadline, end=END, pad=PAD, most=MOST) -> tuple[list, dict]:
     """What `write` returns for `rows`, called with FIRST of them and then with batches whose size follows from the
-    GPU memory that the first batch needed, and the numbers of the step. `end` and `pad` are the ids that end and
-    fill a row: the thinker's, or those of another model."""
+    GPU memory that the first batch needed (`most` rows at most), and the numbers of the step. `end` and `pad` are
+    the ids that end and fill a row: the thinker's, or those of another model."""
     import torch
 
     cuda, started, held = torch.cuda.is_available(), time.time(), 0
@@ -211,7 +218,7 @@ def batched(rows, write, deadline, end=END, pad=PAD) -> tuple[list, dict]:
     volume.check_deadline(deadline)
     ids = write(rows[:FIRST])
     peak, total = (torch.cuda.max_memory_allocated(), torch.cuda.mem_get_info()[1]) if cuda else (0, 0)
-    size = batch_size(total - held, peak - held, len(ids), MOST)
+    size = batch_size(total - held, peak - held, len(ids), most)
     for start in range(FIRST, len(rows), size):
         volume.check_deadline(deadline)
         ids += write(rows[start : start + size])
