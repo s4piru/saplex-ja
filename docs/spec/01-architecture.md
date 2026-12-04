@@ -97,7 +97,7 @@ locks/                        code.json, models.json, prices.json
 third_party/awaken/           the authors' repository, pinned (git submodule), read-only
 reference/                    reference code from the design phase (ported by M0 tasks, then removed)
 docs/{spec,guide,logs,reports,decisions}/
-web/                          static demo site (M1b)
+web/                          static demo site (M1b); viewer/: the listening viewer of records (scripts/export_viewer.py)
 ```
 
 ## Locks
