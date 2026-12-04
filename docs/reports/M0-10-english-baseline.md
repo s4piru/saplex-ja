@@ -353,7 +353,7 @@ Other facts from the runs:
   of D are more than the 13.0 GiB that are free: the 10.6 GiB of the plan do not carry over to the real engine.
   Whether D fits is not decided by these runs. D takes the place of the authors' talker (a file of 6.45 GB; its
   share of GPU memory was not measured), and 14.9 GiB of the 127.4 are the allocator's reserve (126.5 reserved
-  against 111.58 allocated).
+  against 111.58 allocated). "The kept files, read again for the open points" takes the peak apart.
 - **Frame time.** Below a frame at the median and at p90 in every session, but 15% to 25% above the authors'
   p90 of 52.6 ms when unpaced and 24% to 37% above it at real-time pace. The gate of M6 (spec 00: p95 <= 68 ms,
   p99 < 80 ms) is met by all three unpaced sessions of the full run and by none of the three paced ones (p95
@@ -625,7 +625,11 @@ overturn every record:
   to it, sessions of 44 to 47.5 s, one day).
 - For the gate review of M0: whether candidate D fits into GPU memory next to the real engine is open. M0-13
   measured it next to 112 GiB that stand for the thinker; the authors' engine holds 127.4 GiB on the device at its
-  peak, about 15 GiB more, with 13.0 GiB free ("Reading" and "What remains unknown").
+  peak, about 15 GiB more, with 13.0 GiB free ("Reading" and "What remains unknown"). Decided: D stays the first
+  candidate of M1-14. The peak holds the authors' talker and 48.0 GB of transient for their persona of 634 tokens;
+  with D and the Japanese persona the same sum is 128.3 of 150.75 GB in its most cautious reading. The length of
+  the persona becomes part of the memory budget of spec 05, and M2-07 measures the pair
+  (`docs/decisions/0019-talker-d-memory.md`).
 
 ## What this changes
 
@@ -659,7 +663,8 @@ overturn every record:
 - Why the third start was slower, and how cold starts spread over days and hosts.
 - What the authors' talker holds on the GPU, and with it whether candidate D (16.2 GiB, M0-13) fits next to the
   real thinker at the peak of the prefill. It also depends on whether the allocator's reserve (126.5 against
-  111.58 GiB) can be used again; neither was tried.
+  111.58 GiB) can be used again; neither was tried. M2-07 measures the pair
+  (`docs/decisions/0019-talker-d-memory.md`).
 - The frame time of a session of 180 s, and of a server that no sampler runs next to.
 - Whether the stall at frame 25 is the check of the microphone, and whether the engine without the authors' server
   has it. M6 has to look before the relay's limit of 400 ms meets it.
