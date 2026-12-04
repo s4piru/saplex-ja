@@ -15,14 +15,14 @@ from saplex.text.charset import (
 )
 
 
-def test_the_allowed_set_is_jis_x_0208_kanji_and_kana_plus_eleven_marks():
+def test_the_allowed_set_is_jis_x_0208_kanji_and_kana_plus_twelve_marks():
     allowed = {c for c in map(chr, range(sys.maxunicode + 1)) if is_allowed_text(c)}
     kanji = {c for c in allowed if "一" <= c <= "鿿"}  # the block of CJK unified ideographs
     hiragana = {c for c in allowed if "ぁ" <= c <= "ゖ"}
     katakana = {c for c in allowed if "ァ" <= c <= "ヺ"}
     assert len(kanji) == 2965 + 3390  # JIS X 0208 level 1 and level 2
     assert (len(hiragana), len(katakana)) == (83, 86)  # rows 4 and 5: ぁ to ん, ァ to ヶ
-    assert allowed - kanji - hiragana - katakana == set("ー々、。！？・…〜「」")
+    assert allowed - kanji - hiragana - katakana == set("ー々〇、。！？・…〜「」")
 
 
 @pytest.mark.parametrize(
@@ -31,6 +31,7 @@ def test_the_allowed_set_is_jis_x_0208_kanji_and_kana_plus_eleven_marks():
         "京都なら、五月の下旬がおすすめです。",
         "コーヒーとヴァイオリン",
         "人々は時々そう言います",
+        "警察は一一〇番、二〇二六年",  # the zero of a number written digit by digit
         "「えっ！？」…そう・です〜",
         "痩せると腎臓に",  # kanji that the tokenizer splits into two tokens (design-plan 4.4)
         "的是",  # Chinese written with characters shared with Japanese is not caught
