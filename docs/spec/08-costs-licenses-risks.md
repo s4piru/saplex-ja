@@ -4,23 +4,31 @@
 
 | Tranche | Scope | Allowance |
 |---|---|---|
-| 1 | M0 to M2: verification, pilot data, talker v0, stages 1 and 2, baseline demo stack | about $460 |
-| 2 | Production data, first run of stages 3 and 4, talker v1, one evaluation pass | about $790 |
-| 3 | Second full training run, re-evaluation, switch-over tests | about $580 |
+| 1 | M0 to M2: verification, pilot data, talker v0, stages 1 and 2, baseline demo stack | about $470 |
+| 2 | Production data, first run of stages 3 and 4, talker v1, one evaluation pass | about $800 |
+| 3 | Second full training run, re-evaluation, switch-over tests | about $590 |
 
-Total about $1,830 expected ($1,140 to $2,630). GPU hours are projections from the paper, not measurements.
-Hourly prices used (GPU + CPU + memory, no region): H200 $5.88, B200 $8.89, A100-80 $3.58, H100 $5.18,
-RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06, A10 $1.31 (on the host of the L4, 4 cores and 16 GiB; M1b-02 measured
-the baseline on both, `docs/reports/M1b-02-baseline.md`).
+Total about $1,860 expected ($1,170 to $2,670). GPU hours are projections from the paper, not measurements.
+Hourly prices used (GPU + CPU + memory, no region): H200 $6.39 (8 cores, 128 GiB), B200 $8.89, A100-80 $3.58,
+H100 $5.18, RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06, A10 $1.31 (on the host of the L4, 4 cores and 16 GiB;
+M1b-02 measured the baseline on both, `docs/reports/M1b-02-baseline.md`).
 Each is 3600 times the per-second unit prices of `locks/prices.json` summed over the host (one GPU with the cores
 and memory given in `design-plan.md` section 10.2), rounded to the cent.
 
 The host of the H200 is measured (`docs/reports/M0-10-english-baseline.md`): 8 cores and 128 GiB, $6.39 an hour.
 Loading the thinker holds 119.5 to 120.2 GiB of host memory at its peak, 54.9 to 55.6 GiB of it anonymous, and
 keeps about 8 cores busy; a host with less memory was not tried. A job that loads the thinker alone with
-`from_pretrained` had a resident set of 119.9 GiB at its peak (`docs/reports/M0-12-japanese.md`). The totals above
-were computed with 8 cores and 64 GiB ($5.88): at $6.39 the 32 to 57 H200 hours of the plan cost $16 to $29 more,
-which the gate review of M0 puts into the totals. With 192 GiB, which no measured load needs, an H200 costs $6.90.
+`from_pretrained` had a resident set of 119.9 GiB at its peak (`docs/reports/M0-12-japanese.md`). An H200 job
+that does not load the thinker (the talker alone, M0-13) runs on 8 cores and 64 GiB, $5.88 an hour. With 192 GiB,
+which no measured load needs, an H200 costs $6.90.
+
+The totals were recomputed in the gate review of M0 (`docs/reports/M0-gate.md`, "Cost model") with the measured
+host of the H200 and with the A10 for the 20 hours of the baseline demo
+(`docs/decisions/0014-baseline-demo-gpu.md`). Before, with an H200 at $5.88 and those hours on the L4, they were
+about $1,830 expected ($1,140 to $2,630) in tranches of about $460, $790 and $580: the 32 to 57 H200 hours of
+the plan cost $16 to $29 more, the 20 hours on the A10 $5 more, and the contingency of 20% is added to both. The
+cold start is no input of these totals; it prices a visit of the demo (spec 07, "Cost model"). The planned
+amounts of the tasks (`tasks/tasks.json`) did not change with the recomputation: a task still stops at its own.
 
 ## Licenses (recheck on the model card of the revision actually used)
 
