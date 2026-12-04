@@ -112,6 +112,16 @@ def test_a_field_of_another_type_is_named(record, field):
         type(record).from_json(written(record, **{field: other}))
 
 
+@pytest.mark.parametrize(
+    ("record", "field"),
+    [pair for pair in FIELDS if pair[1] not in ("token_ids", "parent")],  # the two fields that may be null
+    ids=lambda value: value if type(value) is str else name(value),
+)
+def test_null_is_refused_where_the_spec_names_no_null(record, field):
+    with pytest.raises(ValueError, match=rf"^{name(record)}\.{field}: expected .*, got None$"):
+        type(record).from_json(written(record, **{field: None}))
+
+
 @pytest.mark.parametrize("text", ["[]", '"d3b-000123"', "null", "{", ""])
 def test_a_text_that_is_no_json_object_is_refused(text):
     with pytest.raises(ValueError, match=r"^DialogueMeta: "):
@@ -167,7 +177,12 @@ def test_what_json_would_change_cannot_be_put_into_a_record(record, field, value
     ("record", "changes", "message"),
     [
         (USER, {"role": "system"}, r"Utterance\.role: expected one of \('user', 'agent'\), got 'system'"),
-        (USER, {"kind": "greeting"}, r"Utterance\.kind: expected one of \('question', .*\), got 'greeting'"),
+        (
+            USER,
+            {"kind": "greeting"},
+            r"Utterance\.kind: expected one of \('question', 'statement', 'trailing', 'short', 'backchannel', "
+            r"'stop_phrase'\), got 'greeting'",
+        ),
         (USER, {"token_ids": [105062]}, r"Utterance\.token_ids: expected a list for the agent and None for the user"),
         (AGENT, {"token_ids": None}, r"Utterance\.token_ids: expected a list for the agent and None for the user"),
         (TIMING, {"onset_s": [0.0, 0.5, 0.31, 0.74]}, r"TokenTiming\.onset_s: expected seconds from 0 that never go"),
