@@ -69,7 +69,8 @@ finite, a list is no tuple, the keys of a dict are strings, and a NumPy number i
 
 ## Text generation
 
-- User side: Gemma 4 31B with topic, persona and style prompts; spoken Japanese, no ASCII, kanji numerals.
+- User side: Gemma 4 31B with topic, persona and style prompts; spoken Japanese, no ASCII, kanji numerals. The
+  second LLM that the plan names for 30% of the user side (`design-plan.md` section 5.2) is not chosen yet.
 - Agent side: the **frozen Qwen3-Omni thinker itself** in text mode with the Japanese persona
   (`configs/persona_ja.txt`). Save the generated token IDs; never re-tokenize the reply.
 - Filters: 1 to 2 sentences and at most 60 tokens; allowed characters only; no lists, brackets or stage
@@ -78,6 +79,74 @@ finite, a list is no tuple, the keys of a dict are strings, and a NumPy number i
   The dictionary reads 〇 as レー where it takes it for a digit (一一〇番 gives イチイチレーバン) and gives it no
   reading where it takes it for a symbol (それは〇です); the reading of such a number (ひゃくとおばん) is fixed
   at script time like that of every number (`docs/decisions/0015-zero-in-charset.md`).
+
+`saplex.datagen.filters.accept_reply(text, token_ids, spec)` applies the filter to one reply and returns
+`(kept, reason)`. `spec` is a `ReplySpec`: the ordinary tokens of the thinker by ID
+(`saplex.text.mask.token_bytes`) and the replies kept so far. A reply is compared with the rules in this order,
+and `reason` names the first one it breaks (empty if it breaks none):
+
+| Reason | Rule |
+|---|---|
+| `special_token` | every ID is an ordinary token: the end of the turn is stripped before the reply is saved, and no other chat special token and no row of the LM head without a token is among the IDs |
+| `tokens` | at most 60 IDs |
+| `token_ids` | the bytes of the IDs are the UTF-8 of the text: nothing was tokenized again or normalized, and the last ID leaves no character open |
+| `list_or_bracket` | no line starts with a list marker (a bullet, or a number with a stop) and the text has no bracket; 「」 are quotation marks of the allowed set. A stage direction is caught here by its brackets or below by its characters |
+| `characters` | allowed characters only (`saplex.text.charset`), and kana wherever there is kanji: Chinese text can be written with allowed characters alone |
+| `sentences` | 1 or 2 sentences, counted as the parts between 。！？ that have more than punctuation |
+| `duplicate` | not the text of a kept reply, both as `saplex.text.cer.normalize` gives them |
+| `opening` | at most 3 kept replies start with the same 12 IDs. The plan gives the 12 and no count: 3 is a starting value |
+
+`accept_reply` counts nothing. `keep_reply(text, token_ids, spec)` counts a reply once it is kept, so a reply
+that is dropped after the filter (for its reading) does not count against the two rules on duplicates.
+
+### Scripts
+
+`saplex.datagen.textgen` writes the scripts; `scripts/generate_text.py` runs it on one GPU that holds both models
+(`docs/decisions/0028-text-generation-job.md`, measured in `docs/reports/M1-02-textgen.md`).
+
+- A script is one dialogue: 4 to 8 exchanges, the user first. Its role, its topic, its register and the kind of
+  each user utterance are drawn from the lists of `saplex.datagen.prompts` with the seed of the run and the number
+  of the script: question 45%, statement 25%, trailing 15%, short 15%, and no short reaction as the opening.
+  Every Japanese text that a model is shown is in `prompts`, and none shows a character that an utterance may
+  not have (a model copies the spelling it sees).
+- **Script family.** The id of a script family is `<run id>-<number of the script in its run, four digits>`, for
+  example `20261204T010203Z-0007`. The script as it was written is the family; a variant that is derived from
+  its text keeps the id (`check_splits` below compares it).
+- **User.** `google/gemma-4-31B-it`, sampled as its model card says (temperature 1.0, top-p 0.95, top-k 64), with
+  thinking off and at most 96 new tokens. The system message gives the role, the topic and the register; the user
+  message gives the dialogue so far and the kind of the next utterance. An utterance is kept unless it did not
+  end within the limit (`cut`), is empty (`empty`) or has a character outside the allowed set (`characters`: a
+  letter, a digit, a bracket, a line break).
+- **Agent.** The frozen thinker under the persona, with the whole dialogue so far as its prompt. An earlier reply
+  enters the prompt as the IDs that were saved for it. Sampling: temperature 0.7, top-p 0.9, no top-k (the value
+  0, because the library would otherwise keep the 50 most likely IDs), the content mask on, at most 61 new tokens
+  (a reply that has not ended by then breaks the rule `tokens`). The saved IDs are the row before `<|im_end|>`;
+  the text is the bytes of these IDs, and the job stops if the tokenizer decodes them to anything else.
+- **Readings.** `saplex.datagen.readings.spans` finds, with the dictionary, the parts of an utterance that the
+  dictionary misreads: the runs of numerals with their counters (so also dates and times) and the proper names
+  with the nouns and suffixes that follow them. Gemma is asked, without sampling, how each is read in its
+  sentence, one line `<span>：<kana>` per span. The answer is used only if it has exactly these lines in their
+  order and every reading is kana with a plausible length (between half and twice plus two of the morae of the
+  dictionary's reading; the lower bound leaves out the two morae of レー that the dictionary gives each 〇, so
+  that 一〇〇〇円 may be センエン). `Utterance.reading` is the reading of the dictionary with these readings in their
+  places, in katakana, long vowels as the dictionary gives them. An utterance is not kept (`reading`) if the
+  answer cannot be used, if a 〇 stands outside every span, or if a word is left without kana. No program
+  checks that a reading is the right one: the job writes every span with the generator's reading and the
+  dictionary's to `readings.jsonl` for a reader.
+- An utterance that is not kept is written again, 5 times in all; a script that still has none ends unfinished
+  and is not written. A reply counts against the rules `duplicate` and `opening` over the whole run.
+- **Fields.** `Utterance.voice` is the empty string until the synthesis (M1-04) gives the utterance a voice.
+  `kind` of a user utterance is the kind that was drawn for it (what the simulator was asked for; nothing checks
+  that it wrote that). `kind` of a reply is `question` if it ends with ？ and `statement` otherwise.
+  `backchannel` and `stop_phrase` are written by the timeline composer, not here.
+- **Seeds.** Every call of `generate` has its own seed, `1000000 * <seed of the run> + <number of the call>`,
+  recorded with its step and its rows. Rows of one batch influence each other's sampling, so a run is repeated
+  only as a whole, on the same GPU and versions.
+- **Files** on the volume of the runs, below `/runs/M1-02/<run id>/`: `attempt` (the marker),
+  `scripts/<family>.jsonl` (one `Utterance` a line, user and agent in turn), `readings.jsonl`, `result.json` (the
+  numbers of the report, the revisions of both models and of the code, the versions, the sampling) and
+  `record.json` (every script as drawn, every call with its seed, every utterance that was not kept with its
+  reason).
 
 ## Alignment and token onsets
 
