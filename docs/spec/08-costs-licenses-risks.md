@@ -56,7 +56,8 @@ This project's authors are not lawyers. The human confirms every license before 
 ## Human checkpoints (only the owner; handed over as `docs/guide/AUTOPILOT.md` says)
 
 1. Before M0-09: provider account, tokens, workspace budgets; confirm the terms of every model to download.
-2. M0-10, M1-03, M1-14, M2-08 and every gate review: listening.
+2. M0-10, M1-03, M1-14, M2-08 and every gate review: listening. M0-10 is closed: the owner decided not to listen,
+   and a recognizer stands in (`docs/reports/M0-10-english-baseline.md`).
 3. Before each tranche: approve the gate review and the planned spend.
 4. Before any public deployment (M1b-05, M1b-08, M6-01, M6-04): approve the page text, limits and the model named on it.
 5. Any recording of volunteers: written consent with scope (training, evaluation, public playback).
