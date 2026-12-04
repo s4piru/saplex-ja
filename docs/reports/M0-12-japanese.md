@@ -35,7 +35,9 @@ the replies").
   `dba2e11b7b1365360a5f1f31a97cd83410760b9071734c0376d896428c299882`. 200 clips of its test split:
   the rows of `test.tsv` in the order of `sha256("M0-12:" + path)`, the first row of every speaker, the first 200
   of these. So no speaker has two clips.
-- Text: `configs/persona_ja.txt` (the draft of design-plan Appendix A, 287 tokens),
+- Text: `configs/persona_ja.txt` as it was at commit `73445e6` (the draft of design-plan Appendix A, 287 tokens,
+  SHA-256 `6c2de0e2...`; it wrote `AI` in Latin letters, and the file was reworded after the probe, see "Open
+  points and their decisions"),
   `tests/fixtures/probe_ja_messages.txt` (200 user messages, ten themes of twenty) and
   `tests/fixtures/probe_ja_questions.txt` (50 questions whose answers need a proper name or a number). The
   messages were written for this task and have only characters of the allowed set, as speech has no letters or
@@ -371,8 +373,8 @@ several rows; 294 disallowed characters in all):
 - **Digits** stand in times, dates and amounts (「1月7日」, 「約1000倍」, 「100％」), while other replies write
   the same kind of number in kanji (「約八十度」): the persona's rule is followed often, not always.
 - **Latin letters** are names of products and languages (`Python`, `iMovie`, `LED`, `SNS`) and the word `AI`.
-  The persona itself writes `AI` in Latin letters twice while it forbids the alphabet; 2 of the 8 replies of step
-  2 with a Latin letter have no other.
+  The persona of the probe itself wrote `AI` in Latin letters twice while it forbade the alphabet; 2 of the 8
+  replies of step 2 with a Latin letter have no other.
 - **The persona alone does not keep the characters in the set**: 46 of 200 replies (23.0%) break its rule.
 - **For the reply filter of design-plan 5.2** (allowed characters only, one or two sentences, at most 60
   tokens): 142 of the 200 replies pass the three conditions, 156 if blanks are dropped first; 24 replies have
@@ -512,11 +514,15 @@ overturn every one of them.
   could deliver.
 - **The default of `content_mask`** is on by the rule, and the specs say so now. The owner may decide against the
   rule; the facts for that are under "The decision" and "Step 3: what the mask costs".
-- **The persona.** The rule of design-plan 11.2 (P0-6) asks for no revision: 2.0% of the replies of step 2 have
-  Chinese text, below 5%. Three observations may still be worth one: the persona writes `AI` in Latin letters
-  while it forbids them, 23.0% of the replies break its rule on characters, and 24 of 200 replies are longer than
-  the two sentences it allows. The persona becomes part of the trained prompt (design-plan Appendix A), and no
-  training reply has been generated yet.
+- **The persona writes エーアイ** where it wrote `AI` (`docs/decisions/0016-persona-writes-ai-in-katakana.md`):
+  two words in two lines of `configs/persona_ja.txt` and of design-plan Appendix A, 293 tokens instead of 287.
+  Every number of this report was measured with the earlier wording, and no reply was written with the new one.
+  The thinker copies the spelling it is shown: `AI` in replies 9 and 199, which repeat the persona, エーアイ in
+  replies 8 and 125, whose user message wrote it so; no reply writes 人工知能, and none of the 100 answers of
+  step 3 names itself. No native speaker checked the new wording. Nothing else of the persona is changed: the
+  rule of design-plan 11.2 (P0-6) asks for no revision (2.0% of the replies of step 2 have Chinese text, below
+  5%), and the two other observations (23.0% of the replies break its rule on characters, 24 of 200 are longer
+  than two sentences) are what the content mask and the reply filter of design-plan 5.2 are for.
 - **The zero 〇 is allowed** (`docs/decisions/0015-zero-in-charset.md`). The probe ran without it and its tables
   stay as measured. Recomputed from `replies.json` and `questions.json` with 〇 in the set, not run again: step 2
   is unchanged (no reply has 〇); in step 3, 11 of the 50 answers without the mask have a disallowed character
