@@ -623,6 +623,11 @@ overturn every record:
   engine is first measured in M2-07 and judged through the relay in M6-01
   (`docs/decisions/0018-frame-time-gate.md`). The limits above apply (the authors' server, a sampler running next
   to it, sessions of 44 to 47.5 s, one day).
+- The late frames two seconds into every paced session (one of 219 to 392 ms; above 80 ms they sum to 188.6 to
+  405.5 ms) against the relay's limit of 400 ms. Decided: nothing changes in the relay. The offline sessions drive
+  the same engine without the authors' server and have no such frames, and the microphone check that the reading
+  points to lives in that server only. M2-07 reports the largest step of our engine and moves what is slow once
+  into `open` or `start`; M6-01 measures the lateness through the relay (`docs/decisions/0020-late-frame.md`).
 - For the gate review of M0: whether candidate D fits into GPU memory next to the real engine is open. M0-13
   measured it next to 112 GiB that stand for the thinker; the authors' engine holds 127.4 GiB on the device at its
   peak, about 15 GiB more, with 13.0 GiB free ("Reading" and "What remains unknown"). Decided: D stays the first
@@ -666,8 +671,9 @@ overturn every record:
   111.58 GiB) can be used again; neither was tried. M2-07 measures the pair
   (`docs/decisions/0019-talker-d-memory.md`).
 - The frame time of a session of 180 s, and of a server that no sampler runs next to.
-- Whether the stall at frame 25 is the check of the microphone, and whether the engine without the authors' server
-  has it. M6 has to look before the relay's limit of 400 ms meets it.
+- Whether the stall at frame 25 is the check of the microphone. The offline sessions, which drive the engine
+  without the authors' server, do not have it ("The kept files, read again for the open points"); whether our own
+  engine has it is for M2-07 and M6-01 to see (`docs/decisions/0020-late-frame.md`).
 - Why the unpaced session was 3.6 to 5.5 ms faster at the median than the paced one in the three starts of the
   full run and not in the smoke start.
 - Whether the link to `libcuda` that the wrapper prepares was needed: the compilation worked, and whether the link

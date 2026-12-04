@@ -184,7 +184,9 @@ class StepOut:
 ```
 
 Adapters: `fake` (tests), `llm_jp_moshi` (baseline, M1b), `paper_ja` (M6, wraps the authors' engine with the
-Japanese profile). `start` must leave no state from the previous conversation (a test asserts it).
+Japanese profile). `start` must leave no state from the previous conversation (a test asserts it). What an engine
+does slowly once (a compilation, a lazy import, the first step of a kind), it does in `open` or `start`, before the
+relay sends `ready`: the relay gives a slow early step no grace (`docs/decisions/0020-late-frame.md`).
 
 `llm_jp_moshi` is `LlmJpMoshiEngine(root)`: `root` is the directory with the files of `llm-jp/llm-jp-moshi-v1`, and
 `open` needs the extra `moshi` (`moshi==0.2.13`), which nothing else in `saplex.serve` imports. The `token` of a
