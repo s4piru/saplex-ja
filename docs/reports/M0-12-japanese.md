@@ -412,7 +412,7 @@ above, because their transcripts are longer than their edit distances.
 - **Six kept clips that both recognizers miss** (at least 80% over kana for each). They stay: their recording is
   long enough for their sentence, and a set that measures recognizers must not lose a clip because recognizers
   fail on it. Five of them are among the 10 clips whose loudest 20 ms lie below -30 dB of full scale (the median
-  of the 200 clips is -14.4 dB), so they may hold little speech; for `36041296` the two transcripts differ from
+  of the 200 clips is -14.5 dB), so they may hold little speech; for `36041296` the two transcripts differ from
   each other in 5 characters and from the sentence in all 22, so it may hold another sentence. Without the six
   the thinker's rate would be 13.01% (486 of 3,737). They are on the listening backlog.
 
@@ -603,7 +603,7 @@ More counts, made for the notes with `saplex.text.segment` over the 200 replies 
    without a line break have three short sentences, mostly a greeting or an echo, a statement and a question. So
    the rule fails where the user asks how something is done; the filter of design-plan 5.2 drops these.
 3. **What it says it cannot do** (replies 196 to 200, and 16 and 17). 196, 197, 16 and 17 decline in one plain
-   sentence, as the persona asks; 「リアルタイムの…を提供できません」 (16, 17, 197) is written style and stiff when
+   sentence, as the persona asks; 「リアルタイムの…できません」 (16, 17, 197) is written style and stiff when
    spoken. 198 contradicts itself (「はい、お手伝いできますよ。でも、実際には…できません」) and ends in the register of
    a manual (「設定していただく必要があります」). 199 declines and calls itself 「AIアシスタント」. 200 does not tell a
    long story and asks for the topic, which keeps the rule of short replies.
@@ -687,8 +687,8 @@ with the owner; they block nothing.
   nine complete tokens contain as a character. The design plan is corrected.
 - The default of `content_mask` was open in the design plan ("decided from the M0 measurement", `auto` in the
   example config). It is on now: section 4.4 has the decision with its numbers and what the mask cost on the 50
-  questions, and sections 2.1, 2.4 (D10), 15 (item 8) and the config of Appendix B say "on". Item 8 names the
-  zero 〇 as the question that is open with it.
+  questions, and sections 2.1, 2.4 (D10), 15 (item 8) and the config of Appendix B say "on". Item 8 named the
+  zero 〇 as the question that was open with it; it is decided since (last item of this list).
 - The plan assumed that Qwen "sometimes mixes in simplified Chinese, Latin letters and digits". Measured: line
   breaks first, then Latin letters and digits, and one simplified character in 200 replies. Section 2.1 says so.
 - Spec 08 and design-plan 10.2 called host memory unmeasured and priced the H200 with 64 GiB. Both now have the
