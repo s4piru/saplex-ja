@@ -16,6 +16,8 @@ CONJUNCTION, INTERJECTION, PREFIX = "接続詞,*,*,*", "感動詞,一般,*,*", "
 PARTICLE, AUXILIARY, SUFFIX = "助詞,格助詞,*,*", "助動詞,*,*,*", "接尾辞,名詞的,一般,*"
 COMMA, SYMBOL, BLANK = "補助記号,読点,*,*", "記号,一般,*,*", "空白,*,*,*"
 DEPENDENT_VERB, DEPENDENT_ADJECTIVE = "動詞,非自立可能,*,*", "形容詞,非自立可能,*,*"
+CONJUNCTIVE = "助詞,接続助詞,*,*"
+TE, DE, TO, CASE_DE = ("て", CONJUNCTIVE), ("で", CONJUNCTIVE), ("と", CONJUNCTIVE), ("で", PARTICLE)
 
 # 京都なら、五月の下旬が
 KYOTO = [
@@ -29,9 +31,10 @@ KYOTO = [
 ]
 
 
-def row(*pos):
-    """One-character morphemes with the given parts of speech."""
-    return [Morph("x", i, i + 1, p, "x") for i, p in enumerate(pos)]
+def row(*words):
+    """One-character morphemes: a word is a part of speech (written x) or a pair of surface and part of speech."""
+    pairs = [word if isinstance(word, tuple) else ("x", word) for word in words]
+    return [Morph(surface, i, i + 1, pos, "x") for i, (surface, pos) in enumerate(pairs)]
 
 
 def test_analyse_gives_surface_offsets_part_of_speech_and_reading():
@@ -89,20 +92,46 @@ def test_particles_auxiliaries_suffixes_and_punctuation_attach_to_the_unit_befor
         ((VERB, NOUN), {0, 1}),  # 降る 雨
         ((PRONOUN, NOUN), {0, 1}),  # 私 自身: a pronoun is not a noun here
         ((ADVERB, ADVERB), {0, 1}),  # もう 少し: only nouns form compounds
-        ((VERB, PARTICLE, DEPENDENT_VERB, AUXILIARY), {0}),  # 晴れ て い ます
-        ((VERB, DEPENDENT_VERB), {0}),  # 飲み すぎる
+        ((VERB, TE, DEPENDENT_VERB, AUXILIARY), {0}),  # 晴れ て い ます: a dependent verb after て
+        ((VERB, DE, DEPENDENT_VERB), {0}),  # 読ん で いる: or after で
+        ((VERB, TE, DEPENDENT_ADJECTIVE), {0}),  # 見 て ほしい
+        ((VERB, DEPENDENT_VERB), {0}),  # 飲み すぎる: or right after a verb
         ((VERB, DEPENDENT_ADJECTIVE), {0}),  # 住み よい
-        ((ADJECTIVE, DEPENDENT_VERB), {0}),  # 暗く する
-        ((NOUN, AUXILIARY, DEPENDENT_VERB), {0}),  # 楽 に なる
-        ((VERB, PARTICLE, VERB), {0, 2}),  # 歩い て 帰る: a verb that is not dependent
-        ((NOUN, DEPENDENT_VERB), {0, 1}),  # 確認 する: dependent only after a particle, verb, adjective or auxiliary
+        ((ADJECTIVE, DEPENDENT_VERB), {0}),  # 暗く する: or right after an adjective
+        ((NOUN, AUXILIARY, DEPENDENT_VERB), {0}),  # 楽 に なる: or right after an auxiliary
+        ((VERB, TE, VERB), {0, 2}),  # 歩い て 帰る: a verb that is not dependent
+        ((NOUN, PARTICLE, DEPENDENT_VERB), {0, 2}),  # 習慣 に する: after any other particle it is the predicate
+        ((VERB, PARTICLE, DEPENDENT_VERB), {0, 2}),  # 見 に 行く
+        ((VERB, TO, DEPENDENT_ADJECTIVE), {0, 2}),  # 洗う と いい: a conjunctive particle other than て and で
+        ((NOUN, CASE_DE, DEPENDENT_VERB), {0, 2}),  # 駅 で 見る: で as a case particle
+        # 行っ て も いい: not right after て, so it is cut. This follows option B as worded and goes against the
+        # label convention (うかがってもよろしい is one bunsetsu).
+        ((VERB, TE, PARTICLE, DEPENDENT_ADJECTIVE), {0, 3}),
+        ((NOUN, DEPENDENT_VERB), {0, 1}),  # 確認 する: never after a noun
         ((ADVERB, DEPENDENT_ADJECTIVE), {0, 1}),  # とても いい
         ((NOUN, COMMA, NOUN), {0, 2}),  # 肉 、 魚: nothing attaches across punctuation
-        ((VERB, PARTICLE, COMMA, DEPENDENT_VERB), {0, 3}),  # 歩い て 、 見る
+        ((VERB, TE, COMMA, DEPENDENT_VERB), {0, 3}),  # 歩い て 、 見る
     ],
 )
 def test_exceptions_that_attach_to_the_unit_before(pos, starts):
     assert bunsetsu_starts(row(*pos)) == starts
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "映画を|見に|行く",  # the four examples of issue #28: after a case particle the word is the predicate
+        "習慣に|する",
+        "三十分も|あれば",
+        "寒くなって",  # but なる right after an adjective still attaches, against the hand label 寒く|なって
+        "晴れています",
+        "読んでいる",
+        "東京で|見る",
+    ],
+)
+def test_a_dependent_verb_attaches_only_after_te_or_an_inflected_word(label):
+    units = label.split("|")
+    assert bunsetsu_starts(analyse("".join(units))) == {0, *accumulate(len(u) for u in units[:-1])}
 
 
 def test_bunsetsu_starts_are_char_offsets():
@@ -119,7 +148,7 @@ def test_boundary_f1_on_the_hand_labelled_sentences():
         gold = set(accumulate(len(u) for u in units[:-1]))  # every start but the first, which is no boundary
         found = bunsetsu_starts(analyse("".join(units))) - {0}
         hit, extra, missed = hit + len(found & gold), extra + len(found - gold), missed + len(gold - found)
-    assert 2 * hit / (2 * hit + extra + missed) >= 0.90
+    assert 2 * hit / (2 * hit + extra + missed) >= 0.95
 
 
 def test_candidates_are_tier_1_at_a_bunsetsu_start_and_tier_2_at_another_morpheme():
