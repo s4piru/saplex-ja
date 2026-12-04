@@ -22,10 +22,10 @@ const SERVER = "http://127.0.0.1:8001";
 const SITE_KEY = "";
 const TURNSTILE = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 const POLL_MS = 2000; // between two requests to admission
-// A POST without an answer is sent again this often. While the gateway has no container, the proxy in front of it
-// answers 503 without the headers that let the page read an answer, so `fetch` fails as it does without a network.
-// The deployment gives a container of the gateway 60 s to start: 30 times POLL_MS.
-const RETRIES = 30;
+// A POST without an answer is sent again until this long after the first one. While the gateway has no container,
+// the proxy in front of it answers 503 without the headers that let the page read an answer, so `fetch` fails as it
+// does without a network. The deployment gives a container of the gateway 60 s to start.
+const RETRY_MS = 60000;
 
 async function admission(method, id, request) {
   const response = await fetch(`${SERVER}/api/session${id ? `/${id}` : ""}`, {
@@ -178,13 +178,15 @@ async function botToken() {
  * Every POST has the same request key, so admission answers them all with one session. */
 async function post() {
   const key = crypto.randomUUID();
-  for (let left = RETRIES; ; left -= 1) {
+  let until; // performance.now() at the end of the time for a POST that has no answer
+  for (;;) {
     const bot = await botToken().catch(() => finish("closed", "bot")); // no widget, or it did not pass the visitor
     if (over()) return;
     try {
       return await admission("POST", "", { key, bot });
     } catch (error) {
-      if (!(error instanceof TypeError) || !left) throw error; // an answer with a status is final, and so is the bound
+      until ??= performance.now() + RETRY_MS;
+      if (!(error instanceof TypeError) || performance.now() >= until) throw error; // an answer with a status is final
     }
     if (over()) return;
     if (state !== "starting") show("starting"); // most likely the gateway starts

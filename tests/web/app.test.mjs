@@ -391,21 +391,29 @@ test("while the gateway does not answer, the POST goes again every 2 s with its 
   assert.deepEqual([open(world).sent, shown(world), world.micStopped], [[hello("T8")], ["starting"], false]);
 });
 
-test("a gateway that never answers: 31 POSTs with one key, 2 s apart, then the page ends as connection", async (t) => {
-  const waits = timers(t);
-  const world = await visit(t, Array(40).fill(NONE));
-  const started = start(world);
-  for (let sent = 1; sent <= 30; sent += 1) {
-    await settle();
-    assert.deepEqual([world.requests.length, waits.length, shown(world)], [sent, sent, ["starting"]]);
-    waits.at(-1)[1]();
-  }
-  await started;
-  assert.deepEqual([world.requests.length, new Set(world.requests.map(String)).size], [31, 1]);
-  assert.deepEqual([waits.length, new Set(waits.map(([ms]) => ms))], [30, new Set([2000])]);
-  assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "connection"]]);
-  assert.deepEqual(world.sockets, []);
-});
+// The second case is a page whose POSTs are 4 s apart, as when a token of the bot check takes 2 s.
+for (const [apart, last] of [
+  [2000, 31],
+  [4000, 16],
+]) {
+  const title = `a gateway that never answers, POSTs ${apart} ms apart: ${last} with one key in 60 s`;
+  test(`${title}, then the page ends as connection`, async (t) => {
+    const waits = timers(t);
+    const world = await visit(t, Array(40).fill(NONE));
+    const started = start(world);
+    for (let sent = 1; sent < last; sent += 1) {
+      await settle();
+      assert.deepEqual([world.requests.length, waits.length, shown(world)], [sent, sent, ["starting"]]);
+      world.now += apart;
+      waits.at(-1)[1]();
+    }
+    await started;
+    assert.deepEqual([world.requests.length, new Set(world.requests.map(String)).size], [last, 1]);
+    assert.deepEqual([waits.length, new Set(waits.map(([ms]) => ms))], [last - 1, new Set([2000])]);
+    assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "connection"]]);
+    assert.deepEqual(world.sockets, []);
+  });
+}
 
 test("an answer with a status that is not JSON is not asked for again: the page ends as connection", async (t) => {
   const waits = timers(t);

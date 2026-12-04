@@ -321,12 +321,12 @@ check, and not before the visitor presses start (see "Bot check" below).
   server whose bot check is a stand-in; the gateway of a deployment refuses the empty token.
 - **A POST without an answer.** While the gateway has no container, the proxy of the provider answers 503 without
   the CORS headers, so the `fetch` of the page fails as it does without a network, and the page cannot tell the two
-  apart. It shows `starting` and sends the POST again 2 s later, with the same request key and a new token, at most
-  30 times: the deployment gives a container of the gateway 60 s to start. Then the visit ends as `connection`. An
-  answer with a status is final: a refusal shows as `closed`, and an answer that is not JSON ends the visit as
-  `connection`. A visitor who cancels meanwhile sends nothing more. If one of the POSTs did reach admission, the
-  page has no `id` to give up, and that session ends as one whose browser has gone: after 30 s in the queue, or at
-  the deadline of its lease.
+  apart. It shows `starting` and sends the POST again 2 s later, with the same request key and a new token, until
+  60 s have passed since the first POST without an answer: the deployment gives a container of the gateway 60 s to
+  start. Then the visit ends as `connection`. An answer with a status is final: a refusal shows as `closed`, and an
+  answer that is not JSON ends the visit as `connection`. A visitor who cancels meanwhile sends nothing more. If
+  one of the POSTs did reach admission, the page has no `id` to give up, and that session ends as one whose browser
+  has gone: after 30 s in the queue, or at the deadline of its lease.
 - **No sample gallery yet.** The gallery that Components and the admission sequence give the static site is not on
   the page: no sample exists and no task builds one, so `closed` shows the reason and nothing else.
 
