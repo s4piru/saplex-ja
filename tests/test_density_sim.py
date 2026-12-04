@@ -160,7 +160,8 @@ def test_simulate_counts_what_the_planner_did(token_spans, lines, rate, expected
 
 
 # The numbers that reference/density/density_sim.py gave for the same fake tokenizers, rates and seed before this
-# script replaced it (docs/logs/M0-07.md).
+# script replaced it (docs/logs/M0-07.md), except the groups, the tier-1 and tier-2 counts and the pauses: the rule
+# for dependent verbs changed after it (issue #28, docs/logs/M0-06.md), which adds 41 bunsetsu starts.
 @pytest.mark.parametrize(
     ("token_spans", "rate", "expected"),
     [
@@ -171,14 +172,14 @@ def test_simulate_counts_what_the_planner_did(token_spans, lines, rate, expected
                 "rejected": 3,
                 "seconds": pytest.approx(484.1397057),
                 "tokens": 978,
-                "groups": 448,
+                "groups": 451,
                 "late": Counter({0: 978}),
                 "advance": {"p50": 4, "p90": 10, "p99": 19, "max": 23},
-                "tier1": 143,
+                "tier1": 157,
                 "tier1_dropped": 0,
-                "tier2_used": 217,
+                "tier2_used": 206,
                 "pauses": Counter(
-                    {2: 4, 3: 34, 4: 19, 5: 30, 6: 18, 7: 41, 8: 27, 9: 26, 10: 26, 11: 25, 12: 21, 13: 89}
+                    {2: 5, 3: 37, 4: 20, 5: 32, 6: 17, 7: 39, 8: 26, 9: 26, 10: 26, 11: 25, 12: 21, 13: 89}
                 ),
                 "ss_se": 13,
                 "chained": 76,
@@ -191,20 +192,20 @@ def test_simulate_counts_what_the_planner_did(token_spans, lines, rate, expected
                 "rejected": 3,
                 "seconds": pytest.approx(297.4693601),
                 "tokens": 2840,
-                "groups": 260,
+                "groups": 266,
                 "late": Counter({0: 2632, 1: 162, 2: 46}),
                 "advance": {"p50": 0, "p90": 3, "p99": 5, "max": 6},
-                "tier1": 494,
-                "tier1_dropped": 323,
+                "tier1": 534,
+                "tier1_dropped": 357,
                 "tier2_used": 1,
-                "pauses": Counter({0: 88, 1: 34, 2: 19, 3: 10, 4: 9, 5: 7, 6: 3, 7: 2}),
+                "pauses": Counter({0: 93, 1: 35, 2: 20, 3: 9, 4: 9, 5: 7, 6: 3, 7: 2}),
                 "ss_se": 0,
                 "chained": 0,
             },
         ),
     ],
 )
-def test_simulate_on_the_91_sentences_gives_the_numbers_of_the_reference_script(token_spans, rate, expected):
+def test_simulate_on_the_91_sentences(token_spans, rate, expected):
     assert simulate(token_spans, SENTENCES, rate, random.Random(0)) == expected
 
 
@@ -237,7 +238,7 @@ def test_report_has_the_density_line_and_a_row_for_each_rate():
     assert lines[1:4] == ["", *HEADER.splitlines()]
     assert [row.split(" | ")[0] for row in lines[4:]] == ["| 6.5", "| 7.5", "| 8.5", "| 9.5"]
     assert lines[5] == (
-        "| 7.5 | 0.93 | 2.18 | 100.00% / 0.00% / 0.00% | 4 / 10 / 19 / 23 | 0.0% (0/143) | 217 | 13 / 76 (of 360) "
+        "| 7.5 | 0.93 | 2.17 | 100.00% / 0.00% / 0.00% | 4 / 10 / 19 / 23 | 0.0% (0/157) | 206 | 13 / 76 (of 363) "
         "| 3/91 | 3 to 13 |"
     )
 

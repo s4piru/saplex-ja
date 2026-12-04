@@ -31,7 +31,7 @@ def analyse(text) -> list[Morph]:
 
 def bunsetsu_starts(morphs) -> set[int]:
     """Char offsets at which a bunsetsu starts: a content word or a prefix, with the exceptions of 4.3.2."""
-    starts, before = set(), None
+    starts, before, te = set(), None, False
     for m in morphs:
         pos, sub = m.pos.split(",")[:2]
         if before is None or pos == "接頭辞":
@@ -40,11 +40,12 @@ def bunsetsu_starts(morphs) -> set[int]:
             pos in CONTENT
             and before != "接頭辞"  # a word right after a prefix
             and not pos == before == "名詞"  # compound noun
-            # dependent verb or adjective after a particle, verb, adjective or auxiliary: -te iru, -te miru, -te hoshii
-            and not (sub == "非自立可能" and before in ("助詞", "動詞", "形容詞", "助動詞"))
+            # dependent verb or adjective after て or で (-te iru, -te miru, -te hoshii) or right after a verb,
+            # adjective or auxiliary (nomi-sugiru, kuraku suru); after another particle it starts a unit (mi ni iku)
+            and not (sub == "非自立可能" and (te or before in ("動詞", "形容詞", "助動詞")))
         ):
             starts.add(m.start)
-        before = pos
+        before, te = pos, sub == "接続助詞" and m.surface in ("て", "で")
     return starts
 
 
