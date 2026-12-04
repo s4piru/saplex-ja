@@ -52,16 +52,17 @@ class Script:
     turns: list[Utterance] = field(default_factory=list)  # user, agent, user, ...
 
 
-def draw(run_id, seed, count) -> list[Script]:
+def draw(run_id, seed, count, single=False) -> list[Script]:
     """`count` scripts without their turns: role, topic, register, the number of exchanges and the kind of each
-    user utterance, drawn with `seed` and the number of the script. A script does not open with a short reaction."""
+    user utterance, drawn with `seed` and the number of the script. A script does not open with a short reaction.
+    With `single` a script is one question and its answer (the single-turn sets)."""
     names = list(prompts.KINDS)
     shares = [share for share, _ in prompts.KINDS.values()]
     scripts = []
     for number in range(count):
         rng = random.Random(f"{seed}:{number}")
         drawn = [rng.choice(texts) for texts in (prompts.PERSONAS, prompts.TOPICS, prompts.STYLES)]
-        kinds = rng.choices(names, shares, k=rng.randint(*EXCHANGES))
+        kinds = ["question"] if single else rng.choices(names, shares, k=rng.randint(*EXCHANGES))
         while kinds[0] == "short":
             kinds[0] = rng.choices(names, shares)[0]
         scripts.append(Script(f"{run_id}-{number:04d}", *drawn, kinds))
@@ -288,8 +289,8 @@ def save(out, scripts, rows, result, record):
         Path(out, f"{name}.json").write_text(json.dumps(content, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def run(out, commit, deadline, lock, persona, code, count, seed, stand_in) -> dict:
-    """Write `count` scripts and return the numbers of the run.
+def run(out, commit, deadline, lock, persona, code, count, seed, stand_in, single=False) -> dict:
+    """Write `count` scripts (`single`: of one question and its answer) and return the numbers of the run.
 
     `persona` is the system message of the thinker, `code` the commit of the checkout that started the job, `lock`
     the lock file of the models. Below `out` the run leaves the files of `save`: the scripts, the readings that
@@ -342,7 +343,7 @@ def run(out, commit, deadline, lock, persona, code, count, seed, stand_in) -> di
             steps[step][name] = max(before, value) if name in ("batch", "peak") else before + value
         return ids
 
-    scripts = draw(Path(out).name, seed, count)
+    scripts = draw(Path(out).name, seed, count, single)
     counts, rejects, rows = dialogues(scripts, persona, tokens, tok, gtok, write)
     done = list(filter(finished, scripts))
     versions = {"CUDA": torch.version.cuda, "Unicode": unicodedata.unidata_version}

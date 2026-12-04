@@ -4,7 +4,8 @@ composed, encoded with Mimi and packed into a shard.
 `plan` gives the dialogues to the synthesis of `saplex.cloud.tts_bakeoff`; `build` reads what its jobs and the
 second hearing (`saplex.cloud.onsets`) left and makes the records. A dialogue ends before the first exchange with
 a clip that does not pass its gates (`saplex.datagen.quality`) after its tries, or with a reply that the planner
-rejects.
+rejects. A script without a user (the coverage sentences of M1-10) gives a record in which nobody speaks before a
+sentence, and only loses the sentences that cannot be used.
 """
 
 import numpy as np
@@ -17,26 +18,33 @@ from saplex.datagen.manifest import Entry
 from saplex.datagen.quality import check_record, check_set, late
 from saplex.datagen.schema import DialogueMeta, Utterance
 from saplex.datagen.streams import Rejection, build_stream
-from saplex.datagen.timeline import Turn, compose
+from saplex.datagen.timeline import RATE, Turn, compose
+from saplex.datagen.voices import split
 
 RIGHTS = "synthetic-ja-v0"  # the row of configs/rights.jsonl for speech and text that the confirmed models made
+SILENT = 0.5  # s of a user's turn in which nobody speaks, before a sentence of a script without a user
 
 
-def plan(spoken, registry, count) -> tuple[list, list, dict]:
-    """The voices and the cells of the first `count` dialogues of `spoken` (the rows of `voice_bank.lines` for a
-    whole run), and the dialogues: `{number: (user voice, rows)}`. The agent of the registry says every reply,
-    and the user voices of the registry take one dialogue each, in their order."""
-    numbers = sorted({row["id"][:4] for row in spoken})[:count]
+def plan(spoken, registry, count, first=0, each=1) -> tuple[list, list, dict]:
+    """The voices and the cells of `count` dialogues of `spoken` (the rows of `voice_bank.lines` for a whole run)
+    from the dialogue `first` on, and the dialogues: `{number: (user voice, rows)}`. The agent of the registry
+    says every reply. The user voices of the registry take `each` dialogues after one another, in their order
+    and by the number of the dialogue, and begin again after the last voice."""
+    scripts = {}
+    for row in sorted(spoken, key=lambda row: row["id"]):
+        scripts.setdefault(row["id"][:4], []).append(row)
     agent, *users = (voice(who.id[0], who.seed, who.description) for who in registry.values())
     dialogues = {
-        number: (who["id"], sorted((row for row in spoken if row["id"][:4] == number), key=lambda row: row["id"]))
-        for number, who in zip(numbers, users, strict=False)
+        number: (users[int(number) // each % len(users)]["id"], scripts[number])
+        for number in sorted(scripts)[first : first + count]
     }
+    asked = {}  # the user voices that speak, in the order of their first dialogue
+    for user, rows in dialogues.values():
+        asked.setdefault(user, []).extend(row for row in rows if row["role"] == "user")
+    speakers = [who for name in asked if asked[name] for who in users if who["id"] == name]
     replies = [row for _, rows in dialogues.values() for row in rows if row["role"] == "agent"]
-    cells = [cell("line", agent, 1, replies)]
-    for who, (_, rows) in zip(users, dialogues.values(), strict=False):
-        cells.append(cell("line", who, 1, [row for row in rows if row["role"] == "user"]))
-    return [agent, *users[: len(dialogues)]], cells, dialogues
+    cells = [cell("line", agent, 1, replies), *(cell("line", who, 1, asked[who["id"]]) for who in speakers)]
+    return [agent, *speakers], cells, dialogues
 
 
 def again(made, cells, failed, seed) -> tuple[list, list]:
@@ -48,42 +56,49 @@ def again(made, cells, failed, seed) -> tuple[list, list]:
 
 
 def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
-    """The turns of the dialogue `rows` (user and agent in turn) up to the first exchange that cannot be used.
+    """The turns of the dialogue `rows` (user and agent in turn) up to the first exchange that cannot be used. If
+    the agent alone speaks in `rows`, a user's turn of SILENT s without a sound stands before every sentence, and
+    a sentence that cannot be used is left out.
 
     `found` maps the id of a row to the numbers of its clip (`tts_bakeoff.tabulate`), `heard` a file to the words
     of the aligner for its text, `seen` a file to the characters of its tokens; `read(file)` gives a clip.
     """
-    kept = []
-    for ask, reply in zip(rows[::2], rows[1::2], strict=False):
-        pair = []
-        for row in (ask, reply):
-            clip = found.get(row["id"])
-            if clip is None or not clip["passes"]:
-                return kept
-            words = heard[clip["file"]]
-            one = Turn(row["role"], row["kind"], read(clip["file"]), (words[0][1], words[-1][2]))
-            if row["role"] == "agent":
-                spans = [tuple(span) for span in seen[clip["file"]]]
-                timing = token_onsets(row["display"], row["reading"], spans, words)
-                said = Utterance("agent", row["display"], row["reading"], row["ids"], row["kind"], clip["voice"])
-                one.stream = build_stream(said, timing, spec, {})
-                if isinstance(one.stream, Rejection):
-                    return kept
-            pair.append(one)
-        kept += pair
+
+    def turn(row):
+        clip = found.get(row["id"])
+        if clip is None or not clip["passes"]:
+            return None
+        words = heard[clip["file"]]
+        one = Turn(row["role"], row["kind"], read(clip["file"]), (words[0][1], words[-1][2]), row=row["id"])
+        if row["role"] == "agent":
+            spans = [tuple(span) for span in seen[clip["file"]]]
+            timing = token_onsets(row["display"], row["reading"], spans, words)
+            said = Utterance("agent", row["display"], row["reading"], row["ids"], row["kind"], clip["voice"])
+            one.stream = build_stream(said, timing, spec, {})
+        return None if isinstance(one.stream, Rejection) else one
+
+    kept, alone = [], all(row["role"] == "agent" for row in rows)
+    for ask, reply in ((None, row) for row in rows) if alone else zip(rows[::2], rows[1::2], strict=False):
+        quiet = Turn("user", "silent", np.zeros(round(SILENT * RATE), np.float32), (0.0, SILENT))
+        pair = [quiet if alone else turn(ask), turn(reply)]
+        if None not in pair:
+            kept += pair
+        elif not alone:
+            break
     return kept
 
 
-def record(name, said, seed, voices, cfg, spec, step, pack, gen) -> dict:
+def record(name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",)) -> dict:
     """The record `name` of a dialogue with the turns `said`, as `saplex.datagen.shards` takes it. `voices` are
-    the ids of the agent's and of the user's voice, `step` a new stream of the codec, `pack(user, agent)` the
-    bytes of `audio.flac`, `gen` the revisions for `DialogueMeta.gen`."""
+    the ids of the agent's and of the user's voice, whose number gives the split; `step` is a new stream of the
+    codec, `pack(user, agent)` the bytes of `audio.flac`, `gen` the revisions for `DialogueMeta.gen`, `stage` the
+    stages that train on the record."""
     line = compose(said, np.random.default_rng(seed), cfg, spec)
     user, agent = encode(step, line.user, line.agent)
     meta = DialogueMeta(
         id=name,
-        split="train",
-        stage=["3b"],
+        split=split(voices[1]),
+        stage=list(stage),
         seed=seed,
         frames=line.frames,
         persona="persona_ja",
@@ -99,26 +114,28 @@ def record(name, said, seed, voices, cfg, spec, step, pack, gen) -> dict:
     return {"meta": meta, "audio": pack(line.user, line.agent)} | arrays
 
 
-def build(dialogues, agent, found, heard, seen, read, cfg, spec, stream, pack, gen, tokens) -> tuple:
+def build(dialogues, agent, found, heard, seen, read, cfg, spec, stream, pack, gen, tokens, stage=("3b",)) -> tuple:
     """The records of `dialogues` (see `plan`), the codes of the tone test, one row for every dialogue,
-    `[number, exchanges kept, exchanges of the script]`, and what `saplex.datagen.quality.check_record` finds
-    in the records that it drops, by their id (`tokens`: the bytes of the thinker's tokens). `stream()` opens a
-    new stream of the codec, as a context; a dialogue without a usable exchange gives no record."""
+    `[number, exchanges kept, exchanges of the script]`, what `saplex.datagen.quality.check_record` finds
+    in the records that it drops, by their id (`tokens`: the bytes of the thinker's tokens), and the ids of the
+    replies in the records. `stream()` opens a new stream of the codec, as a context; a dialogue without a usable
+    exchange gives no record. A record is named after the first of `stage`, the stages that train on it."""
     with stream() as step:
         test = encode(step, *tone())
-    records, rows, dropped = [], [], {}
+    records, rows, dropped, kept = [], [], {}, []
     for number, (user, script) in dialogues.items():
         said = turns(script, found, heard, seen, read, spec)
-        rows.append([number, len(said) // 2, len(script) // 2])
+        rows.append([number, len(said) // 2, sum(row["role"] == "agent" for row in script)])
         if said:
             with stream() as step:
-                name = f"d3b-{int(number):06d}"
-                one = record(name, said, int(number), (agent, user), cfg, spec, step, pack, gen)
+                name = f"d{stage[0]}-{int(number):06d}"
+                one = record(name, said, int(number), (agent, user), cfg, spec, step, pack, gen, stage)
             if problems := check_record(one, spec, tokens):
                 dropped[name] = problems
             else:
                 records.append(one)
-    return records, test, rows, dropped
+                kept += [turn.row for turn in said if turn.role == "agent"]
+    return records, test, rows, dropped, kept
 
 
 def judged(records, items) -> dict:

@@ -171,6 +171,7 @@ def records_job(
     seen: dict,
     items: list,
     spent: list,
+    stage: list,
 ) -> dict:
     import numpy as np
     import soundfile
@@ -196,8 +197,20 @@ def records_job(
 
     cfg = tomllib.loads(Path("/root/timeline.toml").read_text(encoding="utf-8"))
     gen = {"audio": f"{TASK}/{run_id}", "moshi": "0.2.13"}
-    made, test, rows, dropped = real.build(
-        dialogues, agent, found, heard, seen, read, cfg, Spec.from_first_id(), stream, pack, gen, japanese.vocabulary()
+    made, test, rows, dropped, kept = real.build(
+        dialogues,
+        agent,
+        found,
+        heard,
+        seen,
+        read,
+        cfg,
+        Spec.from_first_id(),
+        stream,
+        pack,
+        gen,
+        japanese.vocabulary(),
+        stage,
     )
     shard = out / "shards" / "000000.tar"
     shard.parent.mkdir(exist_ok=True)
@@ -211,6 +224,8 @@ def records_job(
         "run": run_id,
         "rows": rows,
         "dropped": dropped,
+        "kept": kept,
+        "manifest": [[one["meta"].id, one["meta"].split, one["meta"].user_voice] for one in made],
         "items": items,
         **real.judged(made, items),
         "frames": [one["meta"].frames for one in made],
@@ -323,10 +338,20 @@ def again(replies, found, run, gpu, batch, deadline) -> dict:
 
 
 @app.local_entrypoint()
-def records(scripts: str, count: int = 2, gpu: str = "L4", batch: int = 16, minutes: int = 20):
+def records(
+    scripts: str,
+    count: int = 2,
+    gpu: str = "L4",
+    batch: int = 16,
+    minutes: int = 20,
+    first: int = 0,
+    each: int = 1,
+    stage: str = "3b",
+):
     if TASK == "M1-03":
         sys.exit("the records are task M1-08: run it with SAPLEX_TASK=M1-08")
-    made, cells, dialogues = real.plan(voice_bank.lines(scripts, 10**9), voices.load(CONFIGS / "voices.jsonl"), count)
+    registry = voices.load(CONFIGS / "voices.jsonl")
+    made, cells, dialogues = real.plan(voice_bank.lines(scripts, 10**9), registry, count, first, each)
     rows = [row | {"target": "", "yomi": ""} for _, script in dialogues.values() for row in script]
     replies = [row for row in rows if row["role"] == "agent"]
     agent, speaker = made[0]["id"], {row["id"]: cell["voice"] for cell in cells for row in cell["rows"]}
@@ -348,14 +373,15 @@ def records(scripts: str, count: int = 2, gpu: str = "L4", batch: int = 16, minu
         made, cells = real.again(made, cells, {row for row, tries in tried.items() if tries[-1]}, seed + 1)
         if not cells:
             break
-    first = jobs[0]["run"]
+    run = jobs[0]["run"]
     items = [[row["id"], row["kind"], speaker[row["id"]], tried[row["id"]]] for row in rows]
     job = records_job.with_options(**host(gpu, 60 * minutes)[0])
     spent = [sum(one["seconds"]["job"] for one in jobs), usd]
-    packed = job.spawn(first, time.time() + 60 * minutes, dialogues, agent, by_row, words, spans, items, spent).get()
+    last = time.time() + 60 * minutes
+    packed = job.spawn(run, last, dialogues, agent, by_row, words, spans, items, spent, stage.split(",")).get()
     seconds = packed["spent"][0]
     print(
-        f"Run `{first}` on `{jobs[0]['gpu']}`: {seconds:.0f} s for the {len(jobs) + 1} jobs, ${seconds * usd:.2f} at "
+        f"Run `{run}` on `{jobs[0]['gpu']}`: {seconds:.0f} s for the {len(jobs) + 1} jobs, ${seconds * usd:.2f} at "
         f"list price.\n\n{real.render(packed)}"
     )
 
