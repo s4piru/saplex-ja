@@ -612,9 +612,9 @@ of 10, with 3 frames from the first piece to its sound; the released model takes
 - For M1-05 and M1-06 (alignment and stream building on real timings): Qwen3-ForcedAligner works on a grid of
   80 ms, gave 4.9% of the English words no duration, and placed a first word 37 frames early when a whole session
   was aligned in one call; align every utterance by itself and count the words without a duration.
-- For M1-14 (talker v0): measure the frames from the first piece of a turn to its first sound. If our talker
-  also starts later than the lead, the composed waveform is not what the user hears, and the delay formula of
-  spec 02 changes.
+- Spec 05, "Evaluation": talker v0 (M1-14) is also measured by the frames from the first token of a turn to its
+  first sound. If our talker starts later than the lead as well, the composed waveform is not what the user
+  hears, and the delay formula of spec 02 changes.
 
 ## What remains unknown
 
