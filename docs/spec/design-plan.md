@@ -46,7 +46,7 @@ The five main risks each have a numeric gate early in the plan.
 Cost outlook (reviewed in section 13, itemized in section 10):
 
 - Development, training and evaluation: **about $1,830 expected** (range about $1,140 to $2,630, assuming one to three full thinker training runs, and including the CPU and memory that are billed on top of the GPU). GPU hours are projections from the paper's values, not measurements. Spending is split into three tranches of about $460, $790 and $580, and each opens only after the previous gate is passed
-- Public demo: run under a monthly cap you choose. With one session at a time and 3-minute sessions, the paper's method on an H200 gets **about 99 isolated visits or about 310 back-to-back visits for $100 a month** (measured in M0-10 with the authors' English demo: a host of 8 cores and 128 GiB at $6.39 an hour and a cold start of up to 3.5 minutes). The demo stack is built first on an existing Japanese model (LLM-jp-Moshi-v1 on an L4), where the same $100 buys about 700 or about 1,900 visits (on the A10 that the measurement of M1b-02 points to: about 570 or about 1,500)
+- Public demo: run under a monthly cap you choose. With one session at a time and 3-minute sessions, the paper's method on an H200 gets **about 99 isolated visits or about 310 back-to-back visits for $100 a month** (measured in M0-10 with the authors' English demo: a host of 8 cores and 128 GiB at $6.39 an hour and a cold start of up to 3.5 minutes). The demo stack is built first on an existing Japanese model (LLM-jp-Moshi-v1 on an A10, `docs/decisions/0014-baseline-demo-gpu.md`), where the same $100 buys about 570 or about 1,500 visits
 
 Effort is 46 to 62 focused working days (at 6 to 7 hours a day). At 15 to 20 hours a week that is 3 to 6 months. GPU wall-clock time is separate and runs in parallel.
 
@@ -166,7 +166,7 @@ Each milestone ends with a numeric gate. If it fails, do the mitigation in secti
 |---|---|---|---|---|
 | M0 | Verification: CPU frame-contract tests, run the English model, format diagnosis, check the Japanese basics | Measurement report, the reference implementation and tests under `stream/`, the settled list of [Inferred] items | The CPU frame-contract tests match on every item (done before any GPU is used). The English demo runs in real time on an H200. The format diagnosis records the ±1 agreement of group heads (about 90% expected) | 3 to 4 |
 | M1 | Data generation pipeline (5% pilot for dialogues) and talker v0 | 600 dialogues, 4,000 single-turn questions, 15,000 coverage sentences, talker v0 | With real TTS, tokens more than 1 frame late ≤ 1%, with the rejection rate and the advance distribution reported. Talker v0 kana CER ≤ 15% with the learning curve still falling | 11 to 15 |
-| M1b | Build the demo stack on a baseline model (can run in parallel with M1) | Admission, budget ledger, WebSocket relay, front end, common engine interface. Backend: LLM-jp-Moshi-v1 (L4 or A10) | A 3-minute conversation in Japanese with the baseline works. A request without a ticket does not start the GPU. A simulated test without a GPU reproduces queueing, disconnects, budget exhaustion and hitting the cap | 6 to 8 |
+| M1b | Build the demo stack on a baseline model (can run in parallel with M1) | Admission, budget ledger, WebSocket relay, front end, common engine interface. Backend: LLM-jp-Moshi-v1 (A10) | A 3-minute conversation in Japanese with the baseline works. A request without a ticket does not start the GPU. A simulated test without a GPU reproduces queueing, disconnects, budget exhaustion and hitting the cap | 6 to 8 |
 | M2 | Thinker Stages 1 and 2 (single-turn spoken QA in Japanese) | `ear` and pause weights | QA agreement through the new ear ≥ 90% of the original ear. Pause within ±1 ≥ 85% | 6 to 8 |
 | M3 | Stage 3 (full duplex, turn-taking) | Full-duplex thinker | JA-FDB-mini: turn-taking TOR ≥ 0.95, thinking-pause TOR ≤ 0.35 | 6 to 8 |
 | M4 | Stage 4 (barge-in, backchannel) and talker v1 | v1 model set | Yield on barge-in ≥ 0.90, median stop latency ≤ 1.0 s, continuation after a user backchannel ≥ 0.50, kana CER ≤ 8% | 6 to 8 |
@@ -724,7 +724,7 @@ Hypothesis (fixed in advance): this method, which uses a frozen 30B LLM, beats t
 [relay (CPU)]  WSS /ws, then hello{v, ticket}  checks the ticket, Origin and the slot's lease epoch, then connects to the GPU side
    │ WSS (with a Modal proxy auth token; not reachable from a browser directly)
    ▼
-[GPU worker: Modal class, max_containers=1, proxy auth required; A10 or L4 for the baseline model (M1b-05), H200 for the paper method]
+[GPU worker: Modal class, max_containers=1, proxy auth required; A10 for the baseline model (`docs/decisions/0014-baseline-demo-gpu.md`), H200 for the paper method]
    up: int16 PCM 24 kHz (20 ms)  down: PCM per frame + tokens
    RealtimeEngine (the authors' implementation + Japanese profile). Holds one conversation at a time
    Modal Volume: Qwen3-Omni 70 GB, saplex-ja weights, LLM-jp-Moshi-v1, Mimi
@@ -732,7 +732,7 @@ Hypothesis (fixed in advance): this method, which uses a frozen 30B LLM, beats t
 
 The GPU entry point is not public. A Modal web function can be called by anyone by default, and the first request starts the container. If the ticket were checked on the GPU side, an invalid request would still incur the start-up cost. The GPU side therefore requires proxy auth, and only the relay holds the token. Whether proxy auth works with WebSockets, and how much delay the relay adds, are checked first in M1b. If it does not work, switch to a Sandbox created by the admission service and reached with a connect token (CPU and memory then cost 3 times as much).
 
-The engine in the GPU worker is swappable. M1b builds the stack on LLM-jp-Moshi-v1 (L4 or A10, 24 GB), and M6 switches to the paper-method engine (H200). The screen always shows the name and revision of the model that is running.
+The engine in the GPU worker is swappable. M1b builds the stack on LLM-jp-Moshi-v1 (A10, 24 GB), and M6 switches to the paper-method engine (H200). The screen always shows the name and revision of the model that is running.
 
 ### 9.2 Session flow
 
@@ -826,7 +826,7 @@ Two operating modes can be switched.
 | User-simulator LLM | A100 80 GB, or L40S with quantization | Gemma 4 31B |
 | Reply generation with the frozen thinker | H100 or A100 80 GB | About 61 GB in bf16 for text only |
 | Evaluation, demo | H200 141 GB | The configuration the authors measured |
-| Demo stack on the baseline model (M1b) | L4 or A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB (M1b-02: 16.8 to 16.9 GiB in use; only the A10 keeps up with the 80 ms frame with room to spare) |
+| Demo stack on the baseline model (M1b) | A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB (M1b-02: 16.8 to 16.9 GiB in use; of the L4 and the A10 only the A10 keeps up with the 80 ms frame with room to spare) |
 
 ### 10.2 Prices (checked 2026-12-02; they move a lot, so check again before use)
 
@@ -1006,7 +1006,7 @@ On the local machine (no NVIDIA GPU) the unit tests pass on CPU alone (grammar, 
 | R7 | Too many backchannels, or none | Medium | Medium | Frequency on E2 | Adjust the 4b share, `se_bias` |
 | R8 | Stops on a user backchannel, or ignores a stop phrase | Medium | Medium | E5 and accuracy on short stop phrases | Adjust the shares of the two kinds in 4a |
 | R9 | No B200 available, or frequent preemption | Medium | Low | Waiting to start | H200 with gradient accumulation, another provider |
-| R10 | Version mismatch of dependencies (transformers 5.x, moshi 0.2.13 against 0.2.2 for LLM-jp-Moshi) | Medium | Medium | P0-8 | Pin versions, build a key mapping table. M1b-02: LLM-jp-Moshi-v1 loads and answers under moshi 0.2.13 (`docs/reports/M1b-02-baseline.md`); listening is open |
+| R10 | Version mismatch of dependencies (transformers 5.x, moshi 0.2.13 against 0.2.2 for LLM-jp-Moshi) | Medium | Medium | P0-8 | Pin versions, build a key mapping table. M1b-02: LLM-jp-Moshi-v1 loads and answers under moshi 0.2.13 (`docs/reports/M1b-02-baseline.md`); closed for the demo stack after the owner listened (`docs/decisions/0013-baseline-moshi-version.md`) |
 | R11 | Abuse of the public demo, cost attacks (including requests that hit the GPU entry point directly) | Medium | Medium | A jump in the budget ledger, a start triggered by a request without a ticket | The layered limits of section 9.3. Proxy auth on the GPU side and the relay (section 9.1) |
 | R12 | A missed license condition | Low | High | - | Recheck the table in section 14 before release |
 | R13 | Effort overrun | High | Medium | M1 takes more than 6 weeks | Release the minimum path first (the baseline-model demo of M1b, then the half-duplex demo of M2) and follow with full duplex |

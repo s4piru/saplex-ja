@@ -1682,7 +1682,8 @@
    ],
    "steps": [
     "Task builders for E1, E3 and E7 (paths A and B); scoring by spec 06 (nearest-rank quantiles, all-case counts, blind path labels).",
-    "Runs any `Engine` offline."
+    "Runs any `Engine` offline.",
+    "Before a score of LLM-jp-Moshi-v1 is reported: run it once under the `moshi<=0.2.2` of its model card next to the pinned 0.2.13 on a sample of the development set and compare the scores (`docs/decisions/0013-baseline-moshi-version.md`)."
    ],
    "tests": [
     "Scoring functions on hand-made traces with known answers; quantile helper against small examples."
