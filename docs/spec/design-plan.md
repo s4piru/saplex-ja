@@ -1006,7 +1006,7 @@ On the local machine (no NVIDIA GPU) the unit tests pass on CPU alone (grammar, 
 | R7 | Too many backchannels, or none | Medium | Medium | Frequency on E2 | Adjust the 4b share, `se_bias` |
 | R8 | Stops on a user backchannel, or ignores a stop phrase | Medium | Medium | E5 and accuracy on short stop phrases | Adjust the shares of the two kinds in 4a |
 | R9 | No B200 available, or frequent preemption | Medium | Low | Waiting to start | H200 with gradient accumulation, another provider |
-| R10 | Version mismatch of dependencies (transformers 5.x, moshi 0.2.13 against 0.2.2 for LLM-jp-Moshi) | Medium | Medium | P0-8 | Pin versions, build a key mapping table. M1b-02: LLM-jp-Moshi-v1 loads and answers under moshi 0.2.13 (`docs/reports/M1b-02-baseline.md`); listening is open |
+| R10 | Version mismatch of dependencies (transformers 5.x, moshi 0.2.13 against 0.2.2 for LLM-jp-Moshi) | Medium | Medium | P0-8 | Pin versions, build a key mapping table. M1b-02: LLM-jp-Moshi-v1 loads and answers under moshi 0.2.13 (`docs/reports/M1b-02-baseline.md`); closed for the demo stack after the owner listened (`docs/decisions/0013-baseline-moshi-version.md`) |
 | R11 | Abuse of the public demo, cost attacks (including requests that hit the GPU entry point directly) | Medium | Medium | A jump in the budget ledger, a start triggered by a request without a ticket | The layered limits of section 9.3. Proxy auth on the GPU side and the relay (section 9.1) |
 | R12 | A missed license condition | Low | High | - | Recheck the table in section 14 before release |
 | R13 | Effort overrun | High | Medium | M1 takes more than 6 weeks | Release the minimum path first (the baseline-model demo of M1b, then the half-duplex demo of M2) and follow with full duplex |

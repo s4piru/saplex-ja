@@ -1945,6 +1945,7 @@
    ],
    "steps": [
     "Fix thresholds, candidate revision and comparison order, then open the sealed set once.",
+    "Before a score of LLM-jp-Moshi-v1 is reported: run it once under the `moshi<=0.2.2` of its model card next to the pinned 0.2.13 on a sample of the development set and compare the scores (`docs/decisions/0013-baseline-moshi-version.md`).",
     "E7 on paths A, B, C with blind scoring; E8 with the measurement floor (real recordings and a Mimi round trip); E9 mask on and off."
    ],
    "tests": [

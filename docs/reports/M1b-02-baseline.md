@@ -317,8 +317,8 @@ and computes its cost on the L4.
 - The reply stays below the speech level while the clip speaks and for 1.21 s after it: the clip ends at 4.31 s and
   the first loud frame is frame 69, at 5.52 s, in all three runs.
 - What this does not show: that the audio is intelligible Japanese, that it says the text, or that it is a fitting
-  answer. A wrong version could still leave a reply that has the right level and sounds wrong. That is the owner's
-  judgement by ear.
+  answer. A wrong version could still leave a reply that has the right level and sounds wrong. The owner listened
+  afterwards and a recognizer read the replies; the risk is closed for the demo stack ("After the review").
 
 **The reply did not end.** The full runs were to give the model "enough silence for the reply to end". In both, the
 last loud frame is the last frame of the run (302), and 84 % (L4) and 72 % (A10) of the frames from frame 69 on are
@@ -448,8 +448,13 @@ Reading:
 
 ## Open points for the owner
 
-1. **Listen to the reply of the two full runs** (this decides risk R10 and is the only check of the audio). In a
-   folder outside the repository, with the Modal client of the project's environment:
+1. **Risk R10 is closed for the demo stack, and the baseline stays on `moshi==0.2.13`**
+   (`docs/decisions/0013-baseline-moshi-version.md`; decided by the coding agent under the owner's delegation of
+   2026-12-04). The model loads, the owner understood both replies, and a recognizer reads the model's text back
+   from the audio. The model card names its `moshi<=0.2.2` once, in the installation line for `moshi.server`, and
+   gives no reason. A small loss of quality against 0.2.2 is not excluded by this; M5-02 compares the two versions
+   before it reports a score of the baseline. To hear the replies, in a folder outside the repository, with the
+   Modal client of the project's environment:
 
    ```
    mkdir -p ~/saplex-listen/L4 ~/saplex-listen/A10 ~/saplex-listen/input
@@ -460,8 +465,7 @@ Reading:
 
    Each `reply.wav` is 24.24 s of the model alone (mono, 24 kHz): by its level it is quiet for the first 5.5 s,
    while the clip of 4.3 s plays on the other side, and then loud to the end. The third file is the clip the model
-   heard. To judge: is the reply Japanese speech that can be understood, and does it say the text quoted under "The
-   reply". The files are not to be committed, and the clip is not to be passed on.
+   heard. The files are not to be committed, and the clip is not to be passed on.
 2. **The GPU of the baseline demo.** The measurement points to the A10 ($1.31 an hour against $1.06; about 570
    isolated visits for $100 against about 700). M1b-05 fixes it; say so if the L4 should be tried in a session
    first.
@@ -471,7 +475,9 @@ Reading:
 
 ## What remains unknown
 
-- Whether the reply is sensible Japanese (point 1 above).
+- Which of the two replies has the mispronounced 図書館, by ear, and how often the model misreads a word: one
+  conversation per GPU was heard.
+- Whether the model sounds the same under the `moshi<=0.2.2` of its card (M5-02 compares).
 - Whether and when the model stops speaking when the user stays silent.
 - Whether a second conversation on a GPU repeats the first one sample for sample. The test with the stand-ins shows
   it for the adapter on a CPU; on a GPU the random numbers are drawn inside the CUDA graphs, and the runs show only
