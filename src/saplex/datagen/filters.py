@@ -31,8 +31,9 @@ class ReplySpec:
 
 
 def sentences(text) -> int:
-    """The sentences of `text`: its parts between 。！？. A last part without such a stop counts."""
-    return sum(1 for part in re.split("[。！？]+", text) if part)
+    """The sentences of `text`: its parts between 。！？ that say something (a part of punctuation alone is no
+    sentence). A last part without such a stop counts."""
+    return sum(1 for part in re.split("[。！？]+", text) if normalize(part))
 
 
 def accept_reply(text, token_ids, spec) -> tuple[bool, str]:

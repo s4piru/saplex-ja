@@ -92,7 +92,7 @@ and `reason` names the first one it breaks (empty if it breaks none):
 | `token_ids` | the bytes of the IDs are the UTF-8 of the text: nothing was tokenized again or normalized, and the last ID leaves no character open |
 | `list_or_bracket` | no line starts with a list marker (a bullet, or a number with a stop) and the text has no bracket; 「」 are quotation marks of the allowed set. A stage direction is caught here by its brackets or below by its characters |
 | `characters` | allowed characters only (`saplex.text.charset`), and kana wherever there is kanji: Chinese text can be written with allowed characters alone |
-| `sentences` | 1 or 2 sentences, counted as the parts between 。！？ |
+| `sentences` | 1 or 2 sentences, counted as the parts between 。！？ that have more than punctuation |
 | `duplicate` | not the text of a kept reply, both as `saplex.text.cer.normalize` gives them |
 | `opening` | at most 3 kept replies start with the same 12 IDs. The plan gives the 12 and no count: 3 is a starting value |
 

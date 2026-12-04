@@ -42,7 +42,7 @@ REPLIES = [
     ("はい。 そうです。", None, "characters"),  # a blank
     ("我是人工智能助手。", None, "characters"),  # every character is allowed, and none is kana
     ("はい。そうです。行きましょう。", None, "sentences"),
-    ("。", None, "sentences"),  # no sentence at all
+    ("…", None, "sentences"),  # no sentence at all
     ("今日は、いい天気ですね！", None, "duplicate"),  # a kept reply but for its punctuation
     (CAPPED + "では、", None, "opening"),  # the fourth reply with its opening
 ]
