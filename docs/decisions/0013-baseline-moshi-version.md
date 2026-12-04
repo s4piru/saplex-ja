@@ -43,8 +43,10 @@ two versions first.
 
 ## How to undo
 
-Put "open" back into the two rows of R10 and take option 2: an image with `moshi==0.2.2` and `sphn==0.1.12`, then
-`scripts/measure_baseline.py` on the same clip. Nothing was built on this decision; the pin itself is unchanged.
+Put "open" back into the two rows of R10, take the step out of M3-04 (`tasks/tasks.json`, then
+`python scripts/render_guides.py`) and take option 2: `moshi==0.2.2` and `sphn==0.1.12` in the image of
+`scripts/measure_baseline.py`, and several clips replayed under both versions (one clip shows only that the model
+runs). The pin itself is unchanged.
 
 ## Status
 

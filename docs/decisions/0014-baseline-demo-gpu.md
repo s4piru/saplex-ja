@@ -46,8 +46,8 @@
 
 ## How to undo
 
-- The GPU: give the worker of M1b-05 `gpu="L4"` and change the sentence of spec 07 back; M1b-07 then shows the
-  share of frames above 80 ms.
+- The GPU: give the worker of M1b-05 `gpu="L4"` and change the sentence of spec 07 and the five places of
+  `design-plan.md` named under Consequences back; M1b-07 then shows the share of frames above 80 ms.
 - The silence: set `SILENCE = 60` in `scripts/measure_baseline.py` and run
   `modal run scripts/measure_baseline.py --gpu A10` (803 frames, about $0.10 billed).
 
