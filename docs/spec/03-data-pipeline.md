@@ -127,7 +127,8 @@ that is dropped after the filter (for its reading) does not count against the tw
   with the nouns and suffixes that follow them. Gemma is asked, without sampling, how each is read in its
   sentence, one line `<span>：<kana>` per span. The answer is used only if it has exactly these lines in their
   order and every reading is kana with a plausible length (between half and twice plus two of the morae of the
-  dictionary's reading). `Utterance.reading` is the reading of the dictionary with these readings in their
+  dictionary's reading; the lower bound leaves out the two morae of レー that the dictionary gives each 〇, so
+  that 一〇〇〇円 may be センエン). `Utterance.reading` is the reading of the dictionary with these readings in their
   places, in katakana, long vowels as the dictionary gives them. An utterance is not kept (`reading`) if the
   answer cannot be used, if a 〇 stands outside every span, or if a word is left without kana. No program
   checks that a reading is the right one: the job writes every span with the generator's reading and the

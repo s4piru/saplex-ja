@@ -83,6 +83,10 @@ def test_zero_that_the_dictionary_takes_for_a_symbol_is_reported():
     # Decision 0015: 〇 is a digit in 一一〇番 and has no sound of its own as a symbol.
     assert readings.parse("答えは〇です。", "") == ({}, ["a 〇 that the dictionary takes for a symbol has no reading"])
     assert readings.parse("一一〇番です。", "一一〇番：ヒャクトーバン") == ({(0, 4): "ヒャクトーバン"}, [])
+    # The dictionary reads every 〇 as レー, so the right reading of a round number is much shorter than its own.
+    assert readings.parse("一〇〇〇円です。", "一〇〇〇円：センエン") == ({(0, 5): "センエン"}, [])
+    assert readings.parse("一〇〇個です。", "一〇〇個：ヒャッコ") == ({(0, 4): "ヒャッコ"}, [])
+    assert "too short" in readings.parse("一〇〇〇円です。", "一〇〇〇円：セ")[1][0]
 
 
 def test_reading_is_the_dictionary_s_with_the_fixed_readings_in_their_places():

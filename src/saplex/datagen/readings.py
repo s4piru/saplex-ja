@@ -73,7 +73,8 @@ def parse(display, answer) -> tuple[dict, list[str]]:
     with the answer (nothing: an empty list).
 
     An answer has one line per span, in their order: the span, a colon, its reading in kana. A reading has between
-    half and twice (plus two) the morae of the dictionary's, which only stops a reading that was cut or runs on.
+    half and twice (plus two) the morae of the dictionary's, which stops a reading that was cut or runs on. The
+    lower bound leaves out the two morae of レー that the dictionary gives each 〇: 一〇〇〇円 is センエン.
     A zero outside every span is wrong whatever the answer: the dictionary gives it no sound (それは〇です).
     """
     wanted = spans(display)
@@ -85,11 +86,12 @@ def parse(display, answer) -> tuple[dict, list[str]]:
     fixed, problems = {}, []
     for (start, end, reference), (surface, kana) in zip(wanted, lines, strict=True):
         kana, morae = katakana("".join(kana.split())), count_morae(reference)
+        low = (morae - 2 * display[start:end].count("〇")) / 2
         if surface.strip() != display[start:end]:
             problems.append(f"{surface!r} is not the span {display[start:end]!r}")
         elif not kana or not SPOKEN.issuperset(kana):
             problems.append(f"{kana!r} is not kana")
-        elif not morae / 2 <= count_morae(kana) <= 2 * morae + 2:
+        elif not low <= count_morae(kana) <= 2 * morae + 2:
             problems.append(f"{kana!r} is too short or too long for {surface!r}")
         fixed[(start, end)] = kana
     return fixed, problems
