@@ -52,14 +52,15 @@ This project's authors are not lawyers. The human confirms every license before 
 
 | # | Risk | First signal | Response |
 |---|---|---|---|
-| R1 | Stream format misread (training code unpublished) | M0-02..05 replay tests, M0-11 diagnosis | fix the convention; stay self-consistent |
+| R1 | Stream format misread (training code unpublished) | M0-02..05 replay tests, M0-11 diagnosis | fix the convention; stay self-consistent. After M0: the grammar is the authors' (I12, and the six sessions of the released model are legal for `replay`); the conventions of spec 02 hold in their streams except three that are not copied (`docs/decisions/0023-timing-not-copied.md`); a gap above 13 frames was not seen (`0022-long-gap-default.md`); the round trip of the plan's P0-5 gave 41.2% where about 90% was expected, and it measures their talker and the aligner, not the format (`docs/reports/M0-11-format.md`). Next signals: late tokens on real TTS (M1-06), the frames from the first token of a turn to its first sound on talker v0 (M1-14) |
 | R2 | Pause prediction is harder in Japanese | stage 2 +-1 accuracy | more stage 2 data; talker jitter training |
 | R3 | Talker misreads kanji | talker v0 kana CER and listening | coverage sentences; longer lead; canonicalizer |
-| R4 | Ear trained on synthetic speech degrades on real microphones | stage 1a CER on Common Voice | more real speech; noise augmentation |
+| R4 | Ear trained on synthetic speech degrades on real microphones | stage 1a CER on Common Voice; the original ear has 15.89% on the 193 reference clips, with an interval of 11.9% to 20.6% (`docs/reports/M0-12-japanese.md`, `docs/decisions/0017-clips-too-short-for-their-sentence.md`) | more real speech; noise augmentation |
 | R5 | Memory and cold start make the demo expensive | measured in M0-10: 127.4 of 140.4 GiB on the GPU, a host of 128 GiB, a cold start of 159 to 210 s, $1.01 per isolated visit | opening hours; reduction experiments; keep the baseline demo |
 | R10 | Version mismatch of dependencies (LLM-jp-Moshi-v1 asks for `moshi<=0.2.2`, the project pins 0.2.13; transformers 5.x) | M1b-02: the baseline on a GPU; M0-13: every key of the talker accounted for | pin versions; key mapping table. Closed for the baseline of the demo stack (`docs/decisions/0013-baseline-moshi-version.md`): it loads and answers under 0.2.13, the owner understood both replies, and a recognizer writes the model's text back from the audio (`docs/reports/M1b-02-baseline.md`). M3-04 compares the two versions once before it reports a score of the baseline |
 | R11 | Cost attacks on the demo | ledger jump; a start without a ticket | proxy auth, relay, layered limits |
 | R13 | Effort overrun | M1 takes more than 6 weeks | ship M1b, then the M2 half-duplex demo |
+| R15 | Our engine with talker candidate D misses the frame time of M6 or does not fit the H200 | M0-10 and M0-13: the authors' engine has a p95 of 67.5 to 73.4 ms at real-time pace (gate: 68 ms); with D's step of 14.5 ms in the place of their talker's 7.4 to 7.6 ms the derived p95 is 74.5 to 80.2 ms; D with the Japanese persona needs 128.3 of 150.1 GB by the accounting of M0-10 | M2-07 measures our engine (`docs/decisions/0018-frame-time-gate.md`, `0019-talker-d-memory.md`); then a shorter persona, the prefill in chunks of tokens, or the best of candidates A to C |
 
 ## Human checkpoints (only the owner; handed over as `docs/guide/AUTOPILOT.md` says)
 
