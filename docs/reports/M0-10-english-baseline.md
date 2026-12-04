@@ -375,6 +375,111 @@ Other facts from the runs:
   visit where the assumptions gave $1.37, and $0.32 for a back-to-back visit where they gave $0.29; about 99
   isolated or 310 back-to-back visits for $100.
 
+## The kept files, read again for the open points
+
+Added on 2026-12-04 for issue #46. Nothing ran on a GPU for this section: every number is computed from the
+`meta.json`, `timing.json` and `client.json` of the eight sessions on `saplex-runs`, or is read in the authors'
+code at the pinned commit. The decisions that rest on it are under "Open points".
+
+**What the 127.4 GiB are.** The authors' engine prefills the persona again at the start of every session and
+writes its memory around that step into `arm.mem_gb` of `meta.json`, in GB of 10^9 bytes (`_arm` in
+`serving/realtime/engine.py`). In every server session: `reserved_gb_before` 88.0, `cached_gb` 16.2,
+`reserved_gb_after` 136.0, `free_gb` 61.3, `need_gb` 51.9. With the samples of the device (84,745 MiB at "ready",
+130,461 MiB in the session, 143,771 MiB in all, which is 150.75 GB):
+
+| Part of the peak on the device | GB | GiB | Where it comes from |
+|---|---|---|---|
+| Allocated when the server is ready | 71.8 | 66.9 | reserved 88.0 minus cached 16.2 |
+| The allocator's cache when the server is ready | 16.2 | 15.1 | `cached_gb` |
+| Transient of the prefill of the persona, 634 tokens | 48.0 | 44.7 | reserved 88.0 -> 136.0; the device rises by 45,716 MiB (47.9 GB) |
+| Outside the allocator | 0.8 | 0.7 | the device minus the reserved memory |
+| Sum | 136.8 | 127.4 | the largest sample of the device, 130,461 MiB |
+
+- The transient is the authors' own constant: `PREFILL_GB_PER_TOKEN = 0.0755` times 634 tokens is 47.9 GB, and
+  `need_gb` is that plus a margin of 4.0 GB. It grows with the length of the persona, not with the session.
+- The cache did not serve it: the reserved memory grew by the whole transient although 16.2 GB were cached. The
+  authors' check before a prefill counts the cache as usable (`free + cached >= need`: 77.5 GB against 51.9).
+- On the device the peak is the state of a whole session, because the allocator keeps the blocks. As tensors it
+  is a transient at the start of every session: the allocated peak of the offline process, 111.58 GiB (119.8 GB),
+  is the 71.8 GB plus the 48.0 GB.
+- The 71.8 GB by the sizes of the files, not measured on the GPU: 63.4 GB for the 31,719,205,488 parameters of
+  the thinker in bf16, 6.45 GB for the authors' talker if it lies on the GPU as it lies in its file, and 1.9 GB
+  for the two instances of the codec, the caches and the buffers of the CUDA graphs.
+
+**Candidate D in that sum.** Our engine is the authors' runtime with our weights (spec 07, `paper_ja`): D takes
+the place of their talker, the codec stays and the persona is the Japanese one. D alone reserves 16.45 GiB, which
+is 17.7 GB (M0-13). With `T` for what the authors' talker holds (between 0 and about 6.45 GB) and the 0.9 GB that
+lie outside the allocator at "ready", the device needs
+
+`0.9 + (71.8 - T + 17.7) + 16.2 + 0.0755 x tokens of the persona` GB of its 150.75 GB.
+
+| Persona | Transient | `T` = 0: needed, free | `T` = 6.45: needed, free |
+|---|---|---|---|
+| the authors' English one, 634 tokens | 47.9 GB | 154.5 GB, 3.7 GB short | 148.0 GB, 2.7 GB free |
+| `configs/persona_ja.txt`, 287 tokens as M0-12 counted it | 21.7 GB | 128.3 GB, 22.5 GB free | 121.8 GB, 28.9 GB free |
+
+- Both rows count the 16.2 GB of the cache as lost to the prefill, as the first session of a process showed it.
+  If the allocator gives the cache back when the device is full, every case has 16.2 GB more.
+- The comparison "13.0 GiB free against the 16.2 GiB of D" counted the authors' talker and their long persona in
+  the 127.4 GiB and D on top. Read with `T` = 0 and the cache as lost, D fits with a persona of up to about 580
+  tokens.
+- The third row of M0-13 (D next to 112 GiB of stand-in: 129.2 of 139.8 GiB in use) is this sum for the English
+  persona without the allocator's cache: the stand-in holds what the authors' engine allocates at its peak
+  (111.58 GiB).
+- Derived, not measured: `T`, whether the cache is used again, D inside the authors' runtime, and the token count
+  of the Japanese persona in the layout of the engine.
+
+**Late frames, as a relay counts them.** The relay of spec 07 never makes up lost time, so what counts is the
+time that steps take above 80 ms, summed over a session, against its limit of 400 ms:
+
+| Run | Start | Session | Above 80 ms, summed over frames 20 to 30 | Over the other frames | The other frames, scaled to 180 s |
+|---|---|---|---|---|---|
+| smoke | 0 | server, paced | 240.0 ms | 0.0 ms | 0 ms |
+| full | 0 | server, paced | 226.5 ms | 4.1 ms | 17 ms |
+| full | 1 | server, paced | 188.6 ms | 26.2 ms | 109 ms |
+| full | 2 | server, paced | 405.5 ms | 0.0 ms | 0 ms |
+| smoke | 0 | offline | 14.1 ms | 0.0 ms | 0 ms |
+| full | 0 | offline | 0.1 ms | 0.0 ms | 0 ms |
+| full | 1 | offline | 0.0 ms | 11.4 ms | 48 ms |
+| full | 2 | offline | 14.1 ms | 0.0 ms | 0 ms |
+
+- The stall of the paced sessions is in frames 25 to 27 of all four, whatever the recording. In those frames the
+  codec and the talker are slow in turn (encoding 27.1 to 105.4 ms where it takes 12 to 14, decoding up to
+  240.8 ms where it takes 11 to 14, the talker 74 to 75 ms in two sessions where it takes 7.5); the thinker's step
+  stays at 32 to 37 ms in the full run (69.2 and 73.5 ms in the smoke start). That fits a second thread that holds the interpreter while the steps
+  written in Python wait, as the first run of the microphone check would (`InputMonitor` with `every_frames=25`,
+  whose `analyze` imports `scipy.signal`). The check is created and called in `serving/realtime/server.py` only;
+  `engine.py` and `session.py`, which the offline entry point drives, do not know it. Still a reading.
+- The four offline sessions drive the same engine without that server: their largest step is 80.1 to 94.1 ms.
+- Apart from the stall every session of the full run has one step of the thinker of 51.0 to 62.9 ms where it
+  takes 31 to 33: at frame 24, 40 and 28 of the paced sessions, which is the first word piece of the session, two
+  frames after its first SE (`client.json`), and at frame 24, 40 and 27 of the offline sessions of the same
+  recordings. It makes a frame of 80.1 to 97.5 ms. The cause was not measured.
+- Without the frames 20 to 30 the authors' engine at real-time pace is late by 0 to 109 ms in 180 s, about a
+  quarter of the relay's limit at most, although it misses the gate of M6 at p95.
+
+**The frame without the talker's step.** Frame time minus the talker's step, frame by frame, and the same with a
+step of 14.5 ms in the talker's place (candidate D at p99, M0-13). Percentiles without the first five frames, full
+run. The last columns are derived and assume that nothing else in a frame changes with the talker:
+
+| Start | Session | Without the talker, p50 / p90 / p95 / p99 ms | With 14.5 ms, p50 / p90 / p95 / p99 ms | Frames above 80 ms | Above 80 ms outside frames 20 to 30, scaled to 180 s |
+|---|---|---|---|---|---|
+| 0 | server, paced | 55.40 / 59.12 / 60.69 / 65.08 | 69.90 / 73.62 / 75.19 / 79.58 | 6 of 563 | 53 ms |
+| 0 | offline | 51.89 / 53.16 / 53.51 / 54.20 | 66.39 / 67.66 / 68.01 / 68.70 | 1 of 565 | 0 ms |
+| 1 | server, paced | 55.40 / 57.89 / 59.98 / 73.15 | 69.90 / 72.39 / 74.48 / 87.65 | 10 of 545 | 277 ms |
+| 1 | offline | 51.79 / 53.61 / 54.66 / 63.72 | 66.29 / 68.11 / 69.17 / 78.22 | 5 of 546 | 121 ms |
+| 2 | server, paced | 61.28 / 64.60 / 65.74 / 69.56 | 75.78 / 79.10 / 80.24 / 84.06 | 34 of 587 | 187 ms |
+| 2 | offline | 55.85 / 58.24 / 59.32 / 62.40 | 70.35 / 72.74 / 73.82 / 76.90 | 1 of 589 | 0 ms |
+
+- At real-time pace the frame without a talker leaves 7.3, 8.0 and 2.3 ms below 68 ms at p95, where the authors'
+  talker takes 7.4 to 7.6 ms, and 19.3, 20.0 and 14.3 ms below 80 ms.
+- With a step of 14.5 ms the paced p95 is 74.5 to 80.2 ms and the paced p99 79.6 to 87.7 ms: no session meets
+  the p95 of the gate, and one of three meets its p99. The lateness outside the stall would be 53 to 277 ms in
+  180 s.
+- The codec takes 23.5 to 27.6 ms of a paced frame at the median (encoding and decoding), and the authors'
+  default profile runs it without CUDA graphs (`frontend.mimi_cuda_graph` is false in every `meta.json`). What
+  the switch gives was not measured.
+
 ## Limits of the measurement
 
 - Three cold starts within 20 minutes of one day, on hosts that Modal chose. The spread over days, of the queue
