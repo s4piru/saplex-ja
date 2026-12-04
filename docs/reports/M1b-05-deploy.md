@@ -63,12 +63,14 @@ A setting changes with a new `modal deploy`. A secret changes with `modal secret
 
 | Check | Result |
 |---|---|
-| `make check` | 662 passed, 1 skipped; without `modal`, `uvicorn`, `websockets` and `psycopg` installed (as in CI): 661 passed, 2 skipped |
+| `make check` | 685 passed, 1 skipped; without `modal`, `uvicorn`, `websockets` and `psycopg` installed (as in CI): 684 passed, 2 skipped |
 | A visit through the apps that the two containers serve, in one process (`tests/serve/test_cloud_app.py`, `test_gateway.py`) | session `ready`, audio back, `closed{end}`, lease settled, one connection to the worker per ticket and none before a ticket |
 | The real client 1.7.0 accepts both Servers, for both engines (a test, skipped without the client) | passed |
 | The ledger on PostgreSQL 16.2 through `store.connect`, against SQLite: 6 seeded histories of 400 calls | same answers, same rows; 20 of 20 races give one holder |
 | Rehearsal on the loopback interface: uvicorn 0.55.0 for worker and gateway, websockets 16.1.1, PostgreSQL 16.2, the fake engine, Turnstile's real `siteverify` with its test key, `smoke_deploy.py visit` | 160 s of tone up, 159.9 s back in 1999 packets, `closed{end}`, lease settled, 1 cent billed; a transaction adds 0.4 ms |
 | The same rehearsal with a stand-in for the proxy that answers 401 without the token, `smoke_deploy.py worker` | request 401, handshake 401, 50 steps over the WebSocket (median 0.2 ms) |
+| The first rehearsal again after the review (admission answers in a thread), with a stand-in for `siteverify` | 160 s of tone up, 159.9 s back in 1999 packets, `closed{end}`, lease settled, 1 cent billed; a transaction adds 0.6 ms |
+| A conversation of 6 s on the loopback interface (SQLite) beside the POSTs of other visitors whose bot check waits: one of 0.45 s, one of 1.0 s, four of 0.15 s at once, eight of 0.3 s at once | every time `closed{end}` and 5.92 s of audio back; with admission on the loop of the relay the first of these ended it with `stale` |
 | Modal, three function runs on CPU without any web surface (`modal run`, app `saplex-m1b05-image-check`, a one-off outside the repository) | see below |
 
 The three runs on Modal, all on 2026-12-03 between 17:53 and 17:56 UTC, each under a minute:
@@ -97,7 +99,7 @@ each has a line in the smoke script or a visible failure.
 | # | Open | Seen in | If it is not so |
 |---|---|---|---|
 | U1 | The workspace may deploy a Server (`@app.server`, client 1.7.0) [Unverified] | step 7 | `modal deploy` fails; stop |
-| U2 | A WebSocket handshake with a Proxy Token passes the proxy of a Server [Unverified] | `worker`, last line | stop: the variant with a sandbox and a connect token is not built (decision 0012 names the seam) |
+| U2 | A WebSocket handshake with a Proxy Token passes the proxy of a Server [Unverified] | `worker`, last line | stop: no other variant is built. A Server with Sticky Sessions is the documented route for a WebSocket and is tried first, then the sandbox with a connect token (decision 0012) |
 | U3 | A refused request starts no container (documented: "will not contribute to autoscaler accounting") | `worker`, lines 1 to 4 | stop: the worker must not stay deployed |
 | U4 | The proxy names the visitor in `x-forwarded-for`, last entry [Derived] | `visit`, which sends a made-up entry of its own, and the count of visitor hashes after visits from two networks (step 8) | without the header every POST fails with 500 and the log names the headers that came: set `SAPLEX_CLIENT_HEADER`, deploy again. With a count of 1 the entry of the visitor wins: stop, and take the gateway down until `SAPLEX_CLIENT_HEADER` names a header that a visitor cannot set |
 | U5 | The gateway finds the address of the worker by name from inside its container [Unverified] | `visit` gets past its first line | the gateway does not start (503 for good); the log shows the error |
@@ -107,6 +109,8 @@ each has a line in the smoke script or a visible failure.
 | U9 | The cold start of the baseline, and whether 180 s (`cold_s`) cover it; the first use of an image took 167 s longer in M1b-02 | step 10 | raise `cold_s` in `cloud_app.ENGINES`; a lease then reserves more |
 | U10 | The baseline in this arrangement: uvicorn and the engine in one thread next to the main thread of the container | `worker --engine llm-jp-moshi-v1`: 50 steps, median near 48 ms plus the round trip | - |
 | U11 | Memory: the host asks for 16 GiB and the process peaked at 18.9 GiB in M1b-02 | the bill of step 12 | ask for 20 GiB (`GIB` in `cloud_app.ENGINES`; $0.03 an hour) |
+| U12 | A deploy with `--strategy recreate` and without `SAPLEX_OPEN` leaves no container of the earlier, open deployment that answers [Unverified] | the two checks after the deploy of step 9, and again in step 11 | `modal app stop saplex-demo -y`, then deploy again |
+| U13 | A new workspace accepts a monthly budget of $120 on its first day [Unverified] | step 1, way A | set the highest value that is offered and write it into "Results" |
 
 ## The owner's session
 
@@ -114,7 +118,8 @@ Planned spend of the task: **$15**. Expected for the whole session: about **$1**
 **$2.83**. GPU spending is switched on by the owner for the session; the first GPU second is in step 10.
 
 Before step 1: a checkout of `main` with this branch merged, Python 3.11 or newer, and
-`pip install -e ".[cloud,serve]"`.
+`pip install -e ".[cloud,serve]" python-dotenv` (the `--from-dotenv` of step 5 imports `dotenv`, which the Modal
+client does not bring).
 
 | Step | What | Cost: expected / at most |
 |---|---|---|
@@ -141,8 +146,11 @@ Spec 07 (limit layer 1) asks for a workspace of its own for the demo with a budg
 choice is the owner's:
 
 - **A, a new workspace** (what spec 07 says): create it in the Modal dashboard, set its monthly budget to $120,
-  then `modal token new --profile saplex-demo` and `modal profile activate saplex-demo`. Its Proxy Auth Tokens
-  open nothing but the demo. It needs its own model volume (step 6).
+  then `modal token new --profile saplex-demo` and `modal profile activate saplex-demo`. A new workspace may not
+  accept $120 yet: the maximum that can be set grows with charges that were paid, and what it is on the first day
+  is [Unverified] (U13). Set the highest value that is offered, up to $120, and write it next to "A" in "Results".
+  The workspace needs a valid payment method on file before step 9, because the A10 is a GPU. Its Proxy Auth
+  Tokens open nothing but the demo. It needs its own model volume (step 6).
 - **B, the personal workspace**: nothing to create. The budget of the workspace then covers training too, and a
   Proxy Auth Token of it opens every endpoint with proxy auth in it.
 
@@ -191,11 +199,12 @@ The baseline reads `saplex-models` of its own workspace. In a new workspace: a M
 
 ```
 modal run --detach scripts/fetch_models.py::fetch --full --minutes 120
-git status --short        # must print nothing
+git diff --exit-code locks/models.json    # must print nothing
+git restore docs/reports/M0-09-models.md  # the run stamps its own day into the table of M0-09
 ```
 
 The job fetches the pinned 110 GB (8 min 38 s and $0.14 in M0-09) and writes `locks/models.json` again from what
-it hashed. If `git status` shows a change, the hub served other files than the ones that are pinned: stop.
+it hashed. If `locks/models.json` differs, the hub served other files than the ones that are pinned: stop.
 
 ### 7. Deploy with the fake engine
 
@@ -233,11 +242,23 @@ If `visit` stops with `403 {'reason': 'quota'}`, this address had its 2 sessions
 ### 9. Deploy the baseline, closed
 
 ```
-SAPLEX_ENGINE=llm_jp_moshi modal deploy -m saplex.serve.cloud_app
+SAPLEX_ENGINE=llm_jp_moshi modal deploy --strategy recreate -m saplex.serve.cloud_app
+modal container list
+curl -s -w ' %{http_code}\n' -H 'Origin: http://localhost:8080' "$GATEWAY/api/session/none"
 ```
 
-`SAPLEX_OPEN` is not set: admission refuses everybody, so nothing but a request with the proxy token can start the
-GPU. The addresses stay the same [Unverified]; read them again as in step 7 if a check cannot connect.
+`SAPLEX_OPEN` and `SAPLEX_ORIGINS` are not set: the new gateway refuses everybody. `--strategy recreate`, because
+the default, `rolling`, lets the open gateway of step 7 answer until it has drained; `recreate` stops the
+containers of the earlier deployment before the command returns. That it leaves none is [Unverified] (U12), so two
+checks follow, and neither can make a lease or start the GPU:
+
+- `modal container list` must list no container of `saplex-demo`.
+- The `curl` line must print `{"reason": "origin"} 403`. While it prints 503 the gateway is starting: run it again.
+  `{"reason": "unknown"} 404` is the open gateway of the earlier deployment, which still answers:
+  `modal app stop saplex-demo -y`, then this step again.
+
+Once both hold, nothing but a request with the proxy token can start the GPU. The addresses stay the same
+[Unverified]; read them again as in step 7 if a check cannot connect.
 
 ### 10. The cold start of the baseline, three times
 
@@ -254,8 +275,8 @@ request to the first 200. The two lines of the log split it: weights verified, e
 ### 11. Optional: one visit on the baseline
 
 Only if the whole path is wanted on the GPU before M1b-07. Deploy as in step 9 with
-`SAPLEX_OPEN=1 SAPLEX_ORIGINS=http://localhost:8080` in front, run the `visit` line of step 8, and deploy as in
-step 9 again at once. The reply of the model is not judged here.
+`SAPLEX_OPEN=1 SAPLEX_ORIGINS=http://localhost:8080` in front, run the `visit` line of step 8, and run step 9
+again at once, with its two checks. The reply of the model is not judged here.
 
 ### 12. The bill
 
@@ -278,9 +299,8 @@ Both addresses are gone and no container runs. What stays costs nothing: the Mod
 (`modal secret delete saplex-demo`), the Proxy Auth Token (revoke it in the dashboard), the database (delete the
 project in the console of the provider) and the volume. A stopped app is deployed again with step 7 or 9.
 
-To close admission without taking anything down: deploy again without `SAPLEX_OPEN`
-(`modal deploy --strategy recreate -m saplex.serve.cloud_app` replaces the running containers at once
-[Unverified]). A running conversation ends within its 180 s.
+To close admission without taking anything down: deploy again without `SAPLEX_OPEN`, with `--strategy recreate`
+and the two checks of step 9 (U12). A running conversation ends within its 180 s.
 
 ## What is public while it is deployed, and what protects the budget
 
@@ -338,6 +358,7 @@ Checks with the fake engine (step 8):
 | `visit`: 160 s up, audio back, reason | about 160 s, `end` | |
 | `visit`: lease in the ledger | settled, 1 cent | |
 | visitor hashes after visits from two networks (U4) | 2 | |
+| after the deploy of step 9: containers listed, answer to the `curl` (U12) | none, `{"reason": "origin"} 403` | |
 
 Cold start of the baseline (step 10):
 

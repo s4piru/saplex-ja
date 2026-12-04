@@ -125,9 +125,8 @@ def build(environ, db, worker: str, engine, revision: str, usd_per_second: Fract
 def proxy_token(environ) -> dict:
     """Return the headers that open the worker: the proxy token of the secrets, refused if it is not one word."""
     key, secret = environ["SAPLEX_WORKER_KEY"], environ["SAPLEX_WORKER_SECRET"]
-    if [key] != key.split() or [
-        secret
-    ] != secret.split():  # the HTTP client quotes a value with a line end in its error
+    # One word each: the HTTP client quotes a header value with a line end in its error.
+    if [key] != key.split() or [secret] != secret.split():
         raise ValueError("SAPLEX_WORKER_KEY or SAPLEX_WORKER_SECRET is empty or has white space in it")
     return {"Modal-Key": key, "Modal-Secret": secret}
 
