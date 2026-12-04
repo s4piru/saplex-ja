@@ -14,9 +14,9 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M0-07 | Density simulation with the official tokenizer | M0-03, M0-06 | done | #31 |
 | M0-08 | Locks and doctor | M0-01 | done | #26 |
 | M0-09 | Cloud environment and model volume | M0-08 | done | #34 |
-| M0-10 | Run the upstream English demo and measure it | M0-09 | todo | |
+| M0-10 | Run the upstream English demo and measure it | M0-09 | done | #45 |
 | M0-11 | Format diagnosis on the released model | M0-10, M0-05 | todo | |
-| M0-12 | Japanese behavior of the frozen model | M0-09, M0-06 | todo | |
+| M0-12 | Japanese behavior of the frozen model | M0-09, M0-06 | done | #42 |
 | M0-13 | Talker weight transplant audit | M0-09 | done | #38 |
 | M0-14 | M0 gate review | M0-05, M0-07, M0-11, M0-12, M0-13 | todo | |
 | M1-01 | Data schemas and manifest | M0-14 | todo | |
@@ -30,7 +30,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1-09 | Quality gates | M1-08 | todo | |
 | M1-10 | Single-turn sets and coverage sentences | M1-09 | todo | |
 | M1-11 | Pilot dialogues | M1-09 | todo | |
-| M1-12 | Talker model | M0-13 | todo | |
+| M1-12 | Talker model | M0-13 | done | #44 |
 | M1-13 | Talker training loop | M1-12, M1-08 | todo | |
 | M1-14 | Talker v0 runs | M1-13, M1-10, M1-11 | todo | |
 | M1-15 | Listening viewer | M1-08 | todo | |
