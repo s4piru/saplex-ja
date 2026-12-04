@@ -45,6 +45,9 @@ def found(display):
         ("山田太郎さんは二十歳です。", [("山田太郎さん", "ヤマダタローサン"), ("二十歳", "ニジューサイ")]),
         ("大阪の日本橋で会いましょう。", [("大阪", "オーサカ"), ("日本橋", "ニホンバシ")]),
         ("えーと、ちょっと聞きたいんですけど…", []),
+        # A noun that can count is no numeral: without one before it, the dictionary reads it.
+        ("時間がなくて困っています。", []),
+        ("飛行機に乗ります。", []),
     ],
 )
 def test_spans_are_the_numbers_with_their_counters_and_the_names(display, spans):

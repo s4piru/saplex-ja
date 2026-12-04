@@ -22,9 +22,9 @@ ROWS = {
 }
 VOWEL = {kana: vowel for vowel, row in ROWS.items() for kana in row}
 LONG = {("ア", "ア"), ("イ", "イ"), ("ウ", "ウ"), ("エ", "エ"), ("エ", "イ"), ("オ", "オ"), ("オ", "ウ")}
-# What continues a span: 二〇二六 年 十二 月, 山田 太郎 さん, 富士 山.
-JOINS = {("number", "number"), ("number", "counter"), ("counter", "number"), ("name", "name"), ("name", "tail")}
-JOINS |= {("tail", "tail"), ("tail", "name")}
+# What continues a span: 二〇二六 年 十二 月, 三十 分 後, 山田 太郎 さん, 富士 山.
+JOINS = {("number", "number"), ("number", "counter"), ("counter", "number"), ("counter", "counter")}
+JOINS |= {("name", "name"), ("name", "tail"), ("tail", "tail"), ("tail", "name")}
 
 
 def katakana(kana) -> str:
@@ -48,11 +48,13 @@ def spans(display) -> list[tuple[int, int, str]]:
     with the nouns and suffixes that follow them directly (富士山, 羽生さん)."""
     found, before = [], None
     for m in analyse(display):
-        if "数詞" in m.pos:
+        if m.pos.startswith("名詞,数詞"):  # not 助数詞可能, a noun that can count: 時間, 月, 機
             kind = "number"
         elif "固有名詞" in m.pos:
             kind = "name"
         elif before == "number" and (m.pos.startswith("接尾辞") or "助数詞" in m.pos):
+            kind = "counter"
+        elif before == "counter" and m.pos.startswith("接尾辞"):  # 三十分 後, 一つ 目
             kind = "counter"
         elif before in ("name", "tail") and m.pos.startswith(("名詞", "接尾辞")):
             kind = "tail"
