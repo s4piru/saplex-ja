@@ -109,6 +109,43 @@ builder. It acts on the fed stream and not inside `TextEmb`, which also reads mo
 feeds the talker frame by frame applies the same table to a fed token before it forces it. The fed stream has PAD
 and EPAD in the place of the pause labels already (spec 02), so nothing here maps a pause.
 
+**Free run.** `saplex.model.talker.speak(lm, fed, forced, canon=None, sample=True)` is the talker frame by frame,
+as at run time: step t forces the text to `fed[t]` and returns the codes of frame t - 1, so it gives [8, T - 1] for
+a stream of T frames. The first frames are not its own: their codes are `forced` [8, P], the voice prompt and the
+silence after it. The rest is sampled as moshi samples (temperature 0.8, top-k 250), or the likeliest code is taken.
+The pulse test trains a tiny model on single words and reads both paths: with one word at tick 22, `forward` and
+`speak` put the first sound in frame 25.
+
+## Training data
+
+`saplex.train.talker_data` (numpy only) makes the examples. `example(record, prefix, start, spec)` gives `fed`
+[T], `codes` [8, T] and `keep` [T] for the frames of a record from `start` on, 1,200 at most (96 s), behind the
+prefix of the agent's voice: `{"fed": [72], "codes": [72, 8]}`, the 60 frames of the voice prompt with the stream
+of its transcript and the 12 silent frames, encoded in one stream of the codec. `keep` is False where the loss does
+not count: in the prefix and before the first word piece of the crop. A crop starts at the first frame of a record
+or at the SE of a turn (`starts`), where the agent is silent and every word of the turn is still to come.
+`batch(records, prefixes, size, seed, step, spec)` draws the records and the starts of a batch from the seed and
+the step alone and fills a shorter example up with PAD, codes of -1 and False.
+`saplex.train.talker_loss.loss(lm, batch)` is the mean cross-entropy over the codes of the 8 codebooks where
+`forward` has something to predict and `keep` is True.
+
+## Training loop
+
+`saplex.train.loop.train(folder, named, optimizer, steps, batch, loss, seed, manifest, deadline)` is the one loop of
+every model. The learning rate of a group is its starting value times `factor(step, steps)`: a linear warm-up over
+5% of the steps, then half a cosine. It writes `checkpoint.pt` (the step, the trained parameters by name, the
+optimizer) every 250 steps, at the end and at the deadline, where it stops and returns the step it reached; called
+again, it goes on from the checkpoint and makes the batch that it would have made, because a batch is a function of
+the seed and the step. It refuses the checkpoint of another seed, number of steps or `manifest` (the hash of the
+data). A hook is called at every checkpoint, and `log.jsonl` gets the mean loss since the one before. A step that
+fails is not tried again.
+
+`scripts/train_talker.py::train` runs the two phases below with it on the records of a folder of shards: AdamW
+over the parameters of `trainable_parameters` alone (`optimizer`), the starting rates of the table at the top, and
+at every checkpoint a sample of `speak` for the first record, decoded to `samples/<phase>-<step>.wav`. It makes
+the list of matched tokens for `talker` (`pairs`) from the thinker's vocabulary and the SentencePiece model of
+LLM-jp-Moshi-v1.
+
 ## Training phases
 
 `saplex.model.talker.trainable_parameters(model, phase) -> list[str]` is the one place that says what trains: the

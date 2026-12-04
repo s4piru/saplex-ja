@@ -1002,6 +1002,7 @@
     "docs/decisions/0002-talker-candidate.md"
    ],
    "steps": [
+    "Make `prefixes.json` beside the shards: for every agent voice the 60 frames of its reference clip with the stream of its transcript and 12 silent frames, encoded in one Mimi stream (`saplex.train.talker_data`); `scripts/train_talker.py` reads it.",
     "Measure seconds per update on the first 100-200 updates and write the planned cost before each run.",
     "Evaluate: kana CER, kana-direct error rate, silence collapse, listening on dates, counters and names, and the frames from the first token of a turn to its first sound (spec 05, \"Evaluation\").",
     "Compare candidates on the same data, voice and test set; include speed and peak memory, each set against the budgets of spec 05 (\"Budgets next to the thinker\")."
