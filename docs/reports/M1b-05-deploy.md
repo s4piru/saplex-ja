@@ -111,7 +111,7 @@ each has a line in the smoke script or a visible failure.
 ## The owner's session
 
 Planned spend of the task: **$15**. Expected for the whole session: about **$1**; the sum of the bounds below is
-**$3.09**. GPU spending is switched on by the owner for the session; the first GPU second is in step 10.
+**$2.83**. GPU spending is switched on by the owner for the session; the first GPU second is in step 10.
 
 Before step 1: a checkout of `main` with this branch merged, Python 3.11 or newer, and
 `pip install -e ".[cloud,serve]"`.
@@ -125,13 +125,13 @@ Before step 1: a checkout of `main` with this branch merged, Python 3.11 or newe
 | 5 | the Modal Secret | 0 |
 | 6 | the model volume, only in a new workspace | $0.14 / $0.50 (M0-09 billed 0.14) |
 | 7, 8 | deploy with the fake engine, smoke | $0.02 / $0.11 (two CPU containers at $0.055 an hour, for an hour) |
-| 9, 10 | deploy the baseline closed, three cold starts | $0.32 / $1.17 |
+| 9, 10 | deploy the baseline closed, three cold starts | $0.32 / $0.91 |
 | 11 | optional: one visit on the baseline | $0.16 / $1.31 |
 | 12, 13 | read the bill, take everything down | 0 |
 
-How the bound of step 10 comes about: a container that never listens is ended after 600 s, the conversation takes
-4 s, then 180 s of idle time and 20 s for the end: 804 s at $1.31 an hour are $0.29, three times $0.88, and one
-run may have to be repeated because it met a warm worker: $1.17. Expected per run: 90 s to start and the same
+How the bound of step 10 comes about: a container that never listens is ended after 420 s (the seconds of a
+lease), the conversation takes 4 s, then 180 s of idle time and 20 s for the end: 624 s at $1.31 an hour are
+$0.23, three times $0.68, and one run may have to be repeated because it met a warm worker: $0.91. Expected per run: 90 s to start and the same
 204 s, $0.11. Step 11 opens admission with the test key of the bot check, so its bound is the cap of a day in the
 ledger, 131 cents; one visit is expected to keep the GPU for 450 s.
 

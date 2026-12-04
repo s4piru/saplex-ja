@@ -111,8 +111,18 @@ def test_the_worker_opens_to_a_proxy_token_only_and_the_gateway_is_the_one_publi
 @pytest.mark.parametrize(
     ("engine", "host"),
     [
-        ("fake", {"gpu": None, "cpu": 1, "memory": 1024, "volumes": {}}),
-        ("llm_jp_moshi", {"gpu": "A10", "cpu": 4, "memory": 16384, "volumes": {"/models": ("read-only", True)}}),
+        ("fake", {"gpu": None, "cpu": 1, "memory": 1024, "volumes": {}, "startup_timeout": 300}),
+        (
+            "llm_jp_moshi",
+            # 420 s: a container that is not ready when its lease is over (180 s, 60 s and 180 s) is ended
+            {
+                "gpu": "A10",
+                "cpu": 4,
+                "memory": 16384,
+                "volumes": {"/models": ("read-only", True)},
+                "startup_timeout": 420,
+            },
+        ),
     ],
 )
 def test_the_worker_is_one_container_on_the_host_of_its_engine_that_ends_180_s_after_its_last_request(
@@ -126,6 +136,7 @@ def test_the_worker_is_one_container_on_the_host_of_its_engine_that_ends_180_s_a
     # The gateway is a small CPU host whatever the engine is, and one process: the relay holds one engine.
     assert "gpu" not in front and "volumes" not in front
     assert (front["cpu"], front["memory"], front["max_containers"], front["port"]) == (1, 1024, 1, 8000)
+    assert front["startup_timeout"] == 60
 
 
 def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy):

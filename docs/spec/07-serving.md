@@ -509,7 +509,10 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 - **Start of the worker.** It verifies the files of its model against `locks/models.json`
   (`saplex.cloud.volume.drift`), opens the engine, and listens only then: a 200 says that the engine is ready. It
   prints the seconds of both steps. A lease gives the worker of the baseline 180 s to start (`cold_s`), and that of
-  the fake engine 60 s. A container that does not listen after 600 s is ended by the provider.
+  the fake engine 60 s. A container that does not listen after the seconds of a lease (420 s for the baseline) is
+  ended by the provider. The container that a lease asks for when it takes the slot is then billed at most the
+  lease, the idle time and the end, which is what the lease reserves. A second container that a later poll of the
+  same lease asks for, after the first one failed, is not covered.
 - **Start of the gateway.** It asks the provider for the address of `Worker` by name, reads the price of the host
   of the worker from the `locks/prices.json` of its image, and connects to the store.
 - **Server of the gateway.** It refuses a WebSocket message of more than 1024 bytes, and it writes no access log:

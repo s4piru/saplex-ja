@@ -20,6 +20,7 @@ import modal
 from saplex import locks
 from saplex.cloud import volume
 from saplex.serve import gateway, store
+from saplex.serve.admission import SESSION_S, TICKET_S
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.engines.llm_jp_moshi import LlmJpMoshiEngine
 from saplex.serve.engines.remote import worker_app
@@ -30,7 +31,6 @@ SECRET = "saplex-demo"  # the Modal Secret with the keys `saplex.serve.gateway.S
 MODEL = "llm-jp/llm-jp-moshi-v1"
 LOCKS = "/root/locks"  # where the images hold the directory `locks` of the repository
 PORT = 8000
-STARTUP_S = 600  # the provider ends a container that does not listen by then; a lease waits `cold_s` and no longer
 # Engine -> its class, the revision of its weights, and the host of its worker: the GPU, the physical cores, the GiB
 # of memory (what the cost model of spec 07 prices) and `cold_s`, the seconds that a lease gives the worker to start.
 ENGINES = {
@@ -120,7 +120,9 @@ def _gateway():
     volumes={volume.MOUNT: modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)} if GPU else {},
     max_containers=1,
     scaledown_window=gateway.IDLE_S,
-    startup_timeout=STARTUP_S,
+    # A container that does not listen when the lease that asked for it is over is ended: it has then cost the
+    # lease, the idle time and the end at most, which is what a lease reserves.
+    startup_timeout=COLD_S + TICKET_S + int(SESSION_S),
     port=PORT,
 )
 class Worker:
