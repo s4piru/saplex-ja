@@ -7,7 +7,7 @@ M0-11 compared six sessions of the released English model with what spec 02 and 
 
 - **Marks.** 92 of 93 punctuation marks head a group. The pause is declared after the word (a gap of 1 to 11
   frames, median 5), then comes the mark, and the next word follows on the next frame or the one after:
-  `know, pause_4, ".", pause_0, But`. In 10 turns that end on a mark the SS therefore comes 5 to 9 frames after the
+  `word, pause_4, ".", pause_0, word`. In 10 turns that end on a mark the SS therefore comes 5 to 9 frames after the
   last word's first piece, about where its sound ends. In spec 02 a mark never starts a group: it follows its word
   on the next frame, and the pause is declared after it.
 - **Lead.** From the seventh word of a turn on, a group head lies 3 frames before its sound at the median (mean

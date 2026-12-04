@@ -450,14 +450,14 @@ start minus the frame of the piece. Frames are counted on the clock of the strea
 | First piece of a turn | 39 | 39 | 8, 9, 5, 5, 7, 5 |
 | Later word start | 529 | 415 (78.4%) | 62 of 88, 71 of 88, 76 of 93, 71 of 86, 72 of 85, 63 of 89 |
 | Mark (`,` 31, `.` 28, `?` 12, `—` 10, `!` 8, others 4) | 93 | 92 (98.9%) | 21 of 22, 14 of 14, 13 of 13, 16 of 16, 12 of 12, 16 of 16 |
-| Piece inside a word (`'s`, `'m`, `'re`, `’t`, `ness`, ...) | 63 | 0 | 0 of 9, 5, 12, 12, 14, 11 |
+| Piece inside a word (it begins with an apostrophe, or is a later piece of a split word) | 63 | 0 | 0 of 9, 5, 12, 12, 14, 11 |
 
 - The unit of the authors' stream is the word: a group never starts inside one, and four of five words start one
   (a word that follows on the next frame needs none). That is the 1.3 word pieces per group of step 1.
 - A mark is a unit of its own, and it comes at the end of the silence, not at its start. 92 of 93 marks follow a
   declared pause: a gap of 1 to 11 frames, median 5 (7 is the most frequent: 22). The piece after a mark follows
   on the next frame (34 of 83) or after one frame of gap (49 of 83), never later. A sentence border therefore
-  reads `know`, `pause_4`, `.`, `pause_0`, `But`. Our builder writes the mark on the frame after its word and
+  reads word, `pause_4`, `.`, `pause_0`, word. Our builder writes the mark on the frame after its word and
   declares the pause after the mark, because `candidates` never lets a mark start a group; in the round trip a
   mark is no candidate either. These 92 heads (16.8% of the 546) cannot be built.
 - The same holds at the end of a turn. 10 of the 39 turns end on a mark; in all 10 the SS is on the frame after
@@ -535,9 +535,9 @@ turn: the end of its word minus the lead).
 - Every convention that the six sessions show, taken together, reaches 56.0%. The leads by place are read off
   the same sessions, so this is an upper estimate and no prediction.
 - The one difference of +15 and the one `SS ... SE` that the builder wrote inside a turn come from one word:
-  the aligner lets ` on` in "going on. Want to" of `start0/offline` start 13 frames after the end of "going", at
-  the start of the next sentence. 12 of the 529 later word starts have 0.6 s or more of silence before them by
-  the aligner.
+  the aligner lets one word of `start0/offline`, the last of its sentence, start 13 frames after the end of the
+  word before it (frames 342 and 355, 27.4 s and 28.4 s of the audio), at the start of the next sentence. 12 of
+  the 529 later word starts have 0.6 s or more of silence before them by the aligner.
 
 ### 4. Reading
 
@@ -630,8 +630,8 @@ of 10, with 3 frames from the first piece to its sound; the released model takes
 - Whether a clear ending and a trailing one differ in the released model: the cards do not mark the kind of an
   ending, and 24 values from 12 places of three recordings are too few to split.
 - Nobody listened. Whether the first words of a turn sound hurried, whether a question sounds like one although
-  its mark reaches the talker after the word, and whether there is a pause before "on" in "going on. Want to"
-  are things a listener would hear at once.
+  its mark reaches the talker after the word, and whether there is a pause between 27.4 s and 28.4 s of
+  `agent.wav` of `start0/offline` are things a listener would hear at once.
 - English only, three recordings, one voice, the authors' decode settings (greedy while silent, temperature 0.2
   while speaking). What the Japanese talker does with a lead of 3 is measured on talker v0.
 
