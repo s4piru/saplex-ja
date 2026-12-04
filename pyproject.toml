@@ -29,6 +29,9 @@ thinker = [
   "soundfile==0.14.0",
   "soxr==1.2.0",
 ]
+# What the image of scripts/generate_text.py installs on top of `thinker`: the dictionary behind the readings, at the
+# versions that `make setup` resolved to on 2026-12-03. Not in `make setup`.
+textgen = ["fugashi==1.5.2", "unidic-lite==1.0.8"]
 # What the image of scripts/format_diag.py installs to run Qwen3-ForcedAligner: its package pins transformers 4.57.6,
 # so it shares no environment with `thinker`. Not in `make setup`.
 align = ["qwen-asr==0.0.6", "torch==2.8.0"]
