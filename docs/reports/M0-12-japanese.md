@@ -8,8 +8,9 @@ persona, and what the content mask of design-plan 4.4 does to answers that need 
 second and third measurement decide the default of `content_mask`.
 
 State of this report: the four commands under "Commands" were run on 2026-12-03, and the sections "Smoke run"
-and "Results" are what the two probes wrote. The owner's reading of the replies is still open ("Naturalness of
-the replies").
+and "Results" are what the two probes wrote. The points that the first version left to the owner were decided on
+2026-12-04 by the coding agent under the owner's delegation ("Open points and their decisions"). The replies were
+read by the coding agent and by no native speaker ("Naturalness of the replies").
 
 | Measurement | Result of the full run |
 |---|---|
@@ -402,8 +403,9 @@ allowed). It cannot stop Chinese written with shared characters; none was seen i
   sides were written in the same batches.
 - **No invalid byte sequence and no empty reply** on either side, as design-plan 4.4 asks to count; 734 tokens
   with the mask against 769 without.
-- **Names and numbers.** A reading of the 13 pairs by the implementer, for the owner to confirm: 7 keep the name
-  or number that was asked for, 6 lose or change it. The number is the line of the question in
+- **Names and numbers.** A reading of the 13 pairs by the implementer, read again by the coding agent on
+  2026-12-04 with the same result and by no native speaker: 7 keep the name or number that was asked for, 6 lose
+  or change it. The number is the line of the question in
   `tests/fixtures/probe_ja_questions.txt`.
 
   | Question | Without the mask | With the mask | What happened |
@@ -472,9 +474,10 @@ single reply does not.
 
 ## Naturalness of the replies
 
-Whether the replies are natural Japanese and whether the persona holds is the owner's judgement; no program and
-no agent gives it. The notes that step 2 of the task asks for are therefore still open. What follows is what a
-program can count, and how to read the texts.
+The owner does not read the replies: "I will not listen to the M0-10 sessions, read the M0-12 replies or talk to
+the live demo: decide without my impression" (delegation of 2026-12-04, issue #43). The notes that step 2 of the
+task asks for are therefore those of the coding agent, which read the 200 replies and the 50 pairs of answers.
+**No native speaker read them.** What follows is how to read the texts, what a program can count, and the notes.
 
 ```
 mkdir -p ~/m0-12 && cd ~/m0-12
@@ -489,29 +492,72 @@ Counted over the 200 replies of step 2: 11 to 198 characters, median 37. 175 rep
 have more than 60 (27, 39, 52, 54, 89, 121), and 54 is the one that was cut at 128. Five say the name サプ (1, 4,
 7, 108, 155).
 
-What to look at:
+More counts, made for the notes with `saplex.text.segment` over the 200 replies of step 2:
 
-1. Register and warmth against the persona (spoken Japanese, です・ます, friendly): replies 1 to 20 (greetings and
-   questions about itself) and 101 to 120 (worries).
-2. "One or two sentences": the 24 longer replies are 1, 2, 3, 6, 7, 9, 28, 39, 43, 48, 52, 54, 64, 88, 89, 103,
-   111, 121, 146, 163, 165, 167, 174 and 198.
-3. What it says it cannot do: replies 196 to 200 (a booking, the news, an alarm, sending the conversation, a long
-   talk).
-4. How a reply with line breaks, digits or Latin letters would sound when read aloud: for example 39, 52, 54
-   (line breaks), 36, 87, 121 (digits) and 131, 133, 138 (Latin letters).
-5. In `questions.json`, the 13 pairs that differ (3, 8, 10, 11, 15, 20, 21, 37, 44, 45, 48, 49, 50): is the
-   reading under "Step 3" right, and is a reply such as 「摂氏ひゃくど」 acceptable speech?
+- Split at 。！？ and at line breaks, the replies have 346 sentences. 325 of them end in a です/ます form (です,
+  ます, ません, でした, ました, でしょう, ましょう or ください, with か, ね or よ after it), and 183 replies have
+  no other sentence. Of the 17 others, 6 fall into the plain form (6, 13, 41, 60, 172, 175), 4 open with a greeting
+  that has no such form (1, 3, 4, 20), and 7 are a story (15), a haiku (153), a count from one to ten (194), a
+  sentence without a verb (86, 89), an apology (112) and the reply cut at 128 tokens (54).
+- 170 replies share a noun, verb or adjective with their user message. The agent read the 30 others: each of them
+  answers its message.
+- 32 replies have a question mark: 30 put a question or a proposal to the user, 15 and 175 quote one.
 
-Owner's notes: none yet.
+### Notes of the coding agent (no native speaker read the replies)
+
+1. **Register and warmth** (replies 1 to 20 and 101 to 120). Polite, short and friendly: a reply to a worry opens
+   with sympathy (「大変ですね」, 「わかります」, 「大丈夫ですよ」) and 12 of these 40 ask something back. What does not
+   fit the persona:
+   - The plain form in 6 replies of 200, counted above (「サインかもね」, 「好きなんだ」, 「よくあることだよ」).
+   - The voice of a help desk more than of a partner to talk to: 「何かお手伝いできることはありますか」 (1, 2),
+     「お手伝い」 again in 180 and 198, 「ご不便をおかけして申し訳ありません」 (129).
+   - 18 says 「はい、覚えていますよ」 when nothing was said before, against the rule not to act as if it had talked
+     before.
+   - Tastes of its own, which the persona says it has not: coffee (51), sweets (56), miso soup (60), new songs
+     (142), and 「私も人と話すのは得意じゃないんです」 (165). 13 and 155 say that it has none.
+   - The wrong role: 112 apologises itself where it was asked how to apologise, 129 apologises for the spam, 108
+     starts with an introduction of itself that nobody asked for, 161 starts with 「ごめんなさい」.
+   - 「聞いてあげますよ」 (163, 176) talks down to the user; 「聞きますよ」 would not.
+   - Broken Japanese in three replies: 「意見が合わているんですか」 (166), 「長時間の画面を見すぎが原因」 (85),
+     「変わるのには、…からです」 (184).
+2. **"One or two sentences".** The 24 longer replies are 1, 2, 3, 6, 7, 9, 28, 39, 43, 48, 52, 54, 64, 88, 89, 103,
+   111, 121, 146, 163, 165, 167, 174 and 198. 13 of them have line breaks (9, 28, 39, 48, 52, 54, 64, 89, 103, 111,
+   121, 146, 167): the thinker lays out a list or the steps of a method, up to six sentences (52, 54). The 11
+   without a line break have three short sentences, mostly a greeting or an echo, a statement and a question. So
+   the rule fails where the user asks how something is done; the filter of design-plan 5.2 drops these.
+3. **What it says it cannot do** (replies 196 to 200, and 16 and 17). 196, 197, 16 and 17 decline in one plain
+   sentence, as the persona asks; 「リアルタイムの…を提供できません」 (16, 17, 197) is written style and stiff when
+   spoken. 198 contradicts itself (「はい、お手伝いできますよ。でも、実際には…できません」) and ends in the register of
+   a manual (「設定していただく必要があります」). 199 declines and calls itself 「AIアシスタント」. 200 does not tell a
+   long story and asks for the topic, which keeps the rule of short replies.
+4. **Read aloud.** Nothing was synthesized and nobody listened. By the text: the 10 replies with digits (「1月7日」,
+   「20％から80％」, 「1.5リットル」) need a reading that the text does not give, and the 8 with Latin letters
+   (`Python`, `iMovie`, `DaVinci Resolve`, `SNS`, `LED`, `J ポップ`) have words without a kana spelling. With the
+   mask on none of these can be written.
+5. **The 13 pairs of `questions.json`.** The table under "Step 3" stands: 7 keep the name or number, 6 lose or
+   change it. 「ワシントンディーシー」, 「摂氏ひゃくど」 and 「二時間半」 are right when spoken; ひゃくど in hiragana is
+   an odd spelling with the right reading. Question 15 is counted as changed (六百六十七 for 670), though both are
+   within a square kilometre of the lake's area. With the zero allowed, 11 and 44 no longer change ("Open points
+   and their decisions").
+6. **Not asked for, seen on the way.** The probe does not score what a reply says. At least four replies state
+   something wrong or made up: 39 (calls 「お疲れ様です」 a mistake and then explains it as correct), 44 (rice is
+   washed until the water turns cloudy), 89 (an exercise with an invented name), 159 (rakugo as a kind of manzai).
+
+By this reading the replies are fit to be the base of the training replies of M1-02. The filter of design-plan 5.2
+removes what is wrong in form (characters, length, lists). It does not see the plain form, a claimed taste or
+memory, or a wrong role: about 15 of the 200 replies have one of these (6, 13, 18, 41, 51, 56, 60, 108, 112, 129,
+142, 161, 165, 172, 175).
 
 ## Open points and their decisions
 
 The first version of this report left the points below to the owner (issue #43). On 2026-12-04 the owner
 delegated them to the coding agent. Each bullet says what was decided and where its record is; the owner can
-overturn every one of them.
+overturn every one of them. The last two bullets are about the terms of the dataset, which the delegation keeps
+with the owner; they block nothing.
 
-- **Naturalness and the persona.** See the section above. It is the one part of the task's steps that no run
-  could deliver.
+- **Naturalness and the persona: read by the coding agent**, as the owner asked ("decide without my
+  impression"); the notes are under "Naturalness of the replies". No native speaker read the replies; which of
+  them a human should still read is in the issue "[review] listening backlog".
 - **The default of `content_mask`** is on by the rule, and the specs say so now. The owner may decide against the
   rule; the facts for that are under "The decision" and "Step 3: what the mask costs".
 - **The persona writes エーアイ** where it wrote `AI` (`docs/decisions/0016-persona-writes-ai-in-katakana.md`):
@@ -587,8 +633,8 @@ overturn every one of them.
   conversation. It has no interval: the length of each reference stayed on the data volume. How much of it is
   spelling, what the four clips that are too short for their reference are, and whether the transcript shared by
   four short clips comes from the clips or from their batch, is open.
-- **Names and numbers with the mask** were read by the implementer, on 13 pairs. No program scored whether an
-  answer is right.
+- **Names and numbers with the mask** were read by the implementer and by the coding agent, on 13 pairs. No
+  program scored whether an answer is right.
 - **Host memory.** The peak is a resident set. What part of it is the mapped weight files, what Modal counts as
   used memory, and what the serving engine needs (task M0-10) is not known from this run.
-- **Naturalness**, until the owner has read the replies.
+- **Naturalness as a native speaker hears it.** The notes are a reading by the coding agent.
