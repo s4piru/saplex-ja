@@ -724,7 +724,7 @@ Hypothesis (fixed in advance): this method, which uses a frozen 30B LLM, beats t
 [relay (CPU)]  WSS /ws, then hello{v, ticket}  checks the ticket, Origin and the slot's lease epoch, then connects to the GPU side
    │ WSS (with a Modal proxy auth token; not reachable from a browser directly)
    ▼
-[GPU worker: Modal class, max_containers=1, proxy auth required; A10 or L4 for the baseline model (M1b-05), H200 for the paper method]
+[GPU worker: Modal class, max_containers=1, proxy auth required; A10 for the baseline model (`docs/decisions/0014-baseline-demo-gpu.md`), H200 for the paper method]
    up: int16 PCM 24 kHz (20 ms)  down: PCM per frame + tokens
    RealtimeEngine (the authors' implementation + Japanese profile). Holds one conversation at a time
    Modal Volume: Qwen3-Omni 70 GB, saplex-ja weights, LLM-jp-Moshi-v1, Mimi
@@ -732,7 +732,7 @@ Hypothesis (fixed in advance): this method, which uses a frozen 30B LLM, beats t
 
 The GPU entry point is not public. A Modal web function can be called by anyone by default, and the first request starts the container. If the ticket were checked on the GPU side, an invalid request would still incur the start-up cost. The GPU side therefore requires proxy auth, and only the relay holds the token. Whether proxy auth works with WebSockets, and how much delay the relay adds, are checked first in M1b. If it does not work, switch to a Sandbox created by the admission service and reached with a connect token (CPU and memory then cost 3 times as much).
 
-The engine in the GPU worker is swappable. M1b builds the stack on LLM-jp-Moshi-v1 (L4 or A10, 24 GB), and M6 switches to the paper-method engine (H200). The screen always shows the name and revision of the model that is running.
+The engine in the GPU worker is swappable. M1b builds the stack on LLM-jp-Moshi-v1 (A10, 24 GB), and M6 switches to the paper-method engine (H200). The screen always shows the name and revision of the model that is running.
 
 ### 9.2 Session flow
 
@@ -826,7 +826,7 @@ Two operating modes can be switched.
 | User-simulator LLM | A100 80 GB, or L40S with quantization | Gemma 4 31B |
 | Reply generation with the frozen thinker | H100 or A100 80 GB | About 61 GB in bf16 for text only |
 | Evaluation, demo | H200 141 GB | The configuration the authors measured |
-| Demo stack on the baseline model (M1b) | L4 or A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB (M1b-02: 16.8 to 16.9 GiB in use; only the A10 keeps up with the 80 ms frame with room to spare) |
+| Demo stack on the baseline model (M1b) | A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB (M1b-02: 16.8 to 16.9 GiB in use; of the L4 and the A10 only the A10 keeps up with the 80 ms frame with room to spare) |
 
 ### 10.2 Prices (checked 2026-12-02; they move a lot, so check again before use)
 

@@ -8,12 +8,14 @@ the host, on an L4 and on an A10. The first run on a GPU is also the check of ri
 asks for `moshi<=0.2.2`, and this project runs the model on `moshi==0.2.13`.
 
 The sections up to "Checks without a GPU" were written before any GPU run and say what was planned and expected.
-"Results" and everything after it were written after the three GPU runs of 2026-12-03.
+"Results" and everything after it were written after the three GPU runs of 2026-12-03, and "After the review" on
+2026-12-04, when the owner had listened and had delegated the decisions on the open points.
 
 **In short.** The model loads and answers under `moshi==0.2.13` on both GPUs: a reply at 24 kHz that is not silent,
 with Japanese text. It uses 16.8 to 16.9 GiB of the 22.1 GiB of either GPU. A frame takes 48.1 ms on the A10 and
-77.5 ms on the L4, where a frame lasts 80 ms: the L4 has no margin, and the A10 is the GPU this measurement points
-to. Nobody has listened to the reply yet; that is the owner's step ("Open points for the owner").
+77.5 ms on the L4, where a frame lasts 80 ms: the L4 has no margin, and the baseline demo runs on the A10. The owner
+listened to both replies and understood them but for one word, and a recognizer reads the model's text back from
+the audio; risk R10 is closed for the demo stack ("After the review").
 
 ## Environment
 
@@ -87,7 +89,8 @@ never reads (`docs/decisions/0011-baseline-first-frame.md`), so every `step` tak
   full run has). Nothing else of it is read or recorded: no sentence, no speaker. Neither the clip nor any audio is
   committed, and `reply.wav` stays on the volume.
 
-Whether the reply is sensible Japanese is the owner's judgement by ear; no number here answers it.
+Whether the reply is sensible Japanese is the owner's judgement by ear; no number here answers it. What the owner
+heard is under "After the review".
 
 ## Commands
 
@@ -137,7 +140,7 @@ language model took 6.9 s after that, and a model that keeps up with real time n
   `{"task": "M1b-02"}` (the day is the UTC day). In the two runs without a GPU the billed seconds were those of the
   function plus 10 to 20 s.
 - The reply for the owner's ear: `modal volume get saplex-runs M1b-02/<run id>/reply.wav <a folder outside the
-  repository>` (the commands for the runs that were made are under "Open points for the owner").
+  repository>` (the commands for the runs that were made are under "After the review").
 - "CUDA driver initialization failed" on an L4 is a known fault of some L4 hosts of the provider, not a result:
   start the command again (a new command is a new run).
 
@@ -294,8 +297,8 @@ and computes its cost on the L4.
   behind after 400 frames, that is after 32 s, and end as `stale` (arithmetic from the rule, not a measurement).
 - On the A10 a step takes 48.1 ms (60 % of a frame), the slowest of 303 took 49.0 ms, and 31.9 ms are left at the
   median. The A10 host costs 1.24 times the L4 host per hour and steps 1.61 times as fast.
-- So the memory of both GPUs fits and only the A10 keeps up with room to spare. M1b-05 fixes the GPU class of the
-  deployment; this measurement points to the A10.
+- So the memory of both GPUs fits and only the A10 keeps up with room to spare. The baseline demo runs on the A10
+  (`docs/decisions/0014-baseline-demo-gpu.md`).
 
 **Memory: the plan's "runs in 24 GB" holds.**
 
@@ -446,7 +449,9 @@ Reading:
 - This is not a listening test. A recognizer has a language model of its own, which can repair a word or break
   one, and nobody compared the transcripts with the audio.
 
-## Open points for the owner
+### The three open points and what was decided
+
+The owner delegated the three decisions to the coding agent on 2026-12-04. Each record says how to undo it.
 
 1. **Risk R10 is closed for the demo stack, and the baseline stays on `moshi==0.2.13`**
    (`docs/decisions/0013-baseline-moshi-version.md`; decided by the coding agent under the owner's delegation of
@@ -466,19 +471,21 @@ Reading:
    Each `reply.wav` is 24.24 s of the model alone (mono, 24 kHz): by its level it is quiet for the first 5.5 s,
    while the clip of 4.3 s plays on the other side, and then loud to the end. The third file is the clip the model
    heard. The files are not to be committed, and the clip is not to be passed on.
-2. **The GPU of the baseline demo.** The measurement points to the A10 ($1.31 an hour against $1.06; about 570
-   isolated visits for $100 against about 700). M1b-05 fixes it; say so if the L4 should be tried in a session
-   first.
-3. **Optional: how long the model speaks into silence.** A run with 60 s of silence (the constant `SILENCE` of the
-   script) on the A10 is 803 frames and costs about $0.03 for `job` at the price of the request; the bill of the
-   A10 run above was about 3.3 times its figure for `job` ($0.061 against $0.018).
+2. **The baseline demo runs on the A10** (`docs/decisions/0014-baseline-demo-gpu.md`), at $1.31 an hour against
+   $1.06 and about 570 isolated visits for $100 against about 700. The L4 is not tried in a session first: it
+   leaves the relay 2.5 ms of a frame, and a session that falls behind ends as `stale`.
+3. **No run with 60 s of silence now** (same record). The relay ends a session after 45 s without user speech and
+   at its cap of 180 s whatever the model does, so nothing waits for the result, and the sessions of M1b-07 show
+   how the model behaves when a person stays silent. Such a run (the constant `SILENCE` of the script) would be
+   803 frames on the A10, about $0.03 for `job` at the price of the request; the bill of the A10 run above was about
+   3.3 times its figure for `job` ($0.061 against $0.018).
 
 ## What remains unknown
 
 - Which of the two replies has the mispronounced 図書館, by ear, and how often the model misreads a word: one
   conversation per GPU was heard.
 - Whether the model sounds the same under the `moshi<=0.2.2` of its card (M5-02 compares).
-- Whether and when the model stops speaking when the user stays silent.
+- Whether and when the model stops speaking when the user stays silent (left to the sessions of M1b-07).
 - Whether a second conversation on a GPU repeats the first one sample for sample. The test with the stand-ins shows
   it for the adapter on a CPU; on a GPU the random numbers are drawn inside the CUDA graphs, and the runs show only
   that the first 9 text tokens repeat on an L4.
