@@ -184,7 +184,9 @@ class StepOut:
 ```
 
 Adapters: `fake` (tests), `llm_jp_moshi` (baseline, M1b), `paper_ja` (M6, wraps the authors' engine with the
-Japanese profile). `start` must leave no state from the previous conversation (a test asserts it).
+Japanese profile). `start` must leave no state from the previous conversation (a test asserts it). What an engine
+does slowly once (a compilation, a lazy import, the first step of a kind), it does in `open` or `start`, before the
+relay sends `ready`: the relay gives a slow early step no grace (`docs/decisions/0020-late-frame.md`).
 
 `llm_jp_moshi` is `LlmJpMoshiEngine(root)`: `root` is the directory with the files of `llm-jp/llm-jp-moshi-v1`, and
 `open` needs the extra `moshi` (`moshi==0.2.13`), which nothing else in `saplex.serve` imports. The `token` of a
@@ -416,6 +418,15 @@ the worst case. Tests use SQLite; production uses a managed store with transacti
 Failure paths tested without a GPU: cancel before start, duplicate request, month rollover, abnormal GPU
 exit, lost termination notice, failed connection (still billed), ticket reuse, request without a ticket
 (`tests/serve/test_ledger.py`, `test_admission.py` and `test_relay.py`).
+
+**Operating mode: on demand**, for the baseline demo of M1b and for the paper engine of M6
+(`docs/decisions/0021-operating-mode.md`). The GPU starts for the lease that holds the slot and stops 180 s after
+the last session. The first visitor after a stop waits for the cold start (2.7 to 3.5 minutes on the H200; about 2
+minutes are assumed for the baseline), and visitors who follow within the idle time find the engine warm. Opening
+hours are a switch of admission (`is_open`): they say when a session may be reserved and keep no container
+running. Every GPU second then belongs to a lease, so the caps of the ledger bound the spend. Keeping a container
+warm for announced hours is not built: its time would be in no lease, and two such hours of an H200 are $12.78,
+twice the daily cap.
 
 ## Cost model
 
