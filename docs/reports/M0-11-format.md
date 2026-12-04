@@ -12,7 +12,7 @@ the second pass, together with the default of `long_gap` and any change of spec 
 | A gap above 13 frames inside an utterance: `SS ... SE` or chained pauses (`long_gap`) | spec 02, "One turn" (unknown, [Inferred]) | no event: 0 of 507 gaps exceed 11 frames, and the 3 silences that the agent ended by itself each begin a new sentence | |
 | The first word piece follows the SE after one forced EPAD (2 frames) | spec 02, "State machine" | 2 frames in 39 of 39 turns | |
 | An SS follows the last word piece directly | spec 02, "One turn" | 33 of 33 SS after frame 0 follow a word piece, none follows a pause | |
-| Frames from the user's end to the SE (`se_offset`) | spec 03: median 2 (0 to 6) after a clear ending, median 6 (3 to 12) after a trailing one | 7 to 12 frames, median 10, over 36 turns that answer the user (3 recordings) | |
+| Frames from the user's end to the SE (`se_offset`) | spec 03: median 2 (0 to 6) after a clear ending, median 6 (3 to 12) after a trailing one | 24 turns after the user stopped: 8 to 11 frames, median 10; 12 short turns begun in a pause of the user, who goes on within 4 frames: 7 to 12 frames (3 recordings) | |
 | A token is placed 3 frames before its sound | spec 02, "Where the text lead is applied" | first word piece of a turn to the first sounding frame: 4 to 8 frames, median 6, over 39 turns; the round trip measures the words inside a turn | |
 | Punctuation never starts a group | spec 02, "Group planning" | not a tabulation of step 1; the round trip counts it | |
 | Our builder puts the group heads where the model put them (within 1 frame) | the task | step 2 | |
@@ -179,9 +179,9 @@ Six function runs, none with a GPU, each with a timeout of 10 minutes. About $0.
 What run 5 printed for `start0/offline`, on the CPU in float32. It is a check of the code path and of one session,
 not the result of step 2: 96 words, no word with a start off the 80 ms grid, 8 turns, all built; 91 observed
 heads, 70 of them on a word start and 21 on punctuation; 66 built heads; 53 tokens head a group in both, and 31
-of the 91 observed heads (34.1%) are built within one frame. Built minus observed frame: -1: 2, 0: 9, 1: 20, 2: 8, 3: 8, 4: 4, 5: 1, 15: 1.
-First token of a turn to the start of its word: 5: 2, 6: 3, 7: 2, 8: 1. Other heads on a word start: -3: 1, 2: 3,
-3: 12, 4: 24, 5: 9, 6: 7, 7: 2, 8: 1, 10: 2, 18: 1.
+of the 91 observed heads (34.1%) are built within one frame. Built minus observed frame: -1: 2, 0: 9, 1: 20,
+2: 8, 3: 8, 4: 4, 5: 1, 15: 1. First token of a turn to the start of its word: 5: 2, 6: 3, 7: 2, 8: 1. Other heads
+on a word start: -3: 1, 2: 3, 3: 12, 4: 24, 5: 9, 6: 7, 7: 2, 8: 1, 10: 2, 18: 1.
 
 ## Step 1: the tabulations
 
@@ -211,7 +211,8 @@ The size m of every declared `pause_m`:
 | all | 263 | 86 | 39 | 47 | 19 | 22 | 27 | 8 | 1 |
 
 263 of the 512 pauses (51.4%) are `pause_0`, a gap of one frame. `pause_8`, `pause_9`, `pause_11` and `pause_12`
-do not occur. With 724 word pieces and 512 pauses, a group has 1.4 word pieces on average.
+do not occur. With 724 word pieces in 546 groups (507 gaps and 39 turn starts), a group has 1.3 word pieces on
+average.
 
 The last decision before a pause:
 
@@ -280,10 +281,22 @@ utterance. The 3 lie in the two sessions of one recording, at the same place of 
 | start2/server | 0 | 0 | 2 | 1 | 1 | 1 | 0 |
 | all | 4 | 3 | 4 | 14 | 8 | 3 | 3 |
 
-36 turns answer the user: 7 to 12 frames (0.56 to 0.96 s), median 10, mode 10 (14 of 36). The 3 `none` are the
-turns that the agent started by itself. The values are tight, which also says that the frames of the cards fit
-the audio that the sessions heard; the fit itself was not checked against the audio. The count ignores the flag
-of the cards for a backchannel, and does not say whether an ending was clear or trailing.
+36 SEs follow a word of the user: 7 to 12 frames (0.56 to 0.96 s), median 10, mode 10 (14 of 36). The 3 `none` are
+the turns that the agent started by itself. Read by hand from `stream.json` and the cards, the 36 are of two
+kinds:
+
+- 24 come after the user stopped (the user's next word starts 20 frames or more after the SE, or never): 8 to 11
+  frames, median 10 (8: 2, 9: 4, 10: 12, 11: 6).
+- 12 are short turns of 2 to 6 word pieces begun in a pause of the user, who goes on 0 to 4 frames after the SE
+  (in 6 the SE lies on a frame of the user's next word); the agent yields with an SS 4 to 14 frames after its SE.
+  They take 7 to 12 frames (7: 4, 8: 1, 10: 2, 11: 2, 12: 3) and hold every 7 and every 12 of the table. They are
+  start0 SE 125, 172 and 222 (both sessions), start1 SE 262 (both sessions), start2/offline SE 152, 193 and 282,
+  and start2/server SE 195.
+
+The values are tight, which also says that the frames of the cards fit the audio that the sessions heard; the fit
+itself was not checked against the audio. The cards flag a backchannel only on words of the agent of the authors'
+own session (4, 4 and 3 words) and on no word of the user, so the flag cannot separate the two kinds. The count
+does not say whether an ending was clear or trailing.
 
 ### Frames from the first word piece of a turn to its first sounding frame
 
