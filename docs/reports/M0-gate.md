@@ -14,7 +14,7 @@ covers and what it does not, is the last section.
 |---|---|---|---|---|
 | 1 | M0-02..05 tests pass in CI (invariants I1-I12 of spec 02) | I1 to I11: 101 tests in `tests/stream/`, all in `make check`, none skipped. I12: 2 tests, which CI never ran before this branch; they run in the job `check` from this branch on (`docs/decisions/0024-upstream-check-in-ci.md`) | pass, on the green check of this pull request | none |
 | 2 | English demo runs in real time on an H200 | three paced sessions: frame time p90 65.4 to 72.3 ms of a frame of 80 ms, real-time factor at p90 0.82 to 0.90 (`docs/reports/M0-10-english-baseline.md`) | pass | the stricter gate of M6 is not met by these sessions: risk R15, measured on our engine in M2-07 |
-| 3 | This report lists every [Inferred] item with its measured value or "still unknown" | 16 items in three spec files: 3 measured or read from the code, 2 measured in part, 11 still unknown, each with the task that settles it | pass | the tasks named in the table |
+| 3 | This report lists every [Inferred] item with its measured value or "still unknown" | 16 items in three spec files: 3 measured or read from the code, 2 measured in part, 11 still unknown: 8 with the task that settles them, 3 that no task can settle (items 1, 11, 12) | pass | the tasks named in the table |
 | 4 | Defaults decided: long_gap, content_mask, host memory and cold start used in the cost model | `"ss_se"`; on; 8 cores and 128 GiB ($6.39 an hour); 3.5 minutes | pass | none |
 
 What the owner should know before reading on:
@@ -25,8 +25,9 @@ What the owner should know before reading on:
   can cost stays within $90, and M1-11 and M1-14 follow the same rule ("Money").
 - **The cost model went up by $31** (expected total about $1,860, was $1,830) with the measured host of the H200
   and the A10 for the baseline demo. No planned amount of a task changed ("Cost model").
-- **Five results contradict the plan** and none of them is a gate condition of M0; each is carried as a risk with
-  a named measurement ("Contradictions with the plan").
+- **Five results contradict the plan** and none of them is a gate condition of M0; four are carried as a risk
+  and the fifth as an open measurement of the gate of M1, each with a named measurement ("Contradictions with
+  the plan").
 - **Twelve decisions were made under the delegation** (records 0013 to 0024) and this approval is the thirteenth
   (0025). Each can be overturned ("Decisions made under the owner's delegation").
 - **Still the owner's**: the deployment of the demo stack (issue #19), tranche 2, every license, the listening
@@ -223,13 +224,20 @@ baseline demo change; the other rows have no changed input.
 | **Total** | | 1,144 / 1,831 / 2,626 (about 1,140 / 1,830 / 2,630) | 1,170 / 1,862 / 2,666 (about 1,170 / 1,860 / 2,670) |
 
 - The old table comes out of the same computation with $5.88 and the L4, which is the check that the rows were
-  read correctly. The plan does not give the 25 hours and the $10.6 of the evaluation row; they are the values
-  with which its three figures come out.
+  read correctly, except the high case of the thinker row: 132 hours x $8.89 are 1,173.48 where the plan has
+  1,174 (the unrounded price, $8.8924, gives 1,173.80). That row has no changed input and is kept as the plan
+  has it, and the contingency and the total of the high case (438 and 2,626 before, 444 and 2,666 now) follow
+  from it; the computation alone gives 437 and 2,624 before, and 2,665 now. The plan does not give the 25 hours
+  and the $10.6 of the evaluation row; they are the values with which its three figures come out.
 - **The "$16 to $29" of the M0-10 work holds**: 32 and 57 H200 hours (6 + 20 + 6 and 10 + 32 + 15) times $0.51
   are $16.32 and $29.07, and 43 hours in the expected case are $21.93. That is before the contingency. With the
-  A10 (20 hours x $0.25 = $5.00) and the contingency of 20% the totals rise by $26, $31 and $40.
-- **Not recomputed, and why.** Reply generation loads the thinker on an H100 or A100 and held 119.9 GiB of host
-  memory in M0-12, so its host costs $0.51 an hour more than planned; the plan does not state those hours.
+  A10 (20 hours x $0.25 = $5.00) and the contingency of 20% the totals of the table rise by $26, $31 and $40.
+  Unrounded the rise is $25.58, $32.32 and $40.88, because the rows of 10.3 are rounded to the dollar before
+  they are summed; $32.32 is the figure that the tranche table below divides.
+- **Not recomputed, and why.** Reply generation is planned on an H100 or A100 and loads the thinker the way the
+  probe of M0-12 did, which held 119.9 GiB of host memory on an H200 (`docs/reports/M0-12-japanese.md`). So its
+  host is expected to cost $0.51 an hour more than planned; that is not measured on those GPUs. The plan does
+  not state those hours.
 - **The M0 row is an estimate that the bill has passed**: 6 to 10 H200 hours were planned and M0-09 to M0-13 were
   billed $4.04. The row is kept as the plan had it, at the new price.
 
@@ -332,8 +340,8 @@ What follows, plainly:
 
 ## Contradictions with the plan
 
-None of the five makes a gate condition of M0 fail. Each is carried as a risk, with the measurement that will
-settle it.
+None of the five makes a gate condition of M0 fail. Four are carried as a risk and the fifth as an open
+measurement of the gate of M1, each with the measurement that will settle it.
 
 | What the plan expected | What was measured | A gate condition of M0? | Carried as | Named measurement |
 |---|---|---|---|---|
@@ -341,7 +349,7 @@ settle it.
 | Gate of M6: frame time p95 <= 68 ms and p99 < 80 ms; the authors' p90 is 52.6 ms | the authors' engine at real-time pace: p95 68.31, 67.52 and 73.44 ms, p99 72.69, 80.63 and 77.21 ms; no session meets both. Unpaced, all three do (`docs/reports/M0-10-english-baseline.md`) | no: condition 2 asks for real time, which holds at p90 | R15 (new in spec 08); the gate stays (`docs/decisions/0018-frame-time-gate.md`) | M2-07 (our engine, paced, on the H200), M6-01 (through the relay) |
 | Candidate D fits the frame and the H200 "with little headroom" | derived, not measured: with D's step of 14.5 ms the paced p95 is 74.5 to 80.2 ms and the p99 79.6 to 87.7 ms; memory is 128.3 of 150.1 GB with the Japanese persona, and 4.4 GB short with a persona of 634 tokens | no | R15; D stays the first candidate (`docs/decisions/0019-talker-d-memory.md`) | M1-14 sets every candidate against the budgets of spec 05; M2-07 measures the pair. At risk until then: D's share of the $60 of M1-14 |
 | P0-6: the character error rate of the original ear on 200 Common Voice clips is the reference of stage 1a | 20.52% on 200 clips; seven recordings are too short for their sentence, and without them 15.89% on 193 clips, with an interval of 11.9% to 20.6% (`docs/reports/M0-12-japanese.md`) | no: P0-6 asks to record the rate | R4; the reference set has 193 clips (`docs/decisions/0017-clips-too-short-for-their-sentence.md`) | M2-05: both ears on the same clips in the same batches; nobody listened to the seven (issue #51) |
-| P0-7: the density simulation with the real tokenizer is close to Appendix D | the tokenizer gives the same 1,834 tokens. With the candidate rule of the package, 53 to 55 of 509 bunsetsu boundaries have no group start, where Appendix D has 41. With the owner's bunsetsu rule (issue #28) there are 641 starts in place of 600, and the rows are no longer comparable one to one (`docs/reports/M0-07-density.md`) | no | R2, and the tuning of the planner | M1-06: late tokens, advance and rejections on real TTS timings |
+| P0-7: the density simulation with the real tokenizer is close to Appendix D | the tokenizer gives the same 1,834 tokens. With the candidate rule of the package, 53 to 55 of 509 bunsetsu boundaries have no group start, where Appendix D has 41. With the owner's bunsetsu rule (issue #28) there are 641 starts in place of 600, and the rows are no longer comparable one to one (`docs/reports/M0-07-density.md`) | no | no risk row: the open caveat of design-plan Appendix D (synthetic timings) and the tuning of the planner in M1-06 | M1-06: late tokens, advance and rejections on real TTS timings; the first gate line of `docs/guide/M1.md` (tokens more than 1 frame late <= 1% on real TTS timings) |
 
 In the first row the round trip does not measure the builder: the released thinker writes the stream first and
 its talker then voices it, so the agreement shows how tightly that talker follows the text, together with the
@@ -408,9 +416,11 @@ These were made by the owner and are quoted as the owner's in the reports:
 | A mark stays with the unit before it (0023) | no: the talker reads the fed stream as it is; the canonicalizer hook has no table before M4-05 |
 | The embedding table has 152,064 rows (M0-12, M0-13) | no: M1-12 builds on `build_talker` of M0-13, which reads the table of that size |
 
-- One fact to keep in view: the tests of M1-12 that build a model carry the marker `moshi` (51 tests, run locally)
-  and do not run in CI (`docs/decisions/0005-torch-tests.md`). A change to the talker is checked by
-  `pytest -m moshi`, not by the check `check`.
+- One fact to keep in view: the tests of M1-12 that build a model carry the marker `moshi` (33 tests in
+  `tests/model/test_talker.py`; with the 18 of M0-13 in `tests/model/test_talker_keys.py`, 51 tests of
+  `tests/model` run only under `pytest -m moshi`, locally) and do not run in CI
+  (`docs/decisions/0005-torch-tests.md`). A change to the talker is checked by `pytest -m moshi`, not by the
+  check `check`.
 - Nothing is to be redone.
 
 The tasks of M1b do not depend on this gate (`docs/guide/WORKFLOW.md`, section 1).

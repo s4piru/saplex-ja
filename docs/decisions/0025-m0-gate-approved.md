@@ -14,7 +14,8 @@
   2. The English demo in real time on an H200: frame time p90 65.35 to 72.31 ms of 80 ms and a real-time factor
      at p90 of 0.817 to 0.904 in three paced sessions (`docs/reports/M0-10-english-baseline.md`). One p99 is
      80.63 ms, and every paced session has a stall near frame 25.
-  3. Every [Inferred] item is listed: 16, of which 11 are still unknown, each with the task that settles it.
+  3. Every [Inferred] item is listed: 16, of which 11 are still unknown, 8 with the task that settles them and 3
+     that no task can settle (items 1, 11, 12).
   4. Defaults: `long_gap="ss_se"` (0022), `content_mask` on (`docs/reports/M0-12-japanese.md`), an H200 host of
      8 cores and 128 GiB at $6.39 an hour and a cold start of 3.5 minutes (M0-10).
 - Money (`docs/reports/costs.md`, and the bill read at 03:21 UTC on 2026-12-04): $4.24 billed. The open tasks of
@@ -22,7 +23,8 @@
   together $324.24, below the about $460 of the plan. The owner's limit for December is $90.
 - Five results contradict the plan (the round trip of 41.2%, the frame time against the gate of M6, candidate D,
   the reference of the character error rate, the density table). None is a condition of this gate; the report
-  carries each as a risk with a named measurement.
+  carries the first four as risks and the fifth as an open measurement of the gate of M1, each with a named
+  measurement.
 
 ## Options
 

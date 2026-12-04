@@ -83,8 +83,8 @@ Thresholds are starting values chosen by this project, not values from the paper
 
 `[Paper]` stated in the paper. `[Code]` read from the authors' inference code (commit a83ed75).
 `[Measured]` measured by this project. `[Ext]` an extension chosen by this project.
-`[Inferred]` a guess of this project; `docs/reports/M0-gate.md` lists every one with what M0 measured or with the
-task that settles it. `[Hypothesis]` a claim to be tested.
+`[Inferred]` a guess of this project; `docs/reports/M0-gate.md` lists every one with what M0 measured, with the
+task that settles it, or with the reason why no task can. `[Hypothesis]` a claim to be tested.
 
 ## Glossary
 
