@@ -43,13 +43,16 @@ audio, and compares where the groups start.
   2026-12-04 ran under the limits.
 - Why an L4: it is the cheapest GPU of the price list ($0.74 an hour; the A10 costs $0.99) and has 24 GB for an
   aligner of 1.84 GB of weights. The check on the CPU below shows that no GPU is needed for the speed (9 s for a
-  session of 46 s on 4 cores). The L4 is planned because the task asks for a GPU and the examples of qwen-asr load
-  the aligner in bf16 on one; float32 on the CPU may round a word to another frame. `--sessions 6 --gpu ""` runs
-  the full round trip without a GPU, for about $0.006.
+  session of 46 s with a request of 4 cores and Modal's default limit, so up to 20 could be used). The L4 is
+  planned because the task asks for a GPU and the examples of qwen-asr load the aligner in bf16 on one; float32 on
+  the CPU may round a word to another frame. `--sessions 6 --gpu ""` runs the full round trip without a GPU, for
+  about $0.006: the 72 to 75 s estimated from those checks at the price of the request. A round trip on the CPU
+  under the limit of 4 cores has not been timed.
 - Models: `Qwen/Qwen3-ForcedAligner-0.6B`, and the tokenizer of `Qwen/Qwen3-Omni-30B-A3B-Instruct` to spell the
   word pieces. The job hashes the files it reads against `locks/models.json` before it loads them (the aligner,
   and of the thinker everything but its weights): 2.6 to 7.2 s.
-- Code: this branch at `8f08d6f` for the six checks of 2026-12-03 and at `20f2517` for the three runs of
+- Code: this branch at `8f08d6f` for checks 5 and 6 of 2026-12-03 (checks 1 to 4 ran the working copy before that
+  commit; the rows of 1 and 3 say what it still did differently) and at `20f2517` for the three runs of
   2026-12-04. The authors' repository at `a83ed751d316e8d94302dd6e8b4362f341399e91` for the cards of the
   recordings (`third_party/awaken/assets/demos/*.card.json`).
 
@@ -166,7 +169,10 @@ before every session. `modal run scripts/format_diag.py::roundtrip --gpu ""` is 
 
 ## Checks without a GPU (2026-12-03)
 
-Six function runs, none with a GPU, each with a timeout of 10 minutes. About $0.01 at list price together.
+Six function runs, none with a GPU, each with a timeout of 10 minutes. About $0.01 at list price together. That is
+the price of the requests and a lower bound: the checks ran before the limits, and Modal bills the larger of
+request and use. With the 20 cores they could use, the three round trips (85.6 s in the job) would be $0.026 in
+the place of $0.008.
 
 | # | Started (UTC) | Command | Result | Wall time |
 |---|---|---|---|---|
@@ -193,7 +199,7 @@ was running.
 |---|---|---|---|---|---|---|---|
 | 02:09:51 | `roundtrip` (smoke) | `20261204T020953Z`, NVIDIA L4 | 2.6 s | 11.4 s | 16.1 s | $0.005 | 26 s |
 | 02:10:21 | `roundtrip --sessions 6` | `20261204T021023Z`, NVIDIA L4 | 7.2 s | 17.2 s | 30.9 s | $0.009 | 43 s |
-| after it | `tabulate` | no GPU | | | | under $0.001 | 7.5 s |
+| after it | `tabulate` | no GPU | | | | under $0.001 | |
 
 - The smoke run built its one session (`start0/offline`) with the counts that the full run has for it, and ended
   with `A run with 6 sessions takes about 26 s: $0.008.` The full run took 30.9 s and $0.009: 19% longer than the
@@ -203,7 +209,7 @@ was running.
   sessions where the estimate had 12.3 s, because the first session of a container carries the warm-up (2.1 and
   2.9 s) and the others take 0.3 to 0.6 s for about 46 s of audio.
 - Both runs stayed under what "Commands" expected (30 to 60 s and 1 to 2 minutes): the L4 aligns a session in
-  under 3 s where four cores took 7.8 to 9.1 s.
+  under 3 s where the checks on the CPU (a request of 4 cores, up to 20 usable) took 7.8 to 9.1 s.
 - The L4 in bf16 and the CPU in float32 (run 5 of the checks) give the same counts for `start0/offline` in every
   table of step 2. The aligner is still not repeatable to the frame: between the smoke run and the full run, both
   on an L4, the border between two of the 96 words of that session moved by one frame (80 ms).
@@ -638,9 +644,10 @@ of 10, with 3 frames from the first piece to its sound; the released model takes
 ## Spend
 
 Planned: $10 (`docs/reports/costs.md`). At list price: about $0.01 for the six checks and the image build of
-2026-12-03, $0.005 for the smoke run, $0.009 for the full run and under $0.001 for `tabulate` on 2026-12-04: about
-$0.03 for the seconds in the jobs, not counting the starts of the containers. Both GPU runs could have cost at
-most $0.18 each. The billed amount is in the ledger.
+2026-12-03 (the price of their requests, a lower bound: "Checks without a GPU"), $0.005 for the smoke run, $0.009
+for the full run and under $0.001 for `tabulate` on 2026-12-04: about $0.03 for the seconds in the jobs, not
+counting the starts of the containers. Both GPU runs could have cost at most $0.18 each. The billed amount is in
+the ledger.
 
 ## For the gate review
 
