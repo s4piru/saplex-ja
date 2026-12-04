@@ -446,10 +446,11 @@ time that steps take above 80 ms, summed over a session, against its limit of 40
 - The stall of the paced sessions is in frames 25 to 27 of all four, whatever the recording. In those frames the
   codec and the talker are slow in turn (encoding 27.1 to 105.4 ms where it takes 12 to 14, decoding up to
   240.8 ms where it takes 11 to 14, the talker 74 to 75 ms in two sessions where it takes 7.5); the thinker's step
-  stays at 32 to 37 ms in the full run (69.2 and 73.5 ms in the smoke start). That fits a second thread that holds the interpreter while the steps
-  written in Python wait, as the first run of the microphone check would (`InputMonitor` with `every_frames=25`,
-  whose `analyze` imports `scipy.signal`). The check is created and called in `serving/realtime/server.py` only;
-  `engine.py` and `session.py`, which the offline entry point drives, do not know it. Still a reading.
+  stays at 32 to 37 ms in the full run (69.2 and 73.5 ms in the smoke start). That fits a second thread that holds
+  the interpreter while the steps written in Python wait, as the first run of the microphone check would
+  (`InputMonitor` with `every_frames=25`, whose `analyze` imports `scipy.signal`). The check is created and called
+  in `serving/realtime/server.py` only; `engine.py` and `session.py`, which the offline entry point drives, do not
+  call it. Still a reading.
 - The four offline sessions drive the same engine without that server: their largest step is 80.1 to 94.1 ms.
 - Apart from the stall every session of the full run has one step of the thinker of 51.0 to 62.9 ms where it
   takes 31 to 33: at frame 24, 40 and 28 of the paced sessions, which is the first word piece of the session, two
@@ -504,7 +505,7 @@ impression stand a second recognizer on the agent's side of the six kept session
 that the authors' engine wrote into the kept files. **No human listened.**
 
 Method, 2026-12-04 UTC: one Modal function without a GPU (8 cores, 24 GiB, tag `task=M0-10`, both volumes
-read-only), run twice (one session, then the other five; 63 s and 298 s in the job, about $0.06 at list price).
+read-only), run twice (one session, then the other five; 63 s and 298 s in the job, $0.06 billed).
 Image: `debian_slim` with Python 3.12, `qwen-asr==0.0.6`, `torch==2.8.0` (which brings transformers 4.57.6). The
 job hashes the files of `Qwen/Qwen3-ASR-1.7B` (revision `7278e1e70fe206f11671096ffdd38061171dd6e5`) and the
 tokenizer files of the thinker against `locks/models.json`, then for every session
@@ -658,6 +659,12 @@ overturn every record:
   rule that a job with a GPU whose files are most of the volume may leave the hashing to its caller (decision 0009;
   a job that reads few files hashes them itself), whose cost is now stated with the measured price and cold start:
   about $0.27 and 154 s at every start.
+- Added on 2026-12-04 with the decisions of the open points (`docs/decisions/0018-frame-time-gate.md` to
+  `0021-operating-mode.md`): spec 05 has "Budgets next to the thinker" (what a talker may take of a frame and of
+  the GPU memory, the length of the persona included); spec 07 has the operating mode (on demand) and, under
+  "Engine interface", the rule that an engine does in `open` or `start` what it does slowly once; M1-14, M2-07 and
+  M6-01 have the measurements that the records wait for (`tasks/tasks.json`); the plan names the records in
+  sections 4.5, 9.4 and 15. No gate, cap or limit changed its value.
 - `docs/reports/M0-09-models.md` left two points open that the checks close: a timeout set with `with_options`
   above the one of the decorator applies (check 4), and the authors' code loads from a read-only cache without
   writing to it (checks 2 and 3, and every GPU start).
