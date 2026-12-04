@@ -48,7 +48,9 @@ shasum -a 256 "$TOK"/*
 python scripts/density_sim.py "$TOK" tests/fixtures/sentences_ja.txt
 ```
 
-The last command runs in 0.5 s and prints the density line and the rows marked "this run" below.
+The last command runs in 0.5 s and prints the density line and four planner rows: at commit `0ca29e8` the rows
+marked "this run" below, from commit `7d4568c` on the rows marked "owner's, 641 starts" of the section "Run
+again with the owner's bunsetsu rule".
 
 ### How the tokenizer was checked
 
