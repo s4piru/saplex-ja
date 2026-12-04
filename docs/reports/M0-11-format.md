@@ -158,8 +158,8 @@ boot), which is billed too. `--sessions` takes 1 to 6.
 
 The expected times were written before the L4 had run, from the check on the CPU (27 to 30 s in the job for one
 session, 72 to 75 s estimated for six), which could use up to 20 cores. "Runs of 2026-12-04" has what the runs
-took: about half of the lower figure. The smoke run takes the same path as the full run with one session in the place of six.
-`roundtrip` writes `/runs/M0-11/<run id>/attempt` before it loads anything and
+took: about half of the lower figure. The smoke run takes the same path as the full run with one session in the
+place of six. `roundtrip` writes `/runs/M0-11/<run id>/attempt` before it loads anything and
 `/runs/M0-11/<run id>/result.json` at its end (the counts, and the time of every word); a run id is attempted
 once. A job checks its deadline, `--minutes` after the command started (10 by default), before the load and
 before every session. `modal run scripts/format_diag.py::roundtrip --gpu ""` is the smoke run on the CPU.
@@ -464,8 +464,9 @@ start minus the frame of the piece. Frames are counted on the clock of the strea
   the mark, and the mark comes after a gap of 3 to 7 frames. The SS lies 5 to 9 frames after the first piece of
   the last word, and between 3 frames before and 4 frames after the end of that word's sound. The 23 other turns
   with an SS end on a word (cut short or yielded); there the SS is on the frame after the last piece, 2 to 14
-  frames before the end of the sound. The 6 turns without an SS are those in which a session ended. In our format the SS follows the last mark, which follows its word: about
-  the length of the last group earlier than in the authors' stream.
+  frames before the end of the sound. The 6 turns without an SS are those in which a session ended. In our format
+  the SS follows the last mark, which follows its word: about the length of the last group earlier than in the
+  authors' stream.
 
 ### 2. The distance from a token to its sound
 
@@ -549,7 +550,7 @@ turn: the end of its word minus the lead).
   stays within a frame, and the scatter is about two frames.
 - How much of the scatter is the aligner and how much the talker is not separated. For the talker speak the
   density, the correlation and the fall over the first words; for the aligner the 28 words without a duration,
-  the word that it put 13 frames late, and that one of 96 words moved by a frame between two runs.
+  the word that it put 13 frames late, and the border of two words that moved by a frame between two runs.
 - What the round trip does show about the format is structure, and that part is clear: the place of the marks,
   the word as the unit, the long start of a turn.
 
@@ -591,9 +592,9 @@ of 10, with 3 frames from the first piece to its sound; the released model takes
 - For the user's end to the SE: 36 values come from three recordings, twice each. More recordings would widen
   the sample; the cards of other recordings would be needed for the user's words. None is asked for.
 - For the round trip: 546 observed heads are enough for the shares above. More sessions would not change the
-  reading, because the scatter is the same in all six. What would separate the aligner from the talker is a
-  second measure of the word starts on the same audio (the level per frame after a pause, or a second aligner);
-  no command of this branch prints one.
+  reading, because all six show the same picture (28.7% to 54.8%). What would separate the aligner from the
+  talker is a second measure of the word starts on the same audio (the level per frame after a pause, or a second
+  aligner); no command of this branch prints one.
 
 ## What this changes
 
