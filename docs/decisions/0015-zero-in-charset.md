@@ -4,10 +4,10 @@
 
 - Issue #43 asked the owner whether the zero 〇 (U+3007) joins the allowed characters of design-plan 4.4. The owner
   delegated the question on 2026-12-04. 〇 is a symbol of row 1 of JIS X 0208, so the kanji rows did not bring it.
-- The frozen thinker writes numbers digit by digit of its own accord: of the 22 answers with a kanji number of two or more
-  characters among the 50 of step 3 without the mask, 8 are positional (一八六八年, 一九六四年 twice, 八八四八メートル, 三点一四一五九,
-  一一九番) and 2 of these need the zero (三〇万キロメートル, 一一〇番). None of the 200 replies of step 2 has 〇
-  (`questions.json` and `replies.json` of run `20261203T163526Z`).
+- The frozen thinker writes numbers digit by digit of its own accord. Of the 50 answers of step 3 without the
+  mask, 22 have a kanji number of two or more characters; 8 of these are positional (一八六八年, 一九六四年
+  twice, 八八四八メートル, 三点一四一五九, 一一九番) and 2 of the 8 need the zero (三〇万キロメートル, 一一〇番).
+  None of the 200 replies of step 2 has 〇 (`questions.json` and `replies.json` of run `20261203T163526Z`).
 - With the mask on, both answers lose their number: 三、、万 and 一一々 (`docs/reports/M0-12-japanese.md`, step 3).
   The pinned tokenizer has no token that holds 〇: it is written as the token 1277 (bytes 0xE3 0x80) and the token
   229 (0x87). The mask let the first one pass, because the same two bytes open 、。「」々〜, and then had only
