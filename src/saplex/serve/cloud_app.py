@@ -11,6 +11,7 @@ containers. This is the only module of the package that imports the client of th
 
 import json
 import os
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -90,7 +91,9 @@ def _worker():
     else:
         engine = KIND(volume.snapshot(MODEL))
         token_text = engine.token_text
-        if problems := volume.drift(f"{LOCKS}/models.json", engine.root, "/tmp/models.json"):
+        with tempfile.TemporaryDirectory() as scratch:
+            problems = volume.drift(f"{LOCKS}/models.json", engine.root, Path(scratch, "models.json"))
+        if problems:
             raise RuntimeError("\n".join(problems))
         print(f"cold start: the weights are verified at {time.monotonic() - began:.1f} s")
     engine.open()
