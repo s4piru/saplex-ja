@@ -149,6 +149,7 @@ and its GiB of memory (`tests/test_locks.py` checks each one).
 | `HF_HOME` | `/models/huggingface`: a Hugging Face cache, so a path of `models.json` is `huggingface/hub/models--<org>--<name>/snapshots/<commit>/<file>` |
 | `MODELS` | model repository -> pinned commit; `ONLY` names the files of a repository that is not taken whole |
 | `snapshot(repo)` | the directory of that cache with the files of a repository at its pinned commit, for a job that loads a model by path |
+| `verify(lock, keep)` | `saplex.locks.verify` for the records of a lock file that a job reads; raises if a file differs, or if the lock holds no record of something the job reads (Locks) |
 | `RUNS`, `RUNS_MOUNT` | `saplex-runs`, mounted at `/runs`: the volume a job writes to, below `/runs/<TASK-ID>/<run id>/` (attempt markers, outputs larger than a return value) |
 
 `saplex.cloud.commonvoice` names the third volume, `saplex-data` at `/data`: below `/data/common-voice-27.0-ja/` it

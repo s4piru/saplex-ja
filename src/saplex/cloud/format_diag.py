@@ -9,17 +9,13 @@ the groups are compared. numpy, torch, transformers and qwen_asr are imported in
 `levels` runs where numpy is, `load` only in the job.
 """
 
-import json
 import re
-import tempfile
 import time
 import unicodedata
 from collections import Counter
 from importlib.metadata import version
 from itertools import pairwise
-from pathlib import Path
 
-from saplex import locks
 from saplex.cloud import volume
 from saplex.cloud.japanese import share, table
 from saplex.stream import IGNORE, build_agent_turn, replay
@@ -286,15 +282,11 @@ def verify(lock):
     """Raise unless the files that `load` reads are the ones the lock file `lock` pins: the aligner, and of the
     thinker everything but its weights (spec 01, Locks)."""
     aligner, thinker = (str(volume.snapshot(repo).relative_to(volume.MOUNT)) for repo in (ALIGNER, THINKER))
-    records = {
-        name: record
-        for name, record in json.loads(Path(lock).read_text(encoding="utf-8")).items()
-        if name.startswith(aligner) or (name.startswith(thinker) and not name.endswith(".safetensors"))
+    files = {
+        f"of {ALIGNER}": lambda name: name.startswith(aligner),
+        f"of {THINKER}": lambda name: name.startswith(thinker) and not name.endswith(".safetensors"),
     }
-    mine = Path(tempfile.mkdtemp(), "models.json")
-    mine.write_text(json.dumps(records), encoding="utf-8")
-    if problems := locks.verify({mine: volume.MOUNT}) if records else [f"{lock} has no record of {ALIGNER}"]:
-        raise RuntimeError("\n".join(problems))
+    volume.verify(lock, files)
 
 
 def load():

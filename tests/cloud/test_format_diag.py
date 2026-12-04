@@ -344,6 +344,15 @@ def test_verify_compares_the_aligner_and_the_small_files_of_the_thinker_with_the
     (thinker / "vocab.json").unlink()
     with pytest.raises(RuntimeError, match=r"vocab\.json: missing"):
         format_diag.verify(lock)
+    # a lock that pins the files of one repository only, or of the thinker only its weights, is refused
+    one = {name: record for name, record in records.items() if "ForcedAligner" not in name}
+    lock.write_text(json.dumps(one), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="has no record of Qwen/Qwen3-ForcedAligner-0.6B"):
+        format_diag.verify(lock)
+    for kept in ("ForcedAligner", "safetensors"):
+        lock.write_text(json.dumps({name: record for name, record in records.items() if kept in name}), "utf-8")
+        with pytest.raises(RuntimeError, match="has no record of Qwen/Qwen3-Omni-30B-A3B-Instruct"):
+            format_diag.verify(lock)
     lock.write_text("{}", encoding="utf-8")
     with pytest.raises(RuntimeError, match="has no record of Qwen/Qwen3-ForcedAligner-0.6B"):
         format_diag.verify(lock)

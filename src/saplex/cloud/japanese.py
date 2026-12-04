@@ -14,7 +14,6 @@ import hashlib
 import io
 import json
 import resource
-import tempfile
 import time
 import unicodedata
 from collections import Counter
@@ -75,16 +74,8 @@ def verify(lock, weights):
     """Raise unless the files of the thinker on the model volume are the ones that the lock file `lock` pins
     (spec 01, Locks): all of them with `weights`, without it all but the weights."""
     prefix = str(snapshot().relative_to(volume.MOUNT))
-    records = {
-        name: record
-        for name, record in json.loads(Path(lock).read_text(encoding="utf-8")).items()
-        if name.startswith(prefix) and (weights or not name.endswith(".safetensors"))
-    }
-    mine = Path(tempfile.mkdtemp(), "models.json")
-    mine.write_text(json.dumps(records), encoding="utf-8")
-    problems = locks.verify({mine: volume.MOUNT}) if records else [f"{lock} has no record below {prefix}"]
-    if problems:
-        raise RuntimeError("\n".join(problems))
+    files = {f"below {prefix}": lambda name: name.startswith(prefix) and (weights or not name.endswith(".safetensors"))}
+    volume.verify(lock, files)
 
 
 def load(stand_in):

@@ -4,12 +4,14 @@ before it spends money (one attempt per run, an absolute deadline).
 Nothing here imports the provider's client. `fetch` runs in a container and imports `huggingface_hub` there.
 """
 
+import json
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import dropwhile
 from pathlib import Path
 
-from saplex.locks import sha256
+from saplex import locks
 
 NAME = "saplex-models"
 MOUNT = "/models"
@@ -48,6 +50,19 @@ def snapshot(repo):
     return Path(HF_HOME, "hub", "models--" + repo.replace("/", "--"), "snapshots", MODELS[repo])
 
 
+def verify(lock, keep):
+    """Raise unless the files on the volume are the ones that the lock file `lock` pins (spec 01, Locks), for the
+    records that a job reads. `keep` maps what the job reads (the words of the error) to a function that says of a
+    path of the lock whether it belongs to it; the lock must hold a record of each."""
+    pinned = json.loads(Path(lock).read_text(encoding="utf-8"))
+    records = {name: record for name, record in pinned.items() if any(mine(name) for mine in keep.values())}
+    absent = [f"{lock} has no record {what}" for what, mine in keep.items() if not any(map(mine, records))]
+    subset = Path(tempfile.mkdtemp(), "models.json")
+    subset.write_text(json.dumps(records), encoding="utf-8")
+    if problems := absent or locks.verify({subset: MOUNT}):
+        raise RuntimeError("\n".join(problems))
+
+
 def check_deadline(deadline):
     """Raise once `deadline` has passed: the absolute end of a job in seconds since the epoch, set by its caller."""
     if time.time() >= deadline:
@@ -82,7 +97,7 @@ def record(path, size, lfs_sha256):
     Raises unless they are what the model hub states for the file: its `size`, and its `lfs_sha256` if it has one
     (the hub gives a SHA-256 only for a file kept in LFS; pass None for any other).
     """
-    found = {"size": path.stat().st_size, "sha256": sha256(path)}
+    found = {"size": path.stat().st_size, "sha256": locks.sha256(path)}
     if found["size"] != size or lfs_sha256 not in (None, found["sha256"]):
         raise RuntimeError(f"{path}: found {found}, the hub states size {size} and sha256 {lfs_sha256}")
     return found
