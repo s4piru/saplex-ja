@@ -1,0 +1,163 @@
+"""TTS bake-off (task M1-03): Qwen3-TTS on the 200 sentences of `tests/fixtures/tts_sentences.tsv`.
+
+    modal run scripts/tts_bakeoff.py::bakeoff --gpu "" --sentences 1 --minutes 10    no GPU: 10 clips, to check images
+    modal run --detach scripts/tts_bakeoff.py::bakeoff                               smoke run on an L4: 62 clips
+    modal run --detach scripts/tts_bakeoff.py::bakeoff --sentences 100 --agents 4 --users 6 --minutes 150
+                                                                                     the whole matrix: 3,110 clips
+    modal run scripts/tts_bakeoff.py::measure --run <run id>                         the second job again
+    modal run scripts/tts_bakeoff.py::tables --run <run id>                          no job: the tables again
+
+`bakeoff` runs two jobs one after the other, `saplex.cloud.tts_bakeoff.synthesize` and `recognize`, and prints the
+tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `M1-03/<run id>/`, with
+what the jobs returned (`synthesis.json`, `recognition.json`). Both jobs end at one deadline, `--minutes` after the
+command started, and the synthesis stops after four fifths of that time, between two batches, with what it has. A
+synthesis is attempted once per run, a recognition once per command.
+"""
+
+import json
+import time
+from pathlib import Path
+
+import modal
+import replay
+
+from saplex.cloud import japanese, tts_bakeoff, volume
+from saplex.datagen import tts
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCK = ROOT / "locks" / "models.json"
+PRICES = ROOT / "locks" / "prices.json"
+SENTENCES = ROOT / "tests" / "fixtures" / "tts_sentences.tsv"
+TASK = "M1-03"
+CORES, GIB = 4, 16  # the host of the GPU: the request and the limit. The two checkpoints are 9 GB in bf16
+CPU = 8, 32  # the host of a run without a GPU, which holds them in float32
+
+models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
+runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
+
+
+def image(*packages):
+    """An image with `packages` and with what `saplex.text` imports (the extra `text`)."""
+    return (
+        modal.Image.debian_slim(python_version="3.12")
+        .uv_pip_install(*packages, "fugashi>=1.3", "unidic-lite>=1.0.8")
+        .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1"})  # no job of this app asks the hub for anything
+        .add_local_python_source("saplex", "replay")
+        .add_local_file(LOCK, "/root/locks/models.json")
+    )
+
+
+# The two packages pin different versions of transformers (4.57.3 and 4.57.6), so each job has its image.
+tts_image = image("qwen-tts==0.1.1", "torch==2.8.0", "torchaudio==2.8.0")  # the extra `tts` of pyproject.toml
+asr_image = image("qwen-asr==0.0.6", "torch==2.8.0")  # the extra `align`
+app = modal.App("saplex-tts-bakeoff", tags={"task": TASK})
+# The entry points add the GPU. Cores and memory are (request, limit): a job is billed for the larger of its
+# request and its use, and the limit bounds that. `timeout` counts the seconds of one attempt.
+HOST = {
+    "cpu": (CORES, CORES),
+    "memory": (1024 * GIB, 1024 * GIB),
+    "retries": 0,
+    "timeout": 600,
+    "single_use_containers": True,  # the container ends with the job and bills no idle minute
+    "volumes": {volume.MOUNT: models, volume.RUNS_MOUNT: runs},
+}
+
+
+@app.function(image=tts_image, **HOST)
+def synthesize_job(run_id: str, deadline: float, voices: list, cells: list, batch: int) -> dict:
+    began = time.time()
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    volume.claim(out / "attempt-synthesize", runs.commit)
+    volume.check_deadline(deadline)
+    tts_bakeoff.verify("/root/locks/models.json", (tts_bakeoff.DESIGN, tts_bakeoff.BASE))
+    verified = time.time()
+    design, base = (tts.load(volume.snapshot(repo)) for repo in (tts_bakeoff.DESIGN, tts_bakeoff.BASE))
+    loaded = time.time()
+
+    def save(result):  # after every batch and at the end: the volume keeps what was written if the job is taken away
+        seconds = {"verify": verified - began, "load": loaded - verified, "job": time.time() - began}
+        result = result | {"run": run_id, "seconds": seconds} | tts.environment()
+        (out / "synthesis.json").write_text(json.dumps(result), encoding="utf-8")
+        return result
+
+    result = save(tts_bakeoff.synthesize(out, deadline, design, base, voices, cells, batch, replay.write_wav, save))
+    runs.commit()
+    return result
+
+
+@app.function(image=asr_image, **HOST)
+def recognize_job(run_id: str, attempt: str, deadline: float, clips: list, batch: int) -> dict:
+    began = time.time()
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    volume.claim(out / f"attempt-recognize-{attempt}", runs.commit)
+    volume.check_deadline(deadline)
+    tts_bakeoff.verify("/root/locks/models.json", (tts_bakeoff.ASR, tts_bakeoff.ALIGNER))
+    verified = time.time()
+    asr, aligner, where = tts_bakeoff.load_ears()
+    loaded = time.time()
+    rows = tts_bakeoff.recognize(out, deadline, asr, aligner, clips, batch, replay.read_wav)
+    ended = time.time()
+    seconds = {"verify": verified - began, "load": loaded - verified, "rows": ended - loaded, "job": ended - began}
+    result = {"run": run_id, "seconds": seconds, "rows": rows} | where
+    (out / "recognition.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    runs.commit()
+    return result
+
+
+def host(gpu, seconds) -> tuple[dict, float]:
+    """The options of a job on the GPU `gpu` (none: on the CPU) with `seconds` as its timeout, and the list price
+    of a second of its container."""
+    cores, gib = (CORES, GIB) if gpu else CPU
+    usd = japanese.price(json.loads(PRICES.read_text(encoding="utf-8")), cores, gib, gpu or None)
+    return {"gpu": gpu or None, "cpu": (cores, cores), "memory": (1024 * gib, 1024 * gib), "timeout": seconds}, usd
+
+
+def stored(run, name) -> dict:
+    """What a job of the run `run` left on the volume of the runs: `synthesis` or `recognition`."""
+    return json.loads(b"".join(runs.read_file(f"{TASK}/{run}/{name}.json")))
+
+
+def show(rows, made, heard, usd):
+    """Print the tables of a run, with the time and the cost of the whole matrix if the run was a smaller one."""
+    found = tts_bakeoff.tabulate(rows, made["clips"], heard["rows"])
+    whole = tts_bakeoff.morae_of(*tts_bakeoff.plan(rows, *tts_bakeoff.FULL))
+    print(tts_bakeoff.render(made, heard, found, usd, whole if whole > sum(row["morae"] for row in found) else None))
+
+
+def hear(rows, made, gpu, batch, deadline):
+    """The second job for the clips of `made`, then the tables."""
+    options, usd = host(gpu, max(60, int(deadline - time.time())))
+    attempt = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    clips = tts_bakeoff.asked(rows, made["clips"])
+    call = recognize_job.with_options(**options).spawn(made["run"], attempt, deadline, clips, batch)
+    print(f"recognition of run {made['run']}, attempt {attempt}: function call {call.object_id}")
+    show(rows, made, call.get(), usd)
+
+
+@app.local_entrypoint()
+def bakeoff(sentences: int = 8, agents: int = 1, users: int = 1, gpu: str = "L4", batch: int = 16, minutes: int = 15):
+    rows = tts_bakeoff.sentences(SENTENCES)
+    voices, cells = tts_bakeoff.plan(rows, sentences, agents, users)
+    options, usd = host(gpu, 60 * minutes)
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    clips = len(voices) + sum(len(cell["rows"]) for cell in cells)
+    print(
+        f"run {run_id}: {clips} clips, {3600 * usd:.2f} USD an hour at list price, "
+        f"at most {(60 * minutes + 60) * usd:.2f} USD for the two jobs"
+    )
+    started = time.time()
+    # The synthesis is told to stop after four fifths of the time: a batch that has begun then ends before the
+    # timeout of the job, and the clips of a run that was cut short are still heard.
+    call = synthesize_job.with_options(**options).spawn(run_id, started + 48 * minutes, voices, cells, batch)
+    print(f"synthesis: function call {call.object_id}")
+    hear(rows, call.get(), gpu, batch, started + 60 * minutes)
+
+
+@app.local_entrypoint()
+def measure(run: str, gpu: str = "L4", batch: int = 16, minutes: int = 15):
+    hear(tts_bakeoff.sentences(SENTENCES), stored(run, "synthesis"), gpu, batch, time.time() + 60 * minutes)
+
+
+@app.local_entrypoint()
+def tables(run: str, gpu: str = "L4"):
+    show(tts_bakeoff.sentences(SENTENCES), stored(run, "synthesis"), stored(run, "recognition"), host(gpu, 0)[1])

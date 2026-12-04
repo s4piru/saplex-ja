@@ -35,6 +35,9 @@ textgen = ["fugashi==1.5.2", "unidic-lite==1.0.8"]
 # What the image of scripts/format_diag.py installs to run Qwen3-ForcedAligner: its package pins transformers 4.57.6,
 # so it shares no environment with `thinker`. Not in `make setup`.
 align = ["qwen-asr==0.0.6", "torch==2.8.0"]
+# What saplex.datagen.tts imports to run Qwen3-TTS, for the image of scripts/tts_bakeoff.py: the package pins
+# transformers 4.57.3 and leaves torch open, so torch and torchaudio are pinned as a pair. Not in `make setup`.
+tts = ["qwen-tts==0.1.1", "torch==2.8.0", "torchaudio==2.8.0"]
 # What saplex.model.talker_build and the baseline engine saplex.serve.engines.llm_jp_moshi import, for the marker
 # `moshi` and the images of scripts/measure_talker.py and scripts/measure_baseline.py; not in `make setup`.
 # moshi 0.2.13 is the version the authors' code pins.
