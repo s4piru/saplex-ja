@@ -69,11 +69,10 @@ def build(environ, db, worker: str, engine, revision: str, usd_per_second: Fract
             raise ValueError(f"the secret {name} is empty")
     origins = frozenset(filter(None, environ["SAPLEX_ORIGINS"].split(",")))
     token = proxy_token(environ)
-    cents = 100 * float(usd_per_second)
 
     def cost(seconds: float) -> int:
         # Limit: integer cents, and never less than the provider bills: the idle time and the end are counted in.
-        return math.ceil(cents * (seconds + IDLE_S + TEARDOWN_S))
+        return math.ceil(100 * usd_per_second * Fraction(seconds + IDLE_S + TEARDOWN_S))
 
     def now() -> datetime:
         return datetime.now(timezone.utc)
@@ -90,7 +89,7 @@ def build(environ, db, worker: str, engine, revision: str, usd_per_second: Fract
         return True
 
     # Limit: 60 GPU-minutes a day, as cents at the price of the host of the worker.
-    limits = Limits(day_cents=math.ceil(cents * 3600), lease_seconds=cold_s + TICKET_S + SESSION_S)
+    limits = Limits(day_cents=math.ceil(360_000 * usd_per_second), lease_seconds=cold_s + TICKET_S + SESSION_S)
     ledger = _Serial(Ledger(db, limits))
     remote = RemoteEngine(lambda: dial(worker.replace("http", "ws", 1), token), engine.name, engine.frame_samples)
     admission = Admission(

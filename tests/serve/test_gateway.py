@@ -427,9 +427,9 @@ def test_a_lease_reserves_the_worst_case_and_a_day_has_an_hour_of_the_worker(sta
     assert DAY < 6 * RESERVED and RESERVED == -(-(COLD_S + 60 + 180 + 180 + 20) // 60)
 
 
-def test_the_baseline_on_its_host_reserves_23_cents_of_the_131_of_a_day(monkeypatch, store):
-    prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
-    price = locks.usd_per_second(prices, "A10", 4, 16)  # 1.31 USD an hour (spec 07, "Cost model")
+@pytest.fixture
+def limits(monkeypatch):
+    """The limits that a gateway gives to its ledger."""
     seen = []
 
     class Seen(Ledger):
@@ -438,11 +438,24 @@ def test_the_baseline_on_its_host_reserves_23_cents_of_the_131_of_a_day(monkeypa
             super().__init__(db, limits)
 
     monkeypatch.setattr(gateway, "Ledger", Seen)
+    return seen
+
+
+def test_the_baseline_on_its_host_reserves_23_cents_of_the_131_of_a_day(monkeypatch, store, limits):
+    prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
+    price = locks.usd_per_second(prices, "A10", 4, 16)  # 1.31 USD an hour (spec 07, "Cost model")
     stack = Stack(monkeypatch, store, price=price)
     assert asyncio.run(stack.post())[0] == 202
     assert [lease[2] for lease in stack.leases()] == [23]  # 620 s: the lease, the idle time and the end
 
-    assert seen == [Limits(day_cents=131, lease_seconds=420.0, month_cents=10_000, visitor_sessions=2, queue=5)]
+    assert limits == [Limits(day_cents=131, lease_seconds=420.0, month_cents=10_000, visitor_sessions=2, queue=5)]
+
+
+def test_an_amount_that_is_a_whole_number_of_cents_is_not_rounded_up(monkeypatch, store, limits):
+    stack = Stack(monkeypatch, store, price=Fraction(7, 2000))  # 12.60 USD an hour: 0.35 cents a second
+    assert asyncio.run(stack.post())[0] == 202
+    assert [lease[2] for lease in stack.leases()] == [217]  # 620 s; as floats the product is a little above 217
+    assert limits[0].day_cents == 1260
 
 
 class Sweeper:
