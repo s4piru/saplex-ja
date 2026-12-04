@@ -18,6 +18,7 @@ import pytest
 from packaging.requirements import Requirement
 from test_gateway import ENV, WORKER, Stack
 from test_relay import Browser, fake_clock, kinds, mic, told
+from test_remote import Talker
 
 from saplex.cloud import volume
 from saplex.serve import gateway
@@ -132,11 +133,16 @@ def test_the_worker_is_one_container_on_the_host_of_its_engine_that_ends_180_s_a
     worker, front = cloud.modal.servers["Worker"], cloud.modal.servers["Gateway"]
     assert {name: worker[name] for name in host} == host
     assert (worker["max_containers"], worker["scaledown_window"], worker["port"]) == (1, 180, 8000)
+    # No floor, no buffer and no option that changes the price: nothing runs that the options above do not name.
+    options = {"image", "env", "gpu", "cpu", "memory", "volumes", "max_containers", "scaledown_window"}
+    assert set(worker) == options | {"startup_timeout", "port"}
     assert worker["env"]["HF_HOME"] == "/models/huggingface" and worker["env"]["HF_HUB_OFFLINE"] == "1"
     # The gateway is a small CPU host whatever the engine is, and one process: the relay holds one engine.
     assert "gpu" not in front and "volumes" not in front
     assert (front["cpu"], front["memory"], front["max_containers"], front["port"]) == (1, 1024, 1, 8000)
     assert front["startup_timeout"] == 60
+    options = {"image", "env", "secrets", "cpu", "memory", "max_containers", "startup_timeout", "port"}
+    assert set(front) == options | {"unauthenticated"}
 
 
 def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy):
@@ -176,10 +182,12 @@ def test_the_images_hold_the_package_the_locks_and_pinned_versions_that_pyprojec
     assert packages["Worker"] == {"uvicorn", "websockets"} | ({"numpy"} if engine == "fake" else {"moshi", "torch"})
 
 
-@fake_clock
-async def test_a_visit_runs_through_the_apps_that_the_two_containers_serve(deploy, monkeypatch, store):
-    cloud = deploy(SAPLEX_OPEN="1", SAPLEX_ORIGINS=ENV["SAPLEX_ORIGINS"])
-    monkeypatch.setattr(cloud, "LOCKS", str(ROOT / "locks"))  # the prices of the repository
+def start(cloud, monkeypatch, store):
+    """Start the two containers of `cloud` with the secrets in their environment and the ledger in SQLite.
+
+    Return a `Stack` around the apps that they serve (for its net, its browser side and its witness of the ledger),
+    how the server of each was set up, and the connection strings that the gateway opened.
+    """
     for name, value in SECRETS.items():
         monkeypatch.setenv(name, value)
     opened = []
@@ -189,10 +197,18 @@ async def test_a_visit_runs_through_the_apps_that_the_two_containers_serve(deplo
         return sqlite3.connect(store, check_same_thread=False)
 
     monkeypatch.setattr(cloud.store, "connect", connect)
-    stack = Stack(monkeypatch, store)  # for its net, its browser side and its witness of the ledger
+    stack = Stack(monkeypatch, store)
     cloud.Worker().start()
     cloud.Gateway().start()
     (stack.worker.app, worker), (stack.app, front) = sys.modules["uvicorn"].served
+    return stack, worker, front, opened
+
+
+@fake_clock
+async def test_a_visit_runs_through_the_apps_that_the_two_containers_serve(deploy, monkeypatch, store):
+    cloud = deploy(SAPLEX_OPEN="1", SAPLEX_ORIGINS=ENV["SAPLEX_ORIGINS"])
+    monkeypatch.setattr(cloud, "LOCKS", str(ROOT / "locks"))  # the prices of the repository
+    stack, worker, front, opened = start(cloud, monkeypatch, store)
     listens = {"host": "0.0.0.0", "port": 8000, "access_log": False, "log_level": "warning"}
     assert worker == {**listens, "lifespan": "off"}
     assert front == {**listens, "ws_max_size": 1024}  # no message of a client is longer
@@ -223,12 +239,14 @@ def test_a_gateway_whose_worker_has_no_address_does_not_start(deploy, monkeypatc
     assert str(error.value.__cause__) == "the worker has no address" and sys.modules["uvicorn"].served == []
 
 
-class Model:
-    """Stands in for the baseline engine: it notes that it was opened."""
+class Model(Talker):
+    """Stands in for the baseline engine: the fake engine under its name, with a token at every second step and a
+    text of its own for it. It notes that it was opened."""
 
-    name, frame_samples, opened = "llm-jp-moshi-v1", 1920, []
+    name, opened = "llm-jp-moshi-v1", []
 
     def __init__(self, root):
+        super().__init__()
         self.root = root
 
     def open(self):
@@ -274,6 +292,35 @@ def test_the_worker_of_the_baseline_verifies_its_weights_opens_the_engine_and_th
         "cold start: the weights are verified",
         "cold start: the engine is open",
     ]
+
+
+@fake_clock
+async def test_a_visit_to_the_baseline_runs_at_the_price_and_with_the_revision_of_its_host(
+    baseline, monkeypatch, store, tmp_path
+):
+    cloud, _ = baseline
+    monkeypatch.setitem(cloud.SETTINGS, "SAPLEX_OPEN", "1")
+    monkeypatch.setitem(cloud.SETTINGS, "SAPLEX_ORIGINS", ENV["SAPLEX_ORIGINS"])
+    prices = (ROOT / "locks" / "prices.json").read_text(encoding="utf-8")
+    (tmp_path / "prices.json").write_text(prices, encoding="utf-8")
+    stack, _, _, _ = start(cloud, monkeypatch, store)
+
+    stack.net.worker = 200
+    _, session = await stack.post()
+    # An A10, 4 cores and 16 GiB are 1.31 USD an hour, and the worker has 180 s to start: 620 s with the idle time.
+    assert [lease[2] for lease in stack.leases()] == [23]
+    browser = Browser(stack.app)
+    browser.hello(session["ticket"])
+    await browser.speak(mic(True, True))
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    assert kinds(events) == "aR..TCc"
+    revision = volume.MODELS["llm-jp/llm-jp-moshi-v1"]
+    ready = {"type": "ready", "engine": "llm-jp-moshi-v1", "revision": revision, "frame_samples": 1920}
+    assert told(events)[0] == {**ready, "deadline": 180.0}
+    # The text of a token is the one that the engine of the worker gives.
+    assert told(events)[1] == {"type": "token", "frame": 1, "id": 102, "kind": "content", "text": "<102>"}
 
 
 def test_the_real_client_accepts_the_two_servers_for_both_engines(monkeypatch):

@@ -12,7 +12,9 @@ import io
 import json
 import logging
 import sqlite3
+import sys
 import threading
+import types
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
@@ -83,7 +85,7 @@ class Stack:
     """A gateway on a ledger file, with its worker and its net in the hands of the test."""
 
     def __init__(self, monkeypatch, store, engine=None, env=ENV, price=PRICE):
-        self.net, self.worker, self.dialled = Net(), Worker(engine or FakeEngine()), []
+        self.net, self.worker, self.dialled = Net(), Worker(engine or FakeEngine(), "<{}>".format), []
         self.witness = sqlite3.connect(store)  # a second connection: it sees what is committed and nothing else
         monkeypatch.setattr(gateway, "urlopen", self.net.urlopen)
         monkeypatch.setattr(gateway, "dial", self.dial)
@@ -203,7 +205,7 @@ async def test_an_engine_that_fails_in_the_worker_closes_the_session_and_the_lea
     events = await browser.closed()
 
     assert kinds(events) == "aR.TCc" and told(events)[-1] == {"type": "closed", "reason": "engine"}
-    assert told(events)[1] == {"type": "token", "frame": 0, "id": 5, "kind": "content", "text": "5"}
+    assert told(events)[1] == {"type": "token", "frame": 0, "id": 5, "kind": "content", "text": "<5>"}
     assert [lease[0] for lease in stack.leases()] == ["settled"] and not stack.worker.wires[0].thread.is_alive()
 
 
@@ -345,6 +347,19 @@ def test_a_deployment_that_sets_nothing_is_closed(monkeypatch, store):
     assert stack.net.requests == [] and stack.leases() == []
 
 
+def test_the_opening_hours_of_the_setting_close_admission(monkeypatch, store):
+    clock = datetime.now(gateway.JST)
+
+    def hours(first, last):  # from `first` hours from now until `last` hours from now
+        return "-".join(f"{clock + timedelta(hours=offset):%H:%M}" for offset in (first, last))
+
+    closed = Stack(monkeypatch, store, env={**ENV, "SAPLEX_HOURS": hours(2, 3)})
+    assert asyncio.run(closed.post()) == (403, {"reason": "closed"})
+    assert closed.leases() == []
+    opened = Stack(monkeypatch, store, env={**ENV, "SAPLEX_HOURS": hours(-1, 1)})
+    assert asyncio.run(opened.post())[0] == 202
+
+
 def at(hour, minute=0):
     """A time of day in Japan, as the aware UTC time that admission passes in."""
     return datetime(2026, 12, 3, hour, minute, tzinfo=gateway.JST).astimezone(timezone.utc)
@@ -425,6 +440,31 @@ def test_a_lease_reserves_the_worst_case_and_a_day_has_an_hour_of_the_worker(sta
     assert [lease[2] for lease in stack.leases()] == 5 * [RESERVED]
     assert stack.books()[datetime.now(timezone.utc).strftime("%Y-%m-%d")] == (5 * RESERVED, 0)
     assert DAY < 6 * RESERVED and RESERVED == -(-(COLD_S + 60 + 180 + 180 + 20) // 60)
+
+
+def test_the_end_of_a_container_is_20_s_of_the_cost(monkeypatch, store):
+    # 0.1 cent a second: a lease of 420 s, 180 s of idle time and 20 s for the end are 62 cents; 10 s would give 61.
+    stack = Stack(monkeypatch, store, price=PRICE * 6)
+    assert asyncio.run(stack.post())[0] == 202
+    assert [lease[2] for lease in stack.leases()] == [62]
+
+
+def test_a_ticket_is_signed_with_the_ticket_key(stack):
+    stack.net.worker = 200
+    _, session = asyncio.run(stack.post())
+    body, _, mac = session["ticket"].rpartition(".")
+    assert mac == hmac.new(ENV["SAPLEX_TICKET_KEY"].encode(), body.encode(), "sha256").hexdigest()
+
+
+def test_dial_connects_with_the_headers_and_bounded_waits(monkeypatch):
+    asked = []
+    client = types.SimpleNamespace(connect=lambda url, **how: asked.append((url, how)) or "the connection")
+    monkeypatch.setitem(sys.modules, "websockets", types.ModuleType("websockets"))
+    monkeypatch.setitem(sys.modules, "websockets.sync", types.ModuleType("websockets.sync"))
+    monkeypatch.setitem(sys.modules, "websockets.sync.client", client)
+    assert gateway.dial("wss://worker.example", {"Modal-Key": "wk"}) == "the connection"
+    how = {"additional_headers": {"Modal-Key": "wk"}, "compression": None, "open_timeout": 5.0, "close_timeout": 1.0}
+    assert asked == [("wss://worker.example", how)]  # 5 s for the handshake and 1 s for the close (spec 07)
 
 
 @pytest.fixture
@@ -521,4 +561,4 @@ async def test_a_token_of_the_worker_reaches_the_browser_with_its_text(monkeypat
     events = await browser.closed()
 
     assert kinds(events) == "aR..TCc"
-    assert told(events)[1] == {"type": "token", "frame": 1, "id": 102, "kind": "content", "text": "102"}
+    assert told(events)[1] == {"type": "token", "frame": 1, "id": 102, "kind": "content", "text": "<102>"}

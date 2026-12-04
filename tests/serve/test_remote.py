@@ -39,7 +39,8 @@ class Wire:
 
         scope = {"type": "websocket", "path": "/", "headers": []}
         try:
-            await app(scope, lambda: asyncio.to_thread(self.inbox.get), send)
+            # 5 s at most: a read that waits for good keeps a failing test from ending
+            await app(scope, lambda: asyncio.to_thread(self.inbox.get, timeout=5), send)
         except Exception as error:  # a server closes the connection when its app fails
             self.error = error
         self.outbox.put({"type": "websocket.close"})

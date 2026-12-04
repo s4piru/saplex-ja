@@ -106,6 +106,26 @@ def test_a_connection_that_has_ended_is_opened_again_for_the_next_transaction(op
     assert log == ["connect", "commit", "connect", "commit", "commit"]
 
 
+def test_a_transaction_that_fails_leaves_nothing_for_the_next_one_to_commit(opened, store, monkeypatch):
+    ledger, drivers, log = opened
+    execute = DriverCursor.execute
+
+    def failing(self, statement, parameters):
+        if statement.startswith("UPDATE slot SET lease_id"):  # after the lease and its reservation are written
+            raise sqlite3.OperationalError("the statement failed")
+        execute(self, statement, parameters)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DriverCursor, "execute", failing)
+        with pytest.raises(sqlite3.OperationalError):
+            ledger.reserve("key-1", "visitor-1", 14, T0)
+    assert ledger.slot_epoch() == 0  # a read, which commits
+    witness = sqlite3.connect(store)
+    assert witness.execute("SELECT COUNT(*) FROM lease").fetchone() == (0,)
+    assert witness.execute("SELECT COALESCE(SUM(reserved_cents), 0) FROM period").fetchone() == (0,)
+    assert ledger.reserve("key-1", "visitor-1", 14, at(1)).state == "reserved"
+
+
 def test_connect_opens_the_database_of_the_dsn_without_prepared_statements_and_with_a_bounded_wait(monkeypatch, store):
     asked = []
 
