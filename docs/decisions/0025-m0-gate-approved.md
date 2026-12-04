@@ -45,8 +45,10 @@ $800 and $590), which are estimates and no permission to spend.
 ## Consequences
 
 - M0-14 becomes `done` with the merge and M1-01 can start. At their planned amounts M1-02 to M1-09 fit into
-  December ($59.24 at most); M1-10, M1-11 and M1-14 are each started only if their estimate keeps the month
-  within $90, and are handed over with the estimate otherwise.
+  December ($59.24 at most). A GPU job of M1-10, M1-11 or M1-14 starts only if the month's total so far plus the
+  most the job can cost (its absolute deadline times the hourly price of its container at its limits, with the
+  limits equal to the request) is at most $90; the estimate of its smoke run is not the measure. If the estimate
+  does not fit inside that bound, GPU work stops and the task is handed over with the estimate.
 - No human has listened to the English demo or read the Japanese replies; the approval rests on recognizers and
   counts where the plan asked for an ear (issue #51 collects what a human should still hear).
 - The risks R1 and R15 of spec 08 go into M1 and M2 open: the format differs from the authors' stream in three

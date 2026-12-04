@@ -21,8 +21,8 @@ What the owner should know before reading on:
 
 - **Money.** $4.24 is billed in December, where $65 were planned for the six tasks that are finished. The open
   tasks of tranche 1 are planned at $320. Within the owner's limit of $90 for the month, the planned amounts fit
-  up to M1-09 ($59.24 at most); M1-10 ($40) starts only if its estimate keeps the month within $90, and M1-11 and
-  M1-14 follow the same rule ("Money").
+  up to M1-09 ($59.24 at most); a GPU job of M1-10 ($40) starts only if the month's total plus the most that job
+  can cost stays within $90, and M1-11 and M1-14 follow the same rule ("Money").
 - **The cost model went up by $31** (expected total about $1,860, was $1,830) with the measured host of the H200
   and the A10 for the baseline demo. No planned amount of a task changed ("Cost model").
 - **Five results contradict the plan** and none of them is a gate condition of M0; each is carried as a risk with
@@ -310,9 +310,17 @@ at its full planned amount, in the order of `docs/guide/STATUS.md`:
 What follows, plainly:
 
 - **M1-02, M1-03, M1-04, M1-05, M1-08 and M1-09 fit into December** even if each spends all it may ($55).
-- **M1-10 does not fit at its planned amount.** It may start only if the month's bill at that moment plus the
-  estimate from its smoke run stays within $90; with full planned amounts before it, that is an estimate of at
-  most $30.76. If the estimate is higher, GPU work stops there and M1-10 is handed over with the estimate.
+- **M1-10 does not fit at its planned amount.** A GPU job of M1-10 may start only if the month's total so far
+  (the bill, plus the cost of finished jobs that the bill does not show yet) plus the most the job can cost is at
+  most $90. The most a job can cost is the time it may run (up to its absolute deadline, with the provider's
+  `timeout` behind it; `docs/guide/WORKFLOW.md`, section 7) times the hourly price of its container at its
+  limits, with the limits of cores and memory equal to the request. The deadline is set so that this holds: with
+  full planned amounts before it, the bound is at most $30.76. If the estimate from the smoke run does not fit
+  inside that bound, GPU work stops there and M1-10 is handed over with the estimate.
+- **Why the bound and not the estimate.** The owner's wording is a job that "could" take the month above $90,
+  and a task may spend up to its planned amount whatever its estimate says. Estimates have missed here: a full
+  run took 1.7 times its estimate (`docs/reports/M1b-02-baseline.md`), and a printed "at most" was the price of
+  the request and no bound (`docs/logs/M0-11.md`).
 - **M1-11 ($30) and M1-14 ($60)** follow the same rule. The three together are planned at $130, against the
   $30.76 that the tasks before them leave at their planned amounts: on planned amounts at most one of them runs
   in December, and only M1-11 is small enough. What does not fit waits for January or for the owner to raise the
