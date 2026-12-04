@@ -22,9 +22,10 @@ from saplex.align.aligner import align
 from saplex.cloud import volume
 from saplex.cloud.japanese import share, spread, table
 from saplex.datagen import tts
+from saplex.datagen.quality import check_clip, levels, plain
 from saplex.datagen.voices import AGENT, REFERENCE
 from saplex.text.cer import cer, normalize
-from saplex.text.kana import count_morae, to_kana
+from saplex.text.kana import count_morae, numerals, to_kana
 
 DESIGN, BASE = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
 ASR, ALIGNER = "Qwen/Qwen3-ASR-1.7B", "Qwen/Qwen3-ForcedAligner-0.6B"
@@ -44,7 +45,6 @@ VOICES = {
     "um3": "七十代の男性。しわがれた声で、ゆっくりと話す。",
 }
 BAND = {"a": (7.0, 7.5), "u": (6.5, 9.5)}  # morae a second (design-plan 5.3)
-GATE = {"a": 0.10, "u": 0.20}  # the kana CER above which a clip is made again (spec 03, quality gates)
 FULL = (100, 4, 6)  # the whole matrix: sentences of each half, agent voices, user voices
 LONG = 30  # morae from which the rate inside a clip is compared
 COLUMNS = ("id", "kind", "display", "reading", "target", "yomi")
@@ -193,7 +193,8 @@ def asked(rows, clips) -> list[dict]:
 def recognize(out, deadline, asr, aligner, clips, batch, read) -> list[dict]:
     """For each of `clips` (`file` below `out`, read with `read(path)`, and `text`): `heard`, the transcript of
     Qwen3-ASR, and `words`, `[word, start, end]` in seconds for the words into which the aligner cuts `text`. The
-    aligner times the words it is given whether or not the clip says them."""
+    aligner times the words it is given whether or not the clip says them. `level` and `before` are the levels
+    of the clip and of its part before the first word (`saplex.datagen.quality.levels`)."""
     rows = []
     for start in range(0, len(clips), batch):
         volume.check_deadline(deadline)
@@ -203,6 +204,7 @@ def recognize(out, deadline, asr, aligner, clips, batch, read) -> list[dict]:
         timed = align(aligner, audio, [clip["text"] for clip in part])
         for clip, one, words in zip(part, heard, timed, strict=True):
             rows.append({"file": clip["file"], "heard": one.text, "words": [list(word) for word in words]})
+            rows[-1] |= levels(audio[len(rows) - 1 - start][0], words, tts.RATE)
     return rows
 
 
@@ -238,27 +240,29 @@ def numbers(row, clip, heard) -> dict:
     aligner, `span` is the time from the start of the first word to the end of the last and `speech` the sum of
     the times of the words; `rate` is the morae of `said` over `speech`, so the pauses between words do not count.
     `spelled` and `read` say of a hard sentence whether the transcript has the target as written, and whether its
-    kana have the reading of the target.
+    kana have the reading of the target. Digits of the transcript are read as the number they write. `problems`
+    is what the quality gates find (`saplex.datagen.quality.check_clip`), and a clip without any `passes`.
     """
     text, words = (heard["heard"], heard["words"]) if heard else ("", [])
-    want, got, seconds = normalize(said(row)), normalize(to_kana(text)), clip["samples"] / tts.RATE
+    want, got, seconds = normalize(said(row)), normalize(to_kana(numerals(text))), clip["samples"] / tts.RATE
     morae, kana = count_morae(want), cer([(want, got)])
     start, end = (words[0][1], words[-1][2]) if words else (0.0, 0.0)
     speech = sum(stop - begin for _, begin, stop in words)
-    short, ends = seconds < morae / 10, got.endswith(want[-3:])
+    short, ends = seconds < morae / 10, plain(got).endswith(plain(want)[-3:])
     target = row["reading"].partition("[")[2].partition("]")[0]
-    return {
+    one = {
         **{key: clip[key] for key in ("file", "cell", "voice", "row", "capped", "similarity")},
         "kind": row["kind"],
         "kana": (kana["distance"], kana["reference_chars"]),
         "dictionary": tuple(cer([(to_kana(row["display"]), got)])[key] for key in ("distance", "reference_chars")),
         "written": tuple(cer([(row["display"], text)])[key] for key in ("distance", "reference_chars")),
         "empty": not got,
-        "digits": bool(kana["with_digits"]),
+        "digits": any(c.isdecimal() for c in text),
         "begins": got.startswith(want[:3]),
         "ends": ends,
         "short": short,
-        "passes": not clip["capped"] and not short and ends and kana["cer"] <= GATE[clip["voice"][0]],
+        "word": plain(got) == plain(want),
+        **{key: heard.get(key) if heard else None for key in ("level", "before")},
         "morae": morae,
         "seconds": seconds,
         "span": end - start,
@@ -270,6 +274,8 @@ def numbers(row, clip, heard) -> dict:
         "spelled": row["target"] in text if target else None,
         "read": target in got if target else None,
     }
+    one["problems"] = check_clip(one)
+    return one | {"passes": not one["problems"]}
 
 
 def tabulate(rows, clips, heard) -> list[dict]:

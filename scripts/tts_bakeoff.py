@@ -22,14 +22,18 @@ that makes the voices and the backchannel bank (task M1-04).
                                                                                      records of 2 dialogues, smoke run
     SAPLEX_TASK=M1-08 modal run --detach scripts/tts_bakeoff.py::records --scripts <folder> --count 10 --minutes 40
                                                                                      records of 10 dialogues
+    SAPLEX_TASK=M1-09 modal run --detach scripts/tts_bakeoff.py::records --scripts <folder> --count 100 --minutes 180
+                                                                                     100 dialogues, with the gates
 
 `<folder>` holds `scripts/` and `readings.jsonl` of a text generation run (`modal volume get saplex-runs
 M1-02/<run id>`). `bank` writes `configs/voices.jsonl` and `configs/backchannels.json`: the smoke run tries five
 seeds for the agent's voice, the full run takes the seed it is given. `onsets` makes the replies in the agent's
 voice, has the aligner hear each for its text and for its reading, and prints the table of
 `docs/reports/M1-05-alignment.md`; what the third job returned stays on the volume as `alignment.json`.
-`records` has the voices of the registry say whole dialogues, and a fourth job composes them, encodes the two
-channels with Mimi and writes `shards/000000.tar` (`saplex.cloud.records`).
+`records` has the voices of the registry say whole dialogues, makes a clip that fails its gates
+(`saplex.datagen.quality`) again in a run of its own, up to three times, and a last job composes the dialogues,
+encodes the two channels with Mimi and writes `shards/000000.tar` and `records.json`, which
+`scripts/quality_report.py` reads (`saplex.cloud.records`).
 
 `bakeoff` runs two jobs one after the other, `saplex.cloud.tts_bakeoff.synthesize` and `recognize`, and prints the
 tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `<task>/<run id>/`, with
@@ -52,7 +56,7 @@ import tomllib
 from saplex.cloud import format_diag, japanese, tts_bakeoff, voice_bank, volume
 from saplex.cloud import onsets as timing
 from saplex.cloud import records as real
-from saplex.datagen import encode, shards, tts, voices
+from saplex.datagen import encode, quality, shards, tts, voices
 from saplex.stream import Spec
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -158,7 +162,15 @@ def second_job(run_id: str, deadline: float, clips: list, batch: int) -> dict:
 
 @app.function(image=mimi_image, **HOST)
 def records_job(
-    run_id: str, deadline: float, dialogues: dict, agent: str, found: dict, heard: dict, seen: dict
+    run_id: str,
+    deadline: float,
+    dialogues: dict,
+    agent: str,
+    found: dict,
+    heard: dict,
+    seen: dict,
+    items: list,
+    spent: list,
 ) -> dict:
     import numpy as np
     import soundfile
@@ -179,13 +191,13 @@ def records_job(
     def stream():
         return encode.streaming(volume.snapshot(encode.REPO) / encode.FILE, device)
 
-    def read(file):
-        return replay.read_wav(out / file)
+    def read(file):  # the clips of a later try are in the folder of its run
+        return replay.read_wav(out.parent / file)
 
     cfg = tomllib.loads(Path("/root/timeline.toml").read_text(encoding="utf-8"))
     gen = {"audio": f"{TASK}/{run_id}", "moshi": "0.2.13"}
-    made, test, rows = real.build(
-        dialogues, agent, found, heard, seen, read, cfg, Spec.from_first_id(), stream, pack, gen
+    made, test, rows, dropped = real.build(
+        dialogues, agent, found, heard, seen, read, cfg, Spec.from_first_id(), stream, pack, gen, japanese.vocabulary()
     )
     shard = out / "shards" / "000000.tar"
     shard.parent.mkdir(exist_ok=True)
@@ -198,6 +210,9 @@ def records_job(
     result = {
         "run": run_id,
         "rows": rows,
+        "dropped": dropped,
+        "items": items,
+        **real.judged(made, items),
         "frames": [one["meta"].frames for one in made],
         "bytes": shard.stat().st_size,
         "audio": sum(len(one["audio"]) for one in made),
@@ -205,6 +220,7 @@ def records_job(
         "seconds": {"job": time.time() - began},
         "device": torch.cuda.get_device_name(0) if device == "cuda" else "cpu",
     }
+    result["spent"] = [spent[0] + result["seconds"]["job"], spent[1]]  # s of all jobs of the run, USD a second
     (out / "records.json").write_text(json.dumps(result), encoding="utf-8")
     runs.commit()
     return result
@@ -312,19 +328,34 @@ def records(scripts: str, count: int = 2, gpu: str = "L4", batch: int = 16, minu
         sys.exit("the records are task M1-08: run it with SAPLEX_TASK=M1-08")
     made, cells, dialogues = real.plan(voice_bank.lines(scripts, 10**9), voices.load(CONFIGS / "voices.jsonl"), count)
     rows = [row | {"target": "", "yomi": ""} for _, script in dialogues.values() for row in script]
-    started = time.time()
-    clips, heard, usd = both(rows, made, cells, gpu, batch, minutes)
-    found = [clip for clip in tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"]) if clip["cell"] == "line"]
     replies = [row for row in rows if row["role"] == "agent"]
-    seen = again(replies, found, clips["run"], gpu, batch, started + 60 * minutes)
-    words, spans = ({row["file"]: row[key] for row in job["rows"]} for key, job in (("words", heard), ("spans", seen)))
-    options, _ = host(gpu, max(60, int(started + 60 * minutes - time.time())))
-    job = records_job.with_options(**options)
-    by_row = {clip["row"]: clip for clip in found}
-    packed = job.spawn(clips["run"], started + 60 * minutes, dialogues, made[0]["id"], by_row, words, spans).get()
-    seconds = sum(one["seconds"]["job"] for one in (clips, heard, seen, packed))
+    agent, speaker = made[0]["id"], {row["id"]: cell["voice"] for cell in cells for row in cell["rows"]}
+    by_row, words, spans, tried, jobs = {}, {}, {}, {}, []
+    for seed in range(1, quality.TRIES + 1):  # a clip that fails its gates is made again with the next seed
+        started = time.time()
+        clips, heard, usd = both(rows, made, cells, gpu, batch, minutes)
+        found = [clip for clip in tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"]) if clip["cell"] == "line"]
+        passed = [clip for clip in found if clip["passes"]]
+        jobs += [clips, heard]
+        if any(clip["voice"] == agent for clip in passed):
+            jobs.append(again(replies, passed, clips["run"], gpu, batch, started + 60 * minutes))
+            spans |= {f"{clips['run']}/{row['file']}": row["spans"] for row in jobs[-1]["rows"]}
+        words |= {f"{clips['run']}/{row['file']}": row["words"] for row in heard["rows"]}
+        problems = {clip["row"]: clip for clip in found}
+        for row in (row["id"] for cell in cells for row in cell["rows"]):
+            tried.setdefault(row, []).append(problems[row]["problems"] if row in problems else ["not made"])
+        by_row |= {clip["row"]: clip | {"file": f"{clips['run']}/{clip['file']}"} for clip in passed}
+        made, cells = real.again(made, cells, {row for row, tries in tried.items() if tries[-1]}, seed + 1)
+        if not cells:
+            break
+    first = jobs[0]["run"]
+    items = [[row["id"], row["kind"], speaker[row["id"]], tried[row["id"]]] for row in rows]
+    job = records_job.with_options(**host(gpu, 60 * minutes)[0])
+    spent = [sum(one["seconds"]["job"] for one in jobs), usd]
+    packed = job.spawn(first, time.time() + 60 * minutes, dialogues, agent, by_row, words, spans, items, spent).get()
+    seconds = packed["spent"][0]
     print(
-        f"Run `{clips['run']}` on `{clips['gpu']}`: {seconds:.0f} s for the four jobs, ${seconds * usd:.2f} at "
+        f"Run `{first}` on `{jobs[0]['gpu']}`: {seconds:.0f} s for the {len(jobs) + 1} jobs, ${seconds * usd:.2f} at "
         f"list price.\n\n{real.render(packed)}"
     )
 
