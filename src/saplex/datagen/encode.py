@@ -46,7 +46,7 @@ def encode(step, user, agent) -> tuple[np.ndarray, np.ndarray]:
     return codes[0, :, :frames].T, codes[1, :, :frames].T
 
 
-def tone(seconds=2.0) -> tuple[np.ndarray, np.ndarray]:
+def tone(seconds=4.0) -> tuple[np.ndarray, np.ndarray]:
     """The signal of the tone test (`saplex.datagen.shards`): on the user's channel a note that rises every
     0.2 s, on the agent's channel nothing."""
     time = np.arange(round(seconds * RATE)) / RATE

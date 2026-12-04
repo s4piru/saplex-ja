@@ -17,13 +17,13 @@ CODEBOOKS = 8
 ARRAYS = {"user_codes": ("int16", 2), "agent_codes": ("int16", 2), "fed": ("int32", 1), "label": ("int32", 1)}
 ARRAYS |= {"cls": ("uint8", 1)}  # the arrays of a record: type and dimensions; the first dimension is T
 TONE = "_tone"  # the name of the sample of the tone test
-QUIET = 0.8  # of the frames of a channel hold one row of codes: the channel is silent
+QUIET = 0.5  # of the frames of a channel hold one code of the first codebook: the channel is silent
 
 
 def quiet(codes) -> bool:
-    """Whether `codes` [T, 8] are those of a silent channel: the codec gives silence one row of codes."""
-    rows = Counter(map(bytes, np.ascontiguousarray(codes)))
-    return rows.most_common(1)[0][1] >= QUIET * len(codes)
+    """Whether `codes` [T, 8] are those of a silent channel. Mimi gives silence one code of its first codebook in
+    39 of the 50 frames of the tone test, and the rising note at most 7 times the same (M1-08)."""
+    return Counter(np.asarray(codes)[:, 0].tolist()).most_common(1)[0][1] >= QUIET * len(codes)
 
 
 def checked(record) -> dict:

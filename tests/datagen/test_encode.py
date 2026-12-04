@@ -33,7 +33,7 @@ def test_encode_gives_each_channel_its_codes_in_calls_of_ten_seconds():
 
 def test_the_tone_is_on_the_user_channel_and_changes():
     user, agent = tone()
-    assert len(user) == len(agent) == 2 * RATE and len(user) % SAMPLES == 0 and not agent.any()
+    assert len(user) == len(agent) == 4 * RATE and len(user) % SAMPLES == 0 and not agent.any()
     assert user.dtype == np.float32 and 0.29 < np.abs(user).max() <= 0.3
     crossings = [np.sum(np.diff(np.sign(user[at : at + 4800])) != 0) for at in range(0, len(user), 4800)]
-    assert crossings == sorted(crossings) and len(set(crossings)) == 10  # ten notes, each higher than the last
+    assert crossings == sorted(crossings) and len(set(crossings)) == 20  # twenty notes, each higher than the last

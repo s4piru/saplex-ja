@@ -126,7 +126,7 @@ def test_build_makes_a_record_of_every_dialogue_with_an_exchange(tmp_path):
     start, end = meta.events[1]["se_f"], meta.events[2]["start_f"]  # the reply sounds on the agent's channel only
     ours, theirs = (one[name][start + 6 : end - 2, 0] for name in ("agent_codes", "user_codes"))
     assert 100 <= ours.max() <= 101 and theirs.max() < 100
-    assert test[0].shape == test[1].shape == (25, 8) and test[0].min() > 300 and not test[1].any()
+    assert test[0].shape == test[1].shape == (50, 8) and test[0].min() > 300 and not test[1].any()
     shards.write_shard(made, tmp_path / "a.tar", test)
     assert [back["meta"] for back in shards.read_shard(tmp_path / "a.tar")] == [meta]
 

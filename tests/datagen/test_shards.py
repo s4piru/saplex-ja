@@ -8,8 +8,9 @@ from test_schema import META
 from saplex.datagen.shards import TONE, checked, quiet, read_shard, write_shard
 
 RNG = np.random.default_rng(0)
-SILENCE = np.tile(np.arange(8, dtype="int16"), (25, 1))  # one row of codes in every frame
-SOUND = RNG.integers(0, 2048, (25, 8)).astype("int16")
+SILENCE = RNG.integers(0, 2048, (25, 8)).astype("int16")
+SILENCE[5:20, 0] = 1316  # the first codebook holds one code in 15 of the 25 frames
+SOUND = np.arange(200, dtype="int16").reshape(25, 8)
 TEST = (SOUND, SILENCE)  # the tone on the user's channel
 
 

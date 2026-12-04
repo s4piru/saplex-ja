@@ -51,8 +51,8 @@ of a record as `<id>.meta.json`, `<id>.<array>.npy` and `<id>.audio.flac` (chann
 agent) and refuses an array that has not `meta.frames` rows or a value outside its type. The first sample of a
 shard, `_tone`, is the tone test: the codes of `encode.tone()`, a rising note on the user's channel and nothing
 on the agent's, made by the code that encodes the records. `read_shard(path)` gives the records back and raises
-if the shard does not start with a tone test whose silent channel (one row of codes in 80% of the frames) is
-the agent's.
+if the shard does not start with a tone test whose silent channel (one code of the first codebook in half of
+the frames or more) is the agent's.
 
 The three classes are `saplex.datagen.schema`. A record holds text, token IDs, times, counts and ids; audio and
 arrays stay in the files beside it. `to_json()` gives one line of JSON (ASCII, the fields in their order) and
