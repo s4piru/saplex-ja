@@ -1003,7 +1003,7 @@
    ],
    "steps": [
     "Measure seconds per update on the first 100-200 updates and write the planned cost before each run.",
-    "Evaluate: kana CER, kana-direct error rate, silence collapse, listening on dates, counters and names.",
+    "Evaluate: kana CER, kana-direct error rate, silence collapse, listening on dates, counters and names, and the frames from the first token of a turn to its first sound (spec 05, \"Evaluation\").",
     "Compare candidates on the same data, voice and test set; include speed and peak memory, each set against the budgets of spec 05 (\"Budgets next to the thinker\")."
    ],
    "tests": [

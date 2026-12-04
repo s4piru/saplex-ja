@@ -73,7 +73,7 @@ Records are packed as WebDataset tar shards. Audio is kept for 5% of records and
 | Element | Rule |
 |---|---|
 | Lead-in | 0.5 to 2 s of silence at the start |
-| Response delay | `se_offset` drawn per ending type: clear median 2 (0..6), trailing median 6 (3..12) frames |
+| Response delay | `se_offset` drawn per ending type: clear median 2 (0..6), trailing median 6 (3..12) frames. Starting values, tuned in M3; in the replays of M0-10 the released English model waits 8 to 11 frames, median 10, while the agent of the authors' own recordings of the same conversations is about 7 frames earlier (M0-11, decision 0023) |
 | Next user turn | 0.3 to 1.5 s after the agent's audio ends; 5% long gaps of 2 to 4 s |
 | Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form; synthesize the whole utterance once, then cut and insert silence |
 | Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap |
