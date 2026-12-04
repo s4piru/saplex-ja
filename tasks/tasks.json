@@ -992,7 +992,9 @@
     "M1-10",
     "M1-11"
    ],
-   "spec": [],
+   "spec": [
+    "05-talker.md"
+   ],
    "goal": "Train candidate D first, then A to C, on the pilot data and pick one.",
    "files": [
     "configs/talker/*.yaml",
@@ -1001,7 +1003,7 @@
    ],
    "steps": [
     "Measure seconds per update on the first 100-200 updates and write the planned cost before each run.",
-    "Evaluate: kana CER, kana-direct error rate, silence collapse, listening on dates, counters and names.",
+    "Evaluate: kana CER, kana-direct error rate, silence collapse, listening on dates, counters and names, and the frames from the first token of a turn to its first sound (spec 05, \"Evaluation\").",
     "Compare candidates on the same data, voice and test set; include speed and peak memory."
    ],
    "tests": [
