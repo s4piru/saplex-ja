@@ -24,15 +24,20 @@ that makes the voices and the backchannel bank (task M1-04).
                                                                                      records of 10 dialogues
     SAPLEX_TASK=M1-09 modal run --detach scripts/tts_bakeoff.py::records --scripts <folder> --count 100 --minutes 180
                                                                                      100 dialogues, with the gates
+    SAPLEX_TASK=M1-10 modal run --detach scripts/tts_bakeoff.py::records --scripts <folder> --first 1150
+        --count 1150 --each 23 --stage 1b,2,3a --minutes 240                         single turns, the second quarter
+    SAPLEX_TASK=M1-10 modal run --detach scripts/tts_bakeoff.py::records --scripts <folder> --count 470
+        --stage talker --minutes 240                                                 coverage sentences
 
 `<folder>` holds `scripts/` and `readings.jsonl` of a text generation run (`modal volume get saplex-runs
 M1-02/<run id>`). `bank` writes `configs/voices.jsonl` and `configs/backchannels.json`: the smoke run tries five
 seeds for the agent's voice, the full run takes the seed it is given. `onsets` makes the replies in the agent's
 voice, has the aligner hear each for its text and for its reading, and prints the table of
 `docs/reports/M1-05-alignment.md`; what the third job returned stays on the volume as `alignment.json`.
-`records` has the voices of the registry say whole dialogues, makes a clip that fails its gates
-(`saplex.datagen.quality`) again in a run of its own, up to three times, and a last job composes the dialogues,
-encodes the two channels with Mimi and writes `shards/000000.tar` and `records.json`, which
+`records` has the voices of the registry say whole dialogues (`--count` of them from the dialogue `--first` on,
+`--each` after one another for a user voice; docs/spec/03-data-pipeline.md, "Sets of M1"), makes a clip that
+fails its gates (`saplex.datagen.quality`) again in a run of its own, up to three times, and a last job composes
+the dialogues, encodes the two channels with Mimi and writes `shards/000000.tar` and `records.json`, which
 `scripts/quality_report.py` reads (`saplex.cloud.records`).
 
 `bakeoff` runs two jobs one after the other, `saplex.cloud.tts_bakeoff.synthesize` and `recognize`, and prints the
