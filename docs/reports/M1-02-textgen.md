@@ -134,11 +134,11 @@ After a GPU run: the billed amount goes to `costs.md` (`modal billing report --f
   models. (c) finished 4 of 4 dialogues and wrote their files; the prompt of Gemma's real chat template ends with
   the empty thought block and has one `<bos>`; the prompt of the thinker built from IDs equals the tokenization
   of the whole prompt (the job checks both at every start).
-- On Modal, one run without a GPU (4 cores, 8 GiB, timeout 600 s, 2026-12-04 05:24 UTC): the same three variants
-  with 12 dialogues in the image of `scripts/generate_text.py`. The files of the thinker came from the model
-  volume and were compared with the committed lock. Gemma's five small files (tokenizer, configuration, chat
-  template) came from the machine of the coding agent, because Gemma is not on the volume. The command took
-  126 s; the three jobs took 73 s, 42 s and 4 s; the host memory peaked at 6.6 GiB.
+- On Modal, one run of a scratch script without a GPU (4 cores, 8 GiB, timeout 600 s, 2026-12-04 05:24 UTC):
+  the same three variants with 12 dialogues in the image of `scripts/generate_text.py`. The files of the thinker
+  came from the model volume and were compared with the committed lock. Gemma's five small files (tokenizer,
+  configuration, chat template) came from the machine of the coding agent, because Gemma is not on the volume.
+  The command took 126 s; the three jobs took 73 s, 42 s and 4 s; the host memory peaked at 6.6 GiB.
 
   | Variant | User utterances written, kept | Replies written, kept | Dialogues finished | Calls of `generate` |
   |---|---|---|---|---|
@@ -150,6 +150,14 @@ After a GPU run: the billed amount goes to `costs.md` (`modal billing report --f
   61 tokens, none of them a special token. (c) shows the readings (208 spans), the filter and the files
   with the real tokenizers. The scripts of (b) and (c) are not in the repository: they replace `generate` by
   typed texts.
+
+- On Modal, the committed `modal run scripts/generate_text.py::check` once before step 1 (2026-12-04 05:35 UTC,
+  15 s for the command, status 1). Modal accepted the app with its H200 function, which was not started. The job
+  compared the small files of the thinker with the lock and then stopped as it has to while Gemma is not there:
+  `RuntimeError: /root/locks/models.json has no record below
+  huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475`. Step 2 ends
+  like this if it is run before step 1.
+- `modal app list` after the two runs: every app stopped, no task.
 
 These checks could not show: the load of Gemma's weights and its report; both models on one GPU and the memory of
 the host during the second load; the speed of either model in this job; anything about what the real models
