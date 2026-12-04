@@ -106,7 +106,7 @@ Recipes. `--sentences N` takes N sentences of each half (plain and kana-only; ha
 
 | Recipe | Voices | Sentences | Text given to the engine | Clone | Seed | Clips in the whole matrix |
 |---|---|---|---|---|---|---|
-| `reference` | all | the reference sentence | as written | VoiceDesign | number of the voice | 10 |
+| `reference` | all | the reference sentence | as written | VoiceDesign | the place of the voice in the table above (0 to 9), the same in every run | 10 |
 | `icl` | agent | both halves | as written | the model continues the reference clip and its text | 1 | 4 x 200 |
 | `kana` | agent | hard | the target in hiragana | as `icl` | 1 | 4 x 100 |
 | `xvec` | agent | both halves | as written | speaker embedding of the reference only | 1 | 4 x 200 |

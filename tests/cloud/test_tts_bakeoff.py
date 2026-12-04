@@ -83,6 +83,7 @@ def test_plan_of_the_smoke_run_and_of_the_whole_matrix():
     voices, cells = tts_bakeoff.plan(ROWS, 8, 1, 1)
     assert [voice["id"] for voice in voices] == ["af1", "uf1"] and [voice["morae"] for voice in voices] == [20, 27]
     assert voices[0]["description"] == tts_bakeoff.VOICES["af1"] and voices[1]["text"] == tts_bakeoff.REFERENCE["u"]
+    assert [voice["seed"] for voice in voices] == [0, 4]  # the place among the ten voices, not among those of the run
     found = [(cell["name"], cell["voice"], cell["icl"], cell["seed"], len(cell["rows"])) for cell in cells]
     assert found == [
         ("icl", "af1", True, 1, 16),
@@ -100,6 +101,7 @@ def test_plan_of_the_smoke_run_and_of_the_whole_matrix():
 
     voices, cells = tts_bakeoff.plan(ROWS, *tts_bakeoff.FULL)
     assert [voice["id"] for voice in voices] == ["af1", "am1", "af2", "am2", "uf1", "um1", "uf2", "um2", "uf3", "um3"]
+    assert [voice["seed"] for voice in voices] == list(range(10))  # `uf1` has the 4 of the smoke run
     assert Counter(cell["name"] for cell in cells) == dict.fromkeys(("icl", "kana", "xvec", "seed2", "seed3"), 4) | {
         "user": 6
     }
@@ -193,8 +195,8 @@ def line(ident, text):
 
 
 VOICES = [
-    {"id": "af1", "description": "落ち着いた声。", "text": tts_bakeoff.REFERENCE["a"], "morae": 20},
-    {"id": "uf1", "description": "明るい声。", "text": tts_bakeoff.REFERENCE["u"], "morae": 27},
+    {"id": "af1", "seed": 0, "description": "落ち着いた声。", "text": tts_bakeoff.REFERENCE["a"], "morae": 20},
+    {"id": "uf1", "seed": 4, "description": "明るい声。", "text": tts_bakeoff.REFERENCE["u"], "morae": 27},
 ]
 R1, R2, R3 = line("r1", "はい。"), line("r2", "いいえ。"), line("r3", "そうですね。")  # 2, 3 and 5 morae
 CELLS = [
@@ -226,7 +228,7 @@ def test_synthesize_writes_a_reference_for_every_voice_and_the_clips_in_batches(
     clips = result["clips"]
     assert [clip["file"] for clip in clips] == files and list(written) == [tmp_path / name for name in files]
     assert all((tmp_path / name).parent.is_dir() for name in files)
-    # A reference is designed with the number of its voice as the seed and the limit of its 20 or 27 morae.
+    # A reference is designed with the seed of its voice and the limit of its 20 or 27 morae.
     assert design.calls == [(VOICES[0]["text"], "落ち着いた声。", 87), (VOICES[1]["text"], "明るい声。", 109)]
     # One prompt for a voice in a mode, from the reference clip of the voice; its text only when it is continued.
     reference = 40 * tts.FRAME
@@ -243,8 +245,8 @@ def test_synthesize_writes_a_reference_for_every_voice_and_the_clips_in_batches(
         (["icl"], ["はい。", "いいえ。"], 34),
         (["icl"], ["はい。", "いいえ。"], 34),
     ]
-    assert seeds == [0, 1, 1000, 1002, 1000, 2000, 1000]
-    assert [clip["seed"] for clip in clips] == [0, 1, 1000, 1000, 1002, 1000, 2000, 2000]
+    assert seeds == [0, 4, 1000, 1002, 1000, 2000, 1000]
+    assert [clip["seed"] for clip in clips] == [0, 4, 1000, 1000, 1002, 1000, 2000, 2000]
     assert [(clip["cell"], clip["voice"], clip["row"]) for clip in clips[1:4]] == [
         ("reference", "uf1", "reference"),
         ("icl", "af1", "r1"),

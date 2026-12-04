@@ -78,7 +78,8 @@ def plan(rows, count, agents, users) -> tuple[list, list]:
     """What a run synthesizes: `count` sentences of each half of `rows` (plain and kana-only; hard), spread over
     the half, for the first `agents` agent voices and `users` user voices.
 
-    Returns the voices (`id`, `description`, `text` and `morae` of the reference clip) and the cells. A cell is one
+    Returns the voices (`id`, `seed`: the position of the voice in `VOICES`, the same in every run, `description`,
+    `text` and `morae` of the reference clip) and the cells. A cell is one
     voice in one recipe: `name`, `voice`, `icl`, `seed` and its `rows` (`id`, `text`, `morae`), the shortest first,
     so that the rows of a batch end together. The recipes of an agent voice: `icl` (all sentences, the model
     continues the reference), `kana` (the hard ones with the target in kana), `xvec` (all, speaker embedding only),
@@ -94,8 +95,8 @@ def plan(rows, count, agents, users) -> tuple[list, list]:
     }
     voices, cells = [], []
     for name in names:
-        text = REFERENCE[name[0]]
-        voices.append({"id": name, "description": VOICES[name], "text": text, "morae": count_morae(to_kana(text))})
+        text, voice = REFERENCE[name[0]], {"id": name, "seed": list(VOICES).index(name), "description": VOICES[name]}
+        voices.append(voice | {"text": text, "morae": count_morae(to_kana(text))})
         for recipe, icl, seed, part in recipes[name[0]]:
             lines = [{"id": row["id"], "text": spoken(row, recipe), "morae": count_morae(said(row))} for row in part]
             lines.sort(key=lambda line: line["morae"])
@@ -114,7 +115,7 @@ def synthesize(out, deadline, design, base, voices, cells, batch, write, save) -
     """The clips of `plan` as files below `out`, written with `write(path, samples)`: `<recipe>/<voice>/<row>.wav`,
     and `reference/<voice>/reference.wav` for the clip that VoiceDesign makes of a voice and Base clones.
 
-    `design` and `base` are the two checkpoints. The seed of a reference is the number of its voice, the seed of a
+    `design` and `base` are the two checkpoints. The seed of a reference is the seed of its voice, the seed of a
     batch 1000 times the seed of its cell plus the index of its first row. At the deadline the job stops between
     two batches and keeps what it has, and after every batch it calls `save` with what it would return then, so
     that neither a slow run nor a job that the provider takes away loses the clips that were paid for. A run that
@@ -146,14 +147,14 @@ def synthesize(out, deadline, design, base, voices, cells, batch, write, save) -
         wavs = tts.clone(base, prompts[cell["voice"], cell["icl"]], [row["text"] for row in part], frames)
         return part, frames, seed, wavs, (time.time() - before) / len(part)
 
-    for number, voice in enumerate(voices):
+    for voice in voices:
         volume.check_deadline(deadline)
         frames = tts.frame_limit(voice["morae"])
-        tts.seed(number)
+        tts.seed(voice["seed"])
         before = time.time()
         wav = tts.design(design, voice["text"], voice["description"], frames)
         kept[voice["id"]] = (wav, tts.embedding(base, wav))
-        keep("reference", voice["id"], "reference", number, wav, frames, time.time() - before, 1)
+        keep("reference", voice["id"], "reference", voice["seed"], wav, frames, time.time() - before, 1)
     batches = [(cell, start) for cell in cells for start in range(0, len(cell["rows"]), batch)]
     result, first = {"clips": clips, "batches": [0, len(batches)], "repeat": None}, None
     for cell, start in batches:
