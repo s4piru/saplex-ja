@@ -49,6 +49,8 @@ image = (
     .uv_pip_install("fugashi==1.5.2", "unidic-lite==1.0.8")
     # No job of this app asks the hub for anything. A container imports this file again and reads its task here.
     .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK})
+    # Both models leave 23 GiB for the batches: memory that is reserved in pieces must stay usable.
+    .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .add_local_python_source("saplex")
     .add_local_file(LOCK, "/root/locks/models.json")
 )

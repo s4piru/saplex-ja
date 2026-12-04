@@ -208,7 +208,9 @@ def transcribe(thinker, tok, extractor, waves) -> list[list[int]]:
 def batched(rows, write, deadline, end=END, pad=PAD, most=MOST) -> tuple[list, dict]:
     """What `write` returns for `rows`, called with FIRST of them and then with batches whose size follows from the
     GPU memory that the first batch needed (`most` rows at most), and the numbers of the step. `end` and `pad` are
-    the ids that end and fill a row: the thinker's, or those of another model."""
+    the ids that end and fill a row: the thinker's, or those of another model. A batch that the GPU memory does
+    not hold is written again in two halves, and so are the batches after it: later rows of a step can be longer
+    than its first ones."""
     import torch
 
     cuda, started, held = torch.cuda.is_available(), time.time(), 0
@@ -219,13 +221,23 @@ def batched(rows, write, deadline, end=END, pad=PAD, most=MOST) -> tuple[list, d
     ids = write(rows[:FIRST])
     peak, total = (torch.cuda.max_memory_allocated(), torch.cuda.mem_get_info()[1]) if cuda else (0, 0)
     size = batch_size(total - held, peak - held, len(ids), most)
-    for start in range(FIRST, len(rows), size):
+    start, largest = FIRST, min(FIRST, len(rows))
+    while start < len(rows):
         volume.check_deadline(deadline)
-        ids += write(rows[start : start + size])
+        try:
+            part = write(rows[start : start + size])
+        except torch.OutOfMemoryError:
+            if size == 1:
+                raise
+            part, size = None, size // 2
+        if part is None:  # outside the handler, which holds the tensors of the failed call
+            torch.cuda.empty_cache()
+            continue
+        ids, start, largest = ids + part, start + size, max(largest, len(part))
     return ids, {
         "rows": len(rows),
         "seconds": time.time() - started,
-        "batch": max(min(FIRST, len(rows)), min(size, len(rows) - FIRST)),  # the largest one that was written
+        "batch": largest,  # the largest one that was written
         "peak": torch.cuda.max_memory_allocated() if cuda else 0,
         "tokens": sum(len(row) - row.count(pad) for row in ids),  # with the end of a row that ended
         "cut": sum(end not in row for row in ids),

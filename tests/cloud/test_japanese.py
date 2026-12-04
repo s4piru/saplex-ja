@@ -90,6 +90,27 @@ def test_batch_size_follows_from_the_memory_of_the_first_batch():
     assert japanese.batch_size(0, 0, 8, 32) == 32  # no GPU: nothing was measured
 
 
+def test_batched_writes_a_batch_that_the_gpu_does_not_hold_in_halves(monkeypatch):
+    class Full(Exception):
+        pass
+
+    sizes, emptied = [], []
+    cuda = SimpleNamespace(is_available=lambda: False, empty_cache=lambda: emptied.append(sizes[-1]))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda, OutOfMemoryError=Full))
+
+    def write(rows):
+        sizes.append(len(rows))
+        if len(rows) > 10:
+            raise Full
+        return [[row, END] for row in rows]
+
+    ids, numbers = japanese.batched(list(range(30)), write, time.time() + 60)
+    assert [row[0] for row in ids] == list(range(30)) and numbers["batch"] == 8
+    assert sizes == [8, 22, 16, 8, 8, 6] and emptied == [22, 16]  # the later batches stay small
+    with pytest.raises(Full):  # one row alone does not fit: nothing is left to halve
+        japanese.batched(list(range(9)), lambda rows: write(rows * 11), time.time() + 60)
+
+
 def test_batched_writes_the_first_rows_and_then_whole_batches(monkeypatch):
     # `batched` asks torch for the GPU alone; make setup installs no torch, so a stand-in says there is none.
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)))
@@ -105,6 +126,7 @@ def test_batched_writes_the_first_rows_and_then_whole_batches(monkeypatch):
     # The step of a smoke run: no batch of 32 rows is written, so none is reported.
     assert japanese.batched(list(range(32)), write, time.time() + 60)[1]["batch"] == 24 and sizes[3:] == [8, 24]
     assert japanese.batched(list(range(5)), write, time.time() + 60)[1]["batch"] == 5
+
     # The rows of another model end and are filled with its ids.
     numbers = japanese.batched(list(range(50)), lambda rows: [[7, 106, 0], [7, 7, 7]] * (len(rows) // 2), 2e9, 106, 0)[
         1
