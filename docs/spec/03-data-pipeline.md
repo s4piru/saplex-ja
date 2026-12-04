@@ -132,6 +132,56 @@ finite, a list is no tuple, the keys of a dict are strings, and a NumPy number i
 | Channel order and decoding | tone test passes; no U+FFFD | drop |
 | Rejection rate by kind and by voice | no kind or voice far above the rest; overall <= 5%, any slice <= 10% | fix before scaling |
 
-Filtering ASR and evaluation ASR are different systems. Splits are by group (speaker including synthetic
-voice id, script family, augmentation parent, session), enforced in CI on the manifest.
-A rights register has one row per asset: training, hosted inference, public playback, weight release.
+Filtering ASR and evaluation ASR are different systems.
+
+## Manifest and rights register
+
+`saplex.datagen.manifest` has the two rows. Both are records like the three above: one line of JSON per row, the
+same checks, the same errors.
+
+```python
+@dataclass
+class Entry:  # one row of the manifest: one record of a shard
+    id: str  # DialogueMeta.id
+    split: str  # train | dev | sealed
+    speaker: str  # the user side: the id of a designed voice or the speaker of a recording
+    family: str  # script family
+    parent: str | None  # the id of the dialogue that this record is a variant of
+
+
+@dataclass
+class Rights:  # one row of the rights register: one asset
+    id: str  # what DialogueMeta.rights_id names
+    source: str  # where the asset comes from: a corpus and its release, or the models that generated it
+    license: str
+    terms: str  # what the distributor asks beyond the license; empty if nothing
+    training: bool
+    hosted_inference: bool
+    public_playback: bool
+    weight_release: bool
+```
+
+Splits are by group: no speaker, no script family and no parent has records in two splits.
+
+- **Speaker**: who is heard on the user channel, a designed voice (its voice id) or the speaker of a recording.
+  The voice of the agent is no group: it is the one voice of the product (two at most) and speaks in every split
+  (`docs/decisions/0026-split-groups.md`).
+- **Script family**: the scripts that share written text: a script, the minimal pairs with its opening, the
+  continuations regenerated after a barge-in, the single-turn items cut from it. The text generation gives every
+  script its family id.
+- **Parent**: the dialogue that a record is a variant of (the same dialogue with other noise, with a barge-in,
+  with a backchannel, or a window cut from it). It is always the dialogue that is no variant itself, and that
+  dialogue has `null`.
+- A recording session becomes the fourth group when the first recordings enter a manifest; generated data has
+  none.
+
+`check_splits(manifest)` takes the entries and returns one line per problem, an empty list if there is none
+(as `saplex.locks.verify`). A leak names the group, the splits and the first record of the group in each:
+`speaker u001: in dev (d3b-000007), train (d3b-000001)`. A parent that is a variant itself is a problem too
+(`parent d4a-000001: is a variant itself, named by d4b-000007`), because its own parent would not be compared.
+CI tests the function; the job that writes a manifest calls it and stops on a line (the gate "Split leakage").
+
+The rights register has one row per asset. A row says yes or no to each of the four uses: training, hosted
+inference, public playback, weight release. An asset without an answer to one of them has no row, and no record
+can name it. The answers come from the terms of `08-costs-licenses-risks.md`; the register gets its first row
+with the first generated asset.

@@ -1,5 +1,5 @@
-"""Tests of the records of the data pipeline: the JSON round trip and what a record refuses when it is made, read
-or written. No file, no network.
+"""Tests of the records of the data pipeline and of the manifest: the JSON round trip, what a record refuses when
+it is made, read or written, and the split check. No file, no network.
 """
 
 import json
@@ -7,6 +7,7 @@ from dataclasses import fields, replace
 
 import pytest
 
+from saplex.datagen.manifest import Entry, Rights, check_splits
 from saplex.datagen.schema import DialogueMeta, TokenTiming, Utterance
 
 USER = Utterance(
@@ -52,7 +53,18 @@ META = DialogueMeta(  # the meta.json of design-plan 5.7 with the two fields tha
     },
     rights_id="synthetic-v1",
 )
-RECORDS = [USER, AGENT, TIMING, META]
+RIGHTS = Rights(  # an invented asset, no row of the register
+    id="example-corpus-1.0",
+    source="Example Corpus, release 1.0",
+    license="CC0-1.0",
+    terms="no re-hosting",
+    training=True,
+    hosted_inference=True,
+    public_playback=False,
+    weight_release=True,
+)
+ENTRY = Entry(id="d4a-000123", split="train", speaker="u137", family="s0123", parent="d3b-000123")
+RECORDS = [USER, AGENT, TIMING, META, RIGHTS, ENTRY]
 FIELDS = [(record, field.name) for record in RECORDS for field in fields(record)]
 
 
@@ -124,6 +136,9 @@ def test_a_text_that_is_no_json_object_is_refused(text):
         (META, "heard_tokens", {"1": 14}),
         (META, "gen", {"tts": 3}),
         (META, "gen", ["qwen3-tts@77c1"]),
+        (RIGHTS, "training", 1),  # an int is no bool
+        (RIGHTS, "public_playback", None),
+        (ENTRY, "parent", 123),
         (USER, "token_ids", False),
     ],
 )
@@ -181,6 +196,7 @@ def test_what_json_would_change_cannot_be_put_into_a_record(record, field, value
         (META, {"heard_tokens": {"1": [14, 12, 2]}}, r"DialogueMeta\.heard_tokens: expected "),
         (META, {"heard_tokens": {"1": [12, 14]}}, r"DialogueMeta\.heard_tokens: expected .* with heard <= fed"),
         (META, {"heard_tokens": {"1": [14, -1]}}, r"DialogueMeta\.heard_tokens: expected "),
+        (ENTRY, {"split": "validation"}, r"Entry\.split: expected one of \('train', 'dev', 'sealed'\)"),
     ],
 )
 def test_a_broken_rule_is_named_when_a_record_is_made_and_when_it_is_read(record, changes, message):
@@ -200,6 +216,7 @@ def test_a_broken_rule_is_named_when_a_record_is_made_and_when_it_is_read(record
         replace(META, split="sealed", heard_tokens={"1": [14, 14]}),
         replace(META, heard_tokens={"1": [14, 0]}),
         replace(META, events=[], heard_tokens={}, stage=[], gen={}),
+        replace(ENTRY, parent=None),
     ],
     ids=name,
 )
@@ -222,3 +239,55 @@ def test_an_error_quotes_only_the_start_of_a_long_value():
     with pytest.raises(ValueError) as error:
         replace(AGENT, token_ids=[1.5] * 1000)
     assert str(error.value) == "Utterance.token_ids: expected list[int] | None, got " + repr([1.5] * 1000)[:60]
+
+
+CLEAN = [  # every speaker, family and parent in one split; a variant shares all three with its parent
+    Entry(id="d3b-000001", split="train", speaker="u001", family="s0001", parent=None),
+    Entry(id="d4a-000001", split="train", speaker="u001", family="s0001", parent="d3b-000001"),
+    Entry(id="d4b-000001", split="train", speaker="u001", family="s0001", parent="d3b-000001"),
+    Entry(id="d3b-000002", split="train", speaker="u002", family="s0002", parent=None),
+    Entry(id="d3b-000003", split="train", speaker="u001", family="s0003", parent=None),
+    Entry(id="d3b-000004", split="dev", speaker="u101", family="s0004", parent=None),
+    Entry(id="d4a-000004", split="dev", speaker="u101", family="s0004", parent="d3b-000004"),
+    Entry(id="d3b-000005", split="sealed", speaker="u201", family="s0005", parent=None),
+    Entry(id="d4a-000006", split="sealed", speaker="u202", family="s0006", parent="d3b-000006"),  # parent not listed
+]
+
+
+def test_a_clean_manifest_has_no_problem():
+    assert check_splits(CLEAN) == []
+    assert check_splits([]) == []
+
+
+def test_a_leaked_speaker_is_reported():
+    leak = Entry(id="d3b-000007", split="dev", speaker="u001", family="s0007", parent=None)
+    assert check_splits([*CLEAN, leak]) == ["speaker u001: in dev (d3b-000007), train (d3b-000001)"]
+
+
+def test_a_leaked_script_family_is_reported():
+    leak = Entry(id="d3b-000007", split="sealed", speaker="u203", family="s0002", parent=None)
+    assert check_splits([*CLEAN, leak]) == ["family s0002: in sealed (d3b-000007), train (d3b-000002)"]
+
+
+def test_a_leaked_parent_is_reported():
+    variant = Entry(id="d4a-000002", split="dev", speaker="u102", family="s0007", parent="d3b-000002")
+    assert check_splits([*CLEAN, variant]) == ["parent d3b-000002: in dev (d4a-000002), train (d3b-000002)"]
+    sibling = Entry(id="d4b-000006", split="train", speaker="u003", family="s0008", parent="d3b-000006")
+    assert check_splits([*CLEAN, sibling]) == ["parent d3b-000006: in sealed (d4a-000006), train (d4b-000006)"]
+
+
+def test_a_parent_that_is_a_variant_itself_is_reported():
+    # Its group would hold d4b-000007 alone, so the leak from train into dev would pass as no leak.
+    chained = Entry(id="d4b-000007", split="dev", speaker="u102", family="s0007", parent="d4a-000001")
+    assert check_splits([*CLEAN, chained]) == ["parent d4a-000001: is a variant itself, named by d4b-000007"]
+
+
+def test_every_leak_has_its_own_line_and_a_line_names_every_split():
+    leaks = [
+        Entry(id="d3b-000007", split="dev", speaker="u001", family="s0005", parent=None),
+        Entry(id="d3b-000008", split="sealed", speaker="u001", family="s0008", parent=None),
+    ]
+    assert check_splits([*CLEAN, *leaks]) == [
+        "speaker u001: in dev (d3b-000007), sealed (d3b-000008), train (d3b-000001)",
+        "family s0005: in dev (d3b-000007), sealed (d3b-000005)",
+    ]
