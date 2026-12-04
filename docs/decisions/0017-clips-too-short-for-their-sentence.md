@@ -11,10 +11,12 @@
   - The decoded length of every clip is the duration of the manifest. Seven sentences need 10.95 to 33.95 morae
     for each second of their clip; the 193 others need at most 9.96, median 4.39.
   - A second recognizer, Qwen3-ASR-1.7B, fails on the same seven: 82.8% against 78.6% for the thinker, and no
-    clip of the seven below 51%. On the 193 others it has 16.74% against 15.89%. For 101 of the 200 clips the two
+    clip of the seven below 50%. On the 193 others it has 16.74% against 15.89%. For 101 of the 200 clips the two
     write the same text.
   - Five of the seven clips that the report named are among them. The two others (`35862289`, `36041296`) need
-    8.85 and 8.19 morae a second, which other clips reach without an error; both recognizers miss them.
+    8.85 and 8.19 morae a second, a rate at which other clips are heard with few errors (3 and 1 wrong characters
+    of 64 at 8.92, 5 and 9 of 105 at 9.63; no clip above 6.79 is heard without an error); both recognizers miss
+    them.
 
 ## Options
 
@@ -28,8 +30,9 @@
 
 Option 2. The rule looks at the sentence and the clip only, never at a transcript, so it cannot favour an ear. The
 limit lies in the gap of the data (9.96 kept, 10.95 excluded) and above the 9.5 morae a second of the fastest
-voices in design-plan 5.3. The seven clips: `common_voice_ja_36068739.mp3`, `38826886`, `38851738`, `38869302`,
-`38971231`, `44937849`, `45136647`.
+voices in design-plan 5.3. With the limit at 8 the rate would be 12.58% on 183 clips, at 9 16.11% on 191. The
+seven clips: `common_voice_ja_36068739.mp3`, `38826886`, `38851738`, `38869302`, `38971231`, `44937849`,
+`45136647`.
 
 ## Consequences
 
@@ -43,8 +46,12 @@ voices in design-plan 5.3. The seven clips: `common_voice_ja_36068739.mp3`, `388
 
 ## How to undo
 
-Remove `excluded` from the manifest and put 20.52% on 200 clips back into the gate of stage 1a in spec 04. Or
-widen it: add a clip name to the list and recompute the rate from the numbers of the report.
+Remove `excluded` from the manifest and `test_the_excluded_clips_are_the_seven_of_decision_0017` from
+`tests/test_probe_inputs.py` (with the imports `json` and `re`, which nothing else there uses), and put 20.52% on
+200 clips back into the gate of stage 1a in spec 04 and where the report gives 15.89% as the reference. Or widen
+it: add a clip name to the list of the manifest and to the Decision above, change the count in that test and
+recompute the rate; the report has the numbers per clip for the clips of its two tables only, any other clip
+needs the transcripts again.
 
 ## Status
 

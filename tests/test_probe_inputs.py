@@ -2,6 +2,7 @@
 manifest of the clips."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -27,8 +28,12 @@ def test_user_messages_are_distinct_and_have_no_character_to_copy(name, count):
     assert all(line and is_allowed_text(line) for line in lines)
 
 
-def test_the_excluded_clips_are_seven_clips_of_the_manifest():
+def test_the_excluded_clips_are_the_seven_of_decision_0017():
     manifest = json.loads((ROOT / "docs" / "reports" / "M0-12-clips.json").read_text(encoding="utf-8"))
-    excluded = manifest["excluded"]["clips"]
-    assert len(manifest["clips"]) == 200 and len(set(excluded)) == len(excluded) == 7  # 193 in the reference set
-    assert set(excluded) <= set(manifest["clips"])
+    record = (ROOT / "docs" / "decisions" / "0017-clips-too-short-for-their-sentence.md").read_text(encoding="utf-8")
+    excluded = manifest["excluded"]
+    named = re.findall(r"\d{8}", record.split("seven clips:")[1].split("\n\n")[0])
+    assert len(manifest["clips"]) == 200 and len(set(named)) == 7  # 193 in the reference set
+    assert excluded["clips"] == [f"common_voice_ja_{number}.mp3" for number in named]
+    assert set(excluded["clips"]) <= set(manifest["clips"])
+    assert "more than 10 morae" in excluded["rule"] and "more than 10 morae" in record
