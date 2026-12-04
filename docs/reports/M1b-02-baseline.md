@@ -387,7 +387,8 @@ The owner listened to the replies of the two full runs and wrote:
 
 > the L4 reply is fine; the A10 reply mispronounces 「図書館」; everything else sounded fine.
 
-- Both replies are speech that the owner understood, and one word of one reply is said wrongly.
+- The issue asked whether each reply is Japanese speech that can be understood and says the text quoted under
+  "The reply". By the note both are, and one word of one reply is said wrongly.
 - The word 図書館 is in the text of the L4 run, twice, and nowhere in the text of the A10 run ("The reply"). The
   recognizer below writes another word at both places of the L4 reply, and the reply of the A10 run has no place
   for the word: its text and its transcript agree over its whole length but for the words listed below. So the
