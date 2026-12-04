@@ -15,7 +15,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M0-08 | Locks and doctor | M0-01 | done | #26 |
 | M0-09 | Cloud environment and model volume | M0-08 | done | #34 |
 | M0-10 | Run the upstream English demo and measure it | M0-09 | done | #45 |
-| M0-11 | Format diagnosis on the released model | M0-10, M0-05 | todo | |
+| M0-11 | Format diagnosis on the released model | M0-10, M0-05 | done | #53 |
 | M0-12 | Japanese behavior of the frozen model | M0-09, M0-06 | done | #42 |
 | M0-13 | Talker weight transplant audit | M0-09 | done | #38 |
 | M0-14 | M0 gate review | M0-05, M0-07, M0-11, M0-12, M0-13 | todo | |
