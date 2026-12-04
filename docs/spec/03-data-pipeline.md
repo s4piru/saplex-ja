@@ -148,6 +148,19 @@ that is dropped after the filter (for its reading) does not count against the tw
   `record.json` (every script as drawn, every call with its seed, every utterance that was not kept with its
   reason).
 
+## Voices and synthesis
+
+- **Engine** (decision 0029): Qwen3-TTS, `VoiceDesign` for the one reference clip of a voice, `Base` for every
+  other clip. The agent is cloned from its speaker embedding alone, a user voice continues its reference.
+- **Registry**: `configs/voices.jsonl`, one `Voice` a line (`saplex.datagen.voices`): `id` (`a` or `u` and three
+  digits), `description` (what `VoiceDesign` was asked for), `seed`, `text` and `clip` (the reference clip on the
+  volume `saplex-runs`). A preset speaker of the engine cannot be registered.
+- **Text given to the engine**: the display text with every span whose reading the script fixed written in
+  hiragana (`voices.spoken`). An utterance with a thinking pause is synthesized whole; the timeline cuts it.
+- **Backchannel bank**: `configs/backchannels.json`, `{role: {item: [clip, ...]}}` with the clips that the
+  recognizer heard as written: 20 items for the agent, 15 for the users.
+- `scripts/tts_bakeoff.py::bank` makes all of them in one run (`saplex.cloud.voice_bank`); nobody listened.
+
 ## Alignment and token onsets
 
 1. Word-level times from Qwen3-ForcedAligner (Japanese is segmented internally with nagisa; the caller

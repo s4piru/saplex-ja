@@ -9,7 +9,7 @@ that makes the voices and the backchannel bank (task M1-04).
     modal run scripts/tts_bakeoff.py::tables --run <run id>                          no job: the tables again
 
     SAPLEX_TASK=M1-04 modal run --detach scripts/tts_bakeoff.py::bank --scripts <folder>
-                                                                                     the voices, smoke run: 439 clips
+                                                                                     the voices, smoke run: 259 clips
     SAPLEX_TASK=M1-04 modal run --detach scripts/tts_bakeoff.py::bank --scripts <folder> --seeds <seed> --lines 50 \
         --users 230 --speakers 50 --variants 10 --minutes 120                       the voices: 1,281 clips
 
