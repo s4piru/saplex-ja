@@ -476,17 +476,17 @@ The owner delegated the three decisions to the coding agent on 2026-12-04. Each 
    $1.06 and about 570 isolated visits for $100 against about 700. The L4 is not tried in a session first: it
    leaves the relay 2.5 ms of a frame, and a session that falls behind ends as `stale`.
 3. **No run with 60 s of silence now** (same record). The relay ends a session after 45 s without user speech and
-   at its cap of 180 s whatever the model does, so nothing waits for the result, and the sessions of M1b-07 show
-   how the model behaves when a person stays silent. Such a run (the constant `SILENCE` of the script) would be
-   803 frames on the A10, about $0.03 for `job` at the price of the request; the bill of the A10 run above was about
-   3.3 times its figure for `job` ($0.061 against $0.018).
+   at its cap of 180 s whatever the model does, so nothing waits for the result. Such a run (the constant `SILENCE`
+   of the script) would be 803 frames on the A10, about $0.03 for `job` at the price of the request; the bill of
+   the A10 run above was about 3.3 times its figure for `job` ($0.061 against $0.018).
 
 ## What remains unknown
 
 - Which of the two replies has the mispronounced 図書館, by ear, and how often the model misreads a word: one
   conversation per GPU was heard.
 - Whether the model sounds the same under the `moshi<=0.2.2` of its card (M3-04 compares).
-- Whether and when the model stops speaking when the user stays silent (left to the sessions of M1b-07).
+- Whether and when the model stops speaking when the user stays silent (no task is planned to measure it;
+  nothing waits for it).
 - Whether a second conversation on a GPU repeats the first one sample for sample. The test with the stand-ins shows
   it for the adapter on a CPU; on a GPU the random numbers are drawn inside the CUDA graphs, and the runs show only
   that the first 9 text tokens repeat on an L4.
