@@ -34,6 +34,10 @@ A job that loads a model sets `HF_HOME=/models/huggingface` and `HF_HUB_OFFLINE=
 
 - The pinned list is `MODELS` in `src/saplex/cloud/volume.py`: the commit of the branch `main` of each repository as
   the public Hugging Face API gave it on 2026-12-02. The owner confirmed the terms of every model on it.
+- `google/gemma-4-31B-it` (Apache-2.0, not gated; the user simulator of M1-02) joined the list on 2026-12-03 at
+  the commit that the API gave on that day. It was no part of the download that this report describes: a later
+  full fetch (the same command) adds it to the volume, to `locks/models.json` and to the table below, and the
+  Checked date of a row is the day of the fetch that wrote it.
 - Of `kyutai/moshiko-pytorch-bf16` only the Mimi codec (`tokenizer-e351c8d8-checkpoint125.safetensors`) and the card
   are taken. The Moshiko language model in that repository is not confirmed and is not downloaded.
 - `openmartdev/AwakenFullDuplex-Qwen3Omni` is the authors' English release. The license of its weights is undecided

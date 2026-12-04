@@ -70,12 +70,21 @@ def snapshot() -> Path:
     return Path(volume.HF_HOME, "hub", "models--" + REPO.replace("/", "--"), "snapshots", volume.MODELS[REPO])
 
 
-def verify(lock, weights):
+def verify(lock, weights, repo=REPO):
     """Raise unless the files of the thinker on the model volume are the ones that the lock file `lock` pins
-    (spec 01, Locks): all of them with `weights`, without it all but the weights."""
-    prefix = str(snapshot().relative_to(volume.MOUNT))
+    (spec 01, Locks): all of them with `weights`, without it all but the weights. `repo` names another model."""
+    prefix = str(volume.snapshot(repo).relative_to(volume.MOUNT))
     files = {f"below {prefix}": lambda name: name.startswith(prefix) and (weights or not name.endswith(".safetensors"))}
     volume.verify(lock, files)
+
+
+def vocabulary() -> dict[int, bytes]:
+    """The bytes of the thinker's ordinary tokens by id, from its snapshot on the model volume. Raises unless
+    their counts are the ones that the content mask was worked out on."""
+    tokens = mask.token_bytes(json.loads((snapshot() / "vocab.json").read_text(encoding="utf-8")))
+    if (census := mask.census(tokens)) != mask.CENSUS:
+        raise RuntimeError(f"the vocabulary has {census}, expected {mask.CENSUS}")
+    return tokens
 
 
 def load(stand_in):
@@ -141,14 +150,22 @@ def content_mask(tokens):
     return lambda written: rows(mask.split(mask.reply_bytes(tokens, written, END))[1])
 
 
-def generate(thinker, tok, prompts, audio=None, banned=None) -> list[list[int]]:
+def generate(thinker, tok, prompts, audio=None, banned=None, **settings) -> list[list[int]]:
     """The ids that the thinker writes after each of `prompts`: the most likely id each time, until END or for
     NEW_TOKENS ids. A row that has ended is filled with PAD.
 
-    `audio` holds the features of the clips whose placeholders the prompts have. `banned` is what `content_mask`
-    returned: with it no id is written that the mask does not allow.
+    `prompts` are texts, or lists of ids that are not tokenized again. `audio` holds the features of the clips
+    whose placeholders the prompts have. `banned` is what `content_mask` returned: with it no id is written that
+    the mask does not allow. `settings` replace those of `generate` below: sampling, the limit, or the ids that
+    end and fill a row of another model than the thinker.
     """
-    enc = tok(prompts, return_tensors="pt", padding=True).to(thinker.device)
+    text = isinstance(prompts[0], str)
+    enc = (
+        tok(prompts, return_tensors="pt", padding=True)
+        if text
+        else tok.pad({"input_ids": prompts}, return_tensors="pt")
+    )
+    enc = enc.to(thinker.device)
     width = enc["input_ids"].shape[1]  # the prompts are padded on the left, so every reply starts here
 
     def masked(ids, scores):  # the prompt with what was written so far, and the logits of the next id
@@ -157,7 +174,7 @@ def generate(thinker, tok, prompts, audio=None, banned=None) -> list[list[int]]:
         return scores
 
     # The checkpoint sets none of these for the thinker, and the default of the library is 20 new ids.
-    settings = {"max_new_tokens": NEW_TOKENS, "do_sample": False, "eos_token_id": END, "pad_token_id": PAD}
+    settings = {"max_new_tokens": NEW_TOKENS, "do_sample": False, "eos_token_id": END, "pad_token_id": PAD} | settings
     out = thinker.generate(**enc, **(audio or {}), **settings, logits_processor=[masked] if banned else None)
     return out[:, width:].tolist()
 
@@ -181,9 +198,10 @@ def transcribe(thinker, tok, extractor, waves) -> list[list[int]]:
     return generate(thinker, tok, prompts, audio)
 
 
-def batched(rows, write, deadline) -> tuple[list, dict]:
+def batched(rows, write, deadline, end=END, pad=PAD) -> tuple[list, dict]:
     """What `write` returns for `rows`, called with FIRST of them and then with batches whose size follows from the
-    GPU memory that the first batch needed, and the numbers of the step."""
+    GPU memory that the first batch needed, and the numbers of the step. `end` and `pad` are the ids that end and
+    fill a row: the thinker's, or those of another model."""
     import torch
 
     cuda, started, held = torch.cuda.is_available(), time.time(), 0
@@ -202,8 +220,8 @@ def batched(rows, write, deadline) -> tuple[list, dict]:
         "seconds": time.time() - started,
         "batch": max(min(FIRST, len(rows)), min(size, len(rows) - FIRST)),  # the largest one that was written
         "peak": torch.cuda.max_memory_allocated() if cuda else 0,
-        "tokens": sum(len(row) - row.count(PAD) for row in ids),  # with the END of a row that ended
-        "cut": sum(END not in row for row in ids),
+        "tokens": sum(len(row) - row.count(pad) for row in ids),  # with the end of a row that ended
+        "cut": sum(end not in row for row in ids),
     }
 
 
@@ -292,9 +310,7 @@ def run(out, commit, deadline, lock, root, inputs, stand_in) -> dict:
     waves, formats = audio(root, inputs["clips"])  # first: a clip that cannot be read ends the job before the load
     references = json.loads(Path(root, "references.json").read_text(encoding="utf-8"))
     verify(lock, weights=not stand_in)
-    tokens = mask.token_bytes(json.loads((snapshot() / "vocab.json").read_text(encoding="utf-8")))
-    if (census := mask.census(tokens)) != mask.CENSUS:
-        raise RuntimeError(f"the vocabulary has {census}, expected {mask.CENSUS}")
+    tokens = vocabulary()
     verified = time.time()
     volume.check_deadline(deadline)  # the hash pass over the weights is the longest wait before the load
     thinker, tok, extractor = load(stand_in)
