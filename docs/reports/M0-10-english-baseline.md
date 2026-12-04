@@ -608,7 +608,8 @@ modal volume get saplex-runs M0-10/20261203T162915Z/start<k>/server/agent.wav <a
 modal volume get saplex-runs M0-10/20261203T162915Z/start<k>/offline/agent.wav <a folder outside the repository>
 ```
 
-Open points for the owner:
+Open points, and what became of them. The owner delegated their decision to the coding agent on 2026-12-04 and can
+overturn every record:
 
 - The impression of step 4: the owner's decision, not to listen and not to talk to the demo. A recognizer stands
   in ("In place of the owner's impression"); no human listened.
@@ -618,10 +619,10 @@ Open points for the owner:
   real-time pace in none of the three sessions (p95 68.31, 67.52, 73.44 ms; p99 72.69, 80.63, 77.21 ms), before a
   Japanese talker or a vocabulary mask is added. The step of candidate D, 14.5 ms (M0-13), is about 7 ms longer
   than the 7.4 to 7.6 ms of their talker; derived and not measured, that puts a paced p90 at about 72 to 79 ms.
-  The gate is unchanged here. Whether the gate, the GPU, the engine path or the order of the talker candidates
-  changes is the owner's call, at the gate review of M0 or later. The limits above apply (the authors' server, a
-  sampler running next to it, sessions of 44 to 47.5 s, one day), so the decision can wait for the measurement of
-  our own engine in M6.
+  Decided: the gate stays as it is, the order of the talker candidates stays, and the frame time of our own
+  engine is first measured in M2-07 and judged through the relay in M6-01
+  (`docs/decisions/0018-frame-time-gate.md`). The limits above apply (the authors' server, a sampler running next
+  to it, sessions of 44 to 47.5 s, one day).
 - For the gate review of M0: whether candidate D fits into GPU memory next to the real engine is open. M0-13
   measured it next to 112 GiB that stand for the thinker; the authors' engine holds 127.4 GiB on the device at its
   peak, about 15 GiB more, with 13.0 GiB free ("Reading" and "What remains unknown").
@@ -640,7 +641,7 @@ Open points for the owner:
   the 10.6 GiB that M0-13 found free next to its stand-in are not the margin next to the real engine.
 - Not changed: the totals and tranches of the development cost (the gate review of M0 recomputes them; the 32 to
   57 H200 hours of the plan cost $16 to $29 more at $6.39), and the gate of M6 for the frame time, which the
-  reading above marks as tight.
+  reading above marks as tight and which stays (`docs/decisions/0018-frame-time-gate.md`).
 - Spec 01: `saplex-runs` and `/runs` in the table of names, `saplex.cloud.upstream` in the package map, and the
   rule that a job with a GPU whose files are most of the volume may leave the hashing to its caller (decision 0009;
   a job that reads few files hashes them itself), whose cost is now stated with the measured price and cold start:

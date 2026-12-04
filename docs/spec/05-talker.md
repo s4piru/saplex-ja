@@ -140,4 +140,15 @@ moshi's `LMGen` with CUDA graphs for 3,000 frames after 4 warm-up frames, withou
 - Over the 3,000 frames of the context the step does not slow down, and the peak of the memory is the same after
   104 frames as after 3,004.
 - The stand-in is no thinker. The step of the real thinker and the codec are in none of these numbers, so the frame
-  time of the whole system with D is still to be measured.
+  time of the whole system with D is still to be measured (M2-07).
+
+### Budgets next to the thinker
+
+What a talker may take next to the authors' engine on an H200, from the sessions of M0-10
+(`docs/reports/M0-10-english-baseline.md`, "The kept files, read again for the open points"). M1-14 sets every
+candidate against them, and M2-07 measures our engine against them.
+
+- **Frame.** At real-time pace a frame without the talker's step takes 60.0 to 65.7 ms at p95 (55.4 to 61.3 ms at
+  the median). A talker's step of at most 2.3 to 8.0 ms keeps the p95 of the gate of M6 (68 ms), and one of at most
+  14.3 to 20.0 ms keeps the p95 below the frame of 80 ms. The authors' talker takes 7.4 to 7.6 ms and candidate D
+  14.5 ms. The gate stays as it is (`docs/decisions/0018-frame-time-gate.md`).
