@@ -31,13 +31,14 @@ recognizer reads the model's own text back from the audio. One misread word in o
 baseline can misread a word. It shows no version problem (the package computes every frame, and the rest was
 understood) and no GPU problem (both GPUs ran the same files, and one sample each compares nothing). A small loss
 of quality against 0.2.2 is not excluded. The demo stack does not need to know that, since it tests the
-infrastructure; a reported score of the baseline does, so M5-02 compares the two versions first.
+infrastructure; a reported score of the baseline does, so M3-04, the first task that scores it, compares the
+two versions first.
 
 ## Consequences
 
 - The rows of R10 in spec 08 and in `design-plan.md` say closed for the demo stack. The other half of the risk
   (transformers 5.x, the keys of the talker) is not touched.
-- `tasks/tasks.json`, M5-02: one more step, minutes of a 24 GB GPU inside the budget of that task.
+- `tasks/tasks.json`, M3-04: one more step, minutes of a 24 GB GPU inside the budget of that task.
 - The misread word goes to the issue "[review] listening backlog", which blocks nothing.
 
 ## How to undo

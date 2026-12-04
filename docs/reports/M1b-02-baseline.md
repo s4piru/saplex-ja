@@ -458,7 +458,7 @@ The owner delegated the three decisions to the coding agent on 2026-12-04. Each 
    (`docs/decisions/0013-baseline-moshi-version.md`; decided by the coding agent under the owner's delegation of
    2026-12-04). The model loads, the owner understood both replies, and a recognizer reads the model's text back
    from the audio. The model card names its `moshi<=0.2.2` once, in the installation line for `moshi.server`, and
-   gives no reason. A small loss of quality against 0.2.2 is not excluded by this; M5-02 compares the two versions
+   gives no reason. A small loss of quality against 0.2.2 is not excluded by this; M3-04 compares the two versions
    before it reports a score of the baseline. To hear the replies, in a folder outside the repository, with the
    Modal client of the project's environment:
 
@@ -485,7 +485,7 @@ The owner delegated the three decisions to the coding agent on 2026-12-04. Each 
 
 - Which of the two replies has the mispronounced 図書館, by ear, and how often the model misreads a word: one
   conversation per GPU was heard.
-- Whether the model sounds the same under the `moshi<=0.2.2` of its card (M5-02 compares).
+- Whether the model sounds the same under the `moshi<=0.2.2` of its card (M3-04 compares).
 - Whether and when the model stops speaking when the user stays silent (left to the sessions of M1b-07).
 - Whether a second conversation on a GPU repeats the first one sample for sample. The test with the stand-ins shows
   it for the adapter on a CPU; on a GPU the random numbers are drawn inside the CUDA graphs, and the runs show only
