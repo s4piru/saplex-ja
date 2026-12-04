@@ -16,8 +16,8 @@
 - The ledger books leases: every reservation covers the cold start, the ticket, the session, the idle time and
   the teardown, and its caps are 60 GPU-minutes a day and $100 a month (spec 07). That is 6 isolated visits a day
   on the H200 and 7 on the A10. Two warm hours of an H200 are $12.78, twice the daily cap, and in no lease.
-- What is built assumes on demand: `warm` starts the engine for the lease that holds the slot, the GPU stops after
-  180 s idle (M1b-05), and `is_open` only refuses requests.
+- What is built assumes on demand: admission calls `warm` only for the lease that holds the slot, and `is_open`
+  only refuses requests. The stop of the GPU after 180 s idle is not built yet: it is step 1 of M1b-05.
 
 ## Options
 

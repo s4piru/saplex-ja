@@ -1001,7 +1001,7 @@ On the local machine (no NVIDIA GPU) the unit tests pass on CPU alone (grammar, 
 | R2 | Inaccurate pause prediction makes audio and text drift apart | Medium | High | Low ±1 agreement in Stage 2 | More Stage 2 data, fixed agent speaking rate, timing-jitter tolerance in the talker, shorter groups |
 | R3 | Talker misreadings | High | Medium | Talker v0 kana CER above 15% | More coverage sentences, longer lookahead, more layers, a persona instruction to write hard words in kana |
 | R4 | Degradation on real microphones | Medium | High | QA agreement drops sharply on the recorded subset | Raise the share of real speech, add room impulse response and microphone augmentation, consider ReazonSpeech (after checking its conditions) |
-| R5 | Cost overrun from memory and start-up time | High | Medium | The P0-2 measurements | The reduction experiments of section 9.4, opening-hours mode, keeping the baseline-model demo running |
+| R5 | Cost overrun from memory and start-up time | High | Medium | The P0-2 measurements | The reduction experiments of section 9.4, opening hours of admission, keeping the baseline-model demo running |
 | R6 | Leakage of Chinese or of Latin letters and digits | Medium | Medium | P0-6 | Vocabulary mask, persona, filters |
 | R7 | Too many backchannels, or none | Medium | Medium | Frequency on E2 | Adjust the 4b share, `se_bias` |
 | R8 | Stops on a user backchannel, or ignores a stop phrase | Medium | Medium | E5 and accuracy on short stop phrases | Adjust the shares of the two kinds in 4a |
