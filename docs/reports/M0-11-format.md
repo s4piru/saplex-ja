@@ -449,6 +449,22 @@ change one thing at a time in it. A "word start" is the piece with the first cha
 piece without a letter or digit, and the "distance" of a piece is the frame in which the aligner lets its word
 start minus the frame of the piece. Frames are counted on the clock of the stream.
 
+The inputs, fetched into a folder outside the repository, one command per file (k = 0, 1, 2):
+
+```
+modal volume get saplex-runs M0-11/20261204T021023Z/result.json <folder>/result.json
+modal volume get saplex-runs M0-10/20261203T162915Z/start<k>/offline/stream.json <folder>/start<k>-offline.json
+modal volume get saplex-runs M0-10/20261203T162915Z/start<k>/server/stream.json <folder>/start<k>-server.json
+modal volume get saplex-models huggingface/hub/models--Qwen--Qwen3-Omni-30B-A3B-Instruct/blobs/4783fe10ac3adce15ac8f358ef5462739852c569 <folder>/vocab.json
+```
+
+`vocab.json` is fetched by its blob (2,776,833 bytes, SHA-256 `ca10d7e9...`, the record of `vocab.json` of the
+thinker in `locks/models.json`): its path below `snapshots/` is a link and fetches nothing. The cards are
+`third_party/awaken/assets/demos/*.card.json`. The counts are `to_label_fed`, `turns`, `clean`, `wanted`, `heads`,
+`round_trip` and `user_end_to_se` of `saplex.cloud.format_diag`, `token_bytes` of `saplex.text.mask` and
+`build_agent_turn` of `saplex.stream`, all at `20f2517`, applied to these files with the definitions above. The
+one-off scripts around them are not kept, so no command of the repository prints the numbers of this section.
+
 ### 1. Which pieces head a group
 
 | Piece | Pieces | Head a group | By session |
@@ -667,3 +683,7 @@ that this task checked on the released model.
 | Audible response delay `(se_offset + 6) x 80 ms` | ours by construction; the released model: `(se_offset + 9) x 80 ms` | unchanged, with the measured value next to it |
 | `se_offset` (spec 03; [Inferred] in design-plan 4.3.3) | the released model: 8 to 11 frames, median 10, over 24 turns | starting values unchanged (clear: median 2; trailing: median 6), by decision 0023 |
 | Group heads rebuilt within one frame (design-plan P0-5: about 90% expected) | 41.2% (225 of 546); at most 56.0% with every convention of the sessions | recorded; no criterion for the format |
+
+Four of these figures are printed by no command of the repository and rest on the offline computation of "Why
+the heads differ", whose inputs and code are named there: "0 of 63 pieces inside a word", the 93 marks (the
+run prints the 92 heads on punctuation), "median 3 from the seventh word on" and "at most 56.0%".
