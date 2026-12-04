@@ -66,6 +66,7 @@ RIGHTS = Rights(  # an invented asset, no row of the register
 ENTRY = Entry(id="d4a-000123", split="train", speaker="u137", family="s0123", parent="d3b-000123")
 RECORDS = [USER, AGENT, TIMING, META, RIGHTS, ENTRY]
 FIELDS = [(record, field.name) for record in RECORDS for field in fields(record)]
+RISING = "expected rising indices from 1 to below the 4 tokens of onset_s, got "  # TIMING has four tokens
 
 
 def name(record):
@@ -171,12 +172,17 @@ def test_what_json_would_change_cannot_be_put_into_a_record(record, field, value
         (AGENT, {"token_ids": None}, r"Utterance\.token_ids: expected a list for the agent and None for the user"),
         (TIMING, {"onset_s": [0.0, 0.5, 0.31, 0.74]}, r"TokenTiming\.onset_s: expected seconds from 0 that never go"),
         (TIMING, {"onset_s": [-0.01, 0.31, 0.31, 0.74]}, r"TokenTiming\.onset_s: expected seconds from 0 that never"),
-        (TIMING, {"bunsetsu_starts": [0, 3]}, r"TokenTiming\.bunsetsu_starts: expected rising indices of the tokens 1"),
-        (TIMING, {"bunsetsu_starts": [3, 4]}, r"TokenTiming\.bunsetsu_starts: expected rising indices of the tokens 1"),
-        (TIMING, {"bunsetsu_starts": [3, 2]}, r"TokenTiming\.bunsetsu_starts: expected rising indices"),
-        (TIMING, {"bunsetsu_starts": [3, 3]}, r"TokenTiming\.bunsetsu_starts: expected rising indices"),
-        (TIMING, {"morph_starts": [-1]}, r"TokenTiming\.morph_starts: expected rising indices of the tokens 1 to 3"),
-        (TIMING, {"morph_starts": [2, 1]}, r"TokenTiming\.morph_starts: expected rising indices"),
+        (TIMING, {"bunsetsu_starts": [0, 3]}, r"TokenTiming\.bunsetsu_starts: " + RISING + r"\[0, 3\]$"),
+        (TIMING, {"bunsetsu_starts": [3, 4]}, r"TokenTiming\.bunsetsu_starts: " + RISING + r"\[3, 4\]$"),
+        (TIMING, {"bunsetsu_starts": [3, 2]}, r"TokenTiming\.bunsetsu_starts: " + RISING + r"\[3, 2\]$"),
+        (TIMING, {"bunsetsu_starts": [3, 3]}, r"TokenTiming\.bunsetsu_starts: " + RISING + r"\[3, 3\]$"),
+        (TIMING, {"morph_starts": [-1]}, r"TokenTiming\.morph_starts: " + RISING + r"\[-1\]$"),
+        (TIMING, {"morph_starts": [2, 1]}, r"TokenTiming\.morph_starts: " + RISING + r"\[2, 1\]$"),
+        (
+            TIMING,
+            {"onset_s": []},
+            r"TokenTiming\.bunsetsu_starts: expected rising indices from 1 to below the 0 tokens",
+        ),
         (
             TIMING,
             {"morph_starts": [1, 3]},

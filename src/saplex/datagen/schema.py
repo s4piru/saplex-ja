@@ -99,7 +99,7 @@ class TokenTiming(Record):  # agent utterances
         for name in ("bunsetsu_starts", "morph_starts"):
             starts = getattr(self, name)
             rising = starts == sorted(set(starts)) and all(0 < start < tokens for start in starts)
-            self._require(name, rising, f"expected rising indices of the tokens 1 to {tokens - 1}")
+            self._require(name, rising, f"expected rising indices from 1 to below the {tokens} tokens of onset_s")
         both = set(self.bunsetsu_starts) & set(self.morph_starts)
         self._require("morph_starts", not both, f"the tokens {sorted(both)} are tier 1 candidates already")
         self._require("confidence", 0 <= self.confidence <= 1, "expected 0 to 1")
