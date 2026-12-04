@@ -155,7 +155,8 @@ Data-side rules (audio cut time, heard versus fed tokens, consistency of what fo
 ## What the released model's streams show [Measured]
 
 Six sessions of the authors' English model (3,425 frames, 39 turns, 724 word pieces, 546 groups), read in M0-11
-(`docs/reports/M0-11-format.md`). The grammar above describes them: `replay` accepts all six.
+(`docs/reports/M0-11-format.md`). The grammar above describes them: `replay` reports no violation in four sessions
+and only `sequence ends inside a forced run` in the two that the client stopped inside a pause.
 
 | Convention of this spec | In the released model's streams |
 |---|---|

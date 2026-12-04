@@ -558,7 +558,7 @@ turn: the end of its word minus the lead).
 
 | What the sessions show | Kind | In our Japanese format |
 |---|---|---|
-| The stream is legal for `replay` (6 of 6) and for the authors' check (0 violations) | grammar | the same grammar: our streams run through the authors' `EventFeed` at inference |
+| The stream is legal for `replay` (6 of 6, two of them cut in a pause) and for the authors' check (0 violations) | grammar | the same grammar: our streams run through the authors' `EventFeed` at inference |
 | SE, one forced EPAD, the first piece (39 of 39) | grammar | the same |
 | A pause follows a piece (510 of 512); a gap up to 13 frames is one pause (505 of 507); SS follows a piece (33 of 33) | grammar as the model uses it | the same; the builder never chains two pauses for a gap up to 13 frames, the model did in 2 of 507 |
 | A group never starts inside a word (0 of 63) | convention | the same idea with other units: a group starts at a bunsetsu, or at a morpheme where those are not enough, and never inside a morpheme |
