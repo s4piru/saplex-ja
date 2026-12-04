@@ -99,7 +99,7 @@ each has a line in the smoke script or a visible failure.
 | U1 | The workspace may deploy a Server (`@app.server`, client 1.7.0) [Unverified] | step 7 | `modal deploy` fails; stop |
 | U2 | A WebSocket handshake with a Proxy Token passes the proxy of a Server [Unverified] | `worker`, last line | stop: the variant with a sandbox and a connect token is not built (decision 0012 names the seam) |
 | U3 | A refused request starts no container (documented: "will not contribute to autoscaler accounting") | `worker`, lines 1 to 4 | stop: the worker must not stay deployed |
-| U4 | The proxy names the visitor in `x-forwarded-for`, last entry [Derived] | `visit`, and the count of visitor hashes after visits from two networks (step 8) | without the header every POST fails with 500 and the log names the headers that came: set `SAPLEX_CLIENT_HEADER`, deploy again |
+| U4 | The proxy names the visitor in `x-forwarded-for`, last entry [Derived] | `visit`, which sends a made-up entry of its own, and the count of visitor hashes after visits from two networks (step 8) | without the header every POST fails with 500 and the log names the headers that came: set `SAPLEX_CLIENT_HEADER`, deploy again. With a count of 1 the entry of the visitor wins: stop, and take the gateway down until `SAPLEX_CLIENT_HEADER` names a header that a visitor cannot set |
 | U5 | The gateway finds the address of the worker by name from inside its container [Unverified] | `visit` gets past its first line | the gateway does not start (503 for good); the log shows the error |
 | U6 | A connection of more than 150 s lives through both proxies [Unverified] | `visit` speaks for 160 s | the session ends early with a close that has no `closed` |
 | U7 | A gateway without a container answers 503 until it has one (documented) | `visit`, "POST /api/session is answered after ... s" | - |
@@ -221,8 +221,10 @@ python scripts/smoke_deploy.py visit "$GATEWAY" --origin http://localhost:8080
 Every line must begin with `ok`. Copy the lines into "Results".
 
 For U4, run `visit` once more from another network (a phone as hotspot) and count the visitors that the ledger saw:
-`SELECT COUNT(DISTINCT visitor_hash) FROM lease` in the SQL console of the store must give 2. A visitor has 2
-sessions a day, the owner too. To start a test store again:
+`SELECT COUNT(DISTINCT visitor_hash) FROM lease` in the SQL console of the store must give 2. `visit` sends
+`X-Forwarded-For: 203.0.113.1` itself: a count of 1 means that the proxy does not put its own entry last, so a
+visitor could choose the visitor hash and the quota of 2 sessions would stop nobody. Then stop (U4). A visitor has
+2 sessions a day, the owner too. To start a test store again:
 `DELETE FROM lease; DELETE FROM period; UPDATE slot SET lease_id = NULL;`
 
 If `visit` stops with `403 {'reason': 'quota'}`, this address had its 2 sessions of the day; with

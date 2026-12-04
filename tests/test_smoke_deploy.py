@@ -116,6 +116,35 @@ class RelaySocket:
         self.sent.append("closed by the script")
 
 
+class Late(RelaySocket):
+    """A relay whose last words reach the script only when a `send` has met the end of the connection, as they do
+    when they arrive while the script sleeps."""
+
+    met = False
+
+    def send(self, data):
+        try:
+            super().send(data)
+        except Closed:
+            self.met = True
+            raise
+
+    def recv(self, timeout):
+        if self.sent[1:] and not self.met:
+            raise TimeoutError
+        return super().recv(timeout)
+
+
+class Unreached(RelaySocket):
+    """A relay that cannot reach its worker: `closed` for `hello`."""
+
+    def send(self, data):
+        if self.answers:
+            raise Closed
+        self.sent.append(data)
+        self.answers += [pack_control("closed", reason="engine"), Closed]
+
+
 def test_the_tone_is_loud_enough_to_be_speech_runs_on_in_phase_and_fits_a_mic_packet():
     whole = smoke_deploy.tone(0, 960)
     assert whole.dtype == np.int16 and 8000 < np.abs(whole).max() <= 8192  # speech is anything beyond 1024
@@ -277,9 +306,14 @@ def test_converse_stops_when_the_relay_closes_the_session(clock):
     found = smoke_deploy.summary(smoke_deploy.converse(socket, "the-ticket", 2))
     assert len(socket.sent) == 11 and found["reason"] == "stale" and found["seconds"] == 0.16
 
-    socket = RelaySocket(clock, stale_after=10)
-    socket.recv = lambda timeout: (_ for _ in ()).throw(TimeoutError) if socket.sent[1:] else socket.answers.pop(0)
-    found = smoke_deploy.summary(smoke_deploy.converse(socket, "the-ticket", 2))  # the next `send` meets the end
+    socket = Late(clock, stale_after=10)  # the next `send` meets the end, and the reason is read after it
+    found = smoke_deploy.summary(smoke_deploy.converse(socket, "the-ticket", 2))
+    assert len(socket.sent) == 11 and found["reason"] == "stale" and found["ready"]["engine"] == "fake"
+
+    socket = RelaySocket(clock)  # the connection is cut after ten packets: no `closed` comes
+    send = socket.send
+    socket.send = lambda data: send(data) or (len(socket.sent) == 11 and socket.answers.append(Closed))
+    found = smoke_deploy.summary(smoke_deploy.converse(socket, "the-ticket", 2))
     assert len(socket.sent) == 11 and found["reason"] is None and found["ready"]["engine"] == "fake"
 
 
@@ -326,7 +360,7 @@ class Gateway:
         )
 
     def ask(self, method, url, headers, body=None):
-        assert headers == {"Origin": ORIGIN, "Content-Type": "application/json"}
+        assert headers == {"Origin": ORIGIN, "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.1"}
         path = url.removeprefix(GATEWAY)
         if method == "POST":
             self.posts.append(body)
@@ -382,6 +416,29 @@ def test_visit_fails_when_the_lease_is_not_settled(monkeypatch, clock, tmp_path,
     out = lines(capsys)
     assert "FAIL  admission says that the session is active" in out
     assert "FAIL  the lease is reserved in the ledger: 3 cent(s) reserved, None billed" in out
+
+
+@pytest.mark.parametrize(
+    ("socket", "passed", "line"),
+    [
+        (lambda clock: RelaySocket(clock, stale_after=10), [True, False, False, True, True], "reason stale"),
+        (Unreached, [False, False, False, True, True], "FAIL  the relay is ready with the engine None"),
+    ],
+)
+def test_visit_fails_a_session_that_is_not_a_full_one_though_its_lease_is_settled(
+    monkeypatch, clock, tmp_path, capsys, socket, passed, line
+):
+    Gateway(monkeypatch, clock, tmp_path).socket = socket(clock)
+    assert smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2) == passed
+    out = "\n".join(lines(capsys))
+    assert line in out and "ok    the lease is settled in the ledger: 3 cent(s) reserved, 2 billed" in out
+
+
+def test_visit_reads_the_lease_of_its_own_request(monkeypatch, clock, tmp_path):
+    deployed = Gateway(monkeypatch, clock, tmp_path, settle=False)
+    other = deployed.ledger.reserve("the-key-of-another-visit", "another-visitor", 3, T0)
+    deployed.ledger.settle(other.id, 1, T0)  # the first row of the table is settled; the lease of this visit is not
+    assert smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2)[-1] is False
 
 
 def test_visit_stops_with_the_reason_of_a_refusal(monkeypatch, clock, tmp_path):

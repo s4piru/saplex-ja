@@ -158,7 +158,10 @@ def converse(socket, ticket: str, seconds: float) -> list:
         socket.send(pack_control("end"))
         listen(10)
     except ConnectionClosed:
-        pass
+        try:
+            listen(0)  # what the relay said before it closed
+        except ConnectionClosed:
+            pass
     return heard
 
 
@@ -192,7 +195,10 @@ def hold_up(url: str, headers: dict) -> float:
 
 def visit(url: str, origin: str, bot: str, seconds: float) -> list:
     db = store.connect(os.environ["SAPLEX_LEDGER_DSN"])
-    headers, key = {"Origin": origin, "Content-Type": "application/json"}, secrets.token_urlsafe(16)
+    # The entry of X-Forwarded-For is made up: a proxy that lets the entry of a visitor win gives every network of
+    # this script one visitor hash, and the ledger shows it.
+    headers = {"Origin": origin, "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.1"}
+    key = secrets.token_urlsafe(16)
     began = time.monotonic()
     status, session = ask("POST", url + "/api/session", headers, {"key": key, "bot": bot})
     while status in (503, 0) and time.monotonic() - began < START_S:  # the proxy: the gateway has no container yet
