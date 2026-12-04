@@ -3,7 +3,8 @@ composed, encoded with Mimi and packed into a shard.
 
 `plan` gives the dialogues to the synthesis of `saplex.cloud.tts_bakeoff`; `build` reads what its jobs and the
 second hearing (`saplex.cloud.onsets`) left and makes the records. A dialogue ends before the first exchange with
-a clip that does not pass its gate or with a reply that the planner rejects.
+a clip that does not pass its gates (`saplex.datagen.quality`) after its tries, or with a reply that the planner
+rejects.
 """
 
 import numpy as np
@@ -12,6 +13,8 @@ from saplex.align.mapping import token_onsets
 from saplex.cloud.japanese import share, table
 from saplex.cloud.voice_bank import cell, voice
 from saplex.datagen.encode import encode, tone
+from saplex.datagen.manifest import Entry
+from saplex.datagen.quality import check_record, check_set, late
 from saplex.datagen.schema import DialogueMeta, Utterance
 from saplex.datagen.streams import Rejection, build_stream
 from saplex.datagen.timeline import Turn, compose
@@ -34,6 +37,14 @@ def plan(spoken, registry, count) -> tuple[list, list, dict]:
     for who, (_, rows) in zip(users, dialogues.values(), strict=False):
         cells.append(cell("line", who, 1, [row for row in rows if row["role"] == "user"]))
     return [agent, *users[: len(dialogues)]], cells, dialogues
+
+
+def again(made, cells, failed, seed) -> tuple[list, list]:
+    """The voices and the cells of `made` and `cells` that make the rows with the ids `failed` once more, with
+    the seed `seed`."""
+    cells = [cell | {"seed": seed, "rows": [row for row in cell["rows"] if row["id"] in failed]} for cell in cells]
+    cells = [cell for cell in cells if cell["rows"]]
+    return [who for who in made if who["id"] in {cell["voice"] for cell in cells}], cells
 
 
 def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
@@ -88,21 +99,36 @@ def record(name, said, seed, voices, cfg, spec, step, pack, gen) -> dict:
     return {"meta": meta, "audio": pack(line.user, line.agent)} | arrays
 
 
-def build(dialogues, agent, found, heard, seen, read, cfg, spec, stream, pack, gen) -> tuple[list, tuple, list]:
-    """The records of `dialogues` (see `plan`), the codes of the tone test, and one row for every dialogue:
-    `[number, exchanges kept, exchanges of the script]`. `stream()` opens a new stream of the codec, as a context;
-    a dialogue without a usable exchange gives no record."""
+def build(dialogues, agent, found, heard, seen, read, cfg, spec, stream, pack, gen, tokens) -> tuple:
+    """The records of `dialogues` (see `plan`), the codes of the tone test, one row for every dialogue,
+    `[number, exchanges kept, exchanges of the script]`, and what `saplex.datagen.quality.check_record` finds
+    in the records that it drops, by their id (`tokens`: the bytes of the thinker's tokens). `stream()` opens a
+    new stream of the codec, as a context; a dialogue without a usable exchange gives no record."""
     with stream() as step:
         test = encode(step, *tone())
-    records, rows = [], []
+    records, rows, dropped = [], [], {}
     for number, (user, script) in dialogues.items():
         said = turns(script, found, heard, seen, read, spec)
         rows.append([number, len(said) // 2, len(script) // 2])
         if said:
             with stream() as step:
                 name = f"d3b-{int(number):06d}"
-                records.append(record(name, said, int(number), (agent, user), cfg, spec, step, pack, gen))
-    return records, test, rows
+                one = record(name, said, int(number), (agent, user), cfg, spec, step, pack, gen)
+            if problems := check_record(one, spec, tokens):
+                dropped[name] = problems
+            else:
+                records.append(one)
+    return records, test, rows, dropped
+
+
+def judged(records, items) -> dict:
+    """What the gates of a set find for `records` and for `items`, `[id, kind, voice, findings of every try]` of
+    every utterance: `late` (`saplex.datagen.quality.late`) and `set` (`check_set`). An utterance is rejected if
+    its last try has a finding; every record is its own script family."""
+    metas = [one["meta"] for one in records]
+    manifest = [Entry(meta.id, meta.split, meta.user_voice, meta.id, None) for meta in metas]
+    lost = [(kind, voice, bool(tries[-1])) for _, kind, voice, tries in items]
+    return {"late": list(late(metas)), "set": check_set(metas, manifest, lost)}
 
 
 def render(result) -> str:

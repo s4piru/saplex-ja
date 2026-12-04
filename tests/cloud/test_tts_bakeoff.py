@@ -312,7 +312,7 @@ def test_recognize_hears_and_times_the_clips_in_batches(tmp_path):
 
     def read(path):
         assert path.parent == tmp_path / "icl/af1"
-        return np.zeros(frames[path.stem] * tts.FRAME, np.float32)
+        return np.full(frames[path.stem] * tts.FRAME, 0.1, np.float32)  # -20 dBFS
 
     rows = tts_bakeoff.recognize(tmp_path, time.time() + 60, ears, ears, clips, 2, read)
     assert ears.calls == [
@@ -321,7 +321,11 @@ def test_recognize_hears_and_times_the_clips_in_batches(tmp_path):
         ("transcribe", [6], "Japanese"),
         ("align", 1, ["ええ"], "Japanese"),
     ]
-    assert rows[0] == {"file": "icl/af1/a.wav", "heard": "はい。", "words": [["は", 0.0, 0.16], ["い", 0.16, 0.32]]}
+    level = rows[0].pop("level")
+    assert level == pytest.approx(-20.0) and rows[1]["level"] == pytest.approx(-20.0)
+    assert rows[0] == {"file": "icl/af1/a.wav", "heard": "はい。", "words": [["は", 0.0, 0.16], ["い", 0.16, 0.32]]} | {
+        "before": None  # the first word starts with the clip
+    }
     assert [row["heard"] for row in rows] == ["はい。", "いいえ", ""] and len(rows[1]["words"]) == 3
     with pytest.raises(TimeoutError):
         tts_bakeoff.recognize(tmp_path, time.time() - 1, ears, ears, clips, 2, read)
@@ -389,14 +393,19 @@ def test_numbers_see_a_reading_only_where_the_recognizer_writes_kana():
     assert found["kana"] == (1, 13) and (found["spelled"], found["read"]) == (False, False)
 
 
-def test_numbers_count_a_digit_of_the_recognizer_as_an_error_and_say_so():
+def test_numbers_read_a_digit_of_the_recognizer_as_its_number_and_say_so():
     found = numbers("鉛筆を3本ください。")
-    assert found["digits"] and found["kana"] == (3, 13) and not found["passes"]  # 0.231
-    assert (found["spelled"], found["read"]) == (False, False)
+    assert found["digits"] and found["kana"] == (1, 13) and found["passes"]  # as 三本, which the dictionary reads
+    assert (found["spelled"], found["read"]) == (False, False) and found["written"] == (1, 9)
+    assert numbers("鉛筆を12,000本ください。")["kana"] == numbers("鉛筆を一万二千本ください。")["kana"]
 
 
 def test_numbers_of_clips_that_do_not_pass():
     assert not numbers("鉛筆を三本").pop("ends") and not numbers("鉛筆を三本")["passes"]
+    assert numbers("鉛筆を三本")["problems"] == ["kana CER above the gate", "its end is not heard"]
+    long = {"heard": "鉛筆を三本くださーい。", "words": WORDS, "level": -20.0, "before": -30.0}  # a longer vowel
+    found = tts_bakeoff.numbers(BY_ID["h001"], clip("icl", "af1", "h001", 30), long)
+    assert found["ends"] and found["problems"] == ["sound before its first word"] and found["level"] == -20.0
     assert not numbers("本ください。")["begins"]
     assert not numbers("鉛筆を三本ください。", capped=True)["passes"]
     short = numbers("鉛筆を三本ください。", frames=16)  # 1.28 s for 13 morae: more than 10 morae a second

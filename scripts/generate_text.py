@@ -14,6 +14,7 @@ run.
 """
 
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -46,7 +47,8 @@ image = (
     .add_local_python_source("saplex")
     .add_local_file(LOCK, "/root/locks/models.json")
 )
-app = modal.App("saplex-generate-text", image=image, tags={"task": "M1-02"})
+# Another task that needs more scripts names itself: SAPLEX_TASK=M1-09 bills its run to that task.
+app = modal.App("saplex-generate-text", image=image, tags={"task": os.environ.get("SAPLEX_TASK", "M1-02")})
 
 
 # `timeout` counts the seconds of one attempt; `generate` replaces it with the minutes it is given.
