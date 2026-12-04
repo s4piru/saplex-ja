@@ -104,7 +104,9 @@ def test_particles_auxiliaries_suffixes_and_punctuation_attach_to_the_unit_befor
         ((VERB, PARTICLE, DEPENDENT_VERB), {0, 2}),  # 見 に 行く
         ((VERB, TO, DEPENDENT_ADJECTIVE), {0, 2}),  # 洗う と いい: a conjunctive particle other than て and で
         ((NOUN, CASE_DE, DEPENDENT_VERB), {0, 2}),  # 駅 で 見る: で as a case particle
-        ((VERB, TE, PARTICLE, DEPENDENT_ADJECTIVE), {0, 3}),  # 行っ て も いい: not right after て
+        # 行っ て も いい: not right after て, so it is cut. This follows option B as worded and goes against the
+        # label convention (うかがってもよろしい is one bunsetsu).
+        ((VERB, TE, PARTICLE, DEPENDENT_ADJECTIVE), {0, 3}),
         ((NOUN, DEPENDENT_VERB), {0, 1}),  # 確認 する: never after a noun
         ((ADVERB, DEPENDENT_ADJECTIVE), {0, 1}),  # とても いい
         ((NOUN, COMMA, NOUN), {0, 2}),  # 肉 、 魚: nothing attaches across punctuation

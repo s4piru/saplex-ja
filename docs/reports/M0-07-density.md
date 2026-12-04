@@ -261,7 +261,11 @@ comparison with Appendix D use the first run; for what the package does now, thi
   digits or Latin letters and have another density (M0-12 and the M1 data). How often a bunsetsu begins with a
   split character in such replies is not known either: here it is 14 of 509 (15 of 550 with the owner's rule).
 - **The bunsetsu rule on other text.** The owner chose it in issue #28 with 20 hand-labelled sentences (boundary
-  F1 0.958: 4 boundaries missed, 5 too many). How it cuts the replies of the LLM is not measured.
+  F1 0.958: 4 boundaries missed, 5 too many). How it cuts the replies of the LLM is not measured. Neither the 20
+  labelled sentences nor the 91 sentences hold a te-form + は or も followed by a word tagged 非自立可能, so F1
+  0.958 and the 641 starts do not measure the cut the rule makes there (座っても|いい, 撮っては|いけません), which
+  the ported rule did not make and which the convention of the labels keeps as one bunsetsu; a rule that kept
+  such a word attached gives the same numbers on both sets.
 - **Advance.** A token is handed to the talker up to 12 to 18 frames before its wanted frame. Whether the
   talker's speech holds up under that is checked with the real talker.
 - **The two older tables of Appendix D** (by grouping unit, and adaptive groups) came from scripts that are not
