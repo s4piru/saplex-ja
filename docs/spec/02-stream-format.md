@@ -128,7 +128,16 @@ the first token of every group, or `(None, None, reason)`.
 - No solution: the reason is `empty`, `token lag` or `token too early`; the caller re-synthesizes slower or
   drops the utterance.
 
-Weights and limits are starting values [Ext], tuned in M1 on real TTS timings.
+Weights and limits are starting values [Ext]. On the real timings of 189 replies they give no late token, no
+rejection and a group at 99.5% of the bunsetsu starts, so M1-06 left them as they are
+(`docs/reports/M1-06-units.md`).
+
+`saplex.datagen.streams.build_stream(utterance, timing, spec, cfg)` makes the stream of one turn from a
+`TokenTiming`: `real[i] = round(onset_i / 0.08) - LEAD`, `cand` from `bunsetsu_starts` and `morph_starts`,
+`sil_before` from `pauses`. A token with the onset of the token before it (the rest of a split character, of a
+word whose reading cannot be divided) wants the frame after that token, so the two can head a group without
+a late token (decision 0032). It returns `(label, fed, cls, stats)` with the SE of the turn on frame 0 and its SS
+on the last frame, or a `Rejection` with the reason of the planner or `alignment confidence`.
 
 For reports, `planner_stats(real, starts, firsts)`, with `starts` and `firsts` as returned by `plan_groups`, returns
 `{"late": {frames late: number of tokens}, "advance": {"p50", "p90", "p99", "max"}}`: `advance` holds

@@ -26,7 +26,7 @@ AGENT = Utterance(
     kind="statement",
     voice="f01",
 )
-TIMING = TokenTiming(onset_s=[0.0, 0.31, 0.31, 0.74], bunsetsu_starts=[3], morph_starts=[1], confidence=0.93)
+TIMING = TokenTiming([0.0, 0.31, 0.31, 0.74], bunsetsu_starts=[3], morph_starts=[1], pauses=[3], confidence=0.93)
 META = DialogueMeta(  # the meta.json of design-plan 5.7 with the two fields that spec 03 adds
     id="d3b-000123",
     split="train",
@@ -193,6 +193,7 @@ def test_what_json_would_change_cannot_be_put_into_a_record(record, field, value
         (TIMING, {"bunsetsu_starts": [3, 3]}, r"TokenTiming\.bunsetsu_starts: " + RISING + r"\[3, 3\]$"),
         (TIMING, {"morph_starts": [-1]}, r"TokenTiming\.morph_starts: " + RISING + r"\[-1\]$"),
         (TIMING, {"morph_starts": [2, 1]}, r"TokenTiming\.morph_starts: " + RISING + r"\[2, 1\]$"),
+        (TIMING, {"pauses": [0]}, r"TokenTiming\.pauses: " + RISING + r"\[0\]$"),
         (
             TIMING,
             {"onset_s": []},
@@ -230,8 +231,8 @@ def test_a_broken_rule_is_named_when_a_record_is_made_and_when_it_is_read(record
 @pytest.mark.parametrize(
     "record",
     [
-        TokenTiming(onset_s=[], bunsetsu_starts=[], morph_starts=[], confidence=0.0),
-        TokenTiming(onset_s=[0.0, 0.0, 0.5], bunsetsu_starts=[1, 2], morph_starts=[], confidence=1.0),
+        TokenTiming(onset_s=[], bunsetsu_starts=[], morph_starts=[], pauses=[], confidence=0.0),
+        TokenTiming(onset_s=[0.0, 0.0, 0.5], bunsetsu_starts=[1, 2], morph_starts=[], pauses=[2], confidence=1.0),
         replace(TIMING, bunsetsu_starts=[], morph_starts=[1, 2, 3]),
         replace(META, split="dev", heard_tokens={}),
         replace(META, split="sealed", heard_tokens={"1": [14, 14]}),
