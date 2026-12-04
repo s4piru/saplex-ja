@@ -131,8 +131,11 @@ Step 2, `saplex.cloud.format_diag.align`, per session:
 5. For the observed heads on a word start, the frames from the token to the start of its word in the audio, apart
    for the first token of a turn and for the others. This is the lead as the aligner sees it.
 
-"Repaired" counts the words whose start is no multiple of 80 ms: the aligner works on a grid of 80 ms and rewrites
-a time that ran backwards.
+"Start off the grid" counts the words whose start is no multiple of 80 ms. The aligner works on a grid of 80 ms
+and rewrites times that ran backwards, so the count is a lower bound of the times it rewrote: it copies a
+neighbour's time for a run of one or two such times, which stays on the grid, and only interpolates longer runs;
+ends are not counted. In run 3 of the checks below, 6 of 96 words have no duration and none has a start off the
+grid.
 
 ## Commands
 
@@ -174,9 +177,9 @@ Six function runs, none with a GPU, each with a timeout of 10 minutes. About $0.
 | 6 | 18:23:36 | `tabulate` | from `8f08d6f`: the tables below, equal to those of run 2 | 7.5 s |
 
 What run 5 printed for `start0/offline`, on the CPU in float32. It is a check of the code path and of one session,
-not the result of step 2: 96 words, none repaired, 8 turns, all built; 91 observed heads, 70 of them on a word
-start and 21 on punctuation; 66 built heads; 53 tokens head a group in both, and 31 of the 91 observed heads
-(34.1%) are built within one frame. Built minus observed frame: -1: 2, 0: 9, 1: 20, 2: 8, 3: 8, 4: 4, 5: 1, 15: 1.
+not the result of step 2: 96 words, no word with a start off the 80 ms grid, 8 turns, all built; 91 observed
+heads, 70 of them on a word start and 21 on punctuation; 66 built heads; 53 tokens head a group in both, and 31
+of the 91 observed heads (34.1%) are built within one frame. Built minus observed frame: -1: 2, 0: 9, 1: 20, 2: 8, 3: 8, 4: 4, 5: 1, 15: 1.
 First token of a turn to the start of its word: 5: 2, 6: 3, 7: 2, 8: 1. Other heads on a word start: -3: 1, 2: 3,
 3: 12, 4: 24, 5: 9, 6: 7, 7: 2, 8: 1, 10: 2, 18: 1.
 
@@ -332,7 +335,7 @@ Not run on the GPU yet. The second pass fills these tables from what the full ru
 
 Run: (id, GPU, versions, seconds for the hashes, the load and the job, list price)
 
-| Session | Audio s | Aligner s | Words | Repaired | Turns | Not built | Observed heads | On a word start | On punctuation | Built heads | Heads in both | Within 1 frame |
+| Session | Audio s | Aligner s | Words | Start off the grid | Turns | Not built | Observed heads | On a word start | On punctuation | Built heads | Heads in both | Within 1 frame |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | start0/offline | | | | | | | | | | | | |
 | start0/server | | | | | | | | | | | | |

@@ -309,8 +309,9 @@ def align(stream, pcm, tok, aligner, spec):
 
     `pcm` is `agent.wav` (24 kHz) and `tok` spells the word pieces. Every turn with a word is aligned by itself, on
     the audio from its SE to the SE of the next turn. Adds to what `round_trip` returns: `words` (`[word, start,
-    end]` in seconds of the session), `repaired` (the words whose start is no multiple of 80 ms: the aligner rewrote
-    a time that ran backwards), `audio_s` and `align_s`.
+    end]` in seconds of the session), `audio_s`, `align_s` and `repaired`: the words whose start is no multiple of
+    80 ms. That is a lower bound of the times the aligner rewrote, because it copies a neighbour's time for a run of
+    one or two times that ran backwards and only interpolates longer runs; ends are not counted.
     """
     label, _ = to_label_fed(stream)
     found = turns(stream["kinds"])
@@ -345,7 +346,7 @@ def render_round_trip(result, usd_per_second, whole):
     """The tables of step 2 as Markdown, for what the job returned. A run with fewer than `whole` sessions gets a
     last line with the time and the list price of a run with all of them."""
     seconds, sessions = result["seconds"], result["sessions"]
-    head = ["Session", "Audio s", "Aligner s", "Words", "Repaired", "Turns", "Not built", "Observed heads"]
+    head = ["Session", "Audio s", "Aligner s", "Words", "Start off the grid", "Turns", "Not built", "Observed heads"]
     head += ["On a word start", "On punctuation", "Built heads", "Heads in both", "Within 1 frame"]
     rows = []
     for name, s in sessions.items():

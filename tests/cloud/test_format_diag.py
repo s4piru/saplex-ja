@@ -326,7 +326,7 @@ def test_align_gives_the_aligner_every_turn_with_its_audio_and_builds_the_turns_
         format_diag.align(stream, np.zeros(192000, np.float32), tok, SimpleNamespace(align=other), SPEC)
 
 
-def test_align_counts_the_times_that_the_aligner_rewrote_and_asks_nothing_for_a_turn_without_a_word():
+def test_align_counts_the_words_with_a_start_off_the_grid_and_asks_nothing_for_a_turn_without_a_word():
     first, _ = build_agent_turn([1, 2, 3, 4, 5, 6, 7], REAL, {2: 1, 3: 1, 5: 1}, [False] * 7, SPEC)
     second, _ = build_agent_turn([7], [50], {}, [False], SPEC)  # a full stop and nothing else
     tok = SimpleNamespace(decode=lambda ids: TEXT[ids[0] - 1])
