@@ -154,9 +154,8 @@ def measure(frames: int = 100, minutes: int = 10):
     print(f"run {run_id}, function call {call.object_id}")
     result = call.get()
     body = talker_report.speed(result, CORES, GIB)
-    unit = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))["usd_per_second"]
-    host = ((1, unit["gpu"]["H200"]), (CORES, unit["cpu_core"]), (GIB, unit["memory_gib"]))
-    usd = sum(count * float(price.removesuffix("/3600")) / 3600 for count, price in host)
+    prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
+    usd = float(locks.usd_per_second(prices, "H200", CORES, GIB))
     print(f"{body}\n{talker_report.spend(result, usd)}")
     REPORT.write_text(
         talker_report.section(REPORT.read_text(encoding="utf-8"), "## Speed and memory", body), encoding="utf-8"
