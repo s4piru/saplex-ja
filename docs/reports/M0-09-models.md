@@ -80,14 +80,15 @@ Bytes is the sum over the files fetched; Checked is the day of the run that wrot
 
 | Repository | Revision | Files | Bytes | License lines of the model card | Checked |
 |---|---|---|---|---|---|
-| `Qwen/Qwen3-Omni-30B-A3B-Instruct` | `26291f793822fb6be9555850f06dfe95f2d7e695` | 25 | 70,530,595,574 | `license: other`<br>`license_name: apache-2.0` | 2026-12-03 |
-| `kyutai/moshiko-pytorch-bf16` | `2bfc9ae6e89079a5cc7ed2a68436010d91a3d289` | 2 | 384,650,559 | `license: cc-by-4.0` | 2026-12-03 |
-| `llm-jp/llm-jp-moshi-v1` | `1b5ccfae9cb4f9e981af7538c55671175236af40` | 7 | 15,760,962,950 | `license: apache-2.0` | 2026-12-03 |
-| `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | `fd4b254389122332181a7c3db7f27e918eec64e3` | 13 | 4,544,229,700 | `license: apache-2.0` | 2026-12-03 |
-| `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | `5ecdb67327fd37bb2e042aab12ff7391903235d3` | 13 | 4,520,163,832 | `license: apache-2.0` | 2026-12-03 |
-| `Qwen/Qwen3-ASR-1.7B` | `7278e1e70fe206f11671096ffdd38061171dd6e5` | 12 | 4,703,114,308 | `license: apache-2.0` | 2026-12-03 |
-| `Qwen/Qwen3-ForcedAligner-0.6B` | `c7cbfc2048c462b0d63a45797104fc9db3ad62b7` | 10 | 1,840,072,459 | `license: apache-2.0` | 2026-12-03 |
-| `openmartdev/AwakenFullDuplex-Qwen3Omni` | `d4f5f5295fe483e6437148a3663b86b51fcc96fc` | 13 | 7,907,625,339 | `license: other  # TBD: the license of the weights is not decided yet (see "License")` | 2026-12-03 |
+| `Qwen/Qwen3-Omni-30B-A3B-Instruct` | `26291f793822fb6be9555850f06dfe95f2d7e695` | 25 | 70,530,595,574 | `license: other`<br>`license_name: apache-2.0` | 2026-12-04 |
+| `kyutai/moshiko-pytorch-bf16` | `2bfc9ae6e89079a5cc7ed2a68436010d91a3d289` | 2 | 384,650,559 | `license: cc-by-4.0` | 2026-12-04 |
+| `llm-jp/llm-jp-moshi-v1` | `1b5ccfae9cb4f9e981af7538c55671175236af40` | 7 | 15,760,962,950 | `license: apache-2.0` | 2026-12-04 |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | `fd4b254389122332181a7c3db7f27e918eec64e3` | 13 | 4,544,229,700 | `license: apache-2.0` | 2026-12-04 |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | `5ecdb67327fd37bb2e042aab12ff7391903235d3` | 13 | 4,520,163,832 | `license: apache-2.0` | 2026-12-04 |
+| `Qwen/Qwen3-ASR-1.7B` | `7278e1e70fe206f11671096ffdd38061171dd6e5` | 12 | 4,703,114,308 | `license: apache-2.0` | 2026-12-04 |
+| `Qwen/Qwen3-ForcedAligner-0.6B` | `c7cbfc2048c462b0d63a45797104fc9db3ad62b7` | 10 | 1,840,072,459 | `license: apache-2.0` | 2026-12-04 |
+| `openmartdev/AwakenFullDuplex-Qwen3Omni` | `d4f5f5295fe483e6437148a3663b86b51fcc96fc` | 13 | 7,907,625,339 | `license: other  # TBD: the license of the weights is not decided yet (see "License")` | 2026-12-04 |
+| `google/gemma-4-31B-it` | `842da3794eaa0b77d5f08bae87a17459d91ff475` | 12 | 62,578,686,256 | `license: apache-2.0`<br>`license_link: https://ai.google.dev/gemma/docs/gemma_4_license` | 2026-12-04 |
 
 ## Smoke runs (2026-12-03)
 

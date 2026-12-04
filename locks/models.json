@@ -473,5 +473,65 @@
     "revision": "d4f5f5295fe483e6437148a3663b86b51fcc96fc",
     "size": 1245710504,
     "sha256": "5f02339974026f73bf1a0c1a59e791ac1ad1b37083b6d5584354d351bd312573"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/.eval_results/mmmu_pro.yaml": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 182,
+    "sha256": "e673fe773afc0807cf25534cefac2e9c4c81673fc450fb1fe501624fb807532c"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/.gitattributes": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 1708,
+    "sha256": "aa4fc74fe06acc698271341dee76eca26c6672a1f4b2840dedbf37f1b4fe27a4"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/README.md": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 27963,
+    "sha256": "e209f5c435b1e66055bd6d7c29185103ae8d2027a03a96b359335154f206b82b"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/chat_template.jinja": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 18683,
+    "sha256": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/config.json": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 4621,
+    "sha256": "e967dd38bc5cfd38bd09a995a7bf4a754075df2b46aba68f7fbb5a791e6d8dd1"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/generation_config.json": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 208,
+    "sha256": "d4226bbe3117d2d253ba4609720ba82c6c4ce4627a9a6ae05387c78983ac03de"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/model-00001-of-00002.safetensors": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 49784788364,
+    "sha256": "eeef8791537bc04f110967c513149e037d2a9ae97d49add7291ebfa62806bbfa"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/model-00002-of-00002.safetensors": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 12761549884,
+    "sha256": "018912220f559f7025d60333e0996183cd538aa77ad6f4988a89ce47be681f10"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/model.safetensors.index.json": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 120246,
+    "sha256": "d4aff3b976d69c123a29d1c085d7ba4de1ac3f4ca1726a7f81e1b11462a64ea2"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/processor_config.json": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 1689,
+    "sha256": "32bdf45d2ad4cc29a0822ddd157a182de76644f0419a6228d151495256e9813c"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/tokenizer.json": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 32169626,
+    "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+  },
+  "huggingface/hub/models--google--gemma-4-31B-it/snapshots/842da3794eaa0b77d5f08bae87a17459d91ff475/tokenizer_config.json": {
+    "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+    "size": 3082,
+    "sha256": "9f4fec4b1dc6ecddf8f4a92e9caea5971c0e67d81309f3f9066a2bee8c362633"
   }
 }
