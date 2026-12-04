@@ -9,5 +9,6 @@ __pycache__/
 *.wav
 *.flac
 data/
+!configs/data/
 checkpoints/
 outputs/
