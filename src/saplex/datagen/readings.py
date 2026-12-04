@@ -32,6 +32,11 @@ def katakana(kana) -> str:
     return "".join(chr(ord(c) + 0x60) if "ぁ" <= c <= "ゖ" else c for c in kana)
 
 
+def hiragana(kana) -> str:
+    """`kana` with its katakana written as hiragana."""
+    return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in kana)
+
+
 def fold(kana) -> str:
     """`kana` in katakana, with a vowel that lengthens the kana before it written as ー. For comparing two readings
     only: it also joins two vowels that meet at the border of two words."""

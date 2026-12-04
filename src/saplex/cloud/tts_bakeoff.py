@@ -21,6 +21,7 @@ import numpy as np
 from saplex.cloud import volume
 from saplex.cloud.japanese import share, spread, table
 from saplex.datagen import tts
+from saplex.datagen.voices import AGENT, REFERENCE
 from saplex.text.cer import cer, normalize
 from saplex.text.kana import count_morae, to_kana
 
@@ -30,7 +31,7 @@ ASR, ALIGNER = "Qwen/Qwen3-ASR-1.7B", "Qwen/Qwen3-ForcedAligner-0.6B"
 # a user. The descriptions are Japanese: a folder on the volume gives the tokenizer another pattern for Latin words
 # than the hub id does (docs/reports/M1-03-tts.md).
 VOICES = {
-    "af1": "三十代の女性。落ち着いた明るい声で、丁寧にはっきりと、ややゆっくり話す。",
+    "af1": AGENT,
     "am1": "三十代の男性。穏やかで少し低めの声で、丁寧にはっきりと、ややゆっくり話す。",
     "af2": "二十代後半の女性。やわらかく親しみやすい声で、聞き取りやすく、落ち着いた速さで話す。",
     "am2": "二十代後半の男性。明るく親しみやすい声で、聞き取りやすく、落ち着いた速さで話す。",
@@ -40,12 +41,6 @@ VOICES = {
     "um2": "二十代の男性。明るい声で、早口で話す。",
     "uf3": "十代後半の女性。かわいらしい高い声で、普通の速さで話す。",
     "um3": "七十代の男性。しわがれた声で、ゆっくりと話す。",
-}
-# What the reference clip of a voice says: 20 and 27 morae, 3 to 5 s of speech. No name is in it: the recognizer
-# writes サプ in Latin letters, which would count as an error of every agent voice.
-REFERENCE = {
-    "a": "こんにちは。今日もゆっくりお話ししましょう。",
-    "u": "すみません、ちょっと聞きたいことがあるんですけど、いいですか。",
 }
 BAND = {"a": (7.0, 7.5), "u": (6.5, 9.5)}  # morae a second (design-plan 5.3)
 GATE = {"a": 0.10, "u": 0.20}  # the kana CER above which a clip is made again (spec 03, quality gates)
