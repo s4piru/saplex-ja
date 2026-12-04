@@ -53,9 +53,10 @@ const marked = (html, name) =>
 
 /** A browser that has loaded the page `app`. `answers` are those of admission, in order: NONE for a request without
  * an answer, a SyntaxError for an answer that is not JSON, a promise for an answer that comes when the test says.
- * `microphone` is getUserMedia. */
+ * `microphone` is getUserMedia. A test that sets `world.deviceRateOnly` has a browser without a context at 24 kHz. */
 async function visit(t, answers, microphone, app = SITE) {
   const world = { now: 0, requests: [], sockets: [], micStopped: false, contextClosed: false };
+  Object.assign(world, { contexts: [], meters: [element({}, { min: -60 }), element({}, { min: -60 })] });
   Object.assign(world, { scripts: [], head: [], resets: [] }); // script elements made and added, widgets reset
   delete globalThis.turnstile; // it comes with the script of the widget
   t.mock.method(performance, "now", () => world.now);
@@ -73,7 +74,7 @@ async function visit(t, answers, microphone, app = SITE) {
   world.told = marked(PAGE, "mic");
   world.buttons = marked(PAGE, "leave");
   const lists = {
-    meter: [element({}, { min: -60 }), element({}, { min: -60 })],
+    meter: world.meters,
     "[data-state]": world.sections,
     "[data-mic]": world.told,
     "[data-leave]": world.buttons,
@@ -90,13 +91,18 @@ async function visit(t, answers, microphone, app = SITE) {
     head: { append: (child) => world.head.push(child) },
   };
   globalThis.addEventListener = () => {};
-  microphone ??= async () => ({ getTracks: () => [{ stop: () => (world.micStopped = true) }] });
+  microphone ??= async (constraints) => {
+    world.constraints = constraints;
+    return { getTracks: () => [{ stop: () => (world.micStopped = true) }] };
+  };
   const mediaDevices = { getUserMedia: microphone };
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices } });
   globalThis.AudioContext = class {
     state = "running";
     audioWorklet = { addModule: async () => {} };
-    constructor() {
+    constructor(options) {
+      world.contexts.push(options);
+      if (options && world.deviceRateOnly) throw new DOMException("no such rate", "NotSupportedError");
       world.context = this;
     }
     createMediaStreamSource = () => ({ connect() {} });
@@ -217,7 +223,12 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   }
   await $("check").onclick();
   assert.deepEqual([told(world), $("mic").hidden], [["speak"], false]);
+  const microphone = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } };
+  assert.deepEqual([world.constraints, world.contexts], [microphone, [{ sampleRate: 24000 }]]);
+  world.mic(4); // below the meters
+  assert.deepEqual(world.meters.map((meter) => meter.value), [-60, -60]);
   world.mic(1024); // not beyond the level that the relay takes for speech
+  assert.deepEqual(world.meters.map((meter) => Math.round(meter.value)), [-30, -30]); // dB of full scale
   assert.equal($("start").disabled, true);
   world.mic(-1025);
   assert.deepEqual([told(world), $("start").disabled], [["heard"], false]);
@@ -277,6 +288,13 @@ test("an AudioContext that stops before `ready` ends the session: no connection,
   assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "suspended"]]);
   assert.deepEqual(world.requests.at(-1), ["DELETE", `${API}/s3`, undefined]);
   assert.deepEqual([world.sockets[0].readyState, world.sockets[0].sent], [WebSocket.CLOSED, []]);
+});
+
+test("a browser that gives no AudioContext at 24 kHz gets one at the rate of the device", async (t) => {
+  const world = await visit(t, []);
+  world.deviceRateOnly = true;
+  await world.$("check").onclick();
+  assert.deepEqual([told(world), world.contexts], [["speak"], [{ sampleRate: 24000 }, undefined]]);
 });
 
 for (const [error, outcome] of [
