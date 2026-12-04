@@ -517,13 +517,22 @@ def test_listening_names_the_accent_sentences_the_worst_ten_and_ten_of_the_rest(
     )
 
 
-def ran(tmp_path, monkeypatch, count=2):
+def ran(tmp_path, monkeypatch, count=2, stop=None):
     """What the two jobs return for the plan of `count` sentences of each half, with the stand-ins: every clip is
-    heard as its sentence is written."""
+    heard as its sentence is written. With `stop`, the deadline passes in that batch of the synthesis."""
     monkeypatch.setattr(tts, "seed", lambda number: None)
     voices, cells = tts_bakeoff.plan(ROWS, count, 1, 1)
     nothing = [lambda *_: None] * 2
-    made = tts_bakeoff.synthesize(tmp_path, time.time() + 60, Design(), Base(), voices, cells, 16, *nothing)
+    deadline, base = time.time() + 60, Base()
+    with monkeypatch.context() as clock:
+
+        def level():
+            if len(base.calls) == stop:
+                clock.setattr(time, "time", lambda: deadline + 1)
+            return 0.5
+
+        base.level = level
+        made = tts_bakeoff.synthesize(tmp_path, deadline, Design(), base, voices, cells, 16, *nothing)
     made |= {"run": "20261203T120000Z", "gpu": "NVIDIA L4", "peak_bytes": 9 * 2**30, "host_bytes": 6 * 2**30}
     made |= {"versions": {"qwen-tts": "0.1.1", "transformers": "4.57.3", "torch": "2.8.0", "torchaudio": "2.8.0"}}
     for one in made["clips"]:
@@ -587,6 +596,17 @@ def test_render_and_estimate(tmp_path, monkeypatch):
     text = tts_bakeoff.render(made, heard, found, 1.0572 / 3600)
     assert "3 of 6 batches (stopped at the deadline)" in text and "one seed: not made twice." in text
     assert "The whole matrix" not in text
+
+
+def test_render_of_a_run_that_was_cut_short_has_no_tries_of_a_voice_without_all_three(tmp_path, monkeypatch):
+    for stop in (1, 4):  # the synthesis ends after the first batch of `icl`, and after the batch of `seed2`
+        made, heard = ran(tmp_path, monkeypatch, stop=stop)
+        assert made["batches"] == [stop, 6] and made["repeat"] is None
+        found = tts_bakeoff.tabulate(ROWS, made["clips"], heard["rows"])
+        text = tts_bakeoff.render(made, heard, found, 1.0572 / 3600)
+        assert f"{stop} of 6 batches (stopped at the deadline)" in text and "| icl | af1 | 4 |" in text
+        tried = text.partition("Tries of a hard sentence:\n")[2].partition("To hear")[0]
+        assert "| Voice | Sentences with three tries |" in tried and "af1" not in tried
 
 
 # The script: its two jobs on a temporary directory in the place of the volumes, and what its entry points ask.

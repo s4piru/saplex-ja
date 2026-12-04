@@ -373,7 +373,8 @@ def grouped(found, second, columns) -> str:
 
 def tries(found) -> str:
     """How many hard sentences of an agent voice pass at the first try, within two and within three: the clips of
-    the recipes `icl`, `seed2` and `seed3` are the three tries of a sentence."""
+    the recipes `icl`, `seed2` and `seed3` are the three tries of a sentence. A voice of which no sentence has
+    all three, in a run that was cut short, has no line."""
     passed = {}
     for row in found:
         if row["cell"] in ("icl", "seed2", "seed3") and row["spelled"] is not None:
@@ -381,7 +382,8 @@ def tries(found) -> str:
     lines = []
     for voice, rows in passed.items():
         full = [[one[cell] for cell in ("icl", "seed2", "seed3")] for one in rows.values() if len(one) == 3]
-        lines.append([voice, len(full), *(share(sum(any(one[:k]) for one in full), len(full)) for k in (1, 2, 3))])
+        if full:
+            lines.append([voice, len(full), *(share(sum(any(one[:k]) for one in full), len(full)) for k in (1, 2, 3))])
     return table(["Voice", "Sentences with three tries", "First try", "Within two", "Within three"], lines)
 
 
