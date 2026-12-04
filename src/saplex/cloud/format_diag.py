@@ -262,11 +262,11 @@ def round_trip(stream, pieces, times, spec):
         seen = heads([(t, label[t], fed[t]) for t in range(se, frames[-1] + 1)], spec)
         out["turns"] += 1
         out["observed"] += len(seen)
-        out["word_start"] += sum(i == 0 or i in cand for i in seen)
+        starts = [i for i in seen if (i == 0 or i in cand) and text[i].strip()]
+        out["word_start"] += len(starts)
         out["punctuation"] += sum(not text[i].strip() for i in seen)
-        for i, t in seen.items():
-            if i == 0 or i in cand:
-                out["later" if i else "first"][real[i] + LEAD - t] += 1
+        for i in starts:
+            out["later" if i else "first"][real[i] + LEAD - seen[i]] += 1
         rows, why = build_agent_turn([label[t] for t in frames], real, cand, sil, spec)
         if rows is None:
             out["reasons"][why] += 1

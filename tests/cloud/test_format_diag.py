@@ -157,7 +157,7 @@ def test_histogram_has_a_line_per_name_and_their_sum():
 
 
 def test_render_writes_the_tables_of_step_1():
-    one = tabulated()
+    one = tabulated() | {"silences": [(3, 0), (2, 1), (5, 2)]}
     two = one | {"replay": ["fed != commit(label)", "frame 0 must be (IGNORE, SS)"], "violations": 2, "silences": []}
     text = format_diag.render({"start0/offline": one, "start0/server": two})
     assert [line for line in text.splitlines() if line.endswith(":")] == [
@@ -173,7 +173,7 @@ def test_render_writes_the_tables_of_step_1():
         "| all | 6 | 2 | 2 |",
         "| Session | 1 | 2 | none |",  # from the user's end to the SE
         "| all | 2 | 2 | 2 |",
-        "| start0/offline | 2 | 1 | 3 |",  # two silences, one with a word of the user, one of 3 frames without
+        "| start0/offline | 3 | 2 | 3 |",  # three silences, two with words of the user, one of 3 frames without
         "| start0/server | 0 | 0 | - |",
         "| Session | -80 | -20 |",  # the levels
         "| all | 36 | 28 |",
@@ -195,6 +195,7 @@ REAL = [17, 19, 20, 22, 25, 37, 39]
 def test_clean_leaves_what_the_aligner_keeps_and_the_length():
     assert [format_diag.clean(piece) for piece in TEXT] == PIECES
     assert format_diag.clean("\u201cwell-known\u201d \u2014 3.5 caf\u00e9s!\n") == " well known    3 5 caf\u00e9s  "
+    assert format_diag.clean("don't") == "don't"
 
 
 def test_wanted_places_a_token_by_the_time_of_its_word():
@@ -210,6 +211,9 @@ def test_wanted_places_a_token_by_the_time_of_its_word():
     quoted, clock = [" ", " Oh", " ", " ", "you", " "], [(1.6, 1.76), (2.4, 2.56)]
     sil = [False, False, False, False, True, False]
     assert format_diag.wanted(quoted, clock) == ([17, 17, 19, 27, 27, 29], {1: 1, 4: 1}, sil)
+    # a silence is measured from the end of the word before: none after a long word, none of 0.56 s, one of 0.6 s
+    assert format_diag.wanted(["a", " b", " c"], [(0.0, 0.72), (0.72, 0.8), (1.36, 1.44)])[2] == [False, False, False]
+    assert format_diag.wanted(["a", " b"], [(0.0, 0.4), (1.0, 1.08)])[2] == [False, True]
 
 
 def test_heads_are_the_tokens_that_follow_an_epad():
@@ -219,6 +223,10 @@ def test_heads_are_the_tokens_that_follow_an_epad():
     label, fed = format_diag.to_label_fed(STREAM)
     turn = [(t, label[t], fed[t]) for t in range(3, 15)]
     assert format_diag.heads(turn, SPEC) == {0: 5, 2: 8, 3: 14}  # of the synthetic stream of step 1
+    # a silence inside a turn that the builder writes as SS ... SE: its frames are no tokens of the turn
+    rows, why = build_agent_turn([1, 2, 3], [20, 21, 41], {2: 1}, [False, False, True], SPEC)
+    assert why is None and [y for _, y, _ in rows].count(SE) == 2
+    assert format_diag.heads(rows, SPEC) == {0: 20, 2: 41}
 
 
 def recorded(turns, frames):
@@ -267,6 +275,10 @@ def test_round_trip_counts_a_turn_that_the_builder_refuses_and_skips_one_without
     out = format_diag.round_trip(stream, [["a", "b", "c", "d", "e"], [" "]], [[(1.84, 1.84)], []], SPEC)
     assert (out["turns"], out["reasons"], out["observed"], out["word_start"]) == (1, {"token lag": 1}, 1, 1)
     assert (out["built"], out["both"], out["diff"], out["first"]) == (0, 0, {}, {3: 1})
+    # the turn after the refused one is still built, and its only token, the last of the stream, heads a group
+    out = format_diag.round_trip(stream, [["a", "b", "c", "d", "e"], ["go"]], [[(1.84, 1.84)], [(3.44, 3.52)]], SPEC)
+    assert (out["turns"], out["reasons"], out["observed"]) == (2, {"token lag": 1}, 2)
+    assert (out["built"], out["both"], out["diff"], out["first"]) == (1, 1, {0: 1}, {3: 2})
 
 
 def test_round_trip_counts_an_observed_head_on_punctuation():
@@ -275,6 +287,10 @@ def test_round_trip_counts_an_observed_head_on_punctuation():
     assert (out["observed"], out["word_start"], out["punctuation"]) == (2, 1, 1)
     assert (out["built"], out["both"], out["diff"]) == (2, 1, {0: 1})  # our builder starts the group on "you"
     assert (out["first"], out["later"]) == ({3: 1}, {})
+    # a turn that starts with a mark: its head is no word start (the cleaned tokens of an opening mark, "Oh", ".")
+    turn, _ = build_agent_turn([1, 2, 3], [20, 20, 21], {1: 1}, [False] * 3, SPEC)
+    out = format_diag.round_trip(recorded([turn], 40), [[" ", "Oh", " "]], [[(1.84, 2.0)]], SPEC)
+    assert (out["observed"], out["word_start"], out["punctuation"], out["first"]) == (1, 0, 1, {})
 
 
 def aligner(times, calls):
@@ -304,9 +320,9 @@ def test_align_gives_the_aligner_every_turn_with_its_audio_and_builds_the_turns_
     assert (out["repaired"], out["audio_s"]) == (0, 8.0) and out["align_s"] >= 0
 
     def other(audio, text, language):  # it cleaned a word in another way
-        return [[SimpleNamespace(text="didnt", start_time=0.0, end_time=0.08)]]
+        return [[SimpleNamespace(text=word, start_time=0.0, end_time=0.08) for word in ("Oh", "you", "didnt", "go")]]
 
-    with pytest.raises(RuntimeError, match="turn 0: the aligner returned 1 words for the 4"):
+    with pytest.raises(RuntimeError, match="turn 0: the aligner returned 4 words for the 4"):
         format_diag.align(stream, np.zeros(192000, np.float32), tok, SimpleNamespace(align=other), SPEC)
 
 
