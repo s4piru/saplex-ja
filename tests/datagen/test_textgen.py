@@ -1,8 +1,10 @@
 """Tests of the text generation without a model: typed texts stand for what the two models write, and two small
-tokenizers for theirs. The job itself (`run`) needs torch and is checked by `scripts/generate_text.py::check`."""
+tokenizers for theirs. The job itself (`run`) is run with stand-ins for torch, the loaders and `generate`; with small
+models it is checked by `scripts/generate_text.py::check`."""
 
 import json
 import re
+import sys
 import time
 from collections import Counter
 from pathlib import Path
@@ -94,7 +96,8 @@ def test_draw_gives_every_script_its_role_its_topic_and_its_kinds():
         s.persona in prompts.PERSONAS and s.topic in prompts.TOPICS and s.style in prompts.STYLES for s in scripts
     )
     kinds = Counter(kind for s in scripts for kind in s.kinds[1:])
-    assert set(kinds) == set(prompts.KINDS) and kinds.most_common()[0][0] == "question"
+    assert set(kinds) == set(prompts.KINDS)
+    assert all(abs(100 * kinds[k] / sum(kinds.values()) - share) < 3 for k, (share, _) in prompts.KINDS.items())
 
 
 def test_utterance_is_the_text_before_the_end_of_the_turn():
@@ -204,6 +207,7 @@ def test_converse_writes_an_utterance_again_and_gives_a_script_up():
 
 def test_dialogues_keep_the_ids_of_the_thinker_and_the_readings_of_the_generator():
     scripts = [script("run-0000", "question", "trailing"), script("run-0001", "statement"), script("run-0002", "short")]
+    scripts[1].persona, scripts[1].topic, scripts[1].style = prompts.PERSONAS[1], prompts.TOPICS[1], prompts.STYLES[1]
     models = Models(
         user=[
             written("富士山の高さって、どのくらいでしたっけ？"),
@@ -276,6 +280,14 @@ def test_dialogues_keep_the_ids_of_the_thinker_and_the_readings_of_the_generator
     step, last = [asked for asked in models.asked if asked[0] == "agent"][-1]
     assert step == "agent" and last == [textgen.prompt_ids(Thinker(), PERSONA, first.turns[:3])]
     assert str(first.turns[1].token_ids)[1:-1] in str(last[0])
+    # The simulator is asked with the role, the topic, the style and the kind of each script, and shown the dialogue.
+    users = [rows for step, rows in models.asked if step == "user"]
+    assert users[0] == [
+        textgen.simulator_ids(Gemma(), prompts.simulator(s.persona, s.topic, s.style, s.kinds[0], [])) for s in scripts
+    ]
+    history = [(first.turns[0].display, first.turns[1].display)]
+    asks = prompts.simulator(first.persona, first.topic, first.style, "trailing", history)
+    assert users[-1] == [textgen.simulator_ids(Gemma(), asks)]
 
 
 def test_dialogues_stop_at_ids_that_do_not_decode_to_the_saved_text():
@@ -295,6 +307,54 @@ def test_dialogues_leave_a_script_unfinished_and_its_readings_out():
     assert [turn.role for turn in scripts[0].turns] == ["user"] and not textgen.finished(scripts[0])
     assert counts == {"user": {"kept": 1}, "agent": {"list_or_bracket": textgen.TRIES}}
     assert len(rejects) == textgen.TRIES and rows == []
+
+
+def test_run_seeds_every_call_and_samples_the_thinker_as_the_plan_says(tmp_path, monkeypatch):
+    seeded, generated, verified, commits, number = [], [], [], [], iter(range(1000))
+    torch = SimpleNamespace(
+        manual_seed=seeded.append,
+        cuda=SimpleNamespace(is_available=lambda: False),
+        version=SimpleNamespace(cuda=None),
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setattr(textgen, "version", lambda name: "0")
+    monkeypatch.setattr(japanese, "verify", lambda lock, weights, repo: verified.append((lock, repo, weights)))
+    monkeypatch.setattr(japanese, "vocabulary", lambda: TOKENS)
+    monkeypatch.setattr(japanese, "load", lambda stand_in: ("thinker", Thinker(), None))
+    monkeypatch.setattr(textgen, "load_simulator", lambda stand_in: ("gemma", Gemma()))
+    monkeypatch.setattr(japanese, "content_mask", lambda tokens: "the mask")
+
+    def generate(model, tok, rows, **settings):
+        asked = Gemma().decode(rows[0], skip_special_tokens=True) if model == "gemma" else ""
+        step = "agent" if model == "thinker" else "reading" if "言葉：" in asked else "user"
+        generated.append((step, settings, seeded[-1]))
+        if step == "agent":  # every reply is another text: はい、あですね。 はい、いですね。 ...
+            return [
+                reply("はい、" + "".join("あいうえおかきけこさ"[int(d)] for d in str(next(number))) + "ですね。")
+                for _ in rows
+            ]
+        return [written("富士山：フジサン" if step == "reading" else "富士山が好きです。") for _ in rows]
+
+    monkeypatch.setattr(japanese, "generate", generate)
+    out = tmp_path / "run1"
+    out.mkdir()
+    result = textgen.run(out, lambda: commits.append(1), time.time() + 60, "lock", PERSONA, "abc1234", 3, 5, False)
+    assert verified == [("lock", japanese.REPO, False), ("lock", textgen.GEMMA, False)] and commits == [1]
+    # Every call of `generate` has its own seed, set right before it and recorded.
+    record = json.loads((out / "record.json").read_text(encoding="utf-8"))
+    assert [call["seed"] for call in record["calls"]] == seeded == [5_000_000 + n for n in range(len(seeded))]
+    assert [seed for _, _, seed in generated] == seeded and len(seeded) == result["calls"] > 0
+    assert [call["step"] for call in record["calls"]] == [step for step, _, _ in generated]
+    # The sampling of each step; the thinker's is the plan's, with no top-k and under the content mask.
+    thinker = {"max_new_tokens": 61, "do_sample": True, "temperature": 0.7, "top_p": 0.9, "top_k": 0}
+    used = {"user": textgen.SIMULATOR, "reading": textgen.READING, "agent": thinker | {"banned": "the mask"}}
+    assert all(settings == used[step] for step, settings, _ in generated)
+    assert {step for step, _, _ in generated} == set(used) and not textgen.READING["do_sample"]
+    assert json.loads((out / "result.json").read_text(encoding="utf-8"))["counts"] == result["counts"]
+    kept = sum(len(drawn["kinds"]) for drawn in record["scripts"])
+    assert result["counts"] == {"user": {"kept": kept}, "agent": {"kept": kept}}
+    assert result["dialogues"] == {"started": 3, "finished": 3, "exchanges": kept}
+    assert result["readings"] == {"spans": kept, "agree": 0}  # the dictionary reads 富士山 as フジヤマ
 
 
 def test_save_writes_the_finished_scripts_one_utterance_a_line(tmp_path):
@@ -392,6 +452,52 @@ def test_generate_job_takes_its_attempt_before_anything_is_loaded(tmp_path, monk
     with pytest.raises(RuntimeError, match="attempted before"):
         script_.generate_job.local("run2", deadline, PERSONA, "abc1234", 8, 3)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("full", "count", "heading", "other"),
+    [(False, 8, "## Smoke run", "## Results"), (True, 50, "## Results", "## Smoke run")],
+)
+def test_generate_bounds_the_job_and_fills_its_section(full, count, heading, other, tmp_path, monkeypatch, capsys):
+    script_ = pytest.importorskip("generate_text")  # needs the extra `cloud`, which make setup does not install
+    asked = []
+
+    class Job:
+        object_id = "fc-1"
+
+        def with_options(self, timeout):
+            asked.append(timeout)
+            return self
+
+        def spawn(self, *arguments):
+            asked.append(arguments)
+            return self
+
+        def get(self):
+            return RESULT
+
+    before = (ROOT / "docs" / "reports" / "M1-02-textgen.md").read_text(encoding="utf-8")
+    report = tmp_path / "report.md"
+    report.write_text(before, encoding="utf-8")
+    monkeypatch.setattr(script_, "REPORT", report)
+    monkeypatch.setattr(script_, "generate_job", Job())
+    monkeypatch.setattr(script_, "inputs", lambda: (PERSONA, "abc1234"))
+    began = time.time()
+    script_.generate.info.raw_f(minutes=30, full=full, seed=3)
+    timeout, (run_id, deadline, persona, code, dialogues, seed) = asked
+    # The timeout of the function is the deadline of the job: the bound of what the run can cost.
+    assert timeout == 1800 and began + 1800 <= deadline <= time.time() + 1800
+    assert (persona, code, dialogues, seed) == (PERSONA, "abc1234", count, 3)
+    assert re.fullmatch(r"\d{8}T\d{6}Z", run_id)
+    assert f"run {run_id}, function call fc-1, at most $3.20\n" in capsys.readouterr().out  # 30 minutes of the H200
+
+    def section(text, name):
+        return text.partition(name + "\n")[2].partition("\n## ")[0]
+
+    after = report.read_text(encoding="utf-8")
+    assert "Run `20261204T010203Z` on NVIDIA H200" in section(after, heading)
+    assert section(after, other) == section(before, other)
+    assert ("the full run (50 dialogues)" in section(after, heading)) != full  # a smoke run ends with its estimate
 
 
 def test_the_image_of_the_script_installs_the_extras_thinker_and_textgen():
