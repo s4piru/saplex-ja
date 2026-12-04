@@ -279,6 +279,7 @@ def test_a_clean_manifest_has_no_problem():
 def test_a_leaked_speaker_is_reported():
     leak = Entry(id="d3b-000007", split="dev", speaker="u001", family="s0007", parent=None)
     assert check_splits([*CLEAN, leak]) == ["speaker u001: in dev (d3b-000007), train (d3b-000001)"]
+    assert check_splits(iter([*CLEAN, leak])) == check_splits([*CLEAN, leak])  # an iterator is read once
 
 
 def test_a_leaked_script_family_is_reported():

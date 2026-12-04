@@ -2,6 +2,7 @@
 and rights register").
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from saplex.datagen.schema import SPLITS, Record
@@ -32,12 +33,13 @@ class Entry(Record):  # one row of the manifest: one record of a shard
         self._require("split", self.split in SPLITS, f"expected one of {SPLITS}")
 
 
-def check_splits(manifest: list[Entry]) -> list[str]:
+def check_splits(manifest: Iterable[Entry]) -> list[str]:
     """One line for every speaker, script family or parent whose records lie in more than one split, and for every
     parent that is a variant itself (its own parent would not be compared); empty means no leak.
 
     A line of a leak names the splits and the first record of the group in each.
     """
+    manifest = list(manifest)  # walked three times, and an iterator gives its entries once
     variants = {entry.id for entry in manifest if entry.parent is not None}
     problems = [f"parent {e.parent}: is a variant itself, named by {e.id}" for e in manifest if e.parent in variants]
     found = {}  # (key, group) -> {split: the first record of the group in it}
