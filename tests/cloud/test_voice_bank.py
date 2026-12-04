@@ -48,6 +48,7 @@ def test_lines_takes_the_utterances_of_both_roles_with_the_fixed_readings_in_hir
         "kind": "statement",
         "display": "三本ですね。わかりました。",
         "reading": "サンボンデスネワカリマシタ",
+        "ids": [3],
         "text": "さんぼんですね。わかりました。",
     }
     assert rows[4]["text"] == "こんにちは。" and rows[5]["text"] == "さんぼんください。"

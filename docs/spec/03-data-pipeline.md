@@ -164,14 +164,21 @@ that is dropped after the filter (for its reading) does not count against the tw
 ## Alignment and token onsets
 
 1. Word-level times from Qwen3-ForcedAligner (Japanese is segmented internally with nagisa; the caller
-   cannot choose units) [Code].
-2. Phone-level times from the Montreal Forced Aligner (`japanese_mfa`) for timing inside words.
+   cannot choose units; punctuation is left out; times lie on a grid of 80 ms) [Code]: `saplex.align.aligner`.
+2. Inside a word the time runs evenly over its morae. The Montreal Forced Aligner (`japanese_mfa`) of the plan
+   is not used: its terms are not confirmed (decision 0031).
 3. Keep the mapping spelling <-> reading <-> morphemes <-> tokens as many-to-many spans
-   (`一人` reads `ひとり`, `20日` reads `はつか`). A token's onset is the onset of the reading interval that
-   corresponds to its character span. Tokens that split one character, or that fall inside a word whose
-   reading cannot be divided, share one onset.
-4. Agreement of group onsets between the two aligners within +-1 frame must be >= 90%; low-confidence
-   utterances are rejected.
+   (`一人` reads `ひとり`, `20日` reads `はつか`): `saplex.align.mapping.token_onsets`. The text is cut into
+   pieces that have a place on the axis of the morae of the reading: each kana at the two ends of a morpheme
+   that its reading spells out, the rest of the morpheme as one piece, and a span with a fixed reading as one
+   piece. A token's onset is the time of the piece in which its first character lies. Tokens that split one
+   character, or that fall inside a piece, share one onset. A token without a spoken character starts where
+   the word before it ends.
+4. `confidence` is the share of the morae that lie in a word the aligner returned; low-confidence utterances
+   are rejected. The check of the timing is a second hearing by the same aligner, given the reading in
+   hiragana with a comma between two bunsetsu: the onsets of the group heads (first token, bunsetsu starts) of
+   the two hearings must agree within +-1 frame for >= 90% (`mapping.agreement`,
+   `docs/reports/M1-05-alignment.md`).
 
 ## Timeline rules (two channels, 24 kHz)
 

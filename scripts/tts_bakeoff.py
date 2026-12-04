@@ -13,9 +13,16 @@ that makes the voices and the backchannel bank (task M1-04).
     SAPLEX_TASK=M1-04 modal run --detach scripts/tts_bakeoff.py::bank --scripts <folder> --seeds <seed> --lines 50 \
         --users 230 --speakers 50 --variants 10 --minutes 120                       the voices: 1,281 clips
 
+    SAPLEX_TASK=M1-05 modal run --detach scripts/tts_bakeoff.py::onsets --scripts <folder>
+                                                                                     the onsets, smoke run: 17 clips
+    SAPLEX_TASK=M1-05 modal run --detach scripts/tts_bakeoff.py::onsets --scripts <folder> --lines 200 --minutes 40
+                                                                                     the onsets of 200 replies
+
 `<folder>` holds `scripts/` and `readings.jsonl` of a text generation run (`modal volume get saplex-runs
 M1-02/<run id>`). `bank` writes `configs/voices.jsonl` and `configs/backchannels.json`: the smoke run tries five
-seeds for the agent's voice, the full run takes the seed it is given.
+seeds for the agent's voice, the full run takes the seed it is given. `onsets` makes the replies in the agent's
+voice, has the aligner hear each for its text and for its reading, and prints the table of
+`docs/reports/M1-05-alignment.md`; what the third job returned stays on the volume as `alignment.json`.
 
 `bakeoff` runs two jobs one after the other, `saplex.cloud.tts_bakeoff.synthesize` and `recognize`, and prints the
 tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `<task>/<run id>/`, with
@@ -33,7 +40,8 @@ from pathlib import Path
 import modal
 import replay
 
-from saplex.cloud import japanese, tts_bakeoff, voice_bank, volume
+from saplex.cloud import format_diag, japanese, tts_bakeoff, voice_bank, volume
+from saplex.cloud import onsets as timing
 from saplex.datagen import tts, voices
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -120,6 +128,21 @@ def recognize_job(run_id: str, attempt: str, deadline: float, clips: list, batch
     return result
 
 
+@app.function(image=asr_image, **HOST)
+def second_job(run_id: str, deadline: float, clips: list, batch: int) -> dict:
+    began = time.time()
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    volume.claim(out / "attempt-second", runs.commit)
+    volume.check_deadline(deadline)
+    format_diag.verify("/root/locks/models.json")
+    aligner, tok, where = format_diag.load()
+    rows = timing.second(out, deadline, aligner, tok, clips, batch, replay.read_wav)
+    result = {"run": run_id, "seconds": {"job": time.time() - began}, "rows": rows} | where
+    (out / "alignment.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    runs.commit()
+    return result
+
+
 def host(gpu, seconds) -> tuple[dict, float]:
     """The options of a job on the GPU `gpu` (none: on the CPU) with `seconds` as its timeout, and the list price
     of a second of its container."""
@@ -201,6 +224,29 @@ def bank(
         f"Run `{clips['run']}` on `{clips['gpu']}`: {len(found)} clips in {clips['batches'][0]} of "
         f"{clips['batches'][1]} batches; {seconds[0]:.0f} s of synthesis and {seconds[1]:.0f} s of recognition, "
         f"${sum(seconds) * usd:.2f} at list price.\n\n{text}"
+    )
+
+
+@app.local_entrypoint()
+def onsets(scripts: str, lines: int = 16, seed: int = 0, gpu: str = "L4", batch: int = 16, minutes: int = 20):
+    if TASK == "M1-03":
+        sys.exit("the onsets are task M1-05: run it with SAPLEX_TASK=M1-05")
+    replies = [row for row in voice_bank.lines(scripts, lines) if row["role"] == "agent"]
+    made, cells, rows = voice_bank.plan(replies, [seed], 0, 0, 0)
+    started = time.time()
+    clips, heard, usd = both(rows, made, cells, gpu, batch, minutes)
+    found = [clip for clip in tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"]) if clip["cell"] == "line"]
+    by_id = {row["id"]: row for row in replies}
+    asked = [
+        {"file": clip["file"]} | {key: by_id[clip["row"]][key] for key in ("display", "reading", "ids")}
+        for clip in found
+    ]
+    options, _ = host(gpu, max(60, int(started + 60 * minutes - time.time())))
+    seen = second_job.with_options(**options).spawn(clips["run"], started + 60 * minutes, asked, batch).get()
+    seconds = sum(job["seconds"]["job"] for job in (clips, heard, seen))
+    print(
+        f"Run `{clips['run']}` on `{clips['gpu']}`: {seconds:.0f} s for the three jobs, ${seconds * usd:.2f} at "
+        f"list price.\n\n{timing.render(found, timing.timings(replies, found, heard['rows'], seen['rows']))}"
     )
 
 
