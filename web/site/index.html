@@ -87,6 +87,10 @@
             ほかのタブやアプリに切り替えても、会話は続きます。終えるときは「会話を終了する」を押してください。
           </li>
           <li>AI の声をマイクが拾わないように、ヘッドホンかイヤホンのご利用をおすすめします。</li>
+          <li>
+            「会話を始める」を押すと、自動的なアクセスでないことを確認するために、Cloudflare 社の Turnstile
+            という仕組みを読み込みます。この確認のために、お使いのブラウザは Cloudflare 社のサーバーと通信します。
+          </li>
         </ul>
         <p>
           <label><input type="checkbox" id="consent" autocomplete="off" /> 上の内容を読み、同意します。</label>
@@ -202,6 +206,9 @@
         <p data-reason="other">ただいま受け付けできません。しばらくしてから、もう一度お試しください。</p>
         <p><a href="">最初に戻る</a></p>
       </section>
+
+      <!-- The widget of the bot check (Turnstile), below the state that shows, while it works out a token. -->
+      <div id="bot" hidden></div>
     </main>
   </body>
 </html>

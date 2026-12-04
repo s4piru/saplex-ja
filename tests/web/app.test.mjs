@@ -1,11 +1,15 @@
 /** Tests of web/site/app.js that need no browser: the script runs in Node against stand-ins for the page, the
  * microphone, the AudioContext, admission and the relay, and the stand-ins record all that leaves the device. Every
  * test loads the script anew, as a visit does. The messages of the relay are those of the vectors that the relay is
- * tested with. */
+ * tested with. The widget of the bot check is a stand-in too: the tests of a page with a site key run a copy of
+ * web/ in the temporary directory whose app.js has the key. */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import test from "node:test";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { after } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { END, hello, unpackAudio } from "../../web/site/protocol.js";
 
@@ -13,8 +17,19 @@ const PAGE = readFileSync(new URL("../../web/site/index.html", import.meta.url),
 const VECTORS = JSON.parse(readFileSync(new URL("../serve/protocol_vectors.json", import.meta.url), "utf8"));
 const [READY, TOKEN, CLOSED] = VECTORS.server_control;
 const API = "http://127.0.0.1:8001/api/session";
+const WIDGET = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 const NONE = new TypeError("Failed to fetch"); // what `fetch` gives the page when no answer came that it may read
 let visits = 0;
+
+const SITE = new URL("../../web/site/app.js", import.meta.url);
+const SITE_KEY = "1x00000000000000000000AA"; // the test key of Turnstile; no test loads anything from anywhere
+const copy = mkdtempSync(join(tmpdir(), "saplex-web-"));
+after(() => rmSync(copy, { recursive: true }));
+cpSync(new URL("../../web/", import.meta.url), copy, { recursive: true });
+const [before, ...rest] = readFileSync(SITE, "utf8").split('const SITE_KEY = "";\n');
+assert.equal(rest.length, 1); // app.js as it is has no site key
+writeFileSync(join(copy, "site/app.js"), `${before}const SITE_KEY = "${SITE_KEY}";\n${rest[0]}`);
+const KEYED = pathToFileURL(join(copy, "site/app.js")); // the page of a deployment whose bot check is Turnstile
 
 /** An element of the page, as far as app.js looks at one. */
 const element = (dataset, more) => ({
@@ -36,11 +51,13 @@ const marked = (html, name) =>
     element({ [name]: value }, { hidden: Boolean(hidden) }),
   );
 
-/** A browser that has loaded the page. `answers` are those of admission, in order: NONE for a request without an
- * answer, a SyntaxError for an answer that is not JSON, a promise for an answer that comes when the test says.
+/** A browser that has loaded the page `app`. `answers` are those of admission, in order: NONE for a request without
+ * an answer, a SyntaxError for an answer that is not JSON, a promise for an answer that comes when the test says.
  * `microphone` is getUserMedia. */
-async function visit(t, answers, microphone) {
+async function visit(t, answers, microphone, app = SITE) {
   const world = { now: 0, requests: [], sockets: [], micStopped: false, contextClosed: false };
+  Object.assign(world, { scripts: [], head: [], resets: [] }); // script elements made and added, widgets reset
+  delete globalThis.turnstile; // it comes with the script of the widget
   t.mock.method(performance, "now", () => world.now);
   const ids = {};
   const has = (id, attribute) => PAGE.includes(`id="${id}" ${attribute}`);
@@ -65,7 +82,12 @@ async function visit(t, answers, microphone) {
     title: "site",
     getElementById: world.$,
     querySelectorAll: (selector) => lists[selector],
-    createElement: () => element({}),
+    createElement(tag) {
+      const made = element({});
+      if (tag === "script") world.scripts.push(made);
+      return made;
+    },
+    head: { append: (child) => world.head.push(child) },
   };
   globalThis.addEventListener = () => {};
   microphone ??= async () => ({ getTracks: () => [{ stop: () => (world.micStopped = true) }] });
@@ -117,8 +139,22 @@ async function visit(t, answers, microphone) {
       },
     };
   };
-  await import(`../../web/site/app.js?visit=${(visits += 1)}`);
+  await import(`${app}?visit=${(visits += 1)}`);
   return world;
+}
+
+/** The script of the widget has loaded: Turnstile is there and the page renders its widget. Returns what the page
+ * asked `turnstile.render` for. */
+function load(world) {
+  globalThis.turnstile = {
+    render(container, options) {
+      world.widget = { container, options };
+      return "w1";
+    },
+    reset: (widget) => world.resets.push(widget),
+  };
+  world.head[0].onload();
+  return world.widget;
 }
 
 /** The waits of the page between two requests, as [ms, the function that ends the wait], instead of the clock. */
@@ -191,6 +227,7 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   assert.equal(world.requests.length, 1);
   const [method, url, body] = world.requests[0];
   assert.deepEqual([method, url, Object.keys(JSON.parse(body))], ["POST", API, ["key", "bot"]]);
+  assert.equal(JSON.parse(body).bot, ""); // app.js has no site key: no bot check
   assert.equal(world.sockets[0].url, "ws://127.0.0.1:8001/ws");
   const socket = open(world);
   world.mic(2000); // before `ready`: not sent
@@ -212,6 +249,7 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   world.mic(2000); // a packet that was on its way
   assert.equal(socket.sent.length, 5);
   assert.equal(world.requests.length, 1); // the session had begun: admission is not told
+  assert.deepEqual([world.scripts, world.head], [[], []]); // without a site key the page loads no widget
 });
 
 test("the last 20 s show the warning; the relay's `closed` shows its reason and stops the audio", async (t) => {
@@ -406,5 +444,52 @@ for (const [end, answer, sent] of [
     await started;
     assert.deepEqual([world.requests.map(([method]) => method), waits.length], [sent, 1]);
     assert.deepEqual([world.sockets, shown(world)], [[], ["ended", "cancelled"]]);
+  });
+}
+
+test("with a site key the widget of the bot check comes at the start button; every POST has a new token", async (t) => {
+  const waits = timers(t);
+  const world = await visit(t, [NONE, { id: "s11", state: "ready", ticket: "T11" }], undefined, KEYED);
+  const { $ } = world;
+  $("consent").checked = true;
+  $("consent").onchange();
+  await $("check").onclick();
+  world.mic(3000);
+  assert.deepEqual([world.scripts, world.head, world.requests, $("bot").hidden], [[], [], [], true]);
+
+  const started = $("start").onclick();
+  await settle();
+  assert.deepEqual(world.scripts.map((script) => script.src), [WIDGET]);
+  assert.deepEqual([world.head, world.requests, $("bot").hidden], [world.scripts, [], false]); // no token, no POST
+  const { container, options } = load(world);
+  assert.deepEqual([container, options.sitekey, world.requests], ["#bot", SITE_KEY, []]);
+  assert.deepEqual([options.retry, options["refresh-expired"]], ["never", "never"]); // it works only when asked
+  options.callback("token 1");
+  await settle();
+  assert.deepEqual(posts(world).map(({ bot }) => bot), ["token 1"]);
+  assert.deepEqual([$("bot").hidden, shown(world)], [true, ["starting"]]);
+
+  waits[0][1](); // the POST had no answer: the widget is asked for the token of the next one
+  await settle();
+  assert.deepEqual([world.resets, world.requests.length, $("bot").hidden], [["w1"], 1, false]);
+  options.callback("token 2");
+  await started;
+  const [first, second] = posts(world);
+  assert.deepEqual([second.bot, second.key, world.scripts.length], ["token 2", first.key, 1]);
+  assert.deepEqual([open(world).sent, $("bot").hidden], [[hello("T11")], true]);
+});
+
+for (const [title, fail] of [
+  ["that cannot be loaded", (world) => world.head[0].onerror()],
+  ["that reports an error", (world) => load(world).options["error-callback"]("110200")],
+]) {
+  test(`a widget ${title} closes the page with the text of the bot check, and nothing is sent`, async (t) => {
+    const world = await visit(t, [{ id: "s12", state: "ready", ticket: "T" }], undefined, KEYED);
+    const started = start(world);
+    await settle();
+    fail(world);
+    await started;
+    assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["closed", "bot"]]);
+    assert.deepEqual([world.requests, world.sockets, world.$("bot").hidden], [[], [], true]);
   });
 }

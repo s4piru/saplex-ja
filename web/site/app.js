@@ -1,7 +1,8 @@
 /** The page of the demo: consent, microphone check, queue, conversation (docs/spec/07-serving.md, "Web client").
  * Every text that a visitor reads is in index.html; this script shows and hides it and fills in the numbers.
- * Nothing leaves the device before the visitor has consented, the microphone check has heard a voice and the
- * visitor has pressed start, and audio leaves it only as mic packets to the relay, from `ready` to the end. */
+ * Nothing leaves the device and nothing but the files of the site is loaded before the visitor has consented, the
+ * microphone check has heard a voice and the visitor has pressed start, and audio leaves it only as mic packets to
+ * the relay, from `ready` to the end. */
 
 import { AGENT, END, MIC, MIC_SAMPLES, SAMPLE_RATE, hello, packAudio, unpackAudio } from "./protocol.js";
 
@@ -12,10 +13,14 @@ import { AGENT, END, MIC, MIC_SAMPLES, SAMPLE_RATE, hello, packAudio, unpackAudi
 // The answer is the session, {"id", "state"} with "position" while it is `queued` and "ticket" once it is `ready`,
 // or {"reason"} if admission refuses.
 // The server is on another origin than the page: admission answers a request that names the origin of the page,
-// and a browser names none in a GET to the origin of the page itself. M1b-05 writes the address of its deployment
-// here; until then it is a server on the machine of whoever tries the page. The bot check comes with M1b-05 too:
-// its widget will fill "bot".
+// and a browser names none in a GET to the origin of the page itself. SERVER is the address of the gateway of the
+// deployment; until the owner writes it here, it is a server on the machine of whoever tries the page.
+// The bot check of the gateway is Turnstile of Cloudflare, and "bot" is the token of its widget. SITE_KEY is the
+// site key of the widget that the owner has made for the host name of the page. While it is empty the page has no
+// widget, loads nothing from Cloudflare and sends an empty "bot": for a server whose bot check is a stand-in.
 const SERVER = "http://127.0.0.1:8001";
+const SITE_KEY = "";
+const TURNSTILE = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 const POLL_MS = 2000; // between two requests to admission
 // A POST without an answer is sent again this often. While the gateway has no container, the proxy in front of it
 // answers 503 without the headers that let the page read an answer, so `fetch` fails as it does without a network.
@@ -49,6 +54,8 @@ let stream; // the microphone, from its check on
 let context; // the AudioContext of the two worklets
 let playout; // the worklet that plays the agent
 let heard = false; // the microphone check has heard the visitor
+let widget; // id of the widget of the bot check, once it is on the page
+let token; // the token of the bot check that the page waits for: the widget resolves or rejects it
 let lease; // id of the session at admission, until the relay says that it has begun
 let socket; // the connection to the relay
 let seq = null; // `seq` of the next mic packet while a conversation runs
@@ -137,13 +144,45 @@ function onPacket(pcm) {
   $("warning").hidden = left > WARN_S;
 }
 
+/** A new token of the bot check, for one POST: a token is good once, and the gateway spends it before it looks at
+ * the request key. The first call loads the script of Turnstile, the one file that is not of the site, and renders
+ * the widget; a later call resets the widget, which then works out the next token. The widget shows while it works,
+ * because it may ask the visitor for a click. */
+async function botToken() {
+  if (!SITE_KEY) return "";
+  token = Promise.withResolvers();
+  $("bot").hidden = false;
+  if (widget) {
+    turnstile.reset(widget);
+  } else {
+    const script = document.createElement("script");
+    script.src = TURNSTILE;
+    script.onerror = token.reject;
+    script.onload = () => {
+      widget = turnstile.render("#bot", {
+        sitekey: SITE_KEY,
+        callback: (passed) => token.resolve(passed),
+        "error-callback": () => token.reject(), // Turnstile then names its error code in the console
+        retry: "never", // the page asks for every token itself and keeps none:
+        "refresh-expired": "never", // between two POSTs the widget is at rest
+      });
+    };
+    document.head.append(script);
+  }
+  const passed = await token.promise;
+  $("bot").hidden = true;
+  return passed;
+}
+
 /** Send the POST for a session until admission answers, and return the answer; nothing if the page is over first.
  * Every POST has the same request key, so admission answers them all with one session. */
 async function post() {
   const key = crypto.randomUUID();
   for (let left = RETRIES; ; left -= 1) {
+    const bot = await botToken().catch(() => finish("closed", "bot")); // no widget, or it did not pass the visitor
+    if (over()) return;
     try {
-      return await admission("POST", "", { key, bot: "" });
+      return await admission("POST", "", { key, bot });
     } catch (error) {
       if (!(error instanceof TypeError) || !left) throw error; // an answer with a status is final, and so is the bound
     }
@@ -244,6 +283,7 @@ function finish(next, reason) {
     if (socket.readyState === WebSocket.CONNECTING) socket.close();
   }
   giveUp();
+  $("bot").hidden = true;
   show(next, reason);
 }
 

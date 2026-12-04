@@ -279,17 +279,18 @@ sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pac
 `web/site/` is the page of the demo, in plain files with no build step: `index.html` holds every text that a visitor
 reads and one section per state, `app.js` moves between the states, and two AudioWorklets carry the audio.
 `protocol.js` and `resampler.js` are modules that the page, the worklets and the tests (`tests/web/`) share. The page
-loads nothing from another origin and keeps nothing (no recording, no storage, no cookie). It talks to one server,
-admission and the relay, whose address is a constant of `app.js`.
+keeps nothing (no recording, no storage, no cookie of its own). It talks to one server, admission and the relay,
+whose address is the constant `SERVER` of `app.js`. It loads one file that is not of the site, the script of the bot
+check, and not before the visitor presses start (see "Bot check" below).
 
 | State | The page |
 |---|---|
-| `available` | explains, asks for consent, then checks the microphone on the device: a level meter, and the start button once a mic packet has a sample beyond ±1024, the level that the relay takes for speech. Nothing has left the device so far |
+| `available` | explains, asks for consent, then checks the microphone on the device: a level meter, and the start button once a mic packet has a sample beyond ±1024, the level that the relay takes for speech. Nothing has left the device so far, and nothing but the files of the site has been loaded |
 | `queued` | has a session that waits for the slot: it shows the position and asks admission every 2 s |
 | `starting` | has a session that holds the slot: the engine starts, then the page connects to the relay and says `hello`. Also while its POST has no answer yet (see "A POST without an answer") |
 | `conversation` | from `ready` on: it sends every mic packet as it is captured and plays the agent packets. It shows the engine and its revision, the time left (with a warning for the last 20 s), whether the agent speaks, the text of the agent and the strip of its tokens |
 | `ended` | a session or a wait is over; a text gives the reason: one of `closed`, or `cancelled`, `suspended` and `connection` of the page itself |
-| `closed` | admission has refused; a text gives the reason |
+| `closed` | admission has refused, or the bot check has given no token; a text gives the reason |
 
 - **Audio.** One `AudioContext`, at 24 kHz where the browser gives one. At any other rate the worklets resample with
   a windowed sinc that keeps its state across calls and counts samples exactly: one minute in is one minute out. The
@@ -305,14 +306,27 @@ admission and the relay, whose address is a constant of `app.js`.
   does a relay that has not closed the session 3 s after the deadline of `ready`: the page keeps that time itself, so
   that the microphone does not stay open when the relay hangs.
 - **A hidden tab** ends nothing: the page goes on asking, sending and playing.
+- **Bot check.** The bot check of a deployment is Turnstile of Cloudflare, and `bot` of the POST is the token of its
+  widget. `SITE_KEY` of `app.js`, next to `SERVER`, is the site key of the widget that the owner makes for the host
+  name of the page. When the visitor presses start, the page adds the script
+  `https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit` and renders the widget below the state that
+  shows (`turnstile.render`). The widget shows while it works out a token, because it may ask the visitor for a
+  click. A token is good once and for 300 s, and the gateway spends it before it looks at the request key: the page
+  asks for a new token before every POST (`turnstile.reset` from the second one on) and keeps none, and the widget
+  neither tries again nor renews a token by itself. A script that does not load, or a widget that reports an error,
+  ends the visit as `closed` with the text of `bot`, and no request goes to the server. From the start button on,
+  the browser of the visitor talks to Cloudflare; the page says so in the text that the visitor consents to.
+- **Without a site key.** While `SITE_KEY` is empty, as it is in the repository until the owner has made the widget,
+  the page has no widget, loads nothing from Cloudflare and sends an empty `bot`. This is for the tests and for a
+  server whose bot check is a stand-in; the gateway of a deployment refuses the empty token.
 - **A POST without an answer.** While the gateway has no container, the proxy of the provider answers 503 without
   the CORS headers, so the `fetch` of the page fails as it does without a network, and the page cannot tell the two
-  apart. It shows `starting` and sends the POST again 2 s later, with the same request key, at most 30 times: the
-  deployment gives a container of the gateway 60 s to start. Then the visit ends as `connection`. An answer with a
-  status is final: a refusal shows as `closed`, and an answer that is not JSON ends the visit as `connection`. A
-  visitor who cancels meanwhile sends nothing more. If one of the POSTs did reach admission, the page has no `id`
-  to give up, and that session ends as one whose browser has gone: after 30 s in the queue, or at the deadline of
-  its lease.
+  apart. It shows `starting` and sends the POST again 2 s later, with the same request key and a new token, at most
+  30 times: the deployment gives a container of the gateway 60 s to start. Then the visit ends as `connection`. An
+  answer with a status is final: a refusal shows as `closed`, and an answer that is not JSON ends the visit as
+  `connection`. A visitor who cancels meanwhile sends nothing more. If one of the POSTs did reach admission, the
+  page has no `id` to give up, and that session ends as one whose browser has gone: after 30 s in the queue, or at
+  the deadline of its lease.
 - **No sample gallery yet.** The gallery that Components and the admission sequence give the static site is not on
   the page: no sample exists and no task builds one, so `closed` shows the reason and nothing else.
 
@@ -500,6 +514,8 @@ The row of the H200 is measured with the authors' English demo (`docs/reports/M0
   A host with less than 128 GiB was not tried.
 
 Prices as of 2026-12-03 live in `locks/prices.json`. Privacy: no audio or text of public sessions is stored; only
-metrics. Of a visitor the ledger keeps the hash, never the address.
+metrics. Of a visitor the ledger keeps the hash, never the address. The bot check is a service of Cloudflare: from
+the start button on, its widget runs in the browser of the visitor and talks to Cloudflare, which the page says
+before it asks for consent (see "Web client").
 Routing: provider functions enter through US East by default; options and costs are in
 `design-plan.md` section 9.6 and are measured in M1b-07.

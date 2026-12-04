@@ -1,6 +1,6 @@
 /** Tests of the page (web/site/index.html, web/site/app.js) that need no browser: the script and the page name the
  * same elements, every state and every reason has its text, and the files hold nothing that reaches anything but
- * the server of the demo or keeps audio. */
+ * the server of the demo and the bot check, or keeps audio. */
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -12,6 +12,7 @@ const FILES = Object.fromEntries(names.map((name) => [name, readFileSync(new URL
 const PAGE = FILES["index.html"];
 const APP = FILES["app.js"];
 const SERVER = "http://127.0.0.1:8001"; // a server on this machine, until M1b-05 has deployed one
+const WIDGET = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; // the script of the bot check
 const SPEC_07 = readFileSync(new URL("../../docs/spec/07-serving.md", import.meta.url), "utf8");
 
 /** The first group of every match of `pattern` in `text`. */
@@ -79,10 +80,20 @@ test("the text for visitors is Japanese and all of it is in index.html: the scri
   }
 });
 
-test("no file of the site reaches anything but the server, and none keeps or records audio", () => {
+test("before the box of consent, the page says that the start button loads Turnstile and contacts Cloudflare", () => {
+  const [terms] = section("available").split('id="consent"');
+  assert.match(terms, /<li>[^<]*会話を始める[^<]*Cloudflare 社の Turnstile[^<]*Cloudflare 社のサーバーと通信[^<]*<\/li>/);
+  assert.match(PAGE, /<\/section>\s*<!--[^>]*-->\s*<div id="bot" hidden><\/div>\s*<\/main>/); // below every state
+});
+
+test("no file of the site reaches anything but the server and the bot check, and none keeps or records audio", () => {
   for (const [name, text] of Object.entries(FILES)) {
     const addresses = all(text, /((?:https?:|wss?:)[^"'`\s]*|\/\/[a-z0-9.-]+\.[a-z]{2,})/gi);
-    assert.deepEqual(addresses, name === "app.js" ? [SERVER] : [], name);
+    assert.deepEqual(addresses, name === "app.js" ? [SERVER, WIDGET] : [], name);
+    // One script on the page, app.js, and one that app.js adds when it needs a token: that of the bot check, the
+    // one file that is not of the site.
+    const scripts = { "index.html": ["<script"], "app.js": ['createElement("script")'] };
+    assert.deepEqual(all(text, /(createElement\("script"\)|<script\b)/g), scripts[name] ?? [], name);
     absent(name, text, /@import|\burl\(|importScripts|\beval\b/); // other ways to load something
     absent(name, text, /MediaRecorder|localStorage|sessionStorage|indexedDB|\bcaches\b|cookie/); // ways to keep
     absent(name, text, /XMLHttpRequest|EventSource|RTCPeerConnection|sendBeacon/); // other ways to send
@@ -95,5 +106,8 @@ test("no file of the site reaches anything but the server, and none keeps or rec
   assert.deepEqual(all(PAGE, /<(img|iframe|audio|video|form|object|embed)\b/g), []);
   assert.deepEqual(all(APP, /addModule\("([^"]+)"\)/g), ["capture-worklet.js", "playout-worklet.js"]);
   assert.match(APP, new RegExp(`^const SERVER = "${SERVER}";$`, "m"));
+  assert.match(APP, /^const SITE_KEY = "";$/m); // no widget, until the owner has made one for the host of the page
+  assert.match(APP, new RegExp(`^const TURNSTILE = "${WIDGET.replace("?", "\\?")}";$`, "m"));
+  assert.deepEqual(all(APP, /\.src = ([^;]+);/g), ["TURNSTILE"]);
   assert.deepEqual(all(APP, /\$\{SERVER[^}]*\}(\/[a-z/]+)/g), ["/api/session", "/ws"]);
 });
