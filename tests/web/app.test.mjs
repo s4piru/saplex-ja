@@ -11,7 +11,7 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { END, hello, unpackAudio } from "../../web/site/protocol.js";
+import { AGENT, END, hello, packAudio, unpackAudio } from "../../web/site/protocol.js";
 
 const PAGE = readFileSync(new URL("../../web/site/index.html", import.meta.url), "utf8");
 const VECTORS = JSON.parse(readFileSync(new URL("../serve/protocol_vectors.json", import.meta.url), "utf8"));
@@ -57,6 +57,7 @@ const marked = (html, name) =>
 async function visit(t, answers, microphone, app = SITE) {
   const world = { now: 0, requests: [], sockets: [], micStopped: false, contextClosed: false };
   Object.assign(world, { contexts: [], meters: [element({}, { min: -60 }), element({}, { min: -60 })] });
+  Object.assign(world, { wired: [], played: [] }); // worklets connected to something, audio handed to the playout
   Object.assign(world, { scripts: [], head: [], resets: [] }); // script elements made and added, widgets reset
   delete globalThis.turnstile; // it comes with the script of the widget
   t.mock.method(performance, "now", () => world.now);
@@ -99,6 +100,7 @@ async function visit(t, answers, microphone, app = SITE) {
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices } });
   globalThis.AudioContext = class {
     state = "running";
+    destination = "loudspeaker";
     audioWorklet = { addModule: async () => {} };
     constructor(options) {
       world.contexts.push(options);
@@ -111,11 +113,14 @@ async function visit(t, answers, microphone, app = SITE) {
     }
   };
   globalThis.AudioWorkletNode = class {
-    port = { postMessage() {} };
+    port = { postMessage: (message) => world.played.push(message) };
     constructor(context, name) {
+      this.name = name;
       if (name === "capture") world.mic = (peak) => this.port.onmessage({ data: pcm(peak) });
     }
-    connect() {}
+    connect(to) {
+      world.wired.push([this.name, to]);
+    }
   };
   globalThis.WebSocket = class {
     static CONNECTING = 0;
@@ -252,7 +257,10 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   assert.deepEqual(packets(socket), [[1, 0, 0], [1, 1, 480], [1, 2, 960]]);
   assert.deepEqual(unpackAudio(socket.sent[2]).pcm, pcm(101));
   socket.onmessage({ data: JSON.stringify(TOKEN) });
+  socket.onmessage({ data: JSON.stringify({ ...TOKEN, frame: 8, kind: "pend", text: "<|pend|>" }) }); // not said
   assert.deepEqual([$("transcript").children, $("tokens").hidden], [[TOKEN.text], false]);
+  const cells = $("strip").children.map((cell) => [cell.dataset.kind, cell.textContent]);
+  assert.deepEqual(cells, [["content", TOKEN.text], ["pend", "<|pend|>"]]);
 
   world.buttons.find((button) => button.dataset.leave === "end").onclick();
   assert.equal(socket.sent.at(-1), END);
@@ -275,6 +283,22 @@ test("the last 20 s show the warning; the relay's `closed` shows its reason and 
   socket.onmessage({ data: JSON.stringify(CLOSED) });
   assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "deadline"]]);
   assert.deepEqual(socket.sent.map((data) => typeof data), ["string", "object", "object"]); // no `end` to the relay
+});
+
+test("the page plays every agent packet and shows whether the agent speaks", async (t) => {
+  const world = await visit(t, [{ id: "s14", state: "ready", ticket: "T" }]);
+  await start(world);
+  const socket = open(world, READY);
+  const agent = (seq, samples) => packAudio(AGENT, seq, 0, Int16Array.from(samples));
+  const says = () => ["listening", "speaking"].filter((id) => !world.$(id).hidden);
+  assert.deepEqual([socket.binaryType, world.wired], ["arraybuffer", [["playout", "loudspeaker"]]]);
+  assert.deepEqual(says(), ["listening"]);
+  socket.onmessage({ data: agent(0, [1, 1024, -1024]) }); // not beyond the level of speech
+  assert.deepEqual([world.played, says()], [[Int16Array.of(1, 1024, -1024)], ["listening"]]);
+  socket.onmessage({ data: agent(1, [0, -1025]) });
+  assert.deepEqual([world.played.length, says()], [2, ["speaking"]]);
+  socket.onmessage({ data: agent(2, [5]) });
+  assert.deepEqual([world.played.length, says(), shown(world)], [3, ["listening"], ["conversation"]]);
 });
 
 test("an AudioContext that stops before `ready` ends the session: no connection, and admission is told", async (t) => {
