@@ -13,7 +13,9 @@
   and 77.21 ms: one session meets the p95 and two meet the p99. Unpaced, all three meet both. Outside the stall
   of `0020-late-frame.md` the paced sessions are late by 0 to 109 ms in 180 s.
 - Derived in the same report: with a talker step of 14.5 ms (candidate D, M0-13) in the place of the authors' 7.4
-  to 7.6 ms, the paced p95 is 74.5 to 80.2 ms and the paced p99 79.6 to 87.7 ms.
+  to 7.6 ms, the paced p95 is 74.5 to 80.2 ms and the paced p99 79.6 to 87.7 ms, and the unpaced p95 is 68.01 to
+  73.82 ms: no session meets the p95, paced or not. Outside the stall the paced sessions would be late by 53 to
+  277 ms in 180 s, of the 340 ms.
 - Limits of that evidence: one day, hosts that differ by 6 ms at the median, a sampler running in the container,
   paced sessions 3.6 to 5.5 ms slower than unpaced ones for no known reason, and a codec that takes 23.5 to
   27.6 ms without CUDA graphs. The upstream weights are for the verification of M0 only (spec 08), so the
@@ -31,7 +33,9 @@
 
 Option 1, with the first measurement moved forward from M6-01 to M2-07. The gate keeps both numbers.
 
-- Three sessions with those disturbances do not show that 68 ms cannot be met: unpaced, the same engine meets it.
+- Three sessions with those disturbances do not show that 68 ms cannot be met: unpaced, the authors' engine with
+  their own talker meets it. With candidate D the derivation misses it unpaced too, but that is a derived number
+  on an engine whose codec runs without CUDA graphs, not a measurement of ours.
 - A looser gate would accept, before one number of our own engine exists, a frame in which candidate D leaves
   at most 5.5 ms below 80 ms at p95, and nothing on the slowest host. A bound relative to the upstream engine
   could not be checked after M0.
@@ -53,7 +57,9 @@ Option 1, with the first measurement moved forward from M6-01 to M2-07. The gate
 ## How to undo
 
 Change the two numbers in the gate of M6 (spec 00, the plan's sections 3 and 9.4, and in `tasks/tasks.json` the
-gate of M6 and "Done when" of M6-01, then `python scripts/render_guides.py`). Nothing else depends on them.
+gate of M6 and "Done when" of M6-01, then `python scripts/render_guides.py`). Then recompute the frame budget of
+spec 05, "Budgets next to the thinker": its 2.3 to 8.0 ms are the 68 ms minus the paced p95 of a frame without the
+talker's step (60.0 to 65.7 ms).
 
 ## Status
 
