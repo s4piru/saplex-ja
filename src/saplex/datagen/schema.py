@@ -63,7 +63,10 @@ class Record:
     @classmethod
     def from_json(cls, text: str):
         """The record that `to_json` wrote as `text`; ValueError naming the class and the field for anything else."""
-        data = json.loads(text)
+        try:
+            data = json.loads(text)
+        except ValueError as error:
+            raise ValueError(f"{cls.__name__}: no JSON ({error}), got {text:.60}") from None
         if type(data) is not dict:
             raise ValueError(f"{cls.__name__}: expected one JSON object, got {text:.60}")
         names = {field.name for field in fields(cls)}

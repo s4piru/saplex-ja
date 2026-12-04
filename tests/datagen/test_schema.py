@@ -114,7 +114,7 @@ def test_a_field_of_another_type_is_named(record, field):
 
 @pytest.mark.parametrize("text", ["[]", '"d3b-000123"', "null", "{", ""])
 def test_a_text_that_is_no_json_object_is_refused(text):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^DialogueMeta: "):
         DialogueMeta.from_json(text)
 
 
