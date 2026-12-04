@@ -32,16 +32,18 @@ def streaming(path, device):
 
 def encode(step, user, agent) -> tuple[np.ndarray, np.ndarray]:
     """The codes of the two channels, int16 [T, 8] each, from a new stream `step` (see `streaming`). The channels
-    hold the same whole number T of frames."""
+    hold the same whole number T of frames; the last call is filled up with silence, whose codes are dropped."""
     frames = len(user) // SAMPLES
     if len(user) != len(agent) or len(user) != frames * SAMPLES:
         raise ValueError(f"the channels have {len(user)} and {len(agent)} samples, not the same whole frames")
-    pcm = np.stack([user, agent]).astype(np.float32)
-    parts = [step(pcm[:, SAMPLES * at : SAMPLES * (at + CHUNK)]) for at in range(0, frames, CHUNK)]
+    calls = -(-frames // CHUNK)
+    pcm = np.zeros((2, calls * CHUNK * SAMPLES), np.float32)  # every call has one shape: the codec asks for it
+    pcm[:, : len(user)] = user, agent
+    parts = [step(pcm[:, SAMPLES * CHUNK * at : SAMPLES * CHUNK * (at + 1)]) for at in range(calls)]
     codes = np.concatenate(parts, axis=2).astype(np.int16)
-    if codes.shape != (2, CODEBOOKS, frames):
-        raise ValueError(f"the codec returned codes of shape {codes.shape} for {frames} frames")
-    return codes[0].T, codes[1].T
+    if codes.shape != (2, CODEBOOKS, calls * CHUNK):
+        raise ValueError(f"the codec returned codes of shape {codes.shape} for {calls * CHUNK} frames")
+    return codes[0, :, :frames].T, codes[1, :, :frames].T
 
 
 def tone(seconds=2.0) -> tuple[np.ndarray, np.ndarray]:

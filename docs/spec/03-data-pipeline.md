@@ -45,6 +45,15 @@ Arrays per record: `user_codes.npy` int16 [T, 8], `agent_codes.npy` int16 [T, 8]
 `label.npy` int32 [T], `cls.npy` uint8 [T] (0 ignore, 1 PAD, 2 word piece, 3 pause, 4 SS, 5 SE).
 Records are packed as WebDataset tar shards. Audio is kept for 5% of records and for all evaluation records.
 
+`saplex.datagen.encode.encode` gives the two channels of a timeline to Mimi as one stream of two, in calls of
+10 s, and returns the codes of each. `saplex.datagen.shards.write_shard(records, path, tone)` writes the files
+of a record as `<id>.meta.json`, `<id>.<array>.npy` and `<id>.audio.flac` (channel 0 the user, channel 1 the
+agent) and refuses an array that has not `meta.frames` rows or a value outside its type. The first sample of a
+shard, `_tone`, is the tone test: the codes of `encode.tone()`, a rising note on the user's channel and nothing
+on the agent's, made by the code that encodes the records. `read_shard(path)` gives the records back and raises
+if the shard does not start with a tone test whose silent channel (one row of codes in 80% of the frames) is
+the agent's.
+
 The three classes are `saplex.datagen.schema`. A record holds text, token IDs, times, counts and ids; audio and
 arrays stay in the files beside it. `to_json()` gives one line of JSON (ASCII, the fields in their order) and
 `from_json(text)` gives the record back, so a file of records has one line per record. A record is checked when

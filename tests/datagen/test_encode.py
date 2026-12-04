@@ -20,14 +20,14 @@ def test_encode_gives_each_channel_its_codes_in_calls_of_ten_seconds():
     user = np.repeat(np.arange(frames) / 1000, SAMPLES).astype(np.float32)
     agent = np.full(frames * SAMPLES, 0.5, np.float32)
     ours, theirs = encode(fake(calls), user, agent)
-    assert calls == [(2, CHUNK * SAMPLES), (2, CHUNK * SAMPLES), (2, 30 * SAMPLES)]
+    assert calls == [(2, CHUNK * SAMPLES)] * 3  # the last one filled up with silence
     assert ours.shape == theirs.shape == (frames, 8) and ours.dtype == theirs.dtype == np.int16
     assert ours[:, 0].tolist() == list(range(frames)) and np.all(theirs == 500)
     with pytest.raises(ValueError, match="not the same whole frames"):
         encode(fake([]), user, agent[:-SAMPLES])
     with pytest.raises(ValueError, match="not the same whole frames"):
         encode(fake([]), user[:-1], agent[:-1])
-    with pytest.raises(ValueError, match=r"codes of shape \(2, 8, 3\) for 280 frames"):
+    with pytest.raises(ValueError, match=r"codes of shape \(2, 8, 3\) for 375 frames"):
         encode(lambda pcm: np.zeros((2, 8, 1)), user, agent)
 
 
