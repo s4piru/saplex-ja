@@ -1,0 +1,405 @@
+"""Tests of the text generation without a model: typed texts stand for what the two models write, and two small
+tokenizers for theirs. The job itself (`run`) needs torch and is checked by `scripts/generate_text.py::check`."""
+
+import json
+import re
+import time
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from saplex.cloud import japanese
+from saplex.datagen import prompts, textgen
+from saplex.datagen.schema import KINDS, Utterance
+from saplex.datagen.textgen import Script
+
+ROOT = Path(__file__).resolve().parents[2]
+PERSONA = "あなたはサプです。"
+CHAT = {"<|im_start|>": 151_644, "<|im_end|>": japanese.END}
+SHIFT = 1000  # the small tokenizer of Gemma writes a character as its code point plus this
+# The vocabulary of the small thinker: one token per character, and あ once more in two tokens.
+TOKENS = {point: chr(point).encode() for point in (*range(0x20, 0xD800), *range(0xE000, 0x10000))}
+TOKENS |= {1: b"\xe3\x81", 2: b"\x82"}
+READINGS = {
+    "富士山": "フジサン",
+    "三千七百七十六メートル": "サンゼンナナヒャクナナジューロクメートル",
+    "三日": "ミッカ",
+}
+
+
+class Thinker:
+    """One id per character, and one for each of the two chat tokens."""
+
+    def __call__(self, text):
+        parts = re.split(r"(<\|im_start\|>|<\|im_end\|>)", text)
+        return {"input_ids": [i for part in parts for i in ([CHAT[part]] if part in CHAT else map(ord, part))]}
+
+    def decode(self, ids, skip_special_tokens, clean_up_tokenization_spaces):
+        assert not skip_special_tokens and not clean_up_tokenization_spaces
+        return b"".join(TOKENS[i] for i in ids).decode()
+
+
+class Gemma:
+    def apply_chat_template(self, messages, tokenize, add_generation_prompt, enable_thinking):
+        assert not tokenize and add_generation_prompt and not enable_thinking
+        return "<bos>" + "".join(f"{message['role']}\n{message['content']}\n" for message in messages)
+
+    def __call__(self, text, add_special_tokens):
+        assert not add_special_tokens and text.startswith("<bos>")
+        return {"input_ids": [textgen.BOS, *(ord(c) + SHIFT for c in text.removeprefix("<bos>"))]}
+
+    def decode(self, ids, skip_special_tokens):
+        assert skip_special_tokens
+        return "".join(chr(i - SHIFT) for i in ids if i >= SHIFT)
+
+
+def written(text, end=True) -> list[int]:
+    """The row that the small Gemma writes for `text`."""
+    return [ord(c) + SHIFT for c in text] + [textgen.TURN_END] * end
+
+
+def reply(text) -> list[int]:
+    """The row that the small thinker writes for `text`: it ends, and is filled as a batch fills it."""
+    return [*map(ord, text), japanese.END, japanese.PAD, japanese.PAD]
+
+
+class Models:
+    """`write` of `dialogues`: the typed rows of each step in their order, and the readings of READINGS."""
+
+    def __init__(self, user, agent):
+        self.rows, self.asked = {"user": list(user), "agent": list(agent)}, []
+
+    def __call__(self, step, prompts_):
+        self.asked.append((step, prompts_))
+        if step != "reading":
+            return [self.rows[step].pop(0) for _ in prompts_]
+        asks = [Gemma().decode(row, skip_special_tokens=True).partition("言葉：\n")[2] for row in prompts_]
+        return [written("".join(f"{word}：{READINGS[word]}\n" for word in ask.splitlines())) for ask in asks]
+
+
+def script(family, *kinds) -> Script:
+    return Script(family, prompts.PERSONAS[0], prompts.TOPICS[0], prompts.STYLES[0], list(kinds))
+
+
+def test_draw_gives_every_script_its_role_its_topic_and_its_kinds():
+    scripts = textgen.draw("run", 7, 200)
+    assert [s.family for s in scripts[:2]] == ["run-0000", "run-0001"] and len({s.family for s in scripts}) == 200
+    assert scripts == textgen.draw("run", 7, 200) and scripts[:50] == textgen.draw("run", 7, 50)
+    assert [s.kinds for s in scripts] != [s.kinds for s in textgen.draw("run", 8, 200)]
+    assert {len(s.kinds) for s in scripts} == {4, 5, 6, 7, 8}
+    assert all(s.kinds[0] != "short" and not s.turns for s in scripts)
+    assert all(
+        s.persona in prompts.PERSONAS and s.topic in prompts.TOPICS and s.style in prompts.STYLES for s in scripts
+    )
+    kinds = Counter(kind for s in scripts for kind in s.kinds[1:])
+    assert set(kinds) == set(prompts.KINDS) and kinds.most_common()[0][0] == "question"
+
+
+def test_utterance_is_the_text_before_the_end_of_the_turn():
+    assert textgen.utterance(Gemma(), written(" こんにちは。\n")) == "こんにちは。"
+    assert textgen.utterance(Gemma(), [*written("こんにちは。"), textgen.PAD, textgen.PAD]) == "こんにちは。"
+    # A thought block ends with its own token and is dropped, whatever stands in it.
+    thought = [*written("考え", end=False), textgen.CHANNEL_END, *written("はい。")]
+    assert textgen.utterance(Gemma(), thought) == "はい。"
+    assert textgen.utterance(Gemma(), written("")) == ""
+    assert textgen.utterance(Gemma(), written("こんにちは", end=False)) is None  # the limit cut it
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("えーと、三日前に引っ越したんですけど…", ""),
+        (None, "cut"),
+        ("", "empty"),
+        ("ABCを教えて", "characters"),
+        ("三つあります。\n一つ目は", "characters"),
+        ("5時に起きます。", "characters"),
+        ("(笑)そうですね。", "characters"),
+    ],
+)
+def test_user_utterance_is_kept_or_names_its_reason(text, reason):
+    assert textgen.user_reason(text) == reason
+    assert reason in ("", *textgen.USER_REASONS)
+
+
+def test_prompt_of_the_simulator_has_one_start():
+    ids = textgen.simulator_ids(
+        Gemma(), prompts.simulator(prompts.PERSONAS[0], prompts.TOPICS[0], prompts.STYLES[0], "question", [])
+    )
+    assert ids[0] == textgen.BOS and "最初の発話を書いてください。" in Gemma().decode(ids, skip_special_tokens=True)
+
+    class Twice(Gemma):
+        def __call__(self, text, add_special_tokens):
+            return {"input_ids": [textgen.BOS, *super().__call__(text, add_special_tokens)["input_ids"]]}
+
+    with pytest.raises(RuntimeError, match="2 <bos>"):
+        textgen.simulator_ids(Twice(), prompts.reading("三日後です。", ["三日後"]))
+
+
+def test_prompt_of_the_thinker_holds_the_ids_that_it_wrote():
+    tok = Thinker()
+    hello = Utterance("user", "こんにちは。", "コンニチワ", None, "statement", "")
+    assert textgen.prompt_ids(tok, PERSONA, [hello]) == tok(japanese.chat_prompt(PERSONA, "こんにちは。"))["input_ids"]
+    # あ in two tokens: tokenized again it would be one.
+    said = Utterance("agent", "あ、はい。", "アハイ", [1, 2, *map(ord, "、はい。")], "statement", "")
+    again = Utterance("user", "元気ですか？", "ゲンキデスカ", None, "question", "")
+    assert textgen.prompt_ids(tok, PERSONA, [hello, said, again]) == [
+        *tok(japanese.chat_prompt(PERSONA, "こんにちは。"))["input_ids"],
+        *said.token_ids,
+        *tok("<|im_end|>\n<|im_start|>user\n元気ですか？<|im_end|>\n<|im_start|>assistant\n")["input_ids"],
+    ]
+
+
+def test_read_asks_only_about_utterances_with_a_span():
+    asked = []
+
+    def ask(conversations):
+        asked.extend(conversations)
+        return ["富士山：ふじさん", "三日:ミッカ\nおまけ：オマケ", "三日：三日"]
+
+    displays = ["富士山は高いですね。", "ありがとうございます。", "三日前です。", "三日前でした。", "…", "WiFiです。"]
+    assert textgen.read(displays, ask) == [
+        ("フジサンワタカイデスネ", [("富士山", "フジサン", "フジヤマ")]),
+        ("アリガトーゴザイマス", []),
+        None,  # a line too many
+        None,  # no kana
+        None,  # nothing to say
+        None,  # a word that the dictionary cannot read
+    ]
+    assert asked == [prompts.reading(displays[n], [word]) for n, word in ((0, "富士山"), (2, "三日"), (3, "三日"))]
+    assert textgen.read(["ありがとうございます。"], None) == [("アリガトーゴザイマス", [])]  # nobody is asked
+
+
+def test_converse_writes_an_utterance_again_and_gives_a_script_up():
+    scripts = [script("a", "question", "short"), script("b", "question"), script("c", "question", "short")]
+    counts, calls = {"user": Counter(), "agent": Counter()}, []
+
+    def user(pending):
+        calls.append(("user", [s.family for s in pending]))
+        return ["cut" if s.family == "c" else Utterance("user", "はい。", "ハイ", None, "short", "") for s in pending]
+
+    def agent(pending):
+        calls.append(("agent", [s.family for s in pending]))
+        first = len(calls) == textgen.TRIES + 1  # the first call of the agent: the reply of b is written again
+        return [
+            "tokens" if first and s.family == "b" else Utterance("agent", "はい。", "ハイ", [1], "statement", "")
+            for s in pending
+        ]
+
+    textgen.converse(scripts, {"user": user, "agent": agent}, counts)
+    assert calls == [
+        ("user", ["a", "b", "c"]),
+        *[("user", ["c"])] * (textgen.TRIES - 1),  # c gets no utterance and ends there
+        ("agent", ["a", "b"]),
+        ("agent", ["b"]),
+        ("user", ["a"]),  # b has one exchange
+        ("agent", ["a"]),
+    ]
+    assert [len(s.turns) for s in scripts] == [4, 2, 0]
+    assert [textgen.finished(s) for s in scripts] == [True, True, False]
+    assert counts == {"user": {"kept": 3, "cut": textgen.TRIES}, "agent": {"kept": 3, "tokens": 1}}
+
+
+def test_dialogues_keep_the_ids_of_the_thinker_and_the_readings_of_the_generator():
+    scripts = [script("run-0000", "question", "trailing"), script("run-0001", "statement"), script("run-0002", "short")]
+    models = Models(
+        user=[
+            written("富士山の高さって、どのくらいでしたっけ？"),
+            written("ABCを教えて"),
+            written("どうも。"),
+            written("最近、よく眠れないんです。"),  # the second script again
+            written("あの、三日前に引っ越したばかりなんですけど…"),
+        ],
+        agent=[
+            [1, 2, *reply("、富士山は三千七百七十六メートルです。")],
+            reply("それは大変ですね。"),
+            reply("それは大変ですね。"),  # the same text twice in one batch: the first of the two is kept
+            reply("一つ目は、(かっこ)です。"),  # the third script again, and once more
+            reply("はい、どうも。"),
+            reply("お引っ越し、おつかれさまでした。何か困っていますか？"),
+        ],
+    )
+    counts, rejects, rows = textgen.dialogues(scripts, PERSONA, TOKENS, Thinker(), Gemma(), models)
+
+    first, second, third = scripts
+    assert [(turn.role, turn.display, turn.kind) for turn in first.turns] == [
+        ("user", "富士山の高さって、どのくらいでしたっけ？", "question"),
+        ("agent", "あ、富士山は三千七百七十六メートルです。", "statement"),
+        ("user", "あの、三日前に引っ越したばかりなんですけど…", "trailing"),
+        ("agent", "お引っ越し、おつかれさまでした。何か困っていますか？", "question"),
+    ]
+    assert [(turn.display, turn.kind) for turn in second.turns] == [
+        ("最近、よく眠れないんです。", "statement"),
+        ("それは大変ですね。", "statement"),
+    ]
+    assert [(turn.display, turn.kind) for turn in third.turns] == [
+        ("どうも。", "short"),
+        ("はい、どうも。", "statement"),
+    ]
+    turns = first.turns + second.turns + third.turns
+    assert all(turn.voice == "" and turn.kind in KINDS for turn in turns)
+    assert all(turn.token_ids is None for turn in turns if turn.role == "user")
+    # The saved ids are the ones that were written, without the end of the turn, and they spell the text.
+    assert first.turns[1].token_ids == [1, 2, *map(ord, "、富士山は三千七百七十六メートルです。")]
+    for turn in turns:
+        if turn.role == "agent":
+            assert b"".join(TOKENS[i] for i in turn.token_ids).decode() == turn.display
+            assert japanese.END not in turn.token_ids and japanese.PAD not in turn.token_ids
+    # The readings of the spans are the generator's (the dictionary reads 富士山 as フジヤマ).
+    assert first.turns[0].reading == "フジサンノタカサッテドノクライデシタッケ"
+    assert first.turns[1].reading == "アフジサンワサンゼンナナヒャクナナジューロクメートルデス"
+    assert first.turns[2].reading == "アノミッカマエニヒッコシタバカリナンデスケド"
+    assert second.turns[1].reading == "ソレワタイヘンデスネ"
+    assert rows == [
+        {"family": "run-0000", "turn": 0, "display": first.turns[0].display, "span": "富士山"}
+        | {"reading": "フジサン", "dictionary": "フジヤマ", "agree": False},
+        {"family": "run-0000", "turn": 1, "display": first.turns[1].display, "span": "富士山"}
+        | {"reading": "フジサン", "dictionary": "フジヤマ", "agree": False},
+        {"family": "run-0000", "turn": 1, "display": first.turns[1].display, "span": "三千七百七十六メートル"}
+        | {
+            "reading": READINGS["三千七百七十六メートル"],
+            "dictionary": READINGS["三千七百七十六メートル"],
+            "agree": True,
+        },
+        {"family": "run-0000", "turn": 2, "display": first.turns[2].display, "span": "三日"}
+        | {"reading": "ミッカ", "dictionary": "ミッカ", "agree": True},
+    ]
+    assert counts == {"user": {"kept": 4, "characters": 1}, "agent": {"kept": 4, "duplicate": 1, "list_or_bracket": 1}}
+    assert rejects == [
+        {"role": "user", "reason": "characters", "text": "ABCを教えて"},
+        {"role": "agent", "reason": "duplicate", "text": "それは大変ですね。"},
+        {"role": "agent", "reason": "list_or_bracket", "text": "一つ目は、(かっこ)です。"},
+    ]
+    # The second prompt of the thinker for the first script holds its first reply as it was written.
+    step, last = [asked for asked in models.asked if asked[0] == "agent"][-1]
+    assert step == "agent" and last == [textgen.prompt_ids(Thinker(), PERSONA, first.turns[:3])]
+    assert str(first.turns[1].token_ids)[1:-1] in str(last[0])
+
+
+def test_dialogues_stop_at_ids_that_do_not_decode_to_the_saved_text():
+    class Other(Thinker):
+        def decode(self, ids, skip_special_tokens, clean_up_tokenization_spaces):
+            return super().decode(ids, skip_special_tokens, clean_up_tokenization_spaces).replace("、", ",")
+
+    models = Models(user=[written("こんにちは。")], agent=[reply("はい、こんにちは。")])
+    with pytest.raises(RuntimeError, match="decode to 'はい,こんにちは。', saved as 'はい、こんにちは。'"):
+        textgen.dialogues([script("run-0000", "statement")], PERSONA, TOKENS, Other(), Gemma(), models)
+
+
+def test_dialogues_leave_a_script_unfinished_and_its_readings_out():
+    models = Models(user=[written("富士山が好きです。")], agent=[reply("(笑)") for _ in range(textgen.TRIES)])
+    scripts = [script("run-0000", "statement")]
+    counts, rejects, rows = textgen.dialogues(scripts, PERSONA, TOKENS, Thinker(), Gemma(), models)
+    assert [turn.role for turn in scripts[0].turns] == ["user"] and not textgen.finished(scripts[0])
+    assert counts == {"user": {"kept": 1}, "agent": {"list_or_bracket": textgen.TRIES}}
+    assert len(rejects) == textgen.TRIES and rows == []
+
+
+def test_save_writes_the_finished_scripts_one_utterance_a_line(tmp_path):
+    done, open_ = script("run-0000", "statement"), script("run-0001", "statement")
+    done.turns = [
+        Utterance("user", "こんにちは。", "コンニチワ", None, "statement", ""),
+        Utterance("agent", "はい。", "ハイ", [12399, 12356, 12290], "statement", ""),
+    ]
+    open_.turns = done.turns[:1]
+    rows = [{"family": "run-0000", "span": "富士山"}]
+    textgen.save(tmp_path, [done, open_], rows, {"run": "run"}, {"calls": []})
+    assert sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*")) == [
+        "readings.jsonl",
+        "record.json",
+        "result.json",
+        "scripts",
+        "scripts/run-0000.jsonl",
+    ]
+    lines = (tmp_path / "scripts" / "run-0000.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [Utterance.from_json(line) for line in lines] == done.turns
+    assert (tmp_path / "readings.jsonl").read_text(encoding="utf-8") == '{"family": "run-0000", "span": "富士山"}\n'
+    assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8")) == {"run": "run"}
+    assert json.loads((tmp_path / "record.json").read_text(encoding="utf-8")) == {"calls": []}
+
+
+def step(seconds, rows) -> dict:
+    return {"rows": rows, "seconds": seconds, "batch": 8, "peak": 130 * 2**30, "tokens": 40 * rows, "cut": 1}
+
+
+RESULT = {
+    "run": "20261204T010203Z",
+    "gpu": "NVIDIA H200",
+    "versions": {"torch": "2.8.0", "fugashi": "1.5.2"},
+    "gen": {"thinker": "26291f7", "simulator": "842da37", "code_rev": "abc1234"},
+    "seed": 0,
+    "memory": {"total": 140 * 2**30, "thinker": 59 * 2**30, "simulator": 58 * 2**30}
+    | {"host_thinker": 120 * 2**30, "host": 125 * 2**30},
+    "seconds": {"verify": 2.0, "thinker": 35.0, "simulator": 43.0, "job": 200.0},
+    "steps": {"user": step(50.0, 30), "agent": step(40.0, 25), "reading": step(10.0, 20)},
+    "counts": {"user": {"kept": 24, "cut": 2, "reading": 4}, "agent": {"kept": 20, "tokens": 3, "duplicate": 2}},
+    "dialogues": {"started": 4, "finished": 3, "exchanges": 17},
+    "readings": {"spans": 21, "agree": 15},
+    "calls": 61,
+}
+
+
+def test_estimate_scales_the_steps_and_keeps_the_rest():
+    assert textgen.estimate(RESULT, 4) == 200.0
+    assert textgen.estimate(RESULT, 50) == 100.0 + 100.0 * 50 / 4
+
+
+def test_render_writes_the_tables_of_the_report():
+    section = textgen.render(RESULT, 0.002, 50)
+    assert "Run `20261204T010203Z` on NVIDIA H200, seed 0, code `abc1234`: torch 2.8.0, fugashi 1.5.2." in section
+    assert "The job took 200 s, which is $0.40" in section
+    assert "GPU memory: 140.0 GiB, of which the thinker holds 59.0 GiB and the simulator 58.0 GiB." in section
+    assert "120.0 GiB up to the load of the thinker, 125.0 GiB over the job" in section
+    assert "| User utterances (Gemma) | 50.0 | 30 | 8 | 1200 | 24 | 1 | 130.0 |\n" in section
+    assert "| Agent replies (thinker) | 40.0 | 25 | 8 | 1000 | 25 | 1 | 130.0 |\n" in section
+    assert "| Kept (the acceptance rate) | 24 (80.0%) | 20 (80.0%) |\n" in section
+    assert "| Not kept: `cut` | 2 (6.7%) |  |\n" in section
+    assert "| Not kept: `duplicate` |  | 2 (8.0%) |\n" in section
+    assert "| Not kept: `reading` | 4 (13.3%) | 0 (0.0%) |\n" in section
+    assert "| Dialogues finished | 3 |\n" in section and "| Of these, read like the dictionary | 15 |\n" in section
+    assert section.endswith("the full run (50 dialogues) takes about 1350 s, which is $2.70.\n")
+    assert "the full run" not in textgen.render(RESULT, 0.002)
+    # A run with stand-ins writes nothing that is kept, and no step of the agent.
+    empty = RESULT | {"gpu": None, "steps": {"user": step(1.0, 4), "agent": {}, "reading": {}}}
+    empty |= {"counts": {"user": {"cut": 4}, "agent": {}}}
+    section = textgen.render(empty, 0.0)
+    assert "on a CPU, with stand-ins for both models" in section and "Agent replies" not in section
+    assert "| Kept (the acceptance rate) | 0 (0.0%) | 0 (0.0%) |\n" in section
+
+
+@pytest.mark.parametrize("heading", ["## Smoke run", "## Results"])
+def test_the_report_has_the_sections_that_the_job_fills(heading):
+    report = (ROOT / "docs" / "reports" / "M1-02-textgen.md").read_text(encoding="utf-8")
+    assert report.count(heading + "\n") == 1
+    assert japanese.fill(report, heading, "New.\n").count("New.\n") == 1
+
+
+def test_generate_job_takes_its_attempt_before_anything_is_loaded(tmp_path, monkeypatch):
+    script_ = pytest.importorskip("generate_text")  # needs the extra `cloud`, which make setup does not install
+    calls = []
+    monkeypatch.setattr(script_.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(script_, "runs", SimpleNamespace(commit=lambda: None))
+    monkeypatch.setattr(script_.textgen, "run", lambda *args: calls.append(args) or {"run": "run2"})
+    with pytest.raises(TimeoutError):
+        script_.generate_job.local("run1", time.time() - 1, PERSONA, "abc1234", 8, 0)
+    assert calls == [] and (tmp_path / "M1-02" / "run1" / "attempt").exists()
+    deadline = time.time() + 60
+    assert script_.generate_job.local("run2", deadline, PERSONA, "abc1234", 8, 3) == {"run": "run2"}
+    (out, _, *rest), lock = calls[0], "/root/locks/models.json"
+    assert out == tmp_path / "M1-02" / "run2" and rest == [deadline, lock, PERSONA, "abc1234", 8, 3, False]
+    with pytest.raises(RuntimeError, match="attempted before"):
+        script_.generate_job.local("run2", deadline, PERSONA, "abc1234", 8, 3)
+    assert len(calls) == 1
+
+
+def test_the_image_of_the_script_installs_the_extras_thinker_and_textgen():
+    script_ = (ROOT / "scripts" / "generate_text.py").read_text(encoding="utf-8")
+    project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    declared = [
+        re.findall(r'"([^"]+)"', project.partition(f"{extra} = [")[2].partition("]")[0])
+        for extra in ("thinker", "textgen")
+    ]
+    pins = re.findall(r'"([A-Za-z_-]+==[0-9.]+)"', script_)
+    assert pins and pins == declared[0] + declared[1]

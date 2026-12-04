@@ -408,6 +408,11 @@ Constraints inherited from the authors' implementation: one conversation per pro
 | Agent replies | **The frozen Qwen3-Omni thinker itself** (text input) | The Japanese persona is the system prompt; temperature 0.7 / top-p 0.9 [Inferred]. **Save the generated token IDs.** One persona is used for every stage (the paper's barge-in and backchannel runs use slightly different wording) |
 | Backchannel positions | Rules plus an LLM | Mark candidates at clause ends (-te, -kedo, -node, -tara) |
 
+Decided for the first job (M1-02, `docs/decisions/0028-text-generation-job.md`): the thinker samples without a
+top-k cut and under the content mask; Gemma samples as its model card says (temperature 1.0, top-p 0.95, top-k 64);
+30 topics, 10 personas and 3 registers are typed in `saplex.datagen.prompts` for the dry run, the 500 topics and
+the second LLM are not written yet; readings of numbers, dates and names are asked of Gemma and checked by form.
+
 Mix of user utterances (config values):
 
 | Type | Share | Example | Correct agent behavior |
