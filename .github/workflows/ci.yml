@@ -8,8 +8,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true  # third_party/awaken, read-only, for the marker `upstream`
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: make setup
       - run: make check
+      # Invariant I12 of spec 02: our grammar against the authors' state machine. torch (CPU wheel) is installed
+      # after `make check`, so that the default run stays the one of `make setup`.
+      - run: python -m pip install -e ".[upstream]" --extra-index-url https://download.pytorch.org/whl/cpu
+      - run: pytest -m upstream
