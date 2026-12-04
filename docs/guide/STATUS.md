@@ -23,7 +23,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1-02 | Text generation with saved token IDs | M1-01 | done | #60 |
 | M1-03 | TTS bake-off | M1-01 | done | #61 |
 | M1-04 | TTS synthesis and voice bank | M1-03 | done | #63 |
-| M1-05 | Alignment and token onsets | M1-04, M0-06 | todo | |
+| M1-05 | Alignment and token onsets | M1-04, M0-06 | done | #66 |
 | M1-06 | Stream building on real timings | M1-05, M0-04 | todo | |
 | M1-07 | Timeline composer | M1-06 | todo | |
 | M1-08 | Mimi encoding, shards and reader | M1-07 | todo | |
