@@ -321,6 +321,23 @@ def test_the_origins_of_the_setting_and_no_other_may_call(monkeypatch, store, or
         assert stack.call("GET", "/api/session/nobody", origin=origin) == (403, {"reason": "origin"})
 
 
+@pytest.mark.parametrize("name", gateway.SECRETS)
+def test_a_gateway_with_an_empty_secret_does_not_start(monkeypatch, store, name):
+    with pytest.raises(ValueError, match=f"the secret {name} is empty"):
+        Stack(monkeypatch, store, env={**ENV, name: ""})
+
+
+@pytest.mark.parametrize("value", ["ws-made-up\n", "ws-made-up\r\n", " ws-made-up", "ws made-up", ""])
+def test_a_proxy_token_that_is_not_one_word_is_refused_without_its_value(monkeypatch, store, value):
+    for name in ("SAPLEX_WORKER_KEY", "SAPLEX_WORKER_SECRET"):
+        with pytest.raises(ValueError) as error:
+            gateway.proxy_token({**ENV, name: value})
+        assert str(error.value) == "SAPLEX_WORKER_KEY or SAPLEX_WORKER_SECRET is empty or has white space in it"
+    with pytest.raises(ValueError, match="has white space in it"):
+        Stack(monkeypatch, store, env={**ENV, "SAPLEX_WORKER_SECRET": "ws-made-up\n"})
+    assert gateway.proxy_token(ENV) == {"Modal-Key": "wk-made-up", "Modal-Secret": "ws-made-up"}
+
+
 def test_a_deployment_that_sets_nothing_is_closed(monkeypatch, store):
     secrets = {name: ENV[name] for name in gateway.SECRETS}
     stack = Stack(monkeypatch, store, env={**gateway.SETTINGS, **secrets, "SAPLEX_ORIGINS": ORIGIN})

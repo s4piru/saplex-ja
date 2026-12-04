@@ -461,7 +461,9 @@ that sets nothing runs the fake engine and admits nobody.
 | `SAPLEX_CLIENT_HEADER` | `x-forwarded-for` | the header in which the proxy of the provider names the address of the visitor |
 
 A secret is read by its name from the secret store of the provider (the Modal Secret `saplex-demo`), and its value
-is never logged or printed.
+is never logged or printed. The gateway does not start with a secret that is empty, with a proxy token that has
+white space in it, or with a connection string that the driver cannot open: the error names the secret or the
+class of the driver's error, never a value.
 
 | Secret | Use |
 |---|---|

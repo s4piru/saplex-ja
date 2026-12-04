@@ -88,7 +88,7 @@ def containers() -> set:
 
 
 def worker(url: str, engine: str) -> list:
-    token = {"Modal-Key": os.environ["SAPLEX_WORKER_KEY"], "Modal-Secret": os.environ["SAPLEX_WORKER_SECRET"]}
+    token = gateway.proxy_token(os.environ)
     before = containers()
     status = ask("GET", url, {})[0]
     ok = [check(status == 401, f"a request without a proxy token is answered with {status} (401: refused)")]

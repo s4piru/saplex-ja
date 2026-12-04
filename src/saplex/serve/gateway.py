@@ -64,8 +64,11 @@ def build(environ, db, worker: str, engine, revision: str, usd_per_second: Fract
     cold_s          the seconds that the worker may take to start: a lease has them, the 60 s of a ticket and the
                     180 s of a session
     """
+    for name in SECRETS:
+        if not environ[name]:  # an empty salt, for one, would let a reader of the store find the addresses
+            raise ValueError(f"the secret {name} is empty")
     origins = frozenset(filter(None, environ["SAPLEX_ORIGINS"].split(",")))
-    token = {"Modal-Key": environ["SAPLEX_WORKER_KEY"], "Modal-Secret": environ["SAPLEX_WORKER_SECRET"]}
+    token = proxy_token(environ)
     cents = 100 * float(usd_per_second)
 
     def cost(seconds: float) -> int:
@@ -118,6 +121,16 @@ def build(environ, db, worker: str, engine, revision: str, usd_per_second: Fract
         ended=ended,
     )
     return route(admission, relay, lambda: ledger.reap(now()), environ["SAPLEX_CLIENT_HEADER"].lower().encode())
+
+
+def proxy_token(environ) -> dict:
+    """Return the headers that open the worker: the proxy token of the secrets, refused if it is not one word."""
+    key, secret = environ["SAPLEX_WORKER_KEY"], environ["SAPLEX_WORKER_SECRET"]
+    if [key] != key.split() or [
+        secret
+    ] != secret.split():  # the HTTP client quotes a value with a line end in its error
+        raise ValueError("SAPLEX_WORKER_KEY or SAPLEX_WORKER_SECRET is empty or has white space in it")
+    return {"Modal-Key": key, "Modal-Secret": secret}
 
 
 class _Serial:

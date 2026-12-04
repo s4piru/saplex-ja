@@ -7,6 +7,7 @@ so the ledger runs on the adapter as it does in its own tests.
 
 import sqlite3
 import sys
+import traceback
 
 import pytest
 from test_ledger import LEASE_S, T0, at
@@ -118,3 +119,26 @@ def test_connect_opens_the_database_of_the_dsn_without_prepared_statements_and_w
     db = store_module.connect("postgresql://ledger.example/demo")
     assert isinstance(db, Postgres)
     assert asked == [("postgresql://ledger.example/demo", {"prepare_threshold": None, "connect_timeout": 5})]
+
+
+def test_a_connection_string_that_the_driver_refuses_is_not_quoted_in_the_error(monkeypatch):
+    class Psycopg:
+        class Error(Exception):
+            pass
+
+        class ProgrammingError(Error):
+            pass
+
+        @staticmethod
+        def connect(dsn, **how):  # as libpq does for a string that it cannot read
+            raise Psycopg.ProgrammingError(f'missing "=" after "{dsn}" in connection info string')
+
+    monkeypatch.setitem(sys.modules, "psycopg", Psycopg)
+    dsn = "'postgresql://owner:PASSWORD-123@ledger.example/demo'"  # pasted with its quotes
+    with pytest.raises(RuntimeError) as error:
+        store_module.connect(dsn)
+    assert str(error.value) == "the store of the ledger cannot be opened: ProgrammingError"
+    try:
+        raise RuntimeError("the server ended before it listened") from error.value  # as the Modal app reports it
+    except RuntimeError as outer:
+        assert "PASSWORD" not in "".join(traceback.format_exception(outer))

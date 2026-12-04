@@ -44,8 +44,15 @@ def connect(dsn: str) -> Postgres:
     """Return the store at `dsn`, the connection string of the database.
 
     No statement is prepared on the server, so the pooled address of a provider works as its direct one does, and
-    an attempt to connect ends after 5 s: the relay calls the ledger on the event loop of the gateway.
+    an attempt to connect ends after 5 s: the relay calls the ledger on the event loop of the gateway. An error of
+    the driver is raised by the name of its class alone: its text can quote `dsn`, and the password with it.
     """
     import psycopg
 
-    return Postgres(lambda: psycopg.connect(dsn, prepare_threshold=None, connect_timeout=5))
+    def open_():
+        try:
+            return psycopg.connect(dsn, prepare_threshold=None, connect_timeout=5)
+        except psycopg.Error as error:
+            raise RuntimeError(f"the store of the ledger cannot be opened: {type(error).__name__}") from None
+
+    return Postgres(open_)
