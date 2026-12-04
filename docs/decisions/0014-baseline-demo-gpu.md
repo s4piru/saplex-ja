@@ -32,8 +32,9 @@
 
 ## Consequences
 
-- Spec 07, cost model: the baseline demo runs on the A10. `design-plan.md`: the worker in the diagram of 9.1, the
-  sentence under it and the row of the demo stack in 10.1 name the A10. M1b-05 builds the worker for it.
+- Spec 07, cost model: the baseline demo runs on the A10. `design-plan.md` names the A10 in five places: the
+  summary, the row of M1b in the milestone table, the worker in the diagram of 9.1, the sentence under it and the
+  row of the demo stack in 10.1. M1b-05 builds the worker for it.
 - The spending table of the plan still counts 20 hours of demo development on the L4; on the A10 they cost $5
   more, inside the planned spend of M1b-05 ($15) and M1b-07 ($20).
 - How long the model speaks into silence stays unknown until M1b-07.
