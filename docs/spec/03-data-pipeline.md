@@ -197,6 +197,15 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Agent backchannel (4b) | on 20 to 40 s user monologues, 0.1 to 0.5 s after 40 to 60% of clause ends; SE, EPAD, 1 to 2 tokens, SS |
 | Room tone | 3b: -75 to -45 dBFS; 4a/4b: -78 to -63 dBFS, colored noise |
 
+`saplex.datagen.timeline.compose(dialogue, rng, cfg, spec)` lays the turns of a stage-3 dialogue (user and agent
+in turn, no overlap) on the two channels and the frames: the lead-in, a thinking pause where a user utterance
+has a place for one, SE `se_offset` frames behind the frame in which the user's speech ends, the agent's clip
+where the stream of its turn says (the turn moves as a whole), the next user utterance behind the end of the
+agent's speech, and the room tone on the user's channel. It returns a `Timeline`: the two channels (`frames` x
+1,920 samples), `label`, `fed`, `cls`, the events and the level of the room tone. `cfg` is the table of
+`configs/data/timeline.toml` (TOML, read with the standard library; decision 0033). The rows of the table
+above for 4a and 4b are not in the composer yet.
+
 ## Barge-in on the data side
 
 1. Fix the audio facts first: user start `u0`, cut time `c`. Move `c` to a group boundary if one lies in range;

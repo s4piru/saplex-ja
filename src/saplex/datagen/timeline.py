@@ -1,0 +1,109 @@
+"""The two channels and the agent stream of one dialogue (docs/spec/03-data-pipeline.md, "Timeline rules").
+
+`compose` lays the clips of the turns on a timeline at 24 kHz, the user's on one channel and the agent's on the
+other, and the stream of every agent turn (`saplex.datagen.streams.build_stream`) on the frames. A turn of the
+agent is moved as a whole: its SE goes `se_offset` frames behind the end of the user's speech, and its clip starts
+where its stream says. This is the dialogue of stage 3: nobody speaks while the other one does.
+"""
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from saplex.stream import IGNORE
+
+RATE = 24000  # Hz
+SAMPLES = 1920  # of one frame
+TRAILING = {"trailing"}  # the kinds of a user utterance whose end is not clear; SE waits longer behind them
+HUM = (50.0, 60.0, 100.0, 120.0)  # Hz of the mains hum in three of ten room tones
+
+
+@dataclass
+class Turn:
+    role: str  # "user" | "agent"
+    kind: str  # of the utterance (`Utterance.kind`)
+    pcm: np.ndarray  # the clip, mono at 24 kHz
+    speech: tuple[float, float]  # s in the clip: the start of the first word and the end of the last
+    stream: tuple | None = None  # agent: what `build_stream` returned for the clip
+    cut: float | None = None  # user: s in the clip at which a thinking pause may be put
+
+
+@dataclass
+class Timeline:
+    user: np.ndarray  # float32, `frames` x SAMPLES samples
+    agent: np.ndarray
+    label: list[int]
+    fed: list[int]
+    cls: list[int]
+    events: list[dict]  # as `DialogueMeta.events`
+    noise_dbfs: float
+
+    @property
+    def frames(self) -> int:
+        return len(self.label)
+
+
+def room_tone(samples, rng, low, high) -> tuple[np.ndarray, float]:
+    """`samples` samples of a room tone and its level in dBFS, drawn between `low` and `high`: noise with a
+    spectrum of 1/f^beta (beta from 0, white, to 2.5), in three of ten cases with a mains hum."""
+    level, beta = rng.uniform(low, high), rng.uniform(0.0, 2.5)
+    length = min(samples, 4 * RATE)  # a texture of four seconds, repeated
+    spectrum = np.fft.rfft(rng.standard_normal(length))
+    freqs = np.fft.rfftfreq(length, 1.0 / RATE)
+    freqs[0] = freqs[1]
+    tone = np.resize(np.fft.irfft(spectrum / freqs ** (beta / 2.0), length), samples)
+    tone /= np.sqrt(np.mean(tone**2))
+    if rng.random() < 0.3:
+        tone += rng.uniform(0.15, 0.6) * np.sin(2 * np.pi * rng.choice(HUM) * np.arange(samples) / RATE)
+        tone /= np.sqrt(np.mean(tone**2))
+    return (tone * 10.0 ** (level / 20.0)).astype(np.float32), float(level)
+
+
+def compose(dialogue, rng, cfg, spec) -> Timeline:
+    """The timeline of `dialogue`, turns of the user and of the agent in turn, the user first.
+
+    `rng` is a numpy Generator and `cfg` the table of `configs/data/timeline.toml`. The room tone lies on the
+    user's channel. The events are `user_turn` (`start_f`, `end_f`, `kind`, `pause`: the frames of a thinking
+    pause) and `agent_turn` (`se_f`, `first_tok_f`, `ss_f`, `yielded`).
+    """
+    clips, rows, events = {"user": [], "agent": []}, [], []
+    at = round(rng.uniform(*cfg["lead_in_s"]) * RATE)  # the sample at which the user speaks next
+    for turn in dialogue:
+        start, end = (round(second * RATE) for second in turn.speech)
+        if turn.role == "user":
+            at, pcm, pause = max(0, at - start), turn.pcm, []  # from here on: the sample at which the clip starts
+            if turn.cut is not None and rng.random() < cfg["thinking_pause"]["prob"]:
+                cut, gap = round(turn.cut * RATE), round(rng.uniform(*cfg["thinking_pause"]["dur_s"]) * RATE)
+                pcm = np.concatenate([pcm[:cut], np.zeros(gap, pcm.dtype), pcm[cut:]])
+                pause, end = [[(at + cut) // SAMPLES, (at + cut + gap) // SAMPLES]], end + gap
+            clips["user"].append((at, pcm))
+            heard = (at + end) // SAMPLES  # the frame in which the user's speech ends
+            events.append(
+                {"type": "user_turn", "start_f": (at + start) // SAMPLES, "end_f": heard} | {"kind": turn.kind}
+            )
+            events[-1]["pause"] = pause
+            low, middle, high = cfg["se_offset"]["trailing" if turn.kind in TRAILING else "clear"]
+            se = heard + round(rng.triangular(low, middle, high))
+        else:
+            label, fed, cls, stats = turn.stream
+            rows += [(se + k, *row) for k, row in enumerate(zip(label, fed, cls, strict=True))]
+            clip = (se + stats["clip"]) * SAMPLES
+            clips["agent"].append((clip, turn.pcm))
+            events.append({"type": "agent_turn", "se_f": se, "first_tok_f": se + 2, "ss_f": se + len(label) - 1})
+            events[-1]["yielded"] = False
+            gaps = cfg["user_gap_s"]
+            gap = rng.uniform(*gaps["long" if rng.random() < gaps["long_prob"] else "usual"])
+            at = max(clip + end, (se + len(label)) * SAMPLES) + round(gap * RATE)
+    ends = [start + len(pcm) for channel in clips.values() for start, pcm in channel]
+    frames = math.ceil((max(ends) + cfg["tail_s"] * RATE) / SAMPLES)
+    user, agent = (np.zeros(frames * SAMPLES, np.float32) for _ in range(2))
+    for channel, placed in ((user, clips["user"]), (agent, clips["agent"])):
+        for start, pcm in placed:
+            channel[start : start + len(pcm)] += pcm
+    tone, level = room_tone(len(user), rng, *cfg["room_tone_dbfs"]["stage3b"])
+    label, fed, cls = [spec.pad] * frames, [spec.pad] * frames, [1] * frames
+    label[0], fed[0], cls[0] = IGNORE, spec.ss, 0
+    for frame, y, x, c in rows:
+        label[frame], fed[frame], cls[frame] = y, x, c
+    return Timeline(user + tone, agent, label, fed, cls, events, level)
