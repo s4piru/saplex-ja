@@ -13,6 +13,7 @@ const PAGE = readFileSync(new URL("../../web/site/index.html", import.meta.url),
 const VECTORS = JSON.parse(readFileSync(new URL("../serve/protocol_vectors.json", import.meta.url), "utf8"));
 const [READY, TOKEN, CLOSED] = VECTORS.server_control;
 const API = "http://127.0.0.1:8001/api/session";
+const NONE = new TypeError("Failed to fetch"); // what `fetch` gives the page when no answer came that it may read
 let visits = 0;
 
 /** An element of the page, as far as app.js looks at one. */
@@ -35,7 +36,9 @@ const marked = (html, name) =>
     element({ [name]: value }, { hidden: Boolean(hidden) }),
   );
 
-/** A browser that has loaded the page. `answers` are those of admission, in order; `microphone` is getUserMedia. */
+/** A browser that has loaded the page. `answers` are those of admission, in order: NONE for a request without an
+ * answer, a SyntaxError for an answer that is not JSON, a promise for an answer that comes when the test says.
+ * `microphone` is getUserMedia. */
 async function visit(t, answers, microphone) {
   const world = { now: 0, requests: [], sockets: [], micStopped: false, contextClosed: false };
   t.mock.method(performance, "now", () => world.now);
@@ -105,11 +108,31 @@ async function visit(t, answers, microphone) {
   };
   globalThis.fetch = async (url, { method, body }) => {
     world.requests.push([method, url, body]);
-    return { json: async () => answers.shift() };
+    const answer = await answers.shift();
+    if (answer === NONE) throw answer;
+    return {
+      async json() {
+        if (answer instanceof SyntaxError) throw answer;
+        return answer;
+      },
+    };
   };
   await import(`../../web/site/app.js?visit=${(visits += 1)}`);
   return world;
 }
+
+/** The waits of the page between two requests, as [ms, the function that ends the wait], instead of the clock. */
+function timers(t) {
+  const waits = [];
+  t.mock.method(globalThis, "setTimeout", (resume, ms) => waits.push([ms, resume]));
+  return waits;
+}
+
+/** Let the page run until it waits for the clock, the widget or the visitor. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+/** The bodies of the POSTs that the page has sent. */
+const posts = (world) => world.requests.filter(([method]) => method === "POST").map(([, , body]) => JSON.parse(body));
 
 /** A mic packet of the capture worklet with one sample at `peak`. */
 const pcm = (peak) => Int16Array.from({ length: 480 }, (_, i) => (i === 7 ? peak : i % 5));
@@ -245,12 +268,12 @@ for (const [answer, state] of [
     await start(world);
     assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, state]);
     assert.deepEqual(world.sockets, []);
+    assert.equal(posts(world).length, 1); // an answer of admission is final: the POST is not sent again
   });
 }
 
 test("a session that waits shows its place and asks every 2 s; a mic packet from the relay ends it", async (t) => {
-  const waits = []; // of the page between two questions: [ms, the function that ends the wait]
-  t.mock.method(globalThis, "setTimeout", (resume, ms) => waits.push([ms, resume]));
+  const waits = timers(t);
   const world = await visit(t, [
     { id: "s5", state: "queued", position: 2 },
     { id: "s5", state: "queued", position: 1 },
@@ -258,7 +281,6 @@ test("a session that waits shows its place and asks every 2 s; a mic packet from
     { id: "s5", state: "ready", ticket: "T5" },
   ]);
   const started = start(world);
-  const settle = () => new Promise((resolve) => setImmediate(resolve));
   await settle();
   assert.deepEqual([shown(world), world.$("position").textContent, world.requests.length], [["queued"], 2, 1]);
   assert.equal(waits[0][0], 2000);
@@ -303,3 +325,86 @@ test("the page ends a session that the relay has not closed 3 s after its deadli
   assert.deepEqual([packets(socket).length, socket.sent.at(-1)], [1, END]);
   assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "connection"]]);
 });
+
+test("while the gateway does not answer, the POST goes again every 2 s with its key and starting shows", async (t) => {
+  const waits = timers(t);
+  const world = await visit(t, [
+    NONE,
+    NONE,
+    { id: "s8", state: "queued", position: 1 },
+    { id: "s8", state: "ready", ticket: "T8" },
+  ]);
+  const started = start(world);
+  await settle();
+  assert.deepEqual([shown(world), world.requests.length, waits.length], [["starting"], 1, 1]);
+  waits[0][1]();
+  await settle();
+  assert.deepEqual([shown(world), world.requests.length, waits.length], [["starting"], 2, 2]);
+  waits[1][1]();
+  await settle();
+  assert.deepEqual([shown(world), world.requests.length, world.sockets], [["queued"], 3, []]);
+  waits[2][1]();
+  await started;
+  const [first, ...others] = posts(world);
+  assert.match(first.key, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(others, [first, first]); // the same request key: admission answers them with one session
+  assert.deepEqual(world.requests[3], ["GET", `${API}/s8`, undefined]);
+  assert.deepEqual(waits.map(([ms]) => ms), [2000, 2000, 2000]);
+  assert.deepEqual([open(world).sent, shown(world), world.micStopped], [[hello("T8")], ["starting"], false]);
+});
+
+test("a gateway that never answers: 31 POSTs with one key, 2 s apart, then the page ends as connection", async (t) => {
+  const waits = timers(t);
+  const world = await visit(t, Array(40).fill(NONE));
+  const started = start(world);
+  for (let sent = 1; sent <= 30; sent += 1) {
+    await settle();
+    assert.deepEqual([world.requests.length, waits.length, shown(world)], [sent, sent, ["starting"]]);
+    waits.at(-1)[1]();
+  }
+  await started;
+  assert.deepEqual([world.requests.length, new Set(world.requests.map(String)).size], [31, 1]);
+  assert.deepEqual([waits.length, new Set(waits.map(([ms]) => ms))], [30, new Set([2000])]);
+  assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "connection"]]);
+  assert.deepEqual(world.sockets, []);
+});
+
+test("an answer with a status that is not JSON is not asked for again: the page ends as connection", async (t) => {
+  const waits = timers(t);
+  const world = await visit(t, [new SyntaxError("Unexpected token '<'"), { id: "s9", state: "ready", ticket: "T" }]);
+  await start(world);
+  assert.deepEqual([world.requests.length, waits, shown(world)], [1, [], ["ended", "connection"]]);
+});
+
+test("a visitor who cancels while the gateway does not answer sends nothing more", async (t) => {
+  const waits = timers(t);
+  const world = await visit(t, [NONE, { id: "s10", state: "ready", ticket: "T" }]);
+  const started = start(world);
+  await settle();
+  assert.deepEqual(shown(world), ["starting"]);
+  world.buttons.find((button) => button.dataset.leave === "cancelled").onclick();
+  assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "cancelled"]]);
+  waits[0][1]();
+  await started;
+  assert.deepEqual([world.requests.length, world.sockets, shown(world)], [1, [], ["ended", "cancelled"]]);
+});
+
+for (const [end, answer, sent] of [
+  ["without an answer, nothing more is sent", NONE, ["POST", "POST"]],
+  ["with a session, the session is given up", { id: "s13", state: "starting" }, ["POST", "POST", "DELETE"]],
+]) {
+  test(`a visitor who cancels while a POST is on its way: when it ends ${end}`, async (t) => {
+    const waits = timers(t);
+    const second = Promise.withResolvers();
+    const world = await visit(t, [NONE, second.promise, {}]);
+    const started = start(world);
+    await settle();
+    waits[0][1]();
+    await settle();
+    world.buttons.find((button) => button.dataset.leave === "cancelled").onclick();
+    second.resolve(answer);
+    await started;
+    assert.deepEqual([world.requests.map(([method]) => method), waits.length], [sent, 1]);
+    assert.deepEqual([world.sockets, shown(world)], [[], ["ended", "cancelled"]]);
+  });
+}

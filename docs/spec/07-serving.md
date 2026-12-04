@@ -286,7 +286,7 @@ admission and the relay, whose address is a constant of `app.js`.
 |---|---|
 | `available` | explains, asks for consent, then checks the microphone on the device: a level meter, and the start button once a mic packet has a sample beyond ±1024, the level that the relay takes for speech. Nothing has left the device so far |
 | `queued` | has a session that waits for the slot: it shows the position and asks admission every 2 s |
-| `starting` | has a session that holds the slot: the engine starts, then the page connects to the relay and says `hello` |
+| `starting` | has a session that holds the slot: the engine starts, then the page connects to the relay and says `hello`. Also while its POST has no answer yet (see "A POST without an answer") |
 | `conversation` | from `ready` on: it sends every mic packet as it is captured and plays the agent packets. It shows the engine and its revision, the time left (with a warning for the last 20 s), whether the agent speaks, the text of the agent and the strip of its tokens |
 | `ended` | a session or a wait is over; a text gives the reason: one of `closed`, or `cancelled`, `suspended` and `connection` of the page itself |
 | `closed` | admission has refused; a text gives the reason |
@@ -305,6 +305,14 @@ admission and the relay, whose address is a constant of `app.js`.
   does a relay that has not closed the session 3 s after the deadline of `ready`: the page keeps that time itself, so
   that the microphone does not stay open when the relay hangs.
 - **A hidden tab** ends nothing: the page goes on asking, sending and playing.
+- **A POST without an answer.** While the gateway has no container, the proxy of the provider answers 503 without
+  the CORS headers, so the `fetch` of the page fails as it does without a network, and the page cannot tell the two
+  apart. It shows `starting` and sends the POST again 2 s later, with the same request key, at most 30 times: the
+  deployment gives a container of the gateway 60 s to start. Then the visit ends as `connection`. An answer with a
+  status is final: a refusal shows as `closed`, and an answer that is not JSON ends the visit as `connection`. A
+  visitor who cancels meanwhile sends nothing more. If one of the POSTs did reach admission, the page has no `id`
+  to give up, and that session ends as one whose browser has gone: after 30 s in the queue, or at the deadline of
+  its lease.
 - **No sample gallery yet.** The gallery that Components and the admission sequence give the static site is not on
   the page: no sample exists and no task builds one, so `closed` shows the reason and nothing else.
 

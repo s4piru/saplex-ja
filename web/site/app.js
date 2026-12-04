@@ -16,7 +16,11 @@ import { AGENT, END, MIC, MIC_SAMPLES, SAMPLE_RATE, hello, packAudio, unpackAudi
 // here; until then it is a server on the machine of whoever tries the page. The bot check comes with M1b-05 too:
 // its widget will fill "bot".
 const SERVER = "http://127.0.0.1:8001";
-const POLL_MS = 2000; // between two questions to admission
+const POLL_MS = 2000; // between two requests to admission
+// A POST without an answer is sent again this often. While the gateway has no container, the proxy in front of it
+// answers 503 without the headers that let the page read an answer, so `fetch` fails as it does without a network.
+// The deployment gives a container of the gateway 60 s to start: 30 times POLL_MS.
+const RETRIES = 30;
 
 async function admission(method, id, request) {
   const response = await fetch(`${SERVER}/api/session${id ? `/${id}` : ""}`, {
@@ -29,6 +33,8 @@ async function admission(method, id, request) {
 }
 
 const relay = () => new WebSocket(`${SERVER.replace(/^http/, "ws")}/ws`);
+
+const pause = () => new Promise((resolve) => setTimeout(resolve, POLL_MS));
 
 const SPEECH_PEAK = 1024; // the relay takes a mic packet with a sample beyond this for speech (spec 07)
 const WARN_S = 20; // the page warns when this much of the session is left
@@ -131,17 +137,35 @@ function onPacket(pcm) {
   $("warning").hidden = left > WARN_S;
 }
 
+/** Send the POST for a session until admission answers, and return the answer; nothing if the page is over first.
+ * Every POST has the same request key, so admission answers them all with one session. */
+async function post() {
+  const key = crypto.randomUUID();
+  for (let left = RETRIES; ; left -= 1) {
+    try {
+      return await admission("POST", "", { key, bot: "" });
+    } catch (error) {
+      if (!(error instanceof TypeError) || !left) throw error; // an answer with a status is final, and so is the bound
+    }
+    if (over()) return;
+    if (state !== "starting") show("starting"); // most likely the gateway starts
+    await pause();
+    if (over()) return;
+  }
+}
+
 /** Ask admission for a session and wait until it is ready, over or refused. */
 async function start() {
   $("start").disabled = true;
   try {
-    let session = await admission("POST", "", { key: crypto.randomUUID(), bot: "" });
+    let session = await post();
+    if (!session) return;
     lease = session.id;
     if (over()) return giveUp(); // the page was over before admission answered
     while (session.state === "queued" || session.state === "starting") {
       if (state !== session.state) show(session.state);
       $("position").textContent = session.position ?? "";
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      await pause();
       if (over()) return;
       session = await admission("GET", lease);
       if (over()) return;
