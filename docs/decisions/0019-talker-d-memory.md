@@ -19,7 +19,8 @@
 
 1. D first, as planned: budget the memory now and measure the pair in M2-07, the first task that runs our talker
    in the authors' runtime.
-2. Measure before M1-14: a new GPU job that holds D next to the authors' engine.
+2. Measure before M1-14: a new GPU job that holds D next to the authors' engine. It needs the authors' weights
+   (M0 only, spec 08) and, to be the case we serve, a profile with a persona of our length.
 3. Train candidate A first (8 layers, the paper's shape) and D only once the pair is measured.
 
 ## Decision
@@ -27,11 +28,13 @@
 Option 1. "13.0 GiB free against 16.2 GiB" counts the authors' talker and their long persona in the peak and D on
 top; in the sum above D fits with 21.8 GB to spare in the most cautious reading, and the one free variable, the
 length of the persona (7.6 GB for 100 tokens), is ours. Until M2-07 only D's share of the 60 USD of M1-14 is at
-risk, in a task that trains A to C anyway. Option 2 would measure the English persona with both talkers loaded,
-the one case that is short on paper and is never served; option 3 gives up the reason for training D first (it
-isolates the new text input). Fallback if M2-07 finds that the pair does not fit, in this order: a shorter
-persona; the prefill in chunks of tokens (reduction 1 of the plan's section 9.4, M6-02) brought forward; the best
-of A to C from M1-14.
+risk, in a task that trains A to C anyway. Option 2, as `scripts/run_upstream.py` starts the authors' engine
+today, measures the English persona with both talkers loaded, the one case that is short on paper and is never
+served; with a persona of our length (128.3 GB by the same sum) it is a new H200 job in M0 that still holds D as
+a bare allocation next to their talker, not D inside the runtime, for a case that has 21.8 GB to spare on paper
+and that M2-07 measures for real. Option 3 gives up the reason for training D first (it isolates the new text
+input). Fallback if M2-07 finds that the pair does not fit, in this order: a shorter persona; the prefill in
+chunks of tokens (reduction 1 of the plan's section 9.4, M6-02) brought forward; the best of A to C from M1-14.
 
 ## Consequences
 
@@ -43,9 +46,12 @@ of A to C from M1-14.
 
 ## How to undo
 
-To measure first: a GPU step in M1-14 that holds D on the device while `scripts/run_upstream.py` starts the
-authors' engine; D's long run starts only if the session gets through. To change the order: the goal of M1-14 in
-`tasks/tasks.json` and "Order of experiments" in spec 05.
+To measure first (option 2): a GPU job that holds D on the device while the authors' server starts with a profile
+whose persona has the length of ours (`--profile`; keys `thinker.persona` and `persona_md5`). It needs the
+authors' weights, so it runs in M0, before the gate review M0-14, or after the owner has widened "M0 only" in
+spec 08. With their own persona of 634 tokens the job is short on paper, and a failure would not rule D out. To
+change the order without those weights (option 3): the goal of M1-14 in `tasks/tasks.json` and "Order of
+experiments" in spec 05.
 
 ## Status
 
