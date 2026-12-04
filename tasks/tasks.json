@@ -1540,7 +1540,7 @@
    "steps": [
     "Japanese profile for the authors' engine; content-mask patch with the UTF-8 state (only if the default is on); session re-arm in `start`.",
     "Works offline through `scripts/replay.py`.",
-    "On the H200, with the talker that M1-14 chose and the Japanese persona, measure one replayed session of at least 45 s. Frame time: p50, p90, p95, p99, the components, the largest step and its frame, the milliseconds above 80 ms summed over the session. GPU memory: the largest sample of the device, the allocated and reserved peaks of the allocator, `arm.mem_gb` of the session, the token count of the persona in the layout of the engine. Set both against the budgets of spec 05 and the gate of M6 (`docs/decisions/0018-frame-time-gate.md`, `docs/decisions/0019-talker-d-memory.md`).",
+    "On the H200, with the talker that M1-14 chose and the Japanese persona, measure one session of at least 45 s, replayed at real-time pace (one frame every 80 ms, as the paced sessions of M0-10). Frame time: p50, p90, p95, p99, the components, the largest step and its frame, the milliseconds above 80 ms summed over the session. GPU memory: the largest sample of the device, the allocated and reserved peaks of the allocator, `arm.mem_gb` of the session, the token count of the persona in the layout of the engine. Set both against the budgets of spec 05 and the gate of M6 (`docs/decisions/0018-frame-time-gate.md`, `docs/decisions/0019-talker-d-memory.md`).",
     "What the engine does slowly once (a first compilation, a lazy import, the first word piece of a session) runs in `open` or `start`, before `ready` (`docs/decisions/0020-late-frame.md`)."
    ],
    "tests": [

@@ -43,9 +43,10 @@ Option 1, with the first measurement moved forward from M6-01 to M2-07. The gate
 
 - Spec 05, "Budgets next to the thinker": what a talker's step may take of a frame, from the sessions of M0-10.
 - `tasks/tasks.json`: M1-14 sets the step of every candidate against that budget. M2-07 records the frame time of
-  our engine on the H200 (p50, p90, p95, p99, the components, the milliseconds above 80 ms summed over the
-  session) and writes a report. M6-01 measures the same through the relay at real-time pace, where the gate is
-  judged.
+  our engine on the H200 at real-time pace (p50, p90, p95, p99, the components, the milliseconds above 80 ms
+  summed over the session) and writes a report; unpaced, the authors' engine read 5.3 to 7.3 ms lower at p95, so
+  an unpaced result below 68 ms would not show that the gate is met. M6-01 measures the same through the relay at
+  real-time pace, where the gate is judged.
 - If M2-07 finds the p95 above 68 ms, the gate review of M2 (M2-08) has a measured number to choose between a
   faster path (the codec with CUDA graphs is untried), another candidate and another value of the gate.
 
