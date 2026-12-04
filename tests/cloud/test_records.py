@@ -9,7 +9,7 @@ import tomllib
 from test_tts_bakeoff import Job
 from test_voice_bank import RATES, folder, heard
 
-from saplex.cloud import records, tts_bakeoff, voice_bank
+from saplex.cloud import records, voice_bank
 from saplex.datagen import shards, voices
 from saplex.datagen.encode import SAMPLES
 from saplex.stream import Spec, replay
@@ -103,12 +103,25 @@ def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
     assert records.turns(dialogues["0000"][1], found, lost, spans, read, SPEC) == []  # rejected: no word is found
 
 
+TOKENS = {1: "は".encode(), 2: "い".encode(), 3: "三".encode()}
+
+
+def test_again_plans_the_failed_rows_with_another_seed(tmp_path):
+    made, cells, *_ = run(tmp_path)
+    voices_, once_more = records.again(made, cells, {"0000-03", "0001-00", "0001-01"}, 2)
+    assert [who["id"] for who in voices_] == ["a000", "u001"]
+    found = [(cell["voice"], cell["seed"], cell["icl"], [row["id"] for row in cell["rows"]]) for cell in once_more]
+    assert found == [("a000", 2, False, ["0001-01", "0000-03"]), ("u001", 2, True, ["0001-00"])]
+    assert once_more[0]["rows"][0] == cells[0]["rows"][1] and records.again(made, cells, set(), 2) == ([], [])
+
+
 def test_build_makes_a_record_of_every_dialogue_with_an_exchange(tmp_path):
     _, _, dialogues, found, words, spans = run(tmp_path, wrong=("line/u001/0001-00",))
     gen = {"audio": "M1-08/run"}
-    made, test, rows = records.build(
-        dialogues, "a000", found, words, spans, read, CFG, SPEC, stream, lambda *pcm: b"fLaC", gen
+    made, test, rows, dropped = records.build(
+        dialogues, "a000", found, words, spans, read, CFG, SPEC, stream, lambda *pcm: b"fLaC", gen, TOKENS
     )
+    assert dropped == {}
     assert rows == [["0000", 2, 2], ["0001", 0, 2]] and len(made) == 1
     one = made[0]
     meta = one["meta"]
@@ -121,6 +134,7 @@ def test_build_makes_a_record_of_every_dialogue_with_an_exchange(tmp_path):
         b"fLaC",
     )
     assert [event["type"] for event in meta.events] == ["user_turn", "agent_turn"] * 2
+    assert [(event["tokens"], event["late"]) for event in meta.events[1::2]] == [(2, 0), (1, 0)]
     assert not replay(one["label"], one["fed"], SPEC) and len(one["label"]) == meta.frames
     assert one["user_codes"].shape == one["agent_codes"].shape == (meta.frames, 8)
     start, end = meta.events[1]["se_f"], meta.events[2]["start_f"]  # the reply sounds on the agent's channel only
@@ -129,6 +143,14 @@ def test_build_makes_a_record_of_every_dialogue_with_an_exchange(tmp_path):
     assert test[0].shape == test[1].shape == (50, 8) and test[0].min() > 300 and not test[1].any()
     shards.write_shard(made, tmp_path / "a.tar", test)
     assert [back["meta"] for back in shards.read_shard(tmp_path / "a.tar")] == [meta]
+    half = TOKENS | {3: "三".encode()[:2]}  # a token that ends inside a character: the record is dropped
+    pack = lambda *pcm: b""  # noqa: E731
+    *_, dropped = records.build(dialogues, "a000", found, words, spans, read, CFG, SPEC, stream, pack, gen, half)
+    assert dropped == {"d3b-000000": ["its tokens do not spell UTF-8"]}
+    items = [["0000-00", "short", "u000", [["not its word"], []]], ["0000-01", "statement", "a000", [[]]]]
+    assert records.judged(made, items) == {"late": [0, 3], "set": []}
+    items += [["0001-00", "short", "u001", [["not its word"]] * 3]]
+    assert records.judged(made, items) == {"late": [0, 3], "set": ["1 of 3 utterances rejected (all), above 5%"]}
 
 
 def test_render_gives_the_numbers_of_the_report():
@@ -144,34 +166,55 @@ def test_render_gives_the_numbers_of_the_report():
     ]
 
 
-def test_records_runs_the_four_jobs_for_whole_dialogues(tmp_path, monkeypatch, capsys):
+class Jobs(Job):
+    """A job that is run more than once: every call returns the next of its results."""
+
+    def get(self):
+        return self.result.pop(0)
+
+
+def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed(tmp_path, monkeypatch, capsys):
     script = pytest.importorskip("tts_bakeoff")
     with pytest.raises(SystemExit, match="run it with SAPLEX_TASK=M1-08"):
         script.records.info.raw_f(scripts=str(tmp_path))
     made, cells, dialogues, *_ = run(tmp_path)
     rows = [row | {"target": "", "yomi": ""} for _, lines in dialogues.values() for row in lines]
-    clips, found = heard(made, cells, rows, RATES | {"u000": 8.0, "u001": 8.0}, {})
+    rates = RATES | {"u000": 8.0, "u001": 8.0}
+    plans = [(made, cells), records.again(made, cells, {"0001-03", "0000-02"}, 2)]
+    plans.append(records.again(*plans[1], {"0001-03"}, 3))
+    wrong = [("line/a000/0001-03", "line/u000/0000-02"), ("line/a000/0001-03",), ("line/a000/0001-03",)]
+    tries = [heard(*plan, rows, rates, {}, bad) for plan, bad in zip(plans, wrong, strict=True)]
     voices.save(tmp_path / "voices.jsonl", list(REGISTRY.values()))
-    first = Job({"run": "run9", "clips": clips, "batches": [1, 1], "gpu": "NVIDIA L4", "seconds": {"job": 60.0}})
-    second = Job({"rows": found, "seconds": {"job": 20.0}})
-    seen = [
-        {"file": clip["file"], "kana": [], "spans": [[0, 1]]} for clip in clips if clip["file"].startswith("line/a000")
-    ]
-    third = Job({"rows": seen, "seconds": {"job": 10.0}})
+    first = Jobs(
+        [
+            {"run": f"run{n}", "clips": clips, "gpu": "NVIDIA L4", "seconds": {"job": 60.0}}
+            for n, (clips, _) in enumerate(tries, 1)
+        ]
+    )
+    second = Jobs([{"rows": found, "seconds": {"job": 20.0}} for _, found in tries])
+    passing = ["line/a000/0000-01.wav", "line/a000/0001-01.wav", "line/a000/0000-03.wav"]
+    third = Jobs(
+        [{"rows": [{"file": file, "kana": [], "spans": [[0, 1]]} for file in passing], "seconds": {"job": 10.0}}]
+    )
     result = {"rows": [["0000", 2, 2], ["0001", 1, 2]], "frames": [600, 900], "bytes": 3_000_000, "audio": 2_400_000}
-    fourth = Job(result | {"same": 2, "seconds": {"job": 30.0}, "device": "NVIDIA L4"})
+    fourth = Job(result | {"same": 2, "seconds": {"job": 30.0}, "device": "NVIDIA L4", "spent": [280.0, 0.0003]})
     jobs = (("synthesize_job", first), ("recognize_job", second), ("second_job", third), ("records_job", fourth))
     for name, job in (("TASK", "M1-08"), ("CONFIGS", tmp_path), *jobs):
         monkeypatch.setattr(script, name, job)
     script.records.info.raw_f(scripts=str(tmp_path), minutes=20)
-    assert first.asked[1][2:4] == (made, cells)
-    assert [one["file"] for one in third.asked[1][2]] == [one["file"] for one in seen]  # only the replies
-    options, (run_id, deadline, asked, agent, by_row, words, spans) = fourth.asked
-    assert (options["gpu"], run_id, agent, asked) == ("L4", "run9", "a000", dialogues)
-    assert set(by_row) == {row["id"] for row in rows} and by_row["0000-01"]["file"] == "line/a000/0000-01.wav"
-    assert by_row == {clip["row"]: clip for clip in tts_bakeoff.tabulate(rows, clips, found) if clip["cell"] == "line"}
-    assert words["line/u001/0001-00.wav"] == found[-2]["words"] or len(words) == 8
-    assert spans == {one["file"]: [[0, 1]] for one in seen}
+    assert [asked[2:4] for asked in first.asked[1::2]] == plans  # the failing rows again, with the seeds 2 and 3
+    assert len(third.asked) == 2  # once: the later tries have no reply that passes
+    assert sorted(one["file"] for one in third.asked[1][2]) == sorted(passing)
+    options, (run_id, deadline, asked, agent, by_row, words, spans, items, spent) = fourth.asked
+    assert (options["gpu"], run_id, agent, asked) == ("L4", "run1", "a000", dialogues)
+    assert set(by_row) == {row["id"] for row in rows} - {"0001-03"}
+    assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" and by_row["0000-01"]["passes"]
+    assert by_row["0000-02"]["file"] == "run2/line/u000/0000-02.wav" in words
+    assert spans == {f"run1/{file}": [[0, 1]] for file in passing} and set(spans) < set(words)
+    failed = ["kana CER above the gate", "its end is not heard"]
+    assert items[2] == ["0000-02", "statement", "u000", [failed, []]]
+    assert items[7] == ["0001-03", "statement", "a000", [failed] * 3] and items[0][2:] == ["u000", [[]]]
+    assert spent == [250.0, pytest.approx(1.06 / 3600, rel=0.01)]
     out = capsys.readouterr().out.splitlines()
-    assert out[3] == "Run `run9` on `NVIDIA L4`: 120 s for the four jobs, $0.04 at list price."
-    assert out[7] == "| Dialogues, and records (a dialogue with a usable exchange) | 2, 2 |"
+    assert out[9] == "Run `run1` on `NVIDIA L4`: 280 s for the 8 jobs, $0.08 at list price."
+    assert out[13] == "| Dialogues, and records (a dialogue with a usable exchange) | 2, 2 |"

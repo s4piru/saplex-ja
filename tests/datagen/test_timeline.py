@@ -50,6 +50,7 @@ def test_nobody_speaks_while_the_other_does_and_the_stream_is_legal(seed):
         assert (user["type"], agent["type"], agent["yielded"]) == ("user_turn", "agent_turn", False)
         assert low <= agent["se_f"] - user["end_f"] <= high and agent["first_tok_f"] == agent["se_f"] + 2
         assert timeline.label[agent["se_f"]] == SPEC.se and timeline.label[agent["ss_f"]] == SPEC.ss
+        assert agent["tokens"] == len(REPLY.token_ids) and agent["late"] == 0
     first = timeline.events[0]["start_f"] * SAMPLES / RATE
     assert CFG["lead_in_s"][0] <= first + SAMPLES / RATE and first <= CFG["lead_in_s"][1]
     for agent, user in zip(speech[1::2], speech[2::2], strict=False):  # the next utterance: 0.3 to 4 s later

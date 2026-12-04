@@ -65,7 +65,8 @@ def compose(dialogue, rng, cfg, spec) -> Timeline:
 
     `rng` is a numpy Generator and `cfg` the table of `configs/data/timeline.toml`. The room tone lies on the
     user's channel. The events are `user_turn` (`start_f`, `end_f`, `kind`, `pause`: the frames of a thinking
-    pause) and `agent_turn` (`se_f`, `first_tok_f`, `ss_f`, `yielded`).
+    pause) and `agent_turn` (`se_f`, `first_tok_f`, `ss_f`, `yielded`, `tokens`, and `late`:
+    its tokens fed more than one frame behind their sound).
     """
     clips, rows, events = {"user": [], "agent": []}, [], []
     at = round(rng.uniform(*cfg["lead_in_s"]) * RATE)  # the sample at which the user speaks next
@@ -91,7 +92,8 @@ def compose(dialogue, rng, cfg, spec) -> Timeline:
             clip = (se + stats["clip"]) * SAMPLES
             clips["agent"].append((clip, turn.pcm))
             events.append({"type": "agent_turn", "se_f": se, "first_tok_f": se + 2, "ss_f": se + len(label) - 1})
-            events[-1]["yielded"] = False
+            events[-1] |= {"yielded": False, "tokens": len(stats["offset"])}
+            events[-1]["late"] = sum(offset > 1 for offset in stats["offset"])  # tokens fed over a frame late
             gaps = cfg["user_gap_s"]
             gap = rng.uniform(*gaps["long" if rng.random() < gaps["long_prob"] else "usual"])
             at = max(clip + end, (se + len(label)) * SAMPLES) + round(gap * RATE)
