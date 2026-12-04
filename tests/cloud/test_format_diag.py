@@ -141,9 +141,9 @@ def test_tabulate_holds_every_tabulation_of_a_session():
         "quiet": 18,
         "silence_codes": 30,
     }
-    edge = format_diag.tabulate(STREAM, 0, [-60.1] * 8 + [-59.9] + [-60.0] * 23, [], USER, SPEC)
+    edge = format_diag.tabulate(STREAM, 0, [-60.1] * 4 + [-60.0] * 4 + [-59.9] + [-60.1] * 23, [], USER, SPEC)
     assert edge["token_to_sound"] == {3: 1, None: 2}  # only a frame above QUIET sounds
-    assert (edge["level"], edge["quiet"], edge["silence_codes"]) == ({-70: 8, -60: 24}, 31, 0)
+    assert (edge["level"], edge["quiet"], edge["silence_codes"]) == ({-70: 27, -60: 5}, 31, 0)
 
 
 def test_histogram_has_a_line_per_name_and_their_sum():
@@ -423,7 +423,7 @@ def mount(script, tmp_path, monkeypatch):
     session = tmp_path / script.RUN / "start0" / "offline"
     session.mkdir(parents=True)
     (session / "stream.json").write_text(json.dumps(STREAM | {"ch0": STREAM["fed"]}), encoding="utf-8")
-    (session / "meta.json").write_text(json.dumps({"validate_violations": 0}), encoding="utf-8")
+    (session / "meta.json").write_text(json.dumps({"validate_violations": 2}), encoding="utf-8")
     frames = np.arange(32, dtype=np.int32)
     np.savez_compressed(session / "codes.npz", agent_codes=np.array(CODES, np.int16), agent_frames=frames)
     script.replay.write_wav(session / "agent.wav", np.repeat(10 ** (np.array(LEVEL) / 20), 1920))
@@ -432,7 +432,7 @@ def mount(script, tmp_path, monkeypatch):
 
 def test_tabulate_job_reads_a_session_of_the_volume(script, mount):
     out = script.tabulate_job.local(time.time() + 60, {"start0/offline": USER})
-    assert out == {"start0/offline": tabulated()}
+    assert out == {"start0/offline": tabulated() | {"violations": 2}}  # the count of `meta.json`
     with pytest.raises(TimeoutError):
         script.tabulate_job.local(time.time() - 1, {"start0/offline": USER})
 
@@ -463,6 +463,27 @@ def test_roundtrip_job_aligns_every_session_once_and_keeps_the_result(script, mo
     assert kept["sessions"]["start0/offline"]["words"] == session["words"]
     with pytest.raises(RuntimeError, match="attempted before"):
         script.roundtrip_job.local("run2", time.time() + 60, ["start0/offline"])
+
+
+def test_roundtrip_job_stops_at_the_deadline_between_two_sessions(script, mount, monkeypatch):
+    locked, calls = [], []
+    deadline = time.time() + 60
+
+    def load():
+        assert locked == ["/root/locks/models.json"]  # the lock is compared before anything is loaded
+        return None, None, {}
+
+    def align(*args):  # the first session ends after the deadline
+        calls.append(args)
+        monkeypatch.setattr(time, "time", lambda: deadline + 1)
+        return {}
+
+    monkeypatch.setattr(script.format_diag, "verify", locked.append)
+    monkeypatch.setattr(script.format_diag, "load", load)
+    monkeypatch.setattr(script.format_diag, "align", align)
+    with pytest.raises(TimeoutError):
+        script.roundtrip_job.local("run1", deadline, ["start0/offline", "start0/offline"])
+    assert len(calls) == 1
 
 
 class Job:
@@ -541,6 +562,14 @@ def test_roundtrip_asks_for_the_first_sessions_and_prints_their_tables(
     assert (first, second) == (f"run {run_id}: {head}", "function call fc-1") and re.fullmatch(r"\d{8}T\d{6}Z", run_id)
     usd = {"L4": 1.0572, None: 0.3172}[gpu] / 3600
     assert tables == format_diag.render_round_trip(result, usd, 6) + "\n"
+
+
+def test_roundtrip_refuses_a_count_of_sessions_that_the_run_did_not_leave(script, monkeypatch, capsys):
+    monkeypatch.setattr(script, "roundtrip_job", None)  # anything that is spawned fails
+    for sessions in (0, 7):
+        with pytest.raises(SystemExit, match="1 to 6"):
+            script.roundtrip.info.raw_f(sessions=sessions)
+    assert capsys.readouterr().out == ""
 
 
 def test_the_sessions_are_the_six_of_the_full_run_of_m0_10(script):

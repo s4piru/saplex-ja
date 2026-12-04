@@ -37,6 +37,11 @@ audio, and compares where the groups start.
 - `roundtrip_job`: 4 cores, 16 GiB, the volume `saplex-models` read-only and `saplex-runs`, `retries=0`,
   `single_use_containers=True`, timeout 10 minutes, no region, preemptible. The entry point adds the GPU: one L4
   by default. List price (`locks/prices.json`): $1.0572 an hour with the L4, $0.3172 an hour without a GPU.
+- For both jobs the request of cores and memory is also the limit (`cpu=(n, n)`, `memory=(m, m)`). Modal bills the
+  larger of request and use, and a plain number leaves the limit at 16 cores above the request and the memory
+  without one. The limits were added after the checks below, which ran with those defaults: the service accepted
+  the two functions with the limits on 2026-12-04 at 02:06 UTC (the app was created and no function was called),
+  and no function has run under them yet.
 - Why an L4: it is the cheapest GPU of the price list ($0.74 an hour; the A10 costs $0.99) and has 24 GB for an
   aligner of 1.84 GB of weights. The check on the CPU below shows that no GPU is needed for the speed (9 s for a
   session of 46 s on 4 cores). The L4 is planned because the task asks for a GPU and the examples of qwen-asr load
@@ -144,8 +149,12 @@ modal run scripts/format_diag.py::roundtrip --sessions 6    # step 2, full run: 
 | `roundtrip` (smoke) | 30 to 60 s | $0.01 to $0.02 | $0.18 | prints `run <id>: 1.06 USD an hour at list price, at most 0.18 USD`, a line `Run ... on <name of the GPU>`, a table with the line `start0/offline`, and a last line with the time and price of six sessions |
 | `roundtrip --sessions 6` | 1 to 2 minutes | $0.02 to $0.04 | $0.18 | the same with six lines in every table and no last line |
 
+"At most" is the list price of the request over the timeout; the request is the limit, so a job cannot use more.
+It counts the timeout of the function and not the start of the container before it (the pull of the image and the
+boot), which is billed too. `--sessions` takes 1 to 6.
+
 The expected times come from the check on the CPU (27 to 30 s in the job for one session, 72 to 75 s estimated for
-six); the L4 has not been run. The smoke run takes the same path as the full run with one session in the place of
+six), which could use up to 20 cores; the L4 has not been run. The smoke run takes the same path as the full run with one session in the place of
 six. `roundtrip` writes `/runs/M0-11/<run id>/attempt` before it loads anything and
 `/runs/M0-11/<run id>/result.json` at its end (the counts, and the time of every word); a run id is attempted
 once. A job checks its deadline, `--minutes` after the command started (10 by default), before the load and
@@ -390,4 +399,4 @@ convention is contradicted. Spec 01 already names `saplex.cloud.format_diag` in 
 
 Planned: $10 (`docs/reports/costs.md`). Used by this pass: six CPU-only function runs and one image build, about
 $0.01 at list price. The two GPU runs of step 2 are expected to cost under $0.10 together at list price, and at
-most $0.36 if both run into their timeout. The billed amount is written to the ledger by the second pass.
+most $0.36 if both run into their timeout, not counting the start of their containers. The billed amount is written to the ledger by the second pass.

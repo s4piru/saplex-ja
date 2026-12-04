@@ -30,7 +30,7 @@ PRICES = ROOT / "locks" / "prices.json"
 CARDS = ROOT / "third_party" / "awaken" / "assets" / "demos"
 RUN = "M0-10/20261203T162915Z"  # the full run of M0-10 on the volume of the runs: start k heard demo recording k
 SESSIONS = {f"start{k}/{entry}": k for k in range(3) for entry in ("offline", "server")}
-CORES, GIB = 4, 16  # the host of the aligner, which has 1.84 GB of weights
+CORES, GIB = 4, 16  # the host of the aligner, which has 1.84 GB of weights: the request and the limit
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
 runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
@@ -44,9 +44,14 @@ image = (
 app = modal.App("saplex-format-diag", image=image, tags={"task": "M0-11"})
 
 
-# Writes nothing and uses no GPU, so a second attempt costs its own seconds only and no marker is needed.
+# Writes nothing and uses no GPU, so a second attempt costs its own seconds only and no marker is needed. Cores and
+# memory are (request, limit): a job is billed for the larger of its request and its use, and the limit bounds that.
 @app.function(
-    cpu=1, memory=2048, retries=0, timeout=600, volumes={volume.RUNS_MOUNT: runs.with_mount_options(read_only=True)}
+    cpu=(1, 1),
+    memory=(2048, 2048),
+    retries=0,
+    timeout=600,
+    volumes={volume.RUNS_MOUNT: runs.with_mount_options(read_only=True)},
 )
 def tabulate_job(deadline: float, sessions: dict) -> dict:
     import numpy as np
@@ -67,8 +72,8 @@ def tabulate_job(deadline: float, sessions: dict) -> dict:
 # The entry point adds the GPU. `timeout` counts the seconds of one attempt; the entry point replaces it with the
 # minutes it is given.
 @app.function(
-    cpu=CORES,
-    memory=1024 * GIB,
+    cpu=(CORES, CORES),
+    memory=(1024 * GIB, 1024 * GIB),
     retries=0,
     timeout=600,
     single_use_containers=True,  # the container ends with the job and bills no idle minute
@@ -110,6 +115,8 @@ def tabulate(minutes: int = 10):
 
 @app.local_entrypoint()
 def roundtrip(sessions: int = 1, gpu: str = "L4", minutes: int = 10):
+    if not 1 <= sessions <= len(SESSIONS):
+        sys.exit(f"--sessions is 1 to {len(SESSIONS)}: the full run of M0-10 left six sessions")
     usd = japanese.price(json.loads(PRICES.read_text(encoding="utf-8")), CORES, GIB, gpu or None)
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id}: {3600 * usd:.2f} USD an hour at list price, at most {60 * minutes * usd:.2f} USD")
