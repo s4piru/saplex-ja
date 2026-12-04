@@ -29,7 +29,9 @@ Rules:
 - **Coverage.** Dialogue agent audio plus 15,000 coverage sentences; keep a manifest of word, reading and
   context, and report measured coverage.
 - **Evaluation.** Kana CER via ASR round trip, plus recognition that outputs kana directly (kanji transcripts
-  converted to kana can hide misreadings), plus listening for dates, counters and names.
+  converted to kana can hide misreadings), plus listening for dates, counters and names. Also the frames from the
+  first token of a turn to its first sound: the lead says 3, and the released English talker takes 6 (spec 02,
+  "What the released model's streams show").
 - **Order of experiments.** D first (isolates the text-input replacement), then A to C on the same data,
   vocabulary, voice and test set. Measure speed and peak memory of D next to the thinker before training it
   for long (M0-13 measured D alone and next to a stand-in of the thinker's size: "Speed and memory of
