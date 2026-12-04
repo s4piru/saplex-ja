@@ -433,10 +433,10 @@ Where a transcript differs from the text (text, then transcript):
 
 - Both: the `はい` at the start is not in the transcript.
 - L4: `図書館` and `食パン` (both times), `母が` and `もは`, `職場` and `食玩` (the first of the two), `書店` and `商店`,
-  `出版社に` and `食パンじゃに`.
+  `出版社に` and `食パンじゃに`. `とおり` and `通り` are one reading.
 - A10: `整った` and `つまった`, `お二人` and `マスコニー`, `書こうかと` and `書こうと`, `思ってる` and `思っている`,
   `書いてらっしゃることは` and `書いていらっしゃること`. `たちまして` and `経ちまして` are one reading. Of the 17
-  kana, 4 are the tagger reading the same written `私小説` in two ways.
+  kana, 3 are the tagger reading the same written `私小説` in two ways.
 
 Reading:
 
