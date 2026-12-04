@@ -22,8 +22,8 @@ that makes the voices and the backchannel bank (task M1-04).
                                                                                      records of 2 dialogues, smoke run
     SAPLEX_TASK=M1-08 modal run --detach scripts/tts_bakeoff.py::records --scripts <folder> --count 10 --minutes 40
                                                                                      records of 10 dialogues
-    SAPLEX_TASK=M1-09 modal run --detach scripts/tts_bakeoff.py::records --scripts <folder> --count 100 --minutes 150
-                                                                                     the first 100 dialogues, with the gates
+    SAPLEX_TASK=M1-09 modal run --detach scripts/tts_bakeoff.py::records --scripts <folder> --count 100 --minutes 180
+                                                                                     100 dialogues, with the gates
 
 `<folder>` holds `scripts/` and `readings.jsonl` of a text generation run (`modal volume get saplex-runs
 M1-02/<run id>`). `bank` writes `configs/voices.jsonl` and `configs/backchannels.json`: the smoke run tries five

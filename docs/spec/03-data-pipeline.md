@@ -234,15 +234,22 @@ above for 4a and 4b are not in the composer yet.
 |---|---|---|
 | Grammar: `replay` on every record | 0 violations | drop, fix the cause |
 | Tokens more than 1 frame late | <= 1% over the dataset | revisit planner weights |
-| Agent kana CER (ASR round trip) | <= 0.10; also log the error from kana-direct recognition | re-synthesize, drop after 3 tries |
-| User kana CER | <= 0.20; not applied to items under 1 s (judge by length, level, allowed word) | same |
+| Agent kana CER (ASR round trip) | <= 0.10; digits of the transcript are read as the number they write. The error of a recognizer that writes kana is not logged: no confirmed one does (decision 0035) | re-synthesize with the next seed, drop after 3 tries |
+| User kana CER | <= 0.20; a clip under 1 s is judged by its word instead (heard as written, long vowels aside) and its level (-40 dBFS or more) | same |
+| Whole clip | the synthesis did not run to its cap; 0.1 s a mora or more; the last three kana heard | same |
+| Speech energy before the first word | under -45 dBFS up to 80 ms before the word | same |
 | Audio length versus frame count | within 2 frames | drop |
-| Speech energy before the first word | none | drop |
 | Split leakage (speaker, script family, parent dialogue) | 0 | regenerate |
 | Channel order and decoding | tone test passes; no U+FFFD | drop |
-| Rejection rate by kind and by voice | no kind or voice far above the rest; overall <= 5%, any slice <= 10% | fix before scaling |
+| Rejection rate by kind and by voice | no kind or voice far above the rest; overall <= 5%, any slice of 20 utterances or more <= 10% | fix before scaling |
 
 Filtering ASR and evaluation ASR are different systems.
+
+`saplex.datagen.quality` has the gates: `check_clip` for the numbers of a clip (the three CER rows, the whole
+clip, the energy), `check_record` for a record (grammar, length, and its tokens must spell UTF-8) and
+`check_set` for a set (late tokens, counted by `tokens` and `late` of every `agent_turn` event; leaks, by
+`manifest.check_splits`; rejection rates). Each returns its findings, none if the gate passes. The tone test is
+`shards.read_shard`. `scripts/quality_report.py` prints the tables of a run from its `records.json`.
 
 ## Manifest and rights register
 
