@@ -20,6 +20,7 @@ class TokenTiming:  # agent utterances
     onset_s: list[float]  # audio onset per token (tokens that cannot be separated share an onset)
     bunsetsu_starts: list[int]  # token indices, tier 1 candidates
     morph_starts: list[int]  # token indices, tier 2 candidates
+    pauses: list[int]  # token indices with a silence of 0.6 s or more before them
     confidence: float
 
 
@@ -58,7 +59,8 @@ finite, a list is no tuple, the keys of a dict are strings, and a NumPy number i
 - `TokenTiming`: `onset_s` has one time per token of `Utterance.token_ids`, in seconds from the start of the
   audio of the utterance; the times start at 0 or later and never go back. `bunsetsu_starts` and `morph_starts`
   are the tier 1 and the tier 2 of `saplex.text.segment.candidates` (`02-stream-format.md`, "Group planning"):
-  rising token indices from 1, and no index in both. `confidence` is 0 to 1.
+  rising token indices from 1, and no index in both. `pauses` are the tokens before which the aligner leaves
+  0.6 s or more without a word (`sil_before` of the planner), rising indices from 1. `confidence` is 0 to 1.
 - `DialogueMeta`: `split` is `train`, `dev` or `sealed`, the three sets of `06-evaluation.md`. `frames` is T, the
   length of the arrays. `noise_dbfs` is the level of the room tone in dBFS. Every event is an object whose `type`
   is one of the five names; its other keys belong to the timeline composer (frames end in `_f`; `design-plan.md`

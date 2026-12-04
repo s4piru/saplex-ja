@@ -15,6 +15,7 @@ from saplex.text.kana import count_morae
 from saplex.text.segment import analyse, bunsetsu_starts, candidates
 
 FRAME = 0.08  # s
+PAUSE = 0.6  # s without a word: a real silence for the planner (docs/spec/02-stream-format.md, "Group planning")
 
 
 def char_spans(prefixes) -> list[tuple[int, int]]:
@@ -142,22 +143,27 @@ def token_onsets(display, reading, token_spans, words, kana=False) -> TokenTimin
     `token_spans` are the (start, end) characters of the tokens in `display`, `words` the `(word, start_s, end_s)`
     of an aligner for `display`, or for `reading` in kana if `kana`. A token starts with the piece of `units` in
     which its first character lies, so the tokens of one character, and of a word whose reading cannot be
-    divided, share one onset. A token without a spoken character starts where the word before it ends.
+    divided, share one onset. A token without a spoken character starts where the word before it ends. `pauses`
+    are the tokens that start a word PAUSE or more after the end of the word before.
     `confidence` is the share of the morae of the utterance that lie in a word that was found.
     """
     parts = units(display, reading)
     placed = place(display, reading, parts, words, kana)
     morae = parts[-1][3] if parts else 0
-    onsets = []
-    for start, end in token_spans:
+    onsets, pauses = [], []
+    for k, (start, end) in enumerate(token_spans):
         part = next((part for part in parts if start < part[1]), None)
         mora = part[2] if part else morae
-        onsets.append(clock(placed, mora, ended=part is None or end <= part[0]))
+        spoken = part is not None and end > part[0]
+        onsets.append(clock(placed, mora, ended=not spoken))
+        if k and spoken and onsets[-1] - clock(placed, mora, ended=True) >= PAUSE - 1e-6:
+            pauses.append(k)
     found = candidates(token_spans, analyse(display))
     return TokenTiming(
         [round(onset, 4) for onset in accumulate(onsets, max)],
         [k for k, tier in found.items() if tier == 1],
         [k for k, tier in found.items() if tier == 2],
+        pauses,
         sum(last - first for first, last, _, _ in placed) / morae if morae else 0.0,
     )
 

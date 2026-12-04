@@ -98,6 +98,7 @@ class TokenTiming(Record):  # agent utterances
     onset_s: list[float]  # audio onset per token (tokens that cannot be separated share an onset)
     bunsetsu_starts: list[int]  # token indices, tier 1 candidates
     morph_starts: list[int]  # token indices, tier 2 candidates
+    pauses: list[int]  # token indices with a silence of 0.6 s or more before them
     confidence: float
 
     def __post_init__(self):
@@ -105,7 +106,7 @@ class TokenTiming(Record):  # agent utterances
         tokens = len(self.onset_s)
         in_order = self.onset_s == sorted(self.onset_s) and min(self.onset_s, default=0) >= 0
         self._require("onset_s", in_order, "expected seconds from 0 that never go back")
-        for name in ("bunsetsu_starts", "morph_starts"):
+        for name in ("bunsetsu_starts", "morph_starts", "pauses"):
             starts = getattr(self, name)
             rising = starts == sorted(set(starts)) and all(0 < start < tokens for start in starts)
             self._require(name, rising, f"expected rising indices from 1 to below the {tokens} tokens of onset_s")

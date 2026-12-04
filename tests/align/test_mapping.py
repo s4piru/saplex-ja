@@ -73,6 +73,12 @@ def test_punctuation_starts_where_the_word_before_it_ends():
     assert timing.onset_s == [0.0, 0.5, 0.9, 1.4, 1.7, 2.0]
     joined = token_onsets("はい、そうです", "ハイソーデス", spans_of("はい", "、そう", "です"), words)
     assert joined.onset_s == [0.5, 1.4, 1.7]  # a token with a spoken character starts with that character
+    assert timing.pauses == [] and joined.pauses == []  # 0.5 s without a word
+    late = [("はい", 0.5, 0.9), ("そう", 1.5, 1.7), ("です", 2.4, 2.6)]
+    assert token_onsets("はい、そうです", "ハイソーデス", spans_of("はい", "、", "そ", "う", "です"), late).pauses == [
+        2,
+        4,
+    ]
 
 
 def test_the_words_of_the_reading_give_the_same_onsets_as_the_words_of_the_text():
@@ -110,7 +116,7 @@ def test_onsets_never_go_back_when_the_words_do():
 
 
 def test_agreement_counts_the_heads_of_groups_within_one_frame():
-    a = TokenTiming([0.0, 0.5, 1.0, 1.5], [2, 3], [1], 1.0)
-    b = TokenTiming([FRAME, 0.9, 1.0 + 2 * FRAME, 1.5], [2, 3], [1], 1.0)
+    a = TokenTiming([0.0, 0.5, 1.0, 1.5], [2, 3], [1], [], 1.0)
+    b = TokenTiming([FRAME, 0.9, 1.0 + 2 * FRAME, 1.5], [2, 3], [1], [], 1.0)
     assert agreement([(a, b)]) == pytest.approx(2 / 3)  # the heads are the tokens 0, 2 and 3
     assert agreement([(a, b), (a, a)]) == pytest.approx(5 / 6)
