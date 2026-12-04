@@ -12,16 +12,21 @@ prints the table of Appendix D again. The numbers below differ from it only thro
 `saplex.text`, which no longer lets a group start inside a character. With that rule a bunsetsu that begins
 with a character split over two tokens (14 of 509 bunsetsu boundaries) usually loses its group boundary.
 
+Since then the owner has chosen another bunsetsu rule (issue #28), which cuts the 91 sentences into 641
+bunsetsu where Appendix D and the first run had 600. The simulation was run again with it: the section "Run
+again with the owner's bunsetsu rule" has the numbers of the package as it is now. The sections before it keep
+the first run, because only that run can be compared with Appendix D one to one.
+
 ## Method
 
 | Item | Value |
 |---|---|
-| Code | `scripts/density_sim.py` at commit `0ca29e8` |
+| Code | `scripts/density_sim.py` at commit `0ca29e8`; run again at commit `7d4568c` |
 | Sentences | `tests/fixtures/sentences_ja.txt`, the 91 hand-written replies of Appendix D, unchanged (sha256 `c7522166bcd6e257ca2df296085f50f2d73378ed824fad0273339803ffb57563`) |
 | Tokenizer | `Qwen/Qwen3-Omni-30B-A3B-Instruct`, revision `26291f793822fb6be9555850f06dfe95f2d7e695` |
 | Timing | synthetic: a mora lasts 1/rate s +-15%, a comma 0.15 to 0.35 s, a full stop 0.35 to 0.6 s; `random.Random(0)` for every rate |
 | Rates | 6.5, 7.5, 8.5 and 9.5 morae per second |
-| Bunsetsu rule | the rule ported in M0-06 (`saplex.text.segment.bunsetsu_starts`). Issue #28 proposes another rule and waits for the owner; these numbers use the current one |
+| Bunsetsu rule | first run: the rule ported in M0-06 (`saplex.text.segment.bunsetsu_starts` at `0ca29e8`), 600 bunsetsu starts as in Appendix D. Run again: the rule that the owner chose in issue #28 (option B, design-plan 4.3.2), 641 starts |
 | Planner | `plan_groups` with its default limits and weights |
 | Machine | macOS 15.8.3 on arm64, CPU only; Python 3.12.8, tokenizers 0.23.3, fugashi 1.5.2, unidic-lite 1.0.8 |
 
@@ -166,12 +171,69 @@ on both sides merge (8 to 10 fewer groups) or are cut at a morpheme boundary nea
 the +10.6% at 9.5. Every late token of both runs is the second token of a split character: 1 at the start of
 a sentence in both runs, and the 2 / 1 / 1 / 0 of the table in this run.
 
+## Run again with the owner's bunsetsu rule
+
+Everything above was measured with the bunsetsu rule ported in M0-06, which attaches a verb or adjective that
+UniDic tags 非自立可能 to the unit before it after any particle. The owner answered issue #28 with "Rule: option
+B. Please apply it in a follow-up pull request that also updates design-plan 4.3.2 and re-runs the density
+report of M0-07." Under option B such a word attaches only after て or で, or directly after a verb, adjective
+or auxiliary; after any other particle it starts a bunsetsu (映画を|見に|行く). The simulation was run again on
+2026-12-03 at commit `7d4568c`, which holds that rule, with the command of "Method", the three tokenizer files
+of the first run (their SHA-256 values checked again), the same seed, machine and package versions.
+
+The rule adds 41 bunsetsu starts on the 91 sentences and removes none: 641 in place of 600, of which 550 in
+place of 509 lie inside a sentence. Tokens, morae and characters are the same, so the token density (0.579
+tokens per mora, 0.619 per character) and the 3.2 to 4.4 tokens per elapsed second do not move. The 1,072
+candidates sit on the same tokens: 25 that were tier 2 are tier 1 now (493 in place of 468), and the other 16
+new boundaries lie inside a token.
+
+| Rate (morae per second) | Bunsetsu rule | Groups per second | Tokens per group | Tokens late by 0 / 1 / 2 frames | Advance (median / p90 / p99 / max, frames) | Bunsetsu boundaries dropped | Morpheme boundaries used | Gaps above 13 frames (SS ... SE / chained pauses) | Sentences rejected | Most common pause range |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 6.5 | ported, 600 starts | 1.25 | 2.58 | 99.84% / 0.16% / 0.00% | 2 / 6 / 9 / 18 | 2.6% (12/468) | 165 | 5 / 0 (of 621) | 0/91 | 3 to 7 |
+| 6.5 | owner's, 641 starts | 1.27 | 2.54 | 99.84% / 0.16% / 0.00% | 2 / 6 / 9 / 18 | 2.6% (13/493) | 150 | 5 / 0 (of 630) | 0/91 | 3 to 7 |
+| 7.5 | ported, 600 starts | 1.32 | 2.77 | 99.89% / 0.11% / 0.00% | 2 / 6 / 9 / 16 | 2.8% (13/468) | 117 | 5 / 0 (of 572) | 0/91 | 2 to 6 |
+| 7.5 | owner's, 641 starts | 1.34 | 2.72 | 99.89% / 0.11% / 0.00% | 2 / 6 / 9 / 16 | 2.8% (14/493) | 104 | 5 / 0 (of 583) | 0/91 | 2 to 6 |
+| 8.5 | ported, 600 starts | 1.38 | 2.93 | 99.89% / 0.11% / 0.00% | 1 / 5 / 8 / 14 | 2.8% (13/468) | 79 | 4 / 0 (of 534) | 0/91 | 1 to 5 |
+| 8.5 | owner's, 641 starts | 1.40 | 2.88 | 99.89% / 0.11% / 0.00% | 1 / 5 / 8 / 14 | 2.8% (14/493) | 67 | 3 / 0 (of 546) | 0/91 | 1 to 5 |
+| 9.5 | ported, 600 starts | 1.44 | 3.07 | 99.95% / 0.05% / 0.00% | 1 / 5 / 8 / 12 | 3.0% (14/468) | 52 | 1 / 0 (of 506) | 0/91 | 1 to 5 |
+| 9.5 | owner's, 641 starts | 1.47 | 3.00 | 99.95% / 0.05% / 0.00% | 1 / 5 / 8 / 12 | 3.0% (15/493) | 42 | 1 / 0 (of 520) | 0/91 | 1 to 5 |
+
+What moves: the planner starts 9, 11, 12 and 14 more groups at the four rates (721, 674, 637 and 611 against
+712, 663, 625 and 597: +1.3% to +2.3%), and it cuts at a morpheme boundary 15, 13, 12 and 10 times less often
+(-9% to -19%), since 25 morpheme starts are bunsetsu starts now. One gap above 13 frames at 8.5 morae per
+second is gone. What does not move: the late tokens (3, 2, 2 and 1 of 1,834, none more than 1 frame),
+the advance quantiles, the rejections (none), the pause ranges; every gap above 13 frames still follows
+punctuation and all 364 turns pass `replay`.
+
+On the text, the lost group starts at split characters stay as they were, with one more such bunsetsu:
+
+| Bunsetsu boundary | Ported rule (6.5 / 7.5 / 8.5 / 9.5) | Owner's rule (6.5 / 7.5 / 8.5 / 9.5) |
+|---|---|---|
+| Inside the 91 sentences | 509 | 550 |
+| Inside a token of several characters: no group can start | 40 | 56 |
+| First character is one token | 455: 454 start a group, 1 dropped | 479: 478 start a group, 1 dropped |
+| First character is split over two tokens | 14: 12 / 13 / 13 / 14 without a group start | 15: 13 / 14 / 14 / 15 without a group start |
+| Without a group start in all | 53 / 54 / 54 / 55 (10.4% to 10.8%) | 70 / 71 / 71 / 72 (12.7% to 13.1%) |
+
+The share without a group start rises because 16 of the 41 new boundaries lie inside a token, not because the
+planner drops a larger share: the column "dropped" stays at 2.6% to 3.0% (13 to 15 of 493 against 12 to 14 of
+468).
+
+**These rows are no longer comparable one to one with Appendix D.** Appendix D and the first run cut the
+sentences into the same 600 bunsetsu, so every difference between them had one cause, the candidate rule at
+split characters. This run has 641, and a row now differs from Appendix D for two reasons at once: group starts
+lost at split characters and tier-1 candidates gained after particles. They pull in opposite directions. Groups
+per second (1.27, 1.34, 1.40, 1.47) and tokens per group (2.54, 2.72, 2.88, 3.00) are within 1% of Appendix D
+(1.27, 1.34, 1.39, 1.46 and 2.54, 2.73, 2.90, 3.03); that is a coincidence, not a reproduction. For a
+comparison with Appendix D use the first run; for what the package does now, this one.
+
 ## What this changes in the specs and the plan
 
 - P0-7 asks that the numbers be close to Appendix D: they are, except at split characters. `pause_max = 12`
   and the 17 added tokens stay as they are, and nothing in the planner is changed here.
 - New input for the tuning of the planner in M1-06: with the starting weights a bunsetsu that begins with a
-  split character loses its group boundary (12 to 14 of 14 here, 2.4% to 2.8% of all bunsetsu boundaries),
+  split character loses its group boundary (12 to 14 of 14 here, 2.4% to 2.8% of all bunsetsu boundaries; 13 to
+  15 of 15 and 2.4% to 2.7% with the owner's rule),
   because the second token of the character counts as late. Whether such a group should start one frame early,
   whether that token should count as late at all, or whether losing the boundary is acceptable is a choice for
   that task; plan section 2.2 says that 22% of JIS level-1 kanji take two tokens.
@@ -180,6 +242,9 @@ a sentence in both runs, and the 2 / 1 / 1 / 0 of the table in this run.
   synthetic timing stays the open caveat (M1 gate).
 - `docs/spec/00-overview.md`, key numbers: the token density is now a measurement with the official tokenizer.
 - `docs/spec/02-stream-format.md` needs no change: it already has the candidate rule.
+- With the owner's rule (issue #28): design-plan 4.3.2 describes it, and Appendix D says that its tables have
+  600 bunsetsu starts. No limit or weight of the planner was chosen from a number that moved, and nothing in
+  the planner is changed.
 - Kit corrections made with this task: the task text named a `tokenizer.json` that the model repository does
   not have, and Appendix D placed the sentences and the script under `scripts/density/`.
 
@@ -192,9 +257,9 @@ a sentence in both runs, and the 2 / 1 / 1 / 0 of the table in this run.
   per rate would be chained pauses or be planned another way; real pause lengths decide.
 - **Other text.** The 91 sentences are hand-written. Replies written by the LLM itself may hold more katakana,
   digits or Latin letters and have another density (M0-12 and the M1 data). How often a bunsetsu begins with a
-  split character in such replies is not known either: here it is 14 of 509.
-- **The bunsetsu rule.** If the owner chooses the alternative rule of issue #28, the planner table has to be
-  run again (one command); tokens per mora do not depend on it.
+  split character in such replies is not known either: here it is 14 of 509 (15 of 550 with the owner's rule).
+- **The bunsetsu rule on other text.** The owner chose it in issue #28 with 20 hand-labelled sentences (boundary
+  F1 0.958: 4 boundaries missed, 5 too many). How it cuts the replies of the LLM is not measured.
 - **Advance.** A token is handed to the talker up to 12 to 18 frames before its wanted frame. Whether the
   talker's speech holds up under that is checked with the real talker.
 - **The two older tables of Appendix D** (by grouping unit, and adaptive groups) came from scripts that are not
