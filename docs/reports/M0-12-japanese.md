@@ -14,7 +14,7 @@ read by the coding agent and by no native speaker ("Naturalness of the replies")
 
 | Measurement | Result of the full run |
 |---|---|
-| Step 1, character error rate through the original audio encoder | 20.52% on 200 clips (855 of 4,166 characters); 87 clips without an error |
+| Step 1, character error rate through the original audio encoder | 20.52% on 200 clips (855 of 4,166 characters); 87 clips without an error. Without the seven clips that are too short for their sentence: 15.89% on 193 clips (613 of 3,858), the reference of stage 1a |
 | Step 2, replies with a disallowed character, mask off | 46 of 200 (23.0%); 23 of them have only line breaks and blanks |
 | Step 2, replies with Chinese text | 4 of 200 (2.0%); the persona is revised above 5% |
 | Step 3, answers with a disallowed character | 13 of 50 without the mask, 0 of 50 with it; 13 answers differ, and 6 of these lose or change the name or number |
@@ -323,9 +323,10 @@ here answer prompts that this task wrote; no transcript of a clip is quoted.
 
 ### Step 1: hearing
 
-- **What the plan expects.** No threshold: design-plan 11.2 (P0-6) asks that the rate be recorded. 20.52% is the
+- **What the plan expects.** No threshold: design-plan 11.2 (P0-6) asks that the rate be recorded. It is the
   number of the original ear that stage 1a compares the new ear with (at most 5 points worse on the same items,
-  spec 04) and the first number behind risk R4 of spec 08.
+  spec 04) and the first number behind risk R4 of spec 08. Since 2026-12-04 the reference of stage 1a is the
+  rate on 193 clips, 15.89% ("The clips that are too short, and a second recognizer").
 - **Most clips are heard well, and a tail makes the rate.** 87 of the 200 transcripts have no error, 132 have at
   most two wrong characters, and the median edit distance is 1. The 26 clips with a distance of 10 or more hold
   596 of the 855 (69.7%), the ten worst 378 (44.2%).
@@ -337,20 +338,96 @@ here answer prompts that this task wrote; no transcript of a clip is quoted.
   855 (19.4%). Without them the rate lies between 17.2% and 17.4%. Three further clips of the ten have a bound
   above the 5.8 of the clips without an error: `common_voice_ja_44937849.mp3` (8.6), `35862289` (6.5) and
   `36041296` (6.4). They hold another 102 of the 855; without all seven (268 of 855, 31.3%) the rate lies
-  between 15.1% and 15.5%. Whether the recording is cut, the duration in the table of the dataset is wrong, or
-  something else was read, is not known; it needs the sentence and a listener. One of the four was also in the
-  smoke run, in another batch, with the same transcript.
+  between 15.1% and 15.5%. One of the four was also in the smoke run, in another batch, with the same transcript.
+  This bound was a guess from the transcripts; the next section counts the morae of the sentences instead, and
+  finds five of these seven clips and two others.
 - **One transcript for four clips.** Four clips of the 32 shortest (at most 2.5 s, one batch) got the very same
   sentence as their transcript; they hold 114 of the 855, and two of them are among the four above. Whether a clip
   alone gives the same text was checked for the first batch only, so this run cannot say if the short clips or
   their batch are the cause.
 - **Spelling counts as hearing.** The rule folds neither kanji against kana nor the spelling of numbers: no
-  reference has a digit and 3 transcripts have one. How much of the rate is spelling is not measured; a rate over
-  kana, as the plan uses for the talker, would tell.
+  reference has a digit and 3 transcripts have one. Over kana the rate is 14.18% on the 200 clips where it is
+  20.52% over the characters as written (next section).
 - **A transcript depends on its batch.** 6 of the 8 clips of the first batch gave the same text alone (5 of 8 in
   the smoke run). 30 of the 32 clips of the smoke run have the same transcript in the full run; their edit
   distance is 158 in the one and 153 in the other, 20.79% against 20.13%. A comparison of two ears on the same
   clips has to use the same batches, or it carries this difference.
+
+### The clips that are too short, and a second recognizer
+
+Added on 2026-12-04 for issue #43. **Nobody listened to a clip**: the owner asked for a decision from automatic
+evidence. Five runs on Modal without a GPU, with throw-away jobs that are not in the repository. They read the
+clips, the sentences and `transcripts.json` on the volumes and returned numbers per clip, no text and no audio.
+
+| Run | What | Host | Time |
+|---|---|---|---|
+| 1 | characters and morae of every sentence; the thinker's transcripts against the sentences over kana | 1 core | 21 s for the command |
+| 2 | the second recognizer on 6 clips, to see that it runs | 16 cores, 24 GiB | 48 s in the job |
+| 3, 4 | the second recognizer on 115 and on 85 clips | 16 cores, 24 GiB | 287 s and 180 s in the job |
+| 5 | every clip decoded: its length and the level of its loudest 20 ms | 2 cores | 76 s for the command |
+
+- **Morae.** `saplex.text.kana.count_morae(to_kana(sentence))`, divided by `duration_ms` of the manifest. Run 5
+  decoded all 200 clips: each has the length that the manifest gives, to the millisecond.
+- **The second recognizer** is `Qwen/Qwen3-ASR-1.7B` at `7278e1e70fe206f11671096ffdd38061171dd6e5`, its 12 files
+  hashed against `locks/models.json` in the job, loaded with `qwen-asr` 0.0.6 (transformers 4.57.6, torch 2.8.0)
+  in float32 on the CPU, the language set to Japanese, greedy, batches of 8, at most 128 new tokens. The clips
+  are decoded as in the probe (`saplex.cloud.japanese.audio`), and the error rate is that of step 1
+  (`saplex.text.cer`).
+- **Over kana**: both texts through `saplex.text.kana.to_kana`, then the same rule. A kanji written in kana, or
+  another kanji with the same reading, is then no error.
+
+Seven sentences need more than 10 morae for each second of their clip. The 193 others need 0.88 to 9.96, median
+4.39; the clip with 9.96 has 6 wrong characters of 16 for both recognizers, the one with 9.63 has 5 and 9 of 105.
+
+| Clip | Seconds | Morae of the sentence | Morae a second | Characters of the sentence | Edit distance, thinker | Edit distance, Qwen3-ASR | Characters written, thinker / Qwen3-ASR | Distance between the two transcripts |
+|---|---|---|---|---|---|---|---|---|
+| `38869302` | 2.27 | 77 | 33.95 | 66 | 63 | 66 | 9 / 4 | 9 |
+| `45136647` | 1.66 | 38 | 22.95 | 32 | 32 | 31 | 9 / 2 | 8 |
+| `38971231` | 4.03 | 62 | 15.38 | 53 | 27 | 28 | 28 / 28 | 1 |
+| `38851738` | 4.39 | 65 | 14.80 | 56 | 46 | 46 | 14 / 14 | 0 |
+| `38826886` | 4.07 | 51 | 12.54 | 50 | 27 | 34 | 35 / 32 | 22 |
+| `36068739` | 2.27 | 28 | 12.35 | 26 | 25 | 25 | 16 / 14 | 13 |
+| `44937849` | 2.56 | 28 | 10.95 | 25 | 22 | 25 | 12 / 1 | 12 |
+
+Both recognizers write far less than the sentence has, and for `38971231` and `38851738` they write the same
+text: the recording holds a part of its sentence. `38971231` and `38826886` were not among the seven clips named
+above, because their transcripts are longer than their edit distances.
+
+| Clips | Thinker | Qwen3-ASR-1.7B | Thinker, over kana | Qwen3-ASR-1.7B, over kana |
+|---|---|---|---|---|
+| All 200 | 20.52% (855 of 4,166) | 21.63% (901) | 14.18% (739 of 5,212) | 15.50% (808) |
+| The 193 of the reference set | 15.89% (613 of 3,858) | 16.74% (646) | 9.53% (463 of 4,859) | 10.66% (518) |
+| The 7 excluded | 78.57% (242 of 308) | 82.79% (255) | 78.19% (276 of 353) | 82.15% (290) |
+
+- **The decision**: the seven clips leave the reference set of stage 1a
+  (`docs/decisions/0017-clips-too-short-for-their-sentence.md`); `docs/reports/M0-12-clips.json` names them under
+  `excluded`. The rule reads the sentence and the clip, never a transcript.
+- **The original ear hears these clips as well as a recognizer does.** The two differ by 0.85 points on the 193
+  clips, and for 101 of the 200 clips they write the same text. A bootstrap over the 193 clips (10,000 draws,
+  seed 0) puts the thinker's rate between 11.9% and 20.6% and the difference between -1.5 and +2.8 points, so
+  the order of the two is not shown.
+- **Spelling is about 40% of the rate**: 15.89% over the characters as written, 9.53% over kana, on the 193.
+- **The rate is still made by few clips.** On the 193, 87 have no error, 132 at most two wrong characters, and
+  the 19 with a distance of 10 or more hold 354 of the 613.
+- **Six kept clips that both recognizers miss** (at least 80% over kana for each). They stay: their recording is
+  long enough for their sentence, and a set that measures recognizers must not lose a clip because recognizers
+  fail on it. Five of them are among the 10 clips whose loudest 20 ms lie below -30 dB of full scale (the median
+  of the 200 clips is -14.4 dB), so they may hold little speech; for `36041296` the two transcripts differ from
+  each other in 5 characters and from the sentence in all 22, so it may hold another sentence. Without the six
+  the thinker's rate would be 13.01% (486 of 3,737). They are on the listening backlog.
+
+  | Clip | Seconds | Morae a second | Characters of the sentence | Edit distance, thinker | Edit distance, Qwen3-ASR | Over kana, thinker and Qwen3-ASR | Distance between the two transcripts | Loudest 20 ms, dB of full scale |
+  |---|---|---|---|---|---|---|---|---|
+  | `35862289` | 8.93 | 8.85 | 63 | 58 | 62 | 73 and 82 of 83 | 21 | -50.4 |
+  | `36041296` | 3.42 | 8.19 | 22 | 22 | 22 | 26 and 28 of 28 | 5 | -10.8 |
+  | `45164594` | 3.06 | 4.58 | 14 | 22 | 18 | 28 and 22 of 14 | 21 | -45.1 |
+  | `45021628` | 2.20 | 4.55 | 10 | 10 | 16 | 10 and 20 of 10 | 14 | -30.6 |
+  | `41750416` | 2.27 | 0.88 | 4 | 6 | 3 | 6 and 6 of 2 | 6 | -34.4 |
+  | `41790703` | 2.20 | 3.19 | 8 | 9 | 7 | 9 and 7 of 8 | 9 | -37.0 |
+- **Limits.** One run of each recognizer, and a transcript depends on its batch: the thinker's numbers are those
+  of the full run with all 200 clips in its batches. The second recognizer ran on a CPU in float32, not as its
+  model card runs it. Morae come from a dictionary reading of the sentence. The bill of the five runs is in
+  `docs/reports/costs.md`.
 
 ### Step 2: the characters of the replies
 
@@ -577,8 +654,11 @@ with the owner; they block nothing.
   the mask changes a greedy reply only where it bans a token, so with the mask on they would be written as
   without it: 11 answers would differ, and 4 of them lose or change the name or number. The token counts of the
   mask are the same with 〇 (14,460 and 1,448): no token holds it whole.
-- **Four clips to listen to**, named under "Step 1: hearing", before the 20.52% is used as the reference of stage
-  1a. The three further clips named there are worth listening to as well.
+- **Seven clips leave the reference set of stage 1a** (`docs/decisions/0017-clips-too-short-for-their-sentence.md`):
+  those whose sentence needs more than 10 morae for each second of the clip. The reference is 15.89% on 193
+  clips. Nobody listened; a second recognizer fails on the same seven ("The clips that are too short, and a
+  second recognizer"). Two of the seven clips that the first version named stay in the set, with four others
+  that both recognizers miss; a human should still hear these six.
 - **The archive is not kept.** It stays on the disk of the container that downloads it and is gone with it. A
   later use of Common Voice (stage 1a) downloads again, which spends one of the seven downloads a day. Keeping
   the 15.4 GB on the private volume instead is the owner's reading of the platform's terms (Data Consumer Terms
@@ -618,6 +698,10 @@ with the owner; they block nothing.
   same batches, because a transcript depends on its batch.
 - Not changed: `docs/guide/M2.md` asks for the patch of the content mask "only if the default is on". That
   condition is now met.
+- With the open points, on 2026-12-04: design-plan 4.4 and 15 (item 8) and spec 03 (the zero 〇 is allowed, and
+  how a number written digit by digit gets its reading); `configs/persona_ja.txt` and design-plan Appendix A
+  (エーアイ); spec 04, gate of stage 1a (the reference set of 193 clips and its rate); the manifest of the clips
+  (`excluded`).
 
 ## What remains unknown
 
@@ -630,9 +714,10 @@ with the owner; they block nothing.
   had a disallowed character in both; the wording of a single reply was not the same. No interval is given for
   any share.
 - **The character error rate** has 200 clips of 200 speakers behind it, read speech of volunteers, not a
-  conversation. It has no interval: the length of each reference stayed on the data volume. How much of it is
-  spelling, what the four clips that are too short for their reference are, and whether the transcript shared by
-  four short clips comes from the clips or from their batch, is open.
+  conversation. Its interval is wide (11.9% to 20.6% on the 193 clips of the reference set). What the seven
+  excluded recordings and the six kept clips that both recognizers miss hold is a guess from numbers until
+  somebody listens. Whether the transcript shared by four short clips comes from the clips or from their batch
+  is open.
 - **Names and numbers with the mask** were read by the implementer and by the coding agent, on 13 pairs. No
   program scored whether an answer is right.
 - **Host memory.** The peak is a resident set. What part of it is the mapped weight files, what Modal counts as

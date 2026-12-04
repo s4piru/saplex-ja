@@ -1,5 +1,7 @@
-"""Tests of the inputs of scripts/probe_japanese.py: the persona and the user messages written for M0-12."""
+"""Tests of the inputs of scripts/probe_japanese.py: the persona, the user messages written for M0-12 and the
+manifest of the clips."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -21,3 +23,10 @@ def test_user_messages_are_distinct_and_have_no_character_to_copy(name, count):
     assert len(lines) == len(set(lines)) == count
     # A user speaks: the text has no letter, digit or symbol that a reply could copy.
     assert all(line and is_allowed_text(line) for line in lines)
+
+
+def test_the_excluded_clips_are_seven_clips_of_the_manifest():
+    manifest = json.loads((ROOT / "docs" / "reports" / "M0-12-clips.json").read_text(encoding="utf-8"))
+    excluded = manifest["excluded"]["clips"]
+    assert len(manifest["clips"]) == 200 and len(set(excluded)) == len(excluded) == 7  # 193 in the reference set
+    assert set(excluded) <= set(manifest["clips"])
