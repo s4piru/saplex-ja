@@ -13,13 +13,14 @@ PIECES = {1: "一人", 2: "で", 3: "行", 4: "く", 5: "。"}
 
 
 class Aligner:
-    """Every text is cut into words of two characters, 0.2 s each from 0.1 s on."""
+    """Every text without its commas is cut into words of two characters, 0.2 s each from 0.1 s on."""
 
     def __init__(self):
         self.calls = []
 
     def align(self, audio, text, language):
         self.calls.append((len(audio), text))
+        text = [t.replace("、", "") for t in text]
         word = SimpleNamespace
         return [
             [
@@ -38,7 +39,8 @@ def test_second_times_the_reading_in_hiragana_and_finds_the_characters_of_the_to
     aligner, read = Aligner(), []
     rows = onsets.second(tmp_path, 2e9, aligner, TOK, clips, 2, lambda path: read.append(path) or [0.0])
     assert (
-        aligner.calls == [(2, ["ひとりでいく"] * 2), (1, ["ひとりでいく"])] and read[0] == tmp_path / "line/a000/0.wav"
+        aligner.calls == [(2, ["ひとりで、いく"] * 2), (1, ["ひとりで、いく"])]
+        and read[0] == tmp_path / "line/a000/0.wav"
     )
     assert rows[2] == {
         "file": "line/a000/2.wav",

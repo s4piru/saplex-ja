@@ -1,6 +1,6 @@
 import pytest
 
-from saplex.align.mapping import FRAME, agreement, char_spans, pieces, token_onsets, units
+from saplex.align.mapping import FRAME, agreement, char_spans, phrased, pieces, token_onsets, units
 from saplex.datagen.schema import TokenTiming
 
 
@@ -84,6 +84,12 @@ def test_the_words_of_the_reading_give_the_same_onsets_as_the_words_of_the_text(
     a, b = token_onsets(text, reading, spans, words), token_onsets(text, reading, spans, kana, kana=True)
     assert a == b
     assert a.onset_s == [0.0, 0.6, 0.8, 1.6, 1.8, 2.0, 2.2]
+
+
+def test_phrased_puts_a_comma_before_every_bunsetsu_of_the_reading():
+    assert phrased("一人で東京に行く。", "ヒトリデトーキョーニイク") == "ヒトリデ、トーキョーニ、イク"
+    assert phrased("二十日にお茶を飲んじゃった", "ハツカニオチャオノンジャッタ") == "ハツカニ、オチャオ、ノンジャッタ"
+    assert phrased("はい", "ハイ") == "ハイ" and phrased("。", "") == ""
 
 
 def test_a_word_that_the_text_does_not_have_lowers_the_confidence():

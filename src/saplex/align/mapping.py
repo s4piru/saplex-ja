@@ -12,7 +12,7 @@ from itertools import accumulate
 from saplex.datagen.readings import katakana, spans
 from saplex.datagen.schema import TokenTiming
 from saplex.text.kana import count_morae
-from saplex.text.segment import analyse, candidates
+from saplex.text.segment import analyse, bunsetsu_starts, candidates
 
 FRAME = 0.08  # s
 
@@ -85,6 +85,15 @@ def units(display, reading) -> list[tuple[int, int, int, int]]:
             found.append((span[0], span[1], count_morae(said.pop(span))))
     ends = list(accumulate(morae for _, _, morae in found))
     return [(start, end, last - morae, last) for (start, end, morae), last in zip(found, ends, strict=True)]
+
+
+def phrased(display, reading) -> str:
+    """`reading` with a comma before every bunsetsu of `display` but the first: the text of the second hearing.
+    The aligner cuts kana without a break into words that run from one bunsetsu into the next."""
+    parts, heads = units(display, reading), bunsetsu_starts(analyse(display))
+    first = [at for at, kana in enumerate(reading) if count_morae(kana)]  # where each mora starts
+    cuts = {first[mora] for start, _, mora, _ in parts[1:] if start in heads and mora < len(first)}
+    return "".join("、" * (at in cuts) + kana for at, kana in enumerate(reading))
 
 
 def place(display, reading, parts, words, kana) -> list[tuple[float, float, float, float]]:

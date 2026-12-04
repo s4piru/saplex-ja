@@ -6,7 +6,7 @@ import statistics
 from pathlib import Path
 
 from saplex.align.aligner import align
-from saplex.align.mapping import FRAME, agreement, char_spans, token_onsets
+from saplex.align.mapping import FRAME, agreement, char_spans, phrased, token_onsets
 from saplex.cloud import volume
 from saplex.cloud.japanese import share, table
 from saplex.datagen import tts
@@ -15,14 +15,15 @@ from saplex.datagen.readings import hiragana
 
 def second(out, deadline, aligner, tok, clips, batch, read) -> list[dict]:
     """For each of `clips` (`file` below `out`, read with `read(path)`, `display`, `reading` and `ids`, the tokens
-    of the thinker that spell `display`): `kana`, the words of the aligner for the reading in hiragana, and
-    `spans`, the characters of every token."""
+    of the thinker that spell `display`): `kana`, the words of the aligner for the reading in hiragana with a
+    comma between two bunsetsu, and `spans`, the characters of every token."""
     rows = []
     for start in range(0, len(clips), batch):
         volume.check_deadline(deadline)
         part = clips[start : start + batch]
         audio = [(read(Path(out, clip["file"])), tts.RATE) for clip in part]
-        for clip, words in zip(part, align(aligner, audio, [hiragana(clip["reading"]) for clip in part]), strict=True):
+        texts = [hiragana(phrased(clip["display"], clip["reading"])) for clip in part]
+        for clip, words in zip(part, align(aligner, audio, texts), strict=True):
             prefixes = [tok.decode(clip["ids"][: k + 1]) for k in range(len(clip["ids"]))]
             if prefixes[-1] != clip["display"]:
                 raise RuntimeError(f"the tokens of {clip['file']} spell {prefixes[-1]!r}, not {clip['display']!r}")
