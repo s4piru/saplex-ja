@@ -371,7 +371,80 @@ Not changed, for the tasks that own them:
   high-water mark of the whole job, not the memory of the conversation.
 - The frame time is that of the adapter as it is: the sampling settings of the package, batch size 1, no change to
   how `moshi` compiles its graphs.
-- Nobody listened. Level, length and text are all that was checked of the reply.
+- Nobody had listened when the sections above were written: level, length and text were all that was checked of
+  the reply. What the owner heard since, and what a recognizer reads, is under "After the review".
+
+## After the review (2026-12-04)
+
+The open points of this report went to the owner as issue #41. This section has what came back.
+
+### Owner's listening note
+
+The owner listened to the replies of the two full runs and wrote:
+
+> the L4 reply is fine; the A10 reply mispronounces 「図書館」; everything else sounded fine.
+
+- Both replies are speech that the owner understood, and one word of one reply is said wrongly.
+- The word 図書館 is in the text of the L4 run, twice, and nowhere in the text of the A10 run ("The reply"). The
+  recognizer below writes another word at both places of the L4 reply, and the reply of the A10 run has no place
+  for the word: its text and its transcript agree over its whole length but for the words listed below. So the
+  mispronounced word is most likely in the reply of the L4 run, and the note names the other file. Nobody has
+  confirmed this by ear.
+- The two replies are two samples of one model. Both runs hashed the same seven files and gave the engine the same
+  clip and the seed 0. The engine draws every text token and every audio code at random (temperature 0.7 and 0.8),
+  so the first draw that falls differently changes everything after it; on the A10 that happens after six
+  characters ("The seed"). The runs do not say whether the A10 draws other random numbers or computes
+  probabilities that differ in their last bits. One word in one sample says that the model can misread a word. It
+  does not compare the two GPUs, which ran the same files with the same code. It is not the sign of a wrong
+  version of the package either: the package computes every frame of a reply, and the rest of both replies was
+  understood.
+
+### Recognizer check (no GPU; no human listened for it)
+
+A recognizer read the two replies, to check what the note leaves open: whether the audio says the text that the
+model wrote. One run on Modal of a one-off script outside the repository (app `saplex-m1b-02-asr-check`, 8 cores,
+24 GiB, no GPU; 125.5 s in the job, $0.03 billed):
+
+- `Qwen/Qwen3-ASR-1.7B` at `7278e1e70fe206f11671096ffdd38061171dd6e5` from the model volume, offline and by path,
+  after `verify` of its 12 files; `qwen-asr` 0.0.6, transformers 4.57.6, torch 2.8.0, float32 on the CPU.
+- Each `reply.wav` whole (24.24 s), read from the runs volume, once with the language left open and once with
+  Japanese given. The recognizer never sees the text of the model. Both passes named Japanese and wrote the same
+  text, in 23 to 30 s a pass.
+- What it wrote is on the runs volume, `M1b-02/asr-20261204T015802Z/asr.json`. No audio left the volume.
+
+| Run | Character error rate | Kana error rate |
+|---|---|---|
+| Full, L4 | 0.21 (20 of 95) | 0.12 (17 of 144) |
+| Full, A10 | 0.15 (14 of 92) | 0.15 (17 of 112) |
+
+The reference is the text of the model ("The reply") and the hypothesis is the transcript, compared by
+`saplex.text.cer.cer`; the kana rate compares what `saplex.text.kana.to_kana` makes of the two. The transcripts:
+
+- Full, L4:
+  `あの私ですね。私ともは小学生の時に小学校に食パンがあったと思うんですけど、あのその小学校の方の食玩の食パンじゃなくて、多分母の職場の方の商店の食パンじゃにあってで小学生の頃からの私の想像の通りの`
+- Full, A10:
+  `あの私小説を書くのにもう30年が経ちましてようやくですね自分の中での勉強がつまったので今回はお買い求めして小説書こうと思っているんですけどマスコニーは何か書いていらっしゃることありますか。`
+
+Where a transcript differs from the text (text, then transcript):
+
+- Both: the `はい` at the start is not in the transcript.
+- L4: `図書館` and `食パン` (both times), `母が` and `もは`, `職場` and `食玩` (the first of the two), `書店` and `商店`,
+  `出版社に` and `食パンじゃに`.
+- A10: `整った` and `つまった`, `お二人` and `マスコニー`, `書こうかと` and `書こうと`, `思ってる` and `思っている`,
+  `書いてらっしゃることは` and `書いていらっしゃること`. `たちまして` and `経ちまして` are one reading. Of the 17
+  kana, 4 are the tagger reading the same written `私小説` in two ways.
+
+Reading:
+
+- From the audio alone the recognizer writes back four of five characters of the text on the L4 and more on the
+  A10, in the order of the text and up to its last word. The replies are Japanese speech that can be understood,
+  and they say the text that the model wrote with them.
+- The differences are single words, most of them close in sound. A recognizer cannot tell whether the voice or the
+  recognizer is wrong at such a place; for 図書館 the owner's ear and the recognizer agree.
+- Length against duration: the text of the L4 run has 132 morae for 15.8 s above the speech level (8.4 a second),
+  that of the A10 run 110 morae, with `30` read as さんじゅう, for 13.5 s (8.1 a second).
+- This is not a listening test. A recognizer has a language model of its own, which can repair a word or break
+  one, and nobody compared the transcripts with the audio.
 
 ## Open points for the owner
 
