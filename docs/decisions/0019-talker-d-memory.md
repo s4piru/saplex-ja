@@ -10,8 +10,8 @@
   16.2 GB of allocator cache, 0.8 GB outside the allocator, and 48.0 GB of transient for the prefill of their
   persona: 0.0755 GB per token (the authors' constant), and their persona has 634.
 - Our engine is their runtime with D in the place of their talker and the Japanese persona (287 tokens, M0-12).
-  Counting nothing for their talker and the cache as lost, it needs 128.3 of the 150.75 GB of the device. With
-  their English persona the same reading is 3.7 GB short.
+  Counting nothing for their talker and the cache as lost, it needs 128.3 of the 150.1 GB that the device gives
+  CUDA. With their English persona the same reading is 4.4 GB short.
 - Derived, not measured: what their talker holds, whether the allocator uses its cache again, D inside their
   runtime, and the token count of the persona in the layout of the engine.
 
@@ -25,7 +25,7 @@
 ## Decision
 
 Option 1. "13.0 GiB free against 16.2 GiB" counts the authors' talker and their long persona in the peak and D on
-top; in the sum above D fits with 22.5 GB to spare in the most cautious reading, and the one free variable, the
+top; in the sum above D fits with 21.8 GB to spare in the most cautious reading, and the one free variable, the
 length of the persona (7.6 GB for 100 tokens), is ours. Until M2-07 only D's share of the 60 USD of M1-14 is at
 risk, in a task that trains A to C anyway. Option 2 would measure the English persona with both talkers loaded,
 the one case that is short on paper and is never served; option 3 gives up the reason for training D first (it
@@ -36,7 +36,7 @@ of A to C from M1-14.
 ## Consequences
 
 - Spec 05: the memory budget in "Budgets next to the thinker", and "Order of experiments" names M2-07. The
-  persona is part of the budget: with D it may have about 580 tokens.
+  persona is part of the budget: with D it may have about 575 tokens.
 - `tasks/tasks.json`: M1-14 sets the peak of every candidate against the budget; M2-07 records the GPU memory of
   our engine (the device, the allocator's peaks, `arm.mem_gb`, the token count of the persona).
 - The plan (section 4.5, item 6) and the reports of M0-10 and M0-13 name this record where they left it open.

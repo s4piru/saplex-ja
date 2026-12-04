@@ -153,11 +153,11 @@ candidate against them, and M2-07 measures our engine against them.
   the median). A talker's step of at most 2.3 to 8.0 ms keeps the p95 of the gate of M6 (68 ms), and one of at most
   14.3 to 20.0 ms keeps the p95 below the frame of 80 ms. The authors' talker takes 7.4 to 7.6 ms and candidate D
   14.5 ms. The gate stays as it is (`docs/decisions/0018-frame-time-gate.md`).
-- **Memory.** Of the 150.75 GB of the device (GB of 10^9 bytes, the unit of the authors' code) the authors' runtime
-  needs `0.9 + 71.8 - T + R + 16.2 + 0.0755 x P`: 0.9 outside the allocator; 71.8 allocated when the engine is
-  ready, with the authors' talker in it (`T`, not measured, at most about 6.45); `R` reserved by our talker alone;
-  16.2 of allocator cache, which the first prefill of a process did not use; and the transient of the prefill for a
-  persona of `P` tokens. With D (`R` = 17.7) and `T` counted as 0, the persona of 287 tokens needs 128.3 GB, and
-  one of 634 tokens, the length of the authors' own, does not fit. The length of the persona is part of the
-  budget: 100 tokens are 7.6 GB, and with D the persona may have about 580 tokens
+- **Memory.** Of the 150.1 GB that the device gives CUDA (GB of 10^9 bytes, the unit of the authors' code) the
+  authors' runtime needs `0.9 + 71.8 - T + R + 16.2 + 0.0755 x P`: 0.9 outside the allocator; 71.8 allocated when
+  the engine is ready, with the authors' talker in it (`T`, not measured, at most about 6.45); `R` reserved by our
+  talker alone; 16.2 of allocator cache, which the first prefill of a process did not use; and the transient of the
+  prefill for a persona of `P` tokens. With D (`R` = 17.7) and `T` counted as 0, the persona of 287 tokens needs
+  128.3 GB, and one of 634 tokens, the length of the authors' own, does not fit. The length of the persona is part
+  of the budget: 100 tokens are 7.6 GB, and with D the persona may have about 575 tokens
   (`docs/decisions/0019-talker-d-memory.md`).

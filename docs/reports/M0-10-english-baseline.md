@@ -386,7 +386,8 @@ code at the pinned commit. The decisions that rest on it are under "Open points"
 writes its memory around that step into `arm.mem_gb` of `meta.json`, in GB of 10^9 bytes (`_arm` in
 `serving/realtime/engine.py`). In every server session: `reserved_gb_before` 88.0, `cached_gb` 16.2,
 `reserved_gb_after` 136.0, `free_gb` 61.3, `need_gb` 51.9. With the samples of the device (84,745 MiB at "ready",
-130,461 MiB in the session, 143,771 MiB in all, which is 150.75 GB):
+130,461 MiB in the session, 143,771 MiB in all, which is 150.75 GB; CUDA gets 150.1 GB of them:
+150,123,511,808 bytes in M0-13, and here `free_gb` 61.3 next to the 88.86 GB in use at "ready"):
 
 | Part of the peak on the device | GB | GiB | Where it comes from |
 |---|---|---|---|
@@ -412,17 +413,17 @@ the place of their talker, the codec stays and the persona is the Japanese one. 
 is 17.7 GB (M0-13). With `T` for what the authors' talker holds (between 0 and about 6.45 GB) and the 0.9 GB that
 lie outside the allocator at "ready", the device needs
 
-`0.9 + (71.8 - T + 17.7) + 16.2 + 0.0755 x tokens of the persona` GB of its 150.75 GB.
+`0.9 + (71.8 - T + 17.7) + 16.2 + 0.0755 x tokens of the persona` GB of the 150.1 GB that CUDA gets.
 
 | Persona | Transient | `T` = 0: needed, free | `T` = 6.45: needed, free |
 |---|---|---|---|
-| the authors' English one, 634 tokens | 47.9 GB | 154.5 GB, 3.7 GB short | 148.0 GB, 2.7 GB free |
-| `configs/persona_ja.txt`, 287 tokens as M0-12 counted it | 21.7 GB | 128.3 GB, 22.5 GB free | 121.8 GB, 28.9 GB free |
+| the authors' English one, 634 tokens | 47.9 GB | 154.5 GB, 4.4 GB short | 148.0 GB, 2.1 GB free |
+| `configs/persona_ja.txt`, 287 tokens as M0-12 counted it | 21.7 GB | 128.3 GB, 21.8 GB free | 121.8 GB, 28.3 GB free |
 
 - Both rows count the 16.2 GB of the cache as lost to the prefill, as the first session of a process showed it.
   If the allocator gives the cache back when the device is full, every case has 16.2 GB more.
 - The comparison "13.0 GiB free against the 16.2 GiB of D" counted the authors' talker and their long persona in
-  the 127.4 GiB and D on top. Read with `T` = 0 and the cache as lost, D fits with a persona of up to about 580
+  the 127.4 GiB and D on top. Read with `T` = 0 and the cache as lost, D fits with a persona of up to about 575
   tokens.
 - The third row of M0-13 (D next to 112 GiB of stand-in: 129.2 of 139.8 GiB in use) is this sum for the English
   persona without the allocator's cache: the stand-in holds what the authors' engine allocates at its peak
@@ -640,7 +641,7 @@ overturn every record:
   for the thinker; the authors' engine holds 127.4 GiB on the device at its peak, about 15 GiB more, with
   13.0 GiB free ("Reading" and "What remains unknown"). Decided: D stays the first
   candidate of M1-14. The peak holds the authors' talker and 48.0 GB of transient for their persona of 634 tokens;
-  with D and the Japanese persona the same sum is 128.3 of 150.75 GB in its most cautious reading. The length of
+  with D and the Japanese persona the same sum is 128.3 of 150.1 GB in its most cautious reading. The length of
   the persona becomes part of the memory budget of spec 05, and M2-07 measures the pair
   (`docs/decisions/0019-talker-d-memory.md`).
 
