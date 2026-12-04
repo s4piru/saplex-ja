@@ -5,8 +5,9 @@
 - The gate (spec 00, M6): frame time p95 <= 68 ms and p99 < 80 ms. The 68 ms are 85% of the frame of 80 ms (plan,
   section 9.4, test 2), a starting value that the plan wants revisited after the measurements of M0 (section 3).
 - What it protects: the relay never makes up lost time (`0006-relay-pacing.md`). A step of 60 ms and one of 79 ms
-  are both on time; every millisecond above 80 ms stays as lateness until the session ends, and at 400 ms the relay
-  closes the session. The 12 ms below the frame are room for a slower host, the sends of the relay and the network.
+  are both on time; every millisecond above 80 ms stays as lateness until the session ends, and once they sum to
+  340 ms (the limit of 400 ms less the 60 ms a frame waits for its last packet) the relay closes the session. The
+  12 ms below the frame are room for a slower host, the sends of the relay and the network.
 - Measured (`docs/reports/M0-10-english-baseline.md`): the authors' engine with their own talker on an H200, three
   sessions of 44 to 47.5 s on three hosts. At real-time pace p95 68.31, 67.52 and 73.44 ms and p99 72.69, 80.63
   and 77.21 ms: one session meets the p95 and two meet the p99. Unpaced, all three meet both. Outside the stall

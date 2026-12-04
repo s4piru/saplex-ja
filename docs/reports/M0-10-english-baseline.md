@@ -370,7 +370,8 @@ Other facts from the runs:
   microphone, which the server starts every 25 frames and whose first run imports `scipy.signal`
   (`serving/realtime/inputcheck.py`); the offline entry point has no such check. This is a reading of their code,
   not a measured cause. It matters for M6: the relay of spec 07 never makes up lost time and closes a session at
-  400 ms, so a step of 392 ms would leave 8 ms for the rest of the session.
+  400 ms, of which an engine has 340 ms ("Late frames, as a relay counts them"), so a step of 392 ms uses 312 of
+  those 340 ms.
 - **Cost of a visit** (spec 07, with $6.39 an hour and the slowest cold start, 3.5 minutes): $1.01 for an isolated
   visit where the assumptions gave $1.37, and $0.32 for a back-to-back visit where they gave $0.29; about 99
   isolated or 310 back-to-back visits for $100.
@@ -430,7 +431,9 @@ lie outside the allocator at "ready", the device needs
   of the Japanese persona in the layout of the engine.
 
 **Late frames, as a relay counts them.** The relay of spec 07 never makes up lost time, so what counts is the
-time that steps take above 80 ms, summed over a session, against its limit of 400 ms:
+time that steps take above 80 ms, summed over a session. A frame is whole 60 ms after its first sample is due
+(four packets of 20 ms; spec 07, "Pacing", and `tests/serve/test_relay.py`), so of the relay's limit of 400 ms an
+engine has 340 ms:
 
 | Run | Start | Session | Above 80 ms, summed over frames 20 to 30 | Over the other frames | The other frames, scaled to 180 s |
 |---|---|---|---|---|---|
@@ -457,7 +460,7 @@ time that steps take above 80 ms, summed over a session, against its limit of 40
   frames after its first SE (`client.json`), and at frame 24, 40 and 27 of the offline sessions of the same
   recordings. It makes a frame of 80.1 to 97.5 ms. The cause was not measured.
 - Without the frames 20 to 30 the authors' engine at real-time pace is late by 0 to 109 ms in 180 s, about a
-  quarter of the relay's limit at most, although it misses the gate of M6 at p95.
+  third of that budget at most, although it misses the gate of M6 at p95.
 
 **The frame without the talker's step.** Frame time minus the talker's step, frame by frame, and the same with a
 step of 14.5 ms in the talker's place (candidate D at p99, M0-13). Percentiles without the first five frames, full
@@ -628,10 +631,11 @@ overturn every record:
   (`docs/decisions/0018-frame-time-gate.md`). The limits above apply (the authors' server, a sampler running next
   to it, sessions of 44 to 47.5 s, one day).
 - The late frames two seconds into every paced session (one of 219 to 392 ms; above 80 ms they sum to 188.6 to
-  405.5 ms) against the relay's limit of 400 ms. Decided: nothing changes in the relay. The offline sessions drive
-  the same engine without the authors' server and have no such frames, and the microphone check that the reading
-  points to lives in that server only. M2-07 reports the largest step of our engine and moves what is slow once
-  into `open` or `start`; M6-01 measures the lateness through the relay (`docs/decisions/0020-late-frame.md`).
+  405.5 ms) against the 340 ms that the relay's limit of 400 ms leaves. Decided: nothing changes in the relay. The
+  offline sessions drive the same engine without the authors' server and have no such frames, and the microphone
+  check that the reading points to lives in that server only. M2-07 reports the largest step of our engine and
+  moves what is slow once into `open` or `start`; M6-01 measures the lateness through the relay
+  (`docs/decisions/0020-late-frame.md`).
 - Whether candidate D fits into GPU memory next to the real engine. M0-13 measured it next to 112 GiB that stand
   for the thinker; the authors' engine holds 127.4 GiB on the device at its peak, about 15 GiB more, with
   13.0 GiB free ("Reading" and "What remains unknown"). Decided: D stays the first

@@ -4,9 +4,10 @@
 
 - Every paced session of M0-10 has two to four slow frames two seconds after its start, one of them 219 to 392 ms
   long; above 80 ms they sum to 188.6 to 405.5 ms (`docs/reports/M0-10-english-baseline.md`, "The kept files, read
-  again for the open points"). Our relay never makes up lost time and closes a session that is 400 ms late (spec
-  07, `0006-relay-pacing.md`): behind it one of the four sessions would have ended there, and the other three
-  would have kept 160 to 211 ms for the rest of their time.
+  again for the open points"). Our relay never makes up lost time and closes a session whose steps have run 340 ms
+  over (its limit of 400 ms less the 60 ms a frame waits for its last packet; spec 07, `0006-relay-pacing.md`):
+  behind it one of the four sessions would have ended there, and the other three would have kept 100 to 151 ms
+  for the rest of their time.
 - Those sessions ran through the authors' server. Their four offline sessions drive the same engine without it,
   and their largest step is 80.1 to 94.1 ms.
 - In the slow frames the codec and the talker are slow in turn and the thinker hardly: the process is held, not
@@ -34,7 +35,7 @@ before `ready`, as `0011-baseline-first-frame.md` used them. It costs nothing no
 - Spec 07, "Engine interface": what an engine does slowly once, it does in `open` or `start`.
 - `tasks/tasks.json`: M2-07 reports the largest step of a session and its frame and moves a step that is slow
   once before `ready`. M6-01 measures through the relay, over 180 s, the milliseconds above 80 ms against the
-  400 ms.
+  340 ms.
 
 ## How to undo
 
