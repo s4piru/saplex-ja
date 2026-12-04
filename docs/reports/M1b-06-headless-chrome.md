@@ -99,6 +99,56 @@ admission, and for the relay in the rows marked *. 127.0.0.1 only, nothing recor
 | The real relay, a session of 4 s | ended, text of `deadline` | 200 mic packets; the relay closed with `deadline` after 4.002 s |
 | The text `{"type":"pong"}` 0.5 s after `ready` * | ended, text of `connection`; microphone and context closed | 25 mic packets; the page closed the socket without `end` |
 
+## Follow-up: the bot check and a gateway without a container
+
+The deployment report of M1b-05 named two things that the page lacked: the widget of the bot check, and a POST that
+is sent again while the gateway has no container. This is the page of commit `b0c9dab`, which has both, in the same
+Chrome with the same fake microphone. Again a one-off outside the repository, on 127.0.0.1 only, nothing recorded,
+every process stopped at the end.
+
+| Item | Value |
+|---|---|
+| Page | `web/site` of `b0c9dab` from `http://127.0.0.1:18790`; only the address in `SERVER` is that of the harness |
+| Server | `http://127.0.0.1:18791`: `Admission` and `Ledger` of `main` on SQLite in memory and `relay_app` with the `FakeEngine`, behind a stand-in for the proxy of the provider that can answer 503 without CORS headers, before admission sees a request or after it has answered one |
+| Bot check of the server | a stand-in that takes a token once, as `siteverify` does; without a site key it takes the empty token |
+| Widget | none (the empty `SITE_KEY` of the repository) unless the row says otherwise |
+
+Without a site key, the path of the first check:
+
+| Case | States after `available` | Over the wire | Relay closed with |
+|---|---|---|---|
+| Cold engine (2 s) | starting 0.1 s after the click, conversation at 2.1 s | before the start button the tab asked for `/`, `app.js` and `protocol.js` only, and opened no socket; then one POST with `bot: ""`, one GET; 303 mic packets at 49.999 a second, in order; 75 agent packets | `end` after 6.05 s; microphone ended and context closed |
+| Session of 20 s | starting, conversation, ended with the text of `deadline` at 22.1 s | 1000 mic packets at 50.000 a second; 249 agent packets | `deadline` after 20.000 s |
+| The bot check refuses | closed, text of `bot` | one POST, answered 403; none in the 5 s after it | |
+
+In these three the console stayed empty, but for Chrome's line about the 403.
+
+A gateway without a container (no site key):
+
+| Case | What the page showed | Over the wire |
+|---|---|---|
+| The proxy answers 503 without CORS headers for 7 s | starting 0.1 s after the click, conversation at 10.1 s | 4 POSTs fail at their preflight, 2.0 s apart; the fifth is answered `starting`; then as above, closed with `end` |
+| It answers so for good | starting, then ended with the text of `connection` 60.2 s after the click; microphone ended, context closed | 31 POSTs, 2.0 s apart, none in the 5 s after the end |
+| Two POSTs reach admission and their answers are lost | starting, conversation at 4.0 s | 3 POSTs with one request key; the ledger has one lease, billed once |
+| The visitor cancels after 5 s of it | ended, text of `cancelled` | 3 POSTs before the click, none in the 6 s after it |
+
+Chrome writes two lines into the console for every POST that fails so ("blocked by CORS policy", then
+`net::ERR_FAILED`): 62 lines in the second row. The page cannot prevent them.
+
+With a site key. In the first four rows the script of Turnstile was a stand-in on a third origin
+(`http://127.0.0.1:18792`, written into `app.js` as it was served) that gives a new token 0.3 s after `render` and
+after every `reset`. In the last row it was Cloudflare's own script, with Cloudflare's published test key
+`1x00000000000000000000AA`, which passes every visitor, needs no account and gives everyone the same dummy token:
+the only requests that left the machine.
+
+| Case | What the page showed | Over the wire |
+|---|---|---|
+| Stand-in; the proxy answers 503 for 5 s | until the click: no request for the script, `#bot` hidden. 150 ms after it: `#bot` shows the widget. Starting at 0.2 s, conversation at 9.1 s, `#bot` hidden again | the script once, then POSTs 2.3 s apart; `render` got `#bot`, the key and `never` twice; the POST that was answered carried the fourth token; closed with `end` |
+| Stand-in; one answer is lost after admission took the POST | starting, conversation at 2.6 s | 2 POSTs with one request key and the tokens 1 and 2, both taken; one lease |
+| Stand-in whose widget reports an error | closed, text of `bot`, 0.3 s after the click; microphone ended | the script, and no request to the server |
+| No script at the address (404) | closed, text of `bot`, 0.1 s after the click | the same |
+| Cloudflare's script and test key; two answers are lost | starting at 2.3 s (the first token), conversation at 9.7 s; console empty | 3 POSTs with one request key, 3.7 s apart: `reset` gives the page a token again, 1.7 s after it is asked. Off the machine the tab asked `challenges.cloudflare.com` only: `api.js`, the file it points to, and one request per token |
+
 ## What it changed
 
 - **Page and server are two origins.** With both on one origin Chrome sends a GET without an `Origin` header, and
@@ -109,6 +159,9 @@ admission, and for the relay in the rows marked *. 127.0.0.1 only, nothing recor
 - A message that is not of the protocol made the earlier draft of the page end the session and leave the socket
   open. The page now closes it.
 - The text of `ticket` covers a wait that admission ends.
+- In the follow-up: the repeated POSTs are ended by the clock, 60 s after the first one without an answer, and no
+  longer after 30 of them. With a widget a token takes its time before every POST (1.7 s with the test key), and 30
+  POSTs would have lasted 111 s.
 
 ## What remains unknown
 
@@ -118,4 +171,8 @@ admission, and for the relay in the rows marked *. 127.0.0.1 only, nothing recor
 - A tab that is hidden for minutes. The hidden cases above lasted seconds. Chrome may run the timers of a tab that
   has been hidden for five minutes once a minute, and admission drops a session that waits and has not asked for
   30 s: the page would then show the text of `ticket`.
-- The bot check: the page sends an empty token, and the harness accepted it.
+- The bot check with a widget of the owner: a real site key, a widget that asks the visitor for a click, and what
+  Turnstile does when one browser asks for a token every 4 s for a minute.
+- The proxy of the provider itself. The follow-up took the deployment report of M1b-05 at its word: 503 at once and
+  no CORS headers while the gateway has no container. If the proxy holds the request instead, the page stays in
+  `available` with the start button off until the answer comes.
