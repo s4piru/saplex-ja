@@ -46,7 +46,7 @@ the measured host and cold start; the spend so far and the spend plan for the re
 | Default tests | `make check` (Python 3.12.8, macOS arm64, the environment of `make setup`) | `743 passed, 14 skipped, 62 deselected`; the 14 skipped need `modal`, `torch`, `soundfile` or `tokenizers` and none is in `tests/stream/` |
 | Stream tests | `pytest tests/stream` | `101 passed, 2 deselected`: 22 in `test_grammar.py`, 52 in `test_planner.py`, 21 in `test_builder.py`, 6 in `test_barge_in.py`; the 2 deselected are `test_upstream.py` |
 | I12 | `git submodule update --init`, `python -m pip install -e ".[upstream]" --extra-index-url https://download.pytorch.org/whl/cpu`, `pytest -m upstream` (torch 2.8.0) | `2 passed, 1 skipped, 816 deselected`; `make doctor` exits 0 |
-| CI definition | `.github/workflows/ci.yml`, `Makefile`, `[tool.pytest.ini_options]` of `pyproject.toml` | job `check`: `make setup`, `make check`, then the extra `upstream` and `pytest -m upstream` |
+| CI definition | `.github/workflows/ci.yml`, `Makefile`, `[tool.pytest.ini_options]` of `pyproject.toml` | job `check`: `make setup`, `make check`, then the submodule, the extra `upstream` and `pytest -m upstream` |
 | [Inferred] items | `grep -n "\[Inferred\]" docs/spec/*.md`, and the same on the bootstrap commit `2d278b1` | tags in specs 00, 02 and 04 and in `design-plan.md`; none in specs 01, 03, 05, 06, 07, 08 |
 | Bill | `modal billing report --for 'this month' --resolution d --show-resources --tag-names task --json`, read at 03:21 UTC on 2026-12-04 | 138 rows on two days, $4.2406 |
 | Prices | `locks/prices.json` (2026-12-03), summed per host as `tests/test_locks.py` does | the tables of "Cost model" |
@@ -82,9 +82,10 @@ markers `gpu`, `upstream` and `moshi` (`pyproject.toml`).
 - **I1 to I11**: covered by tests that the default run executes. None of the 14 skipped tests of `make check` is
   in `tests/stream/`, so no invariant hides behind a missing extra.
 - **I12 did not run in CI.** The M0-05 report says so and leaves the choice to the owner. Decided under the
-  delegation (`docs/decisions/0024-upstream-check-in-ci.md`): the job `check` now fetches the submodule and,
-  after `make check`, installs the extra `upstream` with the CPU wheel of torch and runs `pytest -m upstream`.
-  `make setup` and `make check` are unchanged, no test was changed, and the default install has no new dependency.
+  delegation (`docs/decisions/0024-upstream-check-in-ci.md`): the job `check` now, after `make check`, fetches
+  the submodule, installs the extra `upstream` with the CPU wheel of torch and runs `pytest -m upstream`.
+  `make setup` and `make check` are unchanged and still run without the submodule and without torch, as on a
+  fresh clone; no test was changed, and the default install has no new dependency.
 - **What is proven and what is not.** Locally the two tests pass on Python 3.12.8 and macOS. On Linux with Python
   3.11 they have never run; a dry run of pip there resolves `torch 2.8.0+cpu`. The first such run is the check of
   this pull request. A red check there means this condition fails, and the pull request is not merged
@@ -362,7 +363,7 @@ headings Options and How to undo and says in its Status that the owner can overt
 | 0021 | The demo runs on demand; opening hours only say when admission is open | keep a GPU warm by hand for an event, or build a reservation of warm hours in the ledger |
 | 0022 | A silence above 13 frames inside a turn stays an `SS ... SE` event by default | pass `long_gap="chain"` in the data pipeline, change the default and spec 02, build the streams again |
 | 0023 | The Japanese stream keeps its marks, its lead of 3 and its response delay where the English stream differs | three switches in `candidates`, in the computation of `real` and in the timeline composer, cheap before M1-08 builds shards |
-| 0024 | The cross-check against the authors' state machine (I12) runs in the CI job `check` | remove the submodule and the two steps from `ci.yml`; condition 1 is then met for I1 to I11 only |
+| 0024 | The cross-check against the authors' state machine (I12) runs in the CI job `check` | remove the three steps after `make check` from `ci.yml`, with the sentences of README, WORKFLOW and spec 02 that say so (the submodule itself stays); condition 1 is then met for I1 to I11 only |
 | 0025 | The gate of M0 and the spend plan for the rest of tranche 1 are approved | set M0-14 back to `waiting` and stop the GPU tasks of M1; what is already spent stays spent |
 
 The records 0004 to 0011 on `main` (0004, 0005, 0006, 0007, 0009, 0010 and 0011) are choices of the implementation

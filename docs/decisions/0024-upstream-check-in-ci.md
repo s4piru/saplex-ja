@@ -24,17 +24,17 @@
 1. The gate takes the local run of I12, and the condition is read as "I1 to I11 in CI, I12 where somebody runs
    it". Nothing changes; a change to `saplex.stream.grammar` that breaks the agreement with the authors' machine
    would pass CI.
-2. The job `check` fetches the submodule and, after `make check`, installs the extra `upstream` with the CPU
-   wheel of torch and runs `pytest -m upstream`. `make setup` and `make check` stay as they are.
+2. The job `check`, after `make check`, fetches the submodule, installs the extra `upstream` with the CPU wheel
+   of torch and runs `pytest -m upstream`. `make setup` and `make check` stay as they are.
 3. A second job for the marker. The merge rule of `CLAUDE.md` names the check `check` only, so a red second job
    would not hold a merge back.
 
 ## Decision
 
 Option 2. It makes the condition true as it is written instead of rewording it, it costs no money, and it adds no
-dependency to `make setup`: torch is installed in CI only, after the default run, so `make check` in CI is still
-the environment of a fresh clone. The marker stays deselected by default, because a clone has neither the
-submodule nor torch.
+dependency to `make setup`: the submodule is fetched and torch is installed in CI only, after the default run, so
+`make check` in CI is still the environment of a fresh clone. The marker stays deselected by default, because a
+clone has neither the submodule nor torch.
 
 ## Consequences
 
@@ -49,9 +49,10 @@ submodule nor torch.
 
 ## How to undo
 
-Remove `submodules: true` and the last two steps from `.github/workflows/ci.yml`, and put the sentence "CI runs
-only these two" back into `README.md`. Condition 1 of the M0 gate is then met for I1 to I11 only, and the report
-has to say so.
+Remove the last three steps from `.github/workflows/ci.yml`, put the sentence "CI runs only these two" back into
+`README.md`, and take the sentence on CI out of `docs/guide/WORKFLOW.md` section 5 and out of the row of I12 in
+`docs/spec/02-stream-format.md`. The submodule itself stays (`locks/code.json`, `make doctor` and the local run
+of I12 need it). Condition 1 of the M0 gate is then met for I1 to I11 only, and the report has to say so.
 
 ## Status
 
