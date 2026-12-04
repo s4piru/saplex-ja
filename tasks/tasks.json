@@ -992,7 +992,9 @@
     "M1-10",
     "M1-11"
    ],
-   "spec": [],
+   "spec": [
+    "05-talker.md"
+   ],
    "goal": "Train candidate D first, then A to C, on the pilot data and pick one.",
    "files": [
     "configs/talker/*.yaml",
@@ -1002,7 +1004,7 @@
    "steps": [
     "Measure seconds per update on the first 100-200 updates and write the planned cost before each run.",
     "Evaluate: kana CER, kana-direct error rate, silence collapse, listening on dates, counters and names.",
-    "Compare candidates on the same data, voice and test set; include speed and peak memory."
+    "Compare candidates on the same data, voice and test set; include speed and peak memory, each set against the budgets of spec 05 (\"Budgets next to the thinker\")."
    ],
    "tests": [
     "None (experiment)."
@@ -1524,22 +1526,29 @@
     "M1-14",
     "M1b-01"
    ],
-   "spec": [],
+   "spec": [
+    "05-talker.md",
+    "07-serving.md"
+   ],
    "goal": "Run our thinker and talker through the authors' runtime behind the engine interface.",
    "files": [
     "src/saplex/serve/engines/paper_ja.py",
     "configs/serve/profile_ja.yaml",
-    "tests/serve/test_paper_engine.py"
+    "tests/serve/test_paper_engine.py",
+    "docs/reports/M2-07-paper-engine.md"
    ],
    "steps": [
     "Japanese profile for the authors' engine; content-mask patch with the UTF-8 state (only if the default is on); session re-arm in `start`.",
-    "Works offline through `scripts/replay.py`."
+    "Works offline through `scripts/replay.py`.",
+    "On the H200, with the talker that M1-14 chose and the Japanese persona, measure one replayed session of at least 45 s. Frame time: p50, p90, p95, p99, the components, the largest step and its frame, the milliseconds above 80 ms summed over the session. GPU memory: the largest sample of the device, the allocated and reserved peaks of the allocator, `arm.mem_gb` of the session, the token count of the persona in the layout of the engine. Set both against the budgets of spec 05 and the gate of M6 (`docs/decisions/0018-frame-time-gate.md`, `docs/decisions/0019-talker-d-memory.md`).",
+    "What the engine does slowly once (a first compilation, a lazy import, the first word piece of a session) runs in `open` or `start`, before `ready` (`docs/decisions/0020-late-frame.md`)."
    ],
    "tests": [
     "With stub models: state reset between sessions; mask never lets a continuation-byte token through outside a character."
    ],
    "done": [
-    "A spoken Japanese question yields a spoken answer offline"
+    "A spoken Japanese question yields a spoken answer offline",
+    "Report with the frame time and the GPU memory of our engine on the H200, set against the budgets of spec 05"
    ],
    "branch": "feat/M2-07-paper-engine-adapter-offline"
   },
@@ -2027,7 +2036,8 @@
     "docs/reports/M6-01-live.md"
    ],
    "steps": [
-    "Deploy `paper_ja` on an H200 behind the same admission and relay; state reset test between sessions on the real engine; measure cold start three times."
+    "Deploy `paper_ja` on an H200 behind the same admission and relay; state reset test between sessions on the real engine; measure cold start three times.",
+    "Through the relay at real-time pace, over a session of 180 s: frame time p50, p90, p95, p99, the largest step and its frame, and the milliseconds above 80 ms summed over the session, against the relay's limit of 400 ms (`docs/decisions/0018-frame-time-gate.md`, `docs/decisions/0020-late-frame.md`)."
    ],
    "tests": [
     "Session-reset test on the deployed engine (marker `gpu`)."
