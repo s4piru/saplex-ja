@@ -24,14 +24,11 @@ and a public web demo with hard spending limits.
   abstraction, no unused option, no dead code, no duplicated helper. Prefer a function to a class and the
   standard library to a new dependency. Delete code that a change makes unnecessary.
 - **English only** in the repository and on GitHub: code, comments, docs, commit messages, issues, PRs.
-- **Log every commit** in `docs/logs/<TASK-ID>.md`, in the same commit (format: `docs/logs/README.md`).
+- **Log every commit** in `docs/logs/<TASK-ID>.md`, one line, in the same commit.
 - **Docs move with the code.** If behavior or an interface changes, change the spec in the same PR.
   Measurements go to `docs/reports/`, decisions to `docs/decisions/`.
-- **Only the owner may:** authorize GPU spending or exceed the amount written in a task, open the next
-  spending tranche, accept a license or terms of use, allow the download of weights whose terms are unclear,
-  judge audio by listening or judge Japanese naturalness, approve a gate review, deploy anything reachable
-  from the internet, change repository settings or visibility. When a step needs the owner, do not sit and
-  wait: hand it over as `docs/guide/AUTOPILOT.md` says and continue with other work.
+- **Only the owner may** do what "Owner's standing delegation" below keeps for the owner. Hand such a step
+  over as `docs/guide/AUTOPILOT.md` says and continue with other work.
 - **Never** record or store user audio. Never commit secrets, weights or datasets.
 - `third_party/` is read-only reference material. Do not run its scripts except through the entry points
   named in a task.
@@ -55,7 +52,43 @@ routine workflow to the coding agent. These authorizations stay in force until t
 - Talk to the owner in Japanese in the terminal. Everything written to the repository or to GitHub stays
   English.
 
-GPU spending is not a standing authorization. It is switched on per session by the owner's prompt.
+## Owner's standing delegation (set by the owner on 2026-12-04)
+
+Decide as the owner would, so that the work never waits for the owner.
+
+Decide yourself:
+- every point the plan or a task leaves to the owner: choices between options, review issues, gate reviews
+  (approve when every condition passes, or when each failing one has a short reasoned decision);
+- judgements by ear or by a native speaker: decide on automatic evidence (a second recognizer, kana CER,
+  reading checks), say "no human listened" in one line, and add one line to issue #51;
+- whether a step of a task is needed: drop any step that changes neither the code, the model nor a later
+  decision, and say so in one line in the pull request.
+Record each such decision in docs/decisions/ in at most 10 lines: choice, reason, how to undo.
+
+Standing switches: GPU spending on for every milestone. Models confirmed: Qwen3-Omni-30B-A3B-Instruct, Mimi
+(Kyutai), LLM-jp-Moshi-v1, Qwen3-TTS, Qwen3-ASR, Qwen3-ForcedAligner, Gemma 4 31B, Common Voice Japanese
+(Mozilla Data Collective). Upstream English weights: private verification allowed.
+
+Money: keep GPU spend within each task's planned amount and the month's total (`modal billing report`) within
+$90. Before a GPU job that could cross it, stop GPU work and continue with tasks that need no GPU. A spending
+tranche opens by itself when the previous gate is approved; this cap is the only limit.
+
+Still the owner's: deploying or opening anything to the internet (pull requests #37 and #47 wait for the owner;
+never merge them); raising a provider budget or the cap above; licenses or terms of models and data not listed
+above; recordings of real people; repository settings; this section.
+
+## Keep it lean
+
+- docs/logs/<TASK-ID>.md: one line per commit (what, test result). Nothing more.
+- A report holds only the numbers and decisions that later code or a later decision needs, as a table, in
+  about 60 lines at most. No method essays; never restate the plan, a spec or the task.
+- A pull request body: at most 10 lines. A hand-over issue: at most 15 lines.
+- Do only what the task's "Done when" and its tests need. No extra measurements, analyses, cost estimates or
+  polishing of documents that no code or decision uses. Change a spec only where the code changes.
+- Tests stay: every code change comes with its tests, and `make check` passes before every push.
+- Read narrowly: grep for the section and read that range; never read docs/spec/design-plan.md or a report
+  whole. Pipe long output through `tail -n 40`. Wait for a long job with one blocking command, never with
+  frequent polling. No subagents unless a task cannot be done without them.
 
 ## Commands
 
@@ -72,7 +105,7 @@ make lint     # ruff check + format check
 |---|---|
 | `docs/spec/` | Design: what the system is and the contracts between its parts |
 | `docs/guide/` | How to build it: workflow, autopilot rules, one guide per milestone, status table |
-| `docs/logs/` | One file per task, one entry per commit |
+| `docs/logs/` | One file per task, one line per commit |
 | `docs/reports/` | Measurements and gate reviews |
 | `docs/decisions/` | Short decision records |
 | `tasks/tasks.json` | Machine-readable task list (source for GitHub issues) |
