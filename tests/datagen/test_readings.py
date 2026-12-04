@@ -95,17 +95,6 @@ def test_reading_is_the_dictionary_s_with_the_fixed_readings_in_their_places():
     assert not readings.SPOKEN.issuperset(readings.reading("ワイファイはWiFiです。", {}))
 
 
-def test_disagreements_are_the_spans_that_the_dictionary_reads_otherwise():
-    assert readings.disagreements(SENTENCE, FIXED) == [
-        ("二〇二六年十二月三日", "ニセンニジューロクネンジューニガツミッカ", "ニレーニロクネンジューニガツミッカ"),
-        ("九時四分", "クジヨンプン", "キュージシフン"),
-        ("羽生さん", "ハニューサン", "ハブサン"),
-        ("三本", "サンボン", "サンポン"),
-    ]
-    # A long vowel may be written out: ジュウ and ジュー are one reading.
-    assert readings.disagreements("三十分後に行きます。", {(0, 4): "さんじゅうふんご"}) == []
-
-
 @pytest.mark.parametrize(
     ("kana", "folded"),
     [

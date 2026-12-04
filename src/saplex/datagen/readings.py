@@ -106,10 +106,3 @@ def reading(display, fixed) -> str:
             written.add(span)
             out.append(fixed[span])
     return katakana("".join(out))
-
-
-def disagreements(display, fixed) -> list[tuple[str, str, str]]:
-    """The spans of `display` whose reading in `fixed` is not the dictionary's once long vowels are written alike,
-    as (span, given, dictionary). The dictionary is a second opinion and no judge: it is wrong on many of them."""
-    rows = [(display[a:b], fixed[(a, b)], reference) for a, b, reference in spans(display)]
-    return [row for row in rows if fold(row[1]) != fold(row[2])]

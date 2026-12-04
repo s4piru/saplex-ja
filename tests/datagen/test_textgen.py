@@ -24,7 +24,7 @@ TOKENS = {point: chr(point).encode() for point in (*range(0x20, 0xD800), *range(
 TOKENS |= {1: b"\xe3\x81", 2: b"\x82"}
 READINGS = {
     "富士山": "フジサン",
-    "三千七百七十六メートル": "サンゼンナナヒャクナナジューロクメートル",
+    "三千七百七十六メートル": "サンゼンナナヒャクナナジュウロクメートル",  # a long vowel written out
     "三日": "ミッカ",
 }
 
@@ -249,7 +249,7 @@ def test_dialogues_keep_the_ids_of_the_thinker_and_the_readings_of_the_generator
             assert japanese.END not in turn.token_ids and japanese.PAD not in turn.token_ids
     # The readings of the spans are the generator's (the dictionary reads 富士山 as フジヤマ).
     assert first.turns[0].reading == "フジサンノタカサッテドノクライデシタッケ"
-    assert first.turns[1].reading == "アフジサンワサンゼンナナヒャクナナジューロクメートルデス"
+    assert first.turns[1].reading == "アフジサンワサンゼンナナヒャクナナジュウロクメートルデス"
     assert first.turns[2].reading == "アノミッカマエニヒッコシタバカリナンデスケド"
     assert second.turns[1].reading == "ソレワタイヘンデスネ"
     assert rows == [
@@ -260,7 +260,7 @@ def test_dialogues_keep_the_ids_of_the_thinker_and_the_readings_of_the_generator
         {"family": "run-0000", "turn": 1, "display": first.turns[1].display, "span": "三千七百七十六メートル"}
         | {
             "reading": READINGS["三千七百七十六メートル"],
-            "dictionary": READINGS["三千七百七十六メートル"],
+            "dictionary": "サンゼンナナヒャクナナジューロクメートル",  # ジュウ and ジュー are one reading
             "agree": True,
         },
         {"family": "run-0000", "turn": 2, "display": first.turns[2].display, "span": "三日"}
