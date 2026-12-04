@@ -1,4 +1,5 @@
-"""TTS bake-off (task M1-03): Qwen3-TTS on the 200 sentences of `tests/fixtures/tts_sentences.tsv`.
+"""TTS bake-off (task M1-03): Qwen3-TTS on the 200 sentences of `tests/fixtures/tts_sentences.tsv`, and the run
+that makes the voices and the backchannel bank (task M1-04).
 
     modal run scripts/tts_bakeoff.py::bakeoff --gpu "" --sentences 1 --minutes 10    no GPU: 10 clips, to check images
     modal run --detach scripts/tts_bakeoff.py::bakeoff                               smoke run on an L4: 62 clips
@@ -7,28 +8,41 @@
     modal run scripts/tts_bakeoff.py::measure --run <run id>                         the second job again
     modal run scripts/tts_bakeoff.py::tables --run <run id>                          no job: the tables again
 
+    SAPLEX_TASK=M1-04 modal run --detach scripts/tts_bakeoff.py::bank --scripts <folder>
+                                                                                     the voices, smoke run: 259 clips
+    SAPLEX_TASK=M1-04 modal run --detach scripts/tts_bakeoff.py::bank --scripts <folder> --seeds <seed> --lines 50 \
+        --users 230 --speakers 50 --variants 10 --minutes 120                       the voices: 1,281 clips
+
+`<folder>` holds `scripts/` and `readings.jsonl` of a text generation run (`modal volume get saplex-runs
+M1-02/<run id>`). `bank` writes `configs/voices.jsonl` and `configs/backchannels.json`: the smoke run tries five
+seeds for the agent's voice, the full run takes the seed it is given.
+
 `bakeoff` runs two jobs one after the other, `saplex.cloud.tts_bakeoff.synthesize` and `recognize`, and prints the
-tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `M1-03/<run id>/`, with
+tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `<task>/<run id>/`, with
 what the jobs returned (`synthesis.json`, `recognition.json`). Both jobs end at one deadline, `--minutes` after the
 command started, and the synthesis stops after four fifths of that time, between two batches, with what it has. A
 synthesis is attempted once per run, a recognition once per command.
 """
 
 import json
+import os
+import sys
 import time
 from pathlib import Path
 
 import modal
 import replay
 
-from saplex.cloud import japanese, tts_bakeoff, volume
-from saplex.datagen import tts
+from saplex.cloud import japanese, tts_bakeoff, voice_bank, volume
+from saplex.datagen import tts, voices
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "locks" / "models.json"
 PRICES = ROOT / "locks" / "prices.json"
 SENTENCES = ROOT / "tests" / "fixtures" / "tts_sentences.tsv"
-TASK = "M1-03"
+CONFIGS = ROOT / "configs"
+# The folder of the runs on the volume and the tag of the bill. The images carry it to the jobs.
+TASK = os.environ.get("SAPLEX_TASK", "M1-03")
 CORES, GIB = 4, 16  # the host of the GPU: the request and the limit. The two checkpoints are 9 GB in bf16
 CPU = 8, 32  # the host of a run without a GPU, which holds them in float32
 
@@ -41,7 +55,9 @@ def image(*packages):
     return (
         modal.Image.debian_slim(python_version="3.12")
         .uv_pip_install(*packages, "fugashi>=1.3", "unidic-lite>=1.0.8")
-        .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1"})  # no job of this app asks the hub for anything
+        .env(
+            {"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK}
+        )  # no job asks the hub for anything
         .add_local_python_source("saplex", "replay")
         .add_local_file(LOCK, "/root/locks/models.json")
     )
@@ -124,23 +140,22 @@ def show(rows, made, heard, usd):
     print(tts_bakeoff.render(made, heard, found, usd, whole if whole > sum(row["morae"] for row in found) else None))
 
 
-def hear(rows, made, gpu, batch, deadline):
-    """The second job for the clips of `made`, then the tables."""
+def hear(rows, made, gpu, batch, deadline) -> tuple[dict, float]:
+    """The second job for the clips of `made`: what it returned, and the list price of a second of its container."""
     options, usd = host(gpu, max(60, int(deadline - time.time())))
     attempt = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     clips = tts_bakeoff.asked(rows, made["clips"])
     call = recognize_job.with_options(**options).spawn(made["run"], attempt, deadline, clips, batch)
     print(f"recognition of run {made['run']}, attempt {attempt}: function call {call.object_id}")
-    show(rows, made, call.get(), usd)
+    return call.get(), usd
 
 
-@app.local_entrypoint()
-def bakeoff(sentences: int = 8, agents: int = 1, users: int = 1, gpu: str = "L4", batch: int = 16, minutes: int = 15):
-    rows = tts_bakeoff.sentences(SENTENCES)
-    voices, cells = tts_bakeoff.plan(rows, sentences, agents, users)
+def both(rows, made, cells, gpu, batch, minutes) -> tuple[dict, dict, float]:
+    """The two jobs for the voices `made` and `cells`, before one deadline: what each returned, and the list price
+    of a second."""
     options, usd = host(gpu, 60 * minutes)
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    clips = len(voices) + sum(len(cell["rows"]) for cell in cells)
+    clips = len(made) + sum(len(cell["rows"]) for cell in cells)
     print(
         f"run {run_id}: {clips} clips, {3600 * usd:.2f} USD an hour at list price, "
         f"at most {(60 * minutes + 60) * usd:.2f} USD for the two jobs"
@@ -148,14 +163,51 @@ def bakeoff(sentences: int = 8, agents: int = 1, users: int = 1, gpu: str = "L4"
     started = time.time()
     # The synthesis is told to stop after four fifths of the time: a batch that has begun then ends before the
     # timeout of the job, and the clips of a run that was cut short are still heard.
-    call = synthesize_job.with_options(**options).spawn(run_id, started + 48 * minutes, voices, cells, batch)
+    call = synthesize_job.with_options(**options).spawn(run_id, started + 48 * minutes, made, cells, batch)
     print(f"synthesis: function call {call.object_id}")
-    hear(rows, call.get(), gpu, batch, started + 60 * minutes)
+    clips = call.get()
+    return clips, *hear(rows, clips, gpu, batch, started + 60 * minutes)
+
+
+@app.local_entrypoint()
+def bakeoff(sentences: int = 8, agents: int = 1, users: int = 1, gpu: str = "L4", batch: int = 16, minutes: int = 15):
+    rows = tts_bakeoff.sentences(SENTENCES)
+    show(rows, *both(rows, *tts_bakeoff.plan(rows, sentences, agents, users), gpu, batch, minutes))
+
+
+@app.local_entrypoint()
+def bank(
+    scripts: str,
+    seeds: str = "0,1,2,3,4",
+    lines: int = 20,
+    users: int = 4,
+    speakers: int = 2,
+    variants: int = 1,
+    gpu: str = "L4",
+    batch: int = 16,
+    minutes: int = 20,
+):
+    if TASK == "M1-03":
+        sys.exit("the voice bank is task M1-04: run it with SAPLEX_TASK=M1-04")
+    spoken = voice_bank.lines(scripts, lines)
+    made, cells, rows = voice_bank.plan(spoken, [int(seed) for seed in seeds.split(",")], users, speakers, variants)
+    clips, heard, usd = both(rows, made, cells, gpu, batch, minutes)
+    found = tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"])
+    registry, backchannels, text = voice_bank.select(found, made, f"{TASK}/{clips['run']}")
+    voices.save(CONFIGS / "voices.jsonl", registry)
+    (CONFIGS / "backchannels.json").write_text(json.dumps(backchannels, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    seconds = clips["seconds"]["job"], heard["seconds"]["job"]
+    print(
+        f"Run `{clips['run']}` on `{clips['gpu']}`: {len(found)} clips in {clips['batches'][0]} of "
+        f"{clips['batches'][1]} batches; {seconds[0]:.0f} s of synthesis and {seconds[1]:.0f} s of recognition, "
+        f"${sum(seconds) * usd:.2f} at list price.\n\n{text}"
+    )
 
 
 @app.local_entrypoint()
 def measure(run: str, gpu: str = "L4", batch: int = 16, minutes: int = 15):
-    hear(tts_bakeoff.sentences(SENTENCES), stored(run, "synthesis"), gpu, batch, time.time() + 60 * minutes)
+    rows, made = tts_bakeoff.sentences(SENTENCES), stored(run, "synthesis")
+    show(rows, made, *hear(rows, made, gpu, batch, time.time() + 60 * minutes))
 
 
 @app.local_entrypoint()
