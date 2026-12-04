@@ -535,8 +535,15 @@ test("with a site key the widget of the bot check comes at the start button; eve
   assert.deepEqual([open(world).sent, $("bot").hidden], [[hello("T11")], true]);
 });
 
+/** Turnstile refuses what the page asks for, as it does for a site key that is none. */
+function refuse() {
+  throw new Error('Invalid input for parameter "sitekey"');
+}
+
 for (const [title, fail] of [
   ["that cannot be loaded", (world) => world.head[0].onerror()],
+  ["whose script brings no Turnstile", (world) => world.head[0].onload()],
+  ["that cannot be rendered", (world) => (globalThis.turnstile = { render: refuse }) && world.head[0].onload()],
   ["that reports an error", (world) => load(world).options["error-callback"]("110200")],
 ]) {
   test(`a widget ${title} closes the page with the text of the bot check, and nothing is sent`, async (t) => {

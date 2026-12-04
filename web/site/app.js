@@ -159,13 +159,17 @@ async function botToken() {
     script.src = TURNSTILE;
     script.onerror = token.reject;
     script.onload = () => {
-      widget = turnstile.render("#bot", {
-        sitekey: SITE_KEY,
-        callback: (passed) => token.resolve(passed),
-        "error-callback": () => token.reject(), // Turnstile then names its error code in the console
-        retry: "never", // the page asks for every token itself and keeps none:
-        "refresh-expired": "never", // between two POSTs the widget is at rest
-      });
+      try {
+        widget = turnstile.render("#bot", {
+          sitekey: SITE_KEY,
+          callback: (passed) => token.resolve(passed),
+          "error-callback": () => token.reject(), // Turnstile then names its error code in the console
+          retry: "never", // the page asks for every token itself and keeps none:
+          "refresh-expired": "never", // between two POSTs the widget is at rest
+        });
+      } catch (error) {
+        token.reject(error); // the script has brought no Turnstile, or Turnstile refuses what the page asks for
+      }
     };
     document.head.append(script);
   }

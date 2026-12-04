@@ -313,9 +313,10 @@ check, and not before the visitor presses start (see "Bot check" below).
   shows (`turnstile.render`). The widget shows while it works out a token, because it may ask the visitor for a
   click. A token is good once and for 300 s, and the gateway spends it before it looks at the request key: the page
   asks for a new token before every POST (`turnstile.reset` from the second one on) and keeps none, and the widget
-  neither tries again nor renews a token by itself. A script that does not load, or a widget that reports an error,
-  ends the visit as `closed` with the text of `bot`, and no request goes to the server. From the start button on,
-  the browser of the visitor talks to Cloudflare; the page says so in the text that the visitor consents to.
+  neither tries again nor renews a token by itself. A script that does not load or brings no Turnstile, a widget
+  that cannot be rendered, or a widget that reports an error, ends the visit as `closed` with the text of `bot`, and
+  no request goes to the server. From the start button on, the browser of the visitor talks to Cloudflare; the page
+  says so in the text that the visitor consents to.
 - **Without a site key.** While `SITE_KEY` is empty, as it is in the repository until the owner has made the widget,
   the page has no widget, loads nothing from Cloudflare and sends an empty `bot`. This is for the tests and for a
   server whose bot check is a stand-in; the gateway of a deployment refuses the empty token.
