@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from saplex.text.charset import is_allowed_text
+from saplex.text.charset import char_class, disallowed_chars, is_allowed_text
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,6 +15,8 @@ def test_persona_is_the_draft_of_the_design_plan():
     persona = (ROOT / "configs" / "persona_ja.txt").read_text(encoding="utf-8")
     plan = (ROOT / "docs" / "spec" / "design-plan.md").read_text(encoding="utf-8")
     assert f"```\n<|im_start|>system\n{persona}<|im_end|>\n```" in plan  # Appendix A
+    # It writes no letter or digit that its own rule forbids (docs/decisions/0016-persona-writes-ai-in-katakana.md).
+    assert not {char_class(c) for c in disallowed_chars(persona)} & {"latin", "digit"}
 
 
 @pytest.mark.parametrize(("name", "count"), [("probe_ja_messages.txt", 200), ("probe_ja_questions.txt", 50)])

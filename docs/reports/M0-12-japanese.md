@@ -623,7 +623,8 @@ More counts, made for the notes with `saplex.text.segment` over the 200 replies 
 By this reading the replies are fit to be the base of the training replies of M1-02. The filter of design-plan 5.2
 removes what is wrong in form (characters, length, lists). It does not see the plain form, a claimed taste or
 memory, or a wrong role: about 15 of the 200 replies have one of these (6, 13, 18, 41, 51, 56, 60, 108, 112, 129,
-142, 161, 165, 172, 175).
+142, 161, 165, 172, 175). They are accepted as they are, and the rules of the persona on register and role are not
+reworded; the verdict and its reason are in `docs/decisions/0016-persona-writes-ai-in-katakana.md`.
 
 ## Open points and their decisions
 
@@ -633,19 +634,22 @@ overturn every one of them. The last two bullets are about the terms of the data
 with the owner; they block nothing.
 
 - **Naturalness and the persona: read by the coding agent**, as the owner asked ("decide without my
-  impression"); the notes are under "Naturalness of the replies". No native speaker read the replies; which of
-  them a human should still read is in the issue "[review] listening backlog".
+  impression"); the notes are under "Naturalness of the replies", and the verdict (the replies are fit to be the
+  base of M1-02; about 15 of 200 are accepted as they are) is in
+  `docs/decisions/0016-persona-writes-ai-in-katakana.md`. No native speaker read the replies; which of them a
+  human should still read is in the issue "[review] listening backlog".
 - **The default of `content_mask`** is on by the rule, and the specs say so now. The owner may decide against the
   rule; the facts for that are under "The decision" and "Step 3: what the mask costs".
 - **The persona writes エーアイ** where it wrote `AI` (`docs/decisions/0016-persona-writes-ai-in-katakana.md`):
   two words in two lines of `configs/persona_ja.txt` and of design-plan Appendix A, 293 tokens instead of 287.
   Every number of this report was measured with the earlier wording, and no reply was written with the new one.
-  The thinker copies the spelling it is shown: `AI` in replies 9 and 199, which repeat the persona, エーアイ in
-  replies 8 and 125, whose user message wrote it so; no reply writes 人工知能, and none of the 100 answers of
-  step 3 names itself. No native speaker checked the new wording. Nothing else of the persona is changed: the
-  rule of design-plan 11.2 (P0-6) asks for no revision (2.0% of the replies of step 2 have Chinese text, below
-  5%), and the two other observations (23.0% of the replies break its rule on characters, 24 of 200 are longer
-  than two sentences) are what the content mask and the reply filter of design-plan 5.2 are for.
+  The thinker copies the spelling it is shown: `AI` in reply 9, which repeats the persona, and in 199
+  (「AIアシスタント」, not a word of the persona), エーアイ in replies 8 and 125, whose user message wrote it so; no
+  reply writes 人工知能, and none of the 100 answers of step 3 names itself. No native speaker checked the new
+  wording. Nothing else of the persona is changed: the rule of design-plan 11.2 (P0-6) asks for no revision (2.0%
+  of the replies of step 2 have Chinese text, below 5%), and the two other observations (23.0% of the replies
+  break its rule on characters, 24 of 200 are longer than two sentences) are what the content mask and the reply
+  filter of design-plan 5.2 are for.
 - **The zero 〇 is allowed** (`docs/decisions/0015-zero-in-charset.md`). The probe ran without it and its tables
   stay as measured. Recomputed from `replies.json` and `questions.json` with 〇 in the set, not run again: step 2
   is unchanged (no reply has 〇); in step 3, 11 of the 50 answers without the mask have a disallowed character
