@@ -26,7 +26,7 @@ class TokenTiming:  # agent utterances
 @dataclass
 class DialogueMeta:  # meta.json of one shard record
     id: str
-    split: str
+    split: str  # train | dev | sealed
     stage: list[str]
     seed: int
     frames: int
@@ -35,14 +35,37 @@ class DialogueMeta:  # meta.json of one shard record
     user_voice: str
     noise_dbfs: float
     events: list[dict]  # user_turn, agent_turn, barge_in, user_aizuchi, agent_backchannel
-    heard_tokens: dict  # per cut agent turn: fed count, heard count
-    gen: dict  # model, TTS, aligner and code revisions
+    heard_tokens: dict[str, list[int]]  # per cut agent turn: fed count, heard count
+    gen: dict[str, str]  # model, TTS, aligner and code revisions
     rights_id: str
 ```
 
 Arrays per record: `user_codes.npy` int16 [T, 8], `agent_codes.npy` int16 [T, 8], `fed.npy` int32 [T],
 `label.npy` int32 [T], `cls.npy` uint8 [T] (0 ignore, 1 PAD, 2 word piece, 3 pause, 4 SS, 5 SE).
 Records are packed as WebDataset tar shards. Audio is kept for 5% of records and for all evaluation records.
+
+The three classes are `saplex.datagen.schema`. A record holds text, token IDs, times, counts and ids; audio and
+arrays stay in the files beside it. `to_json()` gives one line of JSON (ASCII, the fields in their order) and
+`from_json(text)` gives the record back, so a file of records has one line per record. A record is checked when
+it is made and again when it is written (an attribute that is no field is refused then too), and `from_json`
+accepts only records that `to_json` can write: the same fields, types and rules. Anything else raises
+`ValueError` with the class and the field: an unknown field, a missing field, a value of another type, a broken
+rule of the list below. Types are exact: a bool is no int, an int is no float (`1.0`, not `1`), a float is
+finite, a list is no tuple, the keys of a dict are strings, and a NumPy number is none of them (convert it first).
+
+- `Utterance`: `role` and `kind` are one of the values named. `token_ids` is a list for the agent and null for
+  the user.
+- `TokenTiming`: `onset_s` has one time per token of `Utterance.token_ids`, in seconds from the start of the
+  audio of the utterance; the times start at 0 or later and never go back. `bunsetsu_starts` and `morph_starts`
+  are the tier 1 and the tier 2 of `saplex.text.segment.candidates` (`02-stream-format.md`, "Group planning"):
+  rising token indices from 1, and no index in both. `confidence` is 0 to 1.
+- `DialogueMeta`: `split` is `train`, `dev` or `sealed`, the three sets of `06-evaluation.md`. `frames` is T, the
+  length of the arrays. `noise_dbfs` is the level of the room tone in dBFS. Every event is an object whose `type`
+  is one of the five names; its other keys belong to the timeline composer (frames end in `_f`; `design-plan.md`
+  section 5.7 shows them). `heard_tokens` has one item per agent turn that was cut: the index of the turn's
+  `agent_turn` in `events`, written as a decimal string, gives `[fed, heard]` with `0 <= heard <= fed`. `gen`
+  maps a name (`tts`, `aligner`, `code_rev`, ...) to a revision. `rights_id` is the `id` of a row of the rights
+  register.
 
 ## Text generation
 
@@ -110,6 +133,58 @@ Records are packed as WebDataset tar shards. Audio is kept for 5% of records and
 | Channel order and decoding | tone test passes; no U+FFFD | drop |
 | Rejection rate by kind and by voice | no kind or voice far above the rest; overall <= 5%, any slice <= 10% | fix before scaling |
 
-Filtering ASR and evaluation ASR are different systems. Splits are by group (speaker including synthetic
-voice id, script family, augmentation parent, session), enforced in CI on the manifest.
-A rights register has one row per asset: training, hosted inference, public playback, weight release.
+Filtering ASR and evaluation ASR are different systems.
+
+## Manifest and rights register
+
+`saplex.datagen.manifest` has the two rows. Both are records like the three above: one line of JSON per row, the
+same checks, the same errors.
+
+```python
+@dataclass
+class Entry:  # one row of the manifest: one record of a shard
+    id: str  # DialogueMeta.id
+    split: str  # train | dev | sealed
+    speaker: str  # the user side: the id of a designed voice or the speaker of a recording
+    family: str  # script family
+    parent: str | None  # the id of the dialogue that this record is a variant of
+
+
+@dataclass
+class Rights:  # one row of the rights register: one asset
+    id: str  # what DialogueMeta.rights_id names
+    source: str  # where the asset comes from: a corpus and its release, or the models that generated it
+    license: str
+    terms: str  # what the distributor asks beyond the license; empty if nothing
+    training: bool
+    hosted_inference: bool
+    public_playback: bool
+    weight_release: bool
+```
+
+Splits are by group: no speaker, no script family and no parent has records in two splits.
+
+- **Speaker**: who is heard on the user channel, a designed voice (its voice id) or the speaker of a recording.
+  The voice of the agent is no group: it is the one voice of the product (two at most) and speaks in every split
+  (`docs/decisions/0026-split-groups.md`).
+- **Script family**: the scripts that share written text: a script, the minimal pairs with its opening, the
+  continuations regenerated after a barge-in, the single-turn items cut from it. The text generation gives every
+  script its family id.
+- **Parent**: the dialogue that a record is a variant of (the same dialogue with other noise, with a barge-in,
+  with a backchannel, or a window cut from it). It is always the dialogue that is no variant itself, and that
+  dialogue has `null`.
+- A recording session becomes the fourth group when the first recordings enter a manifest; generated data has
+  none.
+
+`check_splits(manifest)` takes the entries and returns one line per problem, an empty list if there is none
+(as `saplex.locks.verify`). A leak names the group, the splits and the first record of the group in each:
+`speaker u001: in dev (d3b-000007), train (d3b-000001)`. A parent that is a variant itself is a problem too
+(`parent d4a-000001: is a variant itself, named by d4b-000007`), because its own parent would not be compared.
+The rule is enforced in CI on the manifest: a manifest that the repository holds is checked with `check_splits`
+by a test, and the task that commits the first one adds that test; until then CI tests the function. The job
+that writes a manifest calls it too and stops on a line (the gate "Split leakage").
+
+The rights register has one row per asset. A row says yes or no to each of the four uses: training, hosted
+inference, public playback, weight release. An asset without an answer to one of them has no row, and no record
+can name it. The answers come from the terms of `08-costs-licenses-risks.md`; the register gets its first row
+with the first generated asset.
