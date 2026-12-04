@@ -10,10 +10,11 @@ def _rows(first, last):
     return "".join(code.decode("euc_jp", errors="ignore") for code in codes)  # an unassigned cell decodes to nothing
 
 
-# Row 4 is hiragana, row 5 katakana, rows 16 to 84 the 6,355 kanji. The long-vowel mark and the repetition mark
-# are not in those rows but belong to kana and kanji spellings (コーヒー, 人々).
+# Row 4 is hiragana, row 5 katakana, rows 16 to 84 the 6,355 kanji. The long-vowel mark, the repetition mark and
+# the zero are not in those rows but belong to kana and kanji spellings (コーヒー, 人々) and to numbers written
+# digit by digit (一一〇番; docs/decisions/0015-zero-in-charset.md).
 KANA = frozenset(_rows(4, 5))
-ALLOWED = KANA | frozenset(_rows(16, 84) + "ー々" + "、。！？・…〜「」")
+ALLOWED = KANA | frozenset(_rows(16, 84) + "ー々〇" + "、。！？・…〜「」")
 # What can be wrong with a reply: a disallowed character of one of five classes, or kanji without any kana.
 CLASSES = ("space", "digit", "latin", "han", "other", "kanji_only")
 

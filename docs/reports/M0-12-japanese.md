@@ -417,7 +417,8 @@ allowed). It cannot stop Chinese written with shared characters; none was seen i
   inside a name are gone), 21 (the bold marks are gone, 『』 became 「」), 45 (a reading in parentheses is gone)
   and 8 (the second line is gone; the number asked for is in the first).
 - **Two of the six are the character set, not the mask.** A number that is written digit by digit in kanji
-  needs 〇, which `saplex.text.charset` does not allow (it is a symbol of row 1 of JIS X 0208, not a kanji).
+  needs 〇, which `saplex.text.charset` did not allow when the probe ran (it is a symbol of row 1 of JIS X 0208,
+  not a kanji; it is allowed since, see "Open points and their decisions").
   And because the line break is not allowed, a reply of several lines ends after its first line (questions 8 and
   37): that fits the persona's "one or two sentences" and cuts an answer that is a list.
 - **Not an effect of the mask.** The probe does not score whether an answer is right. At least two answers are
@@ -501,7 +502,11 @@ What to look at:
 
 Owner's notes: none yet.
 
-## Left to the owner
+## Open points and their decisions
+
+The first version of this report left the points below to the owner (issue #43). On 2026-12-04 the owner
+delegated them to the coding agent. Each bullet says what was decided and where its record is; the owner can
+overturn every one of them.
 
 - **Naturalness and the persona.** See the section above. It is the one part of the task's steps that no run
   could deliver.
@@ -512,9 +517,14 @@ Owner's notes: none yet.
   while it forbids them, 23.0% of the replies break its rule on characters, and 24 of 200 replies are longer than
   the two sentences it allows. The persona becomes part of the trained prompt (design-plan Appendix A), and no
   training reply has been generated yet.
-- **The zero 〇.** With the mask on, a number written digit by digit loses its zero (questions 11 and 44).
-  Allowing 〇 changes `saplex.text.charset`, design-plan 4.4 and the two token counts of the mask; this task did
-  not change the character set.
+- **The zero 〇 is allowed** (`docs/decisions/0015-zero-in-charset.md`). The probe ran without it and its tables
+  stay as measured. Recomputed from `replies.json` and `questions.json` with 〇 in the set, not run again: step 2
+  is unchanged (no reply has 〇); in step 3, 11 of the 50 answers without the mask have a disallowed character
+  (22.0%, was 13) and the class `other` has 4 (was 6); of the 250 replies 57 have one (22.8%), 31 without blanks
+  (12.4%), so the default of `content_mask` stays on. Answers 11 and 44 have no other disallowed character, and
+  the mask changes a greedy reply only where it bans a token, so with the mask on they would be written as
+  without it: 11 answers would differ, and 4 of them lose or change the name or number. The token counts of the
+  mask are the same with 〇 (14,460 and 1,448): no token holds it whole.
 - **Four clips to listen to**, named under "Step 1: hearing", before the 20.52% is used as the reference of stage
   1a. The three further clips named there are worth listening to as well.
 - **The archive is not kept.** It stays on the disk of the container that downloads it and is gone with it. A
