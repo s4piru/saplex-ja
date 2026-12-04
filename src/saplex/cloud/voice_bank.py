@@ -21,8 +21,8 @@ TAIL = 0.5  # s without a word at the end of a reply: a candidate with a longer 
 
 def lines(folder, count) -> list[dict]:
     """`count` replies and `count` user utterances of the text generation run whose `scripts` and `readings.jsonl`
-    are in `folder`, spread over the run: `id`, `role`, `kind`, `display`, `reading` and `text`, what the engine
-    is given."""
+    are in `folder`, spread over the run: `id`, `role`, `kind`, `display`, `reading`, `ids` (the tokens of a
+    reply) and `text`, what the engine is given."""
     fixed = {}
     for line in Path(folder, "readings.jsonl").read_text(encoding="utf-8").splitlines():
         row = json.loads(line)
@@ -33,7 +33,7 @@ def lines(folder, count) -> list[dict]:
             one = Utterance.from_json(line)
             text = voices.spoken(one.display, fixed.get((path.stem, turn), []))
             row = {"id": f"{path.stem[-4:]}-{turn:02d}", "role": one.role, "kind": one.kind, "display": one.display}
-            rows.append(row | {"reading": one.reading, "text": text})
+            rows.append(row | {"reading": one.reading, "ids": one.token_ids, "text": text})
     return [row for role in ("agent", "user") for row in spread([row for row in rows if row["role"] == role], count)]
 
 

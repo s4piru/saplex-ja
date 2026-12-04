@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from saplex.align.aligner import align
 from saplex.cloud import volume
 from saplex.cloud.japanese import share, spread, table
 from saplex.datagen import tts
@@ -199,10 +200,9 @@ def recognize(out, deadline, asr, aligner, clips, batch, read) -> list[dict]:
         part = clips[start : start + batch]
         audio = [(read(Path(out, clip["file"])), tts.RATE) for clip in part]
         heard = asr.transcribe(audio=audio, language=tts.LANGUAGE)
-        timed = aligner.align(audio=audio, text=[clip["text"] for clip in part], language=tts.LANGUAGE)
+        timed = align(aligner, audio, [clip["text"] for clip in part])
         for clip, one, words in zip(part, heard, timed, strict=True):
-            words = [[word.text, word.start_time, word.end_time] for word in words]
-            rows.append({"file": clip["file"], "heard": one.text, "words": words})
+            rows.append({"file": clip["file"], "heard": one.text, "words": [list(word) for word in words]})
     return rows
 
 
