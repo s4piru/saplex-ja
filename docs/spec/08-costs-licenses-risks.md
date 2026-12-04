@@ -29,6 +29,9 @@ about $1,830 expected ($1,140 to $2,630) in tranches of about $460, $790 and $58
 the plan cost $16 to $29 more, the 20 hours on the A10 $5 more, and the contingency of 20% is added to both. The
 cold start is no input of these totals; it prices a visit of the demo (spec 07, "Cost model"). The planned
 amounts of the tasks (`tasks/tasks.json`) did not change with the recomputation: a task still stops at its own.
+The recomputed tranche figures are the estimate of the cost model and no permission to spend: work in tranche 1
+stops at the earlier about $460 (`docs/decisions/0025-m0-gate-approved.md`), and the owner sets the amounts of
+tranches 2 and 3 when approving the gate before each.
 
 ## Licenses (recheck on the model card of the revision actually used)
 

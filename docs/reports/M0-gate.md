@@ -433,7 +433,8 @@ Changed in this branch:
   turn start. The plan's row of P0-3. The definition of the tag [Inferred] in spec 00 and in the plan points here.
 - Spec 08, "Top risks": R1 and R4 with what M0 found, and the new R15, which the plan's register has too.
 
-Not changed: no gate, no cap, no limit, no default of the code, and no planned amount of a task.
+Not changed: no gate, no cap of the demo, no default of the code and no planned amount of a task. The tranche
+figures of spec 08 are recomputed, and the amount at which work in tranche 1 stops stays about $460.
 `docs/guide/STATUS.md` gets the status of M0-14 when the number of the pull request is known.
 
 ## What remains unknown
