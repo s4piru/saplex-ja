@@ -26,7 +26,7 @@ class TokenTiming:  # agent utterances
 @dataclass
 class DialogueMeta:  # meta.json of one shard record
     id: str
-    split: str
+    split: str  # train | dev | sealed
     stage: list[str]
     seed: int
     frames: int
@@ -35,14 +35,36 @@ class DialogueMeta:  # meta.json of one shard record
     user_voice: str
     noise_dbfs: float
     events: list[dict]  # user_turn, agent_turn, barge_in, user_aizuchi, agent_backchannel
-    heard_tokens: dict  # per cut agent turn: fed count, heard count
-    gen: dict  # model, TTS, aligner and code revisions
+    heard_tokens: dict[str, list[int]]  # per cut agent turn: fed count, heard count
+    gen: dict[str, str]  # model, TTS, aligner and code revisions
     rights_id: str
 ```
 
 Arrays per record: `user_codes.npy` int16 [T, 8], `agent_codes.npy` int16 [T, 8], `fed.npy` int32 [T],
 `label.npy` int32 [T], `cls.npy` uint8 [T] (0 ignore, 1 PAD, 2 word piece, 3 pause, 4 SS, 5 SE).
 Records are packed as WebDataset tar shards. Audio is kept for 5% of records and for all evaluation records.
+
+The three classes are `saplex.datagen.schema`. A record holds text, token IDs, times, counts and ids; audio and
+arrays stay in the files beside it. `to_json()` gives one line of JSON (ASCII, the fields in their order) and
+`from_json(text)` gives the record back, so a file of records has one line per record. A record is checked when
+it is made and again when it is written, and `from_json` accepts exactly what `to_json` writes. Anything else
+raises `ValueError` with the class and the field: an unknown field, a missing field, a value of another type, a
+broken rule of the list below. Types are exact: a bool is no int, an int is no float (`1.0`, not `1`), a float is
+finite, a list is no tuple, the keys of a dict are strings, and a NumPy number is none of them (convert it first).
+
+- `Utterance`: `role` and `kind` are one of the values named. `token_ids` is a list for the agent and null for
+  the user.
+- `TokenTiming`: `onset_s` has one time per token of `Utterance.token_ids`, in seconds from the start of the
+  audio of the utterance; the times start at 0 or later and never go back. `bunsetsu_starts` and `morph_starts`
+  are the tier 1 and the tier 2 of `saplex.text.segment.candidates` (`02-stream-format.md`, "Group planning"):
+  rising token indices from 1, and no index in both. `confidence` is 0 to 1.
+- `DialogueMeta`: `split` is `train`, `dev` or `sealed`, the three sets of `06-evaluation.md`. `frames` is T, the
+  length of the arrays. `noise_dbfs` is the level of the room tone in dBFS. Every event is an object whose `type`
+  is one of the five names; its other keys belong to the timeline composer (frames end in `_f`; `design-plan.md`
+  section 5.7 shows them). `heard_tokens` has one item per agent turn that was cut: the index of the turn's
+  `agent_turn` in `events`, written as a decimal string, gives `[fed, heard]` with `0 <= heard <= fed`. `gen`
+  maps a name (`tts`, `aligner`, `code_rev`, ...) to a revision. `rights_id` is the `id` of a row of the rights
+  register.
 
 ## Text generation
 

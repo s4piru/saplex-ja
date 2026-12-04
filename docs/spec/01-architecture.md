@@ -66,7 +66,7 @@ flowchart LR
 | `saplex.stream` | Token spec, grammar replay, group planner, stream builder, barge-in cut | standard library only |
 | `saplex.text` | Character classes and the statistics of replies, the content mask over token bytes, the character error rate, kana and mora, bunsetsu and morpheme boundaries | `fugashi` |
 | `saplex.align` | Aligner wrappers, spelling-reading-token mapping, token onsets | `saplex.text` |
-| `saplex.datagen` | Prompts, text generation, TTS, timeline, quality gates, shards | `stream`, `text`, `align` |
+| `saplex.datagen` | The records of the pipeline and their JSON form (`schema`); prompts, text generation, TTS, timeline, quality gates, shards | `stream`, `text`, `align`; `schema` imports the standard library only |
 | `saplex.model` | Thinker wrapper (adapters, LoRA, rows), talker build and transplant | `torch`, `transformers`, `moshi`, `safetensors` |
 | `saplex.train` | Datasets, losses, trainer, per-stage configs | `model`, `stream` |
 | `saplex.eval` | JA-FDB-mini tasks, scoring, reports | `stream`, `text` |
