@@ -168,7 +168,7 @@ and only `sequence ends inside a forced run` in the two that the client stopped 
 | A group starts at the start of a unit | no group starts inside a word (0 of 63 pieces); 415 of 529 later word starts head one |
 | Punctuation never starts a group | 92 of 93 marks head a group, at the end of the silence: `word, pause_m, mark, word` |
 | A token lies LEAD = 3 frames before its sound | from the seventh word of a turn on: median 3 (mean 3.40, 300 group heads); first token of a turn: median 6 (4 to 8) |
-| `se_offset` (spec 03) | 8 to 11 frames, median 10, over 24 turns after the user stopped |
+| `se_offset` (spec 03) | 8 to 11 frames, median 10, over 24 turns after the user stopped, in the replays of M0-10; in the authors' own recordings of the same conversations the agent's first word ends a median 7.5 frames earlier |
 
 Three of these rows differ from this format, and the format does not follow them
 (`docs/decisions/0023-timing-not-copied.md`): a mark stays with the unit before it, so the pause is declared after

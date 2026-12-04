@@ -16,7 +16,11 @@ M0-11 compared six sessions of the released English model with what spec 02 and 
   authors' streams were built so or their talker starts slowly cannot be read from output.
 - **Response delay.** In 24 turns after the user stopped, the SE comes 8 to 11 frames after the user's end, median
   10, and the first word starts 15 to 21 frames after it (median 18, 1.44 s). Spec 03 draws `se_offset` with a
-  median of 2 (clear ending, 0 to 6) or 6 (trailing, 3 to 12).
+  median of 2 (clear ending, 0 to 6) or 6 (trailing, 3 to 12). That is what the six replays of M0-10 did. In the
+  authors' own recordings of the same conversations (the agent's words of the cards) the agent's first word
+  starts 3 to 10 frames after the user's end (median 6) and ends a median 7.5 frames earlier than in the replays
+  at the same 12 places. The cause is not known, so the 8 to 11 frames do not describe the released model in
+  general.
 
 ## Options
 

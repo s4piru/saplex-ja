@@ -14,7 +14,7 @@ about sound below comes from the level of `agent.wav` or from the forced aligner
 | A group starts where a word starts, never inside one | spec 02, "Group planning" | 0 of 63 pieces inside a word head a group; 415 of 529 later word starts do | confirmed |
 | Punctuation never starts a group | spec 02, "Group planning" | 92 of 93 marks head a group, after a gap of 1 to 11 frames | contradicted for the authors' English stream; our format keeps its rule (decision 0023) |
 | A token is placed 3 frames before its sound | spec 02, "Where the text lead is applied" | from the seventh word of a turn on: median 3, mean 3.40, 220 of 300 heads within one frame of 3. First piece of a turn: 4 to 8 frames, median 6, by the level and by the aligner | confirmed inside a turn to within one frame; contradicted at the start of a turn. Our lead stays 3 (decision 0023) |
-| Frames from the user's end to the SE (`se_offset`) | spec 03: median 2 (0 to 6) after a clear ending, median 6 (3 to 12) after a trailing one | 24 turns after the user stopped: 8 to 11 frames, median 10 | contradicted as a description of the released model; our starting values stay (decision 0023) |
+| Frames from the user's end to the SE (`se_offset`) | spec 03: median 2 (0 to 6) after a clear ending, median 6 (3 to 12) after a trailing one | 24 turns after the user stopped, in our six replays: 8 to 11 frames, median 10. In the authors' own recordings of the same conversations the agent's first word ends a median 7.5 frames earlier at the same 12 places | contradicted in the replays of M0-10; undetermined for the released model in general; our starting values stay (decision 0023) |
 | Our builder puts the group heads where the model put them (within 1 frame) | the task; design-plan P0-5 expects about 90% | 225 of 546 heads (41.2%; 28.7% to 54.8% by session) | not reached, and no convention reaches it: "Why the heads differ" |
 
 ## Purpose
@@ -327,10 +327,41 @@ kinds:
   start0 SE 125, 172 and 222 (both sessions), start1 SE 262 (both sessions), start2/offline SE 152, 193 and 282,
   and start2/server SE 195.
 
-The values are tight, which also says that the frames of the cards fit the audio that the sessions heard; the fit
-itself was not checked against the audio. The cards flag a backchannel only on words of the agent of the authors'
-own session (4, 4 and 3 words) and on no word of the user, so the flag cannot separate the two kinds. The count
-does not say whether an ending was clear or trailing.
+The cards flag a backchannel only on words of the agent of the authors' own session (4, 4 and 3 words) and on no
+word of the user, so the flag cannot separate the two kinds. The count does not say whether an ending was clear or
+trailing.
+
+The cards also hold the words of the agent in the authors' own recordings of the three conversations
+(`words.agent`; `third_party/awaken/index.html` calls each sample one continuous stereo recording, the user on the
+left channel and the agent on the right). The sessions of M0-10 heard the left channel of these recordings, so at
+the 12 user ends behind the 24 turns the model answers the same audio once there and twice here. Frames after the
+user's end, computed outside the repository from the cards, the six `stream.json` and `result.json` of the full
+run:
+
+| | Authors' recordings (cards, 12 places) | Sessions of M0-10 (`result.json`, 24 turns) |
+|---|---|---|
+| The agent's first word starts | 3 to 10, median 6 | 15 to 21, median 18 |
+| The agent's first word ends | 11 to 15, median 13 | 17 to 24, median 20 |
+| The agent's second word starts | 11 to 19, median 13 | 17 to 24, median 20 |
+
+Card: the words of the agent that start after the user's end, without those flagged as a backchannel; a word ends
+on the frame after its last. Session: the words of the aligner from the SE on, their times rounded to frames.
+
+- The end of the first word in a session minus the same in its card is 5 to 10 frames in 24 of 24 turns (5: 6,
+  6: 3, 7: 3, 8: 5, 9: 5, 10: 2), median 7.5. On the same user audio the agent of the authors' recordings speaks
+  0.4 to 0.8 s earlier than the sessions of M0-10; the SE of a session comes 0 to 6 frames (median 4) after the
+  frame on which the agent of the card starts its first word.
+- The 6 frames of the cards (0.48 s) are near the latency of 0.44 s that the authors publish
+  (`third_party/awaken/README.md`), and near the 0.64 s that the design plan computes for a clear ending with the
+  starting `se_offset` of spec 03 (median 2).
+- No shift of the input explains the difference: `saplex.cloud.upstream.convert` only takes the left channel, and
+  `meta.json` of the offline sessions has 532, 513 and 556 input frames against 531, 512 and 555 in the cards.
+- The values of the table at the top of this section are tight, but that does not show that the frames of the
+  cards fit the audio of the sessions: a constant difference keeps values tight. The fit was not checked against
+  the audio.
+
+So 8 to 11 frames is what the released model did in these six replays. Whether it describes the released model in
+general is undetermined ("What remains unknown").
 
 ### Frames from the first word piece of a turn to its first sounding frame
 
@@ -588,17 +619,21 @@ turn: the end of its word minus the lead).
 | A mark heads a group at the end of the silence (92 of 93) | English data | not copied: the mark stays with the unit before it (decision 0023) |
 | The first sound of a turn 6 frames after its first piece | the released talker, or the authors' data | not copied: a lead of 3 for every piece (decision 0023); measured again on talker v0 |
 | A lead of 3 inside a turn | the paper, confirmed to within a frame | the same |
-| The SE 8 to 11 frames after the user's end | the released thinker on three recordings | not copied: the starting values of spec 03 stay, tuned in M3 (decision 0023) |
+| The SE 8 to 11 frames after the user's end in our replays; the agent of the authors' recordings of the same conversations is a median 7.5 frames earlier | the released thinker on three recordings, replayed; the cause of the difference is unknown | not copied: the starting values of spec 03 stay, tuned in M3 (decision 0023) |
 | A silence above 13 frames inside an utterance | not seen | `"ss_se"` (decision 0022) |
 
-## Response delay of the released model
+## Response delay of the released model in the replays
 
-For the 24 turns after the user stopped, on the clock of the stream: 8 to 11 frames from the user's end to the SE
+For the 24 turns after the user stopped, in the six replays of M0-10, on the clock of the stream: 8 to 11 frames
+from the user's end to the SE
 (median 10), 2 frames to the first piece, and 6 to 10 frames from the SE to the start of the first word by the
 aligner (median 8). From the user's end to the start of the first word: 15 to 21 frames, median 18 (1.44 s); the
 listener hears it one tick later. Spec 02 computes `(se_offset + 6) x 80 ms`, which is 1.28 s for a `se_offset`
 of 10, with 3 frames from the first piece to its sound; the released model takes 6, so its formula is
-`(se_offset + 9) x 80 ms`. The user's end comes from the cards (see "What remains unknown").
+`(se_offset + 9) x 80 ms`. The user's end comes from the cards (see "What remains unknown"). The authors' own
+recordings of the same conversations have the agent's first word 3 to 10 frames after the user's end (median 6,
+0.48 s; "Frames from the user's end to the SE"), so the 1.44 s describe these replays and not the released model
+in general.
 
 ## Whether more sessions are needed
 
@@ -627,7 +662,7 @@ of 10, with 3 frames from the first piece to its sound; the released model takes
 - Spec 02, "Where the text lead is applied": the audible delay of `(se_offset + 6) x 80 ms` is ours by
   construction; the released model has `(se_offset + 9) x 80 ms`.
 - Spec 03, "Timeline rules": the row of `se_offset` names its values as starting values and gives the measured
-  8 to 11 frames of the released model.
+  8 to 11 frames of the replays of M0-10, next to the earlier agent of the authors' recordings.
 - Design plan 4.3.2, 4.3.3 and P0-5: a line "[Measured]" each. The 90% of P0-5 was not reached and is no
   criterion for the format.
 - No default of the code changes, so no test changes. `build_agent_turn` keeps `long_gap="ss_se"`, the lead
@@ -649,6 +684,11 @@ of 10, with 3 frames from the first piece to its sound; the released model takes
   inside a turn; at the start of a turn the level agrees with it to 0.3 frames on average.
 - Whether the frames of the cards fit the audio of the sessions to the frame; the user's words were not aligned
   again. Every number "from the user's end" rests on them.
+- Why the sessions of M0-10 answer 5 to 10 frames later than the agent of the authors' own recordings of the same
+  conversations: another checkpoint or profile behind the published samples, an effect of replaying the decoded
+  left channel (digital silence between the user's words: `mic_dbfs_p50` is -180 in `meta.json` of the server
+  sessions), or how the agent's times of the cards were made. No run of this task can settle it, so the response
+  delay of the released model in general is undetermined.
 - Whether a clear ending and a trailing one differ in the released model: the cards do not mark the kind of an
   ending, and 24 values from 12 places of three recordings are too few to split.
 - Nobody listened. Whether the first words of a turn sound hurried, whether a question sounds like one although
@@ -681,9 +721,10 @@ that this task checked on the released model.
 | Punctuation never starts a group | contradicted for the authors' stream: 92 of 93 marks head a group | unchanged for our format, by decision 0023 |
 | A token lies 3 frames before its sound (LEAD) | confirmed inside a turn to within one frame (median 3 from the seventh word on); contradicted at the start of a turn (median 6) | LEAD 3 for every piece, by decision 0023 |
 | Audible response delay `(se_offset + 6) x 80 ms` | ours by construction; the released model: `(se_offset + 9) x 80 ms` | unchanged, with the measured value next to it |
-| `se_offset` (spec 03; [Inferred] in design-plan 4.3.3) | the released model: 8 to 11 frames, median 10, over 24 turns | starting values unchanged (clear: median 2; trailing: median 6), by decision 0023 |
+| `se_offset` (spec 03; [Inferred] in design-plan 4.3.3) | 8 to 11 frames, median 10, over 24 turns of our six replays; undetermined for the released model in general, because the authors' own recordings of the same conversations have the agent's first word ending a median 7.5 frames earlier at the same 12 places | starting values unchanged (clear: median 2; trailing: median 6), by decision 0023 |
 | Group heads rebuilt within one frame (design-plan P0-5: about 90% expected) | 41.2% (225 of 546); at most 56.0% with every convention of the sessions | recorded; no criterion for the format |
 
-Four of these figures are printed by no command of the repository and rest on the offline computation of "Why
-the heads differ", whose inputs and code are named there: "0 of 63 pieces inside a word", the 93 marks (the
-run prints the 92 heads on punctuation), "median 3 from the seventh word on" and "at most 56.0%".
+Some of these figures are printed by no command of the repository. "0 of 63 pieces inside a word", the 93 marks
+(the run prints the 92 heads on punctuation), "median 3 from the seventh word on" and "at most 56.0%" rest on
+the offline computation of "Why the heads differ", whose inputs and code are named there. "24 turns" and "a
+median 7.5 frames earlier" were read from the same files and the cards ("Frames from the user's end to the SE").
