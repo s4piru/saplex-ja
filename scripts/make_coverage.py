@@ -34,7 +34,8 @@ image = (
     # pyproject.toml declares these pins as the extras `thinker` and `textgen`.
     .uv_pip_install("torch==2.8.0", "transformers==5.12.1", "huggingface_hub==1.14.0", "tokenizers==0.22.2")
     .uv_pip_install("safetensors==0.7.0", "fugashi==1.5.2", "unidic-lite==1.0.8")
-    .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1"})  # no job of this app asks the hub for anything
+    # No job of this app asks the hub for anything. A container imports this file again and reads its task here.
+    .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK})
     .add_local_python_source("saplex")
     .add_local_file(ROOT / "locks" / "models.json", "/root/locks/models.json")
 )

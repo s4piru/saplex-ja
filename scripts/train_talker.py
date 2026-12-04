@@ -39,7 +39,8 @@ runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .uv_pip_install("torch==2.8.0", "moshi==0.2.13")  # pyproject.toml declares them as the extra `moshi`
-    .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1"})  # no job of this app asks the hub for anything
+    # No job of this app asks the hub for anything. A container imports this file again and reads its task here.
+    .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK})
     .add_local_python_source("saplex", "replay")
     .add_local_file(ROOT / "locks" / "models.json", "/root/locks/models.json")
 )

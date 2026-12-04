@@ -35,6 +35,7 @@ PERSONA = ROOT / "configs" / "persona_ja.txt"
 # One GPU holds both models: 59.1 GiB of the thinker and 58.3 GiB of Gemma, of 139.8 GiB. The weights of each pass
 # through the memory of the host on their way there; the thinker alone peaked at 119.9 GiB (M0-12).
 GPU, CORES, GIB = "H200", 8, 128
+TASK = os.environ.get("SAPLEX_TASK", "M1-02")
 SMOKE, FULL = 8, 50  # dialogues; 8 fill the first batch of a step, whose memory sizes the later batches
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
@@ -45,11 +46,11 @@ image = (
     .uv_pip_install("torch==2.8.0", "transformers==5.12.1", "huggingface_hub==1.14.0", "tokenizers==0.22.2")
     .uv_pip_install("safetensors==0.7.0", "soundfile==0.14.0", "soxr==1.2.0")
     .uv_pip_install("fugashi==1.5.2", "unidic-lite==1.0.8")
-    .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1"})  # no job of this app asks the hub for anything
+    # No job of this app asks the hub for anything. A container imports this file again and reads its task here.
+    .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK})
     .add_local_python_source("saplex")
     .add_local_file(LOCK, "/root/locks/models.json")
 )
-TASK = os.environ.get("SAPLEX_TASK", "M1-02")
 app = modal.App("saplex-generate-text", image=image, tags={"task": TASK})
 
 
