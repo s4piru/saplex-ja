@@ -58,6 +58,7 @@ async function visit(t, answers, microphone, app = SITE) {
   const world = { now: 0, requests: [], sockets: [], micStopped: false, contextClosed: false };
   Object.assign(world, { contexts: [], meters: [element({}, { min: -60 }), element({}, { min: -60 })] });
   Object.assign(world, { wired: [], played: [] }); // worklets connected to something, audio handed to the playout
+  Object.assign(world, { listeners: {}, kept: [] }); // of events of the window; `keepalive` of every request
   Object.assign(world, { scripts: [], head: [], resets: [] }); // script elements made and added, widgets reset
   delete globalThis.turnstile; // it comes with the script of the widget
   t.mock.method(performance, "now", () => world.now);
@@ -91,10 +92,11 @@ async function visit(t, answers, microphone, app = SITE) {
     },
     head: { append: (child) => world.head.push(child) },
   };
-  globalThis.addEventListener = () => {};
+  globalThis.addEventListener = (type, listener) => (world.listeners[type] = listener);
+  world.track = { stop: () => (world.micStopped = true) };
   microphone ??= async (constraints) => {
     world.constraints = constraints;
-    return { getTracks: () => [{ stop: () => (world.micStopped = true) }] };
+    return { getTracks: () => [world.track] };
   };
   const mediaDevices = { getUserMedia: microphone };
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices } });
@@ -139,8 +141,9 @@ async function visit(t, answers, microphone, app = SITE) {
       this.readyState = WebSocket.CLOSED;
     }
   };
-  globalThis.fetch = async (url, { method, body }) => {
+  globalThis.fetch = async (url, { method, body, keepalive }) => {
     world.requests.push([method, url, body]);
+    world.kept.push(keepalive);
     const answer = await answers.shift();
     if (answer === NONE) throw answer;
     return {
@@ -200,6 +203,9 @@ async function start(world) {
   world.mic(3000);
   await world.$("start").onclick();
 }
+
+/** The visitor presses the cancel button of a wait. */
+const cancel = (world) => world.buttons.find((button) => button.dataset.leave === "cancelled").onclick();
 
 /** The relay accepts the connection of the page; with `ready`, it also says that the session has begun. */
 function open(world, ready) {
@@ -470,7 +476,7 @@ test("a visitor who cancels while the gateway does not answer sends nothing more
   const started = start(world);
   await settle();
   assert.deepEqual(shown(world), ["starting"]);
-  world.buttons.find((button) => button.dataset.leave === "cancelled").onclick();
+  cancel(world);
   assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "cancelled"]]);
   waits[0][1]();
   await started;
@@ -489,7 +495,7 @@ for (const [end, answer, sent] of [
     await settle();
     waits[0][1]();
     await settle();
-    world.buttons.find((button) => button.dataset.leave === "cancelled").onclick();
+    cancel(world);
     second.resolve(answer);
     await started;
     assert.deepEqual([world.requests.map(([method]) => method), waits.length], [sent, 1]);
@@ -543,3 +549,83 @@ for (const [title, fail] of [
     assert.deepEqual([world.requests, world.sockets, world.$("bot").hidden], [[], [], true]);
   });
 }
+
+test("a connection that closes without `closed` ends the session as connection", async (t) => {
+  const world = await visit(t, [{ id: "s15", state: "ready", ticket: "T" }]);
+  await start(world);
+  const socket = open(world, READY);
+  socket.readyState = WebSocket.CLOSED;
+  socket.onclose();
+  assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "connection"]]);
+  assert.deepEqual(socket.sent, [hello("T")]);
+});
+
+test("a microphone that goes away ends the session as suspended, and the relay is told", async (t) => {
+  const world = await visit(t, [{ id: "s16", state: "ready", ticket: "T" }]);
+  await start(world);
+  const socket = open(world, READY);
+  world.track.onended();
+  assert.deepEqual([socket.sent.at(-1), world.contextClosed, shown(world)], [END, true, ["ended", "suspended"]]);
+});
+
+test("leaving the page does nothing before start, gives a wait up and ends a conversation", async (t) => {
+  timers(t);
+  let world = await visit(t, []);
+  world.listeners.pagehide();
+  assert.deepEqual([shown(world), world.requests], [["available"], []]);
+
+  world = await visit(t, [{ id: "s17", state: "queued", position: 1 }, {}]);
+  start(world);
+  await settle();
+  world.listeners.pagehide();
+  assert.deepEqual(world.requests.at(-1), ["DELETE", `${API}/s17`, undefined]);
+  assert.deepEqual(world.kept, [false, true]); // the DELETE is sent even from a page that is on its way out
+  assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "cancelled"]]);
+
+  world = await visit(t, [{ id: "s18", state: "ready", ticket: "T" }]);
+  await start(world);
+  const socket = open(world, READY);
+  world.listeners.pagehide();
+  assert.deepEqual([socket.sent.at(-1), world.micStopped, shown(world)], [END, true, ["ended", "cancelled"]]);
+  assert.equal(world.requests.length, 1); // the session had begun: admission is not told
+});
+
+test("a visitor who cancels in the queue gives the place up and asks admission no more", async (t) => {
+  const waits = timers(t);
+  const world = await visit(t, [{ id: "s19", state: "queued", position: 3 }, {}, { id: "s19", state: "ready" }]);
+  const started = start(world);
+  await settle();
+  cancel(world);
+  waits[0][1]();
+  await started;
+  await settle();
+  assert.deepEqual(world.requests.map(([method]) => method), ["POST", "DELETE"]);
+  assert.deepEqual([world.sockets, world.micStopped, shown(world)], [[], true, ["ended", "cancelled"]]);
+});
+
+test("a visitor who cancels while a GET is on its way does not connect when it answers `ready`", async (t) => {
+  const waits = timers(t);
+  const get = Promise.withResolvers();
+  const world = await visit(t, [{ id: "s20", state: "queued", position: 1 }, get.promise, {}]);
+  const started = start(world);
+  await settle();
+  waits[0][1]();
+  await settle();
+  cancel(world);
+  get.resolve({ id: "s20", state: "ready", ticket: "T" });
+  await started;
+  assert.deepEqual(world.requests.map(([method]) => method), ["POST", "GET", "DELETE"]);
+  assert.deepEqual([world.sockets, shown(world)], [[], ["ended", "cancelled"]]);
+});
+
+test("a visitor who cancels after `hello` tells the relay and admission, and hears the relay no more", async (t) => {
+  const world = await visit(t, [{ id: "s21", state: "ready", ticket: "T" }, {}]);
+  await start(world);
+  const socket = open(world);
+  cancel(world);
+  assert.deepEqual([socket.sent, shown(world)], [[hello("T"), END], ["ended", "cancelled"]]);
+  assert.deepEqual(world.requests.map(([method]) => method), ["POST", "DELETE"]);
+  assert.deepEqual([socket.onmessage, socket.onclose], [null, null]); // a late `ready` begins no conversation
+  world.mic(2000);
+  assert.equal(socket.sent.length, 2);
+});
