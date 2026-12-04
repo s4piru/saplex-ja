@@ -16,9 +16,10 @@
   unchanged (14,460 allowed tokens, 1,448 partial ones) and `OPEN` has the same 334 states; after 0xE3 0x80 eight
   tokens fit instead of seven. Both answers can then be written under the mask, token for token.
 - The reading is not fixed by the character: ゼロ, れい or まる as a digit, and no sound of its own in 三〇万
-  (さんじゅうまん) or 一一〇番 (ひゃくとおばん). `saplex.text.kana.to_kana` (UniDic) reads it レー in every
-  position. Spec 03 fixes the reading of numbers when the script is generated and rejects a clip whose kana error
-  rate after recognition is above 0.10.
+  (さんじゅうまん) or 一一〇番 (ひゃくとおばん). `saplex.text.kana.to_kana` (UniDic) reads it レー where it
+  takes it for a digit (一一〇番 gives イチイチレーバン) and gives it no reading where it takes it for a symbol
+  (それは〇です). Spec 03 fixes the reading of numbers when the script is generated and rejects a clip whose kana
+  error rate after recognition is above 0.10.
 
 ## Options
 

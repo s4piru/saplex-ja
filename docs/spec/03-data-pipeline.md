@@ -52,8 +52,9 @@ Records are packed as WebDataset tar shards. Audio is kept for 5% of records and
 - Filters: 1 to 2 sentences and at most 60 tokens; allowed characters only; no lists, brackets or stage
   directions; chat special tokens stripped from the saved IDs; near-duplicates capped.
 - The allowed characters include the zero 〇, so a reply may write a number digit by digit (一一〇番, 二〇二六年).
-  The dictionary reads 〇 as レー in every position; the reading of such a number (ひゃくとおばん) is fixed at
-  script time like that of every number (`docs/decisions/0015-zero-in-charset.md`).
+  The dictionary reads 〇 as レー where it takes it for a digit (一一〇番 gives イチイチレーバン) and gives it no
+  reading where it takes it for a symbol (それは〇です); the reading of such a number (ひゃくとおばん) is fixed
+  at script time like that of every number (`docs/decisions/0015-zero-in-charset.md`).
 
 ## Alignment and token onsets
 

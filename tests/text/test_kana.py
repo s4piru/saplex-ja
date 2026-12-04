@@ -43,6 +43,11 @@ def test_to_kana_gives_the_pronunciation_in_katakana():
     assert to_kana("Qwenです") == "Qwenデス"  # a word the dictionary does not know stays as written
 
 
+def test_to_kana_reads_the_zero_only_as_a_digit():
+    assert to_kana("一一〇番") == "イチイチレーバン"
+    assert to_kana("それは〇です") == "ソレワデス"  # taken for a symbol: no reading
+
+
 def test_morae_of_the_groups_in_the_plan_example():
     # design-plan 4.3.2: "Kyoto nara" has 5 morae and "gogatsu no" has 4.
     assert count_morae(to_kana("京都なら")) == 5
