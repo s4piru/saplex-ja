@@ -180,7 +180,9 @@ Splits are by group: no speaker, no script family and no parent has records in t
 (as `saplex.locks.verify`). A leak names the group, the splits and the first record of the group in each:
 `speaker u001: in dev (d3b-000007), train (d3b-000001)`. A parent that is a variant itself is a problem too
 (`parent d4a-000001: is a variant itself, named by d4b-000007`), because its own parent would not be compared.
-CI tests the function; the job that writes a manifest calls it and stops on a line (the gate "Split leakage").
+The rule is enforced in CI on the manifest: a manifest that the repository holds is checked with `check_splits`
+by a test, and the task that commits the first one adds that test; until then CI tests the function. The job
+that writes a manifest calls it too and stops on a line (the gate "Split leakage").
 
 The rights register has one row per asset. A row says yes or no to each of the four uses: training, hosted
 inference, public playback, weight release. An asset without an answer to one of them has no row, and no record
