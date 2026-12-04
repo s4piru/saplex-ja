@@ -7,8 +7,10 @@ needs the tokenizer of the model volume.
 import hashlib
 import json
 import re
+import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -89,8 +91,8 @@ def test_batch_size_follows_from_the_memory_of_the_first_batch():
 
 
 def test_batched_writes_the_first_rows_and_then_whole_batches(monkeypatch):
-    pytest.importorskip("torch")  # the extra `thinker`, which make setup does not install; no GPU is used
-    monkeypatch.setattr("torch.cuda.is_available", lambda: False)
+    # `batched` asks torch for the GPU alone; make setup installs no torch, so a stand-in says there is none.
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)))
     sizes = []
 
     def write(rows):
