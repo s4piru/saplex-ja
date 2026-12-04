@@ -73,6 +73,13 @@ def test_allowed_ids_inside_a_character():
     assert not mask.fits(b"\xe4\xbd", "你".encode()[2:])
 
 
+def test_the_zero_is_closed_after_the_bytes_that_also_open_punctuation():
+    # The thinker has no token for 〇 (0xE3 0x80 0x87): it writes 0xE3 0x80, which opens 、 and 々 too, then 0x87.
+    assert mask.fits(b"", b"\xe3\x80") and mask.fits(b"\xe3\x80", b"\x87")
+    assert mask.fits(b"\xe3\x80", b"\x87" + "番".encode())
+    assert not mask.fits(b"\xe3\x80", b"\x88")  # 〈 is not allowed
+
+
 def test_allowed_ids_are_never_empty():
     # 0xE7 0x81 opens 灯 and other kanji, and no token of this vocabulary closes one of them.
     assert b"\xe7\x81" in mask.OPEN

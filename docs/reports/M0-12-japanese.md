@@ -8,12 +8,13 @@ persona, and what the content mask of design-plan 4.4 does to answers that need 
 second and third measurement decide the default of `content_mask`.
 
 State of this report: the four commands under "Commands" were run on 2026-12-03, and the sections "Smoke run"
-and "Results" are what the two probes wrote. The owner's reading of the replies is still open ("Naturalness of
-the replies").
+and "Results" are what the two probes wrote. The points that the first version left to the owner were decided on
+2026-12-04 by the coding agent under the owner's delegation ("Open points and their decisions"). The replies were
+read by the coding agent and by no native speaker ("Naturalness of the replies").
 
 | Measurement | Result of the full run |
 |---|---|
-| Step 1, character error rate through the original audio encoder | 20.52% on 200 clips (855 of 4,166 characters); 87 clips without an error |
+| Step 1, character error rate through the original audio encoder | 20.52% on 200 clips (855 of 4,166 characters); 87 clips without an error. Without the seven clips that are too short for their sentence: 15.89% on 193 clips (613 of 3,858), the reference of stage 1a |
 | Step 2, replies with a disallowed character, mask off | 46 of 200 (23.0%); 23 of them have only line breaks and blanks |
 | Step 2, replies with Chinese text | 4 of 200 (2.0%); the persona is revised above 5% |
 | Step 3, answers with a disallowed character | 13 of 50 without the mask, 0 of 50 with it; 13 answers differ, and 6 of these lose or change the name or number |
@@ -35,7 +36,9 @@ the replies").
   `dba2e11b7b1365360a5f1f31a97cd83410760b9071734c0376d896428c299882`. 200 clips of its test split:
   the rows of `test.tsv` in the order of `sha256("M0-12:" + path)`, the first row of every speaker, the first 200
   of these. So no speaker has two clips.
-- Text: `configs/persona_ja.txt` (the draft of design-plan Appendix A, 287 tokens),
+- Text: `configs/persona_ja.txt` as it was at commit `73445e6` (the draft of design-plan Appendix A, 287 tokens,
+  SHA-256 `6c2de0e2...`; it wrote `AI` in Latin letters, and the file was reworded after the probe, see "Open
+  points and their decisions"),
   `tests/fixtures/probe_ja_messages.txt` (200 user messages, ten themes of twenty) and
   `tests/fixtures/probe_ja_questions.txt` (50 questions whose answers need a proper name or a number). The
   messages were written for this task and have only characters of the allowed set, as speech has no letters or
@@ -320,9 +323,10 @@ here answer prompts that this task wrote; no transcript of a clip is quoted.
 
 ### Step 1: hearing
 
-- **What the plan expects.** No threshold: design-plan 11.2 (P0-6) asks that the rate be recorded. 20.52% is the
+- **What the plan expects.** No threshold: design-plan 11.2 (P0-6) asks that the rate be recorded. It is the
   number of the original ear that stage 1a compares the new ear with (at most 5 points worse on the same items,
-  spec 04) and the first number behind risk R4 of spec 08.
+  spec 04) and the first number behind risk R4 of spec 08. Since 2026-12-04 the reference of stage 1a is the
+  rate on 193 clips, 15.89% ("The clips that are too short, and a second recognizer").
 - **Most clips are heard well, and a tail makes the rate.** 87 of the 200 transcripts have no error, 132 have at
   most two wrong characters, and the median edit distance is 1. The 26 clips with a distance of 10 or more hold
   596 of the 855 (69.7%), the ten worst 378 (44.2%).
@@ -334,20 +338,96 @@ here answer prompts that this task wrote; no transcript of a clip is quoted.
   855 (19.4%). Without them the rate lies between 17.2% and 17.4%. Three further clips of the ten have a bound
   above the 5.8 of the clips without an error: `common_voice_ja_44937849.mp3` (8.6), `35862289` (6.5) and
   `36041296` (6.4). They hold another 102 of the 855; without all seven (268 of 855, 31.3%) the rate lies
-  between 15.1% and 15.5%. Whether the recording is cut, the duration in the table of the dataset is wrong, or
-  something else was read, is not known; it needs the sentence and a listener. One of the four was also in the
-  smoke run, in another batch, with the same transcript.
+  between 15.1% and 15.5%. One of the four was also in the smoke run, in another batch, with the same transcript.
+  This bound was a guess from the transcripts; the next section counts the morae of the sentences instead, and
+  finds five of these seven clips and two others.
 - **One transcript for four clips.** Four clips of the 32 shortest (at most 2.5 s, one batch) got the very same
   sentence as their transcript; they hold 114 of the 855, and two of them are among the four above. Whether a clip
   alone gives the same text was checked for the first batch only, so this run cannot say if the short clips or
   their batch are the cause.
 - **Spelling counts as hearing.** The rule folds neither kanji against kana nor the spelling of numbers: no
-  reference has a digit and 3 transcripts have one. How much of the rate is spelling is not measured; a rate over
-  kana, as the plan uses for the talker, would tell.
+  reference has a digit and 3 transcripts have one. Over kana the rate is 14.18% on the 200 clips where it is
+  20.52% over the characters as written (next section).
 - **A transcript depends on its batch.** 6 of the 8 clips of the first batch gave the same text alone (5 of 8 in
   the smoke run). 30 of the 32 clips of the smoke run have the same transcript in the full run; their edit
   distance is 158 in the one and 153 in the other, 20.79% against 20.13%. A comparison of two ears on the same
   clips has to use the same batches, or it carries this difference.
+
+### The clips that are too short, and a second recognizer
+
+Added on 2026-12-04 for issue #43. **Nobody listened to a clip**: the owner asked for a decision from automatic
+evidence. Five runs on Modal without a GPU, with throw-away jobs that are not in the repository. They read the
+clips, the sentences and `transcripts.json` on the volumes and returned numbers per clip, no text and no audio.
+
+| Run | What | Host | Time |
+|---|---|---|---|
+| 1 | characters and morae of every sentence; the thinker's transcripts against the sentences over kana | 1 core | 21 s for the command |
+| 2 | the second recognizer on 6 clips, to see that it runs | 16 cores, 24 GiB | 48 s in the job |
+| 3, 4 | the second recognizer on 115 and on 85 clips | 16 cores, 24 GiB | 287 s and 180 s in the job |
+| 5 | every clip decoded: its length and the level of its loudest 20 ms | 2 cores | 76 s for the command |
+
+- **Morae.** `saplex.text.kana.count_morae(to_kana(sentence))`, divided by `duration_ms` of the manifest. Run 5
+  decoded all 200 clips: each has the length that the manifest gives, to the millisecond.
+- **The second recognizer** is `Qwen/Qwen3-ASR-1.7B` at `7278e1e70fe206f11671096ffdd38061171dd6e5`, its 12 files
+  hashed against `locks/models.json` in the job, loaded with `qwen-asr` 0.0.6 (transformers 4.57.6, torch 2.8.0)
+  in float32 on the CPU, the language set to Japanese, greedy, batches of 8, at most 128 new tokens. The clips
+  are decoded as in the probe (`saplex.cloud.japanese.audio`), and the error rate is that of step 1
+  (`saplex.text.cer`).
+- **Over kana**: both texts through `saplex.text.kana.to_kana`, then the same rule. A kanji written in kana, or
+  another kanji with the same reading, is then no error.
+
+Seven sentences need more than 10 morae for each second of their clip. The 193 others need 0.88 to 9.96, median
+4.39; the clip with 9.96 has 6 wrong characters of 16 for both recognizers, the one with 9.63 has 5 and 9 of 105.
+
+| Clip | Seconds | Morae of the sentence | Morae a second | Characters of the sentence | Edit distance, thinker | Edit distance, Qwen3-ASR | Characters written, thinker / Qwen3-ASR | Distance between the two transcripts |
+|---|---|---|---|---|---|---|---|---|
+| `38869302` | 2.27 | 77 | 33.95 | 66 | 63 | 66 | 9 / 4 | 9 |
+| `45136647` | 1.66 | 38 | 22.95 | 32 | 32 | 31 | 9 / 2 | 8 |
+| `38971231` | 4.03 | 62 | 15.38 | 53 | 27 | 28 | 28 / 28 | 1 |
+| `38851738` | 4.39 | 65 | 14.80 | 56 | 46 | 46 | 14 / 14 | 0 |
+| `38826886` | 4.07 | 51 | 12.54 | 50 | 27 | 34 | 35 / 32 | 22 |
+| `36068739` | 2.27 | 28 | 12.35 | 26 | 25 | 25 | 16 / 14 | 13 |
+| `44937849` | 2.56 | 28 | 10.95 | 25 | 22 | 25 | 12 / 1 | 12 |
+
+Both recognizers write far less than the sentence has, and for `38971231` and `38851738` they write the same
+text: the recording holds a part of its sentence. `38971231` and `38826886` were not among the seven clips named
+above, because their transcripts are longer than their edit distances.
+
+| Clips | Thinker | Qwen3-ASR-1.7B | Thinker, over kana | Qwen3-ASR-1.7B, over kana |
+|---|---|---|---|---|
+| All 200 | 20.52% (855 of 4,166) | 21.63% (901) | 14.18% (739 of 5,212) | 15.50% (808) |
+| The 193 of the reference set | 15.89% (613 of 3,858) | 16.74% (646) | 9.53% (463 of 4,859) | 10.66% (518) |
+| The 7 excluded | 78.57% (242 of 308) | 82.79% (255) | 78.19% (276 of 353) | 82.15% (290) |
+
+- **The decision**: the seven clips leave the reference set of stage 1a
+  (`docs/decisions/0017-clips-too-short-for-their-sentence.md`); `docs/reports/M0-12-clips.json` names them under
+  `excluded`. The rule reads the sentence and the clip, never a transcript.
+- **The original ear hears these clips as well as a recognizer does.** The two differ by 0.85 points on the 193
+  clips, and for 101 of the 200 clips they write the same text. A bootstrap over the 193 clips (10,000 draws,
+  seed 0) puts the thinker's rate between 11.9% and 20.6% and the difference between -1.5 and +2.8 points, so
+  the order of the two is not shown.
+- **Spelling is about 40% of the rate**: 15.89% over the characters as written, 9.53% over kana, on the 193.
+- **The rate is still made by few clips.** On the 193, 87 have no error, 132 at most two wrong characters, and
+  the 19 with a distance of 10 or more hold 354 of the 613.
+- **Six kept clips that both recognizers miss** (at least 80% over kana for each). They stay: their recording is
+  long enough for their sentence, and a set that measures recognizers must not lose a clip because recognizers
+  fail on it. Five of them are among the 10 clips whose loudest 20 ms lie below -30 dB of full scale (the median
+  of the 200 clips is -14.5 dB), so they may hold little speech; for `36041296` the two transcripts differ from
+  each other in 5 characters and from the sentence in all 22, so it may hold another sentence. Without the six
+  the thinker's rate would be 13.01% (486 of 3,737). They are on the listening backlog.
+
+  | Clip | Seconds | Morae a second | Characters of the sentence | Edit distance, thinker | Edit distance, Qwen3-ASR | Over kana, thinker and Qwen3-ASR | Distance between the two transcripts | Loudest 20 ms, dB of full scale |
+  |---|---|---|---|---|---|---|---|---|
+  | `35862289` | 8.93 | 8.85 | 63 | 58 | 62 | 73 and 82 of 83 | 21 | -50.4 |
+  | `36041296` | 3.42 | 8.19 | 22 | 22 | 22 | 26 and 28 of 28 | 5 | -10.8 |
+  | `45164594` | 3.06 | 4.58 | 14 | 22 | 18 | 28 and 22 of 14 | 21 | -45.1 |
+  | `45021628` | 2.20 | 4.55 | 10 | 10 | 16 | 10 and 20 of 10 | 14 | -30.6 |
+  | `41750416` | 2.27 | 0.88 | 4 | 6 | 3 | 6 and 6 of 2 | 6 | -34.4 |
+  | `41790703` | 2.20 | 3.19 | 8 | 9 | 7 | 9 and 7 of 8 | 9 | -37.0 |
+- **Limits.** One run of each recognizer, and a transcript depends on its batch: the thinker's numbers are those
+  of the full run with all 200 clips in its batches. The second recognizer ran on a CPU in float32, not as its
+  model card runs it. Morae come from a dictionary reading of the sentence. The bill of the five runs is in
+  `docs/reports/costs.md`.
 
 ### Step 2: the characters of the replies
 
@@ -371,8 +451,8 @@ several rows; 294 disallowed characters in all):
 - **Digits** stand in times, dates and amounts (「1月7日」, 「約1000倍」, 「100％」), while other replies write
   the same kind of number in kanji (「約八十度」): the persona's rule is followed often, not always.
 - **Latin letters** are names of products and languages (`Python`, `iMovie`, `LED`, `SNS`) and the word `AI`.
-  The persona itself writes `AI` in Latin letters twice while it forbids the alphabet; 2 of the 8 replies of step
-  2 with a Latin letter have no other.
+  The persona of the probe itself wrote `AI` in Latin letters twice while it forbade the alphabet; 2 of the 8
+  replies of step 2 with a Latin letter have no other.
 - **The persona alone does not keep the characters in the set**: 46 of 200 replies (23.0%) break its rule.
 - **For the reply filter of design-plan 5.2** (allowed characters only, one or two sentences, at most 60
   tokens): 142 of the 200 replies pass the three conditions, 156 if blanks are dropped first; 24 replies have
@@ -400,8 +480,9 @@ allowed). It cannot stop Chinese written with shared characters; none was seen i
   sides were written in the same batches.
 - **No invalid byte sequence and no empty reply** on either side, as design-plan 4.4 asks to count; 734 tokens
   with the mask against 769 without.
-- **Names and numbers.** A reading of the 13 pairs by the implementer, for the owner to confirm: 7 keep the name
-  or number that was asked for, 6 lose or change it. The number is the line of the question in
+- **Names and numbers.** A reading of the 13 pairs by the implementer, read again by the coding agent on
+  2026-12-04 with the same result and by no native speaker: 7 keep the name or number that was asked for, 6 lose
+  or change it. The number is the line of the question in
   `tests/fixtures/probe_ja_questions.txt`.
 
   | Question | Without the mask | With the mask | What happened |
@@ -417,7 +498,8 @@ allowed). It cannot stop Chinese written with shared characters; none was seen i
   inside a name are gone), 21 (the bold marks are gone, 『』 became 「」), 45 (a reading in parentheses is gone)
   and 8 (the second line is gone; the number asked for is in the first).
 - **Two of the six are the character set, not the mask.** A number that is written digit by digit in kanji
-  needs 〇, which `saplex.text.charset` does not allow (it is a symbol of row 1 of JIS X 0208, not a kanji).
+  needs 〇, which `saplex.text.charset` did not allow when the probe ran (it is a symbol of row 1 of JIS X 0208,
+  not a kanji; it is allowed since, see "Open points and their decisions").
   And because the line break is not allowed, a reply of several lines ends after its first line (questions 8 and
   37): that fits the persona's "one or two sentences" and cuts an answer that is a list.
 - **Not an effect of the mask.** The probe does not score whether an answer is right. At least two answers are
@@ -469,9 +551,10 @@ single reply does not.
 
 ## Naturalness of the replies
 
-Whether the replies are natural Japanese and whether the persona holds is the owner's judgement; no program and
-no agent gives it. The notes that step 2 of the task asks for are therefore still open. What follows is what a
-program can count, and how to read the texts.
+The owner does not read the replies: "I will not listen to the M0-10 sessions, read the M0-12 replies or talk to
+the live demo: decide without my impression" (delegation of 2026-12-04, issue #43). The notes that step 2 of the
+task asks for are therefore those of the coding agent, which read the 200 replies and the 50 pairs of answers.
+**No native speaker read them.** What follows is how to read the texts, what a program can count, and the notes.
 
 ```
 mkdir -p ~/m0-12 && cd ~/m0-12
@@ -486,37 +569,100 @@ Counted over the 200 replies of step 2: 11 to 198 characters, median 37. 175 rep
 have more than 60 (27, 39, 52, 54, 89, 121), and 54 is the one that was cut at 128. Five say the name サプ (1, 4,
 7, 108, 155).
 
-What to look at:
+More counts, made for the notes with `saplex.text.segment` over the 200 replies of step 2:
 
-1. Register and warmth against the persona (spoken Japanese, です・ます, friendly): replies 1 to 20 (greetings and
-   questions about itself) and 101 to 120 (worries).
-2. "One or two sentences": the 24 longer replies are 1, 2, 3, 6, 7, 9, 28, 39, 43, 48, 52, 54, 64, 88, 89, 103,
-   111, 121, 146, 163, 165, 167, 174 and 198.
-3. What it says it cannot do: replies 196 to 200 (a booking, the news, an alarm, sending the conversation, a long
-   talk).
-4. How a reply with line breaks, digits or Latin letters would sound when read aloud: for example 39, 52, 54
-   (line breaks), 36, 87, 121 (digits) and 131, 133, 138 (Latin letters).
-5. In `questions.json`, the 13 pairs that differ (3, 8, 10, 11, 15, 20, 21, 37, 44, 45, 48, 49, 50): is the
-   reading under "Step 3" right, and is a reply such as 「摂氏ひゃくど」 acceptable speech?
+- Split at 。！？ and at line breaks, the replies have 346 sentences. 325 of them end in a です/ます form (です,
+  ます, ません, でした, ました, でしょう, ましょう or ください, with か, ね or よ after it), and 183 replies have
+  no other sentence. Of the 17 others, 6 fall into the plain form (6, 13, 41, 60, 172, 175), 4 open with a greeting
+  that has no such form (1, 3, 4, 20), and 7 are a story (15), a haiku (153), a count from one to ten (194), a
+  sentence without a verb (86, 89), an apology (112) and the reply cut at 128 tokens (54).
+- 170 replies share a noun, verb or adjective with their user message. The agent read the 30 others: each of them
+  answers its message.
+- 32 replies have a question mark: 30 put a question or a proposal to the user, 15 and 175 quote one.
 
-Owner's notes: none yet.
+### Notes of the coding agent (no native speaker read the replies)
 
-## Left to the owner
+1. **Register and warmth** (replies 1 to 20 and 101 to 120). Polite, short and friendly: a reply to a worry opens
+   with sympathy (「大変ですね」, 「わかります」, 「大丈夫ですよ」) and 12 of these 40 ask something back. What does not
+   fit the persona:
+   - The plain form in 6 replies of 200, counted above (「サインかもね」, 「好きなんだ」, 「よくあることだよ」).
+   - The voice of a help desk more than of a partner to talk to: 「何かお手伝いできることはありますか」 (1, 2),
+     「お手伝い」 again in 180 and 198, 「ご不便をおかけして申し訳ありません」 (129).
+   - 18 says 「はい、覚えていますよ」 when nothing was said before, against the rule not to act as if it had talked
+     before.
+   - Tastes of its own, which the persona says it has not: coffee (51), sweets (56), miso soup (60), new songs
+     (142), and 「私も人と話すのは得意じゃないんです」 (165). 13 and 155 say that it has none.
+   - The wrong role: 112 apologises itself where it was asked how to apologise, 129 apologises for the spam, 108
+     starts with an introduction of itself that nobody asked for, 161 starts with 「ごめんなさい」.
+   - 「聞いてあげますよ」 (163, 176) talks down to the user; 「聞きますよ」 would not.
+   - Broken Japanese in three replies: 「意見が合わているんですか」 (166), 「長時間の画面を見すぎが原因」 (85),
+     「変わるのには、…からです」 (184).
+2. **"One or two sentences".** The 24 longer replies are 1, 2, 3, 6, 7, 9, 28, 39, 43, 48, 52, 54, 64, 88, 89, 103,
+   111, 121, 146, 163, 165, 167, 174 and 198. 13 of them have line breaks (9, 28, 39, 48, 52, 54, 64, 89, 103, 111,
+   121, 146, 167): the thinker lays out a list or the steps of a method, up to six sentences (52, 54). The 11
+   without a line break have three short sentences, mostly a greeting or an echo, a statement and a question. So
+   the rule fails where the user asks how something is done; the filter of design-plan 5.2 drops these.
+3. **What it says it cannot do** (replies 196 to 200, and 16 and 17). 196, 197, 16 and 17 decline in one plain
+   sentence, as the persona asks; 「リアルタイムの…できません」 (16, 17, 197) is written style and stiff when
+   spoken. 198 contradicts itself (「はい、お手伝いできますよ。でも、実際には…できません」) and ends in the register of
+   a manual (「設定していただく必要があります」). 199 declines and calls itself 「AIアシスタント」. 200 does not tell a
+   long story and asks for the topic, which keeps the rule of short replies.
+4. **Read aloud.** Nothing was synthesized and nobody listened. By the text: the 10 replies with digits (「1月7日」,
+   「20％から80％」, 「1.5リットル」) need a reading that the text does not give, and the 8 with Latin letters
+   (`Python`, `iMovie`, `DaVinci Resolve`, `SNS`, `LED`, `J ポップ`) have words without a kana spelling. With the
+   mask on none of these can be written.
+5. **The 13 pairs of `questions.json`.** The table under "Step 3" stands: 7 keep the name or number, 6 lose or
+   change it. 「ワシントンディーシー」, 「摂氏ひゃくど」 and 「二時間半」 are right when spoken; ひゃくど in hiragana is
+   an odd spelling with the right reading. Question 15 is counted as changed (六百六十七 for 670), though both are
+   within a square kilometre of the lake's area. With the zero allowed, 11 and 44 no longer change ("Open points
+   and their decisions").
+6. **Not asked for, seen on the way.** The probe does not score what a reply says. At least four replies state
+   something wrong or made up: 39 (calls 「お疲れ様です」 a mistake and then explains it as correct), 44 (rice is
+   washed until the water turns cloudy), 89 (an exercise with an invented name), 159 (rakugo as a kind of manzai).
 
-- **Naturalness and the persona.** See the section above. It is the one part of the task's steps that no run
-  could deliver.
+By this reading the replies are fit to be the base of the training replies of M1-02. The filter of design-plan 5.2
+removes what is wrong in form (characters, length, lists). It does not see the plain form, a claimed taste or
+memory, or a wrong role: about 15 of the 200 replies have one of these (6, 13, 18, 41, 51, 56, 60, 108, 112, 129,
+142, 161, 165, 172, 175). They are accepted as they are, and the rules of the persona on register and role are not
+reworded; the verdict and its reason are in `docs/decisions/0016-persona-writes-ai-in-katakana.md`.
+
+## Open points and their decisions
+
+The first version of this report left the points below to the owner (issue #43). On 2026-12-04 the owner
+delegated them to the coding agent. Each bullet says what was decided and where its record is; the owner can
+overturn every one of them. The last two bullets are about the terms of the dataset, which the delegation keeps
+with the owner; they block nothing.
+
+- **Naturalness and the persona: read by the coding agent**, as the owner asked ("decide without my
+  impression"); the notes are under "Naturalness of the replies", and the verdict (the replies are fit to be the
+  base of M1-02; about 15 of 200 are accepted as they are) is in
+  `docs/decisions/0016-persona-writes-ai-in-katakana.md`. No native speaker read the replies; which of them a
+  human should still read is in the issue "[review] listening backlog".
 - **The default of `content_mask`** is on by the rule, and the specs say so now. The owner may decide against the
   rule; the facts for that are under "The decision" and "Step 3: what the mask costs".
-- **The persona.** The rule of design-plan 11.2 (P0-6) asks for no revision: 2.0% of the replies of step 2 have
-  Chinese text, below 5%. Three observations may still be worth one: the persona writes `AI` in Latin letters
-  while it forbids them, 23.0% of the replies break its rule on characters, and 24 of 200 replies are longer than
-  the two sentences it allows. The persona becomes part of the trained prompt (design-plan Appendix A), and no
-  training reply has been generated yet.
-- **The zero 〇.** With the mask on, a number written digit by digit loses its zero (questions 11 and 44).
-  Allowing 〇 changes `saplex.text.charset`, design-plan 4.4 and the two token counts of the mask; this task did
-  not change the character set.
-- **Four clips to listen to**, named under "Step 1: hearing", before the 20.52% is used as the reference of stage
-  1a. The three further clips named there are worth listening to as well.
+- **The persona writes エーアイ** where it wrote `AI` (`docs/decisions/0016-persona-writes-ai-in-katakana.md`):
+  two words in two lines of `configs/persona_ja.txt` and of design-plan Appendix A, 293 tokens instead of 287.
+  Every number of this report was measured with the earlier wording, and no reply was written with the new one.
+  The thinker copies the spelling it is shown: `AI` in reply 9, which repeats the persona, and in 199
+  (「AIアシスタント」, not a word of the persona), エーアイ in replies 8 and 125, whose user message wrote it so; no
+  reply writes 人工知能, and none of the 100 answers of step 3 names itself. No native speaker checked the new
+  wording. Nothing else of the persona is changed: the rule of design-plan 11.2 (P0-6) asks for no revision (2.0%
+  of the replies of step 2 have Chinese text, below 5%), and the two other observations (23.0% of the replies
+  break its rule on characters, 24 of 200 are longer than two sentences) are what the content mask and the reply
+  filter of design-plan 5.2 are for.
+- **The zero 〇 is allowed** (`docs/decisions/0015-zero-in-charset.md`). The probe ran without it and its tables
+  stay as measured. Recomputed from `replies.json` and `questions.json` with 〇 in the set, not run again: step 2
+  is unchanged (no reply has 〇); in step 3, 11 of the 50 answers without the mask have a disallowed character
+  (22.0%, was 13) and the class `other` has 4 (was 6); of the 250 replies 57 have one (22.8%), 31 without blanks
+  (12.4%), so the default of `content_mask` stays on. Answers 11 and 44 have no other disallowed character, and
+  the mask changes a greedy reply only where it bans a token, so with the mask on they would be written as
+  without it: 11 answers would differ, and 4 of them lose or change the name or number. The token counts of the
+  mask are the same with 〇 (14,460 and 1,448): no token holds it whole.
+- **Seven clips leave the reference set of stage 1a** (`docs/decisions/0017-clips-too-short-for-their-sentence.md`):
+  those whose sentence needs more than 10 morae for each second of the clip. The reference is 15.89% on 193
+  clips. Nobody listened; a second recognizer fails on the same seven ("The clips that are too short, and a
+  second recognizer"). Two of the seven clips that the first version named stay in the set, with four others
+  that both recognizers miss; a human should still hear these six.
 - **The archive is not kept.** It stays on the disk of the container that downloads it and is gone with it. A
   later use of Common Voice (stage 1a) downloads again, which spends one of the seven downloads a day. Keeping
   the 15.4 GB on the private volume instead is the owner's reading of the platform's terms (Data Consumer Terms
@@ -545,8 +691,8 @@ Owner's notes: none yet.
   nine complete tokens contain as a character. The design plan is corrected.
 - The default of `content_mask` was open in the design plan ("decided from the M0 measurement", `auto` in the
   example config). It is on now: section 4.4 has the decision with its numbers and what the mask cost on the 50
-  questions, and sections 2.1, 2.4 (D10), 15 (item 8) and the config of Appendix B say "on". Item 8 names the
-  zero 〇 as the question that is open with it.
+  questions, and sections 2.1, 2.4 (D10), 15 (item 8) and the config of Appendix B say "on". Item 8 named the
+  zero 〇 as the question that was open with it; it is decided since (last item of this list).
 - The plan assumed that Qwen "sometimes mixes in simplified Chinese, Latin letters and digits". Measured: line
   breaks first, then Latin letters and digits, and one simplified character in 200 replies. Section 2.1 says so.
 - Spec 08 and design-plan 10.2 called host memory unmeasured and priced the H200 with 64 GiB. Both now have the
@@ -556,6 +702,10 @@ Owner's notes: none yet.
   same batches, because a transcript depends on its batch.
 - Not changed: `docs/guide/M2.md` asks for the patch of the content mask "only if the default is on". That
   condition is now met.
+- With the open points, on 2026-12-04: design-plan 4.4 and 15 (item 8) and spec 03 (the zero 〇 is allowed, and
+  how a number written digit by digit gets its reading); `configs/persona_ja.txt` and design-plan Appendix A
+  (エーアイ); spec 04, gate of stage 1a (the reference set of 193 clips and its rate); the manifest of the clips
+  (`excluded`).
 
 ## What remains unknown
 
@@ -568,11 +718,12 @@ Owner's notes: none yet.
   had a disallowed character in both; the wording of a single reply was not the same. No interval is given for
   any share.
 - **The character error rate** has 200 clips of 200 speakers behind it, read speech of volunteers, not a
-  conversation. It has no interval: the length of each reference stayed on the data volume. How much of it is
-  spelling, what the four clips that are too short for their reference are, and whether the transcript shared by
-  four short clips comes from the clips or from their batch, is open.
-- **Names and numbers with the mask** were read by the implementer, on 13 pairs. No program scored whether an
-  answer is right.
+  conversation. Its interval is wide (11.9% to 20.6% on the 193 clips of the reference set). What the seven
+  excluded recordings and the six kept clips that both recognizers miss hold is a guess from numbers until
+  somebody listens. Whether the transcript shared by four short clips comes from the clips or from their batch
+  is open.
+- **Names and numbers with the mask** were read by the implementer and by the coding agent, on 13 pairs. No
+  program scored whether an answer is right.
 - **Host memory.** The peak is a resident set. What part of it is the mapped weight files, what Modal counts as
   used memory, and what the serving engine needs (task M0-10) is not known from this run.
-- **Naturalness**, until the owner has read the replies.
+- **Naturalness as a native speaker hears it.** The notes are a reading by the coding agent.

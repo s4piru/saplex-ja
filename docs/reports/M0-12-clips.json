@@ -1014,5 +1014,17 @@
    "sha256": "5d5178a91ffc55437e48778265d793db238f829e3459625c89cd3faa4c6b2121",
    "duration_ms": 3420
   }
+ },
+ "excluded": {
+  "rule": "the sentence of the clip needs more than 10 morae for each second of the clip (docs/decisions/0017-clips-too-short-for-their-sentence.md)",
+  "clips": [
+   "common_voice_ja_36068739.mp3",
+   "common_voice_ja_38826886.mp3",
+   "common_voice_ja_38851738.mp3",
+   "common_voice_ja_38869302.mp3",
+   "common_voice_ja_38971231.mp3",
+   "common_voice_ja_44937849.mp3",
+   "common_voice_ja_45136647.mp3"
+  ]
  }
 }
