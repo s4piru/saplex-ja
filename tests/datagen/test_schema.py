@@ -239,6 +239,17 @@ def test_a_record_that_was_changed_after_it_was_made_is_not_written():
     timing.confidence = 93
     with pytest.raises(ValueError, match=r"^TokenTiming\.confidence: expected float, got 93$"):
         timing.to_json()
+    misspelled = replace(TIMING)
+    misspelled.confidense = 0.5
+    with pytest.raises(ValueError, match=r"^TokenTiming: unknown fields \['confidense'\]$"):
+        misspelled.to_json()
+
+
+def test_the_fields_are_written_in_their_order_whatever_the_order_of_assignment():
+    user = replace(USER)
+    del user.role
+    user.role = "user"
+    assert user.to_json() == USER.to_json()
 
 
 def test_an_error_quotes_only_the_start_of_a_long_value():

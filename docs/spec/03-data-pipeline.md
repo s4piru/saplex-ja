@@ -47,9 +47,10 @@ Records are packed as WebDataset tar shards. Audio is kept for 5% of records and
 The three classes are `saplex.datagen.schema`. A record holds text, token IDs, times, counts and ids; audio and
 arrays stay in the files beside it. `to_json()` gives one line of JSON (ASCII, the fields in their order) and
 `from_json(text)` gives the record back, so a file of records has one line per record. A record is checked when
-it is made and again when it is written, and `from_json` accepts exactly what `to_json` writes. Anything else
-raises `ValueError` with the class and the field: an unknown field, a missing field, a value of another type, a
-broken rule of the list below. Types are exact: a bool is no int, an int is no float (`1.0`, not `1`), a float is
+it is made and again when it is written (an attribute that is no field is refused then too), and `from_json`
+accepts only records that `to_json` can write: the same fields, types and rules. Anything else raises
+`ValueError` with the class and the field: an unknown field, a missing field, a value of another type, a broken
+rule of the list below. Types are exact: a bool is no int, an int is no float (`1.0`, not `1`), a float is
 finite, a list is no tuple, the keys of a dict are strings, and a NumPy number is none of them (convert it first).
 
 - `Utterance`: `role` and `kind` are one of the values named. `token_ids` is a list for the agent and null for

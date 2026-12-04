@@ -1,7 +1,7 @@
 """The records that the stages of the data pipeline write and read (docs/spec/03-data-pipeline.md, "Records").
 
 A record holds text, token IDs, times, counts and ids, never audio. It is checked when it is made and again when it
-is written, so `from_json` accepts exactly what `to_json` writes.
+is written, so `from_json` accepts only records that `to_json` can write.
 """
 
 import json
@@ -50,9 +50,15 @@ class Record:
             raise ValueError(f"{type(self).__name__}.{name}: {rule}, got {getattr(self, name)!r:.60}")
 
     def to_json(self) -> str:
-        """One line of ASCII JSON with the fields in their order; ValueError if a field no longer holds what it may."""
+        """One line of ASCII JSON with the fields in their order; ValueError if a field no longer holds what it may
+        or the record has an attribute that is no field.
+        """
         self.__post_init__()  # a list or a dict of the record can have changed since it was made
-        return json.dumps(vars(self))
+        names = [field.name for field in fields(self)]
+        unknown = sorted(vars(self).keys() - set(names))
+        if unknown:  # a misspelled assignment: the line would be one that `from_json` refuses
+            raise ValueError(f"{type(self).__name__}: unknown fields {unknown}")
+        return json.dumps({name: getattr(self, name) for name in names})
 
     @classmethod
     def from_json(cls, text: str):
