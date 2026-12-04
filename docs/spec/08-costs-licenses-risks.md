@@ -49,14 +49,15 @@ This project's authors are not lawyers. The human confirms every license before 
 | R3 | Talker misreads kanji | talker v0 kana CER and listening | coverage sentences; longer lead; canonicalizer |
 | R4 | Ear trained on synthetic speech degrades on real microphones | stage 1a CER on Common Voice | more real speech; noise augmentation |
 | R5 | Memory and cold start make the demo expensive | measured in M0-10: 127.4 of 140.4 GiB on the GPU, a host of 128 GiB, a cold start of 159 to 210 s, $1.01 per isolated visit | opening hours; reduction experiments; keep the baseline demo |
-| R10 | Version mismatch of dependencies (LLM-jp-Moshi-v1 asks for `moshi<=0.2.2`, the project pins 0.2.13; transformers 5.x) | M1b-02: the baseline on a GPU; M0-13: every key of the talker accounted for | pin versions; key mapping table. The baseline loads and answers under 0.2.13 with a reply that is not silent and Japanese text (`docs/reports/M1b-02-baseline.md`); open until the owner has listened to it |
+| R10 | Version mismatch of dependencies (LLM-jp-Moshi-v1 asks for `moshi<=0.2.2`, the project pins 0.2.13; transformers 5.x) | M1b-02: the baseline on a GPU; M0-13: every key of the talker accounted for | pin versions; key mapping table. Closed for the baseline of the demo stack (`docs/decisions/0013-baseline-moshi-version.md`): it loads and answers under 0.2.13, the owner understood both replies, and a recognizer writes the model's text back from the audio (`docs/reports/M1b-02-baseline.md`). M3-04 compares the two versions once before it reports a score of the baseline |
 | R11 | Cost attacks on the demo | ledger jump; a start without a ticket | proxy auth, relay, layered limits |
 | R13 | Effort overrun | M1 takes more than 6 weeks | ship M1b, then the M2 half-duplex demo |
 
 ## Human checkpoints (only the owner; handed over as `docs/guide/AUTOPILOT.md` says)
 
 1. Before M0-09: provider account, tokens, workspace budgets; confirm the terms of every model to download.
-2. M0-10, M1-03, M1-14, M2-08 and every gate review: listening.
+2. M0-10, M1-03, M1-14, M2-08 and every gate review: listening. M0-10 is closed: the owner decided not to listen,
+   and a recognizer stands in (`docs/reports/M0-10-english-baseline.md`).
 3. Before each tranche: approve the gate review and the planned spend.
 4. Before any public deployment (M1b-05, M1b-08, M6-01, M6-04): approve the page text, limits and the model named on it.
 5. Any recording of volunteers: written consent with scope (training, evaluation, public playback).

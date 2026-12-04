@@ -33,7 +33,8 @@ Rules:
 - **Order of experiments.** D first (isolates the text-input replacement), then A to C on the same data,
   vocabulary, voice and test set. Measure speed and peak memory of D next to the thinker before training it
   for long (M0-13 measured D alone and next to a stand-in of the thinker's size: "Speed and memory of
-  candidate D" below).
+  candidate D" below). D is trained first without a measurement next to the real engine: until M2-07 measures the
+  pair, the budgets of that section stand in (`docs/decisions/0019-talker-d-memory.md`).
 
 Training (starting values): batch 4, cosine, 5% warm-up, 96 s crops; D: projections and control rows only for
 500 to 1,000 steps at 2e-4, then LoRA 2e-5 and projections 1e-4; A to C: 1e-4. Listen to free-running
@@ -140,4 +141,23 @@ moshi's `LMGen` with CUDA graphs for 3,000 frames after 4 warm-up frames, withou
 - Over the 3,000 frames of the context the step does not slow down, and the peak of the memory is the same after
   104 frames as after 3,004.
 - The stand-in is no thinker. The step of the real thinker and the codec are in none of these numbers, so the frame
-  time of the whole system with D is still to be measured.
+  time of the whole system with D is still to be measured (M2-07).
+
+### Budgets next to the thinker
+
+What a talker may take next to the authors' engine on an H200, from the sessions of M0-10
+(`docs/reports/M0-10-english-baseline.md`, "The kept files, read again for the open points"). M1-14 sets every
+candidate against them, and M2-07 measures our engine against them.
+
+- **Frame.** At real-time pace a frame without the talker's step takes 60.0 to 65.7 ms at p95 (55.4 to 61.3 ms at
+  the median). A talker's step of at most 2.3 to 8.0 ms keeps the p95 of the gate of M6 (68 ms), and one of at most
+  14.3 to 20.0 ms keeps the p95 below the frame of 80 ms. The authors' talker takes 7.4 to 7.6 ms and candidate D
+  14.5 ms. The gate stays as it is (`docs/decisions/0018-frame-time-gate.md`).
+- **Memory.** Of the 150.1 GB that the device gives CUDA (GB of 10^9 bytes, the unit of the authors' code) the
+  authors' runtime needs `0.9 + 71.8 - T + R + 16.2 + 0.0755 x P`: 0.9 outside the allocator; 71.8 allocated when
+  the engine is ready, with the authors' talker in it (`T`, not measured, at most about 6.45); `R` reserved by our
+  talker alone; 16.2 of allocator cache, which the first prefill of a process did not use; and the transient of the
+  prefill for a persona of `P` tokens. With D (`R` = 17.7) and `T` counted as 0, the persona of 287 tokens needs
+  128.3 GB, and one of 634 tokens, the length of the authors' own, does not fit. The length of the persona is part
+  of the budget: 100 tokens are 7.6 GB, and with D the persona may have about 575 tokens
+  (`docs/decisions/0019-talker-d-memory.md`).

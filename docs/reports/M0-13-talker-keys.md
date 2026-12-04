@@ -666,9 +666,13 @@ The job: `verify` of the two files took 23 s and 26 s, and the build of D from t
   peak memory of D next to the thinker before training it for long". It was measured next to 112 GiB that stand
   for the thinker. The guides of M0 and M1 name no task that runs D next to the real thinker, and M1-14 plans
   60 USD for the first training runs, D first. The job for it would need the authors' engine, which M0-10 runs.
+  Decided on 2026-12-04 under the owner's delegation: D is trained first without that job, on the accounting of
+  `docs/reports/M0-10-english-baseline.md` ("The kept files, read again for the open points"), and M2-07 measures
+  the pair (`docs/decisions/0019-talker-d-memory.md`).
 - Candidate D is not ruled out by speed or memory: 14.5 ms a step and 16.2 GiB. Its margin against the frame
   time of M6 depends on what the thinker and the codec take of a frame ("Reading of the numbers"); the numbers
-  of M0-10 decide that.
+  of M0-10 decide that. They leave a talker's step 2.3 to 8.0 ms at the p95 of the gate and 14.3 to 20.0 ms below
+  80 ms (spec 05, "Budgets next to the thinker"); the gate stays (`docs/decisions/0018-frame-time-gate.md`).
 - Of the 5 USD planned, the two GPU runs took $0.42 at list price. The billed amount of the task, its CPU runs
   included, goes into `costs.md` when the provider has closed the hour.
 - The job sampled audio codes and dropped them. No audio was decoded, kept or listened to in this task, and
