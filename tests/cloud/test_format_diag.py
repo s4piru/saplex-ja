@@ -147,11 +147,11 @@ def test_tabulate_holds_every_tabulation_of_a_session():
 
 
 def test_histogram_has_a_line_per_name_and_their_sum():
-    assert format_diag.histogram("Session", {"a": {2: 3, None: 1}, "b": Counter({1: 4, 2: 1})}) == (
+    assert format_diag.histogram({"a": {2: 3, None: 1}, "b": Counter({1: 4, 2: 1})}) == (
         "| Session | 1 | 2 | none |\n| --- | --- | --- | --- |\n"
         "| a | 0 | 3 | 1 |\n| b | 4 | 1 | 0 |\n| all | 4 | 4 | 1 |\n"
     )
-    assert format_diag.histogram("Session", {"a": {"content": 2}}) == (
+    assert format_diag.histogram({"a": {"content": 2}}) == (
         "| Session | content |\n| --- | --- |\n| a | 2 |\n| all | 2 |\n"
     )
 

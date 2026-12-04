@@ -164,12 +164,12 @@ def tabulate(stream, violations, level, codes, user, spec):
     }
 
 
-def histogram(first, rows):
+def histogram(rows):
     """A table with a line for every name of `rows` (`{name: {value: count}}`) and one for their sum; a column per
     value, None last."""
     rows = rows | {"all": sum(map(Counter, rows.values()), Counter())}
     values = sorted(rows["all"], key=lambda value: (value is None, value))
-    head = [first, *("none" if value is None else value for value in values)]
+    head = ["Session", *("none" if value is None else value for value in values)]
     return table(head, [[name, *(counts.get(value, 0) for value in values)] for name, counts in rows.items()])
 
 
@@ -184,7 +184,7 @@ def render(sessions):
         rows.append([name, s["frames"], *counts, legal, s["violations"]])
     lines = ["Sessions:", "", table(head, rows)]
     for key, title in STEP_1.items():
-        lines += [f"{title}:", "", histogram("Session", {name: s[key] for name, s in sessions.items()})]
+        lines += [f"{title}:", "", histogram({name: s[key] for name, s in sessions.items()})]
     head = ["Session", "SS ... SE silences", "With words of the user", "Without: frames from the SS to the SE"]
     rows = []
     for name, s in sessions.items():
@@ -364,7 +364,7 @@ def render_round_trip(result, usd_per_second, whole):
         table(head, rows),
     ]
     for key, title in STEP_2.items():
-        lines += [f"{title}:", "", histogram("Session", {name: s[key] for name, s in sessions.items()})]
+        lines += [f"{title}:", "", histogram({name: s[key] for name, s in sessions.items()})]
     if len(sessions) < whole:
         needs = estimate(result, whole)
         lines.append(f"A run with {whole} sessions takes about {needs:.0f} s: ${needs * usd_per_second:.3f}.\n")
