@@ -794,8 +794,8 @@ Reductions 1 to 3 are all untested and are tried in order in M6. The test proced
 
 Two operating modes can be switched.
 
-- **On demand** (default): start when someone arrives, stop when nobody is there. Suits small numbers of visitors. The first visitor waits about 3 minutes (measured: 2.7 to 3.5).
-- **Opening hours**: keep the GPU running during announced hours only (for example 2 hours on weekend evenings). Use this when the demo is being shared on social media. An H200 costs about $6.39 an hour.
+- **On demand** (default; decided as the mode that the code and the cost model assume, for the baseline demo and for the paper engine: `docs/decisions/0021-operating-mode.md`): start when someone arrives, stop when nobody is there. Suits small numbers of visitors. The first visitor waits about 3 minutes (measured: 2.7 to 3.5).
+- **Opening hours**: keep the GPU running during announced hours only (for example 2 hours on weekend evenings). Use this when the demo is being shared on social media. An H200 costs about $6.39 an hour. Not built: the opening hours of admission only say when a session may be reserved, and the time of a container kept warm would be in no lease of the ledger (two hours of an H200 are $12.78, twice the daily cap).
 
 ### 9.5 Privacy and safety
 
@@ -1164,7 +1164,7 @@ I am not a lawyer. Read each license yourself before release.
 
 ## 15. Open decisions (to settle before starting, or answered by M0)
 
-1. The monthly cap for the demo and the operating mode (on demand or opening hours)
+1. The monthly cap for the demo and the operating mode (on demand or opening hours). Decided for the mode: on demand, for the baseline demo and for the paper engine (`docs/decisions/0021-operating-mode.md`). The cap stays as section 9.3 has it ($100 a month in the ledger) until the owner sets the real one at deployment
 2. The agent's name, voice (female / male) and register. A persona draft is in Appendix A
 3. Whether to use conditional corpora (such as ReazonSpeech)
 4. Whether to release the weights, and under which license (Apache 2.0 is assumed)

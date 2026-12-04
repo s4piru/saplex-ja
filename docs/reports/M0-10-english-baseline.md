@@ -613,8 +613,11 @@ overturn every record:
 
 - The impression of step 4: the owner's decision, not to listen and not to talk to the demo. A recognizer stands
   in ("In place of the owner's impression"); no human listened.
-- The operating mode of the demo (plan, section 15, decision 1) can now be decided with a measured wait: a first
-  visitor waits about 3 minutes, and such a visit costs about $1.
+- The operating mode of the demo (plan, section 15, decision 1), with a measured wait: a first visitor waits about
+  3 minutes, and such a visit costs about $1. Decided: on demand, for the baseline demo and for the paper engine.
+  A warm container costs as much an hour as the 6.3 isolated visits that fit into it, and its time would be in no
+  lease of the ledger. The caps of spec 07 stay; the owner sets the real ones at deployment
+  (`docs/decisions/0021-operating-mode.md`).
 - The frame-time gate of M6 (spec 00: p95 <= 68 ms, p99 < 80 ms): the authors' own engine on the H200 meets it at
   real-time pace in none of the three sessions (p95 68.31, 67.52, 73.44 ms; p99 72.69, 80.63, 77.21 ms), before a
   Japanese talker or a vocabulary mask is added. The step of candidate D, 14.5 ms (M0-13), is about 7 ms longer
@@ -628,9 +631,9 @@ overturn every record:
   the same engine without the authors' server and have no such frames, and the microphone check that the reading
   points to lives in that server only. M2-07 reports the largest step of our engine and moves what is slow once
   into `open` or `start`; M6-01 measures the lateness through the relay (`docs/decisions/0020-late-frame.md`).
-- For the gate review of M0: whether candidate D fits into GPU memory next to the real engine is open. M0-13
-  measured it next to 112 GiB that stand for the thinker; the authors' engine holds 127.4 GiB on the device at its
-  peak, about 15 GiB more, with 13.0 GiB free ("Reading" and "What remains unknown"). Decided: D stays the first
+- Whether candidate D fits into GPU memory next to the real engine. M0-13 measured it next to 112 GiB that stand
+  for the thinker; the authors' engine holds 127.4 GiB on the device at its peak, about 15 GiB more, with
+  13.0 GiB free ("Reading" and "What remains unknown"). Decided: D stays the first
   candidate of M1-14. The peak holds the authors' talker and 48.0 GB of transient for their persona of 634 tokens;
   with D and the Japanese persona the same sum is 128.3 of 150.75 GB in its most cautious reading. The length of
   the persona becomes part of the memory budget of spec 05, and M2-07 measures the pair

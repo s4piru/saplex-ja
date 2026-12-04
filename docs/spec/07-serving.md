@@ -419,6 +419,15 @@ Failure paths tested without a GPU: cancel before start, duplicate request, mont
 exit, lost termination notice, failed connection (still billed), ticket reuse, request without a ticket
 (`tests/serve/test_ledger.py`, `test_admission.py` and `test_relay.py`).
 
+**Operating mode: on demand**, for the baseline demo of M1b and for the paper engine of M6
+(`docs/decisions/0021-operating-mode.md`). The GPU starts for the lease that holds the slot and stops 180 s after
+the last session. The first visitor after a stop waits for the cold start (2.7 to 3.5 minutes on the H200; about 2
+minutes are assumed for the baseline), and visitors who follow within the idle time find the engine warm. Opening
+hours are a switch of admission (`is_open`): they say when a session may be reserved and keep no container
+running. Every GPU second then belongs to a lease, so the caps of the ledger bound the spend. Keeping a container
+warm for announced hours is not built: its time would be in no lease, and two such hours of an H200 are $12.78,
+twice the daily cap.
+
 ## Cost model
 
 `isolated visit = P x (t_cold + 3 + 3) / 60`, `back-to-back visit = P x 3 / 60`, P = GPU + CPU + memory per hour.
