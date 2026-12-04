@@ -10,9 +10,17 @@
 
 Total about $1,830 expected ($1,140 to $2,630). GPU hours are projections from the paper, not measurements.
 Hourly prices used (GPU + CPU + memory, no region): H200 $5.88, B200 $8.89, A100-80 $3.58, H100 $5.18,
-RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06. Host memory is unmeasured (H200 with 192 GiB: $6.90).
+RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06, A10 $1.31 (on the host of the L4, 4 cores and 16 GiB; M1b-02 measured
+the baseline on both, `docs/reports/M1b-02-baseline.md`).
 Each is 3600 times the per-second unit prices of `locks/prices.json` summed over the host (one GPU with the cores
 and memory given in `design-plan.md` section 10.2), rounded to the cent.
+
+The host of the H200 is measured (`docs/reports/M0-10-english-baseline.md`): 8 cores and 128 GiB, $6.39 an hour.
+Loading the thinker holds 119.5 to 120.2 GiB of host memory at its peak, 54.9 to 55.6 GiB of it anonymous, and
+keeps about 8 cores busy; a host with less memory was not tried. A job that loads the thinker alone with
+`from_pretrained` had a resident set of 119.9 GiB at its peak (`docs/reports/M0-12-japanese.md`). The totals above
+were computed with 8 cores and 64 GiB ($5.88): at $6.39 the 32 to 57 H200 hours of the plan cost $16 to $29 more,
+which the gate review of M0 puts into the totals. With 192 GiB, which no measured load needs, an H200 costs $6.90.
 
 ## Licenses (recheck on the model card of the revision actually used)
 
@@ -25,7 +33,7 @@ and memory given in `design-plan.md` section 10.2), rounded to the cent.
 | LLM-jp-Moshi-v1 | Apache-2.0 | talker initialization, baseline engine |
 | Qwen3-TTS, Qwen3-ASR, Qwen3-ForcedAligner | Apache-2.0 | data generation and checks |
 | Gemma 4 | Apache-2.0 | user simulator, judges |
-| Common Voice Japanese 27.0 | CC0; no speaker identification, no re-hosting | stage 1a real speech; keep IDs and hashes only |
+| Common Voice Japanese 27.0 | CC0; no speaker identification, no re-hosting | M0-12 probe and stage 1a real speech; the repository keeps clip names, sentence ids, hashes and durations only (`docs/decisions/0010-common-voice-clips.md`) |
 | ReazonSpeech, J-CHAT | restricted purposes | not used by default |
 | Haru-4B, KABURI-TTS | Apache-2.0 (code and weights) | optional baseline; optional overlap data |
 | M3-DuplexBench code | LICENCE.pdf unread | not used until confirmed |
@@ -40,14 +48,16 @@ This project's authors are not lawyers. The human confirms every license before 
 | R2 | Pause prediction is harder in Japanese | stage 2 +-1 accuracy | more stage 2 data; talker jitter training |
 | R3 | Talker misreads kanji | talker v0 kana CER and listening | coverage sentences; longer lead; canonicalizer |
 | R4 | Ear trained on synthetic speech degrades on real microphones | stage 1a CER on Common Voice | more real speech; noise augmentation |
-| R5 | Memory and cold start make the demo expensive | M0-10 measurements | opening hours; reduction experiments; keep the baseline demo |
+| R5 | Memory and cold start make the demo expensive | measured in M0-10: 127.4 of 140.4 GiB on the GPU, a host of 128 GiB, a cold start of 159 to 210 s, $1.01 per isolated visit | opening hours; reduction experiments; keep the baseline demo |
+| R10 | Version mismatch of dependencies (LLM-jp-Moshi-v1 asks for `moshi<=0.2.2`, the project pins 0.2.13; transformers 5.x) | M1b-02: the baseline on a GPU; M0-13: every key of the talker accounted for | pin versions; key mapping table. Closed for the baseline of the demo stack (`docs/decisions/0013-baseline-moshi-version.md`): it loads and answers under 0.2.13, the owner understood both replies, and a recognizer writes the model's text back from the audio (`docs/reports/M1b-02-baseline.md`). M3-04 compares the two versions once before it reports a score of the baseline |
 | R11 | Cost attacks on the demo | ledger jump; a start without a ticket | proxy auth, relay, layered limits |
 | R13 | Effort overrun | M1 takes more than 6 weeks | ship M1b, then the M2 half-duplex demo |
 
 ## Human checkpoints (only the owner; handed over as `docs/guide/AUTOPILOT.md` says)
 
 1. Before M0-09: provider account, tokens, workspace budgets; confirm the terms of every model to download.
-2. M0-10, M1-03, M1-14, M2-08 and every gate review: listening.
+2. M0-10, M1-03, M1-14, M2-08 and every gate review: listening. M0-10 is closed: the owner decided not to listen,
+   and a recognizer stands in (`docs/reports/M0-10-english-baseline.md`).
 3. Before each tranche: approve the gate review and the planned spend.
 4. Before any public deployment (M1b-05, M1b-08, M6-01, M6-04): approve the page text, limits and the model named on it.
 5. Any recording of volunteers: written consent with scope (training, evaluation, public playback).

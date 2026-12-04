@@ -5,7 +5,7 @@
 | Part | Shape | Trained in | Init |
 |---|---|---|---|
 | Backbone | Qwen3-Omni-30B-A3B-Instruct thinker text decoder, 48 layers, hidden 2048 | never | public weights |
-| Token embedding, LM head | 151,936 x 2048 | never | public weights |
+| Token embedding, LM head | 152,064 x 2048 | never | public weights |
 | Audio adapter (`user_codebook_emb`, `user_in_proj`) | 8 x 2049 rows x 4096, summed; Linear 4096 -> 2048 with bias | stages 1, 3b+ | N(0, 0.02); default Linear [Inferred] |
 | Fusion `proj` | Linear 4096 -> 2048, **no bias**, fp32 | 3b+ | `[I, I]` (equals user + previous token) [Paper] |
 | `pin` | 17 x 2048 input rows, fp32 | 2+ | PAD row zero [Paper]; others mean of embeddings [Inferred] |
@@ -62,6 +62,11 @@ Rules (pseudo-code in `design-plan.md` Appendix C.2):
   teacher-forced replay.
 - State reset between examples: KV cache, codec state, grammar state.
 - `proj = [0, I]` makes the user-audio contribution vanish (the paper's failure case, kept as a test).
-- 1a gate: character error rate through the new ear at most 5 points worse than the original ear.
+- 1a gate: character error rate through the new ear at most 5 points worse than the original ear. The reference
+  set is the 200 Common Voice clips of `docs/reports/M0-12-clips.json` without the seven under `excluded`, whose
+  recording is too short for its sentence (`docs/decisions/0017-clips-too-short-for-their-sentence.md`). The
+  original ear has 15.89% on these 193 clips (613 of 3,858 characters; 20.52% on all 200; `saplex.text.cer`;
+  `docs/reports/M0-12-japanese.md`). A transcript depends on the batch it is written in, so both ears are run on
+  the same clips in the same batches.
 - 1b negative control: swapping in another question's audio must sharply lower accuracy.
 - After 3b: the model answers facts stated only in the user's audio.

@@ -184,7 +184,17 @@ class StepOut:
 ```
 
 Adapters: `fake` (tests), `llm_jp_moshi` (baseline, M1b), `paper_ja` (M6, wraps the authors' engine with the
-Japanese profile). `start` must leave no state from the previous conversation (a test asserts it).
+Japanese profile). `start` must leave no state from the previous conversation (a test asserts it). What an engine
+does slowly once (a compilation, a lazy import, the first step of a kind), it does in `open` or `start`, before the
+relay sends `ready`: the relay gives a slow early step no grace (`docs/decisions/0020-late-frame.md`).
+
+`llm_jp_moshi` is `LlmJpMoshiEngine(root)`: `root` is the directory with the files of `llm-jp/llm-jp-moshi-v1`, and
+`open` needs the extra `moshi` (`moshi==0.2.13`), which nothing else in `saplex.serve` imports. The `token` of a
+step is the text token that the model writes in that frame, with the kind `content`; a frame without text (the
+tokens 0 and 3, `<unk>` and `[PAD]`) has no token and the kind `none`. `token_text(token)` of the engine is the
+text of a token for display. The model never reads the audio of the first step of a conversation, so `start` runs
+that step: every `step` returns a frame, and the model hears the user from the first frame on
+(`docs/decisions/0011-baseline-first-frame.md`).
 
 ## Wire protocol v1 (browser <-> relay)
 
@@ -443,18 +453,45 @@ Failure paths tested without a GPU: cancel before start, duplicate request, mont
 exit, lost termination notice, failed connection (still billed), ticket reuse, request without a ticket
 (`tests/serve/test_ledger.py`, `test_admission.py` and `test_relay.py`).
 
+**Operating mode: on demand**, for the baseline demo of M1b and for the paper engine of M6
+(`docs/decisions/0021-operating-mode.md`). The GPU starts for the lease that holds the slot and stops 180 s after
+the last session. The first visitor after a stop waits for the cold start (2.7 to 3.5 minutes on the H200; about 2
+minutes are assumed for the baseline), and visitors who follow within the idle time find the engine warm. Opening
+hours are a switch of admission (`is_open`): they say when a session may be reserved and keep no container
+running. Every GPU second then belongs to a lease, so the caps of the ledger bound the spend. Keeping a container
+warm for announced hours is not built: its time would be in no lease, and two such hours of an H200 are $12.78,
+twice the daily cap.
+
 ## Cost model
 
 `isolated visit = P x (t_cold + 3 + 3) / 60`, `back-to-back visit = P x 3 / 60`, P = GPU + CPU + memory per hour.
 
 | Configuration | P ($/h) | t_cold | Isolated | Visits per $100 (isolated / back-to-back) |
 |---|---|---|---|---|
-| Baseline LLM-jp-Moshi-v1 on L4 (4 cores, 16 GiB) | 1.06 | ~2 min | $0.14 | ~700 / ~1,900 |
-| Paper engine on H200 (8 cores, 64 GiB) | 5.88 | ~8 min | $1.37 | ~70 / ~340 |
-| Same with 192 GiB host memory | 6.90 | ~8 min | $1.61 | ~62 / ~290 |
+| Baseline LLM-jp-Moshi-v1 on A10 (4 cores, 16 GiB) | 1.31 | ~2 min | $0.17 | ~570 / ~1,500 |
+| Baseline on L4 (4 cores, 16 GiB): no margin against the frame | 1.06 | ~2 min | $0.14 | ~700 / ~1,900 |
+| Paper engine on H200 (8 cores, 128 GiB) | 6.39 | 3.5 min | $1.01 | ~99 / ~310 |
 
-Cold start and host memory are unmeasured; M0-10 measures them. Prices as of 2026-12-02 live in
-`locks/prices.json`. Privacy: no audio or text of public sessions is stored; only metrics. Of a visitor the
-ledger keeps the hash, never the address.
+The baseline was measured in M1b-02 (`docs/reports/M1b-02-baseline.md`). One step of the engine takes 48.1 ms on an
+A10 and 77.5 ms on an L4 (means over 303 frames; the slowest step took 49.0 and 80.2 ms), and a frame lasts 80 ms:
+the L4 leaves the relay 2.5 ms per frame. The baseline demo runs on the A10
+(`docs/decisions/0014-baseline-demo-gpu.md`), and M1b-05 builds its worker for it. The model has 16.8 to 16.9 GiB
+of the 22.1 GiB of either GPU in use.
+The high-water mark of the host memory of the process (`ru_maxrss`, read at the end of the job) is 18.9 GiB, above
+the 16 GiB of the row; it is the same after 100 and after 303 frames, so it is probably reached while the model
+loads (the moment was not recorded). 4 GiB more are $0.03 an hour. The cold start of the baseline is still an
+assumption (the job loaded the model in 18 to 29 s); M1b-05 measures it.
+
+The row of the H200 is measured with the authors' English demo (`docs/reports/M0-10-english-baseline.md`):
+
+- Cold start: 159.0, 163.5 and 209.5 s from the start of the container to the first "ready" of the server, in
+  three new containers, after 2.3 to 4.5 s in the provider's queue. The row uses the slowest. A second load in a
+  container that still holds the compiled code took 76.8 to 119.1 s.
+- Host: the load holds 119.5 to 120.2 GiB at its peak (54.9 to 55.6 GiB anonymous, the rest pages of the weight
+  files) and keeps about 8 cores busy; a loaded server holds less than 10 GiB and keeps less than one core busy.
+  A host with less than 128 GiB was not tried.
+
+Prices as of 2026-12-03 live in `locks/prices.json`. Privacy: no audio or text of public sessions is stored; only
+metrics. Of a visitor the ledger keeps the hash, never the address.
 Routing: provider functions enter through US East by default; options and costs are in
 `design-plan.md` section 9.6 and are measured in M1b-07.

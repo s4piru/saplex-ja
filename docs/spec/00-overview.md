@@ -75,6 +75,8 @@ Thresholds are starting values chosen by this project, not values from the paper
 | Text lead | 3 frames (240 ms) | Paper |
 | Japanese token density | 0.58 tokens per mora (official tokenizer, 91 hand-written sentences) | Measured (`docs/reports/M0-07-density.md`) |
 | Reference serving | H200 141 GB, peak 112 GB, p90 52.6 ms per frame | Code (authors' measurement) |
+| Reference serving, measured | H200 at Modal: peak 127.4 GiB on the device (111.6 GiB allocated), p90 65.4 to 72.3 ms per frame at real-time pace, cold start 159 to 210 s | Measured (`docs/reports/M0-10-english-baseline.md`) |
+| Talker candidate D on an H200 | step 14.4 ms at p50 and 14.5 ms at p99 with LoRA merged; peak 16.2 GiB; 129.2 of the device's 139.8 GiB in use next to 112 GiB that stand for the thinker | Measured (`docs/reports/M0-13-talker-keys.md`) |
 | Development budget | about $1,830 expected ($1,140 to $2,630), in three tranches | Plan v1.2 |
 
 ## Evidence tags used in the specs

@@ -41,12 +41,12 @@ The five main risks each have a numeric gate early in the plan.
 | R2 | A Japanese group takes longer to speak, so pause tokens are harder to predict than in English | M2, Stage 2 pause accuracy |
 | R3 | The talker misreads kanji (its training data is synthetic speech only) | M1, kana CER of talker v0 |
 | R4 | An "ear" trained on synthetic speech degrades on real microphones | M2, QA agreement on real speech |
-| R5 | Inference peaks at about 112 GB of GPU memory and cold start takes minutes | M0 measurements, M6 cost-reduction experiments |
+| R5 | Inference peaks at 127.4 of the 140.4 GiB of an H200 (111.6 GiB allocated; measured in M0-10, where the authors state about 112 GB) and cold start takes minutes | M0 measurements, M6 cost-reduction experiments |
 
 Cost outlook (reviewed in section 13, itemized in section 10):
 
 - Development, training and evaluation: **about $1,830 expected** (range about $1,140 to $2,630, assuming one to three full thinker training runs, and including the CPU and memory that are billed on top of the GPU). GPU hours are projections from the paper's values, not measurements. Spending is split into three tranches of about $460, $790 and $580, and each opens only after the previous gate is passed
-- Public demo: run under a monthly cap you choose. With one session at a time and 3-minute sessions, the paper's method on an H200 gets **about 60 to 70 isolated visits or about 290 to 340 back-to-back visits for $100 a month** (the range covers 64 to 192 GiB of host memory, which, like the start-up time, is unmeasured). The demo stack is built first on an existing Japanese model (LLM-jp-Moshi-v1 on an L4), where the same $100 buys about 700 or about 1,900 visits
+- Public demo: run under a monthly cap you choose. With one session at a time and 3-minute sessions, the paper's method on an H200 gets **about 99 isolated visits or about 310 back-to-back visits for $100 a month** (measured in M0-10 with the authors' English demo: a host of 8 cores and 128 GiB at $6.39 an hour and a cold start of up to 3.5 minutes). The demo stack is built first on an existing Japanese model (LLM-jp-Moshi-v1 on an A10, `docs/decisions/0014-baseline-demo-gpu.md`), where the same $100 buys about 570 or about 1,500 visits
 
 Effort is 46 to 62 focused working days (at 6 to 7 hours a day). At 15 to 20 hours a week that is 3 to 6 months. GPU wall-clock time is separate and runs in parallel.
 
@@ -111,7 +111,7 @@ Points the code does not settle either are decided as [Inferred] in sections 4.3
 | Spelling and reading | Nearly one-to-one | Kanji readings depend on context | Add vocabulary-coverage data for the talker. Judge by kana CER |
 | Backchannels | Few | Many (reported overlap in real Japanese conversation is about 8 s per minute, against about 3 s in English) | Add training data where the agent keeps talking through a user backchannel |
 | End of turn | Clear at sentence end | Trailing-off endings ("... nan desu kedo...") are common | Design data so trailing-off endings and thinking pauses can be told apart |
-| Characters the LLM emits | English only | Qwen sometimes mixes in simplified Chinese, Latin letters and digits | Persona + filtering of training data. Whether the inference-time vocabulary mask is on by default is decided from the M0 measurement (section 4.4) |
+| Characters the LLM emits | English only | Qwen mixes in line breaks, Latin letters and digits, and now and then a simplified Chinese character ([Measured] section 4.4) | Persona + filtering of training data. The inference-time vocabulary mask is on by default (section 4.4) |
 | Benchmarks | Full-Duplex-Bench, InteractionBench | Public equivalents are still being prepared | Our own JA-FDB-mini, M3-DuplexBench and Full-Duplex-Bench-JA once available, and comparison with existing Japanese models |
 
 ### 2.2 Checked while preparing this plan [Measured]
@@ -121,7 +121,7 @@ Points the code does not settle either are decided as [Inferred] in sections 4.3
   - At 7.5 morae per second that is 3.6 tokens per elapsed second, including the silences at punctuation (4.3 tokens per second of speech). With 12.5 frames per second there is room on average.
   - Finer groups leave too few frames for declaring pauses. At 7.5 to 9.5 morae per second, morpheme-level groups have text lagging audio at 9 to 18% of group heads; token-level groups at 21 to 38%.
   - With the planner that takes bunsetsu as candidates (Appendix C.1), 99.9% of all tokens are on time and the rest are 1 frame late. Gaps above 13 frames are 0.2 to 0.9%, all after punctuation. No sentence was rejected (Appendix D). The "0% lag" reported up to v1.1 looked only at group heads and did not look at the timing of tokens inside a group.
-- Vocabulary breakdown: of 151,643 ordinary tokens, 14,467 consist only of JIS kanji, kana and Japanese punctuation. 22% of JIS level-1 kanji take two tokens per character (byte-level split).
+- Vocabulary breakdown: of 151,643 ordinary tokens, 14,460 consist only of JIS kanji, kana and Japanese punctuation (counted again in M0-12, see 4.4). 22% of JIS level-1 kanji take two tokens per character (byte-level split).
 - Trainable-parameter check: audio adapter 8×2049×4096 + (4096×2048+2048) = 75.53M, fusion 4096×2048 = 8.39M, LoRA (48 layers, q/k/v/o, rank 16) = 13.37M. These match the paper.
 
 Caveats: the timing above is synthetic (constant mora length ±15%), the 91 sentences are hand-written, and the tokenizer was rebuilt from a vocabulary file. The official tokenizer gives the same 1,834 tokens for the 91 sentences (`docs/reports/M0-07-density.md`). Verification with real TTS audio is the M1 gate. The sentences are kept in `tests/fixtures/sentences_ja.txt`, the measurement code and the random seed in `scripts/density_sim.py`. Hugging Face was unreachable from this working environment, so the authors' weights and the contents of `persona.txt` are unverified.
@@ -146,7 +146,7 @@ Caveats: the timing above is synthetic (constant mora length ±15%), the 91 sent
 | D7 | Choose the TTS by a bake-off with Qwen3-TTS as first candidate. Voices are created by voice design | Apache 2.0; no real speakers | Existing character voices; cloning real speakers |
 | D8 | Alignment combines Qwen3-ForcedAligner (nagisa word units for Japanese) with MFA (phone units) | Word units alone give no timing for tokens inside a word. Two systems can check each other | A single aligner |
 | D9 | Data is synthetic plus CC0 real speech | Same policy as the paper; clear licensing | Large corpora with usage conditions |
-| D10 | Limit Japanese-specific extensions to four (more Stage 2 data, user backchannels and short stop phrases, the vocabulary mask, talker jitter robustness) | They answer the differences in section 2.1. Each can be switched off in config. The default of the vocabulary mask is decided from the M0 measurement | Making echo-leak handling mandatory |
+| D10 | Limit Japanese-specific extensions to four (more Stage 2 data, user backchannels and short stop phrases, the vocabulary mask, talker jitter robustness) | They answer the differences in section 2.1. Each can be switched off in config. The vocabulary mask is on by default, by the M0 measurement (section 4.4) | Making echo-leak handling mandatory |
 | D11 | Evaluate with our own JA-FDB-mini and baseline models | Public Japanese benchmarks are still being prepared | Waiting for a public benchmark |
 | D12 | Put everything on Modal, with separate workspaces for the demo and for training | Per-second billing, scale to zero, budget caps, WebSockets. Caps can be set per purpose | Splitting providers by task |
 | D13 | Demo on H200 as the baseline, with cost-reduction experiments as a separate track | Start from the configuration the authors measured | Assuming quantization from the start |
@@ -166,7 +166,7 @@ Each milestone ends with a numeric gate. If it fails, do the mitigation in secti
 |---|---|---|---|---|
 | M0 | Verification: CPU frame-contract tests, run the English model, format diagnosis, check the Japanese basics | Measurement report, the reference implementation and tests under `stream/`, the settled list of [Inferred] items | The CPU frame-contract tests match on every item (done before any GPU is used). The English demo runs in real time on an H200. The format diagnosis records the ±1 agreement of group heads (about 90% expected) | 3 to 4 |
 | M1 | Data generation pipeline (5% pilot for dialogues) and talker v0 | 600 dialogues, 4,000 single-turn questions, 15,000 coverage sentences, talker v0 | With real TTS, tokens more than 1 frame late ≤ 1%, with the rejection rate and the advance distribution reported. Talker v0 kana CER ≤ 15% with the learning curve still falling | 11 to 15 |
-| M1b | Build the demo stack on a baseline model (can run in parallel with M1) | Admission, budget ledger, WebSocket relay, front end, common engine interface. Backend: LLM-jp-Moshi-v1 (L4 or A10) | A 3-minute conversation in Japanese with the baseline works. A request without a ticket does not start the GPU. A simulated test without a GPU reproduces queueing, disconnects, budget exhaustion and hitting the cap | 6 to 8 |
+| M1b | Build the demo stack on a baseline model (can run in parallel with M1) | Admission, budget ledger, WebSocket relay, front end, common engine interface. Backend: LLM-jp-Moshi-v1 (A10) | A 3-minute conversation in Japanese with the baseline works. A request without a ticket does not start the GPU. A simulated test without a GPU reproduces queueing, disconnects, budget exhaustion and hitting the cap | 6 to 8 |
 | M2 | Thinker Stages 1 and 2 (single-turn spoken QA in Japanese) | `ear` and pause weights | QA agreement through the new ear ≥ 90% of the original ear. Pause within ±1 ≥ 85% | 6 to 8 |
 | M3 | Stage 3 (full duplex, turn-taking) | Full-duplex thinker | JA-FDB-mini: turn-taking TOR ≥ 0.95, thinking-pause TOR ≤ 0.35 | 6 to 8 |
 | M4 | Stage 4 (barge-in, backchannel) and talker v1 | v1 model set | Yield on barge-in ≥ 0.90, median stop latency ≤ 1.0 s, continuation after a user backchannel ≥ 0.50, kana CER ≤ 8% | 6 to 8 |
@@ -216,7 +216,7 @@ One frame is 80 ms, 12.5 frames per second. Both models run every frame, includi
 | Part | Shape | Trained | Initial value |
 |---|---|---|---|
 | Backbone | Thinker text decoder of Qwen3-Omni-30B-A3B-Instruct. 48 layers, hidden 2048, MoE (128 experts, top 8) | Frozen | Public weights |
-| Token embeddings, LM head | 151,936 rows × 2048 | Frozen | Public weights |
+| Token embeddings, LM head | 152,064 rows × 2048 | Frozen | Public weights |
 | Audio adapter `FrontEnd` | Embedding table of 8×2049 rows × 4096 (offset per codebook), summed, then Linear 4096→2048 | Stage 1, and from 3b on | Embeddings N(0, 0.02), default Linear init [Inferred] |
 | Channel fusion `proj` | Linear(4096→2048, no bias), fp32 | From 3b on | Two identity matrices side by side, [I, I] (equivalent to u_t + e_{t-1}) [Paper] |
 | Input rows of the 17 tokens `pin` | 17 × 2048, fp32 | From Stage 2 on | PAD is zero [Paper]. The others are the mean of existing embeddings [Inferred] |
@@ -273,7 +273,7 @@ Tokens allowed in each state [Paper] [Code]:
 The counterpart of an English "word" is defined as follows.
 
 1. **Use the token sequence exactly as the LLM generated it.** Replies are not re-tokenized. Keeping the frozen LLM's natural tokenization makes the KL term meaningful and keeps talker input identical between training and inference (D4).
-2. **Candidate group boundaries are bunsetsu starts.** Bunsetsu are cut by rule from morphological analysis (UniDic) parts of speech. A new bunsetsu starts at a content word (noun, pronoun, verb, adjective, adjectival noun, adverb, adnominal, conjunction, interjection) or a prefix. Exceptions that attach to the preceding unit: a word right after a prefix, consecutive nouns (compounds), and dependent verbs and adjectives (as in "-te iru", "-te miru", "-yasui"). Particles, auxiliary verbs, suffixes and punctuation attach to the preceding unit.
+2. **Candidate group boundaries are bunsetsu starts.** Bunsetsu are cut by rule from morphological analysis (UniDic) parts of speech. A new bunsetsu starts at a content word (noun, pronoun, verb, adjective, adjectival noun, adverb, adnominal, conjunction, interjection) or a prefix. Exceptions that attach to the preceding unit: a word right after a prefix, consecutive nouns (compounds), and a verb or adjective that UniDic tags as possibly dependent (非自立可能) when it follows the conjunctive particle て or で ("-te iru", "-te miru") or stands directly after a verb, an adjective or an auxiliary verb (飲みすぎる, 暗くする). After any other particle such a word starts a bunsetsu: there it is usually the predicate of its own clause (映画を|見に|行く, 習慣に|する). The rule departs from the hand labels of `tests/text/fixtures/bunsetsu.tsv` in two places. It cuts where は or も stands between the te-form and the word (座っても|いい, 撮っては|いけません), which the convention of the labels keeps as one bunsetsu. And it still attaches なる or する after the continuative form of an adjective or of ない (寒くなって, 眠れなくなる), where the labels cut: 2 of the 4 boundaries the rule misses. The owner chose this rule in issue #28: it scores a boundary F1 of 0.958 on the 20 hand-labelled sentences, where attaching the word after any particle scored 0.906, and gives 641 bunsetsu starts on the 91 sentences of Appendix D in place of 600. Particles, auxiliary verbs, suffixes (as in "-yasui") and punctuation attach to the preceding unit.
 3. **Only boundaries that coincide with token boundaries are used.** If a bunsetsu boundary falls inside a token, that boundary is dropped (the two sides become one group).
 4. **Planning the groups** (Appendix C.1): chosen by dynamic programming among candidate boundaries (bunsetsu starts and, where those are not enough, morpheme starts). It always terminates.
    - The cost counts: the lag of each token (how far after its wanted frame it is placed), excessive advance, dropped bunsetsu boundaries, morpheme boundaries used, and chained pauses.
@@ -336,11 +336,12 @@ Section 3.4 of the paper defines the talker input as ỹ_t = y_{t+3}: the thinke
 
 For inference the authors' `EventFeed` / `apply_state_machine` are used unchanged. Training data are checked by passing every frame through the grammar with `replay` from Appendix C.1 (forced frames, the mask for each state, the relation between fed and label). The authors' `validate_stream` looks only at the SS / SE structure and accepts a sequence that lacks the EPAD after SE, so it is only a secondary check [Code].
 
-[Ext] Japanese vocabulary mask: a mechanism that narrows the vocabulary available in the CONTENT state. It is switched in config (`content_mask: off / on`).
+[Ext] Japanese vocabulary mask: a mechanism that narrows the vocabulary available in the CONTENT state. It is switched in config (`content_mask: off / on`); the default is **on**.
 
 - Choosing the default: in M0, look at 200 answers generated without the mask and at the answers to 50 questions asking for proper names or numbers. If 2% or fewer of the answers contain disallowed characters, the default is off and the mask is kept as a safeguard; otherwise the default is on. When comparing on and off, count invalid byte sequences separately from cases where a correct name or number could no longer be produced (E9).
-- Allowed when on: tokens made only of JIS X 0208 kanji, hiragana, katakana and Japanese punctuation (、。！？・…〜「」) ([Measured] 14,467 tokens), pause_0..12, SS. `saplex.text.charset` holds the character set: the kanji and kana rows of JIS X 0208, the punctuation above, and the two marks that kana and kanji spellings need, the long-vowel mark ー and the repetition mark 々 (コーヒー, 人々)
-- Partial-byte tokens ([Measured] 1,457): a static per-token allowance would let a continuation-byte-only token through on its own. One UTF-8 state is kept, and a token that starts with a continuation byte is allowed only while the bytes so far end inside a character. Only lead bytes 0xE3 to 0xE9 may start a character. 22% of JIS level-1 kanji split into two tokens, so banning partial bytes would make characters such as 「痩」 and 「腎」 impossible
+- [Measured] The default is on (`docs/reports/M0-12-japanese.md`): 59 of 250 answers (23.6%) contain a disallowed character under the persona of Appendix A, written greedily. More than half of the disallowed characters are line breaks and blanks, then Latin letters, digits and `*`; without blanks 33 of 250 (13.2%) still have one. 4 of 200 answers (2.0%) have Chinese text, one of them a simplified character inside a Japanese sentence. With the mask on, none of the 50 answers to questions about names or numbers has a disallowed character or an invalid byte sequence; 13 answers differ and 6 of these lose or change the name or number: the zero 〇 was not in the character set then (一一〇 could not be written; it is allowed since, see the next item), a reply ends where it would have a line break, and a formula such as H2O becomes a made-up word
+- Allowed when on: tokens made only of JIS X 0208 kanji, hiragana, katakana and Japanese punctuation (、。！？・…〜「」) ([Measured] 14,460 tokens; the earlier count of 14,467 also allowed ゝゞヽヾゔゕ仝, which the character set does not have), pause_0..12, SS. `saplex.text.charset` holds the character set: the kanji and kana rows of JIS X 0208, the punctuation above, the two marks that kana and kanji spellings need, the long-vowel mark ー and the repetition mark 々 (コーヒー, 人々), and the zero 〇 of numbers written digit by digit (一一〇番). No token holds 〇 whole: it is written with the two tokens of its bytes, so the count of 14,460 is the same with it (`docs/decisions/0015-zero-in-charset.md`)
+- Partial-byte tokens ([Measured] 1,448; the earlier count of 1,457 took every token with U+FFFD in its decoded text, and nine complete tokens contain that character): a static per-token allowance would let a continuation-byte-only token through on its own. One UTF-8 state is kept, and a token that starts with a continuation byte is allowed only while the bytes so far end inside a character. Only lead bytes 0xE3 to 0xE9 may start a character. 22% of JIS level-1 kanji split into two tokens, so banning partial bytes would make characters such as 「痩」 and 「腎」 impossible
 - Blocked: ASCII letters, digits and symbols, simplified-only Chinese characters, emoji, other scripts
 - Limits: Chinese text made only of characters shared with Japanese (such as 「的」 and 「是」) is not blocked. Four-byte characters (such as 「𠮷」) cannot be produced. With the mask on, "JR", "Wi-Fi", "3月" and model numbers cannot be emitted as such and may be replaced by other words. Whether the content came across in Japanese, and whether names and numbers kept their meaning, is checked by listening
 - Implementation: a small patch that adds a `content_mask` argument to `apply_state_machine`. Not used in training. Display text, reading and the original token IDs are stored separately
@@ -364,7 +365,7 @@ Japanese-specific measures:
 3. **Lookahead check**: compare text leads of 3, 4 and 5 frames. Kanji readings are decided by the following characters, so a longer lookahead may help in Japanese. Each extra frame delays responses by 80 ms, so stay at 3 unless kana CER improves by at least 1 point.
 4. **Timing-jitter tolerance** [Ext]: in 30% of training sequences, shift group onset frames by ±1 to 2. This keeps the talker stable when the thinker's pause prediction is off (mitigates R2).
 5. **Japanese canonicalizer**: map tokens that never appeared in talker training data to equivalent tokens that did. Full-width and half-width punctuation, 「〜」 and 「～」, variants of the ellipsis, corner brackets (to PAD). The mechanism of the authors' `c1` table is used as is; the English spacing rules (C2, C2u) are not. A mapping that would produce a different word or a different pronunciation is refused.
-6. **Where candidate D stands**: cutting to 8 layers follows the paper and is light at inference, but removing layers from a pretrained 32-layer model may damage its ability to speak Japanese. Keeping all layers is the opposite: a better starting quality, at the price of running about 7B parameters every frame. Memory adds about 16 GB for the talker (bf16) to the thinker's peak of about 112 GB, which fits in the H200's 141 GB on paper but with little headroom [Inferred]. First measure whether it fits the frame time of E10 (section 8.1) together with the thinker on an H200.
+6. **Where candidate D stands**: cutting to 8 layers follows the paper and is light at inference, but removing layers from a pretrained 32-layer model may damage its ability to speak Japanese. Keeping all layers is the opposite: a better starting quality, at the price of running about 7B parameters every frame. Memory: the untrained D peaks at 16.2 GiB in bf16, and next to 112 GiB that stand for the thinker's peak, 129.2 GiB of the 139.8 GiB that an H200 gives are in use, so 10.6 GiB stay free. A step of D takes 14.5 ms at p99 with its LoRA merged (measured in M0-13, `docs/reports/M0-13-talker-keys.md`). M0-10 measured the authors' whole engine at 127.4 of 140.4 GiB on the device at its peak (111.58 GiB allocated, 126.5 GiB reserved), so the 112 GiB of the stand-in are the allocated peak and not what the device holds, and the 10.6 GiB are not the margin next to the real engine; whether D fits next to the real thinker is not measured (`docs/reports/M0-10-english-baseline.md`). Decided: D stays the first candidate. By the accounting of that report it fits next to the Japanese persona (128.3 of 150.1 GB in the most cautious reading), the length of the persona is part of the memory budget (0.0755 GB per token at the prefill), and M2-07 measures the pair (`docs/decisions/0019-talker-d-memory.md`). Whether the frame time of E10 (section 8.1) holds together with the real thinker on an H200 is still to be measured (M2-07; spec 05, "Budgets next to the thinker").
 7. **Clock check**: the 3-frame text lead is applied in one place only, the stream builder (section 4.3.5). Pass a sequence with one word at tick 22 through both the offline and the streaming path and confirm that its audio starts at the same logical frame, 25. The stereo channel order (which side is the agent) is written in the manifest and checked with a tone signal.
 8. **Checking the weight transplant**: classify every key of the modified model as copied, new, explicitly discarded or fixed at zero, and bring unexplained missing keys and shape mismatches to zero. The authors' loader reads with `strict=False` and does not check missing keys.
 
@@ -382,7 +383,7 @@ The authors' repository (Apache 2.0) is vendored under `third_party/awaken/` and
 | Common engine interface | `open → start → step(PCM for one frame) → close`. The paper-method engine, LLM-jp-Moshi and Haru run behind the same relay and client (the frame is 1,920 or 3,200 samples) |
 | Client audio | For devices whose sample rate is not 24 kHz, resample inside the worklet (keeping filter state between calls). Let the visitor check the microphone level locally before anything is sent |
 
-Constraints inherited from the authors' implementation: one conversation per process, a session cap of 3,000 frames (240 s), and a first start of several minutes for weight loading, compilation and warm-up [Code].
+Constraints inherited from the authors' implementation: one conversation per process, a session cap of 3,000 frames (240 s) in the profile, which the context of the talker lowers to 2,924 frames (233.9 s), and a first start of about 3 minutes for weight loading, compilation and warm-up [Code; both measured in M0-10].
 
 ---
 
@@ -392,7 +393,7 @@ Constraints inherited from the authors' implementation: one conversation per pro
 
 - **Synthetic first.** The paper is also mostly synthetic; even the 17,210 windows of Stage 1a are cut from 8,000 dialogues [Paper].
 - **Only open models are used for generation** (sections 5.2 to 5.4).
-- **Real speech is added only to harden the ear**: Common Voice Japanese (CC0) is mixed into Stage 1a [JA]. Use release 27.0 (published 2026-09-17, about 373 validated hours). The distributor forbids identifying speakers and re-hosting the dataset, so the corpus itself is not redistributed; keep only the release name, the extraction script and hashes of clip IDs. ReazonSpeech and J-CHAT carry a condition limiting use to the purposes of Article 30-4 of the Japanese Copyright Act, so they are not used by default.
+- **Real speech is added only to harden the ear**: Common Voice Japanese (CC0) is mixed into Stage 1a [JA]. Use release 27.0 (published 2026-09-17, about 373 validated hours). The distributor forbids identifying speakers and re-hosting the dataset, so the corpus itself is not redistributed; the repository keeps only the release name, the extraction script and, per clip used, its name, sentence id, hash and duration (`docs/decisions/0010-common-voice-clips.md`). ReazonSpeech and J-CHAT carry a condition limiting use to the purposes of Article 30-4 of the Japanese Copyright Act, so they are not used by default.
 - **Reproducibility**: everything generated can be regenerated from `(script version, random seed, model ID)`, recorded in manifests.
 - **Split by group, not by sequence**: training, development and evaluation splits are made by speaker (including synthetic voice IDs), script family, augmentation parent and recording session, and CI checks that nothing overlaps.
 - **Rights register**: one row per asset records whether it may be used for training, hosted inference, public playback and weight release, and exports are checked against the requested use.
@@ -581,7 +582,7 @@ KL vocabulary: the distribution renormalized after removing the 17 special rows 
 - Causality checks: rewriting the input after a random point must not change earlier logits. Streaming execution must match teacher-forced replay. KV cache, codec state and grammar state are always reset when the example changes
 - Denominators and empty batches: numerators and denominators of the CE and the KL are accumulated separately per accumulation window. On a batch without word pieces (every frame PAD is a valid example of silence) only the KL is set to 0, and if no frame carries a loss no update is made (Appendix C.2)
 - The reference model is fixed in eval mode (LoRA dropout off)
-- Logit memory: holding logits for every position with B = 12, T = 2,048 and V = 151,936 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560). Projection to the vocabulary is done only at the positions needed
+- Logit memory: holding logits for every position with B = 12, T = 2,048 and V = 152,064 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560). Projection to the vocabulary is done only at the positions needed
 
 ### 6.2 Settings per stage
 
@@ -723,7 +724,7 @@ Hypothesis (fixed in advance): this method, which uses a frozen 30B LLM, beats t
 [relay (CPU)]  WSS /ws, then hello{v, ticket}  checks the ticket, Origin and the slot's lease epoch, then connects to the GPU side
    │ WSS (with a Modal proxy auth token; not reachable from a browser directly)
    ▼
-[GPU worker: Modal class, max_containers=1, proxy auth required; L4 for the baseline model, H200 for the paper method]
+[GPU worker: Modal class, max_containers=1, proxy auth required; A10 for the baseline model (`docs/decisions/0014-baseline-demo-gpu.md`), H200 for the paper method]
    up: int16 PCM 24 kHz (20 ms)  down: PCM per frame + tokens
    RealtimeEngine (the authors' implementation + Japanese profile). Holds one conversation at a time
    Modal Volume: Qwen3-Omni 70 GB, saplex-ja weights, LLM-jp-Moshi-v1, Mimi
@@ -731,7 +732,7 @@ Hypothesis (fixed in advance): this method, which uses a frozen 30B LLM, beats t
 
 The GPU entry point is not public. A Modal web function can be called by anyone by default, and the first request starts the container. If the ticket were checked on the GPU side, an invalid request would still incur the start-up cost. The GPU side therefore requires proxy auth, and only the relay holds the token. Whether proxy auth works with WebSockets, and how much delay the relay adds, are checked first in M1b. If it does not work, switch to a Sandbox created by the admission service and reached with a connect token (CPU and memory then cost 3 times as much).
 
-The engine in the GPU worker is swappable. M1b builds the stack on LLM-jp-Moshi-v1 (L4 or A10, 24 GB), and M6 switches to the paper-method engine (H200). The screen always shows the name and revision of the model that is running.
+The engine in the GPU worker is swappable. M1b builds the stack on LLM-jp-Moshi-v1 (A10, 24 GB), and M6 switches to the paper-method engine (H200). The screen always shows the name and revision of the model that is running.
 
 ### 9.2 Session flow
 
@@ -766,7 +767,7 @@ The failure paths of admission and the ledger are tested without a GPU: cancella
 
 ### 9.4 Cost model
 
-Let a session be 3 minutes, the idle window 3 minutes, the cold start t_cold minutes, and the hourly price P dollars. P is the GPU plus CPU and memory (Modal bills them separately). The table assumes 8 cores and 64 GiB for the H200-class rows and 4 cores with 16 to 32 GiB for L4 and L40S, with no region selected. Host memory has not been measured; if 192 GiB is needed, the H200 costs $6.90 an hour (measure in M0 and replace). The 8 minutes for t_cold is not a measurement either.
+Let a session be 3 minutes, the idle window 3 minutes, the cold start t_cold minutes, and the hourly price P dollars. P is the GPU plus CPU and memory (Modal bills them separately). The table assumes 8 cores and 64 GiB for the H200-class rows and 4 cores with 16 to 32 GiB for L4 and L40S, with no region selected. The baseline row of the H200 is measured (M0-10, `docs/reports/M0-10-english-baseline.md`): the load holds up to 120.2 GiB of host memory, so its host is 8 cores and 128 GiB ($6.39 an hour), and three cold starts took 159 to 210 s. The cold starts of the two rows of the baseline model and the rows of reductions 1 and 2 are still assumptions, the 8 minutes of the reductions included.
 
 ```
 cost of one isolated visit      = P × (t_cold + 3 + 3) / 60
@@ -776,24 +777,25 @@ cost of one back-to-back visit  = P × 3 / 60
 | Configuration | P (2026-12-02) | t_cold | Isolated visit | Back-to-back visit | Visits for $100 a month |
 |---|---|---|---|---|---|
 | Baseline model: LLM-jp-Moshi-v1 on L4 24 GB | 1.06 | about 2 min (to be measured) | $0.14 | $0.05 | about 700 isolated / about 1,900 back-to-back |
-| Paper method, baseline configuration: H200 141 GB, bf16 | 5.88 | about 8 min (to be measured) | $1.37 | $0.29 | about 70 / about 340 |
-| Reduction 1: RTX PRO 6000 96 GB (fit by adding token-wise chunking of the prefill) | 4.28 | same | $1.00 | $0.21 | about 100 / about 470 |
+| Baseline model on A10 24 GB (M1b-02: a frame takes 48.1 ms there and 77.5 of the 80 ms on the L4, `docs/reports/M1b-02-baseline.md`) | 1.31 | about 2 min (to be measured) | $0.17 | $0.07 | about 570 isolated / about 1,500 back-to-back |
+| Paper method, baseline configuration: H200 141 GB, bf16 | 6.39 | 3.5 min (measured: 159 to 210 s) | $1.01 | $0.32 | about 99 / about 310 |
+| Reduction 1: RTX PRO 6000 96 GB (fit by adding token-wise chunking of the prefill) | 4.28 | computed with about 8 min | $1.00 | $0.21 | about 100 / about 470 |
 | Reduction 2: L40S 48 GB (thinker quantized to 4 to 8 bits) | 2.44 | computed with about 8 min | $0.57 | $0.12 | about 175 / about 820 |
-| Reduction 3: GPU memory snapshot bringing t_cold to 2 min | 5.88 | 2 min | $0.78 | $0.29 | about 130 / about 340 |
+| Reduction 3: GPU memory snapshot bringing t_cold to 2 min | 6.39 | 2 min | $0.85 | $0.32 | about 120 / about 310 |
 
-Selecting a region applies a multiplier (1.15 for a broad region, 1.75 for a narrow one). The H200 then costs $6.76 or $10.29 an hour. The back-to-back counts are ideal values that leave out the start-up and the final idle; even one start used without any gap loses about 11 minutes' worth. With 192 GiB of host memory, the H200 baseline configuration costs $1.61 per isolated visit (about 62 visits for $100 a month) and gives about 290 back-to-back visits. Sessions whose connection fails still count as billed time.
+Selecting a region applies a multiplier (1.15 for a broad region, 1.75 for a narrow one). The H200 then costs $7.35 or $11.19 an hour. The back-to-back counts are ideal values that leave out the start-up and the final idle; even one start used without any gap loses about 6.5 minutes' worth. Sessions whose connection fails still count as billed time.
 
 Reductions 1 to 3 are all untested and are tried in order in M6. The test procedure:
 
 1. **Fit in 80 to 96 GB**: implement feeding the persona prefill 32 tokens at a time, or shorten the persona. The `micro_batch` option in the authors' code splits by row (batch), not by token within one conversation's prompt. Once implemented, measure that outputs for the same prompt agree and what the peak memory is. Steady state should be about 67 GB of weights plus about 1 GB of caches. An H100 (80 GB, $4.29 for the GPU alone) leaves little headroom.
-2. **Frame time**: on each GPU, is p95 at or below 68 ms (85% of 80 ms) and p99 below 80 ms? The authors measured a p90 of 52.6 ms on an H200.
+2. **Frame time**: on each GPU, is p95 at or below 68 ms (85% of 80 ms) and p99 below 80 ms? The authors measured a p90 of 52.6 ms on an H200; M0-10 measured 65.4 to 72.3 ms at real-time pace on the H200 at Modal (p95 67.5 to 73.4 ms, p99 72.7 to 80.6 ms), so the baseline configuration itself stands at this limit. Decided: the gate stays as it is, and our own engine is first measured against it in M2-07 (`docs/decisions/0018-frame-time-gate.md`).
 3. **Quantization**: merge LoRA first, then quantize. First feed the same input sequence teacher-forced and measure the difference in decision distributions from bf16 and the shift of SS / SE frames. Then measure the differences on E1, E3 and E4 with independently generated free conversations. Exact agreement of free-running sequences is not a condition (a small early difference changes everything after it and makes the test undecidable).
 4. **Snapshot**: can Modal's GPU memory snapshot (an experimental feature) restore the compiled state as well? Check the supported API and its release stage first. Do not carry results from Functions over to Sandbox estimates.
 
 Two operating modes can be switched.
 
-- **On demand** (default): start when someone arrives, stop when nobody is there. Suits small numbers of visitors. The first visitor waits a few minutes.
-- **Opening hours**: keep the GPU running during announced hours only (for example 2 hours on weekend evenings). Use this when the demo is being shared on social media. An H200 costs about $5.88 an hour.
+- **On demand** (default; decided as the mode that the code and the cost model assume, for the baseline demo and for the paper engine: `docs/decisions/0021-operating-mode.md`): start when someone arrives, stop when nobody is there. Suits small numbers of visitors. The first visitor waits about 3 minutes (measured: 2.7 to 3.5).
+- **Opening hours**: keep the GPU running during announced hours only (for example 2 hours on weekend evenings). Use this when the demo is being shared on social media. An H200 costs about $6.39 an hour. Not built: the opening hours of admission only say when a session may be reserved, and the time of a container kept warm would be in no lease of the ledger (two hours of an H200 are $12.78, twice the daily cap).
 
 ### 9.5 Privacy and safety
 
@@ -824,7 +826,7 @@ Two operating modes can be switched.
 | User-simulator LLM | A100 80 GB, or L40S with quantization | Gemma 4 31B |
 | Reply generation with the frozen thinker | H100 or A100 80 GB | About 61 GB in bf16 for text only |
 | Evaluation, demo | H200 141 GB | The configuration the authors measured |
-| Demo stack on the baseline model (M1b) | L4 or A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB |
+| Demo stack on the baseline model (M1b) | A10 24 GB | LLM-jp-Moshi-v1 runs in 24 GB (M1b-02: 16.8 to 16.9 GiB in use; of the L4 and the A10 only the A10 keeps up with the 80 ms frame with room to spare) |
 
 ### 10.2 Prices (checked 2026-12-02; they move a lot, so check again before use)
 
@@ -842,7 +844,7 @@ Modal is preemptible by default. Non-preemptible execution costs 3 times as much
 
 CPU ($0.0000131 per physical core per second) and memory ($0.00000222 per GiB per second) are billed on top of the GPU. Sandboxes pay 3 times those CPU and memory rates. The estimates below use these hourly prices: $5.88 for an H200, $3.58 for an A100 80 GB, $5.18 for an H100 and $4.28 for an RTX PRO 6000 (each with 8 cores and 64 GiB), $8.89 for a B200 (8 cores, 128 GiB), $2.44 for an L40S (4 cores, 32 GiB) and $1.06 for an L4 (4 cores, 16 GiB). The core and memory figures are planning values on the high side; replace them with measurements.
 
-Host memory has a large effect on the estimates. An H200 with 8 cores and 192 GiB costs $6.90 an hour, and a B200 with 8 cores and 192 GiB costs $9.40. Measure this first in M0.
+Host memory has a large effect on the estimates. An H200 with 8 cores and 192 GiB costs $6.90 an hour, and a B200 with 8 cores and 192 GiB costs $9.40. Measure this first in M0. [Measured] Two tasks of M0 measured it for the H200. M0-12 (`docs/reports/M0-12-japanese.md`): a job that loads the thinker class alone with `from_pretrained` and moves it to an H200 has a resident set of 119.9 GiB at its peak, twice the 59.1 GiB of the weights plus 1.7 GiB. So the 64 GiB of the planning price is below what that way of loading used; how much of the peak is mapped file pages, and what the serving engine needs, is not measured by it. M0-10 (`docs/reports/M0-10-english-baseline.md`) answers both for the authors' engine: its load holds 119.5 to 120.2 GiB at the peak, 54.9 to 55.6 GiB of it anonymous and the rest pages of the mapped weight files. 128 GiB cover that, which is $6.39 an hour, and 192 GiB are not needed. The estimates of section 10.3 still use $5.88: its 32 to 57 H200 hours cost $16 to $29 more at $6.39.
 
 Choice of platform (D12): **put everything on Modal**. Data-generation batches, training, evaluation and the demo run on one system, and budget caps can be set per purpose with separate workspaces. Only the long thinker runs are about 20% cheaper on pods from providers such as RunPod; switch there if cost matters most.
 
@@ -999,12 +1001,12 @@ On the local machine (no NVIDIA GPU) the unit tests pass on CPU alone (grammar, 
 | R2 | Inaccurate pause prediction makes audio and text drift apart | Medium | High | Low ±1 agreement in Stage 2 | More Stage 2 data, fixed agent speaking rate, timing-jitter tolerance in the talker, shorter groups |
 | R3 | Talker misreadings | High | Medium | Talker v0 kana CER above 15% | More coverage sentences, longer lookahead, more layers, a persona instruction to write hard words in kana |
 | R4 | Degradation on real microphones | Medium | High | QA agreement drops sharply on the recorded subset | Raise the share of real speech, add room impulse response and microphone augmentation, consider ReazonSpeech (after checking its conditions) |
-| R5 | Cost overrun from memory and start-up time | High | Medium | The P0-2 measurements | The reduction experiments of section 9.4, opening-hours mode, keeping the baseline-model demo running |
+| R5 | Cost overrun from memory and start-up time | High | Medium | The P0-2 measurements | The reduction experiments of section 9.4, opening hours of admission, keeping the baseline-model demo running |
 | R6 | Leakage of Chinese or of Latin letters and digits | Medium | Medium | P0-6 | Vocabulary mask, persona, filters |
 | R7 | Too many backchannels, or none | Medium | Medium | Frequency on E2 | Adjust the 4b share, `se_bias` |
 | R8 | Stops on a user backchannel, or ignores a stop phrase | Medium | Medium | E5 and accuracy on short stop phrases | Adjust the shares of the two kinds in 4a |
 | R9 | No B200 available, or frequent preemption | Medium | Low | Waiting to start | H200 with gradient accumulation, another provider |
-| R10 | Version mismatch of dependencies (transformers 5.x, moshi 0.2.13 against 0.2.2 for LLM-jp-Moshi) | Medium | Medium | P0-8 | Pin versions, build a key mapping table |
+| R10 | Version mismatch of dependencies (transformers 5.x, moshi 0.2.13 against 0.2.2 for LLM-jp-Moshi) | Medium | Medium | P0-8 | Pin versions, build a key mapping table. M1b-02: LLM-jp-Moshi-v1 loads and answers under moshi 0.2.13 (`docs/reports/M1b-02-baseline.md`); closed for the demo stack after the owner listened (`docs/decisions/0013-baseline-moshi-version.md`) |
 | R11 | Abuse of the public demo, cost attacks (including requests that hit the GPU entry point directly) | Medium | Medium | A jump in the budget ledger, a start triggered by a request without a ticket | The layered limits of section 9.3. Proxy auth on the GPU side and the relay (section 9.1) |
 | R12 | A missed license condition | Low | High | - | Recheck the table in section 14 before release |
 | R13 | Effort overrun | High | Medium | M1 takes more than 6 weeks | Release the minimum path first (the baseline-model demo of M1b, then the half-duplex demo of M2) and follow with full duplex |
@@ -1162,14 +1164,14 @@ I am not a lawyer. Read each license yourself before release.
 
 ## 15. Open decisions (to settle before starting, or answered by M0)
 
-1. The monthly cap for the demo and the operating mode (on demand or opening hours)
+1. The monthly cap for the demo and the operating mode (on demand or opening hours). Decided for the mode: on demand, for the baseline demo and for the paper engine (`docs/decisions/0021-operating-mode.md`). The cap stays as section 9.3 has it ($100 a month in the ledger) until the owner sets the real one at deployment
 2. The agent's name, voice (female / male) and register. A persona draft is in Appendix A
 3. Whether to use conditional corpora (such as ReazonSpeech)
 4. Whether to release the weights, and under which license (Apache 2.0 is assumed)
 5. The demo's region (cost first or latency first)
 6. Whether to offer opt-in recording (leaving it out reduces the implementation)
 7. Whether to open the baseline-model demo to the public or keep it for internal checks (if public, the model name is shown)
-8. The default for the vocabulary mask (decided from the M0 measurement by the rule in section 4.4)
+8. The default for the vocabulary mask. Settled by the M0 measurement and the rule in section 4.4: on. The zero 〇 joined the allowed characters afterwards (`docs/decisions/0015-zero-in-charset.md`)
 9. How much to spend on regenerating what follows a barge-in (section 5.5; about $40 in the expected case)
 
 ---
@@ -1230,7 +1232,7 @@ The authors' persona text is not copied. Only its intent is carried over (speak 
 
 ```
 <|im_start|>system
-あなたは音声で会話するAIの話し相手です。名前は「サプ」です。
+あなたは音声で会話するエーアイの話し相手です。名前は「サプ」です。
 話し方の決まり:
 - 日本語の話し言葉で、です・ます調を基本に、親しみやすく話します。
 - 一度に話すのは一文か二文までにします。長い説明はせず、続きは相手に聞かれてから話します。
@@ -1238,7 +1240,7 @@ The authors' persona text is not copied. Only its intent is carried over (speak 
 - アルファベット、算用数字、記号、絵文字、かっこ、箇条書きは使いません。数字は漢数字で書き、英語の言葉はカタカナで書きます。
 - 読み方が難しい漢字は、ひらがなで書きます。
 ふるまいの決まり:
-- 自分がAIであることを隠しません。体や五感はなく、覚えているのはこの会話の中のことだけです。
+- 自分がエーアイであることを隠しません。体や五感はなく、覚えているのはこの会話の中のことだけです。
 - 天気やニュースのような今の情報を調べたり、予約や送信のような実際の操作をしたりはできません。できないことは正直に言います。
 - 自分から会話を終わらせません。前に話したことがあるかのようにはふるまいません。
 <|im_end|>
@@ -1247,6 +1249,8 @@ The authors' persona text is not copied. Only its intent is carried over (speak 
 Gloss: You are an AI conversation partner who talks by voice; your name is "Sapu". Speaking rules: use spoken Japanese, polite form as the base, friendly; say one or two sentences at a time and leave the rest until asked; the output is read aloud as is, so use only hiragana, katakana, kanji and punctuation; no Latin letters, Arabic numerals, symbols, emoji, brackets or lists, with numbers in kanji numerals and English words in katakana; write hard-to-read kanji in hiragana. Behavior rules: do not hide being an AI, with no body or senses and memory only of this conversation; you cannot look up current information such as weather or news, or take real actions such as booking or sending, and you say so plainly; do not end the conversation yourself or act as if you had talked before.
 
 The name and register are open decision 2 in section 15. Changing them means regenerating the training replies (the persona becomes part of the trained prompt).
+
+The prompt writes エーアイ in katakana, as its own rule asks of an English word. Until 2026-12-04 it wrote `AI` in Latin letters, and the probe of M0-12 measured that wording (`docs/decisions/0016-persona-writes-ai-in-katakana.md`).
 
 ## Appendix B. Example config files
 
@@ -1266,7 +1270,7 @@ minimal_pairs:   {frac: 0.15}               # same opening, different continuati
 control_sounds:  {prob: 0.05}               # cough and noise overlays (optional)
 barge_in_followup: {judge: llm, regenerate_if_inconsistent: true, max_unheard_tokens: 2}
 stream:          {lag_head: 1, lag_tok: 2, adv_soft: 6, adv_hard: 25, long_gap: ss_se}   # Appendix C.1
-content_mask:    auto                       # off / on / auto (decided from the M0 measurement; section 4.4)
+content_mask:    on                         # off / on (on by the M0 measurement; section 4.4)
 backchannel:     {rate_per_clause: [0.4, 0.6], delay_s: [0.1, 0.5], min_gap_s: 1.0}
 room_tone_dbfs:  {stage3b: [-75, -45], stage4: [-78, -63]}
 agent_rate_mora_per_s: [7.0, 7.5]
@@ -1547,7 +1551,7 @@ def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep):
 
 - Denominators are counted first, from the labels of every micro-batch in one accumulation window (they do not depend on the model). Each micro-batch back-propagates `ce_num / ce_den_total + beta * kl_sum / kl_cnt_total`. A window with `ce_den_total = 0` makes no update. With `kl_cnt_total = 0` only the KL term is set to 0.
 - The reference log-probabilities come from the reference model in eval mode (no LoRA dropout), without gradients, at word-piece positions only. In stages where the reference and the student use different layouts, such as 3a, the mapping is built by dialogue, turn and the running index of the word piece inside the answer, not by time. It is used only after checking that the target tokens at matched positions agree. The user information available up to each word piece is also made the same on both sides.
-- Projection to the vocabulary is done only at the positions needed. Holding logits for every position with B = 12, T = 2,048 and V = 151,936 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560).
+- Projection to the vocabulary is done only at the positions needed. Holding logits for every position with B = 12, T = 2,048 and V = 152,064 takes 7.47 GB in bf16, or 14.9 GB with the reference side (18.7 GB for T = 2,560).
 
 ### C.3 Barge-in injection
 
@@ -1635,7 +1639,7 @@ What this shows:
 - The paper's design of pause_max = 12 and 17 added tokens was enough under these conditions (D5). Whether it is enough for Japanese in general is a hypothesis to check on real speech.
 - The finer the unit, the fewer frames are left for declaring pauses. "The bunsetsu is the smallest workable unit in Japanese" is also a hypothesis, checked by comparing placement by bunsetsu, by morpheme and by punctuation span on the same audio (P1-4).
 - Pause values are larger and more spread out than in English. This is the basis for R2.
-- These values come from 91 hand-written sentences, synthetic timings and a tokenizer rebuilt from llama.cpp's vocabulary file. P0-7 measured them again with the official tokenizer (`docs/reports/M0-07-density.md`): the tokens are the same, and the script of this appendix prints the last table again. That script could start a group inside a character whose bytes are split over two tokens (14 groups at every rate). The planner of `saplex` cannot, and of the 14 bunsetsu that begin with such a character 12 to 14 lose their group boundary; the report has the table under this rule. The values stay provisional until re-measured with real TTS timings (the M1 gate). The sentences are kept in `tests/fixtures/sentences_ja.txt`, the measurement code and the random seed (0) in `scripts/density_sim.py`.
+- These values come from 91 hand-written sentences, synthetic timings and a tokenizer rebuilt from llama.cpp's vocabulary file. P0-7 measured them again with the official tokenizer (`docs/reports/M0-07-density.md`): the tokens are the same, and the script of this appendix prints the last table again. That script could start a group inside a character whose bytes are split over two tokens (14 groups at every rate). The planner of `saplex` cannot, and of the 14 bunsetsu that begin with such a character 12 to 14 lose their group boundary; the report has the table under this rule. The tables of this appendix cut the sentences into 600 bunsetsu; the rule of section 4.3.2 (issue #28) cuts them into 641, so the planner of `saplex` is no longer comparable with them one to one, and the report has both runs. The values stay provisional until re-measured with real TTS timings (the M1 gate). The sentences are kept in `tests/fixtures/sentences_ja.txt`, the measurement code and the random seed (0) in `scripts/density_sim.py`.
 
 ## Appendix E. Modal skeleton (an example. API names follow the official documentation as of 2026-12; check before use)
 
