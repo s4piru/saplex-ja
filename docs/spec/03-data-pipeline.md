@@ -79,6 +79,25 @@ finite, a list is no tuple, the keys of a dict are strings, and a NumPy number i
   reading where it takes it for a symbol (それは〇です); the reading of such a number (ひゃくとおばん) is fixed
   at script time like that of every number (`docs/decisions/0015-zero-in-charset.md`).
 
+`saplex.datagen.filters.accept_reply(text, token_ids, spec)` applies the filter to one reply and returns
+`(kept, reason)`. `spec` is a `ReplySpec`: the ordinary tokens of the thinker by ID
+(`saplex.text.mask.token_bytes`) and the replies kept so far. A reply is compared with the rules in this order,
+and `reason` names the first one it breaks (empty if it breaks none):
+
+| Reason | Rule |
+|---|---|
+| `special_token` | every ID is an ordinary token: the end of the turn is stripped before the reply is saved, and no other chat special token and no row of the LM head without a token is among the IDs |
+| `tokens` | at most 60 IDs |
+| `token_ids` | the bytes of the IDs are the UTF-8 of the text: nothing was tokenized again or normalized, and the last ID leaves no character open |
+| `list_or_bracket` | no line starts with a list marker (a bullet, or a number with a stop) and the text has no bracket; 「」 are quotation marks of the allowed set. A stage direction is caught here by its brackets or below by its characters |
+| `characters` | allowed characters only (`saplex.text.charset`), and kana wherever there is kanji: Chinese text can be written with allowed characters alone |
+| `sentences` | 1 or 2 sentences, counted as the parts between 。！？ |
+| `duplicate` | not the text of a kept reply, both as `saplex.text.cer.normalize` gives them |
+| `opening` | at most 3 kept replies start with the same 12 IDs. The plan gives the 12 and no count: 3 is a starting value |
+
+`accept_reply` counts nothing. `keep_reply(text, token_ids, spec)` counts a reply once it is kept, so a reply
+that is dropped after the filter (for its reading) does not count against the two rules on duplicates.
+
 ## Alignment and token onsets
 
 1. Word-level times from Qwen3-ForcedAligner (Japanese is segmented internally with nagisa; the caller
