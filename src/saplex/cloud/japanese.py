@@ -186,13 +186,13 @@ def generate(thinker, tok, prompts, audio=None, banned=None, **settings) -> list
     return out[:, width:].tolist()
 
 
-def transcribe(thinker, tok, extractor, waves) -> list[list[int]]:
-    """The ids that the thinker writes for each of `waves` (mono, 16 kHz) when it is asked for the transcript."""
+def features(thinker, extractor, waves) -> tuple[list[int], dict]:
+    """What the thinker's own ear needs for `waves` (mono, 16 kHz): the placeholders of each clip, and the features
+    of all of them as the arguments of the model."""
     found = extractor(
         waves, sampling_rate=16000, padding=True, truncation=False, return_attention_mask=True, return_tensors="pt"
     )
     counts = [audio_tokens(frames) for frames in found["attention_mask"].sum(-1).tolist()]
-    prompts = [asr_prompt(count) for count in counts]
     audio = {
         "input_features": found["input_features"].to(thinker.device, thinker.dtype),
         "feature_attention_mask": found["attention_mask"].to(thinker.device),
@@ -200,9 +200,41 @@ def transcribe(thinker, tok, extractor, waves) -> list[list[int]]:
     # The model writes its audio vectors over the placeholders in their order and compares no count: with one
     # placeholder too few in a row, every later row would hear the audio of another clip.
     vectors = thinker.get_audio_features(**audio).last_hidden_state.shape[0]
-    if [tok(prompt)["input_ids"].count(AUDIO) for prompt in prompts] != counts or vectors != sum(counts):
+    if vectors != sum(counts):
         raise RuntimeError(f"the audio encoder gives {vectors} vectors for the placeholders {counts}")
+    return counts, audio
+
+
+def transcribe(thinker, tok, extractor, waves) -> list[list[int]]:
+    """The ids that the thinker writes for each of `waves` (mono, 16 kHz) when it is asked for the transcript."""
+    counts, audio = features(thinker, extractor, waves)
+    prompts = [asr_prompt(count) for count in counts]
+    if [tok(prompt)["input_ids"].count(AUDIO) for prompt in prompts] != counts:
+        raise RuntimeError(f"the prompts do not have the placeholders {counts}")
     return generate(thinker, tok, prompts, audio)
+
+
+def heard(head, counts, tail) -> list[list[int]]:
+    """The ids of a prompt for each clip that the thinker hears through its own ear: `head`, as many placeholders
+    as `counts` says for the clip, `tail`."""
+    return [[*head, *[AUDIO] * count, *tail] for count in counts]
+
+
+def heard_logits(thinker, extractor, waves, head, tail, written):
+    """The logits [N, ROWS] of the thinker, through its own ear, for the N ids that it is made to write: for each of
+    `waves` it reads `head`, the clip, `tail` and its row of `written`, and the logits are those that give each id
+    of the rows, row after row."""
+    import torch
+
+    counts, audio = features(thinker, extractor, waves)
+    rows = [prompt + list(ids[:-1]) for prompt, ids in zip(heard(head, counts, tail), written, strict=True)]
+    width = max(map(len, rows))
+    ids = torch.tensor([row + [PAD] * (width - len(row)) for row in rows], device=thinker.device)
+    at = torch.zeros_like(ids, dtype=torch.bool)
+    for number, (row, wrote) in enumerate(zip(rows, written, strict=True)):
+        at[number, len(row) - len(wrote) : len(row)] = True
+    filled = torch.tensor([[1] * len(row) + [0] * (width - len(row)) for row in rows], device=thinker.device)
+    return thinker(input_ids=ids, attention_mask=filled, **audio).logits[at]
 
 
 def batched(rows, write, deadline, end=END, pad=PAD, most=MOST) -> tuple[list, dict]:
