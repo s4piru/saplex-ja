@@ -53,6 +53,18 @@ def test_an_example_pairs_fed_and_codes_frame_by_frame_behind_the_prefix():
         talker_data.example(DIALOGUE, {"fed": [SPEC.pad] * 60, "codes": np.zeros((60, 8))}, 0, SPEC)
 
 
+def test_a_prompt_is_the_start_of_the_clip_with_its_stream_and_the_silence_after_it():
+    stream, frame = [SPEC.se, SPEC.epad, WORD, WORD, SPEC.ss], talker_data.SAMPLES
+    fed, pcm = talker_data.prompt(stream, 2, np.ones(3 * frame, np.float32), SPEC)
+    assert fed == stream + [SPEC.pad] * (PROMPT - 5 + SPACER) and pcm.shape == ((PROMPT + SPACER) * frame,)
+    assert not pcm[: 2 * frame].any() and pcm[2 * frame : 5 * frame].all() and not pcm[5 * frame :].any()
+    fed, pcm = talker_data.prompt(stream, -1, np.ones(3 * frame, np.float32), SPEC)  # the clip starts before the SE
+    assert fed[:6] == [SPEC.pad, *stream] and pcm[: 3 * frame].all() and not pcm[3 * frame :].any()
+    fed, pcm = talker_data.prompt([WORD] * 100, 1, np.ones(100 * frame, np.float32), SPEC)  # longer than a prompt
+    assert fed == [WORD] * PROMPT + [SPEC.pad] * SPACER and len(pcm) == (PROMPT + SPACER) * frame
+    assert pcm[frame : PROMPT * frame].all() and not pcm[PROMPT * frame :].any() and not pcm[:frame].any()
+
+
 def test_a_batch_is_a_function_of_the_seed_and_the_step():
     records = [DIALOGUE, record([SPEC.ss, *TURN], "a001"), record([SPEC.ss, SPEC.pad, *TURN, *TURN, *TURN])]
     prefixes = {"a000": PREFIX, "a001": PREFIX | {"codes": np.full((72, 8), 6)}}
@@ -165,6 +177,7 @@ def test_the_loop_stops_at_its_deadline_and_goes_on_from_its_checkpoint(trained)
     assert trained["run"](100, hook=seen.append) == 600 and seen == [100, 200, 300, 400, 500, 600]
     log = [json.loads(line) for line in (trained["folder"] / "log.jsonl").read_text().splitlines()]
     assert [line["step"] for line in log] == seen and log[-1]["loss"] < 0.05 < log[0]["loss"]  # overfitted
+    assert all(0 < line["seconds"] < 600 for line in log)
     saved = torch.load(trained["folder"] / "checkpoint.pt", weights_only=True)
     assert saved["step"] == 600 and saved["run"] == {"seed": 0, "manifest": "pulses", "steps": 600}
     assert set(saved["named"]) == set(trained["named"]) and not (trained["folder"] / "checkpoint.tmp").exists()
@@ -298,7 +311,7 @@ def test_train_asks_for_one_job_with_its_deadline(monkeypatch, capsys):
     sys.path.insert(0, str(Path(__file__).parents[1] / "cloud"))
     from test_tts_bakeoff import Job
 
-    job = Job({"reached": {"warmup": 500, "main": 120}, "seconds": 1800.0})
+    job = Job({"reached": {"warmup": 500, "main": 120}, "seconds": {"load": 100.0, "train": 1700.0}})
     monkeypatch.setattr(script, "train_job", job)
     script.train.info.raw_f(data="M1-11/run1", minutes=30, run="20261204T000000Z")
     options, (run, deadline, data, candidate, steps, size, seed) = job.asked
@@ -315,3 +328,26 @@ def test_train_asks_for_one_job_with_its_deadline(monkeypatch, capsys):
     assert out[0].startswith("run 20261204T000000Z on H200: at most $") and out[1].startswith(
         "{'warmup': 500, 'main': 120} of"
     )
+
+
+def test_prepare_and_evaluate_ask_for_one_job_each(monkeypatch, capsys):
+    script = pytest.importorskip("train_talker")
+    sys.path.insert(0, str(Path(__file__).parents[1] / "cloud"))
+    from test_tts_bakeoff import Job
+
+    job = Job({"records": {"M1-11/a train": [2, 80]}, "seconds": 60.0})
+    monkeypatch.setattr(script, "prepare_job", job)
+    script.prepare.info.raw_f(sets="M1-11/a,M1-10/b", minutes=20)
+    options, (run, deadline, sets, agents) = job.asked
+    assert options == {"timeout": 1200} and time.time() + 1190 < deadline < time.time() + 1201
+    assert sets == ["M1-11/a", "M1-10/b"] and [one["id"] for one in agents] == ["a000"]
+    assert agents[0]["clip"].endswith("reference/a000/reference.wav") and agents[0]["text"]
+    assert capsys.readouterr().out.startswith(f"run {run}: {{'M1-11/a train': [2, 80]}} in 60 s")
+
+    job = Job({"speed": {"p50": 0.014}, "said": {"all": {"cer": 0.1}}, "real": {}, "seconds": 600.0, "rows": 9})
+    monkeypatch.setattr(script, "evaluate_job", job)
+    script.evaluate.info.raw_f(run="20261205T000000Z", data="M1-14/run/dev", minutes=20)
+    options, (run, deadline, data, count, frames) = job.asked
+    assert options == {"gpu": "H200", "timeout": 1500} and time.time() + 1190 < deadline < time.time() + 1201
+    assert (run, data, count, frames) == ("20261205T000000Z", "M1-14/run/dev", 24, 500)
+    assert '"cer": 0.1' in capsys.readouterr().out.splitlines()[1]
