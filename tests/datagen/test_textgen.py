@@ -507,6 +507,8 @@ def test_generate_bounds_the_job_and_fills_its_section(full, count, heading, oth
     monkeypatch.setattr(script_, "TASK", "M1-10")
     script_.generate.info.raw_f(minutes=30, single=4400)
     assert asked[-1][4:] == (4400, 0, True) and report.read_text(encoding="utf-8") == after
+    script_.generate.info.raw_f(minutes=75, count=870, seed=2)  # and for whole dialogues
+    assert asked[-1][4:] == (870, 2, False) and report.read_text(encoding="utf-8") == after
 
 
 def test_the_image_of_the_script_installs_the_extras_thinker_and_textgen():

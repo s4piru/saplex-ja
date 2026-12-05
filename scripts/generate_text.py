@@ -5,6 +5,7 @@
     modal run --detach scripts/generate_text.py::generate                       smoke run: 8 dialogues
     modal run --detach scripts/generate_text.py::generate --full --minutes 30   the dry run: 50 dialogues
     SAPLEX_TASK=M1-10 modal run --detach scripts/generate_text.py::generate --single 4400 --minutes 120
+    SAPLEX_TASK=M1-11 modal run --detach scripts/generate_text.py::generate --count 870 --minutes 75
 
 `check` runs the whole job with small random models in place of both and prints its tables. `generate` loads both
 models on one H200. It hashes their small files only, so `verify` comes before it
@@ -12,7 +13,7 @@ models on one H200. It hashes their small files only, so `verify` comes before i
 `docs/reports/M1-02-textgen.md`; the scripts stay on the volume of the runs, below `M1-02/<run id>/`. `--seed`
 gives another draw. A job ends at its deadline, `--minutes` after the command started, and is attempted once per
 run. Another task names itself in SAPLEX_TASK: its run is billed to it, lies below its own folder and leaves the
-report alone; `--single` gives it that many scripts of one question and its answer.
+report alone; `--single` gives it that many scripts of one question and its answer, `--count` that many dialogues.
 """
 
 import json
@@ -48,6 +49,8 @@ image = (
     .uv_pip_install("fugashi==1.5.2", "unidic-lite==1.0.8")
     # No job of this app asks the hub for anything. A container imports this file again and reads its task here.
     .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK})
+    # Both models leave 23 GiB for the batches: memory that is reserved in pieces must stay usable.
+    .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .add_local_python_source("saplex")
     .add_local_file(LOCK, "/root/locks/models.json")
 )
@@ -96,15 +99,15 @@ def check():
 
 
 @app.local_entrypoint()
-def generate(minutes: int = 15, full: bool = False, seed: int = 0, single: int = 0):
+def generate(minutes: int = 15, full: bool = False, seed: int = 0, single: int = 0, count: int = 0):
     usd = japanese.price(json.loads(PRICES.read_text(encoding="utf-8")), CORES, GIB, GPU)
     report = REPORT.read_text(encoding="utf-8")
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     job = generate_job.with_options(timeout=60 * minutes)
-    count = single or (FULL if full else SMOKE)
+    count = single or count or (FULL if full else SMOKE)
     call = job.spawn(run_id, time.time() + 60 * minutes, *inputs(), count, seed, bool(single))
     print(f"run {run_id}, function call {call.object_id}, at most ${60 * minutes * usd:.2f}")
-    section = textgen.render(call.get(), usd, None if full or single else FULL)
+    section = textgen.render(call.get(), usd, None if full or count > SMOKE else FULL)
     print(section)
     if TASK == "M1-02":
         REPORT.write_text(japanese.fill(report, "## Results" if full else "## Smoke run", section), encoding="utf-8")
