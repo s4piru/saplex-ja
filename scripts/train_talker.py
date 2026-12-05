@@ -298,7 +298,8 @@ def evaluate_job(run_id: str, deadline: float, data: str, count: int, frames: in
     trained = json.loads((out / "result.json").read_text(encoding="utf-8"))
     lm, codec = built(trained["candidate"])
     for phase in trained["reached"]:
-        saved = torch.load(out / phase / "checkpoint.pt", weights_only=True)["named"]
+        # Read on the CPU: a checkpoint left on the GPU would count as memory of the candidate.
+        saved = torch.load(out / phase / "checkpoint.pt", weights_only=True, map_location="cpu")["named"]
         if lm.load_state_dict(saved, strict=False).unexpected_keys:
             raise RuntimeError(f"the checkpoint of {phase} has parameters that candidate {trained['candidate']} lacks")
     lm.eval()
