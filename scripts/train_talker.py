@@ -184,7 +184,7 @@ def decoder(path):
     import torch
     from moshi.models import loaders
 
-    mimi = loaders.get_mimi(str(path), "cuda")
+    mimi = loaders.get_mimi(str(path), device="cuda")
     mimi.set_num_codebooks(encode.CODEBOOKS)
 
     def decode(codes):
