@@ -264,8 +264,8 @@ of its script>` and lists the stages that train on it (`--stage`).
 | Coverage sentences, `talker` | `make_coverage.py::text`: 8 sentences a script, the agent alone | before every sentence a user's turn of 0.5 s in which nobody speaks; a sentence that fails its gates is left out and the rest of its script stays |
 
 The user voices take the dialogues in the order of the registry and begin again after the last one. The number of
-the user voice gives the split (`voices.split`): `u000` to `u179` train, `u180` to `u189` dev, `u190` to `u199`
-sealed. A record without a user's speech has the voice that its number gives it, for its split alone.
+the user voice gives the split (`voices.split`): below `u180` train, `u180` to `u189` dev, `u190` and above sealed,
+which are 157, 10 and 33 of the 200 voices (`docs/decisions/0039-splits-as-built.md`). A record without a user's speech has the voice that its number gives it, for its split alone.
 
 ## Manifest and rights register
 
