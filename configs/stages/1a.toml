@@ -1,0 +1,7 @@
+# Stage 1a, read-out (docs/spec/04-thinker-training.md, "Stages"). The learning rate is constant.
+steps = 2000
+batch = 16
+accumulate = 1
+
+[rates]
+adapter = 1e-4

@@ -147,6 +147,11 @@ def trained(tiny, tmp_path_factory):
     named = {name: parameter for name, parameter in lm.named_parameters() if name in names}
     folder = tmp_path_factory.mktemp("run")
 
+    def learn(batch):
+        value = loss(lm, batch)
+        value.backward()
+        return value.item()
+
     def run(steps, deadline=None, hook=None):
         optimizer = torch.optim.AdamW(named.values(), lr=3e-3)
         return loop.train(
@@ -155,7 +160,7 @@ def trained(tiny, tmp_path_factory):
             optimizer,
             600,
             lambda step: talker_data.batch(records, {"a000": PREFIX_SILENT}, 8, 0, step, SPEC),
-            lambda batch: loss(lm, batch),
+            learn,
             0,
             "pulses",
             deadline or time.time() + 600,
@@ -200,9 +205,12 @@ def test_a_run_that_resumes_is_the_run_that_never_stopped(tmp_path, monkeypatch)
             calls.append(step)
             return torch.randn(3, generator=torch.Generator().manual_seed(step))
 
-        reached = loop.train(
-            folder, {"w": weight}, optimizer, 40, batch, lambda y: ((weight - y) ** 2).sum(), seed, manifest, 100.0, 10
-        )
+        def learn(target):
+            value = ((weight - target) ** 2).sum()
+            value.backward()
+            return value.item()
+
+        reached = loop.train(folder, {"w": weight}, optimizer, 40, batch, learn, seed, manifest, 100.0, 10)
         return reached, weight.detach().clone(), calls
 
     whole = run(tmp_path / "a", itertools.repeat(0))

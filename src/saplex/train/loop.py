@@ -14,22 +14,28 @@ EVERY = 250  # steps between two checkpoints
 WARM = 0.05  # of the steps: the linear warm-up before the cosine
 
 
-def factor(step, steps) -> float:
-    """What the learning rate of step `step` (from 0) of `steps` is multiplied with: a linear warm-up over WARM of
-    the steps, then half a cosine down to zero."""
-    warm = max(1, round(WARM * steps))
+def factor(step, steps, warm=WARM) -> float:
+    """What the learning rate of step `step` (from 0) of `steps` is multiplied with: a linear warm-up over `warm`
+    of the steps, then half a cosine down to zero. Without `warm` the rate is constant."""
+    if warm is None:
+        return 1.0
+    warm = max(1, round(warm * steps))
     if step < warm:
         return (step + 1) / warm
     return 0.5 * (1 + math.cos(math.pi * (step - warm) / max(1, steps - warm)))
 
 
-def train(folder, named, optimizer, steps, batch, loss, seed, manifest, deadline, every=EVERY, hook=None) -> int:
+def train(
+    folder, named, optimizer, steps, batch, loss, seed, manifest, deadline, every=EVERY, hook=None, warm=WARM, clip=None
+) -> int:
     """Train up to step `steps` and return the step that was reached: fewer if `deadline` (seconds of the epoch)
     passed, and then the checkpoint holds that step.
 
     `named` maps a name to each trained parameter, and `optimizer` holds these parameters, each group with the
-    learning rate that `factor` scales. `batch(step)` gives the batch of a step, a function of the step and of
-    `seed` alone, and `loss(batch)` its loss. `folder/checkpoint.pt` is written every `every` steps, at the end
+    learning rate that `factor` scales with `warm`. `batch(step)` gives the batch of a step, a function of the
+    step and of `seed` alone; `loss(batch)` back-propagates its loss and returns the value, or None for a batch
+    with nothing to learn from: then the step makes no update. With `clip` the norm of the gradient is cut to it.
+    `folder/checkpoint.pt` is written every `every` steps, at the end
     and at the deadline, and `hook(step)` is called after each of the first two (the samples for listening);
     `folder/log.jsonl` gets one line for each checkpoint: the step, and of the steps since the one before the mean
     loss and the mean seconds from the start of a step to the start of the next. A checkpoint in `folder` is taken
@@ -68,12 +74,14 @@ def train(folder, named, optimizer, steps, batch, loss, seed, manifest, deadline
             break
         began.append(now)
         for group in optimizer.param_groups:
-            group["lr"] = group["initial_lr"] * factor(step, steps)
-        value = loss(batch(step))
+            group["lr"] = group["initial_lr"] * factor(step, steps, warm)
         optimizer.zero_grad()
-        value.backward()
-        optimizer.step()
-        losses.append(value.item())
+        value = loss(batch(step))
+        if value is not None:
+            if clip:
+                torch.nn.utils.clip_grad_norm_(list(named.values()), clip)
+            optimizer.step()
+            losses.append(value)
         step += 1
         if step % every == 0 or step == steps:
             save()

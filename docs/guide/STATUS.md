@@ -45,7 +45,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1b-08 | M1b gate review and optional soft launch | M1b-07 | todo | |
 | M2-01 | Thinker wrapper | M1-16 | done | #91 |
 | M2-02 | Stage 1-2 datasets and losses | M2-01 | done | #93 |
-| M2-03 | Thinker trainer and checks | M2-02, M1-13 | todo | |
+| M2-03 | Thinker trainer and checks | M2-02, M1-13 | done | #95 |
 | M2-04 | Production data generation | M1-16 | todo | |
 | M2-05 | Stage 1a and 1b runs | M2-03, M1-10 | todo | |
 | M2-06 | Stage 2 run | M2-05 | todo | |
