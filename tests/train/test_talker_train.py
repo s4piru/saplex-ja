@@ -320,7 +320,7 @@ def test_train_asks_for_one_job_with_its_deadline(monkeypatch, capsys):
         "20261204T000000Z",
         "M1-11/run1",
         "D",
-        {"warmup": 500, "main": 1000},
+        {"warmup": 500, "main": 6000},
         4,
         0,
     )

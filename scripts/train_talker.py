@@ -1,7 +1,7 @@
 """Train and measure a talker candidate (docs/spec/05-talker.md, "Training loop" and "Evaluation").
 
     modal run --detach scripts/train_talker.py::prepare --sets <task>/<run id>,<task>/<run id>,...
-    modal run --detach scripts/train_talker.py::train --data <task>/<run id>/train       candidate D, 500 + 1000 steps
+    modal run --detach scripts/train_talker.py::train --data <task>/<run id>/train       candidate D, 500 + 6000 steps
     modal run --detach scripts/train_talker.py::train --data <...> --run <run id>        go on from its checkpoint
     modal run --detach scripts/train_talker.py::evaluate --run <run id> --data <task>/<run id>/dev
 
@@ -377,7 +377,7 @@ def train(
     data: str,
     candidate: str = "D",
     warm: int = 500,
-    steps: int = 1000,
+    steps: int = 6000,
     batch: int = 4,
     seed: int = 0,
     gpu: str = "H200",

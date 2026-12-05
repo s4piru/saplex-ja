@@ -45,7 +45,8 @@ Rules:
   pair, the budgets of that section stand in (`docs/decisions/0019-talker-d-memory.md`).
 
 Training (starting values): batch 4, cosine, 5% warm-up, 96 s crops; D: projections and control rows only for
-500 to 1,000 steps at 2e-4, then LoRA 2e-5 and projections 1e-4; A to C: 1e-4. Listen to free-running
+500 to 1,000 steps at 2e-4, then LoRA 2e-5 and projections 1e-4; A to C: 1e-4. Talker v0 is D after 500 and
+6,000 steps (`docs/decisions/0002-talker-candidate.md`). Listen to free-running
 samples every 250 steps (teacher-forced loss misses collapse into silence). Loss: mean cross-entropy over the
 8 codebooks, excluding the voice prompt, the spacer and audio before the first word.
 
