@@ -20,6 +20,22 @@ Input layout [Code]: `<|im_start|>system\n{persona}<|im_end|>\n` prefilled as to
 per frame (the authors' engine prefills the persona file as it is; the framing is in the file, `design-plan.md`
 section 4.3.4). Output: frozen LM head logits with the 17 rows replaced by `h @ pout.T`.
 
+## Wrapper
+
+`saplex.model.thinker.Thinker(lm, control)` holds the frozen LLM (`lm.model` with `embed_tokens`, `lm.lm_head`)
+and the trained parts under the names of the checkpoint keys; `saplex.model.lora.inject` wraps q/k/v/o as the
+authors' code does, so a LoRA weight is saved as `lora.model.layers.<n>.self_attn.<target>.<A|B>.weight`.
+
+- `embed(ids)` reads `pin` for a control token; `hear(codes)` is the audio adapter for codes [..., 8];
+  `fuse(user, tokens)` is `proj`; `model(embeds)` gives the hidden states; `logits(hidden)` splices `hidden @ pout.T`
+  into the logits of the frozen head. A frame of the two-channel layout is `fuse(hear(codes[t]), embed(fed[t-1]))`.
+- The trained parts are float32 whatever the type of the backbone (a bf16 weight does not take a small update,
+  `docs/reports/M1-14-talker-v0.md`); on a GPU the forward pass runs under autocast.
+- `trainable_parameters(model, stage)` names what a stage trains and `set_stage` applies it: only these ask for a
+  gradient, and in stage 2 the rows of SS and SE in `pin` and `pout` get a gradient of zero (15 rows train).
+- `save_trainable` and `load_trainable` write and read exactly the keys above; `parameter_counts` is the check
+  of the table.
+
 ## Stages
 
 | Run | Input format | Trains | Data | LR | Batch / steps | Loss |

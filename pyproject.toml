@@ -53,9 +53,10 @@ markers = [
   "gpu: needs a GPU (never run in CI)",
   "upstream: needs third_party/awaken and torch",
   "moshi: needs torch and moshi (the extra `moshi`)",
+  "torch: needs torch alone (the extra `upstream`); CI runs these with `upstream`",
   "slow: takes more than 10 s",
 ]
-addopts = "-m 'not gpu and not upstream and not moshi'"
+addopts = "-m 'not gpu and not upstream and not moshi and not torch'"
 
 [tool.ruff]
 line-length = 120
