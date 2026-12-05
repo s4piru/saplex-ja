@@ -28,7 +28,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1-07 | Timeline composer | M1-06 | done | #70 |
 | M1-08 | Mimi encoding, shards and reader | M1-07 | done | #72 |
 | M1-09 | Quality gates | M1-08 | done | #79 |
-| M1-10 | Single-turn sets and coverage sentences | M1-09 | todo | |
+| M1-10 | Single-turn sets and coverage sentences | M1-09 | done | #83 |
 | M1-11 | Pilot dialogues | M1-09 | todo | |
 | M1-12 | Talker model | M0-13 | done | #44 |
 | M1-13 | Talker training loop | M1-12, M1-08 | done | #78 |

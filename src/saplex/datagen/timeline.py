@@ -27,6 +27,7 @@ class Turn:
     speech: tuple[float, float]  # s in the clip: the start of the first word and the end of the last
     stream: tuple | None = None  # agent: what `build_stream` returned for the clip
     cut: float | None = None  # user: s in the clip at which a thinking pause may be put
+    row: str = ""  # the id of its utterance in the script
 
 
 @dataclass

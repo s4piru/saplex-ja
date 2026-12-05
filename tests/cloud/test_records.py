@@ -86,6 +86,40 @@ def test_plan_gives_every_dialogue_a_user_voice_of_the_registry_and_the_agent_ev
     assert len(records.plan(voice_bank.lines(tmp_path, 10**9), REGISTRY, 9)[2]) == 3  # no more than there are
 
 
+def test_plan_gives_a_voice_several_dialogues_and_begins_again_after_the_last_voice(tmp_path):
+    spoken = voice_bank.lines(folder(tmp_path, 9), 10**9)
+    made, cells, dialogues = records.plan(spoken, REGISTRY, 5, first=3, each=2)
+    assert {number: user for number, (user, _) in dialogues.items()} == {
+        "0003": "u001",
+        "0004": "u002",
+        "0005": "u002",
+        "0006": "u000",  # after the third voice the first one again
+        "0007": "u000",
+    }
+    assert [who["id"] for who in made] == ["a000", "u001", "u002", "u000"]
+    found = {cell["voice"]: sorted(row["id"] for row in cell["rows"]) for cell in cells}
+    assert found["u002"] == ["0004-00", "0004-02", "0005-00", "0005-02"] and len(found["a000"]) == 10
+    alone = [row for row in spoken if row["role"] == "agent"]  # sentences that answer nobody: no user is made
+    made, cells, dialogues = records.plan(alone, REGISTRY, 9)
+    assert [who["id"] for who in made] == ["a000"] and [cell["voice"] for cell in cells] == ["a000"]
+    assert dialogues["0004"][0] == "u001" and [row["id"] for row in dialogues["0004"][1]] == ["0004-01", "0004-03"]
+
+
+def test_turns_of_the_agent_alone_follow_a_silent_turn_and_leave_out_what_cannot_be_used(tmp_path):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    alone = [row for row in dialogues["0000"][1] if row["role"] == "agent"]
+    said = records.turns(alone, found, words, spans, read, SPEC)
+    assert [(turn.role, turn.kind, turn.row) for turn in said] == [
+        ("user", "silent", ""),
+        ("agent", "statement", "0000-01"),
+        ("user", "silent", ""),
+        ("agent", "statement", "0000-03"),
+    ]
+    assert said[0].speech == (0.0, 0.5) and len(said[0].pcm) == 12000 and not said[0].pcm.any()
+    *_, found, words, spans = run(tmp_path, wrong=("line/a000/0000-01",))
+    assert [turn.row for turn in records.turns(alone, found, words, spans, read, SPEC)] == ["", "0000-03"]
+
+
 def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
     _, _, dialogues, found, words, spans = run(tmp_path)
     said = records.turns(dialogues["0000"][1], found, words, spans, read, SPEC)
@@ -118,10 +152,10 @@ def test_again_plans_the_failed_rows_with_another_seed(tmp_path):
 def test_build_makes_a_record_of_every_dialogue_with_an_exchange(tmp_path):
     _, _, dialogues, found, words, spans = run(tmp_path, wrong=("line/u001/0001-00",))
     gen = {"audio": "M1-08/run"}
-    made, test, rows, dropped = records.build(
+    made, test, rows, dropped, kept = records.build(
         dialogues, "a000", found, words, spans, read, CFG, SPEC, stream, lambda *pcm: b"fLaC", gen, TOKENS
     )
-    assert dropped == {}
+    assert dropped == {} and kept == ["0000-01", "0000-03"]
     assert rows == [["0000", 2, 2], ["0001", 0, 2]] and len(made) == 1
     one = made[0]
     meta = one["meta"]
@@ -145,12 +179,34 @@ def test_build_makes_a_record_of_every_dialogue_with_an_exchange(tmp_path):
     assert [back["meta"] for back in shards.read_shard(tmp_path / "a.tar")] == [meta]
     half = TOKENS | {3: "三".encode()[:2]}  # a token that ends inside a character: the record is dropped
     pack = lambda *pcm: b""  # noqa: E731
-    *_, dropped = records.build(dialogues, "a000", found, words, spans, read, CFG, SPEC, stream, pack, gen, half)
-    assert dropped == {"d3b-000000": ["its tokens do not spell UTF-8"]}
+    *_, dropped, kept = records.build(dialogues, "a000", found, words, spans, read, CFG, SPEC, stream, pack, gen, half)
+    assert dropped == {"d3b-000000": ["its tokens do not spell UTF-8"]} and kept == []
     items = [["0000-00", "short", "u000", [["not its word"], []]], ["0000-01", "statement", "a000", [[]]]]
     assert records.judged(made, items) == {"late": [0, 3], "set": []}
     items += [["0001-00", "short", "u001", [["not its word"]] * 3]]
     assert records.judged(made, items) == {"late": [0, 3], "set": ["1 of 3 utterances rejected (all), above 5%"]}
+
+
+def test_build_names_a_record_after_its_stage_and_takes_its_split_from_the_user_voice(tmp_path):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    alone = {"0185": ("u185", [row for row in dialogues["0001"][1] if row["role"] == "agent"])}
+    made, _, rows, dropped, kept = records.build(
+        alone, "a000", found, words, spans, read, CFG, SPEC, stream, lambda *pcm: b"", {}, TOKENS, ("talker",)
+    )
+    meta = made[0]["meta"]
+    assert (meta.id, meta.split, meta.stage, meta.user_voice) == ("dtalker-000185", "dev", ["talker"], "u185")
+    assert rows == [["0185", 2, 2]] and dropped == {} and kept == ["0001-01", "0001-03"]
+    assert [event["type"] for event in meta.events] == ["user_turn", "agent_turn"] * 2
+    start, end = meta.events[0]["start_f"], meta.events[1]["first_tok_f"]  # nobody speaks before the sentence
+    assert made[0]["user_codes"][start:end].max() < 100
+    assert [voices.split(name) for name in ("u000", "u179", "u180", "u189", "u190", "u199")] == [
+        "train",
+        "train",
+        "dev",
+        "dev",
+        "sealed",
+        "sealed",
+    ]
 
 
 def test_render_gives_the_numbers_of_the_report():
@@ -185,17 +241,14 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     wrong = [("line/a000/0001-03", "line/u000/0000-02"), ("line/a000/0001-03",), ("line/a000/0001-03",)]
     tries = [heard(*plan, rows, rates, {}, bad) for plan, bad in zip(plans, wrong, strict=True)]
     voices.save(tmp_path / "voices.jsonl", list(REGISTRY.values()))
-    first = Jobs(
-        [
-            {"run": f"run{n}", "clips": clips, "gpu": "NVIDIA L4", "seconds": {"job": 60.0}}
-            for n, (clips, _) in enumerate(tries, 1)
-        ]
-    )
-    second = Jobs([{"rows": found, "seconds": {"job": 20.0}} for _, found in tries])
+    said = [
+        {"run": f"run{n}", "clips": clips, "gpu": "NVIDIA L4", "seconds": {"job": 60.0}}
+        for n, (clips, _) in enumerate(tries, 1)
+    ]
+    listened = [{"rows": found, "seconds": {"job": 20.0}} for _, found in tries]
     passing = ["line/a000/0000-01.wav", "line/a000/0001-01.wav", "line/a000/0000-03.wav"]
-    third = Jobs(
-        [{"rows": [{"file": file, "kana": [], "spans": [[0, 1]]} for file in passing], "seconds": {"job": 10.0}}]
-    )
+    aligned = {"rows": [{"file": file, "kana": [], "spans": [[0, 1]]} for file in passing], "seconds": {"job": 10.0}}
+    first, second, third = Jobs(list(said)), Jobs(list(listened)), Jobs([aligned])
     result = {"rows": [["0000", 2, 2], ["0001", 1, 2]], "frames": [600, 900], "bytes": 3_000_000, "audio": 2_400_000}
     fourth = Job(result | {"same": 2, "seconds": {"job": 30.0}, "device": "NVIDIA L4", "spent": [280.0, 0.0003]})
     jobs = (("synthesize_job", first), ("recognize_job", second), ("second_job", third), ("records_job", fourth))
@@ -205,8 +258,8 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     assert [asked[2:4] for asked in first.asked[1::2]] == plans  # the failing rows again, with the seeds 2 and 3
     assert len(third.asked) == 2  # once: the later tries have no reply that passes
     assert sorted(one["file"] for one in third.asked[1][2]) == sorted(passing)
-    options, (run_id, deadline, asked, agent, by_row, words, spans, items, spent) = fourth.asked
-    assert (options["gpu"], run_id, agent, asked) == ("L4", "run1", "a000", dialogues)
+    options, (run_id, deadline, asked, agent, by_row, words, spans, items, spent, stage) = fourth.asked
+    assert (options["gpu"], run_id, agent, asked, stage) == ("L4", "run1", "a000", dialogues, ["3b"])
     assert set(by_row) == {row["id"] for row in rows} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" and by_row["0000-01"]["passes"]
     assert by_row["0000-02"]["file"] == "run2/line/u000/0000-02.wav" in words
@@ -218,3 +271,22 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     out = capsys.readouterr().out.splitlines()
     assert out[9] == "Run `run1` on `NVIDIA L4`: 280 s for the 8 jobs, $0.08 at list price."
     assert out[13] == "| Dialogues, and records (a dialogue with a usable exchange) | 2, 2 |"
+    # A command that ended early: what its first run left on the volume is not made again.
+    on_volume = {"synthesis": said[0], "recognition": listened[0], "alignment": aligned}
+
+    def stored(run, name):
+        if run != "run1" or name not in on_volume:
+            raise FileNotFoundError(name)
+        return on_volume[name]
+
+    monkeypatch.setattr(script, "stored", stored)
+    for kept in (3, 1):  # with the recognition and the third job, and with the clips alone
+        on_volume = dict(list(on_volume.items())[:kept])
+        later = Jobs(said[1:]), Jobs(listened[int(kept == 3) :]), Jobs([aligned])
+        fourth.asked.clear()
+        for name, job in zip(("synthesize_job", "recognize_job", "second_job"), later, strict=True):
+            monkeypatch.setattr(script, name, job)
+        script.records.info.raw_f(scripts=str(tmp_path), minutes=20, resume="run1")
+        assert [asked[2:4] for asked in later[0].asked[1::2]] == plans[1:]
+        assert len(later[1].asked) == (4 if kept == 3 else 6) and len(later[2].asked) == (0 if kept == 3 else 2)
+        assert fourth.asked[1][4:7] == (by_row, words, spans) and fourth.asked[1][8][0] == 250.0

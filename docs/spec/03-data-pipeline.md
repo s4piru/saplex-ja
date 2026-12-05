@@ -249,7 +249,23 @@ Filtering ASR and evaluation ASR are different systems.
 clip, the energy), `check_record` for a record (grammar, length, and its tokens must spell UTF-8) and
 `check_set` for a set (late tokens, counted by `tokens` and `late` of every `agent_turn` event; leaks, by
 `manifest.check_splits`; rejection rates). Each returns its findings, none if the gate passes. The tone test is
-`shards.read_shard`. `scripts/quality_report.py` prints the tables of a run from its `records.json`.
+`shards.read_shard`. `scripts/quality_report.py` prints the tables of a run from its `records.json`; several
+runs are one set, whose gates it judges over all of them.
+
+## Sets of M1
+
+`scripts/tts_bakeoff.py::records` makes every set from a folder of scripts; a record is named `d<first stage>-<number
+of its script>` and lists the stages that train on it (`--stage`).
+
+| Set | Scripts | Records |
+|---|---|---|
+| Dialogues, `3b` | `generate_text.py::generate`: 4 to 8 exchanges | one user voice a dialogue |
+| Single turns, `1b,2,3a` | `generate --single`: one question and the thinker's answer | `--each 23`: 23 questions after one another for a user voice. Stage 1b takes the question's audio and the ids of the answer as the teacher's answer, stages 2 and 3a the whole record (`docs/decisions/0036-single-turn-set.md`) |
+| Coverage sentences, `talker` | `make_coverage.py::text`: 8 sentences a script, the agent alone | before every sentence a user's turn of 0.5 s in which nobody speaks; a sentence that fails its gates is left out and the rest of its script stays |
+
+The user voices take the dialogues in the order of the registry and begin again after the last one. The number of
+the user voice gives the split (`voices.split`): below `u180` train, `u180` to `u189` dev, `u190` and above sealed,
+which are 157, 10 and 33 of the 200 voices (`docs/decisions/0039-splits-as-built.md`). A record without a user's speech has the voice that its number gives it, for its split alone.
 
 ## Manifest and rights register
 
@@ -280,7 +296,8 @@ class Rights:  # one row of the rights register: one asset
 
 Splits are by group: no speaker, no script family and no parent has records in two splits.
 
-- **Speaker**: who is heard on the user channel, a designed voice (its voice id) or the speaker of a recording.
+- **Speaker**: who is heard on the user channel, a designed voice (its voice id) or the speaker of a recording;
+  the id of a designed voice gives the split ("Sets of M1").
   The voice of the agent is no group: it is the one voice of the product (two at most) and speaks in every split
   (`docs/decisions/0026-split-groups.md`).
 - **Script family**: the scripts that share written text: a script, the minimal pairs with its opening, the

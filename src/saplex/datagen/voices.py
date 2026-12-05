@@ -28,6 +28,17 @@ TONES = ("高めの明るい声", "低めの落ち着いた声", "やわらか�
 TEMPOS = ("早口で", "やや早口で", "普通の速さで", "ゆっくりと")
 STEP = 111  # no common factor with the 280 descriptions: a few voices already have every choice among them
 # The bank (design-plan 5.3): 20 items for the agent, 15 for a user.
+# The first user voice of each split. The registry numbers its 200 voices up to u228: 157 are train, 10 dev and
+# 33 sealed (docs/decisions/0039-splits-as-built.md).
+DEV, SEALED = 180, 190
+
+
+def split(name) -> str:
+    """The split of the records in which the user voice `name` speaks (spec 03: splits are by group)."""
+    number = int(name[1:])
+    return "sealed" if number >= SEALED else "dev" if number >= DEV else "train"
+
+
 BACKCHANNELS = {
     "a": "はい ええ うん うんうん はいはい そうですね そうですか そうなんですね なるほど たしかに "
     "へえ ああ おお わかります いいですね そうでしたか ほんとうですね ええええ そうそう ふむふむ".split(),

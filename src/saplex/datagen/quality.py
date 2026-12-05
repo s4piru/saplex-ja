@@ -86,11 +86,12 @@ def rates(items) -> dict:
     return found
 
 
-def check_set(metas, manifest, items) -> list[str]:
-    """What is wrong with a set of records: late tokens, leaks between the splits of `manifest`
-    (`saplex.datagen.manifest.Entry`), and the rejected utterances of `items` (see `rates`). A kind or a voice
-    with fewer than JUDGED utterances is not judged alone: one rejection is more than SLICE of it."""
-    behind, tokens = late(metas)
+def check_set(counted, manifest, items) -> list[str]:
+    """What is wrong with a set of records: late tokens (`counted`: what `late` gives for the records), leaks
+    between the splits of `manifest` (`saplex.datagen.manifest.Entry`), and the rejected utterances of `items`
+    (see `rates`). A kind or a voice with fewer than JUDGED utterances is not judged alone: one rejection is
+    more than SLICE of it."""
+    behind, tokens = counted
     problems = [f"{behind} of {tokens} tokens are more than one frame late"] if behind > LATE * tokens else []
     problems += check_splits(manifest)
     for name, (rejected, count) in rates(items).items():

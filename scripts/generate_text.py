@@ -4,13 +4,15 @@
     modal run scripts/fetch_models.py::verify --minutes 30                      no GPU: the model volume, hashed
     modal run --detach scripts/generate_text.py::generate                       smoke run: 8 dialogues
     modal run --detach scripts/generate_text.py::generate --full --minutes 30   the dry run: 50 dialogues
+    SAPLEX_TASK=M1-10 modal run --detach scripts/generate_text.py::generate --single 4400 --minutes 120
 
 `check` runs the whole job with small random models in place of both and prints its tables. `generate` loads both
 models on one H200. It hashes their small files only, so `verify` comes before it
 (docs/decisions/0009-gpu-jobs-do-not-hash.md). It writes the section "Smoke run" or "Results" of
 `docs/reports/M1-02-textgen.md`; the scripts stay on the volume of the runs, below `M1-02/<run id>/`. `--seed`
 gives another draw. A job ends at its deadline, `--minutes` after the command started, and is attempted once per
-run.
+run. Another task names itself in SAPLEX_TASK: its run is billed to it, lies below its own folder and leaves the
+report alone; `--single` gives it that many scripts of one question and its answer.
 """
 
 import json
@@ -33,6 +35,7 @@ PERSONA = ROOT / "configs" / "persona_ja.txt"
 # One GPU holds both models: 59.1 GiB of the thinker and 58.3 GiB of Gemma, of 139.8 GiB. The weights of each pass
 # through the memory of the host on their way there; the thinker alone peaked at 119.9 GiB (M0-12).
 GPU, CORES, GIB = "H200", 8, 128
+TASK = os.environ.get("SAPLEX_TASK", "M1-02")
 SMOKE, FULL = 8, 50  # dialogues; 8 fill the first batch of a step, whose memory sizes the later batches
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
@@ -43,12 +46,12 @@ image = (
     .uv_pip_install("torch==2.8.0", "transformers==5.12.1", "huggingface_hub==1.14.0", "tokenizers==0.22.2")
     .uv_pip_install("safetensors==0.7.0", "soundfile==0.14.0", "soxr==1.2.0")
     .uv_pip_install("fugashi==1.5.2", "unidic-lite==1.0.8")
-    .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1"})  # no job of this app asks the hub for anything
+    # No job of this app asks the hub for anything. A container imports this file again and reads its task here.
+    .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK})
     .add_local_python_source("saplex")
     .add_local_file(LOCK, "/root/locks/models.json")
 )
-# Another task that needs more scripts names itself: SAPLEX_TASK=M1-09 bills its run to that task.
-app = modal.App("saplex-generate-text", image=image, tags={"task": os.environ.get("SAPLEX_TASK", "M1-02")})
+app = modal.App("saplex-generate-text", image=image, tags={"task": TASK})
 
 
 # `timeout` counts the seconds of one attempt; `generate` replaces it with the minutes it is given.
@@ -61,11 +64,14 @@ app = modal.App("saplex-generate-text", image=image, tags={"task": os.environ.ge
     single_use_containers=True,  # the container ends with the job and bills no idle minute
     volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs},
 )
-def generate_job(run_id: str, deadline: float, persona: str, code: str, count: int, seed: int) -> dict:
-    out = Path(volume.RUNS_MOUNT, "M1-02", run_id)
+def generate_job(
+    run_id: str, deadline: float, persona: str, code: str, count: int, seed: int, single: bool = False
+) -> dict:
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / "attempt", runs.commit)
     volume.check_deadline(deadline)
-    return textgen.run(out, runs.commit, deadline, "/root/locks/models.json", persona, code, count, seed, False)
+    lock = "/root/locks/models.json"
+    return textgen.run(out, runs.commit, deadline, lock, persona, code, count, seed, False, single)
 
 
 # Writes to its own disk only and uses no GPU, so a second attempt costs its own seconds and no marker is needed.
@@ -90,13 +96,15 @@ def check():
 
 
 @app.local_entrypoint()
-def generate(minutes: int = 15, full: bool = False, seed: int = 0):
+def generate(minutes: int = 15, full: bool = False, seed: int = 0, single: int = 0):
     usd = japanese.price(json.loads(PRICES.read_text(encoding="utf-8")), CORES, GIB, GPU)
     report = REPORT.read_text(encoding="utf-8")
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     job = generate_job.with_options(timeout=60 * minutes)
-    call = job.spawn(run_id, time.time() + 60 * minutes, *inputs(), FULL if full else SMOKE, seed)
+    count = single or (FULL if full else SMOKE)
+    call = job.spawn(run_id, time.time() + 60 * minutes, *inputs(), count, seed, bool(single))
     print(f"run {run_id}, function call {call.object_id}, at most ${60 * minutes * usd:.2f}")
-    section = textgen.render(call.get(), usd, None if full else FULL)
+    section = textgen.render(call.get(), usd, None if full or single else FULL)
     print(section)
-    REPORT.write_text(japanese.fill(report, "## Results" if full else "## Smoke run", section), encoding="utf-8")
+    if TASK == "M1-02":
+        REPORT.write_text(japanese.fill(report, "## Results" if full else "## Smoke run", section), encoding="utf-8")

@@ -95,6 +95,11 @@ def test_draw_gives_every_script_its_role_its_topic_and_its_kinds():
     assert all(
         s.persona in prompts.PERSONAS and s.topic in prompts.TOPICS and s.style in prompts.STYLES for s in scripts
     )
+    single = textgen.draw("run", 7, 200, single=True)  # one question each, of the same people about the same things
+    assert {tuple(s.kinds) for s in single} == {("question",)}
+    assert [(s.family, s.persona, s.topic, s.style) for s in single] == [
+        (s.family, s.persona, s.topic, s.style) for s in scripts
+    ]
     kinds = Counter(kind for s in scripts for kind in s.kinds[1:])
     assert set(kinds) == set(prompts.KINDS)
     assert all(abs(100 * kinds[k] / sum(kinds.values()) - share) < 3 for k, (share, _) in prompts.KINDS.items())
@@ -448,7 +453,7 @@ def test_generate_job_takes_its_attempt_before_anything_is_loaded(tmp_path, monk
     deadline = time.time() + 60
     assert script_.generate_job.local("run2", deadline, PERSONA, "abc1234", 8, 3) == {"run": "run2"}
     (out, _, *rest), lock = calls[0], "/root/locks/models.json"
-    assert out == tmp_path / "M1-02" / "run2" and rest == [deadline, lock, PERSONA, "abc1234", 8, 3, False]
+    assert out == tmp_path / "M1-02" / "run2" and rest == [deadline, lock, PERSONA, "abc1234", 8, 3, False, False]
     with pytest.raises(RuntimeError, match="attempted before"):
         script_.generate_job.local("run2", deadline, PERSONA, "abc1234", 8, 3)
     assert len(calls) == 1
@@ -484,10 +489,10 @@ def test_generate_bounds_the_job_and_fills_its_section(full, count, heading, oth
     monkeypatch.setattr(script_, "inputs", lambda: (PERSONA, "abc1234"))
     began = time.time()
     script_.generate.info.raw_f(minutes=30, full=full, seed=3)
-    timeout, (run_id, deadline, persona, code, dialogues, seed) = asked
+    timeout, (run_id, deadline, persona, code, dialogues, seed, single) = asked
     # The timeout of the function is the deadline of the job: the bound of what the run can cost.
     assert timeout == 1800 and began + 1800 <= deadline <= time.time() + 1800
-    assert (persona, code, dialogues, seed) == (PERSONA, "abc1234", count, 3)
+    assert (persona, code, dialogues, seed, single) == (PERSONA, "abc1234", count, 3, False)
     assert re.fullmatch(r"\d{8}T\d{6}Z", run_id)
     assert f"run {run_id}, function call fc-1, at most $3.20\n" in capsys.readouterr().out  # 30 minutes of the H200
 
@@ -498,6 +503,10 @@ def test_generate_bounds_the_job_and_fills_its_section(full, count, heading, oth
     assert "Run `20261204T010203Z` on NVIDIA H200" in section(after, heading)
     assert section(after, other) == section(before, other)
     assert ("the full run (50 dialogues)" in section(after, heading)) != full  # a smoke run ends with its estimate
+    # Another task asks for single questions: its run is not the one of the report.
+    monkeypatch.setattr(script_, "TASK", "M1-10")
+    script_.generate.info.raw_f(minutes=30, single=4400)
+    assert asked[-1][4:] == (4400, 0, True) and report.read_text(encoding="utf-8") == after
 
 
 def test_the_image_of_the_script_installs_the_extras_thinker_and_textgen():

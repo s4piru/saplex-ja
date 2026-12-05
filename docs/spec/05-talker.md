@@ -27,7 +27,13 @@ Rules:
 - **Canonicalizer.** Map tokens unseen in talker training to seen equivalents (punctuation variants, brackets
   to PAD). Refuse a mapping that changes the word or its pronunciation.
 - **Coverage.** Dialogue agent audio plus 15,000 coverage sentences; keep a manifest of word, reading and
-  context, and report measured coverage.
+  context, and report measured coverage. The targets are tokens of the thinker
+  (`docs/decisions/0037-coverage-targets.md`): every kanji of the first level of JIS X 0208 that is a token alone,
+  and every token of several characters with a kanji that the dictionary knows as one word.
+  `saplex.datagen.coverage` asks Gemma 4 31B for a sentence with two targets, in rounds that ask first for what the
+  kept sentences hold least; a sentence passes the filter of a reply and holds one of its targets as a token.
+  `manifest.jsonl` has a row for every target in a sentence (token, word and reading of the dictionary, the
+  sentence); `coverage.render` counts the tokens that the sentences in the records hold once and three times.
 - **Evaluation.** Kana CER via ASR round trip, plus recognition that outputs kana directly (kanji transcripts
   converted to kana can hide misreadings), plus listening for dates, counters and names. Also the frames from the
   first token of a turn to its first sound: the lead says 3, and the released English talker takes 6 (spec 02,
