@@ -9,6 +9,8 @@
 | 3 | Second full training run, re-evaluation, switch-over tests | about $590 |
 
 Total about $1,860 expected ($1,170 to $2,670). GPU hours are projections from the paper, not measurements.
+The gate review of M1 puts the expected total at about $1,990 and tranche 2 at about $930: 12,000 dialogues cost
+$288 at the measured $0.024 an accepted dialogue, where $180 are planned (`docs/reports/M1-gate.md`).
 Hourly prices used (GPU + CPU + memory, no region): H200 $6.39 (8 cores, 128 GiB), B200 $8.89, A100-80 $3.58,
 H100 $5.18, RTX PRO 6000 $4.28, L40S $2.44, L4 $1.06, A10 $1.31 (on the host of the L4, 4 cores and 16 GiB;
 M1b-02 measured the baseline on both, `docs/reports/M1b-02-baseline.md`).
