@@ -43,7 +43,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1b-06 | Web client | M1b-03 | todo | |
 | M1b-07 | Latency and billing measurement | M1b-05, M1b-06 | todo | |
 | M1b-08 | M1b gate review and optional soft launch | M1b-07 | todo | |
-| M2-01 | Thinker wrapper | M1-16 | todo | |
+| M2-01 | Thinker wrapper | M1-16 | done | #91 |
 | M2-02 | Stage 1-2 datasets and losses | M2-01 | todo | |
 | M2-03 | Thinker trainer and checks | M2-02, M1-13 | todo | |
 | M2-04 | Production data generation | M1-16 | todo | |
