@@ -32,7 +32,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1-11 | Pilot dialogues | M1-09 | done | #84 |
 | M1-12 | Talker model | M0-13 | done | #44 |
 | M1-13 | Talker training loop | M1-12, M1-08 | done | #78 |
-| M1-14 | Talker v0 runs | M1-13, M1-10, M1-11 | done | #PRNUM |
+| M1-14 | Talker v0 runs | M1-13, M1-10, M1-11 | done | #87 |
 | M1-15 | Listening viewer | M1-08 | done | #76 |
 | M1-16 | M1 gate review | M1-14 | todo | |
 | M1b-01 | Engine interface and fake engine | M0-01 | done | #25 |
