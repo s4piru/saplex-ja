@@ -28,6 +28,8 @@ that makes the voices and the backchannel bank (task M1-04).
         --count 1150 --each 23 --stage 1b,2,3a --minutes 240                         single turns, the second quarter
     SAPLEX_TASK=M1-10 modal run --detach scripts/tts_bakeoff.py::records --scripts <folder> --count 470
         --stage talker --minutes 240                                                 coverage sentences
+    SAPLEX_TASK=M1-10 modal run --detach scripts/tts_bakeoff.py::records <the same options> --resume <run id>
+                                                                                     go on after a command that ended
 
 `<folder>` holds `scripts/` and `readings.jsonl` of a text generation run (`modal volume get saplex-runs
 M1-02/<run id>`). `bank` writes `configs/voices.jsonl` and `configs/backchannels.json`: the smoke run tries five
@@ -38,7 +40,9 @@ voice, has the aligner hear each for its text and for its reading, and prints th
 `--each` after one another for a user voice; docs/spec/03-data-pipeline.md, "Sets of M1"), makes a clip that
 fails its gates (`saplex.datagen.quality`) again in a run of its own, up to three times, and a last job composes
 the dialogues, encodes the two channels with Mimi and writes `shards/000000.tar` and `records.json`, which
-`scripts/quality_report.py` reads (`saplex.cloud.records`).
+`scripts/quality_report.py` reads (`saplex.cloud.records`). `--resume` names the first run of a command with the
+same options that ended early: the clips that it left are not made again (a clip that it did not reach counts as
+a failed try), and neither is what its recognition and its third job left.
 
 `bakeoff` runs two jobs one after the other, `saplex.cloud.tts_bakeoff.synthesize` and `recognize`, and prints the
 tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `<task>/<run id>/`, with
@@ -259,6 +263,14 @@ def stored(run, name) -> dict:
     return json.loads(b"".join(runs.read_file(f"{TASK}/{run}/{name}.json")))
 
 
+def left(run, name):
+    """What `stored` returns, or nothing if the run has no such file."""
+    try:
+        return stored(run, name)
+    except FileNotFoundError:
+        return None
+
+
 def show(rows, made, heard, usd):
     """Print the tables of a run, with the time and the cost of the whole matrix if the run was a smaller one."""
     found = tts_bakeoff.tabulate(rows, made["clips"], heard["rows"])
@@ -352,6 +364,7 @@ def records(
     first: int = 0,
     each: int = 1,
     stage: str = "3b",
+    resume: str = "",
 ):
     if TASK == "M1-03":
         sys.exit("the records are task M1-08: run it with SAPLEX_TASK=M1-08")
@@ -362,13 +375,18 @@ def records(
     agent, speaker = made[0]["id"], {row["id"]: cell["voice"] for cell in cells for row in cell["rows"]}
     by_row, words, spans, tried, jobs = {}, {}, {}, {}, []
     for seed in range(1, quality.TRIES + 1):  # a clip that fails its gates is made again with the next seed
-        started = time.time()
-        clips, heard, usd = both(rows, made, cells, gpu, batch, minutes)
+        started, old = time.time(), resume if seed == 1 else ""
+        if old:
+            clips, usd = stored(old, "synthesis"), host(gpu, 60)[1]
+            heard = left(old, "recognition") or hear(rows, clips, gpu, batch, started + 60 * minutes)[0]
+        else:
+            clips, heard, usd = both(rows, made, cells, gpu, batch, minutes)
         found = [clip for clip in tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"]) if clip["cell"] == "line"]
         passed = [clip for clip in found if clip["passes"]]
         jobs += [clips, heard]
         if any(clip["voice"] == agent for clip in passed):
-            jobs.append(again(replies, passed, clips["run"], gpu, batch, started + 60 * minutes))
+            aligned = old and left(old, "alignment")
+            jobs.append(aligned or again(replies, passed, clips["run"], gpu, batch, started + 60 * minutes))
             spans |= {f"{clips['run']}/{row['file']}": row["spans"] for row in jobs[-1]["rows"]}
         words |= {f"{clips['run']}/{row['file']}": row["words"] for row in heard["rows"]}
         problems = {clip["row"]: clip for clip in found}

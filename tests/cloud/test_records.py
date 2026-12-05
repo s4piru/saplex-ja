@@ -241,17 +241,14 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     wrong = [("line/a000/0001-03", "line/u000/0000-02"), ("line/a000/0001-03",), ("line/a000/0001-03",)]
     tries = [heard(*plan, rows, rates, {}, bad) for plan, bad in zip(plans, wrong, strict=True)]
     voices.save(tmp_path / "voices.jsonl", list(REGISTRY.values()))
-    first = Jobs(
-        [
-            {"run": f"run{n}", "clips": clips, "gpu": "NVIDIA L4", "seconds": {"job": 60.0}}
-            for n, (clips, _) in enumerate(tries, 1)
-        ]
-    )
-    second = Jobs([{"rows": found, "seconds": {"job": 20.0}} for _, found in tries])
+    said = [
+        {"run": f"run{n}", "clips": clips, "gpu": "NVIDIA L4", "seconds": {"job": 60.0}}
+        for n, (clips, _) in enumerate(tries, 1)
+    ]
+    listened = [{"rows": found, "seconds": {"job": 20.0}} for _, found in tries]
     passing = ["line/a000/0000-01.wav", "line/a000/0001-01.wav", "line/a000/0000-03.wav"]
-    third = Jobs(
-        [{"rows": [{"file": file, "kana": [], "spans": [[0, 1]]} for file in passing], "seconds": {"job": 10.0}}]
-    )
+    aligned = {"rows": [{"file": file, "kana": [], "spans": [[0, 1]]} for file in passing], "seconds": {"job": 10.0}}
+    first, second, third = Jobs(list(said)), Jobs(list(listened)), Jobs([aligned])
     result = {"rows": [["0000", 2, 2], ["0001", 1, 2]], "frames": [600, 900], "bytes": 3_000_000, "audio": 2_400_000}
     fourth = Job(result | {"same": 2, "seconds": {"job": 30.0}, "device": "NVIDIA L4", "spent": [280.0, 0.0003]})
     jobs = (("synthesize_job", first), ("recognize_job", second), ("second_job", third), ("records_job", fourth))
@@ -274,3 +271,22 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     out = capsys.readouterr().out.splitlines()
     assert out[9] == "Run `run1` on `NVIDIA L4`: 280 s for the 8 jobs, $0.08 at list price."
     assert out[13] == "| Dialogues, and records (a dialogue with a usable exchange) | 2, 2 |"
+    # A command that ended early: what its first run left on the volume is not made again.
+    on_volume = {"synthesis": said[0], "recognition": listened[0], "alignment": aligned}
+
+    def stored(run, name):
+        if run != "run1" or name not in on_volume:
+            raise FileNotFoundError(name)
+        return on_volume[name]
+
+    monkeypatch.setattr(script, "stored", stored)
+    for kept in (3, 1):  # with the recognition and the third job, and with the clips alone
+        on_volume = dict(list(on_volume.items())[:kept])
+        later = Jobs(said[1:]), Jobs(listened[int(kept == 3) :]), Jobs([aligned])
+        fourth.asked.clear()
+        for name, job in zip(("synthesize_job", "recognize_job", "second_job"), later, strict=True):
+            monkeypatch.setattr(script, name, job)
+        script.records.info.raw_f(scripts=str(tmp_path), minutes=20, resume="run1")
+        assert [asked[2:4] for asked in later[0].asked[1::2]] == plans[1:]
+        assert len(later[1].asked) == (4 if kept == 3 else 6) and len(later[2].asked) == (0 if kept == 3 else 2)
+        assert fourth.asked[1][4:7] == (by_row, words, spans) and fourth.asked[1][8][0] == 250.0
