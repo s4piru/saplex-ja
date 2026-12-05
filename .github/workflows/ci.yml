@@ -18,4 +18,5 @@ jobs:
       # fresh clone after `make setup`.
       - run: git submodule update --init
       - run: python -m pip install -e ".[upstream]" --extra-index-url https://download.pytorch.org/whl/cpu
-      - run: pytest -m upstream
+      # With them the tests that need torch alone (the thinker on a tiny backbone).
+      - run: pytest -m "upstream or torch"
