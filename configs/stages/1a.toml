@@ -1,7 +1,8 @@
-# Stage 1a, read-out (docs/spec/04-thinker-training.md, "Stages"). The learning rate is constant.
+# Stage 1a, read-out (docs/spec/04-thinker-training.md, "Stages"). The learning rate is constant. An update has 16
+# windows in four micro-batches: 16 windows of up to 60 s at once do not fit into the memory of an H200.
 steps = 2000
-batch = 16
-accumulate = 1
+batch = 4
+accumulate = 4
 
 [rates]
 adapter = 1e-4

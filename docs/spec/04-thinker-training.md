@@ -97,11 +97,23 @@ go through all examples in passes, each pass in an order drawn with the seed, an
 with the seed and the step, so a run that resumes is the run that never stopped. The loss function of the loop
 back-propagates and returns None for a window without a target: then the step makes no update.
 
-`scripts/train_thinker.py::train --stage 2` runs it on Modal on the records with one turn: the single stream is
-`<|im_start|>system`, the persona, `<|im_start|>user`, `<|audio_start|>`, the frames, `<|audio_end|>`,
-`<|im_start|>assistant`, the turn, and `<|im_end|>` in the place of SS [Inferred]. `--start` gives the run whose
-`model.pt` the stage starts from, `--overfit 32` the first run of a stage (it reports the pause accuracy on its
-examples), `--steps` its pilot.
+`scripts/train_thinker.py::train --stage <1a|1b|2>` runs it on Modal. `--start` gives the run whose `model.pt`
+the stage starts from, `--overfit 32` the first run of a stage (for stage 2 it reports the pause accuracy on its
+examples), `--steps` its pilot. `check` runs every step of the script on a stand-in for the thinker on a CPU.
+
+- 1a reads the windows that `windows` made from Common Voice (`saplex.cloud.commonvoice.windows`: 1 to 12
+  validated clips heard one after the other, 60 s at most, no clip of a speaker of the test or development
+  set; their Mimi codes and sentences lie on the private data volume, the archive and the clips do not). The
+  stream is `Transcribe the speech to text.`, `Speech:`, the frames, `Text:`, the sentences, `<|im_end|>`.
+- 1b and 2 read the records with one turn of the split `train`. Their stream is `<|im_start|>system`, the
+  persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE, `<|audio_end|>`,
+  `<|im_start|>assistant`, then for 1b the answer of the record and `<|im_end|>`, for 2 the turn with
+  `<|im_end|>` in the place of SS [Inferred]. The teacher of 1b is the same LLM through its own ear on the same
+  audio at 16 kHz (`saplex.cloud.japanese.heard_logits`), computed at every step.
+- `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches. In
+  `answer` the thinker itself says whether two answers say the same thing, and the audio of the next question
+  is the negative control.
+- The frozen LLM stays in evaluation mode while its trained parts train (`Thinker.train`).
 
 ## Checks built into the trainer
 

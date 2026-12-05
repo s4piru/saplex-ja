@@ -11,7 +11,9 @@
 
 `windows` downloads the archive of Common Voice once more and keeps, below `windows/<run id>/` on the private data
 volume, the Mimi codes and the sentences of clips heard one after the other (`saplex.cloud.commonvoice.windows`),
-and those of the clips of the probe as the test set. The archive and the clips stay in the container.
+and those of the clips of the probe as the test set. The archive and the clips stay in the container. A start
+that the provider takes away is started again by the provider, three times at most: each start spends a
+download and goes on from the codes that the one before kept.
 
 `train` trains a stage with the settings of `configs/stages/<stage>.toml`: 1a on the windows, 1b and 2 on the
 records of the split `train` with one turn of the agent in the shards of the folders of `--data` on the volume of
@@ -34,6 +36,7 @@ import json
 import os
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import modal
@@ -52,6 +55,7 @@ EAR = ("Transcribe the speech to text.\nSpeech:", "\nText:")  # around the audio
 SAME = "Do these two replies to one question say the same thing? Answer yes or no.\nFirst: {}\nSecond: {}"
 CORES, GIB = 8, 96  # the 59 GiB of the thinker's weights pass through the memory of the host
 BATCH = 16  # windows in one call of the codec, and clips in one batch of `hear`
+PART, TRIES = 50, 3  # calls of the codec between two saves of `windows`, and the starts that a run of it may have
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
 runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
@@ -261,6 +265,28 @@ def own_prompts(questions, counts) -> list[list[int]]:
     return made
 
 
+def parts(folder, name) -> dict:
+    """The codes that earlier starts of a run of `windows` kept for the windows `name`, by the number of the
+    window."""
+    import numpy as np
+
+    codes = {}
+    for file in sorted(Path(folder).glob(f"{name}-part-*.npz")):
+        part = np.load(file)
+        ends = part["ends"].tolist()
+        codes |= {int(i): part["codes"][a:b] for i, a, b in zip(part["index"], [0, *ends[:-1]], ends, strict=True)}
+    return codes
+
+
+def keep_part(folder, name, tag, made):
+    """Keep the codes `made` (by the number of the window) as the part `tag` of the windows `name`."""
+    import numpy as np
+
+    index, codes = list(made), list(made.values())
+    ends = np.cumsum([len(one) for one in codes])
+    np.savez(Path(folder, f"{name}-part-{tag}.npz"), index=index, codes=np.concatenate(codes), ends=ends)
+
+
 def loaded(stand_in, start=""):
     """The thinker with its trained parts (those of the run `start`, if one is named), its tokenizer and its
     feature extractor."""
@@ -374,7 +400,10 @@ def windows_job(run_id: str, deadline: float, count: int, most: int, seed: int) 
 
     began = time.time()
     out = Path(commonvoice.WINDOWS, run_id)
-    volume.claim(out / "attempt", data.commit)  # before the request that spends a download
+    start = len(list(out.glob("attempt-*")))  # a start that the provider took away goes on from the parts it kept
+    if start >= TRIES:
+        raise RuntimeError(f"{out} was started {start} times and is not started again")
+    volume.claim(out / f"attempt-{start}", data.commit)  # before the request that spends a download
     file = volume.snapshot(encode.REPO) / encode.FILE
     volume.verify("/root/locks/models.json", {"of the codec": {str(file.relative_to(volume.MOUNT))}.__contains__})
     archive = Path(tempfile.mkdtemp(), "archive.tar.gz")
@@ -385,35 +414,50 @@ def windows_job(run_id: str, deadline: float, count: int, most: int, seed: int) 
     durations = {row["clip"]: int(row["duration[ms]"]) for row in tables["clip_durations.tsv"]}
     held = tables["test.tsv"] + tables["dev.tsv"]
     chosen = commonvoice.windows(tables["validated.tsv"], held, durations, count, most, f"M2-05:{seed}")
+    print(f"{len(tables['validated.tsv'])} validated rows, {len(chosen)} windows after {time.time() - began:.0f} s")
     clips = commonvoice.read_members(archive, {clip["path"] for window in chosen for clip in window})
     archive.unlink()
-    chosen = [window for window in chosen if all(clip["path"] in clips for clip in window)]
+    whole = [all(clip["path"] in clips for clip in window) for window in chosen]  # the same choice at every start
     fetched = time.time()
+    print(f"{len(clips)} clips, {sum(whole)} whole windows after {fetched - began:.0f} s")
     mimi = loaders.get_mimi(str(file), device="cuda")
     mimi.set_num_codebooks(encode.CODEBOOKS)
+    pool = ThreadPoolExecutor(4)
 
     def wave(blobs):
         """The clips `blobs` one after the other at the rate of the codec, filled up to whole frames."""
-        parts = []
+        heard = []
         for blob in blobs:
             samples, rate = soundfile.read(io.BytesIO(blob), dtype="float32", always_2d=True)
-            parts.append(soxr.resample(samples.mean(axis=1), rate, encode.RATE))
-        joined = np.concatenate(parts)
+            heard.append(soxr.resample(samples.mean(axis=1), rate, encode.RATE))
+        joined = np.concatenate(heard)
         return np.pad(joined, (0, -len(joined) % encode.SAMPLES))
 
     def keep(name, sets, texts):
-        """Write the codes of the windows `sets` (the clips of each) and their sentences; the longest go first
-        into the codec, so the windows of one call are of one length."""
-        order = sorted(range(len(sets)), key=lambda index: -sum(len(blob) for blob in sets[index]))
-        codes = [None] * len(sets)
-        for at in range(0, len(order), BATCH):
-            volume.check_deadline(deadline)
-            part = order[at : at + BATCH]
-            for index, made in zip(part, encode.encode_many(mimi, [wave(sets[i]) for i in part], "cuda"), strict=True):
-                codes[index] = made
-        np.savez(out / f"{name}.npz", codes=np.concatenate(codes), ends=np.cumsum([len(one) for one in codes]))
-        (out / f"{name}.json").write_text(json.dumps(texts, ensure_ascii=False), encoding="utf-8")
-        return sum(map(len, codes))
+        """Write the codes of the windows `sets` (the clips of each; None for a window that is left out) and
+        their sentences. The longest go first into the codec, so the windows of one call are of one length;
+        every PART calls what was made is kept, and a later start does not make it again."""
+        codes = parts(out, name)
+        todo = [index for index, blobs in enumerate(sets) if blobs and index not in codes]
+        todo.sort(key=lambda index: -sum(len(blob) for blob in sets[index]))
+        for at in range(0, len(todo), PART * BATCH):
+            made = {}
+            for first in range(at, min(at + PART * BATCH, len(todo)), BATCH):
+                volume.check_deadline(deadline)
+                rows = todo[first : first + BATCH]
+                waves = list(pool.map(wave, [sets[index] for index in rows]))
+                made |= dict(zip(rows, encode.encode_many(mimi, waves, "cuda"), strict=True))
+            keep_part(out, name, f"{start}-{at:06d}", made)
+            data.commit()
+            codes |= made
+            print(f"{name}: {len(codes)} windows after {time.time() - began:.0f} s")
+        order = sorted(codes)
+        ends = np.cumsum([len(codes[index]) for index in order])
+        np.savez(out / f"{name}.npz", codes=np.concatenate([codes[index] for index in order]), ends=ends)
+        (out / f"{name}.json").write_text(json.dumps([texts[i] for i in order], ensure_ascii=False), encoding="utf-8")
+        for kept in out.glob(f"{name}-part-*.npz"):
+            kept.unlink()
+        return int(ends[-1])
 
     probe = json.loads(Path(commonvoice.ROOT, "references.json").read_text(encoding="utf-8"))
     tested = sorted(probe)
@@ -425,13 +469,16 @@ def windows_job(run_id: str, deadline: float, count: int, most: int, seed: int) 
         )
     }
     (out / "names.json").write_text(json.dumps(tested), encoding="utf-8")
-    sets = [[clips[clip["path"]] for clip in window] for window in chosen]
+    sets = [
+        [clips[clip["path"]] for clip in window] if kept else None for window, kept in zip(chosen, whole, strict=True)
+    ]
     frames["train"] = keep("train", sets, ["".join(clip["sentence"] for clip in window) for window in chosen])
     data.commit()
     return {
         "run": run_id,
-        "windows": len(chosen),
-        "clips": sum(map(len, chosen)),
+        "starts": start + 1,
+        "windows": sum(whole),
+        "clips": sum(len(window) for window, kept in zip(chosen, whole, strict=True) if kept),
         "validated": len(tables["validated.tsv"]),
         "hours": {name: count * 0.08 / 3600 for name, count in frames.items()},
         "seconds": {"fetch": fetched - began, "encode": time.time() - fetched},

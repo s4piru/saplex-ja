@@ -185,7 +185,7 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         path.stem: tomllib.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "configs/stages").glob("*.toml")
     }
     assert {stage: (s["steps"], s["batch"], s["accumulate"], s["rates"]) for stage, s in read.items()} == {
-        "1a": (2000, 16, 1, {"adapter": 1e-4}),
+        "1a": (2000, 4, 4, {"adapter": 1e-4}),
         "1b": (733, 8, 2, {"adapter": 1e-4}),
         "2": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
     }
@@ -319,6 +319,16 @@ def test_both_ears_write_the_same_clips_and_the_thinker_judges_the_answers(scrip
         and "First: 12\nSecond: 13" in calls[1][0][1]
     )
     assert "Second: 9" in calls[1][0][2] and calls[1][0][3].endswith("Second: 12<|im_end|>\n<|im_start|>assistant\n")
+
+
+def test_the_parts_of_the_windows_come_back_by_the_number_of_their_window(script, tmp_path):
+    first = {7: np.arange(16).reshape(2, 8), 2: np.arange(24).reshape(3, 8) + 100}
+    script.keep_part(tmp_path, "train", "0-000000", first)
+    script.keep_part(tmp_path, "train", "1-000800", {5: np.zeros((1, 8), np.int16)})
+    script.keep_part(tmp_path, "test", "0-000000", {0: np.ones((4, 8), np.int16)})
+    kept = script.parts(tmp_path, "train")
+    assert sorted(kept) == [2, 5, 7] and all(np.array_equal(kept[index], first[index]) for index in first)
+    assert script.parts(tmp_path, "test")[0].shape == (4, 8) and script.parts(tmp_path, "other") == {}
 
 
 def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
