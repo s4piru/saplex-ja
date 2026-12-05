@@ -70,7 +70,7 @@ Standing switches: GPU spending on for every milestone. Models confirmed: Qwen3-
 (Mozilla Data Collective). Upstream English weights: private verification allowed.
 
 Money: keep GPU spend within each task's planned amount and the month's total (`modal billing report`) within
-$90. Before a GPU job that could cross it, stop GPU work and continue with tasks that need no GPU. A spending
+$240. Before a GPU job that could cross it, stop GPU work and continue with tasks that need no GPU. A spending
 tranche opens by itself when the previous gate is approved; this cap is the only limit.
 
 Still the owner's: deploying or opening anything to the internet (pull requests #37 and #47 wait for the owner;
@@ -89,6 +89,8 @@ above; recordings of real people; repository settings; this section.
 - Read narrowly: grep for the section and read that range; never read docs/spec/design-plan.md or a report
   whole. Pipe long output through `tail -n 40`. Wait for a long job with one blocking command, never with
   frequent polling. No subagents unless a task cannot be done without them.
+- Start every Modal job longer than a few minutes with `modal run --detach` and wait on its state in Modal, not
+  on the local process.
 
 ## Commands
 
