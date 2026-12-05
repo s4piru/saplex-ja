@@ -140,7 +140,9 @@ the step alone and fills a shorter example up with PAD, codes of -1 and False.
 
 `saplex.train.loop.train(folder, named, optimizer, steps, batch, loss, seed, manifest, deadline)` is the one loop of
 every model. The learning rate of a group is its starting value times `factor(step, steps)`: a linear warm-up over
-5% of the steps, then half a cosine. It writes `checkpoint.pt` (the step, the trained parameters by name, the
+5% of the steps, then half a cosine (`warm` gives another share, or a constant rate). `loss(batch)` back-propagates
+and returns the value, or None for a batch with nothing to learn from: no update; `clip` cuts the norm of the
+gradient. It writes `checkpoint.pt` (the step, the trained parameters by name, the
 optimizer) every 250 steps, at the end and at the deadline, where it stops and returns the step it reached; called
 again, it goes on from the checkpoint and makes the batch that it would have made, because a batch is a function of
 the seed and the step. It refuses the checkpoint of another seed, number of steps or `manifest` (the hash of the

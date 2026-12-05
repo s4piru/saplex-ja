@@ -88,13 +88,30 @@ Rules (pseudo-code in `design-plan.md` Appendix C.2):
 - Project to the vocabulary only at positions that need it (all-position logits at B 12, T 2,048 are 7.47 GB in
   bf16, per model).
 
+## Trainer
+
+`saplex.train.thinker_train.run` trains a stage over the loop of spec 05 with the settings of
+`configs/stages/<stage>.toml` (`steps`, `batch`, `accumulate`, a learning rate for each group of the stage, and
+`warm` unless the rate is constant). An update is one accumulation window of `thinker_loss.window`; its examples
+go through all examples in passes, each pass in an order drawn with the seed, and the dropout of a step is drawn
+with the seed and the step, so a run that resumes is the run that never stopped. The loss function of the loop
+back-propagates and returns None for a window without a target: then the step makes no update.
+
+`scripts/train_thinker.py::train --stage 2` runs it on Modal on the records with one turn: the single stream is
+`<|im_start|>system`, the persona, `<|im_start|>user`, `<|audio_start|>`, the frames, `<|audio_end|>`,
+`<|im_start|>assistant`, the turn, and `<|im_end|>` in the place of SS [Inferred]. `--start` gives the run whose
+`model.pt` the stage starts from, `--overfit 32` the first run of a stage (it reports the pause accuracy on its
+examples), `--steps` its pilot.
+
 ## Checks built into the trainer
 
 - Freeze verification: optimizer parameter groups list exactly the trainable names of the stage, and frozen
   parameters have no gradient after a backward pass.
-- Causality: rewriting inputs after a random frame leaves earlier logits unchanged; streaming equals
-  teacher-forced replay.
-- State reset between examples: KV cache, codec state, grammar state.
+- Both of the above are `check_frozen`, after every backward pass, with the rows of SS and SE in stage 2.
+- Causality: rewriting inputs after a random frame leaves earlier logits unchanged (`check_causal`, before the
+  first step of a run); streaming equals teacher-forced replay.
+- State reset between examples: KV cache, codec state, grammar state. The trainer has none of them: a step is one
+  teacher-forced pass without a cache. Streaming and its state are checked where the engine is (M2-07).
 - `proj = [0, I]` makes the user-audio contribution vanish (the paper's failure case, kept as a test).
 - 1a gate: character error rate through the new ear at most 5 points worse than the original ear. The reference
   set is the 200 Common Voice clips of `docs/reports/M0-12-clips.json` without the seven under `excluded`, whose

@@ -125,7 +125,9 @@ def run(out, lm, records, prefixes, steps, size, seed, deadline, sample) -> dict
 
     def cast(batch):
         with torch.autocast(lm.device.type, torch.bfloat16, enabled=lm.device.type == "cuda"):
-            return loss(lm, batch)
+            value = loss(lm, batch)
+        value.backward()
+        return value.item()
 
     lines = sorted(f"{one['meta'].id} {one['meta'].frames} {one['meta'].agent_voice}" for one in records)
     manifest = hashlib.sha256("\n".join(lines).encode()).hexdigest()
