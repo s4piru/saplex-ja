@@ -31,11 +31,11 @@ def train(folder, named, optimizer, steps, batch, loss, seed, manifest, deadline
     learning rate that `factor` scales. `batch(step)` gives the batch of a step, a function of the step and of
     `seed` alone, and `loss(batch)` its loss. `folder/checkpoint.pt` is written every `every` steps, at the end
     and at the deadline, and `hook(step)` is called after each of the first two (the samples for listening);
-    `folder/log.jsonl` gets one line for each checkpoint: the step and the mean loss since the one before. A
-    checkpoint in `folder` is taken up, unless it was made with another `seed`, `manifest` (the hash of the data)
-    or `steps`: ValueError.
+    `folder/log.jsonl` gets one line for each checkpoint: the step, and of the steps since the one before the mean
+    loss and the mean seconds from the start of a step to the start of the next. A checkpoint in `folder` is taken
+    up, unless it was made with another `seed`, `manifest` (the hash of the data) or `steps`: ValueError.
     """
-    folder, step, losses = Path(folder), 0, []
+    folder, step, losses, began = Path(folder), 0, [], []
     folder.mkdir(parents=True, exist_ok=True)
     run = {"seed": seed, "manifest": manifest, "steps": steps}
     for group in optimizer.param_groups:
@@ -56,13 +56,17 @@ def train(folder, named, optimizer, steps, batch, loss, seed, manifest, deadline
         os.replace(folder / "checkpoint.tmp", folder / "checkpoint.pt")  # a checkpoint is whole or the old one
         if losses:
             with (folder / "log.jsonl").open("a", encoding="utf-8") as log:
-                log.write(json.dumps({"step": step, "loss": sum(losses) / len(losses)}) + "\n")
+                pace = (began[-1] - began[0]) / max(1, len(began) - 1)
+                log.write(json.dumps({"step": step, "loss": sum(losses) / len(losses), "seconds": pace}) + "\n")
             losses.clear()
+            began.clear()
 
     while step < steps:
-        if time.time() > deadline:
+        now = time.time()
+        if now > deadline:
             save()
             break
+        began.append(now)
         for group in optimizer.param_groups:
             group["lr"] = group["initial_lr"] * factor(step, steps)
         value = loss(batch(step))

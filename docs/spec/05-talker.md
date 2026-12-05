@@ -45,7 +45,8 @@ Rules:
   pair, the budgets of that section stand in (`docs/decisions/0019-talker-d-memory.md`).
 
 Training (starting values): batch 4, cosine, 5% warm-up, 96 s crops; D: projections and control rows only for
-500 to 1,000 steps at 2e-4, then LoRA 2e-5 and projections 1e-4; A to C: 1e-4. Listen to free-running
+500 to 1,000 steps at 2e-4, then LoRA 2e-5 and projections 1e-4; A to C: 1e-4. Talker v0 is D after 500 and
+6,000 steps (`docs/decisions/0002-talker-candidate.md`). Listen to free-running
 samples every 250 steps (teacher-forced loss misses collapse into silence). Loss: mean cross-entropy over the
 8 codebooks, excluding the voice prompt, the spacer and audio before the first word.
 
@@ -143,14 +144,29 @@ every model. The learning rate of a group is its starting value times `factor(st
 optimizer) every 250 steps, at the end and at the deadline, where it stops and returns the step it reached; called
 again, it goes on from the checkpoint and makes the batch that it would have made, because a batch is a function of
 the seed and the step. It refuses the checkpoint of another seed, number of steps or `manifest` (the hash of the
-data). A hook is called at every checkpoint, and `log.jsonl` gets the mean loss since the one before. A step that
+data). A hook is called at every checkpoint, and `log.jsonl` gets the mean loss and the mean seconds of a step since the
+one before. A step that
 fails is not tried again.
 
 `scripts/train_talker.py::train` runs the two phases below with it on the records of a folder of shards: AdamW
 over the parameters of `trainable_parameters` alone (`optimizer`), the starting rates of the table at the top, and
 at every checkpoint a sample of `speak` for the first record, decoded to `samples/<phase>-<step>.wav`. It makes
 the list of matched tokens for `talker` (`pairs`) from the thinker's vocabulary and the SentencePiece model of
-LLM-jp-Moshi-v1.
+LLM-jp-Moshi-v1. The weights are trained in float32 with the forward pass in bf16: the checkpoint is in bf16, in
+which a weight does not take an update of a ten-thousandth of its size.
+
+`::prepare` makes the folders that `train` and `evaluate` read, `train` and `dev`: the records of these splits in
+the runs it is given, without their audio, and `prefixes.json`. A prefix is `talker_data.prompt` of the reference
+clip of the agent's voice and the stream of its transcript (the aligner hears the clip for its reading, as for a
+reply), encoded in one stream of the codec.
+
+`::evaluate` lets the trained candidate of a run, in bf16 and D with its LoRA merged, say records of the folder
+`dev` from their start (1,200 frames at most) and writes `evaluation.json`. `saplex.train.talker_eval` cuts the
+fed stream at every SE into turns and gives each turn the kana CER of what Qwen3-ASR hears between its frames
+(both sides read by the dictionary, digits as the number they write) and the frames from its first word piece to
+the first frame above -40 dBFS; a turn without such a frame is silent. The same numbers of the record's own codes,
+decoded, stand beside them: what the recognizer and the measure give the audio that the talker was trained on.
+The step time and the memory of the candidate alone are those of `talker_bench.frame_times`.
 
 ## Training phases
 

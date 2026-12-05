@@ -10,6 +10,19 @@ import numpy as np
 
 PROMPT, SPACER = 60, 12  # frames of the voice prompt and of the silence after it
 CROP = 1200  # frames of a record in one example: 96 s
+SAMPLES = 1920  # of one frame at 24 kHz
+
+
+def prompt(fed, clip, pcm, spec) -> tuple[list[int], np.ndarray]:
+    """The fed tokens of a prefix and the samples that the codec encodes for it. `pcm` is the reference clip of
+    the voice at 24 kHz and `fed` the stream of its transcript (`saplex.datagen.streams.build_stream`: frame 0 is
+    its SE), in which the clip starts at frame `clip`, before the SE if below 0. The first PROMPT frames of the
+    two, the shorter one filled up with PAD and with silence, and SPACER frames of PAD and silence."""
+    tokens = ([spec.pad] * max(0, -clip) + list(fed) + [spec.pad] * PROMPT)[:PROMPT] + [spec.pad] * SPACER
+    samples, start = np.zeros((PROMPT + SPACER) * SAMPLES, np.float32), max(0, clip) * SAMPLES
+    sound = pcm[: PROMPT * SAMPLES - start]
+    samples[start : start + len(sound)] = sound
+    return tokens, samples
 
 
 def starts(fed, spec) -> list[int]:
