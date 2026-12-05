@@ -51,6 +51,23 @@ authors' code does, so a LoRA weight is saved as `lora.model.layers.<n>.self_att
 AdamW, betas (0.9, 0.95), no weight decay, gradient clip 1.0. Backbone bf16; `proj`, `pin`, `pout` fp32.
 GPU-hour figures in the plan are projections; measure seconds per step on the first 100 to 200 steps.
 
+## Layouts of one stream (stages 1a, 1b and 2) [Inferred]
+
+`saplex.train.thinker_data` makes an example as one sequence of positions, each a token or a frame of the user's
+audio (`ids`, `codes`, `audio`, `targets`); `saplex.train.thinker_loss.inputs` reads a frame through the audio
+adapter and a token through `embed`, with no `proj`. A position predicts its target from what stands before it.
+
+| Stage | Sequence (`spoken`, `single_turn`) | Targets |
+|---|---|---|
+| 1a | head, the frames of the window, tail, the transcript | the transcript and the token that ends it |
+| 1b, student | head, the frames of the question, tail, the teacher's answer | the answer and its end; the teacher reads the same tokens with the placeholders of its own ear in the place of the frames |
+| 2 | head (the system turn and the start of the user's), every frame before the SE, tail (the end of the user's turn and the start of the assistant's), the fed stream from the frame after the SE to the frame before the SS | the label stream of the same frames, shifted by one, then the token that ends a turn in the place of SS; SE and SS are no targets (their rows train from 3a on) |
+
+The head and the tail are token ids that the job makes with the thinker's tokenizer. `thinker_loss`: `nll` and
+`distill` (tau^2 KL at tau 1.5, no gradient to the teacher) give sums; `window` counts the targets of every
+micro-batch of an accumulation window first, back-propagates each sum over that count, and returns None without
+back-propagating if the window has no target, so the caller makes no update.
+
 ## Loss (stage 3 onward)
 
 ```
