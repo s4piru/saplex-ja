@@ -264,7 +264,7 @@ def dialogues(scripts, persona, tokens, tok, gtok, write, known=None, seed=None)
         asked = [script for script, _ in cut if len(script.turns) > reply + 1]
         told = [[(turn.role, turn.display) for turn in as_heard(script, tokens)] for script in asked]
         asks = [prompts.judge(said[:reply] + [("agent", said[reply][1] + "…")], said[reply + 1 :]) for said in told]
-        rows = write("judge", [simulator_ids(gtok, messages) for messages in asks])
+        rows = write("judge", [simulator_ids(gtok, messages) for messages in asks]) if asks else []
         said = ["はい" in gtok.decode(row, skip_special_tokens=True) for row in rows]
         fits = dict(zip(map(id, asked), said, strict=True))
         for script, short in cut:

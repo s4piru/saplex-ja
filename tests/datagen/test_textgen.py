@@ -74,6 +74,7 @@ class Models:
         self.rows, self.asked = {"user": list(user), "agent": list(agent)}, []
 
     def __call__(self, step, prompts_):
+        assert prompts_  # a model is not called for nothing
         self.asked.append((step, prompts_))
         if step != "reading":
             return [self.rows[step].pop(0) for _ in prompts_]
