@@ -238,6 +238,35 @@ def script(monkeypatch):
     return script
 
 
+def test_the_turns_of_the_user_are_clips_of_stage_1a_with_the_line_before_each_answer_kept(
+    script, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
+    (tmp_path / "M/audio").mkdir(parents=True)
+    (tmp_path / "M/text/scripts").mkdir(parents=True)
+    kept = {"kept": ["0007-01", "0007-03", "0012-01"]}  # the third exchange of 0007 was not kept
+    (tmp_path / "M/audio/records.json").write_text(json.dumps(kept), encoding="utf-8")
+    for number, lines in (("0007", "abcdef"), ("0012", "gh")):
+        rows = "".join(json.dumps({"display": line}) + "\n" for line in lines)
+        (tmp_path / f"M/text/scripts/text-{number}.jsonl").write_text(rows, encoding="utf-8")
+    codes = np.arange(80).reshape(10, 8)
+    events = [{"type": "user_turn", "start_f": 1, "end_f": 2}, {"type": "agent_turn"}]
+    events += [{"type": "user_turn", "start_f": 5, "end_f": 8}, {"type": "agent_turn"}]
+    records = [
+        {"meta": SimpleNamespace(id="d3b-000007", events=events), "user_codes": codes},
+        {"meta": SimpleNamespace(id="d3b-000012", events=events[:2]), "user_codes": codes + 1},
+    ]
+    monkeypatch.setattr(
+        script, "dialogues", lambda folders, split: records if (folders, split) == (["M/audio"], "train") else []
+    )
+    texts, clips = script.user_turns([("M/audio", "M/text")])
+    assert texts == ["a", "c", "g"] and [len(clip) for clip in clips] == [2, 4, 2]
+    assert np.array_equal(clips[1], codes[5:9]) and np.array_equal(clips[2], codes[1:3] + 1)
+    records[1]["meta"].events += events[2:]  # two turns of the user, one line kept
+    with pytest.raises(ValueError):
+        script.user_turns([("M/audio", "M/text")])
+
+
 def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_overfit(script, tmp_path, monkeypatch):
     records, commits = [turn(index) for index in range(40)], []
     settings, late = SETTINGS | {"steps": 5}, time.time() + 600

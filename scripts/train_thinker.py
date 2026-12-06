@@ -2,6 +2,7 @@
 
     modal run --detach scripts/train_thinker.py::check                    every step below on a stand-in, on a CPU
     modal run --detach scripts/train_thinker.py::windows                  the windows of stage 1a from Common Voice
+    modal run --detach scripts/train_thinker.py::turns --data M2-04/<audio run id>=M2-04/<text run id>,...
     modal run --detach scripts/train_thinker.py::train --stage 1a --data <windows run id> --overfit 32 --steps 200
     modal run --detach scripts/train_thinker.py::train --stage 1b --data M1-10/<run id>,... --start M2-05/<run id>
     modal run --detach scripts/train_thinker.py::train --stage 2 --data M1-10/<run id>,... --start M2-05/<run id>
@@ -17,6 +18,10 @@ volume, the Mimi codes and the sentences of clips heard one after the other (`sa
 and those of the clips of the probe as the test set. The archive and the clips stay in the container. A start
 that the provider takes away is started again by the provider, three times at most: each start spends a
 download and goes on from the codes that the one before kept.
+
+`turns` keeps, below `M2-05/<run id>/` on the volume of the runs, the turns of the user in the records of the
+split `train` of audio runs in the format of the windows: the codes of the frames of each turn and its line of the
+script. `train --stage 1a --data <task>/<run id>` trains on them.
 
 `train` trains a stage with the settings of `configs/stages/<stage>.toml`: 1a on the windows, 1b, 2 and 3a on the
 records of the split `train` with one turn of the agent in the shards of the folders of `--data` on the volume of
@@ -140,6 +145,26 @@ def dialogues(folders, split) -> list:
     """The records of the split `split` in the shards of `folders` on the volume of the runs."""
     shards = [shard for folder in folders for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar"))]
     return [one for shard in shards for one in read_shard(shard) if one["meta"].split == split]
+
+
+def user_turns(pairs) -> tuple[list[str], list]:
+    """The turns of the user in the records of the split `train` as clips of stage 1a: the sentence and the codes
+    of each. `pairs` are, on the volume of the runs, the folder of an audio run and that of the text run whose
+    scripts it spoke: `records.json` names the lines that a record kept, the answers of the agent, and the user
+    says the line before each."""
+    texts, codes = [], []
+    for audio, text in pairs:
+        kept = json.loads(Path(volume.RUNS_MOUNT, audio, "records.json").read_text(encoding="utf-8"))["kept"]
+        for record in dialogues([audio], "train"):
+            number = record["meta"].id[-4:]
+            script = Path(volume.RUNS_MOUNT, text, "scripts", f"{Path(text).name}-{number}.jsonl")
+            lines = [json.loads(line)["display"] for line in script.read_text(encoding="utf-8").splitlines()]
+            said = [lines[int(name[5:]) - 1] for name in kept if name[:4] == number]
+            turns = [event for event in record["meta"].events if event["type"] == "user_turn"]
+            for event, line in zip(turns, said, strict=True):
+                texts.append(line)
+                codes.append(record["user_codes"][event["start_f"] : event["end_f"] + 1])
+    return texts, codes
 
 
 def single_turns(folders, split) -> list:
@@ -404,7 +429,8 @@ def train_job(
     model, tok, extractor = loaded(False, start)
     records = [] if stage == "1a" else (dialogues if stage == "3b" else single_turns)(where.split(","), "train")
     state = {key: value.detach().clone() for key, value in trainable_state(model).items()}  # the reference of 3a, 3b
-    made = staged(stage, records, Path(commonvoice.WINDOWS, where), tok, extractor, persona, settings, state)
+    windows = Path(volume.RUNS_MOUNT if "/" in where else commonvoice.WINDOWS, where)  # of `turns`, or of `windows`
+    made = staged(stage, records, windows, tok, extractor, persona, settings, state)
     loaded_at = time.time()
     result = run(out, model, stage, settings, made, overfit, seed, deadline, runs.commit)
     if result["reached"] == settings["steps"]:
@@ -590,6 +616,19 @@ def windows_job(run_id: str, deadline: float, count: int, most: int, seed: int) 
 
 
 @app.function(**HOST | {"cpu": 4, "memory": 1024 * 16})
+def turns_job(run_id: str, pairs: list) -> dict:
+    import numpy as np
+
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    texts, codes = user_turns(pairs)
+    out.mkdir(parents=True)
+    np.savez(out / "train.npz", codes=np.concatenate(codes), ends=np.cumsum([len(one) for one in codes]))
+    (out / "train.json").write_text(json.dumps(texts, ensure_ascii=False), encoding="utf-8")
+    runs.commit()
+    return {"run": run_id, "turns": len(texts), "frames": sum(len(one) for one in codes)}
+
+
+@app.function(**HOST | {"cpu": 4, "memory": 1024 * 16})
 def check_job() -> dict:
     """Every step of the other jobs on the stand-in for the thinker, with made-up windows and records."""
     import numpy as np
@@ -686,6 +725,13 @@ def windows(count: int = 16000, most: int = 12, seed: int = 0, minutes: int = 18
     job = windows_job.with_options(timeout=60 * minutes)
     result = job.spawn(run_id, time.time() + 60 * minutes, count, most, seed).get()
     print(f"{result}, ${sum(result['seconds'].values()) * usd('L4', 4, 24):.2f}")
+
+
+@app.local_entrypoint()
+def turns(data: str, minutes: int = 60):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    job = turns_job.with_options(timeout=60 * minutes)
+    print(job.spawn(run_id, [pair.split("=") for pair in data.split(",")]).get())
 
 
 @app.local_entrypoint()
