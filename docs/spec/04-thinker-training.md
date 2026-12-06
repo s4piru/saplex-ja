@@ -40,7 +40,7 @@ authors' code does, so a LoRA weight is saved as `lora.model.layers.<n>.self_att
 
 | Run | Input format | Trains | Data | LR | Batch / steps | Loss |
 |---|---|---|---|---|---|---|
-| 1a read-out | transcription prompt + audio + transcript | audio adapter | 18,000 windows | 1e-4 | 16 / 2,000 | transcript NLL |
+| 1a read-out | transcription prompt + audio + transcript | audio adapter | 110,000 clips of Common Voice, one an example (decision 0042; the plan: 18,000 windows) | 1e-4 | 16 in 4 micro-batches / 6,000 | transcript NLL |
 | 1b distill | spoken question -> Japanese answer; same answering prompt for teacher (original ear) and student (new ear) | audio adapter | 4,000 questions | 1e-4 | 8 x 2 acc / 733 | tau^2 KL(teacher, student), tau 1.5, teacher answer positions |
 | 2 pauses | single stream: system + user audio + assistant (fed in, label out) | LoRA, 15 rows | 3,000 single turns | LoRA 1e-4, rows 1e-3 | 8 / 1,125 | CE |
 | 3a transfer | two channels, digital silence outside the question | LoRA, 17 rows; `proj` frozen at [I, I] | same 3,000 | same | 8 / 1,125 | Eq. 9, beta 0.8, ref = stage 2 |
@@ -101,10 +101,12 @@ back-propagates and returns None for a window without a target: then the step ma
 the stage starts from, `--overfit 32` the first run of a stage (for stage 2 it reports the pause accuracy on its
 examples), `--steps` its pilot. `check` runs every step of the script on a stand-in for the thinker on a CPU.
 
-- 1a reads the windows that `windows` made from Common Voice (`saplex.cloud.commonvoice.windows`: 1 to 12
-  validated clips heard one after the other, 60 s at most, no clip of a speaker of the test or development
-  set; their Mimi codes and sentences lie on the private data volume, the archive and the clips do not). The
-  stream is `Transcribe the speech to text.`, `Speech:`, the frames, `Text:`, the sentences, `<|im_end|>`.
+- 1a reads the windows that `windows` made from Common Voice (`saplex.cloud.commonvoice.windows`: validated
+  clips heard one after the other, `--most` of them and 60 s at most, no clip of a speaker of the test or
+  development set; their Mimi codes and sentences lie on the private data volume, the archive and the clips do
+  not). The stream is `Transcribe the speech to text.`, `Speech:`, the frames, `Text:`, the sentences,
+  `<|im_end|>`. It trains on single clips (`--most 1`, run `20261205T215042Z`): on windows of several clips the
+  adapter does not start to hear (decision 0042).
 - 1b and 2 read the records with one turn of the split `train`. Their stream is `<|im_start|>system`, the
   persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE, `<|audio_end|>`,
   `<|im_start|>assistant`, then for 1b the answer of the record and `<|im_end|>`, for 2 the turn with
@@ -132,4 +134,7 @@ examples), `--steps` its pilot. `check` runs every step of the script on a stand
   `docs/reports/M0-12-japanese.md`). A transcript depends on the batch it is written in, so both ears are run on
   the same clips in the same batches.
 - 1b negative control: swapping in another question's audio must sharply lower accuracy.
+- M2-05 measured both: 78 to 83% CER through the new ear, and 54.3% of the answers with the same content (1.4%
+  with the audio of another question). Neither gate is met; stage 2 starts from this ear (decision 0044,
+  `docs/reports/M2-05-ear.md`).
 - After 3b: the model answers facts stated only in the user's audio.

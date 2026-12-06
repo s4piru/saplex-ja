@@ -22,7 +22,8 @@ the runs (1b needs their audio). It writes below `M2-05/<run id>/` (SAPLEX_TASK 
 trained parts in the authors' format. `--start` names the run whose `model.pt` the stage starts from. It ends at
 its deadline, `--minutes` after the command started, with a checkpoint; the same command with `--run` goes on.
 With `--overfit N` only the first N examples are used (for stage 2, `result.json` has the pause accuracy on
-them): the first run of a stage, before its pilot (`--steps`) and its production run.
+them): the first run of a stage, before its pilot (`--steps`) and its production run. `--scale` multiplies the
+learning rates of the stage, and `--longest` keeps the windows of stage 1a of at most so many frames.
 
 `hear` writes the test clips through the new ear and through the thinker's own, in the same batches, and
 `answer` answers the questions of the split `dev` through both ears and through the new ear with the audio of
@@ -96,9 +97,10 @@ def turn_parts(tok, persona) -> tuple[list[int], list[int]]:
     return tok(head).input_ids, tok("<|audio_end|><|im_end|>\n<|im_start|>assistant\n").input_ids
 
 
-def ear(folder, name, tok):
+def ear(folder, name, tok, longest=0):
     """The windows `name` of the folder `folder` as examples of stage 1a: their sentences, and a function from the
-    number of a window to its example; without `written`, to the prompt that its transcript follows."""
+    number of a window to its example; without `written`, to the prompt that its transcript follows. With
+    `longest`, only the windows of at most so many frames."""
     import numpy as np
 
     from saplex.train import thinker_data
@@ -107,12 +109,14 @@ def ear(folder, name, tok):
     stored = np.load(Path(folder, f"{name}.npz"))
     codes, ends = stored["codes"], stored["ends"].tolist()
     starts, head, tail = [0, *ends[:-1]], tok(EAR[0]).input_ids, tok(EAR[1]).input_ids
+    kept = [at for at in range(len(texts)) if not longest or ends[at] - starts[at] <= longest]
 
     def example(index, written=True):
-        ids = tok(texts[index]).input_ids if written else []
-        return thinker_data.spoken(head, codes[starts[index] : ends[index]], tail, [*ids, japanese.END])
+        at = kept[index]
+        ids = tok(texts[at]).input_ids if written else []
+        return thinker_data.spoken(head, codes[starts[at] : ends[at]], tail, [*ids, japanese.END])
 
-    return texts, example
+    return [texts[at] for at in kept], example
 
 
 def single_turns(folders, split) -> list:
@@ -164,13 +168,14 @@ def distilled(model, batch, extractor, head, tail):
     return thinker_loss.distill(student, teacher)
 
 
-def staged(stage, records, windows, tok, extractor, persona):
+def staged(stage, records, windows, tok, extractor, persona, longest=0):
     """The examples of stage `stage`: a line for each (the manifest), the function that makes one, and the
-    summed loss of a micro-batch. `records` are single turns, `windows` the folder of the windows."""
+    summed loss of a micro-batch. `records` are single turns, `windows` the folder of the windows, of which
+    stage 1a takes those of at most `longest` frames if that is not 0."""
     from saplex.train import thinker_data, thinker_train
 
     if stage == "1a":
-        return *ear(windows, "train", tok), thinker_train.nll
+        return *ear(windows, "train", tok, longest), thinker_train.nll
     head, tail = turn_parts(tok, persona)
     lines = [f"{one['meta'].id} {one['meta'].frames}" for one in records]
     if stage == "1b":
@@ -320,7 +325,7 @@ def train_job(
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     model, tok, extractor = loaded(False, start)
     records = [] if stage == "1a" else single_turns(where.split(","), "train")
-    made = staged(stage, records, Path(commonvoice.WINDOWS, where), tok, extractor, persona)
+    made = staged(stage, records, Path(commonvoice.WINDOWS, where), tok, extractor, persona, settings.get("longest", 0))
     loaded_at = time.time()
     result = run(out, model, stage, settings, made, overfit, seed, deadline, runs.commit)
     if result["reached"] == settings["steps"]:
@@ -592,10 +597,15 @@ def train(
     gpu: str = "H200",
     minutes: int = 60,
     run: str = "",
+    scale: float = 1.0,
+    longest: int = 0,
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     settings = tomllib.loads((ROOT / "configs" / "stages" / f"{stage}.toml").read_text(encoding="utf-8"))
     settings["steps"] = steps or settings["steps"]
+    settings["rates"] = {group: scale * rate for group, rate in settings["rates"].items()}
+    if longest:
+        settings["longest"] = longest
     print(f"run {run_id} on {gpu}: at most ${60 * minutes * usd(gpu):.2f} at list price")
     job = train_job.with_options(gpu=gpu, timeout=60 * minutes + 300)  # the deadline ends the job, not the timeout
     result = job.spawn(run_id, time.time() + 60 * minutes, stage, settings, data, start, persona(), overfit, seed).get()
