@@ -1,0 +1,45 @@
+name: ja
+description: >-
+  The thinker after stage 2 (M2-06) and talker v0 (M1-14) for the engine `paper_ja`, half-duplex: one question and
+  one answer a conversation. The files are those of `scripts/run_paper.py::pack` on the volume of the runs.
+  Thinker: the decoding of the authors' default profile, under the content mask. Talker: text lead 3 frames, the
+  prefix of its training as the voice prompt, no canonicalizer, moshi's sampler at temperature 0.8 and top-k 250.
+  No room tone under the user's channel: the stages 1 and 2 heard none.
+thinker:
+  ckpt: /runs/M2-07/20261206T021645Z/checkpoints/thinker/model.pt
+  ckpt_md5: 0dc7cfab2c84100b62e4571523d171db
+  persona: /runs/M2-07/20261206T021645Z/checkpoints/thinker/persona_ja.txt
+  persona_md5: fecb795bd9b6085f9bc14497c4e2a423
+  lora_alloc_rank: null
+  max_cache_len: 4096
+  prefill_micro_batch: 1
+  decode:
+    temperature: 0.0
+    silence_temperature: 0.0
+    speech_temperature: 0.2
+    rep_control: {no_repeat_ngram: 3, rep_penalty: 1.2, rep_window: 24}
+    ss_bias: 0.0
+    se_bias: 0.0
+talker:
+  ckpt: /runs/M2-07/20261206T021645Z/checkpoints/talker/model.safetensors
+  ckpt_md5: 77b4fe438d968d940000edf1b104e642
+  config: /runs/M2-07/20261206T021645Z/data/talker_ja.yaml
+  config_md5: cde6b590edaa3f24a51f34fa8ef9fe54
+  vp_codes: /runs/M2-07/20261206T021645Z/data/vp_codes_ja.npy
+  vp_codes_md5: f9e3d475d8250205599a375be0c68f62
+  vp_text: /runs/M2-07/20261206T021645Z/data/vp_text_ja.npy
+  vp_text_md5: 44a2a76b89181a5e7b7b37ece7d23390
+  layout: train
+  canon_table: /runs/M2-07/20261206T021645Z/data/talker_canon_ja.json
+  canon_md5: 9e47f53cd88894e9f53a7d65067af2e5
+  canon_mode: c1
+  sampler: {noise: legacy, temp: 0.8, top_k: 250, top_p: 0.0}
+  session: persistent
+frontend:
+  floor_bands: []
+  mimi_ring_capacity: 250
+  mimi_cuda_graph: false
+session:
+  cap_frames: 2250
+  seed: 0
+  end_flush_frames: 4

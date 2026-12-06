@@ -11,6 +11,11 @@ import numpy as np
 
 from saplex.stream import IGNORE
 
+# The text before and behind the user's audio in the single stream of the stages 1b and 2: the system turn, with the
+# persona in the place of `{}`, and the start of the user's turn; then its end and the start of the assistant's.
+HEAD = "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n<|audio_start|>"
+TAIL = "<|audio_end|><|im_end|>\n<|im_start|>assistant\n"
+
 
 def spoken(head, codes, tail, written) -> dict:
     """The example of the stages 1a and 1b: the tokens `head`, the frames of the audio with the codes `codes`

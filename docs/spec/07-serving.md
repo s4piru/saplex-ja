@@ -183,8 +183,8 @@ class StepOut:
     kind: str  # content | pause | ss | se | pend | none
 ```
 
-Adapters: `fake` (tests), `llm_jp_moshi` (baseline, M1b), `paper_ja` (M6, wraps the authors' engine with the
-Japanese profile). `start` must leave no state from the previous conversation (a test asserts it). What an engine
+Adapters: `fake` (tests), `llm_jp_moshi` (baseline, M1b), `paper_ja` (offline since M2-07, served in M6: wraps the
+authors' engine with the Japanese profile). `start` must leave no state from the previous conversation (a test asserts it). What an engine
 does slowly once (a compilation, a lazy import, the first step of a kind), it does in `open` or `start`, before the
 relay sends `ready`: the relay gives a slow early step no grace (`docs/decisions/0020-late-frame.md`).
 
@@ -195,6 +195,18 @@ tokens 0 and 3, `<unk>` and `[PAD]`) has no token and the kind `none`. `token_te
 text of a token for display. The model never reads the audio of the first step of a conversation, so `start` runs
 that step: every `step` returns a frame, and the model hears the user from the first frame on
 (`docs/decisions/0011-baseline-first-frame.md`).
+
+`paper_ja` is `PaperJaEngine(profile, base, tokens)`: `profile` is `configs/serve/profile_ja.yaml` in the authors'
+format, with the paths and MD5 of the files that `scripts/run_paper.py::pack` writes; `base` the file of
+`llm-jp/llm-jp-moshi-v1` and the file of Qwen3-Omni with the embedding table, for our talker; `tokens` the bytes
+of the ordinary tokens. It runs in the authors' environment (their package, Python 3.10) on a GPU. The authors'
+session, codec and stepping of the talker are theirs; ours are the talker (candidate D with its trained parts,
+behind the prefix of its training as the voice prompt) and the thinker runner, which samples under the content
+mask. Until a full-duplex thinker is served the runner is half-duplex, one question and one answer a conversation:
+the question ends after 12 quiet frames behind a frame with speech, and the frame in which it ends takes about
+215 ms (`docs/decisions/0046-half-duplex-paper-engine.md`). `open` runs a dry conversation, so that no first step
+of a kind is left for a served one; `start` re-arms the authors' session (about 1 s) and resets the mask and the
+endpoint. `report()` ends the conversation and returns what their session measured of it.
 
 ## Wire protocol v1 (browser <-> relay)
 

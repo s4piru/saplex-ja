@@ -1,16 +1,23 @@
 """Replay a recording through an engine, offline, and write what the engine answers.
 
     python scripts/replay.py --engine fake in.wav out.wav
+    python scripts/replay.py --engine fake --pace --numbers numbers.json a.wav a-out.wav b.wav b-out.wav
 
 in.wav is mono PCM16 at 24 kHz. The engine reads it frame by frame as one conversation, and out.wav gets the audio
 of every step in the same format: both hold the same whole frames (a last part of in.wav shorter than a frame is
-left out). The engine `llm_jp_moshi` needs the extra `moshi`, a GPU with 24 GB and the model volume at /models; it
-runs in the job of scripts/measure_baseline.py.
+left out). More pairs of files are more conversations of the engine, which is opened once. With `--pace` a frame
+is given when it is due, one every frame time; `--numbers` writes how long `open` took and the `stats` of every
+conversation, with what the engine reports of it. The engine `llm_jp_moshi` needs the extra `moshi`, a GPU with
+24 GB and the model volume at /models; it runs in the job of scripts/measure_baseline.py. The engine `paper_ja`
+needs the authors' environment, an H200, the model volume and the files of its profile; it runs in the job of
+scripts/run_paper.py.
 """
 
 import argparse
+import json
 import time
 import wave
+from pathlib import Path
 
 import numpy as np
 
@@ -22,10 +29,20 @@ from saplex.serve.relay import SPEECH_PEAK
 from saplex.text.charset import ALLOWED
 
 SEED = 0  # of every replay
-ENGINES = {
-    "fake": FakeEngine,
-    "llm_jp_moshi": lambda: LlmJpMoshiEngine(volume.snapshot("llm-jp/llm-jp-moshi-v1")),
-}
+MOSHI = "llm-jp/llm-jp-moshi-v1"
+QWEN = ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "model-00001-of-00015.safetensors")  # the shard with the embedding table
+PROFILE = Path(__file__).resolve().parents[1] / "configs" / "serve" / "profile_ja.yaml"
+
+
+def paper_ja():
+    from saplex.cloud import japanese
+    from saplex.serve.engines.paper_ja import PaperJaEngine
+
+    base = {"moshi": volume.snapshot(MOSHI) / "model.safetensors", "qwen": volume.snapshot(QWEN[0]) / QWEN[1]}
+    return PaperJaEngine(PROFILE, base, japanese.vocabulary())
+
+
+ENGINES = {"fake": FakeEngine, "llm_jp_moshi": lambda: LlmJpMoshiEngine(volume.snapshot(MOSHI)), "paper_ja": paper_ja}
 
 
 def read_wav(path):
@@ -46,15 +63,19 @@ def write_wav(path, pcm):
         f.writeframes(np.clip(np.rint(pcm * 32768), -32768, 32767).astype("<i2").tobytes())
 
 
-def replay(engine, pcm, clock=time.perf_counter):
+def replay(engine, pcm, clock=time.perf_counter, pace=False, sleep=time.sleep):
     """One conversation of the open `engine` over the whole frames of `pcm`, with the seed SEED.
 
+    With `pace` frame k is given k frame times after the first, or at once if the steps before it were late.
     Returns what every step gave, and how many seconds every step took by `clock`.
     """
     n = engine.frame_samples
     engine.start(SEED)
     outs, seconds = [], []
+    origin = clock() if pace else None
     for first in range(0, pcm.size - n + 1, n):
+        if pace:
+            sleep(max(0.0, origin + first / SAMPLE_RATE - clock()))
         began = clock()
         outs.append(engine.step(pcm[first : first + n]))
         seconds.append(clock() - began)
@@ -74,9 +95,11 @@ def stats(outs, seconds, token_text):
         "frames": len(outs),
         "step_ms": {
             "mean": float(ms.mean()),
-            **dict(zip(("p50", "p90", "p99"), np.percentile(ms, [50, 90, 99]).tolist(), strict=True)),
+            **dict(zip(("p50", "p90", "p95", "p99"), np.percentile(ms, [50, 90, 95, 99]).tolist(), strict=True)),
             "max": float(ms.max()),
+            "max_frame": int(ms.argmax()),
             "over_80": int((ms > 80).sum()),
+            "over_80_ms": float(np.maximum(ms - 80, 0).sum()),  # the time by which the late steps were late
         },
         "reply": {
             "peak": float(np.abs(reply).max()),
@@ -95,15 +118,26 @@ def stats(outs, seconds, token_text):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Replay a mono PCM16 file at 24 kHz through an engine.")
     parser.add_argument("--engine", choices=list(ENGINES), required=True)
-    parser.add_argument("infile")
-    parser.add_argument("outfile")
+    parser.add_argument("--pace", action="store_true", help="give every frame when it is due")
+    parser.add_argument("--numbers", help="a file for the numbers of the conversations, as JSON")
+    parser.add_argument("files", nargs="+", metavar="in.wav out.wav", help="a recording and the file for its answer")
     args = parser.parse_args(argv)
-    pcm = read_wav(args.infile)
+    if len(args.files) % 2:
+        parser.error("every recording needs a file for its answer")
+    recordings = [read_wav(infile) for infile in args.files[::2]]
     engine = ENGINES[args.engine]()
+    began = time.perf_counter()
     engine.open()
-    outs, _ = replay(engine, pcm)
+    numbers = {"open_seconds": time.perf_counter() - began, "conversations": []}
+    for pcm, outfile in zip(recordings, args.files[1::2], strict=True):
+        outs, seconds = replay(engine, pcm, pace=args.pace)
+        write_wav(outfile, np.array([out.pcm for out in outs], np.float32).ravel())
+        if args.numbers and outs:
+            said = stats(outs, seconds, getattr(engine, "token_text", str))
+            numbers["conversations"].append(said | getattr(engine, "report", dict)())
     engine.close()
-    write_wav(args.outfile, np.array([out.pcm for out in outs], np.float32).ravel())
+    if args.numbers:
+        Path(args.numbers).write_text(json.dumps(numbers, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

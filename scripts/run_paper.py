@@ -1,0 +1,134 @@
+"""Run our thinker and talker through the authors' runtime on one H200 (task M2-07): `saplex.cloud.paper` as jobs.
+
+    modal run scripts/run_paper.py::pack --thinker M2-06/<run id> --talker M1-14/<run id> --voices M1-14/<run id>/train
+    modal run --detach scripts/run_paper.py::main --data M1-10/<run id>,M1-10/<run id> --count 3
+    modal run --detach scripts/run_paper.py::hear --run <run id>
+
+`pack` writes the files of a profile to the volume of the runs, below `<task>/<run id>/`, and prints their paths
+and MD5: they go into `configs/serve/profile_ja.yaml`, which the image of `main` holds. `main` lets the engine
+`paper_ja` answer `--count` spoken questions of the split `dev` of the single turns, each a conversation of
+`--seconds` seconds at real-time pace (`scripts/replay.py --pace`), and writes the questions, the answers and
+`result.json` below `<task>/<run id>/`: the time of the steps, the parts of a step, the memory, the text. `hear`
+adds `heard.json`: what Qwen3-ASR hears in every answer, and the kana of that against the kana of the thinker's text.
+The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
+"""
+
+import json
+import os
+import time
+from pathlib import Path
+
+import modal
+
+from saplex.cloud import paper, upstream, volume
+
+ROOT = Path(__file__).resolve().parents[1]
+TASK = os.environ.get("SAPLEX_TASK", "M2-07")
+GPU, CORES, GIB = "H200", (8, 24), (128, 192)  # the host of the authors' demo (scripts/run_upstream.py)
+REVISION = "import json; print(json.load(open('/locks/code.json'))['third_party/awaken']['revision'])"
+
+models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
+runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
+# The image of scripts/run_upstream.py, layer for layer, with what our engine reads. `scripts/replay.py` looks for
+# the profile two folders above itself, which is the root of the image.
+image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("git", "ffmpeg")
+    .pip_install("uv==0.13.12")
+    .add_local_file(ROOT / "locks" / "code.json", "/locks/code.json", copy=True)
+    .run_commands(
+        "git clone https://github.com/avera-labs/AwakenFullDuplex-Qwen3Omni /opt/awaken",
+        f'git -C /opt/awaken checkout --detach "$(python -c "{REVISION}")"',
+        "cd /opt/awaken && env -u UV_INDEX_URL UV_PYTHON_INSTALL_DIR=/opt/uv-python uv sync --locked",
+    )
+    .env({"SAPLEX_TASK": TASK})
+    .add_local_python_source("saplex", "replay")
+    .add_local_dir(ROOT / "configs" / "serve", "/configs/serve")
+    .add_local_file(ROOT / "configs" / "persona_ja.txt", "/configs/persona_ja.txt")
+)
+# The extras `align` (the recognizer) and `text` (the dictionary behind the kana) of pyproject.toml.
+ears = (
+    modal.Image.debian_slim(python_version="3.12")
+    .uv_pip_install("torch==2.8.0", "qwen-asr==0.0.6", "fugashi>=1.3", "unidic-lite>=1.0.8")
+    .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK})
+    .add_local_python_source("saplex", "replay")
+    .add_local_file(ROOT / "locks" / "models.json", "/root/locks/models.json")
+)
+app = modal.App("saplex-run-paper", image=image, tags={"task": TASK})
+host = {"retries": 0, "timeout": 600, "volumes": {volume.MOUNT: models, volume.RUNS_MOUNT: runs}}
+machine = {"gpu": GPU, "cpu": CORES, "memory": tuple(1024 * gib for gib in GIB), "max_containers": 1}
+
+
+@app.function(**host, cpu=4, memory=1024 * 16)
+def pack_job(run_id: str, deadline: float, thinker: str, talker: str, voices: str) -> dict:
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    files = paper.pack_models(
+        out, thinker, talker, voices, "/configs/persona_ja.txt", "/configs/serve/talker_ja.yaml", deadline
+    )
+    runs.commit()
+    return {str(out / name): md5 for name, md5 in files.items()}
+
+
+@app.function(**host, **machine)
+def answer_job(run_id: str, deadline: float, folders: list, count: int, seconds: float) -> dict:
+    began = time.time()
+    result = paper.measure(Path(volume.RUNS_MOUNT, TASK, run_id), folders, count, seconds, deadline)
+    runs.commit()
+    return result | {"seconds": time.time() - began}
+
+
+@app.function(**host, image=ears, gpu="L4", cpu=4, memory=1024 * 16)
+def hear_job(run: str) -> dict:
+    import numpy as np
+    import replay
+    import torch
+    from qwen_asr import Qwen3ASRModel
+
+    from saplex.cloud import tts_bakeoff
+
+    out = Path(volume.RUNS_MOUNT, TASK, run)
+    rows = json.loads((out / "result.json").read_text(encoding="utf-8"))["rows"]
+    tts_bakeoff.verify("/root/locks/models.json", (tts_bakeoff.ASR,))
+    where = {"dtype": torch.bfloat16, "device_map": "cuda:0"}
+    asr = Qwen3ASRModel.from_pretrained(str(volume.snapshot(tts_bakeoff.ASR)), max_new_tokens=256, **where)
+    clips = []
+    for number, row in enumerate(rows):  # the frames of the answer that sound; the recognizer takes no short clip
+        first, last = row["reply"]["first_loud"] or 0, row["reply"]["last_loud"] or 0
+        pcm = replay.read_wav(out / f"answer{number}.wav")[first * 1920 : (last + 1) * 1920]
+        clips.append((np.pad(pcm, (0, max(0, replay.SAMPLE_RATE - pcm.size))), replay.SAMPLE_RATE))
+    result = paper.compare(rows, [one.text for one in asr.transcribe(audio=clips, language="Japanese")])
+    (out / "heard.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    runs.commit()
+    return result
+
+
+def usd(seconds, cores, gib) -> float:
+    prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
+    return seconds * upstream.rate(prices, GPU, cores, gib)
+
+
+@app.local_entrypoint()
+def pack(thinker: str, talker: str, voices: str, minutes: int = 20):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    job = pack_job.with_options(timeout=60 * minutes)
+    files = job.spawn(run_id, time.time() + 60 * minutes, thinker, talker, voices).get()
+    print(f"run {run_id}")
+    print(json.dumps(files, indent=1))
+
+
+@app.local_entrypoint()
+def main(data: str, count: int = 3, seconds: float = 48.0, minutes: int = 30):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    print(f"run {run_id}: at most ${usd(60 * minutes, CORES[1], GIB[1]):.2f} at list price")
+    job = answer_job.with_options(timeout=60 * minutes + 300)
+    result = job.spawn(run_id, time.time() + 60 * minutes, data.split(","), count, seconds).get()
+    for row in result["rows"]:
+        print(json.dumps({key: row[key] for key in ("record", "step_ms", "text")}, ensure_ascii=False))
+    kept = {key: result[key] for key in ("open_seconds", "device_mib", "seconds")}
+    print(f"{kept}, ${usd(result['seconds'], CORES[0], GIB[0]):.2f}")
+
+
+@app.local_entrypoint()
+def hear(run: str, minutes: int = 10):
+    result = hear_job.with_options(timeout=60 * minutes).spawn(run).get()
+    print(json.dumps(result, ensure_ascii=False, indent=1))
