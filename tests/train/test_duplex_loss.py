@@ -227,3 +227,16 @@ def test_the_script_trains_stage_3a_against_the_model_it_starts_from(script, tmp
     assert torch.equal(now["proj.weight"], start["proj.weight"])  # frozen at [I, I], and so is the ear
     assert torch.equal(now["user_in_proj.weight"], start["user_in_proj.weight"])
     assert not torch.equal(now["pin"][15:], start["pin"][15:]) and not torch.equal(now["pout"], start["pout"])
+
+
+def test_quiet_outside_keeps_the_question_and_takes_the_silence_of_the_agents_channel():
+    one = record(2)
+    frames, se = len(one["fed"]), one["fed"].index(SPEC.se)
+    events = [{"type": "user_turn", "start_f": 1, "end_f": se - 1}, {"type": "agent_turn", "se_f": se}]
+    one["meta"].events = events
+    one["agent_codes"] = np.arange(frames * 8).reshape(frames, 8) + 5000  # no code of the user's channel
+    codes = duplex_data.quiet_outside(one)
+    assert (codes[1 : se - 1] == one["user_codes"][1 : se - 1]).all() and (codes[:1] == one["agent_codes"][:1]).all()
+    after = codes[se - 1 :]
+    assert (after == np.resize(one["agent_codes"][:se], (len(after), 8))).all() and len(after) > se  # used again
+    assert (one["user_codes"] < 5000).all()  # the record is not changed

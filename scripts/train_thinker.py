@@ -27,7 +27,8 @@ its deadline, `--minutes` after the command started, with a checkpoint; the same
 With `--overfit N` only the first N examples are used (for the stages 2 and 3a, `result.json` has the numbers of
 `pauses` on them): the first run of a stage, before its pilot (`--steps`) and its production run. `--scale`
 multiplies the learning rates of the stage, and `--longest` keeps the windows of stage 1a of at most so many
-frames.
+frames. `--quiet` gives the two channels of stage 3a digital silence outside the question, in `train` and in
+`pauses`.
 
 `hear` writes the test clips through the new ear and through the thinker's own, in the same batches, and
 `answer` answers the questions of the split `dev` through both ears and through the new ear with the audio of
@@ -182,7 +183,9 @@ def staged(stage, records, windows, tok, extractor, persona, settings=None, stat
     """The examples of stage `stage`: a line for each (the manifest), the function that makes one, and the update
     of an accumulation window (`thinker_train.run`). `records` are single turns, `windows` the folder of the
     windows, of which stage 1a takes those of at most `longest` frames of `settings` if that is not 0. Stage 3a
-    takes its class weights and its beta from `settings`; `state` are the trained parts of its reference model."""
+    takes its class weights and its beta from `settings`; `state` are the trained parts of its reference model.
+    With `quiet` in `settings` its two channels have digital silence outside the question
+    (`duplex_data.quiet_outside`); the reference reads the record as it is."""
     from saplex.train import duplex_data, thinker_data, thinker_loss, thinker_train
 
     settings = settings or {}
@@ -201,7 +204,8 @@ def staged(stage, records, windows, tok, extractor, persona, settings=None, stat
 
         def both(i):
             reference = duplex_data.one_stream(records[i], head, tail, SPEC, japanese.END)
-            return duplex_data.two_channel(records[i], alone, SPEC) | {"reference": reference}
+            heard = {"user_codes": duplex_data.quiet_outside(records[i])} if settings.get("quiet") else {}
+            return duplex_data.two_channel(records[i] | heard, alone, SPEC) | {"reference": reference}
 
         weights, beta = settings.get("weights"), settings.get("beta")
         return lines, both, thinker_train.two_channels(state, weights, beta, japanese.PAD, thinker_loss.inputs)
@@ -441,12 +445,14 @@ def answer_job(run_id: str, deadline: float, start: str, where: str, persona: st
 
 
 @app.function(gpu="H200", **HOST)
-def pauses_job(run_id: str, deadline: float, start: str, where: str, persona: str, size: int, stage: str) -> dict:
+def pauses_job(
+    run_id: str, deadline: float, start: str, where: str, persona: str, size: int, stage: str, quiet: bool
+) -> dict:
     began = time.time()
     model, tok, extractor = loaded(False, start)
     records = single_turns(where.split(","), "dev")
-    _, example, _ = staged(stage, records, None, tok, extractor, persona)
-    result = {"run": run_id, "start": start, "stage": stage, "turns": len(records)}
+    _, example, _ = staged(stage, records, None, tok, extractor, persona, {"quiet": quiet})
+    result = {"run": run_id, "start": start, "stage": stage, "quiet": quiet, "turns": len(records)}
     result |= timed(model, example, len(records), size, japanese.vocabulary(), reader(stage))
     result |= {"seconds": time.time() - began}
     Path(volume.RUNS_MOUNT, start, "pauses.json").write_text(json.dumps(result), encoding="utf-8")
@@ -668,6 +674,7 @@ def train(
     run: str = "",
     scale: float = 1.0,
     longest: int = 0,
+    quiet: bool = False,
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     settings = tomllib.loads((ROOT / "configs" / "stages" / f"{stage}.toml").read_text(encoding="utf-8"))
@@ -675,6 +682,8 @@ def train(
     settings["rates"] = {group: scale * rate for group, rate in settings["rates"].items()}
     if longest:
         settings["longest"] = longest
+    if quiet:
+        settings["quiet"] = True
     print(f"run {run_id} on {gpu}: at most ${60 * minutes * usd(gpu):.2f} at list price")
     job = train_job.with_options(gpu=gpu, timeout=60 * minutes + 300)  # the deadline ends the job, not the timeout
     result = job.spawn(run_id, time.time() + 60 * minutes, stage, settings, data, start, persona(), overfit, seed).get()
@@ -705,8 +714,8 @@ def answer(start: str, data: str, size: int = 8, minutes: int = 30):
 
 
 @app.local_entrypoint()
-def pauses(start: str, data: str, size: int = 8, minutes: int = 20, stage: str = "2"):
+def pauses(start: str, data: str, size: int = 8, minutes: int = 20, stage: str = "2", quiet: bool = False):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     job = pauses_job.with_options(timeout=60 * minutes)
-    result = job.spawn(run_id, time.time() + 60 * minutes, start, data, persona(), size, stage).get()
+    result = job.spawn(run_id, time.time() + 60 * minutes, start, data, persona(), size, stage, quiet).get()
     print(f"{result}, ${result['seconds'] * usd('H200'):.2f}")

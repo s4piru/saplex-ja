@@ -27,6 +27,21 @@ def two_channel(record, head, spec) -> dict:
     return {"ids": ids, "codes": codes, "audio": audio, "targets": targets, "cls": classified(targets, spec)}
 
 
+def quiet_outside(record) -> np.ndarray:
+    """The user's codes [T, 8] of a record with one turn of each side, with digital silence outside the question,
+    as the plan has stage 3a: the frames before the user's turn and from its end on get the codes of the agent's
+    channel before its SE, which is digital silence there, as often as they are needed. The codes at the join
+    are not those of one pass of the codec, which has a state.
+    """
+    (user,), (agent,) = (
+        [e for e in record["meta"].events if e["type"] == kind] for kind in ("user_turn", "agent_turn")
+    )
+    codes, silent = np.array(record["user_codes"]), np.asarray(record["agent_codes"])[: agent["se_f"]]
+    codes[: user["start_f"]] = silent[: user["start_f"]]
+    codes[user["end_f"] :] = np.resize(silent, (len(codes) - user["end_f"], 8))
+    return codes
+
+
 def one_stream(record, head, tail, spec, end) -> dict:
     """The example of stage 2 for the same record (`thinker_data.single_turn`) with `cls`: what the reference
     model of stage 3a reads. The token `end`, which stands in the place of SS, is no word piece: class 0."""

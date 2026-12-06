@@ -405,6 +405,6 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
     script.pauses.info.raw_f(start="M2-06/run", data="M1-10/a")
     assert (
         job.asked[1][2:4] == ("M2-06/run", "M1-10/a")
-        and job.asked[1][5] == 8
+        and job.asked[1][5:] == (8, "2", False)  # one stream unless a stage is named
         and "'near': 5" in capsys.readouterr().out
     )
