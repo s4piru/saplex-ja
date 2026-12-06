@@ -53,3 +53,14 @@ def test_hear_prints_what_the_recognizer_heard(monkeypatch, capsys):
     monkeypatch.setattr(run_paper, "hear_job", job)
     run_paper.hear.info.raw_f(run="20261206T022623Z", minutes=10)
     assert json.loads(capsys.readouterr().out) == job.result and job.spawned == [("20261206T022623Z",)]
+
+
+def test_evaluate_prints_the_scores_and_the_price(monkeypatch, capsys):
+    job = Job({"engine": "saplex-ja", "E3": {"items": 2, "tor": 1.0}, "seconds": 360.0})
+    monkeypatch.setattr(run_paper, "evaluate_job", job)
+    run_paper.evaluate.info.raw_f(data="M1-10/a,M1-10/b", count=2, paused=1, minutes=30)
+    head, *scores, last = capsys.readouterr().out.splitlines()
+    ((run_id, deadline, *rest),) = job.spawned
+    assert head == f"run {run_id}: at most $3.83 at list price" and job.timeout == 2100
+    assert rest == [["M1-10/a", "M1-10/b"], 2, 1] and time.time() + 1790 < deadline <= time.time() + 1800
+    assert json.loads("".join(scores)) == job.result and last == "$0.64"

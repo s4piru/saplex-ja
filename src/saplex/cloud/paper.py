@@ -2,7 +2,8 @@
 
 `pack_models` and `measure` run in the container of the job on the provider's Python. Torch, moshi and the authors'
 package are in the authors' environment alone, so both start the authors' Python on this module, and `main` is
-that child: `pack` writes the files that a profile names, `answer` lets the engine answer spoken questions.
+that child: `pack` writes the files that a profile names, `answer` lets the engine answer spoken questions,
+`evaluate` runs it over the items of JA-FDB-mini (`saplex.eval.run`).
 """
 
 import io
@@ -70,6 +71,14 @@ def measure(out, folders, count, seconds, deadline) -> dict:
     return result
 
 
+def evaluate(out, folders, count, paused, deadline) -> dict:
+    """`saplex.eval.run.main` for the paper engine on the GPU: `count` items of the single turns in `folders`
+    and `paused` items with a thinking pause. Returns its result, the scores on E1 and E3; `out` gets it and the
+    traces."""
+    call("evaluate", {"folders": folders, "count": count, "paused": paused, "out": str(out)}, deadline)
+    return json.loads((Path(out) / "result.json").read_text(encoding="utf-8"))
+
+
 def compare(rows, heard) -> dict:
     """The answers `rows` of a `result.json` against the texts `heard` that a recognizer heard in their audio: for
     each the kana of both, read by the dictionary with digits as the number they write, as `kana` (edit distance,
@@ -126,8 +135,16 @@ def answer(folders, count, seconds, out):
 def main(action, args):
     if action == "pack":
         from saplex.serve.engines.paper_ja import pack
+        from saplex.train.thinker_data import PERSONA  # numpy, which the Python of the job has not
 
+        args["prompt"] = PERSONA.format(args.pop("persona"))  # the system turn alone: two channels
         print(MARK + json.dumps(pack(**args)), flush=True)
+    elif action == "evaluate":
+        import replay
+
+        from saplex.eval import run
+
+        run.main(replay.ENGINES["paper_ja"](), **args)
     else:
         answer(**args)
 

@@ -3,6 +3,7 @@
     modal run scripts/run_paper.py::pack --thinker M2-06/<run id> --talker M1-14/<run id> --voices M1-14/<run id>/train
     modal run --detach scripts/run_paper.py::main --data M1-10/<run id>,M1-10/<run id> --count 3
     modal run --detach scripts/run_paper.py::hear --run <run id>
+    modal run --detach scripts/run_paper.py::evaluate --data M1-10/<run id>,M1-10/<run id>
 
 `pack` writes the files of a profile to the volume of the runs, below `<task>/<run id>/`, and prints their paths
 and MD5: they go into `configs/serve/profile_ja.yaml`, which the image of `main` holds. `main` lets the engine
@@ -10,6 +11,9 @@ and MD5: they go into `configs/serve/profile_ja.yaml`, which the image of `main`
 `--seconds` seconds at real-time pace (`scripts/replay.py --pace`), and writes the questions, the answers and
 `result.json` below `<task>/<run id>/`: the time of the steps, the parts of a step, the memory, the text. `hear`
 adds `heard.json`: what Qwen3-ASR hears in every answer, and the kana of that against the kana of the thinker's text.
+`evaluate` runs the engine offline over the items of JA-FDB-mini that the single turns of `dev` give, at most
+`--count` as they are and `--paused` with a thinking pause, and writes `traces.json` and `result.json`, the scores
+on E1 and E3 (`saplex.eval.run`).
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
 """
 
@@ -77,6 +81,14 @@ def answer_job(run_id: str, deadline: float, folders: list, count: int, seconds:
     return result | {"seconds": time.time() - began}
 
 
+@app.function(**host, **machine)
+def evaluate_job(run_id: str, deadline: float, folders: list, count: int, paused: int) -> dict:
+    began = time.time()
+    result = paper.evaluate(Path(volume.RUNS_MOUNT, TASK, run_id), folders, count, paused, deadline)
+    runs.commit()
+    return result | {"seconds": time.time() - began}
+
+
 @app.function(**host, image=ears, gpu="L4", cpu=4, memory=1024 * 16)
 def hear_job(run: str) -> dict:
     import numpy as np
@@ -126,6 +138,16 @@ def main(data: str, count: int = 3, seconds: float = 48.0, minutes: int = 30):
         print(json.dumps({key: row[key] for key in ("record", "step_ms", "text")}, ensure_ascii=False))
     kept = {key: result[key] for key in ("open_seconds", "device_mib", "seconds")}
     print(f"{kept}, ${usd(result['seconds'], CORES[0], GIB[0]):.2f}")
+
+
+@app.local_entrypoint()
+def evaluate(data: str, count: int = 1000, paused: int = 0, minutes: int = 120):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    print(f"run {run_id}: at most ${usd(60 * minutes, CORES[1], GIB[1]):.2f} at list price")
+    job = evaluate_job.with_options(timeout=60 * minutes + 300)
+    result = job.spawn(run_id, time.time() + 60 * minutes, data.split(","), count, paused).get()
+    print(json.dumps(result, ensure_ascii=False, indent=1))
+    print(f"${usd(result['seconds'], CORES[0], GIB[0]):.2f}")
 
 
 @app.local_entrypoint()

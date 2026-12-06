@@ -2,21 +2,13 @@
 
 `open` needs the authors' package `duplexaudio` (third_party/awaken, in its own environment), a GPU and the files
 that the profile names. Their package, torch and moshi are imported inside the functions, so that the serving stack
-imports without them. Their code is not changed: while their engine loads, `open` puts two things of ours in the
-place of theirs.
+imports without them. Their code is not changed: `open` puts two things of ours in the place of theirs.
 
 - The talker: our candidate with the trained parts of the profile's `talker.ckpt`, in the place of their loader.
   Their `StreamingTalker` steps it behind the voice prompt of the profile, the prefix it was trained behind.
-- The thinker runner: `half_duplex`, which samples under the content mask (`Mask`, design-plan 4.4).
-
-Half-duplex. The thinker of stage 2 reads one stream: the system turn, the user's audio, the end of the user's turn,
-then its own answer (docs/spec/04-thinker-training.md, "Layouts of one stream"). Their session gives the thinker a
-frame of the user and takes a fed token every 80 ms. The runner reads the frames alone while the user speaks, the
-tokens `TAIL` when the question has ended, and from then on its own fed tokens alone, until it writes the end of its
-turn. A conversation is one question and one answer; after the answer the runner reads the frames again and says
-nothing, so that every frame costs what a frame of the full-duplex engine costs. The question has ended when GAP
-frames in a row are quiet after a frame with speech: the engine decides that on the level of the frames, the model
-does not, and a pause of that length inside a question ends it too early.
+- The state machine of the thinker: theirs under the content mask (`Mask`, design-plan 4.4), for as long as the
+  engine is open. Their runner and their thinker engine run as they are: the thinker is full-duplex (stage 3a or
+  later), reads the user's frame and its own token at every frame and takes the floor by itself.
 """
 
 import gc
@@ -28,14 +20,10 @@ from pathlib import Path
 import numpy as np
 
 from saplex.serve.engines.base import StepOut
-from saplex.serve.relay import SPEECH_PEAK
 from saplex.text import mask
-from saplex.train.thinker_data import HEAD, TAIL
 
 NAME = "saplex-ja"  # of the engine and of every conversation: the authors' seeds come from it and the seed of `start`
-GAP = 12  # quiet frames that end the question: the longest wait before an answer in the training data (spec 03)
-END = "<|im_end|>"  # what the thinker of stage 2 writes where the stream has SS
-DRY = (2, GAP + 8)  # the conversation that `open` runs before the engine is ready: loud frames, then quiet ones
+DRY = 25  # frames of the conversation that `open` runs before the engine is ready
 KINDS = {"pad": "none"}  # the kind of the authors' session that the engine interface names otherwise
 CANON = {"c1": {}, "space": {}, "punct": []}  # no token is mapped: talker v0 reads the fed stream as it is (spec 05)
 REPORT = ("frames", "cap_frames", "component_ms", "arm", "validate_violations", "talker_input_gate", "gate_error")
@@ -89,80 +77,31 @@ def masked(apply, content):
     return under
 
 
-def half_duplex(base, tokens):
-    """The thinker runner for a thinker of stage 2 (the module docstring), as a class on `base`, the authors'
-    `ThinkerRunner`: that one loads the checkpoint and prefills the prompt. `tokens` are the bytes of the vocabulary.
+def duplex(base, tokens):
+    """The authors' `ThinkerRunner` (`base`) with their state machine under the content mask, as a class. `tokens`
+    are the bytes of the vocabulary. From `load` on, the function `apply_state_machine` that their thinker engine
+    calls is ours; `unmasked` is theirs, which `PaperJaEngine.close` puts back.
     """
-    import torch
-    from duplexaudio.inference.thinker.state_machine import EventFeed, apply_state_machine
+    from duplexaudio.inference.thinker import engine
 
-    class HalfDuplex(base):
+    class Duplex(base):
         def load(self, ckpt):
-            engine = super().load(ckpt)
-            spec = engine.spec
-            self._tail, (self._end,) = (engine.tok.encode(text, add_special_tokens=False) for text in (TAIL, END))
+            loaded = super().load(ckpt)
+            spec = loaded.spec
             self._mask = Mask(tokens, spec.sil_start_id, spec.pause_ids, spec.vocab, self.dev)
-            self._apply = masked(apply_state_machine, self._mask)
-            return engine
+            self.unmasked = engine.apply_state_machine
+            engine.apply_state_machine = masked(self.unmasked, self._mask)
+            return loaded
 
         def begin(self, name, seed):
-            spec = self.spec
-            steps = {token: count for count, token in enumerate(spec.pause_ids)}
-            self._feed = EventFeed(
-                spec.pad_id, spec.epad_id, steps, spec.sil_start_id, spec.sil_end_id, events_in_input=True
-            )
-            self._feed.silent = True  # the user speaks first
-            self._hist, self._logits, self._asked = [], None, False
             self._mask.reset()
             return super().begin(name, seed)
 
-        def answer(self):
-            """The question has ended: the next step reads `TAIL`, and the answer starts with it."""
-            self._asked = True
-
-        def _read(self, token):
-            """The thinker reads one token; returns the logits of what follows it."""
-            model, row = self.eng.model, token - self.spec.pad_id
-            if 0 <= row < len(model._pin):  # a control token has its trained row
-                read = model._pin[row].to(model._dt).view(1, 1, -1)
-            else:
-                read = model.embed_tokens(torch.tensor([[token]], device=self.dev))
-            return model.agent_head(self.eng._ct.step(read)).float()
-
-        @torch.no_grad()
-        def step(self, codes8):
-            """One frame, as the authors' runner: the fed token, its kind and what was sampled."""
-            spec, feed = self.spec, self._feed
-            self.frames += 1
-            if self._logits is None and self._asked:  # the question has ended: SE, where the thinker reads `TAIL`
-                for token in self._tail:
-                    self._logits = self._read(token)
-                fed, kind = feed.commit(spec.sil_end_id)
-                return fed, kind, fed
-            if feed.silent:  # before the question has ended, and after the answer: the frame of the user alone
-                frame = torch.as_tensor(codes8, dtype=torch.long, device=self.dev).view(1, 8)
-                self.eng._ct.step(self.eng.model.codes_to_uemb(frame).view(1, 1, -1))
-                fed, kind = (spec.sil_start_id, "ss") if self.frames == 1 else (spec.pad_id, "pad")
-                return fed, kind, fed
-            logits = self._logits.clone()
-            logits[:, spec.sil_start_id] = logits[:, self._end]
-            (fed,), (kind,), (sampled,) = self._apply(
-                content_logits=logits,
-                feeds=[feed],
-                hist=[self._hist],
-                spec=spec,
-                generators=[self._g],
-                **self.step_kwargs(False),
-            )
-            if not feed.silent:
-                self._logits = self._read(fed)
-            return fed, kind, sampled
-
-    return HalfDuplex
+    return Duplex
 
 
 class PaperJaEngine:
-    """Our thinker of stage 2 and our talker, one question and its answer a conversation.
+    """Our full-duplex thinker and our talker in the authors' session.
 
     `profile` is a profile of the authors' engine (`configs/serve/profile_ja.yaml`) that names the files of `pack`.
     `base` has the files that our talker is built from: "moshi", the checkpoint of LLM-jp-Moshi-v1, and "qwen", the
@@ -187,14 +126,14 @@ class PaperJaEngine:
         theirs = (load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner)
         # Their loader asks for the file of its text table; our talker reads the table from the shard of Qwen.
         load.load_talker, engine.TALKER_TEXT_EMB = self._talker, profile.talker.ckpt
-        thinker.ThinkerRunner = half_duplex(thinker.ThinkerRunner, self.tokens)
+        thinker.ThinkerRunner = duplex(thinker.ThinkerRunner, self.tokens)
         try:
             self._engine.run(self._engine.load)
         finally:
             load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner = theirs
-        self.start(0)  # one conversation with every kind of step, before the engine is ready (decision 0020)
-        for loud in [True] * DRY[0] + [False] * DRY[1]:
-            self.step(np.full(self.frame_samples, 2 * SPEECH_PEAK * loud, np.float32))
+        self.start(0)  # one conversation before the engine is ready: no first step is left (decision 0020)
+        for _ in range(DRY):
+            self.step(np.zeros(self.frame_samples, np.float32))
         self._finish("open")
 
     def _talker(self, ckpt, config, **_):
@@ -227,16 +166,12 @@ class PaperJaEngine:
         """A new conversation: the authors' engine prefills the prompt again and resets both models and the codec."""
         self._finish("start")
         self._session = self._engine.run(self._engine.new_session, NAME, seed, record=False)
-        self._heard, self._quiet, self._open = False, 0, b""
+        self._open = b""
 
     def step(self, pcm: np.ndarray) -> StepOut:
         n = self.frame_samples
         if pcm.shape != (n,):
             raise ValueError(f"expected a frame of {n} samples, got an array of shape {pcm.shape}")
-        loud = bool(np.abs(pcm).max() > SPEECH_PEAK)
-        self._heard, self._quiet = self._heard or loud, 0 if loud else self._quiet + 1
-        if self._heard and self._quiet == GAP:
-            self._engine.thinker.answer()
         out = self._engine.run(self._session.tick, pcm)
         token = out.fed if out.kind == "content" else None
         return StepOut(pcm=out.pcm.astype(np.float32) / 32768, token=token, kind=KINDS.get(out.kind, out.kind))
@@ -258,21 +193,24 @@ class PaperJaEngine:
 
     def close(self) -> None:
         import torch
+        from duplexaudio.inference.thinker import engine
 
         self._finish("close")
+        engine.apply_state_machine = self._engine.thinker.unmasked
         self._engine.gpu.shutdown()
         del self._engine
         gc.collect()
         torch.cuda.empty_cache()
 
 
-def pack(folder, thinker, talker, prefix, persona, config) -> dict:
+def pack(folder, thinker, talker, prefix, prompt, config) -> dict:
     """Write the files that a profile of the engine names below `folder`; returns the MD5 of each by its path there.
 
     `thinker` is the checkpoint of the thinker and `talker` are the checkpoints of the trainer for the talker, in
     the order of its phases: their trained parts become one file. `prefix` is the prefix of the agent's voice that
     the talker was trained behind (`saplex.train.talker_data`): its codes and its stream are the voice prompt.
-    `persona` is the text of the system turn, and `config` the file with the settings of the talker.
+    `prompt` is what the thinker reads before the first frame, the system turn with the persona as it was trained
+    (`saplex.train.thinker_data.PERSONA`), and `config` the file with the settings of the talker.
     """
     import torch
     from safetensors.torch import save_file
@@ -281,7 +219,7 @@ def pack(folder, thinker, talker, prefix, persona, config) -> dict:
     for part in ("checkpoints/thinker", "checkpoints/talker", "data"):
         (folder / part).mkdir(parents=True)
     shutil.copyfile(thinker, folder / "checkpoints/thinker/model.pt")
-    (folder / "checkpoints/thinker/persona_ja.txt").write_text(HEAD.format(persona), encoding="utf-8")
+    (folder / "checkpoints/thinker/persona_ja.txt").write_text(prompt, encoding="utf-8")
     named = {}
     for phase in talker:
         named |= torch.load(phase, weights_only=True, map_location="cpu")["named"]

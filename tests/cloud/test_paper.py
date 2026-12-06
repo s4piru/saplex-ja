@@ -157,3 +157,26 @@ def test_compare_counts_the_kana_that_the_recognizer_heard_differently(monkeypat
     result = paper.compare(rows, ["サブというAIです。", "20ですよ。"])
     assert [row["kana"] for row in result["rows"]] == [[0, 11], [1, 4]] and result["kana"] == [1, 15]
     assert result["rows"][1] == {"record": "s-2", "text": "二十です。", "heard": "20ですよ。", "kana": [1, 4]}
+
+
+def test_the_child_packs_with_the_system_turn_as_the_prompt(monkeypatch, capsys):
+    packed = []
+    monkeypatch.setattr("saplex.serve.engines.paper_ja.pack", lambda **args: packed.append(args) or {"a": "0f"})
+    paper.main("pack", {"folder": "/runs/x", "persona": "サプです。"})
+    assert packed == [{"folder": "/runs/x", "prompt": "<|im_start|>system\nサプです。<|im_end|>\n"}]
+    assert capsys.readouterr().out == paper.MARK + '{"a": "0f"}\n'
+
+
+def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, monkeypatch):
+    def run(command, env, log, deadline):
+        child.append(json.loads(command[-1]))
+        (tmp_path / "result.json").write_text('{"E3": {"items": 2}}', encoding="utf-8")
+
+    monkeypatch.setattr(upstream, "run", run)
+    assert paper.evaluate(tmp_path, ["M1-10/a"], 2, 1, 99.0) == {"E3": {"items": 2}}
+    assert child == [{"folders": ["M1-10/a"], "count": 2, "paused": 1, "out": str(tmp_path)}]
+    ran = []
+    monkeypatch.setitem(replay.ENGINES, "paper_ja", lambda: "the engine")
+    monkeypatch.setattr("saplex.eval.run.main", lambda engine, **args: ran.append((engine, args)))
+    paper.main("evaluate", child[0])
+    assert ran == [("the engine", child[0])]

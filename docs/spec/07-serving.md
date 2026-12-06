@@ -201,12 +201,12 @@ format, with the paths and MD5 of the files that `scripts/run_paper.py::pack` wr
 `llm-jp/llm-jp-moshi-v1` and the file of Qwen3-Omni with the embedding table, for our talker; `tokens` the bytes
 of the ordinary tokens. It runs in the authors' environment (their package, Python 3.10) on a GPU. The authors'
 session, codec and stepping of the talker are theirs; ours are the talker (candidate D with its trained parts,
-behind the prefix of its training as the voice prompt) and the thinker runner, which samples under the content
-mask. Until a full-duplex thinker is served the runner is half-duplex, one question and one answer a conversation:
-the question ends after 12 quiet frames behind a frame with speech, and the frame in which it ends takes about
-215 ms (`docs/decisions/0046-half-duplex-paper-engine.md`). `open` runs a dry conversation, so that no first step
-of a kind is left for a served one; `start` re-arms the authors' session (about 1 s) and resets the mask and the
-endpoint. `report()` ends the conversation and returns what their session measured of it.
+behind the prefix of its training as the voice prompt) and the content mask, under which their state machine
+samples. Since M3-04 the thinker is full-duplex (stage 3a or later): their runner reads the user's frame and the
+thinker's own token at every frame, and the thinker takes the floor by itself (the half-duplex runner of
+`docs/decisions/0046-half-duplex-paper-engine.md` is gone, as its undo says). `open` runs a dry conversation, so
+that no first step is left for a served one; `start` re-arms the authors' session (about 1 s) and resets the mask.
+`report()` ends the conversation and returns what their session measured of it.
 
 ## Wire protocol v1 (browser <-> relay)
 
