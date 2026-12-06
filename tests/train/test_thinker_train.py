@@ -199,7 +199,10 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         "1a": (6000, 4, 4, {"adapter": 1e-4}),
         "1b": (733, 8, 2, {"adapter": 1e-4}),
         "2": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
+        "3a": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
     }
+    # Eq. 9 in 3a: beta, and the weights of no target, PAD, a word piece, a pause, SS and SE.
+    assert (read["3a"]["beta"], read["3a"]["weights"]) == (0.8, [0.0, 0.3, 1.5, 1.0, 1.5, 1.5])
     for stage, settings in read.items():
         assert set(settings["rates"]) == set(thinker.STAGES[stage]) and "warm" not in settings
 
@@ -227,7 +230,7 @@ def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_
     settings, late = SETTINGS | {"steps": 5}, time.time() + 600
     made = script.staged("2", records, None, Tok(), None, "persona")
     assert made[0][:2] == ["t0 " + str(turn(0)["meta"].frames), "t1 " + str(turn(1)["meta"].frames)]
-    assert np.array_equal(made[1](3)["targets"], example(3)["targets"]) and made[2] is thinker_train.nll
+    assert np.array_equal(made[1](3)["targets"], example(3)["targets"])
     result = script.run(tmp_path / "a", model(), "2", settings, made, 32, 0, late, lambda: commits.append(1))
     assert result["reached"] == 5 and result["examples"] == 32 and commits == [1]
     assert result["pause"]["count"] > 0 and result["piece"]["count"] > 0 and "text" not in result
@@ -243,8 +246,8 @@ def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_
     assert (result["reached"], result["examples"]) == (5, 40) and "pause" not in result
     with pytest.raises(ValueError, match="is of the run"):  # other examples: another manifest
         script.run(tmp_path / "b", model(), "2", settings, made, 32, 0, late, lambda: None)
-    with pytest.raises(ValueError, match="no examples for stage 3a"):
-        script.staged("3a", records, None, Tok(), None, "persona")
+    with pytest.raises(ValueError, match="no examples for stage 3b"):
+        script.staged("3b", records, None, Tok(), None, "persona")
 
 
 def test_turn_parts_are_the_chat_turns_around_the_audio():
@@ -257,8 +260,9 @@ def test_stage_1a_reads_the_windows_and_their_sentences(script, tmp_path):
     codes = np.arange(8 * 9).reshape(9, 8)
     np.savez(tmp_path / "train.npz", codes=codes, ends=np.array([4, 9]))
     (tmp_path / "train.json").write_text(json.dumps(["6\n7", "8"]), encoding="utf-8")
-    texts, made, numerator = script.staged("1a", [], tmp_path, Tok(), None, "persona")
-    assert texts == ["6\n7", "8"] and numerator is thinker_train.nll
+    texts, made, update = script.staged("1a", [], tmp_path, Tok(), None, "persona")
+    assert texts == ["6\n7", "8"]
+    assert update(model(), [thinker_data.batch([made(0), made(1)], PAD)]) > 0  # the NLL of the window
     assert made(0)["ids"].tolist() == [1, 2, 3, 0, 0, 0, 0, 4, 5, 6, 7] and made(0)["targets"][-3:].tolist() == [
         6,
         7,
@@ -267,7 +271,7 @@ def test_stage_1a_reads_the_windows_and_their_sentences(script, tmp_path):
     assert np.array_equal(made(1)["codes"][3:8], codes[4:]) and made(1)["targets"][-2:].tolist() == [8, END]
     prompt = script.ear(tmp_path, "train", Tok())[1](1, written=False)
     assert prompt["ids"].tolist() == [1, 2, 3, 0, 0, 0, 0, 0, 4, 5] and prompt["targets"][-1] == END
-    short, made, _ = script.staged("1a", [], tmp_path, Tok(), None, "persona", longest=4)
+    short, made, _ = script.staged("1a", [], tmp_path, Tok(), None, "persona", {"longest": 4})
     assert short == ["6\n7"] and made(0)["targets"][-3:].tolist() == [6, 7, END]
 
 
@@ -282,7 +286,7 @@ def test_stage_1b_distils_the_thinkers_own_ear_at_the_answer(script, tmp_path, m
     monkeypatch.setitem(sys.modules, "soxr", SimpleNamespace(resample=lambda wave, rate, to: wave[:: rate // 8000]))
     records = [turn(index) | {"audio": str(turn(index)["meta"].frames).encode()} for index in range(8)]
     records = [one | {"fed": np.array(one["fed"]), "label": np.array(one["label"])} for one in records]
-    lines, made, numerator = script.staged("1b", records, None, Tok(), "extractor", "persona")
+    lines, made, update = script.staged("1b", records, None, Tok(), "extractor", "persona")
     one, quiet = made(0), records[0]["fed"].tolist().index(SPEC.se)
     pieces = [token for token in records[0]["fed"].tolist() if token < SPEC.pad]
     assert one["targets"][one["targets"] != IGNORE].tolist() == [*pieces, END] and int(one["audio"].sum()) == quiet
@@ -299,11 +303,11 @@ def test_stage_1b_distils_the_thinkers_own_ear_at_the_answer(script, tmp_path, m
 
     monkeypatch.setattr(script.japanese, "heard_logits", teacher)
     batch = thinker_data.batch([made(0), made(1)], PAD)
-    value = numerator(tiny, batch)
+    value = update(tiny, [batch])
     wrote = [[*[t for t in one["fed"].tolist() if t < SPEC.pad], END] for one in records[:2]]
     assert asked == [(True, "extractor", 2, HEAD, TAIL, wrote)] and value > 0
     settings = {"steps": 3, "batch": 2, "accumulate": 2, "rates": {"adapter": 1e-2}}
-    result = script.run(tmp_path, tiny, "1b", settings, (lines, made, numerator), 0, 0, time.time() + 600, lambda: None)
+    result = script.run(tmp_path, tiny, "1b", settings, (lines, made, update), 0, 0, time.time() + 600, lambda: None)
     assert result["reached"] == 3 and result["examples"] == 8 and len(asked) == 1 + 2 * 3
 
 

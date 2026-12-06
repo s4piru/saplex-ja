@@ -22,12 +22,13 @@ def inputs(model, batch):
     return torch.where(audio[..., None], model.hear(codes).float(), model.embed(ids).float())
 
 
-def target_logits(model, batch):
+def target_logits(model, batch, read=inputs):
     """The logits [N, vocabulary] of `model` at the positions of a batch that have a target, in their order, and
-    the targets [N]. Only these positions are projected to the vocabulary."""
+    the targets [N]. Only these positions are projected to the vocabulary. `read` gives what the decoder reads:
+    `inputs`, or `duplex_loss.inputs` for a batch of two channels."""
     targets = torch.as_tensor(batch["targets"], device=model.pin.device)
     at = targets != IGNORE
-    return model.logits(model(inputs(model, batch))[at]), targets[at]
+    return model.logits(model(read(model, batch))[at]), targets[at]
 
 
 def nll(logits, targets):

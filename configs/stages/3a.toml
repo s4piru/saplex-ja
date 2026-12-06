@@ -1,0 +1,11 @@
+# Stage 3a, the transfer to two channels (docs/spec/04-thinker-training.md, "Stages" and "Loss"). The learning
+# rates are constant. `weights` are those of the classes: none, PAD, word piece, pause, SS, SE.
+steps = 1125
+batch = 8
+accumulate = 1
+beta = 0.8
+weights = [0.0, 0.3, 1.5, 1.0, 1.5, 1.5]
+
+[rates]
+lora = 1e-4
+rows = 1e-3
