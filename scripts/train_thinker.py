@@ -8,6 +8,7 @@
     modal run --detach scripts/train_thinker.py::train ... --run <run id>                 go on from a checkpoint
     modal run --detach scripts/train_thinker.py::hear --start M2-05/<run id> --data <windows run id>
     modal run --detach scripts/train_thinker.py::answer --start M2-05/<run id> --data M1-10/<run id>,...
+    modal run --detach scripts/train_thinker.py::pauses --start M2-06/<run id> --data M1-10/<run id>,...
 
 `windows` downloads the archive of Common Voice once more and keeps, below `windows/<run id>/` on the private data
 volume, the Mimi codes and the sentences of clips heard one after the other (`saplex.cloud.commonvoice.windows`),
@@ -21,14 +22,15 @@ the runs (1b needs their audio). It writes below `M2-05/<run id>/` (SAPLEX_TASK 
 `checkpoint.pt` and `log.jsonl` of the loop, `result.json` and, when the last step is reached, `model.pt`: the
 trained parts in the authors' format. `--start` names the run whose `model.pt` the stage starts from. It ends at
 its deadline, `--minutes` after the command started, with a checkpoint; the same command with `--run` goes on.
-With `--overfit N` only the first N examples are used (for stage 2, `result.json` has the pause accuracy on
+With `--overfit N` only the first N examples are used (for stage 2, `result.json` has the numbers of `pauses` on
 them): the first run of a stage, before its pilot (`--steps`) and its production run. `--scale` multiplies the
 learning rates of the stage, and `--longest` keeps the windows of stage 1a of at most so many frames.
 
 `hear` writes the test clips through the new ear and through the thinker's own, in the same batches, and
 `answer` answers the questions of the split `dev` through both ears and through the new ear with the audio of
-another question; the thinker itself says whether two answers say the same. Both write a JSON file beside
-`model.pt`.
+another question; the thinker itself says whether two answers say the same. `pauses` measures a model of stage
+2 on the single turns of the split `dev`, with the turn of the record fed: the pause tokens it gives exactly and
+within one step, its word pieces, and the error rate of their text. Each writes a JSON file beside `model.pt`.
 """
 
 import hashlib
@@ -37,6 +39,7 @@ import json
 import os
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -56,6 +59,8 @@ EAR = ("Transcribe the speech to text.\nSpeech:", "\nText:")  # around the audio
 SAME = "Do these two replies to one question say the same thing? Answer yes or no.\nFirst: {}\nSecond: {}"
 CORES, GIB = 8, 96  # the 59 GiB of the thinker's weights pass through the memory of the host
 BATCH = 16  # windows in one call of the codec, and clips in one batch of `hear`
+# Of a pause target and what the model gives for it (-1: no pause token): any, the same, at most one step away.
+CHECKS = (lambda gold, got: True, lambda gold, got: got == gold, lambda gold, got: got >= 0 and abs(got - gold) <= 1)
 PART, TRIES = 50, 3  # calls of the codec between two saves of `windows`, and the starts that a run of it may have
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
@@ -189,7 +194,7 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> d
     """Train `model` in stage `stage` on the examples `made` (see `staged`), the first `overfit` of them if that
     is not 0, in the folder `out`; `commit` is called at every checkpoint. Returns the step that was reached, the
     number of examples, the last line of the log and, for an overfit of stage 2, the pause accuracy."""
-    from saplex.train import thinker_data, thinker_train
+    from saplex.train import thinker_train
 
     lines, example, numerator = made
     count = min(overfit or len(lines), len(lines))
@@ -213,12 +218,32 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> d
     )
     result = {"reached": reached, "examples": count, "log": json.loads(log[-1]) if log else None}
     if overfit and stage == "2":
-        size = settings["batch"]
-        batches = (
-            thinker_data.batch([example(i) for i in range(k, min(k + size, count))], japanese.PAD)
-            for k in range(0, count, size)
+        result |= timed(model, example, count, settings["batch"])
+    return result
+
+
+def timed(model, example, count, size, tokens=None) -> dict:
+    """The numbers of stage 2 on the first `count` examples of `example`, in batches of `size`: the pause tokens
+    that the model gives exactly and within one step, and its word pieces; with `tokens`, the bytes of the
+    vocabulary, also the error rate of the text of these word pieces against the text of the examples."""
+    from saplex.train import thinker_data, thinker_train
+
+    batches = (
+        thinker_data.batch([example(i) for i in range(k, min(k + size, count))], japanese.PAD)
+        for k in range(0, count, size)
+    )
+    found = thinker_train.accuracies(model, batches, SPEC)
+    result = {"pause": found["pause"], "piece": found["piece"]}
+    values = sorted({gold for gold, _ in found["steps"]})  # by the steps of the target: how many, exact, within one
+    result["by_steps"] = {
+        value: [sum(1 for gold, got in found["steps"] if gold == value and check(gold, got)) for check in CHECKS]
+        for value in values
+    }
+    result["given"] = Counter(got for _, got in found["steps"]).most_common()  # the steps given, most frequent first
+    if tokens:
+        result["text"] = cer(
+            [(japanese.text(tokens, gold), japanese.text(tokens, got)) for gold, got in found["written"]]
         )
-        result["pause_accuracy"] = thinker_train.pause_accuracy(model, batches, SPEC)
     return result
 
 
@@ -383,6 +408,19 @@ def answer_job(run_id: str, deadline: float, start: str, where: str, persona: st
     Path(volume.RUNS_MOUNT, start, "answer.json").write_text(
         json.dumps(result | {"rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8"
     )
+    runs.commit()
+    return result
+
+
+@app.function(gpu="H200", **HOST)
+def pauses_job(run_id: str, deadline: float, start: str, where: str, persona: str, size: int) -> dict:
+    began = time.time()
+    model, tok, extractor = loaded(False, start)
+    records = single_turns(where.split(","), "dev")
+    _, example, _ = staged("2", records, None, tok, extractor, persona)
+    result = {"run": run_id, "start": start, "turns": len(records)}
+    result |= timed(model, example, len(records), size, japanese.vocabulary()) | {"seconds": time.time() - began}
+    Path(volume.RUNS_MOUNT, start, "pauses.json").write_text(json.dumps(result), encoding="utf-8")
     runs.commit()
     return result
 
@@ -612,8 +650,8 @@ def train(
     seconds = sum(result["seconds"].values())
     print(f"{result['reached']} of {settings['steps']} steps in {seconds:.0f} s, ${seconds * usd(gpu):.2f}")
     print(f"last line of the log: {result['log']}; {result['allocated'] / 2**30:.1f} GiB of the GPU")
-    if "pause_accuracy" in result:
-        print(f"pause accuracy on the {result['examples']} examples: {result['pause_accuracy']:.3f}")
+    if "pause" in result:
+        print(f"on the {result['examples']} examples: pauses {result['pause']}, word pieces {result['piece']}")
 
 
 @app.local_entrypoint()
@@ -631,5 +669,13 @@ def hear(start: str, data: str, minutes: int = 30):
 def answer(start: str, data: str, size: int = 8, minutes: int = 30):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     job = answer_job.with_options(timeout=60 * minutes)
+    result = job.spawn(run_id, time.time() + 60 * minutes, start, data, persona(), size).get()
+    print(f"{result}, ${result['seconds'] * usd('H200'):.2f}")
+
+
+@app.local_entrypoint()
+def pauses(start: str, data: str, size: int = 8, minutes: int = 20):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    job = pauses_job.with_options(timeout=60 * minutes)
     result = job.spawn(run_id, time.time() + 60 * minutes, start, data, persona(), size).get()
     print(f"{result}, ${result['seconds'] * usd('H200'):.2f}")
