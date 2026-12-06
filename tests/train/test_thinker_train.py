@@ -199,7 +199,7 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         "1a": (6000, 4, 4, {"adapter": 1e-4}),
         "1b": (733, 8, 2, {"adapter": 1e-4}),
         "2": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
-        "3a": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
+        "3a": (3375, 8, 1, {"lora": 1e-4, "rows": 1e-3}),  # the plan: 1,125 (decision 0049)
     }
     # Eq. 9 in 3a: beta, and the weights of no target, PAD, a word piece, a pause, SS and SE.
     assert (read["3a"]["beta"], read["3a"]["weights"]) == (0.8, [0.0, 0.3, 1.5, 1.0, 1.5, 1.5])

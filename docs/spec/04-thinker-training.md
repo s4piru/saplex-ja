@@ -43,7 +43,7 @@ authors' code does, so a LoRA weight is saved as `lora.model.layers.<n>.self_att
 | 1a read-out | transcription prompt + audio + transcript | audio adapter | 110,000 clips of Common Voice, one an example (decision 0042; the plan: 18,000 windows) | 1e-4 | 16 in 4 micro-batches / 6,000 | transcript NLL |
 | 1b distill | spoken question -> Japanese answer; same answering prompt for teacher (original ear) and student (new ear) | audio adapter | 4,000 questions | 1e-4 | 8 x 2 acc / 733 | tau^2 KL(teacher, student), tau 1.5, teacher answer positions |
 | 2 pauses | single stream: system + user audio + assistant (fed in, label out) | LoRA, 15 rows | 3,000 single turns | LoRA 1e-4, rows 1e-3 | 8 / 1,125 | CE |
-| 3a transfer | two channels; the user's channel as the records have it, with their room tone (decision 0048; the plan: digital silence outside the question) | LoRA, 17 rows; `proj` frozen at [I, I] | same 3,000 | same | 8 / 1,125 | Eq. 9, beta 0.8, ref = stage 2 |
+| 3a transfer | two channels; the user's channel as the records have it, with their room tone (decision 0048; the plan: digital silence outside the question) | LoRA, 17 rows; `proj` frozen at [I, I] | same 3,000 | same | 8 / 3,375 (decision 0049; the plan: 1,125) | Eq. 9, beta 0.8, ref = stage 2 |
 | 3b multi-turn | two channels + room tone | + `proj`, + audio adapter | 12,000 dialogues | LoRA 1e-5, rows and `proj` 1e-4, adapter 5e-5, cosine, 3% warmup | 12 / 1,000, 2,048 frames | Eq. 9, beta 0.4, ref = 3a |
 | 4a barge-in | same | same | 36,000 | same | 12 / 3,000 | Eq. 9, beta 0.4, ref = 3b |
 | 4b backchannel | same | same | 42,000 | same | 12 / 3,000, 2,560 frames | Eq. 9, beta 0.4, ref = 4a |
@@ -128,7 +128,8 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   is the negative control.
 - 3a reads the same records as two channels: `<|im_start|>system`, the persona, `<|im_end|>`, then every frame
   of the record (`duplex_data.two_channel`). Its reference is the model of `--start` as it is loaded, which
-  reads the record as stage 2 does.
+  reads the record as stage 2 does. `--quiet` puts digital silence outside the question, the input of the
+  plan (`duplex_data.quiet_outside`); it is not used (`docs/reports/M3-02-3a.md`).
 - `pauses` is the check of stage 2 and, with `--stage 3a`, of two channels, on the single turns of the split
   `dev` with the turn of the record fed (`thinker_train.accuracies`): the pause tokens given exactly and within
   one step, by the steps of the target; the word pieces given; the CER of the text of these word pieces against
