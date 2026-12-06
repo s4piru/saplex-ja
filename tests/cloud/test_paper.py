@@ -174,7 +174,8 @@ def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, m
 
     monkeypatch.setattr(upstream, "run", run)
     assert paper.evaluate(tmp_path, ["M1-10/a"], 2, 1, 99.0) == {"E3": {"items": 2}}
-    assert child == [{"folders": ["M1-10/a"], "count": 2, "paused": 1, "out": str(tmp_path)}]
+    asked = {"folders": ["M1-10/a"], "count": 2, "paused": 1, "out": str(tmp_path), "barged": 0, "plain": ""}
+    assert child == [asked]
     ran = []
     monkeypatch.setitem(replay.ENGINES, "paper_ja", lambda: "the engine")
     monkeypatch.setattr("saplex.eval.run.main", lambda engine, **args: ran.append((engine, args)))

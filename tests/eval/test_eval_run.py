@@ -52,7 +52,8 @@ class Engine:
 def item(spoken=(5, 20), frames=60, pause=None, name="s-1"):
     pcm = np.zeros(frames * FRAME + 100, np.float32)  # a part of a frame at the end is left out
     pcm[spoken[0] * FRAME : (spoken[1] + 1) * FRAME] = 0.5
-    return {"id": name, "pcm": pcm, "start": spoken[0], "end": spoken[1], "pause": pause, "reference": "はい。"}
+    kept = {"id": name, "voice": "u180", "start": spoken[0], "end": spoken[1], "pause": pause, "reference": "はい。"}
+    return kept | {"pcm": pcm}
 
 
 def test_a_trace_keeps_the_item_and_what_the_agent_did_at_every_frame():
@@ -61,6 +62,7 @@ def test_a_trace_keeps_the_item_and_what_the_agent_did_at_every_frame():
     assert engine.calls == [("start", run.SEED)]
     assert found == {
         "id": "s-1",
+        "voice": "u180",
         "start": 5,
         "end": 20,
         "pause": None,
@@ -79,7 +81,7 @@ def test_the_items_of_a_set_are_its_records_of_dev_with_one_turn(tmp_path, monke
         soundfile.write(audio, both, rate, format="FLAC", subtype="PCM_16")
         events = [{"type": "user_turn", "start_f": 2, "end_f": 9, "kind": "question", "pause": []}]
         fed = [SPEC.ss, *[SPEC.pad] * 10, *[SPEC.se, SPEC.epad, 5, 6, SPEC.ss] * turns]
-        meta = types.SimpleNamespace(id=name, split=split, events=events)
+        meta = types.SimpleNamespace(id=name, split=split, events=events, user_voice="u18" + name[0])
         return {"meta": meta, "audio": audio.getvalue(), "fed": np.array(fed)}
 
     stored = {
@@ -95,7 +97,7 @@ def test_the_items_of_a_set_are_its_records_of_dev_with_one_turn(tmp_path, monke
     items = run.dev_items(["a", "b"], 10, 0)
     assert [one["id"] for one in items] == ["a-0", "b-0", "b-1"] and items[0]["reference"] == "はい"
     assert (items[0]["start"], items[0]["end"], items[0]["pause"]) == (2, 9, None)
-    assert items[0]["pcm"].dtype == np.float32 and items[0]["pcm"].size == 50 * FRAME - 1  # the user's channel
+    assert items[0]["pcm"].dtype == np.float32 and items[0]["pcm"].size == 80 * FRAME  # the user's channel
     assert items[0]["pcm"][0] == pytest.approx(-0.5, abs=1e-3)
     assert [one["id"] for one in run.dev_items(["a", "b"], 2, 0)] == ["a-0", "b-0"]
     both = run.dev_items(["a", "b"], 1, 3)  # one as it is, then all three with a pause of a length of E1

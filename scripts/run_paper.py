@@ -13,7 +13,8 @@ and MD5: they go into `configs/serve/profile_ja.yaml`, which the image of `main`
 adds `heard.json`: what Qwen3-ASR hears in every answer, and the kana of that against the kana of the thinker's text.
 `evaluate` runs the engine offline over the items of JA-FDB-mini that the single turns of `dev` give, at most
 `--count` as they are and `--paused` with a thinking pause, and writes `traces.json` and `result.json`, the scores
-on E1 and E3 (`saplex.eval.run`).
+on E1 and E3 (`saplex.eval.run`). With `--barged` it runs that many items of E4 instead, where the user speaks
+into the answer; `--plain <task>/<run id>` names the run over the items as they are.
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
 """
 
@@ -82,9 +83,10 @@ def answer_job(run_id: str, deadline: float, folders: list, count: int, seconds:
 
 
 @app.function(**host, **machine)
-def evaluate_job(run_id: str, deadline: float, folders: list, count: int, paused: int) -> dict:
+def evaluate_job(run_id: str, deadline: float, folders: list, count: int, paused: int, barged: int, plain: str) -> dict:
     began = time.time()
-    result = paper.evaluate(Path(volume.RUNS_MOUNT, TASK, run_id), folders, count, paused, deadline)
+    out, plain = Path(volume.RUNS_MOUNT, TASK, run_id), str(Path(volume.RUNS_MOUNT, plain))
+    result = paper.evaluate(out, folders, count, paused, deadline, barged, plain)
     runs.commit()
     return result | {"seconds": time.time() - began}
 
@@ -141,11 +143,11 @@ def main(data: str, count: int = 3, seconds: float = 48.0, minutes: int = 30):
 
 
 @app.local_entrypoint()
-def evaluate(data: str, count: int = 1000, paused: int = 0, minutes: int = 120):
+def evaluate(data: str, count: int = 1000, paused: int = 0, barged: int = 0, plain: str = "", minutes: int = 120):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id}: at most ${usd(60 * minutes, CORES[1], GIB[1]):.2f} at list price")
     job = evaluate_job.with_options(timeout=60 * minutes + 300)
-    result = job.spawn(run_id, time.time() + 60 * minutes, data.split(","), count, paused).get()
+    result = job.spawn(run_id, time.time() + 60 * minutes, data.split(","), count, paused, barged, plain).get()
     print(json.dumps(result, ensure_ascii=False, indent=1))
     print(f"${usd(result['seconds'], CORES[0], GIB[0]):.2f}")
 

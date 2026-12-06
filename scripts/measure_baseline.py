@@ -12,8 +12,8 @@ the numbers go to /runs/M1b-02/<run id>/ on the runs volume, and the command pri
 started; a run is attempted once.
 
 `evaluate` runs the engine offline over the items of JA-FDB-mini that the single turns of `dev` give, at most
-`--count` as they are and `--paused` with a thinking pause, and writes `traces.json` and `result.json`, the scores
-on E1 and E3, below `<task>/<run id>/`
+`--count` as they are and `--paused` with a thinking pause, or `--barged` items of E4 from the run `--plain`, and
+writes `traces.json` and `result.json`, the scores, below `<task>/<run id>/`
 (`saplex.eval.run`). The task is M1b-02 unless SAPLEX_TASK names another. SAPLEX_MOSHI=0.2.2 builds the image with
 the packages of the model card in the place of the pinned ones (decision 0013).
 """
@@ -132,21 +132,23 @@ def measure(run_id: str, deadline: float, frames: int) -> dict:
 @app.function(
     gpu="L4", cpu=4, memory=16384, retries=0, timeout=600, volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs}
 )
-def evaluate_job(run_id: str, deadline: float, folders: list, count: int, paused: int) -> dict:
+def evaluate_job(run_id: str, deadline: float, folders: list, count: int, paused: int, barged: int, plain: str) -> dict:
     began = time.time()
     volume.check_deadline(deadline)
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    result = run.main(replay.ENGINES["llm_jp_moshi"](), folders, count, paused, out)
+    plain = str(Path(volume.RUNS_MOUNT, plain))
+    result = run.main(replay.ENGINES["llm_jp_moshi"](), folders, count, paused, out, barged, plain)
     runs.commit()
     return result | {"moshi": version("moshi"), "torch": version("torch"), "seconds": time.time() - began}
 
 
 @app.local_entrypoint()
-def evaluate(data: str, count: int = 1000, paused: int = 0, minutes: int = 60):
+def evaluate(data: str, count: int = 1000, paused: int = 0, barged: int = 0, plain: str = "", minutes: int = 60):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + f"-moshi{MOSHI}"
     job = evaluate_job.with_options(timeout=60 * minutes)
     print(f"run {run_id}")
-    print(json.dumps(job.spawn(run_id, time.time() + 60 * minutes, data.split(","), count, paused).get(), indent=1))
+    call = job.spawn(run_id, time.time() + 60 * minutes, data.split(","), count, paused, barged, plain)
+    print(json.dumps(call.get(), indent=1))
 
 
 @app.local_entrypoint()

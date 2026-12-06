@@ -33,18 +33,29 @@ def item(record, user, pause=0) -> dict:
     """The item of `record` for E3 and E7 or, with a thinking pause of `pause` frames put into the user's turn
     (`paused`), for E1. `user` is the user's channel of its audio.
 
-    `pcm` is what an engine hears: the channel, then the room tone behind the user's turn once more, backwards.
-    `start` and `end` are the first and the last frame of the user's speech, and `pause` the first frame of the
-    pause and the frame behind it, or None.
+    `pcm` is what an engine hears: the channel, then AFTER frames of the room tone behind the user's turn, read
+    back and forth. `start` and `end` are the first and the last frame of the user's speech, `pause` the first
+    frame of the pause and the frame behind it, or None, and `voice` the user's voice.
     """
     (turn,) = (event for event in record["meta"].events if event["type"] == "user_turn")
     start, end, where = turn["start_f"], turn["end_f"], None
     if pause:
         user, at = paused(user, start, end, pause)
         end, where = end + pause, [at, at + pause]
-    more = min(AFTER * FRAME, user.size - (end + 1) * FRAME - 1)
-    pcm = np.pad(user, (0, max(0, more)), mode="reflect")
-    return {"id": record["meta"].id, "pcm": pcm, "start": start, "end": end, "pause": where}
+    tone = user[(end + 1) * FRAME :]
+    pcm = np.concatenate([user, np.pad(tone, (0, AFTER * FRAME), mode="reflect")[tone.size :]])
+    meta = record["meta"]
+    return {"id": meta.id, "voice": meta.user_voice, "pcm": pcm, "start": start, "end": end, "pause": where}
+
+
+def barged(item, other) -> dict:
+    """The item of E4 for `item`: the user's speech of `other`, an item of the same voice, is the `clip` that
+    the user speaks into the agent's answer (`saplex.eval.run.trace`), and the item has that much more of the
+    room tone behind the user's turn, read back and forth."""
+    clip = other["pcm"][other["start"] * FRAME : (other["end"] + 1) * FRAME]
+    tone = item["pcm"][(item["end"] + 1) * FRAME :]
+    pcm = np.concatenate([item["pcm"], np.pad(tone, (0, clip.size), mode="reflect")[tone.size :]])
+    return item | {"clip": clip, "clip_id": other["id"], "pcm": pcm}
 
 
 def fact_scripts(probe) -> dict:
