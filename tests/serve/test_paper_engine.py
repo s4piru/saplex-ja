@@ -15,14 +15,13 @@ import pytest
 
 from saplex.serve.engines import paper_ja
 from saplex.serve.engines.base import StepOut
-from saplex.train.thinker_data import TAIL
 
 pytestmark = pytest.mark.upstream
 
 FRAME = 1920
 PAD, EPAD, SS, SE = 20, 21, 35, 36  # the control tokens of the stand-in: PAD, EPAD, pause_0 to pause_12, SS, SE
 PAUSE = tuple(range(22, 35))
-ROWS, END, ASKS = 40, 9, [7, 8]  # the rows of the logits, the token that ends a turn, the tokens of TAIL
+ROWS = 40  # the rows of the logits
 # The ordinary tokens: 痩 is written with two tokens, and the second is a continuation byte alone.
 TOKENS = {0: "あ".encode(), 1: "い".encode(), 2: "痩".encode()[:2], 3: "痩".encode()[2:], 4: b"a", 5: "。".encode()}
 QUIET, LOUD = np.zeros(FRAME, np.float32), np.full(FRAME, 0.5, np.float32)
@@ -32,62 +31,6 @@ QUIET, LOUD = np.zeros(FRAME, np.float32), np.full(FRAME, 0.5, np.float32)
 def torch(monkeypatch):
     monkeypatch.syspath_prepend(Path(__file__).parents[2] / "third_party" / "awaken" / "src")
     return pytest.importorskip("torch")
-
-
-class Model:
-    """A thinker that notes what it reads and wants to write `wishes`, one for every token it reads after the
-    question. A wish is the rows it likes, the best first."""
-
-    def __init__(self, torch, wishes):
-        self.torch, self.read, self.wishes = torch, [], list(wishes)
-        self._pin, self._dt = torch.arange(PAD, PAD + 17, dtype=torch.float32)[:, None].repeat(1, 4), torch.float32
-
-    def embed_tokens(self, ids):
-        return ids[..., None].float().repeat(1, 1, 4)
-
-    def codes_to_uemb(self, frame):
-        return -frame.sum(-1, keepdim=True).float().repeat(1, 4)  # a frame is read as minus the sum of its codes
-
-    def step(self, read):  # the compiled thinker: what is read comes back as the hidden state
-        self.read.append(int(read.flatten()[0]))
-        return read[:, 0]
-
-    def agent_head(self, hidden):
-        logits = self.torch.zeros(1, ROWS)
-        for rank, row in enumerate(self.wishes.pop(0) if self.wishes else []):
-            logits[0, row] = 9.0 - rank
-        return logits
-
-
-def runner(torch, wishes):
-    """A runner of `half_duplex` on a stand-in for the authors' runner, loaded, and its model."""
-    from duplexaudio.inference.thinker.engine import ThinkerSpec
-
-    model = Model(torch, wishes)
-    ids = ThinkerSpec(PAD, EPAD, SS, SE, PAUSE, hidden=4, vocab=ROWS)
-    words = types.SimpleNamespace(encode=lambda text, add_special_tokens: ASKS if text == TAIL else [END])
-
-    class Theirs:
-        dev, spec, tok = "cpu", ids, words
-
-        def load(self, ckpt):
-            self.eng = types.SimpleNamespace(spec=ids, tok=words, model=model, _ct=model)
-            return self.eng
-
-        def begin(self, name, seed):
-            self._g, self.frames = torch.Generator().manual_seed(seed), 0
-            return seed
-
-        def step_kwargs(self, prev_silent):
-            return {"in_user": [False], "temperature": 0.0, "se_bias": [0.0], "ss_bias": None, "rep_control": None}
-
-    ours = paper_ja.half_duplex(Theirs, TOKENS)()
-    ours.load("model.pt")
-    return ours, model
-
-
-def codes(torch, value):
-    return torch.full((8,), value)
 
 
 def test_the_mask_lets_a_continuation_byte_through_inside_a_character_only(torch):
@@ -110,51 +53,61 @@ def test_the_mask_lets_the_turn_end_when_no_token_fits(torch):
     assert [row for row in range(ROWS) if not mask.banned()[row]] == [*PAUSE, SS]
 
 
-def test_the_runner_reads_the_question_then_the_tail_then_its_own_answer(torch):
-    from duplexaudio.inference.thinker.state_machine import validate_stream
+def test_the_runner_puts_the_authors_state_machine_under_the_mask(monkeypatch, torch):
+    from duplexaudio.inference.thinker import engine
+    from duplexaudio.inference.thinker.state_machine import EventFeed, validate_stream
 
-    # After the tail the stream has EPAD, which is not sampled. Then the thinker wants: a Latin letter (あ is next),
-    # a continuation byte alone (い is next), pause_2, the first bytes of 痩, the end inside 痩, the end.
-    wishes = [[], [], [4, 0], [3, 1], [PAUSE[2]], [], [], [2], [END, 0], [END]]
-    ours, model = runner(torch, wishes)
+    theirs = engine.apply_state_machine
+    monkeypatch.setattr(engine, "apply_state_machine", theirs)  # put back after the test
+    ids = engine.ThinkerSpec(PAD, EPAD, SS, SE, PAUSE, hidden=4, vocab=ROWS)
+
+    class Theirs:
+        dev, begun = "cpu", []
+
+        def load(self, ckpt):
+            return types.SimpleNamespace(spec=ids)
+
+        def begin(self, name, seed):
+            self.begun.append((name, seed))
+            return seed
+
+    ours = paper_ja.duplex(Theirs, TOKENS)()
+    assert ours.load("model.pt").spec is ids and ours.unmasked is theirs and engine.apply_state_machine is not theirs
+
+    def conversation(wishes):
+        """What their engine feeds when the thinker wants `wishes`, each the rows it likes, the best first."""
+        feed = EventFeed(PAD, EPAD, {token: steps for steps, token in enumerate(PAUSE)}, SS, SE, events_in_input=True)
+        feed.silent = True  # the user speaks first
+        out, hist, chance = [], [], torch.Generator().manual_seed(0)
+        for wish in wishes:
+            logits = torch.zeros(1, ROWS)
+            for rank, row in enumerate(wish):
+                logits[0, row] = 9.0 - rank
+            decoding = {"in_user": [False], "temperature": 0.0, "se_bias": [0.0], "ss_bias": None, "rep_control": None}
+            fed, kinds, _ = engine.apply_state_machine(
+                content_logits=logits, feeds=[feed], hist=[hist], spec=ids, generators=[chance], **decoding
+            )
+            out.append((fed[0], kinds[0]))
+        return out
+
     ours.begin("name", 0)
-    out = [ours.step(codes(torch, k)) for k in (1, 2, 3)]
-    assert out == [(SS, "ss", SS), (PAD, "pad", PAD), (PAD, "pad", PAD)] and model.read == [-8, -16, -24]
-    ours.answer()
-    out += [ours.step(codes(torch, 9)) for _ in range(12)]
-    fed, kinds, sampled = zip(*out[3:], strict=True)
-    assert fed == (SE, EPAD, 0, 1, PAD, PAD, EPAD, 2, 3, SS, PAD, PAD)
-    assert kinds == (
-        "se",
-        "pend",
-        "content",
-        "content",
-        "pause",
-        "pend",
-        "pend",
-        "content",
-        "content",
-        "ss",
-        *["pad"] * 2,
-    )
-    assert sampled[4] == PAUSE[2]
-    # The frame at SE and the frames of the answer are not read, and the SS that ends the answer is not read.
-    # After it the frames are read again: each of them costs a step of the thinker, as in the full-duplex engine.
-    assert model.read[3:] == [*ASKS, EPAD, 0, 1, PAD, PAD, EPAD, 2, 3, -72, -72]
-    assert validate_stream(list(zip(*out, strict=True))[0], ours.spec, require_frame0_ss=True) == []
-
-
-def test_a_new_conversation_of_the_runner_starts_from_nothing(torch):
-    ours, model = runner(torch, [[], [], [2], [], [], [], [0], [END]])
-    ours.begin("name", 0)
-    ours.step(codes(torch, 1))
-    ours.answer()
-    assert [ours.step(codes(torch, 1))[1] for _ in range(3)] == ["se", "pend", "content"]  # inside 痩
-    ours.begin("name", 1)
-    assert ours.step(codes(torch, 1)) == (SS, "ss", SS) and ours.step(codes(torch, 1)) == (PAD, "pad", PAD)
-    ours.answer()
-    out = [ours.step(codes(torch, 1)) for _ in range(4)]
-    assert [one[:2] for one in out] == [(SE, "se"), (EPAD, "pend"), (0, "content"), (SS, "ss")]
+    # The thinker listens, takes the floor (the EPAD behind SE is not sampled), then wants: a Latin letter (あ is
+    # next), a continuation byte alone (い is next), the first bytes of 痩, the end inside 痩, the end.
+    out = conversation([[PAD], [SE], [], [4, 0], [3, 1], [2], [SS, 0], [SS]])
+    assert out == [
+        (PAD, "pad"),
+        (SE, "se"),
+        (EPAD, "pend"),
+        (0, "content"),
+        (1, "content"),
+        (2, "content"),
+        (3, "content"),
+        (SS, "ss"),
+    ]
+    assert validate_stream([SS, *[fed for fed, _ in out]], ids, require_frame0_ss=True) == []
+    conversation([[SE], [], [2]])  # a conversation that ends inside 痩
+    ours.begin("name", 1)  # the next one starts between two characters
+    assert conversation([[SE], [], [3, 0]])[-1] == (0, "content") and Theirs.begun == [("name", 0), ("name", 1)]
 
 
 class Session:
@@ -163,7 +116,7 @@ class Session:
 
     def tick(self, pcm):
         self.frames += 1
-        kind = "content" if self.authors.thinker.asked else "pad"
+        kind = "content" if self.frames == 3 else "pad"
         return types.SimpleNamespace(pcm=np.full(FRAME, 16384, np.int16), fed=5, kind=kind)
 
     def finalize(self, reason):
@@ -173,6 +126,8 @@ class Session:
 
 def authors(monkeypatch, torch):
     """Stand-ins for the modules of the authors' runtime that `open` imports; returns the engine it will build."""
+    from duplexaudio.inference.thinker import engine as machine
+
     made = []
 
     class Engine:
@@ -185,12 +140,10 @@ def authors(monkeypatch, torch):
             return call(*args, **more)
 
         def load(self):  # what the authors' engine finds in the place of its loader, its table and its runner
-            self.thinker = types.SimpleNamespace(asked=False)
-            self.thinker.answer = lambda: setattr(self.thinker, "asked", True)
+            self.thinker = types.SimpleNamespace(unmasked=machine.apply_state_machine)
             self.calls.append(("load", load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner.__name__))
 
         def new_session(self, name, seed, record):
-            self.thinker.asked = False
             self.calls.append(("new", name, seed, record))
             return Session(self, seed)
 
@@ -215,43 +168,37 @@ def test_open_puts_our_talker_and_runner_in_place_while_the_authors_engine_loads
     ours.open()
     (theirs,) = made
     assert theirs.profile.path == Path("profile_ja.yaml") and theirs.device == "cpu"
-    assert theirs.calls[0] == ("load", ours._talker, "talker.st", "HalfDuplex")
+    assert theirs.calls[0] == ("load", ours._talker, "talker.st", "Duplex")
     assert (load.load_talker, engine.TALKER_TEXT_EMB) == ("their loader", "data/thinker_text_emb.pt")
     assert thinker.ThinkerRunner.__name__ == "ThinkerRunner"
-    # A whole conversation before the engine is ready, and nothing of it is kept.
-    frames = sum(paper_ja.DRY)
-    assert theirs.calls[1:] == [("new", "saplex-ja", 0, False), ("finalize", 0, "open", frames)]
+    # A conversation before the engine is ready, and nothing of it is kept.
+    assert theirs.calls[1:] == [("new", "saplex-ja", 0, False), ("finalize", 0, "open", paper_ja.DRY)]
 
 
-def test_a_conversation_is_reset_by_start_and_the_question_ends_after_the_quiet_frames(monkeypatch, torch):
+def test_a_conversation_is_reset_by_start(monkeypatch, torch):
     made, _ = authors(monkeypatch, torch)
     ours = paper_ja.PaperJaEngine("profile_ja.yaml", {}, TOKENS, "cpu")
     ours.open()
     (theirs,) = made
     del theirs.calls[:]
     ours.start(3)
-    quiet = [ours.step(QUIET) for _ in range(paper_ja.GAP + 2)]  # no speech yet: no question has ended
-    heard = [ours.step(frame) for frame in [LOUD, QUIET, LOUD, *[QUIET] * (paper_ja.GAP - 1)]]
-    assert {out.kind for out in quiet + heard} == {"none"} and heard[0].token is None
+    first = [ours.step(QUIET), ours.step(LOUD)]
+    assert [(out.kind, out.token) for out in first] == [("none", None), ("none", None)]  # the authors' "pad"
     out = ours.step(QUIET)
     assert isinstance(out, StepOut) and (out.kind, out.token) == ("content", 5)
     assert out.pcm.dtype == np.float32 and out.pcm.shape == (FRAME,) and set(out.pcm) == {0.5}
     assert ours.token_text(2) == "" and ours.token_text(3) == "痩"
     ours.token_text(2)
-    ours.start(4)  # the open character, the speech that was heard and the quiet frames are forgotten
-    assert ours.token_text(0) == "あ"
-    assert [ours.step(QUIET).kind for _ in range(paper_ja.GAP + 2)] == ["none"] * (paper_ja.GAP + 2)
-    news = [
-        ("new", "saplex-ja", 3, False),
-        ("finalize", 3, "start", 2 * paper_ja.GAP + 5),
-        ("new", "saplex-ja", 4, False),
-    ]
-    assert theirs.calls == news
+    ours.start(4)  # the open character is forgotten
+    assert ours.token_text(0) == "あ" and ours.step(QUIET).kind == "none"
+    assert theirs.calls == [("new", "saplex-ja", 3, False), ("finalize", 3, "start", 3), ("new", "saplex-ja", 4, False)]
     with pytest.raises(ValueError, match="1920"):
         ours.step(np.zeros(FRAME + 1, np.float32))
 
 
-def test_report_and_close_end_the_conversation(monkeypatch, torch):
+def test_report_and_close_end_the_conversation_and_put_the_state_machine_back(monkeypatch, torch):
+    from duplexaudio.inference.thinker import engine as machine
+
     made, _ = authors(monkeypatch, torch)
     monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda: 5)
     monkeypatch.setattr(torch.cuda, "max_memory_reserved", lambda: 7)
@@ -263,8 +210,10 @@ def test_report_and_close_end_the_conversation(monkeypatch, torch):
     ours.step(QUIET)
     assert ours.report() == {"frames": 1, "arm": {"prompt_len": 3}, "allocated": 5, "reserved": 7}
     ours.start(2)
+    wanted = theirs.thinker.unmasked
+    monkeypatch.setattr(machine, "apply_state_machine", "ours")  # as the runner leaves it
     ours.close()
-    assert theirs.calls[-2:] == [("finalize", 2, "close", 0), "shutdown"]
+    assert theirs.calls[-2:] == [("finalize", 2, "close", 0), "shutdown"] and machine.apply_state_machine is wanted
 
 
 def test_pack_writes_the_files_that_a_profile_names(tmp_path, torch):
@@ -276,7 +225,8 @@ def test_pack_writes_the_files_that_a_profile_names(tmp_path, torch):
     prefix = {"fed": [7, 8, 9], "codes": [[1] * 8, [2] * 8, [3] * 8]}
     phases = [tmp_path / "warmup.pt", tmp_path / "main.pt"]
     out = tmp_path / "out"
-    files = paper_ja.pack(out, tmp_path / "thinker.pt", phases, prefix, "サプです。", tmp_path / "talker.yaml")
+    prompt = "<|im_start|>system\nサプです。<|im_end|>\n"
+    files = paper_ja.pack(out, tmp_path / "thinker.pt", phases, prefix, prompt, tmp_path / "talker.yaml")
 
     names = [
         "checkpoints/talker/model.safetensors",
@@ -289,6 +239,6 @@ def test_pack_writes_the_files_that_a_profile_names(tmp_path, torch):
     named = safetensors.load_file(out / names[0])  # a later phase replaces what an earlier one trained
     assert named["a"].tolist() == [0, 0] and named["b"].tolist() == [1]
     persona = (out / names[2]).read_text(encoding="utf-8")
-    assert persona == "<|im_start|>system\nサプです。<|im_end|>\n<|im_start|>user\n<|audio_start|>"
+    assert persona == "<|im_start|>system\nサプです。<|im_end|>\n"
     assert np.load(out / names[5]).shape == (3, 8) and np.load(out / names[6]).tolist() == [7, 8, 9]
     assert json.loads((out / names[3]).read_text()) == {"c1": {}, "space": {}, "punct": []}

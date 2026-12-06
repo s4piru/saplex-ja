@@ -6,6 +6,7 @@
     modal run --detach scripts/generate_text.py::generate --full --minutes 30   the dry run: 50 dialogues
     SAPLEX_TASK=M1-10 modal run --detach scripts/generate_text.py::generate --single 4400 --minutes 120
     SAPLEX_TASK=M1-11 modal run --detach scripts/generate_text.py::generate --count 870 --minutes 75
+    SAPLEX_TASK=M3-04 modal run --detach scripts/generate_text.py::judge --own M2-05/<run id> --traced M3-04/<run id>
 
 `check` runs the whole job with small random models in place of both and prints its tables. `generate` loads both
 models on one H200. It hashes their small files only, so `verify` comes before it
@@ -14,6 +15,11 @@ models on one H200. It hashes their small files only, so `verify` comes before i
 gives another draw. A job ends at its deadline, `--minutes` after the command started, and is attempted once per
 run. Another task names itself in SAPLEX_TASK: its run is billed to it, lies below its own folder and leaves the
 report alone; `--single` gives it that many scripts of one question and its answer, `--count` that many dialogues.
+
+`judge` is the judge of E7 (docs/spec/06-evaluation.md): Gemma says, blind to the path, whether an answer says what
+the answer of the record says, for the texts in `traces.json` of the runs `--traced` (`saplex.eval.run`, path B)
+and for the answers through the thinker's own ear in `answer.json` of the run `--own` (path A). Every run of
+`--traced` gets `e7.json`.
 """
 
 import json
@@ -38,6 +44,7 @@ PERSONA = ROOT / "configs" / "persona_ja.txt"
 GPU, CORES, GIB = "H200", 8, 128
 TASK = os.environ.get("SAPLEX_TASK", "M1-02")
 SMOKE, FULL = 8, 50  # dialogues; 8 fill the first batch of a step, whose memory sizes the later batches
+BATCH = 32  # questions that the judge of E7 reads at once
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
 runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
@@ -77,6 +84,42 @@ def generate_job(
     return textgen.run(out, runs.commit, deadline, lock, persona, code, count, seed, False, single)
 
 
+@app.function(
+    gpu=GPU,
+    cpu=(CORES, CORES),
+    memory=(1024 * GIB, 1024 * GIB),
+    retries=0,
+    timeout=600,
+    single_use_containers=True,
+    volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs},
+)
+def judge_job(deadline: float, own: str, traced: list) -> dict:
+    from saplex.eval import run
+
+    volume.check_deadline(deadline)
+    model, tok = textgen.load_simulator(False)
+    settings = textgen.STOP | {"max_new_tokens": 4, "do_sample": False}
+
+    def ask(questions):
+        replies = []
+        for at in range(0, len(questions), BATCH):
+            asked = [{"role": "user", "content": question} for question in questions[at : at + BATCH]]
+            prompts = [textgen.simulator_ids(tok, [one]) for one in asked]
+            rows = japanese.generate(model, tok, prompts, **settings)
+            replies += [tok.decode(row, skip_special_tokens=True) for row in rows]
+        return replies
+
+    answers = json.loads(Path(volume.RUNS_MOUNT, own, "answer.json").read_text(encoding="utf-8"))["rows"]
+    answers, scores = {row["id"]: row["own"] for row in answers}, {}
+    for folder in traced:
+        out = Path(volume.RUNS_MOUNT, folder)
+        found = run.judged(json.loads((out / "traces.json").read_text(encoding="utf-8")), answers, ask)
+        (out / "e7.json").write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
+        scores[folder] = found["E7"]
+    runs.commit()
+    return scores
+
+
 # Writes to its own disk only and uses no GPU, so a second attempt costs its own seconds and no marker is needed.
 @app.function(cpu=(4, 4), memory=(8192, 8192), retries=0, timeout=600, volumes={volume.MOUNT: models})
 def check_job(deadline: float, persona: str, code: str) -> dict:
@@ -111,3 +154,11 @@ def generate(minutes: int = 15, full: bool = False, seed: int = 0, single: int =
     print(section)
     if TASK == "M1-02":
         REPORT.write_text(japanese.fill(report, "## Results" if full else "## Smoke run", section), encoding="utf-8")
+
+
+@app.local_entrypoint()
+def judge(own: str, traced: str, minutes: int = 20):
+    usd = japanese.price(json.loads(PRICES.read_text(encoding="utf-8")), CORES, GIB, GPU)
+    print(f"at most ${60 * minutes * usd:.2f}")
+    job = judge_job.with_options(timeout=60 * minutes)
+    print(json.dumps(job.spawn(time.time() + 60 * minutes, own, traced.split(",")).get(), indent=1))

@@ -28,6 +28,24 @@ Scoring rules:
 - Browser latency is measured on one device-side clock (AudioWorklet sample indices) with a loopback
   calibration; server and client timestamps are never subtracted.
 
+The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
+
+- `run.main` runs any `Engine` offline over the items, one conversation an item, and keeps a trace: for every
+  frame whether the agent's audio has a peak above -30 dBFS (`SPEECH_PEAK`), and the text of its tokens.
+- An item (`tasks.item`) is a record with one turn of each side from the split `dev`: the user's channel with its
+  room tone, and 4 s more of that tone. As it is, it is an item of E3 and E7. For E1 a thinking pause of 0.8 to
+  2.0 s is put into the user's speech (`tasks.paused`): room tone in front of the quietest frame of the middle
+  half of the speech (no record has a pause of its own: the record builder names no place for one).
+- A take-over is agent speech of at least 13 frames (about 1 s; shorter speech is a backchannel), where quiet
+  of at most 6 frames does not end the speech. E3: a take-over that starts behind the last frame of the user's
+  speech; the delay runs from that frame to its start; `early` counts take-overs inside the speech. E1: a
+  take-over that starts between the first frame of the pause and the end of the user's speech; `never` counts the
+  items without any take-over from the pause on.
+- E7: a judge (Gemma 4 31B, `scripts/generate_text.py::judge`) says whether an answer says the same as the answer
+  of the record. The questions are shuffled and do not name the path; an empty answer is wrong. Path A is the
+  frozen thinker through its own ear on the same audio (`answer.json` of stage 1b's check), path B the text of
+  the trace.
+
 Sets: recordings, scripts and voice families are assigned from the start to training, development or the
 sealed final set. Development gates and release gates are separate. The sealed set is opened only after
 thresholds, the candidate revision and the order of comparisons are fixed; items exposed by a change move to
