@@ -72,6 +72,14 @@ def blind(items, seed) -> tuple[list[str], list[tuple[str, str]]]:
     return [SAME.format(reference, answer) for _, _, reference, answer in cards], [card[:2] for card in cards]
 
 
+def facts(traces, probe, first) -> dict:
+    """The fact probe (`configs/eval/facts.json`): of the traces of its items, whose ids end in the number
+    `first` plus that of their fact, those whose text has the fact in one of the ways it is written."""
+    wanted = {first + k: fact["answer"] for k, fact in enumerate(probe["facts"])}
+    right = [trace["id"] for trace in traces if any(way in trace["text"] for way in wanted[int(trace["id"][-6:])])]
+    return {"items": len(traces), "right": len(right), "ids": right}
+
+
 def e7(items, key, verdicts) -> dict:
     """E7: for every path the items it answered as the reference does, by the `verdicts` of the judge to the
     questions of `key`, of all items (an empty answer is wrong)."""

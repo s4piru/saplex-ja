@@ -1,9 +1,12 @@
 """The items of JA-FDB-mini that come from records with one turn of each side (docs/spec/06-evaluation.md)."""
 
+import json
+
 import numpy as np
 
 FRAME = 1920  # samples of a frame
 AFTER = 50  # frames of room tone behind the record, for an answer that is longer than the record's
+FACT = 471  # the number of the first script of the fact probe: `records --each 3` gives 471 to 500 to `dev`
 PAUSE = (10, 25)  # frames of a thinking pause of E1: 0.8 to 2.0 s
 FADE = 240  # samples over which the speech falls and rises around a pause (10 ms)
 
@@ -42,6 +45,21 @@ def item(record, user, pause=0) -> dict:
     more = min(AFTER * FRAME, user.size - (end + 1) * FRAME - 1)
     pcm = np.pad(user, (0, max(0, more)), mode="reflect")
     return {"id": record["meta"].id, "pcm": pcm, "start": start, "end": end, "pause": where}
+
+
+def fact_scripts(probe) -> dict:
+    """The scripts of the fact probe `probe` (`configs/eval/facts.json`), by file name: the user states a fact and
+    asks for it, and the agent says the `reply` of the probe, a line of a text run with its tokens. With
+    `records --each 3 --stage 3b` the ten voices of `dev` speak them, and the record of fact `k` is `d3b-` with
+    the six digits of FACT + k."""
+    asks = {"token_ids": None, "kind": "question", "voice": "", "role": "user"}
+    return {
+        f"facts-{FACT + k:04d}.jsonl": "".join(
+            json.dumps(row, ensure_ascii=False) + "\n"
+            for row in (asks | {"display": fact["display"], "reading": fact["reading"]}, probe["reply"])
+        )
+        for k, fact in enumerate(probe["facts"])
+    }
 
 
 def e7(references, paths) -> list[dict]:
