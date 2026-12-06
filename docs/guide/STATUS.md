@@ -55,7 +55,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M3-02 | Stage 3a run | M3-01 | done | #108 |
 | M3-03 | Stage 3b run | M3-02, M2-04 | done | #113 |
 | M3-04 | Evaluator part 1 (E1, E3, E7) | M2-07 | done | #110 |
-| M3-05 | M3 gate review | M3-03, M3-04 | todo | |
+| M3-05 | M3 gate review | M3-03, M3-04 | done | #117 |
 | M4-01 | Barge-in injection with heard-history consistency | M3-05 | todo | |
 | M4-02 | Backchannel data | M4-01 | todo | |
 | M4-03 | Stage 4a and 4b runs | M4-02 | todo | |
