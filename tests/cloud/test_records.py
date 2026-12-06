@@ -257,8 +257,8 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     script.records.info.raw_f(scripts=str(tmp_path), minutes=20)
     assert [asked[2:4] for asked in first.asked[1::2]] == plans  # the failing rows again, with the seeds 2 and 3
     assert len(third.asked) == 2  # once: the later tries have no reply that passes
-    assert sorted(one["file"] for one in third.asked[1][2]) == sorted(passing)
-    options, (run_id, deadline, asked, agent, by_row, words, spans, items, spent, stage) = fourth.asked
+    assert sorted(one["file"] for one in third.asked[1][3]) == sorted(passing)
+    options, (run_id, _, deadline, asked, agent, by_row, words, spans, items, spent, stage) = fourth.asked
     assert (options["gpu"], run_id, agent, asked, stage) == ("L4", "run1", "a000", dialogues, ["3b"])
     assert set(by_row) == {row["id"] for row in rows} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" and by_row["0000-01"]["passes"]
@@ -289,4 +289,57 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
         script.records.info.raw_f(scripts=str(tmp_path), minutes=20, resume="run1")
         assert [asked[2:4] for asked in later[0].asked[1::2]] == plans[1:]
         assert len(later[1].asked) == (4 if kept == 3 else 6) and len(later[2].asked) == (0 if kept == 3 else 2)
-        assert fourth.asked[1][4:7] == (by_row, words, spans) and fourth.asked[1][8][0] == 250.0
+        assert fourth.asked[1][5:8] == (by_row, words, spans) and fourth.asked[1][9][0] == 250.0
+
+
+class Taken(Job):
+    """A job whose container the provider takes away `times` times: its second start ends at its marker."""
+
+    def __init__(self, result, times=1):
+        super().__init__(result)
+        self.times = times
+
+    def get(self):
+        if self.times:
+            self.times -= 1
+            raise RuntimeError("/runs/M1-08/run1/attempt-x exists: this run was attempted before and is not started")
+        return self.result
+
+
+def test_a_job_that_the_provider_takes_away_starts_again_as_another_attempt(monkeypatch, capsys):
+    script = pytest.importorskip("tts_bakeoff")
+    names = iter("abcdefghijkl")
+    monkeypatch.setattr(script.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(script.time, "strftime", lambda *asked: next(names))
+    job = Taken({"rows": []}, times=3)
+    assert script.patient(lambda attempt: job.spawn("run1", attempt)) == {"rows": []}
+    assert job.asked == [("run1", name) for name in "abcd"]  # four starts in all, each another attempt
+    assert capsys.readouterr().out.count("was taken away") == 3
+    with pytest.raises(RuntimeError, match="attempted before"):
+        script.patient(lambda attempt: Taken({}, times=4).spawn(attempt))
+
+    class Broken(Job):
+        def get(self):
+            raise RuntimeError("out of memory")
+
+    broken = Broken({})
+    with pytest.raises(RuntimeError, match="out of memory"):  # another error is not a container taken away
+        script.patient(lambda attempt: broken.spawn(attempt))
+    assert len(broken.asked) == 1
+
+
+def test_a_synthesis_that_is_taken_away_goes_on_with_the_clips_it_kept(monkeypatch, capsys):
+    script = pytest.importorskip("tts_bakeoff")
+    kept = {"run": "run1", "clips": [], "batches": [3, 8], "seconds": {"job": 60.0}}
+    heard = {"rows": [], "seconds": {"job": 20.0}}
+    first, second = Taken(None), Job(heard)
+    for name, job in (("TASK", "M1-08"), ("synthesize_job", first), ("recognize_job", second)):
+        monkeypatch.setattr(script, name, job)
+    monkeypatch.setattr(script, "left", lambda run, name: kept if name == "synthesis" else None)
+    clips, found, usd = script.both([], [], [], "L4", 16, 20)
+    assert clips is kept and found is heard and usd > 0 and second.asked[1][0] == "run1"
+    assert "the synthesis was taken away: 3 of 8 batches are kept" in capsys.readouterr().out
+    monkeypatch.setattr(script, "left", lambda run, name: None)  # taken away before its first batch
+    monkeypatch.setattr(script, "synthesize_job", Taken(None))
+    with pytest.raises(RuntimeError, match="attempted before"):
+        script.both([], [], [], "L4", 16, 20)

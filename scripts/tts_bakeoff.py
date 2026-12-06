@@ -48,7 +48,8 @@ a failed try), and neither is what its recognition and its third job left.
 tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `<task>/<run id>/`, with
 what the jobs returned (`synthesis.json`, `recognition.json`). Both jobs end at one deadline, `--minutes` after the
 command started, and the synthesis stops after four fifths of that time, between two batches, with what it has. A
-synthesis is attempted once per run, a recognition once per command.
+synthesis is attempted once per run. When the provider takes its container away, the command goes on with the
+clips that the synthesis kept, and it starts each of the other jobs again as another attempt, STARTS times in all.
 """
 
 import io
@@ -71,6 +72,8 @@ from saplex.stream import Spec
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "locks" / "models.json"
 PRICES = ROOT / "locks" / "prices.json"
+TAKEN = "was attempted before"  # in the error of `volume.claim`: the provider started the job a second time
+STARTS = 4  # of a job whose container the provider takes away
 SENTENCES = ROOT / "tests" / "fixtures" / "tts_sentences.tsv"
 CONFIGS = ROOT / "configs"
 # The folder of the runs on the volume and the tag of the bill. The images carry it to the jobs.
@@ -155,10 +158,10 @@ def recognize_job(run_id: str, attempt: str, deadline: float, clips: list, batch
 
 
 @app.function(image=asr_image, **HOST)
-def second_job(run_id: str, deadline: float, clips: list, batch: int) -> dict:
+def second_job(run_id: str, attempt: str, deadline: float, clips: list, batch: int) -> dict:
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    volume.claim(out / "attempt-second", runs.commit)
+    volume.claim(out / f"attempt-second-{attempt}", runs.commit)
     volume.check_deadline(deadline)
     format_diag.verify("/root/locks/models.json")
     aligner, tok, where = format_diag.load()
@@ -172,6 +175,7 @@ def second_job(run_id: str, deadline: float, clips: list, batch: int) -> dict:
 @app.function(image=mimi_image, **HOST)
 def records_job(
     run_id: str,
+    attempt: str,
     deadline: float,
     dialogues: dict,
     agent: str,
@@ -188,7 +192,7 @@ def records_job(
 
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    volume.claim(out / "attempt-records", runs.commit)
+    volume.claim(out / f"attempt-records-{attempt}", runs.commit)
     volume.check_deadline(deadline)
     tts_bakeoff.verify("/root/locks/models.json", (encode.REPO,))
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -278,14 +282,32 @@ def show(rows, made, heard, usd):
     print(tts_bakeoff.render(made, heard, found, usd, whole if whole > sum(row["morae"] for row in found) else None))
 
 
+def patient(start):
+    """What the job returns that `start(attempt)` spawns. The provider starts a job whose container it took away
+    again, and that start ends at the marker of the attempt (`volume.claim`): the job is then spawned as another
+    attempt, STARTS times in all. Its deadline stays the same."""
+    for left in reversed(range(STARTS)):
+        attempt = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        try:
+            return start(attempt).get()
+        except RuntimeError as error:
+            if TAKEN not in str(error) or not left:
+                raise
+            print(f"attempt {attempt} was taken away: the job starts again")
+            time.sleep(1)  # an attempt has the name of its second
+
+
 def hear(rows, made, gpu, batch, deadline) -> tuple[dict, float]:
     """The second job for the clips of `made`: what it returned, and the list price of a second of its container."""
     options, usd = host(gpu, max(60, int(deadline - time.time())))
-    attempt = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     clips = tts_bakeoff.asked(rows, made["clips"])
-    call = recognize_job.with_options(**options).spawn(made["run"], attempt, deadline, clips, batch)
-    print(f"recognition of run {made['run']}, attempt {attempt}: function call {call.object_id}")
-    return call.get(), usd
+
+    def start(attempt):
+        call = recognize_job.with_options(**options).spawn(made["run"], attempt, deadline, clips, batch)
+        print(f"recognition of run {made['run']}, attempt {attempt}: function call {call.object_id}")
+        return call
+
+    return patient(start), usd
 
 
 def both(rows, made, cells, gpu, batch, minutes) -> tuple[dict, dict, float]:
@@ -303,7 +325,13 @@ def both(rows, made, cells, gpu, batch, minutes) -> tuple[dict, dict, float]:
     # timeout of the job, and the clips of a run that was cut short are still heard.
     call = synthesize_job.with_options(**options).spawn(run_id, started + 48 * minutes, made, cells, batch)
     print(f"synthesis: function call {call.object_id}")
-    clips = call.get()
+    try:
+        clips = call.get()
+    except RuntimeError as error:  # taken away: its second start ended at the marker, and the clips are kept
+        clips = left(run_id, "synthesis") if TAKEN in str(error) else None
+        if not clips:
+            raise
+        print(f"the synthesis was taken away: {clips['batches'][0]} of {clips['batches'][1]} batches are kept")
     return clips, *hear(rows, clips, gpu, batch, started + 60 * minutes)
 
 
@@ -351,7 +379,7 @@ def again(replies, found, run, gpu, batch, deadline) -> dict:
         if clip["row"] in by_id
     ]
     options, _ = host(gpu, max(60, int(deadline - time.time())))
-    return second_job.with_options(**options).spawn(run, deadline, asked, batch).get()
+    return patient(lambda attempt: second_job.with_options(**options).spawn(run, attempt, deadline, asked, batch))
 
 
 @app.local_entrypoint()
@@ -401,7 +429,11 @@ def records(
     job = records_job.with_options(**host(gpu, 60 * minutes)[0])
     spent = [sum(one["seconds"]["job"] for one in jobs), usd]
     last = time.time() + 60 * minutes
-    packed = job.spawn(run, last, dialogues, agent, by_row, words, spans, items, spent, stage.split(",")).get()
+    packed = patient(
+        lambda attempt: job.spawn(
+            run, attempt, last, dialogues, agent, by_row, words, spans, items, spent, stage.split(",")
+        )
+    )
     seconds = packed["spent"][0]
     print(
         f"Run `{run}` on `{jobs[0]['gpu']}`: {seconds:.0f} s for the {len(jobs) + 1} jobs, ${seconds * usd:.2f} at "

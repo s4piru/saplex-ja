@@ -90,7 +90,7 @@ def test_onsets_runs_the_three_jobs_for_the_replies_and_prints_the_table(tmp_pat
         monkeypatch.setattr(script, name, job)
     script.onsets.info.raw_f(scripts=str(tmp_path), lines=4, minutes=20)
     assert first.asked[1][2:4] == (made, cells)
-    options, (run, deadline, asked, batch) = third.asked
+    options, (run, _, deadline, asked, batch) = third.asked
     assert (options["gpu"], run, batch) == ("L4", "run8", 16) and options["timeout"] <= 1200
     assert asked[0] == {
         "file": "line/a000/0000-01.wav",
