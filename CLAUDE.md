@@ -70,7 +70,7 @@ Standing switches: GPU spending on for every milestone. Models confirmed: Qwen3-
 (Mozilla Data Collective). Upstream English weights: private verification allowed.
 
 Money: keep GPU spend within each task's planned amount and the month's total (`modal billing report`) within
-$240. Before a GPU job that could cross it, stop GPU work and continue with tasks that need no GPU. A spending
+$440. Before a GPU job that could cross it, stop GPU work and continue with tasks that need no GPU. A spending
 tranche opens by itself when the previous gate is approved; this cap is the only limit.
 
 Still the owner's: deploying or opening anything to the internet (pull requests #37 and #47 wait for the owner;
