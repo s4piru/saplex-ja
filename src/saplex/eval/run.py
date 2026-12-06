@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from saplex.eval import scoring, tasks
+from saplex.eval import overlap, scoring, tasks
 from saplex.serve.relay import SPEECH_PEAK
 
 SEED = 0  # of every conversation
@@ -17,15 +17,27 @@ SEED = 0  # of every conversation
 
 def trace(engine, item) -> dict:
     """One conversation of the open `engine` over the whole frames of the item's `pcm`: the item without its audio,
-    with `loud`, whether the agent's frame was audible (1 or 0), and `text`, what its tokens write."""
+    with `loud`, whether the agent's frame was audible (1 or 0), and `text`, what its tokens write.
+
+    An item with a `clip` is one of overlapping speech: the clip is added to what the engine hears from the
+    frame on at which `overlap.trigger` fires, once. The trace has that frame as `at` (None: it never fired),
+    the whole frames of the clip as `clip_frames`, and `text_at`, the characters written before it."""
     n, text = engine.frame_samples, getattr(engine, "token_text", str)
+    clip, at, before = item.get("clip"), None, None
     engine.start(SEED)
     loud, said = [], []
-    for first in range(0, item["pcm"].size - n + 1, n):
-        out = engine.step(item["pcm"][first : first + n])
+    for frame in range(item["pcm"].size // n):
+        heard = item["pcm"][frame * n : (frame + 1) * n]
+        if clip is not None and at is None and overlap.trigger(loud, item["end"]):
+            at, before = frame, sum(map(len, said))
+        if at is not None and (frame - at + 1) * n <= clip.size:
+            heard = heard + clip[(frame - at) * n : (frame - at + 1) * n]
+        out = engine.step(heard)
         loud.append(int(np.abs(out.pcm).max() > SPEECH_PEAK))
         said += [] if out.token is None else [text(out.token)]
-    return {key: value for key, value in item.items() if key != "pcm"} | {"loud": loud, "text": "".join(said)}
+    found = {key: value for key, value in item.items() if not isinstance(value, np.ndarray)}
+    found |= {"at": at, "clip_frames": clip.size // n, "text_at": before} if clip is not None else {}
+    return found | {"loud": loud, "text": "".join(said)}
 
 
 def dev_items(folders, count, paused) -> list[dict]:
@@ -53,6 +65,23 @@ def dev_items(folders, count, paused) -> list[dict]:
     return out
 
 
+def barged_items(folders, plain, count) -> tuple[list[dict], int]:
+    """The items of E4 for `count` of the traces `plain` of items without a pause, spread over them, and how many
+    these are. An item is made where the answer of the trace can be interrupted (`overlap.interruptible`): the
+    user speaks the question of the next item of the same voice into the answer."""
+    from saplex.cloud import japanese
+
+    items = dev_items(folders, 10**9, 0)
+    place = {item["id"]: at for at, item in enumerate(items)}
+    wanted = japanese.spread([trace for trace in plain if not trace["pause"]], count)
+    made = []
+    for trace in filter(overlap.interruptible, wanted):
+        item = items[place[trace["id"]]]
+        later = items[place[trace["id"]] + 1 :] + items[: place[trace["id"]]]
+        made.append(tasks.barged(item, next(other for other in later if other["voice"] == item["voice"])))
+    return made, len(wanted)
+
+
 def judged(traces, own, ask) -> dict:
     """E7 for `traces`: path A are the answers `own` of the frozen thinker through its own ear, by id, path B the
     text of the traces. `ask` gives the judge's reply to every question of `scoring.blind`, which hides the path.
@@ -65,15 +94,22 @@ def judged(traces, own, ask) -> dict:
     return {"E7": scoring.e7(items, key, verdicts), "rows": rows}
 
 
-def main(engine, folders, count, paused, out) -> dict:
+def main(engine, folders, count, paused, out, barged=0, plain="") -> dict:
     """The traces of `engine` over `dev_items`, written to `out` as `traces.json`, and their scores on E1 and E3,
-    returned and written as `result.json`."""
-    items, out = dev_items(folders, count, paused), Path(out)
+    returned and written as `result.json`. With `barged`, the traces of that many items of E4 instead, and the
+    score on E4: `plain` is the folder of a run of this engine over the items without a pause."""
+    out, candidates = Path(out), 0
+    if barged:
+        before = json.loads((Path(plain) / "traces.json").read_text(encoding="utf-8"))
+        items, candidates = barged_items(folders, before, barged)
+    else:
+        items = dev_items(folders, count, paused)
     out.mkdir(parents=True, exist_ok=True)
     engine.open()
     traces = [trace(engine, item) for item in items]
     engine.close()
-    result = {"engine": engine.name, "E1": scoring.e1(traces), "E3": scoring.e3(traces)}
+    result = {"engine": engine.name}
+    result |= {"E4": overlap.e4(traces, candidates)} if barged else {"E1": scoring.e1(traces), "E3": scoring.e3(traces)}
     (out / "traces.json").write_text(json.dumps(traces, ensure_ascii=False), encoding="utf-8")
     (out / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
     return result

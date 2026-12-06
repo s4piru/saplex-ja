@@ -27,11 +27,13 @@ class Job:  # in the place of a cloud function
 def test_evaluate_names_the_run_after_the_package_and_prints_the_scores(monkeypatch, capsys):
     job = Job({"engine": "llm-jp-moshi-v1", "E3": {"items": 2, "tor": 0.5}, "moshi": "0.2.13"})
     monkeypatch.setattr(measure_baseline, "evaluate_job", job)
-    measure_baseline.evaluate.info.raw_f(data="M1-10/a,M1-10/b", count=2, paused=1, minutes=30)
+    measure_baseline.evaluate.info.raw_f(
+        data="M1-10/a,M1-10/b", count=2, paused=1, barged=3, plain="M3-04/x", minutes=30
+    )
     head, scores = capsys.readouterr().out.split("\n", 1)
     ((run_id, deadline, *rest),) = job.spawned
     assert head == f"run {run_id}" and run_id.endswith("-moshi0.2.13") and job.timeout == 1800
-    assert rest == [["M1-10/a", "M1-10/b"], 2, 1] and time.time() + 1790 < deadline <= time.time() + 1800
+    assert rest == [["M1-10/a", "M1-10/b"], 2, 1, 3, "M3-04/x"] and time.time() + 1790 < deadline <= time.time() + 1800
     assert json.loads(scores) == job.result
 
 

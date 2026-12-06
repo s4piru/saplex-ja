@@ -74,7 +74,7 @@ def test_e1_counts_the_turns_taken_from_the_pause_to_the_end_of_the_speech():
 
 
 def record(events, name="s-1"):
-    return {"meta": types.SimpleNamespace(id=name, events=events)}
+    return {"meta": types.SimpleNamespace(id=name, events=events, user_voice="u180")}
 
 
 def test_an_item_is_the_users_channel_with_more_of_its_room_tone():
@@ -83,17 +83,18 @@ def test_an_item_is_the_users_channel_with_more_of_its_room_tone():
     turn = {"type": "user_turn", "start_f": 3, "end_f": 19, "kind": "question", "pause": []}
     agent = {"type": "agent_turn", "se_f": 21}
     item = tasks.item(record([turn, agent]), user)
-    assert {key: item[key] for key in ("id", "start", "end", "pause")} == {
+    assert {key: item[key] for key in ("id", "voice", "start", "end", "pause")} == {
         "id": "s-1",
+        "voice": "u180",
         "start": 3,
         "end": 19,
         "pause": None,
     }
-    # 10 frames lie behind the turn: all but one sample of them come once more, backwards.
-    assert item["pcm"].size == 40 * frame - 1 and np.array_equal(item["pcm"][: user.size], user)
-    assert np.array_equal(item["pcm"][user.size :], user[-2 : -10 * frame - 1 : -1])
-    long = np.zeros(200 * frame, np.float32)
-    assert tasks.item(record([turn, agent]), long)["pcm"].size == (200 + tasks.AFTER) * frame
+    # 10 frames lie behind the turn: they come backwards, then forwards, until 50 frames are filled.
+    assert item["pcm"].size == 80 * frame and np.array_equal(item["pcm"][: user.size], user)
+    back = user[-2 : -10 * frame - 1 : -1]
+    assert np.array_equal(item["pcm"][user.size :][: back.size], back)
+    assert item["pcm"][user.size + back.size] == user[20 * frame + 1] and item["pcm"][user.size :].min() >= 20 * frame
 
 
 def test_a_thinking_pause_is_room_tone_in_front_of_the_quietest_frame_of_the_middle_of_the_speech():
@@ -110,7 +111,7 @@ def test_a_thinking_pause_is_room_tone_in_front_of_the_quietest_frame_of_the_mid
     assert pcm[15 * frame - 1] == 0.0 and pcm[27 * frame] == 0.0  # the speech falls to the pause and rises behind it
     assert set(pcm[15 * frame : 27 * frame]) == {np.float32(0.01)}  # the tone behind the turn
     assert np.array_equal(pcm[27 * frame + tasks.FADE : 52 * frame], user[15 * frame + tasks.FADE :])
-    assert pcm.size == 52 * frame + 16 * frame - 1 and set(pcm[52 * frame :]) == {np.float32(0.01)}
+    assert pcm.size == (52 + tasks.AFTER) * frame and set(pcm[52 * frame :]) == {np.float32(0.01)}
     # A pause longer than the tone behind the turn reads the tone back and forth.
     short = user[: 26 * frame]
     channel, at = tasks.paused(short, 4, 23, 5)
