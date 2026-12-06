@@ -171,6 +171,9 @@ Rules for every cloud job (`docs/guide/WORKFLOW.md`, section 7):
   its run ID on a volume it may write, and with the commit of that volume. Modal starts a preempted or crashed
   input again by itself whatever `retries` says; the second start finds the marker and raises. A job that mounts
   the model volume read-only puts its marker on the volume of the runs.
+  The commands of `scripts/tts_bakeoff.py` then go on by themselves (since M2-04): the caller reads the clips that
+  a synthesis kept, and spawns each of the other jobs again as another attempt with a marker of its own and the
+  same deadline, four starts in all (`patient`).
 - `retries=0`, an explicit `timeout`, no region, nothing non-preemptible.
 - At its start a job calls, in this order, `claim` (if it costs money when it runs twice), `check_deadline`, and
   `verify` (if it loads a model, unless its caller verified the volume, see Locks).
