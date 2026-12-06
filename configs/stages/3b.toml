@@ -1,0 +1,17 @@
+# Stage 3b, dialogues in two channels (docs/spec/04-thinker-training.md, "Stages" and "Loss"): `proj` and the audio
+# adapter are trained too. The learning rates follow half a cosine behind 3% of warm-up. An update has 12 dialogues,
+# 6 micro-batches of 2 on an H200, each cut behind `frames` frames. `weights` are those of the classes: none, PAD,
+# word piece, pause, SS, SE.
+steps = 1000
+batch = 2
+accumulate = 6
+warm = 0.03
+frames = 2048
+beta = 0.4
+weights = [0.0, 0.3, 1.0, 1.0, 1.5, 1.5]
+
+[rates]
+lora = 1e-5
+rows = 1e-4
+proj = 1e-4
+adapter = 5e-5

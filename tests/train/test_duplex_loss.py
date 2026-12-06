@@ -11,7 +11,7 @@ from test_thinker_train import END, HEAD, PAD, SPEC, TAIL, Tok, model, script, t
 
 from saplex.model import thinker  # noqa: E402
 from saplex.stream import IGNORE  # noqa: E402
-from saplex.train import duplex_data, duplex_loss, thinker_data, thinker_loss  # noqa: E402
+from saplex.train import duplex_data, duplex_loss, thinker_data, thinker_loss, thinker_train  # noqa: E402
 
 pytestmark = pytest.mark.torch
 W = (0.0, 0.3, 1.5, 1.0, 1.5, 1.5)  # stage 3a: none, PAD, word piece, pause, SS, SE
@@ -227,6 +227,33 @@ def test_the_script_trains_stage_3a_against_the_model_it_starts_from(script, tmp
     assert torch.equal(now["proj.weight"], start["proj.weight"])  # frozen at [I, I], and so is the ear
     assert torch.equal(now["user_in_proj.weight"], start["user_in_proj.weight"])
     assert not torch.equal(now["pin"][15:], start["pin"][15:]) and not torch.equal(now["pout"], start["pout"])
+
+
+def test_the_script_trains_stage_3b_on_cut_dialogues_with_the_ear_and_proj(script, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(thinker_data, "PERSONA", "1\n2")
+    records, tiny = [record(index) for index in range(40)], model()
+    start = state_of(tiny)
+    rates = {"lora": 1e-2, "rows": 3e-2, "proj": 1e-3, "adapter": 1e-3}
+    settings = {"steps": 40, "batch": 4, "accumulate": 2, "rates": rates, "warm": 0.03}
+    settings |= {"weights": list(W), "beta": 0.4, "frames": 12}
+    lines, made, update = script.staged("3b", records, None, Tok(), None, "persona", settings, start)
+    one, whole = made(3), duplex_data.two_channel(record(3), [1, 2], SPEC)
+    assert len(whole["ids"]) > 14 and {name: len(value) for name, value in one.items() if name != "reference"} == (
+        dict.fromkeys(("ids", "codes", "audio", "targets", "cls"), 14)  # the persona and 12 frames
+    )
+    assert one["ids"].tolist() == whole["ids"][:14].tolist() and one["reference"]["ids"] is one["ids"]
+
+    events = thinker_train.accuracies(tiny, [thinker_data.batch([made(3)], PAD)], SPEC, script.reader("3b"))["events"]
+    gold = [at for at, target in enumerate(one["targets"].tolist()) if target == SPEC.se]
+    assert events[0]["se"][0] == gold and len(gold) == 1 and events[0]["ss"][0] == []  # the SS is behind the cut
+
+    before = script.timed(tiny, made, 32, 8, read=script.reader("3b"))
+    result = script.run(tmp_path, tiny, "3b", settings, (lines, made, update), 32, 0, time.time() + 600, lambda: None)
+    assert result["reached"] == 40 and result["f1"]["se"]["gold"] == result["se"]["count"] == 32
+    assert before["f1"]["se"]["matched"] < 8 and result["f1"]["se"]["f1"] > 0.9
+    now = thinker.trainable_state(tiny)  # from 3b on `proj` and the ear train too
+    assert not torch.equal(now["proj.weight"], start["proj.weight"])
+    assert not torch.equal(now["user_in_proj.weight"], start["user_in_proj.weight"])
 
 
 def test_quiet_outside_keeps_the_question_and_takes_the_silence_of_the_agents_channel():

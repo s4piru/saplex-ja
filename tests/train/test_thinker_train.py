@@ -200,11 +200,24 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         "1b": (733, 8, 2, {"adapter": 1e-4}),
         "2": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
         "3a": (3375, 8, 1, {"lora": 1e-4, "rows": 1e-3}),  # the plan: 1,125 (decision 0049)
+        "3b": (1000, 2, 6, {"lora": 1e-5, "rows": 1e-4, "proj": 1e-4, "adapter": 5e-5}),  # 12 dialogues an update
     }
-    # Eq. 9 in 3a: beta, and the weights of no target, PAD, a word piece, a pause, SS and SE.
+    # Eq. 9: beta, and the weights of no target, PAD, a word piece, a pause, SS and SE.
     assert (read["3a"]["beta"], read["3a"]["weights"]) == (0.8, [0.0, 0.3, 1.5, 1.0, 1.5, 1.5])
+    assert (read["3b"]["beta"], read["3b"]["weights"]) == (0.4, [0.0, 0.3, 1.0, 1.0, 1.5, 1.5])
+    assert (read["3b"]["frames"], read["3b"]["warm"]) == (2048, 0.03)  # only 3b has a cosine
     for stage, settings in read.items():
-        assert set(settings["rates"]) == set(thinker.STAGES[stage]) and "warm" not in settings
+        assert set(settings["rates"]) == set(thinker.STAGES[stage]) and ("warm" in settings) == (stage == "3b")
+
+
+def test_f1_meets_a_target_with_one_position_within_the_tolerance():
+    pairs = [([10, 20], [12, 15, 23]), ([5], []), ([], [7])]  # 12 meets 10; 15 is too many; 23 is too far from 20
+    assert thinker_train.f1(pairs) == {"gold": 3, "given": 4, "matched": 1, "f1": 2 / 7}
+    assert thinker_train.f1(pairs, 3)["matched"] == 2 and thinker_train.f1([([], [])])["f1"] is None
+    assert thinker_train.f1([([10, 13], [11])])["matched"] == 1  # a given position meets one target only
+    # A frame early with the record fed: the event is given again at its frame, and is one event at the first.
+    assert thinker_train.f1([([100], [99, 100])]) == {"gold": 1, "given": 1, "matched": 1, "f1": 1.0}
+    assert thinker_train.f1([([100], [96, 97, 98, 99, 100])])["matched"] == 0
 
 
 class Tok:
@@ -223,6 +236,35 @@ def script(monkeypatch):
     monkeypatch.setattr(script, "turn_parts", lambda tok, persona: (HEAD, TAIL))
     monkeypatch.setattr(script, "EAR", ("1\n2\n3", "4\n5"))
     return script
+
+
+def test_the_turns_of_the_user_are_clips_of_stage_1a_with_the_line_before_each_answer_kept(
+    script, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
+    (tmp_path / "M/audio").mkdir(parents=True)
+    (tmp_path / "M/text/scripts").mkdir(parents=True)
+    kept = {"kept": ["0007-01", "0007-03", "0012-01"]}  # the third exchange of 0007 was not kept
+    (tmp_path / "M/audio/records.json").write_text(json.dumps(kept), encoding="utf-8")
+    for number, lines in (("0007", "abcdef"), ("0012", "gh")):
+        rows = "".join(json.dumps({"display": line}) + "\n" for line in lines)
+        (tmp_path / f"M/text/scripts/text-{number}.jsonl").write_text(rows, encoding="utf-8")
+    codes = np.arange(80).reshape(10, 8)
+    events = [{"type": "user_turn", "start_f": 1, "end_f": 2}, {"type": "agent_turn"}]
+    events += [{"type": "user_turn", "start_f": 5, "end_f": 8}, {"type": "agent_turn"}]
+    records = [
+        {"meta": SimpleNamespace(id="d3b-000007", events=events), "user_codes": codes},
+        {"meta": SimpleNamespace(id="d3b-000012", events=events[:2]), "user_codes": codes + 1},
+    ]
+    monkeypatch.setattr(
+        script, "dialogues", lambda folders, split: records if (folders, split) == (["M/audio"], "train") else []
+    )
+    texts, clips = script.user_turns([("M/audio", "M/text")])
+    assert texts == ["a", "c", "g"] and [len(clip) for clip in clips] == [2, 4, 2]
+    assert np.array_equal(clips[1], codes[5:9]) and np.array_equal(clips[2], codes[1:3] + 1)
+    records[1]["meta"].events += events[2:]  # two turns of the user, one line kept
+    with pytest.raises(ValueError):
+        script.user_turns([("M/audio", "M/text")])
 
 
 def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_overfit(script, tmp_path, monkeypatch):
@@ -246,8 +288,8 @@ def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_
     assert (result["reached"], result["examples"]) == (5, 40) and "pause" not in result
     with pytest.raises(ValueError, match="is of the run"):  # other examples: another manifest
         script.run(tmp_path / "b", model(), "2", settings, made, 32, 0, late, lambda: None)
-    with pytest.raises(ValueError, match="no examples for stage 3b"):
-        script.staged("3b", records, None, Tok(), None, "persona")
+    with pytest.raises(ValueError, match="no examples for stage 4a"):
+        script.staged("4a", records, None, Tok(), None, "persona")
 
 
 def test_turn_parts_are_the_chat_turns_around_the_audio():

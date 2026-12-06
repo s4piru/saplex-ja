@@ -27,6 +27,11 @@ def two_channel(record, head, spec) -> dict:
     return {"ids": ids, "codes": codes, "audio": audio, "targets": targets, "cls": classified(targets, spec)}
 
 
+def cropped(example, length) -> dict:
+    """The first `length` positions of an example of `two_channel`: stage 3b cuts a dialogue behind 2,048 frames."""
+    return {name: value[:length] for name, value in example.items()}
+
+
 def quiet_outside(record) -> np.ndarray:
     """The user's codes [T, 8] of a record with one turn of each side, with digital silence outside the question,
     as the plan has stage 3a: the frames before the user's turn and from its end on get the codes of the agent's
