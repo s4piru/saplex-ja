@@ -37,3 +37,30 @@ def test_the_tone_is_on_the_user_channel_and_changes():
     assert user.dtype == np.float32 and 0.29 < np.abs(user).max() <= 0.3
     crossings = [np.sum(np.diff(np.sign(user[at : at + 4800])) != 0) for at in range(0, len(user), 4800)]
     assert crossings == sorted(crossings) and len(set(crossings)) == 20  # twenty notes, each higher than the last
+
+
+@pytest.mark.torch
+def test_encode_many_gives_each_wave_the_codes_of_its_own_stream():
+    pytest.importorskip("torch")
+    from contextlib import contextmanager
+
+    from saplex.datagen.encode import encode_many
+
+    class Mimi:
+        streams = []
+
+        @contextmanager
+        def streaming(self, count):
+            self.streams.append(count)
+            yield
+
+        def encode(self, pcm):  # a frame's codes: its first sample, in every codebook
+            assert pcm.shape == (self.streams[-1], 1, CHUNK * SAMPLES)
+            return pcm[:, 0, ::SAMPLES, None].expand(-1, -1, 8).transpose(1, 2).round().long()
+
+    waves = [np.repeat(np.arange(frames, dtype=np.float32) + first, SAMPLES) for frames, first in ((130, 0), (3, 500))]
+    first, second = encode_many(Mimi(), waves, "cpu")
+    assert Mimi.streams == [2] and first.dtype == np.int16 and first.shape == (130, 8) and second.shape == (3, 8)
+    assert first[:, 0].tolist() == list(range(130)) and second[:, 7].tolist() == [500, 501, 502]
+    with pytest.raises(ValueError, match="whole frames"):
+        encode_many(Mimi(), [waves[0][:-1]], "cpu")

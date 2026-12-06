@@ -56,5 +56,5 @@ def window(batches, numerator) -> float | None:
     for one in batches:
         part = numerator(one) / count
         part.backward()
-        value += float(part)
+        value += part.item()
     return value

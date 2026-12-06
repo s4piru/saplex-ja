@@ -1,7 +1,9 @@
 """The trainer of the thinker on a tiny model (docs/spec/04-thinker-training.md, "Trainer"): stage 2 overfits,
 the checks hold and catch what they are for, a run that resumes is the run that never stopped."""
 
+import contextlib
 import itertools
+import json
 import sys
 import time
 from pathlib import Path
@@ -132,6 +134,26 @@ def test_a_run_that_resumes_is_the_run_that_never_stopped(tmp_path, monkeypatch)
     assert all(torch.equal(whole[1][key], second[1][key]) for key in whole[1])
 
 
+def test_write_gives_the_llm_what_the_thinker_reads_filled_up_at_the_left(monkeypatch):
+    tiny, asked = model(), {}
+
+    def generate(**arguments):
+        asked.update(arguments, training=tiny.training)
+        return torch.tensor([[7, 8, END], [7, END, PAD]])
+
+    tiny.lm.generate = generate
+    prompts = [thinker_data.spoken(HEAD, turn(n)["user_codes"][:frames], TAIL, [END]) for n, frames in ((0, 2), (1, 4))]
+    assert thinker_train.write(tiny, prompts, 5, END, PAD) == [[7, 8, END], [7, END, PAD]]
+    limits = {name: asked[name] for name in ("max_new_tokens", "do_sample", "eos_token_id", "pad_token_id")}
+    assert limits == {"max_new_tokens": 5, "do_sample": False, "eos_token_id": END, "pad_token_id": PAD}
+    assert asked["attention_mask"].tolist() == [[0, 0, 1, 1, 1, 1, 1, 1, 1], [1] * 9] and asked["training"] is False
+    read = asked["inputs_embeds"]
+    assert read.shape == (2, 9, test_thinker.HIDDEN) and not read[0, :2].any() and tiny.training
+    assert torch.equal(read[0, 2], tiny.lm.model.embed_tokens.weight[1])  # the first token of the head
+    assert torch.allclose(read[1, 3], tiny.hear(torch.as_tensor(turn(1)["user_codes"][0])), atol=1e-6)
+    assert torch.equal(read[1, -1], tiny.lm.model.embed_tokens.weight[5])  # the last token of the tail
+
+
 def test_the_picks_of_a_step_go_through_all_examples_once_in_a_pass():
     steps = [thinker_train.picks(10, 4, 0, step) for step in range(5)]
     flat = [index for step in steps for index in step]
@@ -163,7 +185,7 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         path.stem: tomllib.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "configs/stages").glob("*.toml")
     }
     assert {stage: (s["steps"], s["batch"], s["accumulate"], s["rates"]) for stage, s in read.items()} == {
-        "1a": (2000, 16, 1, {"adapter": 1e-4}),
+        "1a": (6000, 4, 4, {"adapter": 1e-4}),
         "1b": (733, 8, 2, {"adapter": 1e-4}),
         "2": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
     }
@@ -171,44 +193,179 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         assert set(settings["rates"]) == set(thinker.STAGES[stage]) and "warm" not in settings
 
 
-def test_the_script_trains_stage_2_on_the_single_turns_and_reports_the_pauses_of_an_overfit(tmp_path, monkeypatch):
+class Tok:
+    """In the place of the tokenizer: a text is its lines, a line with a number is that id."""
+
+    def __call__(self, text):
+        return SimpleNamespace(input_ids=[int(line) if line.isdecimal() else line for line in text.split("\n")])
+
+
+@pytest.fixture
+def script(monkeypatch):
     script = pytest.importorskip("train_thinker")
     monkeypatch.setattr(script, "SPEC", SPEC)
     monkeypatch.setattr(script.japanese, "END", END)
     monkeypatch.setattr(script.japanese, "PAD", PAD)
-    two = turn(99) | {"fed": turn(98)["fed"] + turn(99)["fed"]}  # two turns: not an example of stage 2
-    records, commits = [two] + [turn(index) for index in range(40)], []
-    settings = SETTINGS | {"steps": 5}
-    result = script.run(
-        tmp_path / "a", model(), records, HEAD, TAIL, settings, 32, 0, time.time() + 600, lambda: commits.append(1)
-    )
+    monkeypatch.setattr(script, "turn_parts", lambda tok, persona: (HEAD, TAIL))
+    monkeypatch.setattr(script, "EAR", ("1\n2\n3", "4\n5"))
+    return script
+
+
+def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_overfit(script, tmp_path):
+    records, commits = [turn(index) for index in range(40)], []
+    settings, late = SETTINGS | {"steps": 5}, time.time() + 600
+    made = script.staged("2", records, None, Tok(), None, "persona")
+    assert made[0][:2] == ["t0 " + str(turn(0)["meta"].frames), "t1 " + str(turn(1)["meta"].frames)]
+    assert np.array_equal(made[1](3)["targets"], example(3)["targets"]) and made[2] is thinker_train.nll
+    result = script.run(tmp_path / "a", model(), "2", settings, made, 32, 0, late, lambda: commits.append(1))
     assert result["reached"] == 5 and result["examples"] == 32 and 0 <= result["pause_accuracy"] <= 1 and commits == [1]
-    result = script.run(tmp_path / "b", model(), records, HEAD, TAIL, settings, 0, 0, time.time() + 600, lambda: None)
-    assert result == {"reached": 5, "examples": 40}
+    assert result["log"]["step"] == 5 and result["log"]["loss"] > 0
+    result = script.run(tmp_path / "b", model(), "2", settings, made, 0, 0, late, lambda: None)
+    assert (result["reached"], result["examples"]) == (5, 40) and "pause_accuracy" not in result
     with pytest.raises(ValueError, match="is of the run"):  # other examples: another manifest
-        script.run(tmp_path / "b", model(), records, HEAD, TAIL, settings, 32, 0, time.time() + 600, lambda: None)
+        script.run(tmp_path / "b", model(), "2", settings, made, 32, 0, late, lambda: None)
+    with pytest.raises(ValueError, match="no examples for stage 3a"):
+        script.staged("3a", records, None, Tok(), None, "persona")
 
-    class Tok:
-        def __call__(self, text):
-            return SimpleNamespace(input_ids=text.split("\n"))
 
-    head, tail = script.turn_parts(Tok(), "persona")
+def test_turn_parts_are_the_chat_turns_around_the_audio():
+    head, tail = pytest.importorskip("train_thinker").turn_parts(Tok(), "persona")
     assert head == ["<|im_start|>system", "persona<|im_end|>", "<|im_start|>user", "<|audio_start|>"]
     assert tail == ["<|audio_end|><|im_end|>", "<|im_start|>assistant", ""]
 
 
-def test_train_asks_for_one_job_with_the_settings_of_its_stage(monkeypatch, capsys):
+def test_stage_1a_reads_the_windows_and_their_sentences(script, tmp_path):
+    codes = np.arange(8 * 9).reshape(9, 8)
+    np.savez(tmp_path / "train.npz", codes=codes, ends=np.array([4, 9]))
+    (tmp_path / "train.json").write_text(json.dumps(["6\n7", "8"]), encoding="utf-8")
+    texts, made, numerator = script.staged("1a", [], tmp_path, Tok(), None, "persona")
+    assert texts == ["6\n7", "8"] and numerator is thinker_train.nll
+    assert made(0)["ids"].tolist() == [1, 2, 3, 0, 0, 0, 0, 4, 5, 6, 7] and made(0)["targets"][-3:].tolist() == [
+        6,
+        7,
+        END,
+    ]
+    assert np.array_equal(made(1)["codes"][3:8], codes[4:]) and made(1)["targets"][-2:].tolist() == [8, END]
+    prompt = script.ear(tmp_path, "train", Tok())[1](1, written=False)
+    assert prompt["ids"].tolist() == [1, 2, 3, 0, 0, 0, 0, 0, 4, 5] and prompt["targets"][-1] == END
+    short, made, _ = script.staged("1a", [], tmp_path, Tok(), None, "persona", longest=4)
+    assert short == ["6\n7"] and made(0)["targets"][-3:].tolist() == [6, 7, END]
+
+
+def test_stage_1b_distils_the_thinkers_own_ear_at_the_answer(script, tmp_path, monkeypatch):
+    def read(blob, dtype, always_2d):  # two channels at 24 kHz: the user's is its sample numbers
+        frames = int(blob.read().decode())
+        return np.stack(
+            [np.arange(frames * 1920, dtype=np.float32), np.zeros(frames * 1920, np.float32)], axis=1
+        ), 24000
+
+    monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(read=read))
+    monkeypatch.setitem(sys.modules, "soxr", SimpleNamespace(resample=lambda wave, rate, to: wave[:: rate // 8000]))
+    records = [turn(index) | {"audio": str(turn(index)["meta"].frames).encode()} for index in range(8)]
+    records = [one | {"fed": np.array(one["fed"]), "label": np.array(one["label"])} for one in records]
+    lines, made, numerator = script.staged("1b", records, None, Tok(), "extractor", "persona")
+    one, quiet = made(0), records[0]["fed"].tolist().index(SPEC.se)
+    pieces = [token for token in records[0]["fed"].tolist() if token < SPEC.pad]
+    assert one["targets"][one["targets"] != IGNORE].tolist() == [*pieces, END] and int(one["audio"].sum()) == quiet
+    assert one["wave"].tolist() == list(range(0, quiet * 1920, 3))  # the user's channel before the SE
+    prompt = script.question(records[0], HEAD, TAIL, answer=False)
+    assert prompt["ids"].tolist() == [*HEAD, *[0] * quiet, *TAIL]
+    assert script.own_prompts([prompt], [2]) == [[*HEAD, script.japanese.AUDIO, script.japanese.AUDIO, *TAIL]]
+
+    tiny, asked = model(), []
+
+    def teacher(lm, extractor, waves, head, tail, written):
+        asked.append((lm is tiny.lm, extractor, len(waves), head, tail, written))
+        return torch.zeros(sum(map(len, written)), test_thinker.VOCAB)  # a teacher without an opinion
+
+    monkeypatch.setattr(script.japanese, "heard_logits", teacher)
+    batch = thinker_data.batch([made(0), made(1)], PAD)
+    value = numerator(tiny, batch)
+    wrote = [[*[t for t in one["fed"].tolist() if t < SPEC.pad], END] for one in records[:2]]
+    assert asked == [(True, "extractor", 2, HEAD, TAIL, wrote)] and value > 0
+    settings = {"steps": 3, "batch": 2, "accumulate": 2, "rates": {"adapter": 1e-2}}
+    result = script.run(tmp_path, tiny, "1b", settings, (lines, made, numerator), 0, 0, time.time() + 600, lambda: None)
+    assert result["reached"] == 3 and result["examples"] == 8 and len(asked) == 1 + 2 * 3
+
+
+def test_both_ears_write_the_same_clips_and_the_thinker_judges_the_answers(script, monkeypatch):
+    calls = []
+    monkeypatch.setattr(script.japanese, "transcribe", lambda lm, tok, extractor, waves: [[1]] * len(waves))
+    monkeypatch.setattr(script.japanese, "text", lambda tokens, ids: "".join(map(str, ids)))
+    monkeypatch.setattr(script.japanese, "features", lambda lm, extractor, waves: ([1] * len(waves), {"f": 1}))
+
+    def generate(lm, tok, prompts, audio=None, **settings):
+        calls.append((prompts, audio, settings))
+        return [[1, 2]] * len(prompts) if audio else [["yes"], ["No"], ["Yes."], ["no"]]
+
+    monkeypatch.setattr(script.japanese, "generate", generate)
+    monkeypatch.setattr(script, "cast", lambda model: contextlib.nullcontext())
+    written = iter([[[1], [3]], [[1, 2], [1, 3]], [[9], [1, 2]]])
+    write = lambda model, prompts, limit, end, pad: next(written)  # noqa: E731
+    monkeypatch.setattr(thinker_train, "write", write)
+    tiny = SimpleNamespace(lm="lm")
+    prompt = lambda index, written: {"index": index, "written": written}  # noqa: E731
+    assert script.heard_rows(tiny, "tok", "ex", {}, prompt, [(4, "a"), (7, "b")]) == [
+        {"own": "1", "new": "1"},
+        {"own": "1", "new": "3"},
+    ]
+    questions = [{"wave": "w", "ids": np.array([5, 0, 6]), "audio": np.array([False, True, False])}] * 2
+    rows = script.answered_rows(tiny, "tok", "ex", {}, questions, questions)
+    assert rows == [
+        {"own": "12", "new": "12", "other": "9", "same_new": True, "same_other": True},
+        {"own": "12", "new": "13", "other": "12", "same_new": False, "same_other": False},
+    ]
+    assert calls[0][:2] == ([[5, script.japanese.AUDIO, 6]] * 2, {"f": 1}) and calls[1][2] == {"max_new_tokens": 4}
+    assert (
+        calls[1][0][1].startswith("<|im_start|>user\nDo these two replies")
+        and "First: 12\nSecond: 13" in calls[1][0][1]
+    )
+    assert "Second: 9" in calls[1][0][2] and calls[1][0][3].endswith("Second: 12<|im_end|>\n<|im_start|>assistant\n")
+
+
+def test_the_parts_of_the_windows_come_back_by_the_number_of_their_window(script, tmp_path):
+    first = {7: np.arange(16).reshape(2, 8), 2: np.arange(24).reshape(3, 8) + 100}
+    script.keep_part(tmp_path, "train", "0-000000", first)
+    script.keep_part(tmp_path, "train", "1-000800", {5: np.zeros((1, 8), np.int16)})
+    script.keep_part(tmp_path, "test", "0-000000", {0: np.ones((4, 8), np.int16)})
+    kept = script.parts(tmp_path, "train")
+    assert sorted(kept) == [2, 5, 7] and all(np.array_equal(kept[index], first[index]) for index in first)
+    assert script.parts(tmp_path, "test")[0].shape == (4, 8) and script.parts(tmp_path, "other") == {}
+
+
+def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
     script = pytest.importorskip("train_thinker")
     from test_tts_bakeoff import Job
 
-    job = Job({"reached": 300, "examples": 32, "pause_accuracy": 0.987, "seconds": {"load": 200.0, "train": 400.0}})
+    seconds = {"load": 200.0, "train": 400.0}
+    job = Job(
+        {"reached": 300, "examples": 32, "pause_accuracy": 0.987, "seconds": seconds, "log": None, "allocated": 2**36}
+    )
     monkeypatch.setattr(script, "train_job", job)
-    script.train.info.raw_f(stage="2", data="M1-14/run/train", start="M2-05/run", overfit=32, steps=300, minutes=30)
+    script.train.info.raw_f(stage="1a", data="w", scale=10.0, longest=150, minutes=5)
+    assert job.asked[1][3] == {"steps": 6000, "batch": 4, "accumulate": 4, "rates": {"adapter": 1e-3}, "longest": 150}
+    job.asked.clear()
+    capsys.readouterr()
+    script.train.info.raw_f(stage="2", data="M1-10/a,M1-10/b", start="M2-05/run", overfit=32, steps=300, minutes=30)
     options, (run_id, deadline, stage, settings, data, start, persona, overfit, seed) = job.asked
     assert options == {"gpu": "H200", "timeout": 2100} and time.time() + 1790 < deadline < time.time() + 1801
-    assert (stage, data, start, overfit, seed) == ("2", "M1-14/run/train", "M2-05/run", 32, 0)
+    assert (stage, data, start, overfit, seed) == ("2", "M1-10/a,M1-10/b", "M2-05/run", 32, 0)
     assert settings == {"steps": 300, "batch": 8, "accumulate": 1, "rates": {"lora": 1e-4, "rows": 1e-3}}
     assert persona.startswith("あなたは") and not persona.endswith("\n")
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith(f"run {run_id} on H200: at most $") and out[1].startswith("300 of 300 steps in 600 s, $")
-    assert out[2] == "pause accuracy on the 32 examples: 0.987"
+    assert out[2].endswith("64.0 GiB of the GPU") and out[3] == "pause accuracy on the 32 examples: 0.987"
+
+    job = Job({"windows": 3, "seconds": {"fetch": 60.0, "encode": 60.0}})
+    monkeypatch.setattr(script, "windows_job", job)
+    script.windows.info.raw_f(count=100, minutes=20)
+    assert job.asked[0] == {"timeout": 1200} and job.asked[1][2:] == (100, 12, 0)
+    job = Job({"seconds": 60.0, "new": {"cer": 0.2}})
+    monkeypatch.setattr(script, "hear_job", job)
+    script.hear.info.raw_f(start="M2-05/run", data="w")
+    assert job.asked[1][2:4] == ("M2-05/run", "w") and len(job.asked[1][4]) == 7  # the clips that are too short
+    job = Job({"seconds": 60.0, "same_new": 9})
+    monkeypatch.setattr(script, "answer_job", job)
+    script.answer.info.raw_f(start="M2-05/run", data="M1-10/a")
+    assert job.asked[1][2:4] == ("M2-05/run", "M1-10/a") and job.asked[1][5] == 8
+    assert "'same_new': 9" in capsys.readouterr().out

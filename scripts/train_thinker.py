@@ -1,109 +1,317 @@
-"""Train a stage of the thinker (docs/spec/04-thinker-training.md, "Trainer").
+"""Train and check the stages of the thinker with one stream (docs/spec/04-thinker-training.md, "Trainer").
 
-    modal run --detach scripts/train_thinker.py::train --stage 2 --data <task>/<run id>/train --overfit 32 --steps 300
-    modal run --detach scripts/train_thinker.py::train --stage 2 --data <...> --start <task>/<run id>
-    modal run --detach scripts/train_thinker.py::train --stage 2 --data <...> --run <run id>   go on from a checkpoint
+    modal run --detach scripts/train_thinker.py::check                    every step below on a stand-in, on a CPU
+    modal run --detach scripts/train_thinker.py::windows                  the windows of stage 1a from Common Voice
+    modal run --detach scripts/train_thinker.py::train --stage 1a --data <windows run id> --overfit 32 --steps 200
+    modal run --detach scripts/train_thinker.py::train --stage 1b --data M1-10/<run id>,... --start M2-05/<run id>
+    modal run --detach scripts/train_thinker.py::train --stage 2 --data M1-10/<run id>,... --start M2-05/<run id>
+    modal run --detach scripts/train_thinker.py::train ... --run <run id>                 go on from a checkpoint
+    modal run --detach scripts/train_thinker.py::hear --start M2-05/<run id> --data <windows run id>
+    modal run --detach scripts/train_thinker.py::answer --start M2-05/<run id> --data M1-10/<run id>,...
 
-`train` reads the records with one turn of the agent from the shards of a folder on the volume of the runs (as
-`scripts/train_talker.py::prepare` writes them) and trains with the settings of `configs/stages/<stage>.toml`; this
-script has the examples of stage 2. It writes below `M2-06/<run id>/` (SAPLEX_TASK names another task) the
+`windows` downloads the archive of Common Voice once more and keeps, below `windows/<run id>/` on the private data
+volume, the Mimi codes and the sentences of clips heard one after the other (`saplex.cloud.commonvoice.windows`),
+and those of the clips of the probe as the test set. The archive and the clips stay in the container. A start
+that the provider takes away is started again by the provider, three times at most: each start spends a
+download and goes on from the codes that the one before kept.
+
+`train` trains a stage with the settings of `configs/stages/<stage>.toml`: 1a on the windows, 1b and 2 on the
+records of the split `train` with one turn of the agent in the shards of the folders of `--data` on the volume of
+the runs (1b needs their audio). It writes below `M2-05/<run id>/` (SAPLEX_TASK names another task) the
 `checkpoint.pt` and `log.jsonl` of the loop, `result.json` and, when the last step is reached, `model.pt`: the
 trained parts in the authors' format. `--start` names the run whose `model.pt` the stage starts from. It ends at
 its deadline, `--minutes` after the command started, with a checkpoint; the same command with `--run` goes on.
+With `--overfit N` only the first N examples are used (for stage 2, `result.json` has the pause accuracy on
+them): the first run of a stage, before its pilot (`--steps`) and its production run. `--scale` multiplies the
+learning rates of the stage, and `--longest` keeps the windows of stage 1a of at most so many frames.
 
-With `--overfit N` only the first N examples are used, and `result.json` has the pause accuracy on them: the first
-run of a stage, before its pilot (`--steps`) and its production run.
+`hear` writes the test clips through the new ear and through the thinker's own, in the same batches, and
+`answer` answers the questions of the split `dev` through both ears and through the new ear with the audio of
+another question; the thinker itself says whether two answers say the same. Both write a JSON file beside
+`model.pt`.
 """
 
 import hashlib
+import io
 import json
 import os
+import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import modal
 import tomllib
 
-from saplex.cloud import japanese, volume
+from saplex.cloud import commonvoice, japanese, volume
+from saplex.datagen import encode
 from saplex.datagen.shards import read_shard
-from saplex.stream import Spec
+from saplex.stream import IGNORE, Spec
+from saplex.text.cer import cer
 
 ROOT = Path(__file__).resolve().parents[1]
-TASK = os.environ.get("SAPLEX_TASK", "M2-06")
+TASK = os.environ.get("SAPLEX_TASK", "M2-05")
 SPEC = Spec.from_first_id()
+EAR = ("Transcribe the speech to text.\nSpeech:", "\nText:")  # around the audio of stage 1a
+SAME = "Do these two replies to one question say the same thing? Answer yes or no.\nFirst: {}\nSecond: {}"
 CORES, GIB = 8, 96  # the 59 GiB of the thinker's weights pass through the memory of the host
+BATCH = 16  # windows in one call of the codec, and clips in one batch of `hear`
+PART, TRIES = 50, 3  # calls of the codec between two saves of `windows`, and the starts that a run of it may have
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
 runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
+data = modal.Volume.from_name(commonvoice.NAME)
+base = modal.Image.debian_slim(python_version="3.12")
+env = {"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK}  # no job asks the hub for anything
 image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .uv_pip_install("torch==2.8.0", "transformers==5.12.1", "huggingface_hub==1.14.0", "tokenizers==0.22.2")
-    .uv_pip_install("safetensors==0.7.0")
-    .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK})  # no job asks the hub for anything
+    base.uv_pip_install("torch==2.8.0", "transformers==5.12.1", "huggingface_hub==1.14.0", "tokenizers==0.22.2")
+    .uv_pip_install("safetensors==0.7.0", "soundfile==0.14.0", "soxr==1.2.0")
+    .env(env)
+    .add_local_python_source("saplex")
+    .add_local_file(ROOT / "locks" / "models.json", "/root/locks/models.json")
+)
+codec = (
+    base.uv_pip_install("torch==2.8.0", "moshi==0.2.13", "soundfile==0.14.0", "soxr==1.2.0")
+    .env(env)
     .add_local_python_source("saplex")
     .add_local_file(ROOT / "locks" / "models.json", "/root/locks/models.json")
 )
 app = modal.App("saplex-train-thinker", image=image, tags={"task": TASK})
+HOST = {
+    "cpu": CORES,
+    "memory": 1024 * GIB,
+    "retries": 0,
+    "timeout": 600,
+    "volumes": {
+        volume.MOUNT: models,
+        volume.RUNS_MOUNT: runs,
+        commonvoice.MOUNT: data.with_mount_options(read_only=True),
+    },
+}
 
 
 def turn_parts(tok, persona) -> tuple[list[int], list[int]]:
-    """The tokens before and behind the user's audio in the single stream of stage 2: the system turn with the
-    persona and the start of the user's turn, then its end and the start of the assistant's."""
+    """The tokens before and behind the user's audio in the single stream of the stages 1b and 2: the system turn
+    with the persona and the start of the user's turn, then its end and the start of the assistant's."""
     head = f"<|im_start|>system\n{persona}<|im_end|>\n<|im_start|>user\n<|audio_start|>"
     return tok(head).input_ids, tok("<|audio_end|><|im_end|>\n<|im_start|>assistant\n").input_ids
 
 
-def run(out, model, records, head, tail, settings, overfit, seed, deadline, commit) -> dict:
-    """Train `model` in stage 2 on the single turns among `records`, the first `overfit` of them if that is not
-    0, in the folder `out`; `commit` is called at every checkpoint. Returns the step that was reached, the number
-    of examples and, with `overfit`, the pause accuracy on them."""
+def ear(folder, name, tok, longest=0):
+    """The windows `name` of the folder `folder` as examples of stage 1a: their sentences, and a function from the
+    number of a window to its example; without `written`, to the prompt that its transcript follows. With
+    `longest`, only the windows of at most so many frames."""
+    import numpy as np
+
+    from saplex.train import thinker_data
+
+    texts = json.loads(Path(folder, f"{name}.json").read_text(encoding="utf-8"))
+    stored = np.load(Path(folder, f"{name}.npz"))
+    codes, ends = stored["codes"], stored["ends"].tolist()
+    starts, head, tail = [0, *ends[:-1]], tok(EAR[0]).input_ids, tok(EAR[1]).input_ids
+    kept = [at for at in range(len(texts)) if not longest or ends[at] - starts[at] <= longest]
+
+    def example(index, written=True):
+        at = kept[index]
+        ids = tok(texts[at]).input_ids if written else []
+        return thinker_data.spoken(head, codes[starts[at] : ends[at]], tail, [*ids, japanese.END])
+
+    return [texts[at] for at in kept], example
+
+
+def single_turns(folders, split) -> list:
+    """The records of the split `split` with one turn of the agent in the shards of `folders` on the volume of the
+    runs."""
+    shards = [shard for folder in folders for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar"))]
+    records = (one for shard in shards for one in read_shard(shard))
+    return [one for one in records if one["meta"].split == split and one["fed"].tolist().count(SPEC.se) == 1]
+
+
+def question(record, head, tail, answer=True) -> dict:
+    """The example of stage 1b for a record with one turn: `head`, the frames of the user before the SE, `tail`,
+    then the answer of the record and the end of a turn; without `answer`, the prompt that an answer follows.
+    `wave` is the same audio for the thinker's own ear: mono, 16 kHz."""
+    import soundfile
+    import soxr
+
+    from saplex.train import thinker_data
+
+    fed = record["fed"].tolist()
+    se = fed.index(SPEC.se)
+    stop = record["label"].tolist().index(SPEC.ss, se)
+    written = [token for token in fed[se + 1 : stop] if token < SPEC.pad] if answer else []
+    both, rate = soundfile.read(io.BytesIO(record["audio"]), dtype="float32", always_2d=True)
+    wave = soxr.resample(both[: se * encode.SAMPLES * rate // encode.RATE, 0], rate, 16000)
+    return thinker_data.spoken(head, record["user_codes"][:se], tail, [*written, japanese.END]) | {"wave": wave}
+
+
+def cast(model):
+    """The context of a forward pass of the thinker: bf16 on a GPU, where its trained parts are float32."""
+    import torch
+
+    kind = model.pin.device.type
+    return torch.autocast(kind, torch.bfloat16, enabled=kind == "cuda")
+
+
+def distilled(model, batch, extractor, head, tail):
+    """The summed loss of stage 1b for a micro-batch of `question`: the thinker through its own ear is the
+    teacher of the thinker through the new one, at the ids of the answers."""
+    import torch
+
+    from saplex.train import thinker_loss
+
+    written = [row[row != IGNORE].tolist() for row in batch["targets"]]
+    with cast(model):
+        with torch.no_grad():
+            teacher = japanese.heard_logits(model.lm, extractor, batch["wave"], head, tail, written)
+        student, _ = thinker_loss.target_logits(model, batch)
+    return thinker_loss.distill(student, teacher)
+
+
+def staged(stage, records, windows, tok, extractor, persona, longest=0):
+    """The examples of stage `stage`: a line for each (the manifest), the function that makes one, and the
+    summed loss of a micro-batch. `records` are single turns, `windows` the folder of the windows, of which
+    stage 1a takes those of at most `longest` frames if that is not 0."""
     from saplex.train import thinker_data, thinker_train
 
-    turns = [one for one in records if list(one["fed"]).count(SPEC.se) == 1]
-    turns = turns[:overfit] if overfit else turns
+    if stage == "1a":
+        return *ear(windows, "train", tok, longest), thinker_train.nll
+    head, tail = turn_parts(tok, persona)
+    lines = [f"{one['meta'].id} {one['meta'].frames}" for one in records]
+    if stage == "1b":
+        return lines, lambda i: question(records[i], head, tail), lambda m, b: distilled(m, b, extractor, head, tail)
+    if stage == "2":
+        return lines, lambda i: thinker_data.single_turn(records[i], head, tail, SPEC, japanese.END), thinker_train.nll
+    raise ValueError(f"this script has no examples for stage {stage}")
 
-    def example(index):
-        return thinker_data.single_turn(turns[index], head, tail, SPEC, japanese.END)
 
-    manifest = hashlib.sha256("\n".join(f"{one['meta'].id} {one['meta'].frames}" for one in turns).encode()).hexdigest()
+def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> dict:
+    """Train `model` in stage `stage` on the examples `made` (see `staged`), the first `overfit` of them if that
+    is not 0, in the folder `out`; `commit` is called at every checkpoint. Returns the step that was reached, the
+    number of examples, the last line of the log and, for an overfit of stage 2, the pause accuracy."""
+    from saplex.train import thinker_data, thinker_train
+
+    lines, example, numerator = made
+    count = min(overfit or len(lines), len(lines))
+    manifest = hashlib.sha256("\n".join(lines[:count]).encode()).hexdigest()
     reached = thinker_train.run(
         out,
         model,
-        "2",
+        stage,
         settings,
-        len(turns),
+        count,
         example,
         japanese.PAD,
         seed,
         manifest,
         deadline,
-        hook=lambda step: commit(),
+        numerator,
+        lambda step: commit(),
     )
-    result = {"reached": reached, "examples": len(turns)}
-    if overfit:
+    log = (
+        (Path(out) / "log.jsonl").read_text(encoding="utf-8").splitlines() if (Path(out) / "log.jsonl").exists() else []
+    )
+    result = {"reached": reached, "examples": count, "log": json.loads(log[-1]) if log else None}
+    if overfit and stage == "2":
         size = settings["batch"]
         batches = (
-            thinker_data.batch([example(i) for i in range(k, min(k + size, len(turns)))], japanese.PAD)
-            for k in range(0, len(turns), size)
+            thinker_data.batch([example(i) for i in range(k, min(k + size, count))], japanese.PAD)
+            for k in range(0, count, size)
         )
         result["pause_accuracy"] = thinker_train.pause_accuracy(model, batches, SPEC)
     return result
 
 
-@app.function(
-    gpu="H200",
-    cpu=CORES,
-    memory=1024 * GIB,
-    retries=0,
-    timeout=600,
-    volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs},
-)
+def heard_rows(model, tok, extractor, tokens, example, clips) -> list[dict]:
+    """What both ears write for the clips `clips` (number of the test window, mono wave at 16 kHz), which are one
+    batch: the thinker's own ear with the prompt of the model card, the new ear with the prompt of stage 1a."""
+    from saplex.train import thinker_train
+
+    with cast(model):
+        own = japanese.transcribe(model.lm, tok, extractor, [wave for _, wave in clips])
+    prompts = [example(index, written=False) for index, _ in clips]
+    new = thinker_train.write(model, prompts, japanese.NEW_TOKENS, japanese.END, japanese.PAD)
+    return [{"own": japanese.text(tokens, a), "new": japanese.text(tokens, b)} for a, b in zip(own, new, strict=True)]
+
+
+def answered_rows(model, tok, extractor, tokens, questions, others) -> list[dict]:
+    """The answers to the prompts `questions` (see `question`), which are one batch: through the thinker's own
+    ear, through the new ear, and through the new ear with the audio of `others`, the prompts of other questions.
+    `same_new` and `same_other`: whether the thinker says that the answer says what the first one says."""
+    from saplex.train import thinker_train
+
+    with cast(model):
+        counts, audio = japanese.features(model.lm, extractor, [one["wave"] for one in questions])
+        own = japanese.generate(model.lm, tok, own_prompts(questions, counts), audio)
+    limits = (japanese.NEW_TOKENS, japanese.END, japanese.PAD)
+    new, other = (thinker_train.write(model, prompts, *limits) for prompts in (questions, others))
+    texts = [[japanese.text(tokens, ids) for ids in rows] for rows in (own, new, other)]
+    asked = [
+        f"<|im_start|>user\n{SAME.format(first, second)}<|im_end|>\n<|im_start|>assistant\n"
+        for answers in texts[1:]
+        for first, second in zip(texts[0], answers, strict=True)
+    ]
+    with cast(model):
+        said = [japanese.text(tokens, ids) for ids in japanese.generate(model.lm, tok, asked, max_new_tokens=4)]
+    yes = [text.strip().lower().startswith("yes") for text in said]
+    return [
+        {"own": a, "new": b, "other": c, "same_new": yes[at], "same_other": yes[len(questions) + at]}
+        for at, (a, b, c) in enumerate(zip(*texts, strict=True))
+    ]
+
+
+def own_prompts(questions, counts) -> list[list[int]]:
+    """For each prompt of `question` the ids that the thinker's own ear reads in its place: the frames of the new
+    ear replaced by the placeholders of the clip, `counts` of them."""
+    made = []
+    for one, count in zip(questions, counts, strict=True):
+        ids, first = one["ids"].tolist(), int(one["audio"].argmax())
+        made.append([*ids[:first], *[japanese.AUDIO] * count, *ids[first + int(one["audio"].sum()) :]])
+    return made
+
+
+def parts(folder, name) -> dict:
+    """The codes that earlier starts of a run of `windows` kept for the windows `name`, by the number of the
+    window."""
+    import numpy as np
+
+    codes = {}
+    for file in sorted(Path(folder).glob(f"{name}-part-*.npz")):
+        part = np.load(file)
+        ends = part["ends"].tolist()
+        codes |= {int(i): part["codes"][a:b] for i, a, b in zip(part["index"], [0, *ends[:-1]], ends, strict=True)}
+    return codes
+
+
+def keep_part(folder, name, tag, made):
+    """Keep the codes `made` (by the number of the window) as the part `tag` of the windows `name`."""
+    import numpy as np
+
+    index, codes = list(made), list(made.values())
+    ends = np.cumsum([len(one) for one in codes])
+    np.savez(Path(folder, f"{name}-part-{tag}.npz"), index=index, codes=np.concatenate(codes), ends=ends)
+
+
+def loaded(stand_in, start=""):
+    """The thinker with its trained parts (those of the run `start`, if one is named), its tokenizer and its
+    feature extractor."""
+    from saplex.model.thinker import Thinker, load_trainable
+
+    japanese.verify("/root/locks/models.json", weights=not stand_in)
+    lm, tok, extractor = japanese.load(stand_in)
+    model = Thinker(lm, range(SPEC.pad, SPEC.se + 1))
+    if start:
+        load_trainable(model, Path(volume.RUNS_MOUNT, start, "model.pt"))
+    return model, tok, extractor
+
+
+@app.function(gpu="H200", **HOST)
 def train_job(
     run_id: str,
     deadline: float,
     stage: str,
     settings: dict,
-    data: str,
+    where: str,
     start: str,
     persona: str,
     overfit: int,
@@ -111,30 +319,271 @@ def train_job(
 ) -> dict:
     import torch
 
-    from saplex.model.thinker import Thinker, load_trainable, save_trainable
+    from saplex.model.thinker import save_trainable
 
-    if stage != "2":
-        raise ValueError(f"this script has no examples for stage {stage}")
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    japanese.verify("/root/locks/models.json", weights=True)
-    lm, tok, _ = japanese.load(False)
-    model = Thinker(lm, range(SPEC.pad, SPEC.se + 1))
-    if start:
-        load_trainable(model, Path(volume.RUNS_MOUNT, start, "model.pt"))
-    records = [
-        one for shard in sorted(Path(volume.RUNS_MOUNT, data, "shards").glob("*.tar")) for one in read_shard(shard)
-    ]
-    loaded = time.time()
-    result = run(out, model, records, *turn_parts(tok, persona), settings, overfit, seed, deadline, runs.commit)
+    model, tok, extractor = loaded(False, start)
+    records = [] if stage == "1a" else single_turns(where.split(","), "train")
+    made = staged(stage, records, Path(commonvoice.WINDOWS, where), tok, extractor, persona, settings.get("longest", 0))
+    loaded_at = time.time()
+    result = run(out, model, stage, settings, made, overfit, seed, deadline, runs.commit)
     if result["reached"] == settings["steps"]:
         save_trainable(model, out / "model.pt")
-    result |= {"run": run_id, "stage": stage, "steps": settings["steps"], "start": start}
-    result |= {"seconds": {"load": loaded - began, "train": time.time() - loaded}}
+    result |= {"run": run_id, "stage": stage, "steps": settings["steps"], "start": start, "data": where}
+    result |= {"seconds": {"load": loaded_at - began, "train": time.time() - loaded_at}}
     result |= {"gpu": torch.cuda.get_device_name(), "allocated": torch.cuda.max_memory_allocated()}
     (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
     runs.commit()
     return result
+
+
+@app.function(gpu="H200", **HOST)
+def hear_job(run_id: str, deadline: float, start: str, where: str, excluded: list) -> dict:
+    began = time.time()
+    model, tok, extractor = loaded(False, start)
+    folder, tokens = Path(commonvoice.WINDOWS, where), japanese.vocabulary()
+    names = json.loads((folder / "names.json").read_text(encoding="utf-8"))
+    texts, example = ear(folder, "test", tok)
+    kept, rows = [index for index, name in enumerate(names) if name not in excluded], []
+    for at in range(0, len(kept), BATCH):
+        volume.check_deadline(deadline)
+        part = kept[at : at + BATCH]
+        waves = [japanese.decode(Path(commonvoice.ROOT, "clips", names[index]).read_bytes())[0] for index in part]
+        found = heard_rows(model, tok, extractor, tokens, example, list(zip(part, waves, strict=True)))
+        rows += [
+            {"clip": names[index], "reference": texts[index]} | one for index, one in zip(part, found, strict=True)
+        ]
+    result = {"run": run_id, "start": start, "clips": len(rows), "seconds": time.time() - began}
+    result |= {ear: cer([(row["reference"], row[ear]) for row in rows]) for ear in ("own", "new")}
+    Path(volume.RUNS_MOUNT, start, "hear.json").write_text(
+        json.dumps(result | {"rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    runs.commit()
+    return result
+
+
+@app.function(gpu="H200", **HOST)
+def answer_job(run_id: str, deadline: float, start: str, where: str, persona: str, size: int) -> dict:
+    began = time.time()
+    model, tok, extractor = loaded(False, start)
+    tokens, records = japanese.vocabulary(), single_turns(where.split(","), "dev")
+    head, tail = turn_parts(tok, persona)
+    rows = []
+    for at in range(0, len(records), size):
+        volume.check_deadline(deadline)
+        part = range(at, min(at + size, len(records)))
+        questions = [question(records[index], head, tail, answer=False) for index in part]
+        others = [question(records[(index + 1) % len(records)], head, tail, answer=False) for index in part]
+        found = answered_rows(model, tok, extractor, tokens, questions, others)
+        rows += [{"id": records[index]["meta"].id} | one for index, one in zip(part, found, strict=True)]
+    result = {"run": run_id, "start": start, "questions": len(rows), "seconds": time.time() - began}
+    result |= {name: sum(row[name] for row in rows) for name in ("same_new", "same_other")}
+    result |= {"equal_new": sum(row["own"] == row["new"] for row in rows)}
+    Path(volume.RUNS_MOUNT, start, "answer.json").write_text(
+        json.dumps(result | {"rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    runs.commit()
+    return result
+
+
+@app.function(
+    image=codec,
+    gpu="L4",
+    cpu=4,
+    memory=1024 * 24,
+    retries=0,
+    timeout=600,
+    volumes={volume.MOUNT: models, commonvoice.MOUNT: data},
+    secrets=[modal.Secret.from_name("mdc", required_keys=["MDC_API_KEY"])],
+)
+def windows_job(run_id: str, deadline: float, count: int, most: int, seed: int) -> dict:
+    import numpy as np
+    import soundfile
+    import soxr
+    from moshi.models import loaders
+
+    began = time.time()
+    out = Path(commonvoice.WINDOWS, run_id)
+    start = len(list(out.glob("attempt-*")))  # a start that the provider took away goes on from the parts it kept
+    if start >= TRIES:
+        raise RuntimeError(f"{out} was started {start} times and is not started again")
+    volume.claim(out / f"attempt-{start}", data.commit)  # before the request that spends a download
+    file = volume.snapshot(encode.REPO) / encode.FILE
+    volume.verify("/root/locks/models.json", {"of the codec": {str(file.relative_to(volume.MOUNT))}.__contains__})
+    archive = Path(tempfile.mkdtemp(), "archive.tar.gz")
+    commonvoice.fetch_archive(os.environ["MDC_API_KEY"], archive)
+    volume.check_deadline(deadline)
+    names = {"validated.tsv", "test.tsv", "dev.tsv", "clip_durations.tsv"}
+    tables = {name: commonvoice.rows(blob) for name, blob in commonvoice.read_members(archive, names).items()}
+    durations = {row["clip"]: int(row["duration[ms]"]) for row in tables["clip_durations.tsv"]}
+    held = tables["test.tsv"] + tables["dev.tsv"]
+    chosen = commonvoice.windows(tables["validated.tsv"], held, durations, count, most, f"M2-05:{seed}")
+    print(f"{len(tables['validated.tsv'])} validated rows, {len(chosen)} windows after {time.time() - began:.0f} s")
+    clips = commonvoice.read_members(archive, {clip["path"] for window in chosen for clip in window})
+    archive.unlink()
+    whole = [all(clip["path"] in clips for clip in window) for window in chosen]  # the same choice at every start
+    fetched = time.time()
+    print(f"{len(clips)} clips, {sum(whole)} whole windows after {fetched - began:.0f} s")
+    mimi = loaders.get_mimi(str(file), device="cuda")
+    mimi.set_num_codebooks(encode.CODEBOOKS)
+    pool = ThreadPoolExecutor(4)
+
+    def wave(blobs):
+        """The clips `blobs` one after the other at the rate of the codec, filled up to whole frames."""
+        heard = []
+        for blob in blobs:
+            samples, rate = soundfile.read(io.BytesIO(blob), dtype="float32", always_2d=True)
+            heard.append(soxr.resample(samples.mean(axis=1), rate, encode.RATE))
+        joined = np.concatenate(heard)
+        return np.pad(joined, (0, -len(joined) % encode.SAMPLES))
+
+    def keep(name, sets, texts):
+        """Write the codes of the windows `sets` (the clips of each; None for a window that is left out) and
+        their sentences. The longest go first into the codec, so the windows of one call are of one length;
+        every PART calls what was made is kept, and a later start does not make it again."""
+        codes = parts(out, name)
+        todo = [index for index, blobs in enumerate(sets) if blobs and index not in codes]
+        todo.sort(key=lambda index: -sum(len(blob) for blob in sets[index]))
+        for at in range(0, len(todo), PART * BATCH):
+            made = {}
+            for first in range(at, min(at + PART * BATCH, len(todo)), BATCH):
+                volume.check_deadline(deadline)
+                rows = todo[first : first + BATCH]
+                waves = list(pool.map(wave, [sets[index] for index in rows]))
+                made |= dict(zip(rows, encode.encode_many(mimi, waves, "cuda"), strict=True))
+            keep_part(out, name, f"{start}-{at:06d}", made)
+            data.commit()
+            codes |= made
+            print(f"{name}: {len(codes)} windows after {time.time() - began:.0f} s")
+        order = sorted(codes)
+        ends = np.cumsum([len(codes[index]) for index in order])
+        np.savez(out / f"{name}.npz", codes=np.concatenate([codes[index] for index in order]), ends=ends)
+        (out / f"{name}.json").write_text(json.dumps([texts[i] for i in order], ensure_ascii=False), encoding="utf-8")
+        for kept in out.glob(f"{name}-part-*.npz"):
+            kept.unlink()
+        return int(ends[-1])
+
+    probe = json.loads(Path(commonvoice.ROOT, "references.json").read_text(encoding="utf-8"))
+    tested = sorted(probe)
+    frames = {
+        "test": keep(
+            "test",
+            [[Path(commonvoice.ROOT, "clips", name).read_bytes()] for name in tested],
+            [probe[n] for n in tested],
+        )
+    }
+    (out / "names.json").write_text(json.dumps(tested), encoding="utf-8")
+    sets = [
+        [clips[clip["path"]] for clip in window] if kept else None for window, kept in zip(chosen, whole, strict=True)
+    ]
+    frames["train"] = keep("train", sets, ["".join(clip["sentence"] for clip in window) for window in chosen])
+    data.commit()
+    return {
+        "run": run_id,
+        "starts": start + 1,
+        "windows": sum(whole),
+        "clips": sum(len(window) for window, kept in zip(chosen, whole, strict=True) if kept),
+        "validated": len(tables["validated.tsv"]),
+        "hours": {name: count * 0.08 / 3600 for name, count in frames.items()},
+        "seconds": {"fetch": fetched - began, "encode": time.time() - fetched},
+    }
+
+
+@app.function(**HOST | {"cpu": 4, "memory": 1024 * 16})
+def check_job() -> dict:
+    """Every step of the other jobs on the stand-in for the thinker, with made-up windows and records."""
+    import numpy as np
+    import soundfile
+    import torch
+
+    from saplex.datagen.schema import DialogueMeta
+    from saplex.model.thinker import load_trainable, save_trainable, trainable_state
+
+    model, tok, extractor = loaded(True)
+    rng, folder, tokens = np.random.default_rng(0), Path(tempfile.mkdtemp()), japanese.vocabulary()
+    lengths, sentence = [30, 45, 60, 20], "これは試験のための文です。"
+    for name in ("train", "test"):
+        np.savez(folder / f"{name}.npz", codes=rng.integers(2048, size=(sum(lengths), 8)), ends=np.cumsum(lengths))
+        (folder / f"{name}.json").write_text(
+            json.dumps([sentence] * len(lengths), ensure_ascii=False), encoding="utf-8"
+        )
+
+    def record(index):
+        answer, quiet = tok("はい、そうです。").input_ids, 25 + index
+        pause = [SPEC.pause[1], IGNORE]
+        fed = [SPEC.pad] * quiet + [SPEC.se, SPEC.epad]
+        label = list(fed)
+        for token in answer:
+            fed, label = fed + [token, SPEC.pad, SPEC.epad], label + [token, *pause]
+        fed, label = np.array(fed + [SPEC.ss, SPEC.pad]), np.array(label + [SPEC.ss, SPEC.pad])
+        blob = io.BytesIO()
+        soundfile.write(blob, 0.1 * rng.standard_normal((len(fed) * encode.SAMPLES, 2)), encode.RATE, format="FLAC")
+        meta = DialogueMeta.from_json(json.dumps(META | {"id": f"check-{index}", "frames": len(fed)}))
+        codes = rng.integers(2048, size=(len(fed), 8))
+        return {"meta": meta, "fed": fed, "label": label, "user_codes": codes, "audio": blob.getvalue()}
+
+    records = [record(index) for index in range(4)]
+    settings = {"steps": 2, "batch": 2, "accumulate": 2}
+    rates = {"1a": {"adapter": 1e-4}, "1b": {"adapter": 1e-4}, "2": {"lora": 1e-4, "rows": 1e-3}}
+    result = {}
+    for stage in rates:
+        made = staged(stage, records, folder, tok, extractor, "persona")
+        out = folder / stage
+        result[stage] = run(
+            out, model, stage, settings | {"rates": rates[stage]}, made, 4, 0, time.time() + 600, lambda: None
+        )
+        save_trainable(model, out / "model.pt")
+        before = {key: value.detach().clone() for key, value in trainable_state(model).items()}
+        load_trainable(model, out / "model.pt")
+        result[stage]["kept"] = all(torch.equal(value, before[key]) for key, value in trainable_state(model).items())
+    _, example = ear(folder, "test", tok)
+    waves = [0.1 * rng.standard_normal(16000 * (2 + index)).astype(np.float32) for index in range(2)]
+    result["hear"] = heard_rows(model, tok, extractor, tokens, example, list(enumerate(waves)))
+    head, tail = turn_parts(tok, "persona")
+    questions = [question(one, head, tail, answer=False) for one in records[:2]]
+    others = [question(one, head, tail, answer=False) for one in records[2:]]
+    result["answer"] = answered_rows(model, tok, extractor, tokens, questions, others)
+    result["parameters"] = {key: list(value.shape) for key, value in list(trainable_state(model).items())[:8]}
+    return result
+
+
+META = {
+    "split": "train",
+    "stage": ["1b", "2", "3a"],
+    "seed": 0,
+    "persona": "",
+    "agent_voice": "a000",
+    "user_voice": "u000",
+    "noise_dbfs": -96.0,
+    "events": [],
+    "heard_tokens": {},
+    "gen": {},
+    "rights_id": "check",
+}
+
+
+def usd(gpu, cores=CORES, gib=GIB) -> float:
+    """The list price of a second of a job of this app on the GPU `gpu`."""
+    return japanese.price(json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8")), cores, gib, gpu)
+
+
+def persona() -> str:
+    return (ROOT / "configs" / "persona_ja.txt").read_text(encoding="utf-8").strip()
+
+
+@app.local_entrypoint()
+def check():
+    print(json.dumps(check_job.with_options(timeout=1800).spawn().get(), ensure_ascii=False, indent=1))
+
+
+@app.local_entrypoint()
+def windows(count: int = 16000, most: int = 12, seed: int = 0, minutes: int = 180):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    print(f"run {run_id} on L4: at most ${60 * minutes * usd('L4', 4, 24):.2f} at list price")
+    job = windows_job.with_options(timeout=60 * minutes)
+    result = job.spawn(run_id, time.time() + 60 * minutes, count, most, seed).get()
+    print(f"{result}, ${sum(result['seconds'].values()) * usd('L4', 4, 24):.2f}")
 
 
 @app.local_entrypoint()
@@ -148,16 +597,39 @@ def train(
     gpu: str = "H200",
     minutes: int = 60,
     run: str = "",
+    scale: float = 1.0,
+    longest: int = 0,
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     settings = tomllib.loads((ROOT / "configs" / "stages" / f"{stage}.toml").read_text(encoding="utf-8"))
     settings["steps"] = steps or settings["steps"]
-    persona = (ROOT / "configs" / "persona_ja.txt").read_text(encoding="utf-8").strip()
-    usd = japanese.price(json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8")), CORES, GIB, gpu)
-    print(f"run {run_id} on {gpu}: at most ${60 * minutes * usd:.2f} at list price")
+    settings["rates"] = {group: scale * rate for group, rate in settings["rates"].items()}
+    if longest:
+        settings["longest"] = longest
+    print(f"run {run_id} on {gpu}: at most ${60 * minutes * usd(gpu):.2f} at list price")
     job = train_job.with_options(gpu=gpu, timeout=60 * minutes + 300)  # the deadline ends the job, not the timeout
-    result = job.spawn(run_id, time.time() + 60 * minutes, stage, settings, data, start, persona, overfit, seed).get()
+    result = job.spawn(run_id, time.time() + 60 * minutes, stage, settings, data, start, persona(), overfit, seed).get()
     seconds = sum(result["seconds"].values())
-    print(f"{result['reached']} of {settings['steps']} steps in {seconds:.0f} s, ${seconds * usd:.2f}")
-    if overfit:
+    print(f"{result['reached']} of {settings['steps']} steps in {seconds:.0f} s, ${seconds * usd(gpu):.2f}")
+    print(f"last line of the log: {result['log']}; {result['allocated'] / 2**30:.1f} GiB of the GPU")
+    if "pause_accuracy" in result:
         print(f"pause accuracy on the {result['examples']} examples: {result['pause_accuracy']:.3f}")
+
+
+@app.local_entrypoint()
+def hear(start: str, data: str, minutes: int = 30):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    excluded = json.loads((ROOT / "docs" / "reports" / "M0-12-clips.json").read_text(encoding="utf-8"))["excluded"][
+        "clips"
+    ]
+    job = hear_job.with_options(timeout=60 * minutes)
+    result = job.spawn(run_id, time.time() + 60 * minutes, start, data, excluded).get()
+    print(f"{result}, ${result['seconds'] * usd('H200'):.2f}")
+
+
+@app.local_entrypoint()
+def answer(start: str, data: str, size: int = 8, minutes: int = 30):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    job = answer_job.with_options(timeout=60 * minutes)
+    result = job.spawn(run_id, time.time() + 60 * minutes, start, data, persona(), size).get()
+    print(f"{result}, ${result['seconds'] * usd('H200'):.2f}")

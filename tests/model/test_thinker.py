@@ -157,8 +157,25 @@ def test_a_stage_gives_a_gradient_to_its_parameters_and_to_no_other(model, stage
             )
 
 
+def test_a_later_stage_drops_the_gradients_that_an_earlier_one_left(model):
+    thinker.set_stage(model, "1a")
+    codes, fed = torch.randint(CARD, (1, 4, 8)), torch.randint(VOCAB, (1, 4))
+    frames(model, codes, fed).sum().backward()
+    assert model.user_in_proj.weight.grad is not None
+    thinker.set_stage(model, "2")
+    assert model.user_in_proj.weight.grad is None and not model.user_in_proj.weight.requires_grad
+
+
 def test_a_stage_that_does_not_exist_and_a_wrong_number_of_control_tokens_are_refused(model):
     with pytest.raises(ValueError, match="no stage"):
         thinker.trainable_parameters(model, "5")
     with pytest.raises(ValueError, match="control tokens"):
         Thinker(LM(), range(40, 50))
+
+
+def test_training_mode_reaches_the_dropout_of_lora_and_nothing_else_of_the_llm(model):
+    own = [module.drop for module in model.lm.modules() if isinstance(module, lora.LoRALinear)]
+    assert len(own) == 4 * LAYERS and model.training and all(drop.training for drop in own)
+    assert not model.lm.training and not model.lm.model.layers[0]["self_attn"].training
+    assert not model.eval().training and not any(drop.training for drop in own)
+    assert model.train().training and all(drop.training for drop in own) and not model.lm.lm_head.training

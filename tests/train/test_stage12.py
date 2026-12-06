@@ -68,6 +68,8 @@ def test_a_batch_fills_the_shorter_examples_up_at_the_end():
     assert both["ids"][0].tolist() == [1, 2, 3, 0, 4, 5, 6, END, END, END]
     assert both["targets"][0].tolist() == [IGNORE] * 5 + [6, END] + [IGNORE] * 3 and not both["audio"][0, 7:].any()
     assert np.array_equal(both["ids"][1], long["ids"]) and np.array_equal(both["codes"][1], long["codes"])
+    kept = thinker_data.batch([short | {"wave": "a"}, long | {"wave": "b"}], pad=END)
+    assert kept["wave"] == ["a", "b"] and set(kept) == {*both, "wave"}  # what else an example has comes as a list
 
 
 @pytest.fixture

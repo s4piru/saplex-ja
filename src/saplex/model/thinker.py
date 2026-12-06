@@ -63,6 +63,17 @@ class Thinker(nn.Module):
         self.register_buffer("trained_rows", torch.ones(ROWS, 1, device=device), persistent=False)
         for parameter in (self.pin, self.pout):
             parameter.register_hook(lambda grad: grad * self.trained_rows)
+        self.train()
+
+    def train(self, mode=True):
+        """Training mode for the trained parts alone: the frozen LLM stays in evaluation mode, whatever dropout it
+        has; the dropout of LoRA follows `mode`."""
+        super().train(mode)
+        self.lm.eval()
+        for module in self.lm.modules():
+            if isinstance(module, lora.LoRALinear):
+                module.drop.train(mode)
+        return self
 
     def embed(self, ids):
         """The rows of the tokens `ids` as the thinker reads them: `pin` for a control token."""
@@ -120,6 +131,8 @@ def set_stage(model, stage) -> dict:
     names = set(trainable_parameters(model, stage))
     for name, parameter in model.named_parameters():
         parameter.requires_grad_(name in names)
+        if name not in names:
+            parameter.grad = None  # what an earlier stage left
     model.trained_rows.fill_(1)
     model.trained_rows[list(FROZEN_ROWS.get(stage, ()))] = 0
     return {name: parameter for name, parameter in model.named_parameters() if name in names}

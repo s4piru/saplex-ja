@@ -46,6 +46,27 @@ def encode(step, user, agent) -> tuple[np.ndarray, np.ndarray]:
     return codes[0, :, :frames].T, codes[1, :, :frames].T
 
 
+def encode_many(mimi, waves, device) -> list[np.ndarray]:
+    """The codes int16 [T, 8] of each of `waves` (float32, whole frames), each in a stream of its own: `mimi` is the
+    codec with CODEBOOKS codebooks on `device`. A shorter wave is filled up with silence, whose codes are dropped."""
+    import torch
+
+    frames = [len(wave) // SAMPLES for wave in waves]
+    if any(len(wave) != count * SAMPLES for wave, count in zip(waves, frames, strict=True)):
+        raise ValueError("a wave does not have whole frames")
+    calls = -(-max(frames) // CHUNK)
+    pcm = np.zeros((len(waves), calls * CHUNK * SAMPLES), np.float32)
+    for row, wave in enumerate(waves):
+        pcm[row, : len(wave)] = wave
+    with torch.no_grad(), mimi.streaming(len(waves)):
+        parts = [
+            mimi.encode(torch.from_numpy(pcm[:, SAMPLES * CHUNK * at : SAMPLES * CHUNK * (at + 1)]).to(device)[:, None])
+            for at in range(calls)
+        ]
+    codes = torch.cat(parts, dim=2).cpu().numpy().astype(np.int16)
+    return [codes[row, :, :count].T for row, count in enumerate(frames)]
+
+
 def tone(seconds=4.0) -> tuple[np.ndarray, np.ndarray]:
     """The signal of the tone test (`saplex.datagen.shards`): on the user's channel a note that rises every
     0.2 s, on the agent's channel nothing."""

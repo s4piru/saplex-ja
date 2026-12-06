@@ -103,6 +103,27 @@ def pause_accuracy(model, batches, spec) -> float:
     return right / count
 
 
+def write(model, prompts, limit, end, pad) -> list[list[int]]:
+    """The ids that `model` writes behind each of `prompts`, examples whose one target is the first id to write:
+    the most likely id each time, until `end` or for `limit` ids; a row that has ended is filled with `pad`.
+
+    The ids come from `generate` of the LLM over what the thinker reads, so a control token has the row of the
+    LLM's own head: for the stages that write none. Without dropout.
+    """
+    rows = [thinker_loss.inputs(model, thinker_data.batch([one], pad))[0] for one in prompts]
+    width, kind = max(map(len, rows)), model.pin.device.type
+    embeds = torch.stack([torch.cat([row.new_zeros(width - len(row), row.shape[1]), row]) for row in rows])
+    filled = torch.tensor([[0] * (width - len(row)) + [1] * len(row) for row in rows], device=embeds.device)
+    limits = {"max_new_tokens": limit, "do_sample": False, "eos_token_id": end, "pad_token_id": pad}
+    training = model.training
+    model.eval()
+    with torch.no_grad(), torch.autocast(kind, torch.bfloat16, enabled=kind == "cuda"):
+        embeds = embeds.to(model.lm.lm_head.weight.dtype)
+        out = model.lm.generate(inputs_embeds=embeds, attention_mask=filled, **limits)
+    model.train(training)
+    return out.tolist()
+
+
 def run(out, model, stage, settings, count, example, pad, seed, manifest, deadline, numerator=nll, hook=None) -> int:
     """Train `model` in stage `stage` in the folder `out`, from its checkpoint if it has one, and return the step
     that was reached (`loop.train`).
