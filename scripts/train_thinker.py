@@ -475,7 +475,9 @@ def pauses_job(
     records = (dialogues if stage == "3b" else single_turns)(where.split(","), "dev")
     _, example, _ = staged(stage, records, None, tok, extractor, persona, {"quiet": quiet} | WHOLE)
     result = {"run": run_id, "start": start, "stage": stage, "quiet": quiet, "turns": len(records)}
-    result |= timed(model, example, len(records), size, japanese.vocabulary(), reader(stage))
+    # No text of a dialogue: `japanese.text` ends at the first END, which would drop the later turns.
+    tokens = None if stage == "3b" else japanese.vocabulary()
+    result |= timed(model, example, len(records), size, tokens, reader(stage))
     result |= {"seconds": time.time() - began}
     # A model has both files: the model of 3a reads the dialogues too.
     name = "dialogues.json" if stage == "3b" else "pauses.json"

@@ -139,16 +139,19 @@ def accuracies(model, batches, spec, read=thinker_loss.inputs) -> dict:
 def f1(pairs, tolerance=2) -> dict:
     """How the positions given for an event meet those of its targets, over the examples `pairs` (targets, given;
     both rising): a target is met by the first given position at most `tolerance` positions away that met no
-    other target. `gold`, `given`, `matched`, and `f1`, twice the matched over both sums (None without any)."""
+    other target. Given positions that follow each other are one event, at the first of them: with the record
+    fed, a model that is a frame early gives the event again in the next frame. A late event cannot be given
+    (the frame behind the target is forced), so it is a miss here; E3 measures it. `gold`, `given`, `matched`,
+    and `f1`, twice the matched over both sums (None without any)."""
     gold = given = matched = 0
     for wanted, got in pairs:
-        free = list(got)
+        free = [one for k, one in enumerate(got) if not k or one != got[k - 1] + 1]
+        gold, given = gold + len(wanted), given + len(free)
         for target in wanted:
             near = next((one for one in free if abs(one - target) <= tolerance), None)
             if near is not None:
                 free.remove(near)
                 matched += 1
-        gold, given = gold + len(wanted), given + len(got)
     return {
         "gold": gold,
         "given": given,

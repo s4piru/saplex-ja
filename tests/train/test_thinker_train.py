@@ -211,10 +211,13 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
 
 
 def test_f1_meets_a_target_with_one_position_within_the_tolerance():
-    pairs = [([10, 20], [12, 13, 23]), ([5], []), ([], [7])]  # 12 meets 10; 13 is too many; 23 is too far from 20
+    pairs = [([10, 20], [12, 15, 23]), ([5], []), ([], [7])]  # 12 meets 10; 15 is too many; 23 is too far from 20
     assert thinker_train.f1(pairs) == {"gold": 3, "given": 4, "matched": 1, "f1": 2 / 7}
     assert thinker_train.f1(pairs, 3)["matched"] == 2 and thinker_train.f1([([], [])])["f1"] is None
-    assert thinker_train.f1([([10, 11], [11])])["matched"] == 1  # a given position meets one target only
+    assert thinker_train.f1([([10, 13], [11])])["matched"] == 1  # a given position meets one target only
+    # A frame early with the record fed: the event is given again at its frame, and is one event at the first.
+    assert thinker_train.f1([([100], [99, 100])]) == {"gold": 1, "given": 1, "matched": 1, "f1": 1.0}
+    assert thinker_train.f1([([100], [96, 97, 98, 99, 100])])["matched"] == 0
 
 
 class Tok:
