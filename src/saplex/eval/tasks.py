@@ -47,11 +47,12 @@ def item(record, user, pause=0) -> dict:
 
 def barged(item, other) -> dict:
     """The item of E4 for `item`: the user's speech of `other`, an item of the same voice, is the `clip` that
-    the user speaks into the agent's answer (`saplex.eval.run.trace`), and the item has that much more room
-    tone, at most AFTER frames."""
+    the user speaks into the agent's answer (`saplex.eval.run.trace`), and the item has that much more of the
+    room tone behind the user's turn, read back and forth."""
     clip = other["pcm"][other["start"] * FRAME : (other["end"] + 1) * FRAME]
-    more = min(clip.size, AFTER * FRAME - 1)
-    return item | {"clip": clip, "clip_id": other["id"], "pcm": np.pad(item["pcm"], (0, more), mode="reflect")}
+    tone = item["pcm"][(item["end"] + 1) * FRAME :]
+    pcm = np.concatenate([item["pcm"], np.pad(tone, (0, clip.size), mode="reflect")[tone.size :]])
+    return item | {"clip": clip, "clip_id": other["id"], "pcm": pcm}
 
 
 def e7(references, paths) -> list[dict]:

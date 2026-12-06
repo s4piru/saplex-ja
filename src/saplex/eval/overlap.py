@@ -18,29 +18,40 @@ def trigger(loud, end) -> bool:
     return first > end and len(loud) - first >= AFTER
 
 
-def interruptible(trace, frames=REMAIN) -> bool:
-    """Whether the answer in the trace of an item without overlap has material for one: its take-over behind the
-    user's speech lasts `frames` frames more than the AFTER frames after which the user speaks into it."""
+def answer(trace):
+    """The take-over behind the user's speech in the trace of an item without overlap: its first frame and the
+    frame behind its last, or None."""
     at = scoring.takeover(trace["loud"], trace["end"] + 1)
-    return at is not None and next(b for a, b in scoring.stretches(trace["loud"]) if a == at) - at >= AFTER + frames
+    return None if at is None else next((a, b) for a, b in scoring.stretches(trace["loud"]) if a == at)
+
+
+def interruptible(trace, frames=REMAIN) -> bool:
+    """Whether the answer in the trace of an item without overlap has material for one: it lasts `frames` frames
+    more than the AFTER frames after which the user speaks into it."""
+    found = answer(trace)
+    return found is not None and found[1] - found[0] >= AFTER + frames
 
 
 def stop(trace):
     """The frame behind the last one of the agent's speech that the clip of `trace` began in, if that speech ends
-    before the clip does, else None: the agent spoke through the interruption."""
+    before the clip does and more than a gap before `until`, where the answer ended without the clip; else None:
+    the agent spoke through the interruption, or its answer ended by itself."""
     last = next(b for a, b in scoring.stretches(trace["loud"]) if a < trace["at"] <= b)
-    return last if last < trace["at"] + trace["clip_frames"] else None
+    return last if last < min(trace["at"] + trace["clip_frames"], trace["until"] - scoring.GAP) else None
 
 
 def e4(traces, items) -> dict:
     """E4 over the traces with a barge-in, of `items` items: those without an interruptible answer, in whose trace
     no clip began or that have no trace, are failures. `stopped` (and its `share` of all items), `never`, the
     interrupted answers that did not stop, the stop latency of those that did as nearest-rank quantiles in
-    seconds from the start of the barge-in, and `responded`, the stops with a take-over behind them."""
+    seconds from the start of the barge-in, and `responded`, the stops with a take-over behind the clip."""
     barged = [trace for trace in traces if trace["at"] is not None]
     stops = [(trace, stop(trace)) for trace in barged]
     delays = [scoring.SECONDS * (at - trace["at"]) for trace, at in stops if at is not None]
-    answered = sum(at is not None and scoring.takeover(trace["loud"], at) is not None for trace, at in stops)
+    answered = sum(
+        at is not None and scoring.takeover(trace["loud"], trace["at"] + trace["clip_frames"]) is not None
+        for trace, at in stops
+    )
     return {
         "items": items,
         "interrupted": len(barged),

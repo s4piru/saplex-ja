@@ -68,7 +68,8 @@ def dev_items(folders, count, paused) -> list[dict]:
 def barged_items(folders, plain, count) -> tuple[list[dict], int]:
     """The items of E4 for `count` of the traces `plain` of items without a pause, spread over them, and how many
     these are. An item is made where the answer of the trace can be interrupted (`overlap.interruptible`): the
-    user speaks the question of the next item of the same voice into the answer."""
+    user speaks the question of the next item of the same voice into the answer, and `until` is the frame
+    behind that answer in the trace."""
     from saplex.cloud import japanese
 
     items = dev_items(folders, 10**9, 0)
@@ -78,7 +79,8 @@ def barged_items(folders, plain, count) -> tuple[list[dict], int]:
     for trace in filter(overlap.interruptible, wanted):
         item = items[place[trace["id"]]]
         later = items[place[trace["id"]] + 1 :] + items[: place[trace["id"]]]
-        made.append(tasks.barged(item, next(other for other in later if other["voice"] == item["voice"])))
+        other = next(other for other in later if other["voice"] == item["voice"])
+        made.append(tasks.barged(item, other) | {"until": overlap.answer(trace)[1]})
     return made, len(wanted)
 
 

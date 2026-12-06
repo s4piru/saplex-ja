@@ -50,8 +50,9 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
   speaks into the answer: it begins when the agent's speech behind the user's turn has lasted 13 frames and is
   audible, and only for items whose answer in the run without a clip lasted 19 frames (1.5 s) longer than that.
   The other items have no interruptible answer and are failures. E4: the clip is the question of another item
-  of the same voice; the agent stopped if its speech ends before the clip does, the stop latency runs from the
-  first frame of the clip, and a take-over behind the stop is a response. E5: the answer continued if it goes on
+  of the same voice; the agent stopped if its speech ends before the clip does and more than 6 frames before
+  the answer ended in the run without a clip, the stop latency runs from the first frame of the clip, and a
+  take-over behind the clip is a response. E5: the answer continued if it goes on
   for 13 frames behind the clip without an end. E2: backchannels are agent speech shorter than a take-over that
   starts inside the user's speech; one is well placed 0.2 to 1.0 s behind the end of a clause. The items of E2
   and the backchannel clips of E5 come with the data of M4-02; the relevance of E4 is not judged yet.

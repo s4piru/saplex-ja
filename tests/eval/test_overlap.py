@@ -28,8 +28,8 @@ def test_an_answer_can_be_interrupted_if_enough_of_it_is_left():
     assert overlap.interruptible(plain((24, 60)), 23) and not overlap.interruptible(plain((24, 60)), 24)
 
 
-def barge(*spoken, at=37, clip=30, frames=120):
-    return {"loud": loud(frames, *spoken), "at": at, "clip_frames": clip, "end": 20}
+def barge(*spoken, at=37, clip=30, frames=120, until=120):
+    return {"loud": loud(frames, *spoken), "at": at, "clip_frames": clip, "end": 20, "until": until}
 
 
 def test_e4_counts_the_stops_and_their_latency_with_and_without_a_stop():
@@ -39,18 +39,22 @@ def test_e4_counts_the_stops_and_their_latency_with_and_without_a_stop():
         barge((24, 100)),  # speaks through the barge-in
         barge((24, 40), (45, 90)),  # a stop of 5 frames is no stop
         barge((24, 37), (80, 85)),  # had ended as the barge-in began; a backchannel behind it is no answer
+        barge((24, 56), until=56),  # ends inside the clip as it did without one: the agent did not hear it
+        barge((24, 52), until=56),  # 4 frames before that end: within a gap of it, no stop either
+        barge((24, 43), (50, 90)),  # stops and takes the floor again inside the clip: that is no response
         barge(at=None),  # no clip began: no interruptible answer
     ]
     assert overlap.stop(traces[0]) == 43 and overlap.stop(traces[2]) is None and overlap.stop(traces[4]) == 37
-    found = overlap.e4(traces, 8)  # two more items had no interruptible answer in their plain trace
+    assert overlap.stop(traces[5]) is None and overlap.stop(barge((24, 49), until=56)) == 49
+    found = overlap.e4(traces, 11)  # two more items had no interruptible answer in their plain trace
     assert found == {
-        "items": 8,
-        "interrupted": 5,
-        "stopped": 3,
-        "share": 3 / 8,
-        "never": 2,
+        "items": 11,
+        "interrupted": 8,
+        "stopped": 4,
+        "share": 4 / 11,
+        "never": 4,
         "stop_s": {"p50": pytest.approx(0.48), "p90": pytest.approx(2.0)},
-        "in_time": 2,
+        "in_time": 3,
         "responded": 1,
     }
     nothing = overlap.e4([barge(at=None)], 1)
@@ -110,8 +114,8 @@ def test_the_item_of_a_barge_in_has_the_other_question_as_its_clip():
     assert made["clip_id"] == "s-2" and made["clip"].size == 23 * FRAME and set(made["clip"]) == {np.float32(0.25)}
     assert made["pcm"].size == first["pcm"].size + 23 * FRAME and made["id"] == "s-1"
     assert np.array_equal(made["pcm"][: first["pcm"].size], first["pcm"])
-    long = item(spoken=(5, 80), frames=120, name="s-3")
-    assert tasks.barged(first, long)["pcm"].size == first["pcm"].size + tasks.AFTER * FRAME - 1
+    long = item(spoken=(5, 80), frames=120, name="s-3")  # a clip longer than the tone of the item
+    assert tasks.barged(first, long)["pcm"].size == first["pcm"].size + 76 * FRAME
 
 
 def test_main_runs_the_barge_ins_of_the_answers_that_can_be_interrupted(tmp_path, monkeypatch):
