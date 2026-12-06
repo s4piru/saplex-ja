@@ -88,6 +88,16 @@ Rules (pseudo-code in `design-plan.md` Appendix C.2):
 - Project to the vocabulary only at positions that need it (all-position logits at B 12, T 2,048 are 7.47 GB in
   bf16, per model).
 
+`saplex.train.duplex_data.two_channel(record, head, spec)` makes the example: the tokens `head` (the persona as
+the engine primes it), then a position for every frame, which reads `fuse(hear(codes[t]), embed(fed[t-1]))` (SS
+before frame 0) and has `label[t]` as its target and its class in `cls`. `one_stream` is the example of stage 2
+with `cls`, for the reference of 3a, and `word_index(batch, reference)` gives the positions of the word pieces on
+both sides, row by row in their order, and raises unless the tokens agree. `saplex.train.duplex_loss`:
+`loss_terms` is Appendix C.2; `reference_logp` puts the trained parts of the reference into the one model for a
+pass in evaluation mode and takes them out again (`as_reference`), so the LLM is held once; `window` is the
+update over the sums of a whole accumulation window. The cache of the reference's top 128 probabilities is not
+built: the reference pass runs at every step.
+
 ## Trainer
 
 `saplex.train.thinker_train.run` trains a stage over the loop of spec 05 with the settings of
