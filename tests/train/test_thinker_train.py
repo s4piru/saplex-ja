@@ -60,9 +60,20 @@ def test_stage_2_overfits_32_examples_to_their_pauses_and_leaves_the_frozen_rows
     tiny = model()
     start = {name: parameter.detach().clone() for name, parameter in tiny.named_parameters()}
     whole = [thinker_data.batch([example(i) for i in range(k, k + 8)], PAD) for k in range(0, 32, 8)]
-    before = thinker_train.pause_accuracy(tiny, whole, SPEC)
+    before = thinker_train.accuracies(tiny, whole, SPEC)
     assert run(tmp_path, tiny) == 400
-    assert before < 0.2 and thinker_train.pause_accuracy(tiny, whole, SPEC) > 0.95
+    after = thinker_train.accuracies(tiny, whole, SPEC)
+    pauses = sum(SPEC.pause[0] <= target <= SPEC.pause[-1] for n in range(32) for target in example(n)["targets"])
+    pieces = sum(0 <= target < SPEC.pad for n in range(32) for target in example(n)["targets"])
+    assert before["pause"]["count"] == after["pause"]["count"] == pauses and after["piece"]["count"] == pieces
+    assert before["pause"]["exact"] < 0.2 * pauses and after["pause"]["exact"] > 0.95 * pauses
+    assert after["pause"]["exact"] <= after["pause"]["near"] <= pauses and after["piece"]["exact"] <= pieces
+    gold, got = after["written"][0]
+    assert len(after["written"]) == 32 and gold == [t for t in example(0)["targets"].tolist() if 0 <= t < SPEC.pad]
+    assert len(got) == len(gold) and tiny.training
+    assert len(after["steps"]) == pauses and {gold for gold, _ in after["steps"]} == {0, 1, 2}
+    assert sum(gold == got for gold, got in after["steps"]) == after["pause"]["exact"]
+    assert min(got for _, got in before["steps"]) == -1  # a model that is not trained gives other tokens
     names = set(thinker.trainable_parameters(tiny, "2"))
     for name, parameter in tiny.named_parameters():
         assert torch.equal(parameter, start[name]) != (name in names), name
@@ -211,17 +222,25 @@ def script(monkeypatch):
     return script
 
 
-def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_overfit(script, tmp_path):
+def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_overfit(script, tmp_path, monkeypatch):
     records, commits = [turn(index) for index in range(40)], []
     settings, late = SETTINGS | {"steps": 5}, time.time() + 600
     made = script.staged("2", records, None, Tok(), None, "persona")
     assert made[0][:2] == ["t0 " + str(turn(0)["meta"].frames), "t1 " + str(turn(1)["meta"].frames)]
     assert np.array_equal(made[1](3)["targets"], example(3)["targets"]) and made[2] is thinker_train.nll
     result = script.run(tmp_path / "a", model(), "2", settings, made, 32, 0, late, lambda: commits.append(1))
-    assert result["reached"] == 5 and result["examples"] == 32 and 0 <= result["pause_accuracy"] <= 1 and commits == [1]
+    assert result["reached"] == 5 and result["examples"] == 32 and commits == [1]
+    assert result["pause"]["count"] > 0 and result["piece"]["count"] > 0 and "text" not in result
+    monkeypatch.setattr(script.japanese, "text", lambda tokens, ids: "".join(chr(0x3041 + token) for token in ids))
+    numbers = script.timed(model(), made[1], 8, 4, tokens={0: b""})
+    assert numbers["text"]["reference_chars"] == numbers["piece"]["count"] and 0 < numbers["text"]["cer"] <= 1
+    assert sum(row[0] for row in numbers["by_steps"].values()) == numbers["pause"]["count"]
+    assert sum(row[1] for row in numbers["by_steps"].values()) == numbers["pause"]["exact"]
+    assert sum(row[2] for row in numbers["by_steps"].values()) == numbers["pause"]["near"]
+    assert sum(count for _, count in numbers["given"]) == numbers["pause"]["count"]
     assert result["log"]["step"] == 5 and result["log"]["loss"] > 0
     result = script.run(tmp_path / "b", model(), "2", settings, made, 0, 0, late, lambda: None)
-    assert (result["reached"], result["examples"]) == (5, 40) and "pause_accuracy" not in result
+    assert (result["reached"], result["examples"]) == (5, 40) and "pause" not in result
     with pytest.raises(ValueError, match="is of the run"):  # other examples: another manifest
         script.run(tmp_path / "b", model(), "2", settings, made, 32, 0, late, lambda: None)
     with pytest.raises(ValueError, match="no examples for stage 3a"):
@@ -339,7 +358,15 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
 
     seconds = {"load": 200.0, "train": 400.0}
     job = Job(
-        {"reached": 300, "examples": 32, "pause_accuracy": 0.987, "seconds": seconds, "log": None, "allocated": 2**36}
+        {
+            "reached": 300,
+            "examples": 32,
+            "pause": {"near": 9},
+            "piece": 1,
+            "seconds": seconds,
+            "log": None,
+            "allocated": 2**36,
+        }
     )
     monkeypatch.setattr(script, "train_job", job)
     script.train.info.raw_f(stage="1a", data="w", scale=10.0, longest=150, minutes=5)
@@ -354,7 +381,7 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
     assert persona.startswith("あなたは") and not persona.endswith("\n")
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith(f"run {run_id} on H200: at most $") and out[1].startswith("300 of 300 steps in 600 s, $")
-    assert out[2].endswith("64.0 GiB of the GPU") and out[3] == "pause accuracy on the 32 examples: 0.987"
+    assert out[2].endswith("64.0 GiB of the GPU") and out[3] == "on the 32 examples: pauses {'near': 9}, word pieces 1"
 
     job = Job({"windows": 3, "seconds": {"fetch": 60.0, "encode": 60.0}})
     monkeypatch.setattr(script, "windows_job", job)
@@ -369,3 +396,11 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
     script.answer.info.raw_f(start="M2-05/run", data="M1-10/a")
     assert job.asked[1][2:4] == ("M2-05/run", "M1-10/a") and job.asked[1][5] == 8
     assert "'same_new': 9" in capsys.readouterr().out
+    job = Job({"seconds": 60.0, "pause": {"near": 5}})
+    monkeypatch.setattr(script, "pauses_job", job)
+    script.pauses.info.raw_f(start="M2-06/run", data="M1-10/a")
+    assert (
+        job.asked[1][2:4] == ("M2-06/run", "M1-10/a")
+        and job.asked[1][5] == 8
+        and "'near': 5" in capsys.readouterr().out
+    )

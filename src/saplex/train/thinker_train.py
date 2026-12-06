@@ -8,6 +8,7 @@ import numpy as np
 import torch
 
 from saplex.model import thinker
+from saplex.stream import IGNORE
 from saplex.train import loop, thinker_data, thinker_loss
 
 BETAS, CLIP = (0.9, 0.95), 1.0
@@ -88,19 +89,38 @@ def nll(model, batch):
         return thinker_loss.nll(*thinker_loss.target_logits(model, batch))
 
 
-def pause_accuracy(model, batches, spec) -> float:
-    """Of the targets of `batches` that are a pause token, the share that `model` gives the highest logit. Without
-    dropout, without a gradient."""
-    training, right, count = model.training, 0, 0
+def accuracies(model, batches, spec) -> dict:
+    """How `model` gives the targets of `batches`, without dropout and without a gradient: under `pause` the
+    targets that are a pause token (`count`), those that get the highest logit (`exact`) and those for which a
+    pause token at most one step away gets it (`near`); under `piece` the same two for the targets that are no
+    control token; `written`, for each example its targets of this kind and what gets the highest logit there;
+    and `steps`, for each pause target its number of steps and that of the token given, -1 for another token.
+    """
+    kind, training = model.pin.device.type, model.training
+    first, last = spec.pause[0], spec.pause[-1]
+    pause, piece, written = dict.fromkeys(("count", "exact", "near"), 0), dict.fromkeys(("count", "exact"), 0), []
+    steps = []
     model.eval()
-    with torch.no_grad():
+    with torch.no_grad(), torch.autocast(kind, torch.bfloat16, enabled=kind == "cuda"):
         for batch in batches:
             logits, targets = thinker_loss.target_logits(model, batch)
-            pause = (targets >= spec.pause[0]) & (targets <= spec.pause[-1])
-            right += int((logits.argmax(-1) == targets)[pause].sum())
-            count += int(pause.sum())
+            given = logits.argmax(-1)
+            timed, plain = (targets >= first) & (targets <= last), targets < spec.pad
+            near = timed & (given >= first) & (given <= last) & ((given - targets).abs() <= 1)
+            pause["count"] += int(timed.sum())
+            pause["exact"] += int((given == targets)[timed].sum())
+            pause["near"] += int(near.sum())
+            other = (given < first) | (given > last)
+            steps += zip(
+                (targets - first)[timed].tolist(), torch.where(other, -1, given - first)[timed].tolist(), strict=True
+            )
+            piece["count"] += int(plain.sum())
+            piece["exact"] += int((given == targets)[plain].sum())
+            sizes = (torch.as_tensor(batch["targets"]) != IGNORE).sum(-1).tolist()
+            for wanted, got in zip(targets.split(sizes), given.split(sizes), strict=True):
+                written.append((wanted[wanted < spec.pad].tolist(), got[wanted < spec.pad].tolist()))
     model.train(training)
-    return right / count
+    return {"pause": pause, "piece": piece, "written": written, "steps": steps}
 
 
 def write(model, prompts, limit, end, pad) -> list[list[int]]:

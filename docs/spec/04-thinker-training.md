@@ -98,8 +98,8 @@ with the seed and the step, so a run that resumes is the run that never stopped.
 back-propagates and returns None for a window without a target: then the step makes no update.
 
 `scripts/train_thinker.py::train --stage <1a|1b|2>` runs it on Modal. `--start` gives the run whose `model.pt`
-the stage starts from, `--overfit 32` the first run of a stage (for stage 2 it reports the pause accuracy on its
-examples), `--steps` its pilot. `check` runs every step of the script on a stand-in for the thinker on a CPU.
+the stage starts from, `--overfit 32` the first run of a stage (for stage 2 it reports the numbers of `pauses` on
+its examples), `--steps` its pilot. `check` runs every step of the script on a stand-in for the thinker on a CPU.
 
 - 1a reads the windows that `windows` made from Common Voice (`saplex.cloud.commonvoice.windows`: validated
   clips heard one after the other, `--most` of them and 60 s at most, no clip of a speaker of the test or
@@ -115,6 +115,9 @@ examples), `--steps` its pilot. `check` runs every step of the script on a stand
 - `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches. In
   `answer` the thinker itself says whether two answers say the same thing, and the audio of the next question
   is the negative control.
+- `pauses` is the check of stage 2, on the single turns of the split `dev` with the turn of the record fed
+  (`thinker_train.accuracies`): the pause tokens given exactly and within one step, by the steps of the target;
+  the word pieces given; and the CER of the text of these word pieces against the text of the record.
 - The frozen LLM stays in evaluation mode while its trained parts train (`Thinker.train`).
 
 ## Checks built into the trainer
@@ -137,4 +140,7 @@ examples), `--steps` its pilot. `check` runs every step of the script on a stand
 - M2-05 measured both: 78 to 83% CER through the new ear, and 54.3% of the answers with the same content (1.4%
   with the audio of another question). Neither gate is met; stage 2 starts from this ear (decision 0044,
   `docs/reports/M2-05-ear.md`).
+- Stage 2: at least 85% of the pauses within one step. M2-06 measured 72.1% on the 138 single turns of `dev`
+  (75.3% after three times the updates); later stages start from that model (decision 0045,
+  `docs/reports/M2-06-pauses.md`).
 - After 3b: the model answers facts stated only in the user's audio.
