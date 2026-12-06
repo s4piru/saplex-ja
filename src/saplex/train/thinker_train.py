@@ -9,7 +9,7 @@ import torch
 
 from saplex.model import thinker
 from saplex.stream import IGNORE
-from saplex.train import loop, thinker_data, thinker_loss
+from saplex.train import duplex_data, duplex_loss, loop, thinker_data, thinker_loss
 
 BETAS, CLIP = (0.9, 0.95), 1.0
 CLOSE = 1e-3  # of the largest hidden value: what a position may differ by when only later inputs changed
@@ -89,21 +89,23 @@ def nll(model, batch):
         return thinker_loss.nll(*thinker_loss.target_logits(model, batch))
 
 
-def accuracies(model, batches, spec) -> dict:
+def accuracies(model, batches, spec, read=thinker_loss.inputs) -> dict:
     """How `model` gives the targets of `batches`, without dropout and without a gradient: under `pause` the
     targets that are a pause token (`count`), those that get the highest logit (`exact`) and those for which a
     pause token at most one step away gets it (`near`); under `piece` the same two for the targets that are no
-    control token; `written`, for each example its targets of this kind and what gets the highest logit there;
-    and `steps`, for each pause target its number of steps and that of the token given, -1 for another token.
+    control token; under `pad`, `se` and `ss` the same two for the targets that are this token (two channels have
+    them); `written`, for each example its targets that are no control token and what gets the highest logit
+    there; and `steps`, for each pause target its number of steps and that of the token given, -1 for another
+    token. `read` is what the decoder reads of a batch (`thinker_loss.target_logits`).
     """
     kind, training = model.pin.device.type, model.training
     first, last = spec.pause[0], spec.pause[-1]
     pause, piece, written = dict.fromkeys(("count", "exact", "near"), 0), dict.fromkeys(("count", "exact"), 0), []
-    steps = []
+    steps, control = [], {name: dict.fromkeys(("count", "exact"), 0) for name in ("pad", "se", "ss")}
     model.eval()
     with torch.no_grad(), torch.autocast(kind, torch.bfloat16, enabled=kind == "cuda"):
         for batch in batches:
-            logits, targets = thinker_loss.target_logits(model, batch)
+            logits, targets = thinker_loss.target_logits(model, batch, read)
             given = logits.argmax(-1)
             timed, plain = (targets >= first) & (targets <= last), targets < spec.pad
             near = timed & (given >= first) & (given <= last) & ((given - targets).abs() <= 1)
@@ -116,11 +118,14 @@ def accuracies(model, batches, spec) -> dict:
             )
             piece["count"] += int(plain.sum())
             piece["exact"] += int((given == targets)[plain].sum())
+            for name, found in control.items():
+                found["count"] += int((targets == getattr(spec, name)).sum())
+                found["exact"] += int((given == targets)[targets == getattr(spec, name)].sum())
             sizes = (torch.as_tensor(batch["targets"]) != IGNORE).sum(-1).tolist()
             for wanted, got in zip(targets.split(sizes), given.split(sizes), strict=True):
                 written.append((wanted[wanted < spec.pad].tolist(), got[wanted < spec.pad].tolist()))
     model.train(training)
-    return {"pause": pause, "piece": piece, "written": written, "steps": steps}
+    return {"pause": pause, "piece": piece, "written": written, "steps": steps} | control
 
 
 def write(model, prompts, limit, end, pad) -> list[list[int]]:
@@ -144,19 +149,50 @@ def write(model, prompts, limit, end, pad) -> list[list[int]]:
     return out.tolist()
 
 
-def run(out, model, stage, settings, count, example, pad, seed, manifest, deadline, numerator=nll, hook=None) -> int:
+def one_stream(numerator=nll):
+    """The update of a stage with one stream: `numerator(model, batch)` is the summed loss of a micro-batch, which
+    `thinker_loss.window` divides by the targets of the accumulation window."""
+    return lambda model, window: thinker_loss.window(window, lambda batch: numerator(model, batch))
+
+
+def two_channels(state, weights, beta, pad, read):
+    """The update of a stage with two channels: Eq. 9 (`duplex_loss.window`) with the class weights `weights` and
+    `beta` times the KL from the reference model, whose trained parts are `state`. An example of the window
+    carries what the reference reads of the same dialogue under `reference`; `read` is how the reference reads
+    it (`thinker_loss.inputs` for one stream), and `pad` fills these examples up."""
+
+    def update(model, window):
+        device, keep = model.pin.device, duplex_loss.kept(model)
+
+        def terms(batch):
+            theirs = thinker_data.batch(batch["reference"], pad)
+            at, there = duplex_data.word_index(batch, theirs)
+            wanted = duplex_loss.reference_logp(model, state, theirs, there, read, keep)
+            label, cls = (torch.as_tensor(batch[name], device=device) for name in ("targets", "cls"))
+            with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
+                states = model(duplex_loss.inputs(model, batch))
+                rated = torch.tensor(weights, device=device)
+                return duplex_loss.loss_terms(states, label, cls, model.logits, wanted, at, rated, keep)
+
+        return duplex_loss.window(window, terms, weights, beta)
+
+    return update
+
+
+def run(out, model, stage, settings, count, example, pad, seed, manifest, deadline, update=None, hook=None) -> int:
     """Train `model` in stage `stage` in the folder `out`, from its checkpoint if it has one, and return the step
     that was reached (`loop.train`).
 
     `settings` are those of `configs/stages/<stage>.toml`: `steps`, `batch`, `accumulate` (micro-batches of an
     update), `rates` (a learning rate for each group of the stage) and, unless the rate is constant, `warm`.
-    `example(index)` makes example `index` of `count` (`saplex.train.thinker_data`), and `numerator(model, batch)`
-    is the summed loss of a micro-batch. Before the first step the model is checked to be causal; after every
+    `example(index)` makes example `index` of `count` (`saplex.train.thinker_data`), and `update(model, window)`
+    back-propagates the loss of an accumulation window and returns it, None without a target: `one_stream()`
+    unless one is given. Before the first step the model is checked to be causal; after every
     backward pass, that nothing frozen has a gradient. The dropout of a step is drawn with the seed and the step,
     as its examples are, so a run that resumes is the run that never stopped.
     """
     named, adam = optimizer(model, stage, settings["rates"])
-    size, parts = settings["batch"], settings["accumulate"]
+    size, parts, update = settings["batch"], settings["accumulate"], update or one_stream()
 
     def batches(step):
         torch.manual_seed(seed * 1_000_003 + step)
@@ -164,7 +200,7 @@ def run(out, model, stage, settings, count, example, pad, seed, manifest, deadli
         return [thinker_data.batch([example(i) for i in chosen[k * size : (k + 1) * size]], pad) for k in range(parts)]
 
     def learn(window):
-        value = thinker_loss.window(window, lambda batch: numerator(model, batch))
+        value = update(model, window)
         check_frozen(model, adam, stage)
         return value
 

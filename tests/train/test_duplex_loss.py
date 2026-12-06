@@ -1,11 +1,13 @@
 """The examples and the loss of the stages with two channels on a tiny model (docs/spec/04-thinker-training.md,
 "Loss (stage 3 onward)")."""
 
+import time
+
 import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
-from test_thinker_train import END, HEAD, PAD, SPEC, TAIL, model, turn  # noqa: E402
+from test_thinker_train import END, HEAD, PAD, SPEC, TAIL, Tok, model, script, turn  # noqa: E402, F401
 
 from saplex.model import thinker  # noqa: E402
 from saplex.stream import IGNORE  # noqa: E402
@@ -201,3 +203,40 @@ def test_the_parts_come_back_when_the_reference_pass_fails():
         assert torch.equal(tiny.pin, other["pin"]) and not torch.equal(tiny.pin, mine["pin"])
         raise RuntimeError("stopped")
     assert tiny.training and all(torch.equal(value, mine[key]) for key, value in thinker.trainable_state(tiny).items())
+
+
+def test_the_script_trains_stage_3a_against_the_model_it_starts_from(script, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(thinker_data, "PERSONA", "1\n2")  # for `Tok`: the system turn is the tokens 1 and 2
+    records, tiny = [record(index) for index in range(40)], model()
+    start = state_of(tiny)
+    settings = {"steps": 40, "batch": 8, "accumulate": 1, "rates": {"lora": 1e-2, "rows": 3e-2}}
+    settings |= {"weights": list(W), "beta": 0.8}
+    lines, made, update = script.staged("3a", records, None, Tok(), None, "persona", settings, start)
+    one = made(3)
+    assert one["ids"][:3].tolist() == [1, 2, SPEC.ss] and one["targets"][2:].tolist() == record(3)["label"]
+    assert one["reference"]["ids"][:3].tolist() == HEAD and one["reference"]["targets"][-1] == END
+
+    before = script.timed(tiny, made, 32, 8, read=script.reader("3a"))
+    result = script.run(tmp_path, tiny, "3a", settings, (lines, made, update), 32, 0, time.time() + 600, lambda: None)
+    assert result["reached"] == 40 and result["se"]["count"] == result["ss"]["count"] == 32
+    assert result["pad"]["count"] > 0 and result["piece"]["count"] > 0 and result["pause"]["count"] > 0
+    # The rows of SS and SE train from 3a on: a model that starts with one row for all control tokens finds them.
+    assert before["se"]["exact"] + before["ss"]["exact"] < 8 and result["se"]["exact"] + result["ss"]["exact"] > 32
+    assert result["pad"]["exact"] > before["pad"]["exact"] and result["log"]["step"] == 40
+    now = thinker.trainable_state(tiny)
+    assert torch.equal(now["proj.weight"], start["proj.weight"])  # frozen at [I, I], and so is the ear
+    assert torch.equal(now["user_in_proj.weight"], start["user_in_proj.weight"])
+    assert not torch.equal(now["pin"][15:], start["pin"][15:]) and not torch.equal(now["pout"], start["pout"])
+
+
+def test_quiet_outside_keeps_the_question_and_takes_the_silence_of_the_agents_channel():
+    one = record(2)
+    frames, se = len(one["fed"]), one["fed"].index(SPEC.se)
+    events = [{"type": "user_turn", "start_f": 1, "end_f": se - 1}, {"type": "agent_turn", "se_f": se}]
+    one["meta"].events = events
+    one["agent_codes"] = np.arange(frames * 8).reshape(frames, 8) + 5000  # no code of the user's channel
+    codes = duplex_data.quiet_outside(one)
+    assert (codes[1 : se - 1] == one["user_codes"][1 : se - 1]).all() and (codes[:1] == one["agent_codes"][:1]).all()
+    after = codes[se - 1 :]
+    assert (after == np.resize(one["agent_codes"][:se], (len(after), 8))).all() and len(after) > se  # used again
+    assert (one["user_codes"] < 5000).all()  # the record is not changed

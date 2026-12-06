@@ -4,7 +4,7 @@ description: >-
   one answer a conversation. The files are those of `scripts/run_paper.py::pack` on the volume of the runs.
   Thinker: the decoding of the authors' default profile, under the content mask. Talker: text lead 3 frames, the
   prefix of its training as the voice prompt, no canonicalizer, moshi's sampler at temperature 0.8 and top-k 250.
-  No room tone under the user's channel: the stages 1 and 2 heard none.
+  The engine adds no room tone under the user's channel: the records it is measured on have their own.
 thinker:
   ckpt: /runs/M2-07/20261206T021645Z/checkpoints/thinker/model.pt
   ckpt_md5: 0dc7cfab2c84100b62e4571523d171db
