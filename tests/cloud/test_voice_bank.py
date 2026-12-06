@@ -50,8 +50,11 @@ def test_lines_takes_the_utterances_of_both_roles_with_the_fixed_readings_in_hir
         "reading": "サンボンデスネワカリマシタ",
         "ids": [3],
         "text": "さんぼんですね。わかりました。",
+        "heard": None,
     }
     assert rows[4]["text"] == "こんにちは。" and rows[5]["text"] == "さんぼんください。"
+    (tmp_path / "heard.json").write_text(json.dumps({"run-0001": {"1": 2}}), "utf-8")  # a run of stage 4a
+    assert [row["heard"] for row in voice_bank.lines(tmp_path, 4)] == [None, None, 2, None, None, None, None, None]
     assert [row["id"] for row in voice_bank.lines(tmp_path, 2)] == [
         "0000-01",
         "0001-03",

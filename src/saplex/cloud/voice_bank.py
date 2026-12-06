@@ -22,8 +22,10 @@ TAIL = 0.5  # s without a word at the end of a reply: a candidate with a longer 
 def lines(folder, count) -> list[dict]:
     """`count` replies and `count` user utterances of the text generation run whose `scripts` and `readings.jsonl`
     are in `folder`, spread over the run: `id`, `role`, `kind`, `display`, `reading`, `ids` (the tokens of a
-    reply) and `text`, what the engine is given."""
-    fixed = {}
+    reply), `text`, what the engine is given, and `heard`: the tokens of a reply that the user hears before
+    speaking over it (`heard.json` of a run of stage 4a), None for every other row."""
+    fixed, over = {}, Path(folder, "heard.json")
+    heard = json.loads(over.read_text(encoding="utf-8")) if over.exists() else {}
     for line in Path(folder, "readings.jsonl").read_text(encoding="utf-8").splitlines():
         row = json.loads(line)
         fixed.setdefault((row["family"], row["turn"]), []).append((row["span"], row["reading"]))
@@ -33,7 +35,8 @@ def lines(folder, count) -> list[dict]:
             one = Utterance.from_json(line)
             text = voices.spoken(one.display, fixed.get((path.stem, turn), []))
             row = {"id": f"{path.stem[-4:]}-{turn:02d}", "role": one.role, "kind": one.kind, "display": one.display}
-            rows.append(row | {"reading": one.reading, "ids": one.token_ids, "text": text})
+            row |= {"reading": one.reading, "ids": one.token_ids, "text": text}
+            rows.append(row | {"heard": heard.get(path.stem, {}).get(str(turn))})
     return [row for role in ("agent", "user") for row in spread([row for row in rows if row["role"] == role], count)]
 
 

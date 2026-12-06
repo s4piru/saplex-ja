@@ -3,7 +3,9 @@
 `compose` lays the clips of the turns on a timeline at 24 kHz, the user's on one channel and the agent's on the
 other, and the stream of every agent turn (`saplex.datagen.streams.build_stream`) on the frames. A turn of the
 agent is moved as a whole: its SE goes `se_offset` frames behind the end of the user's speech, and its clip starts
-where its stream says. This is the dialogue of stage 3: nobody speaks while the other one does.
+where its stream says. In the dialogue of stage 3 nobody speaks while the other one does. A turn of the agent with
+`heard` is a barge-in of stage 4a: the user's next utterance starts while the agent speaks, and the agent yields
+(`saplex.datagen.barge_in`).
 """
 
 import math
@@ -11,6 +13,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from saplex.datagen import barge_in
+from saplex.datagen.streams import Rejection, classes
 from saplex.stream import IGNORE
 
 RATE = 24000  # Hz
@@ -27,6 +31,8 @@ class Turn:
     speech: tuple[float, float]  # s in the clip: the start of the first word and the end of the last
     stream: tuple | None = None  # agent: what `build_stream` returned for the clip
     cut: float | None = None  # user: s in the clip at which a thinking pause may be put
+    onsets: list | None = None  # agent: the seconds of its tokens in the clip
+    heard: int | None = None  # agent: the tokens that the user hears before the next utterance barges in
     row: str = ""  # the id of its utterance in the script
 
 
@@ -39,6 +45,7 @@ class Timeline:
     cls: list[int]
     events: list[dict]  # as `DialogueMeta.events`
     noise_dbfs: float
+    heard: dict  # as `DialogueMeta.heard_tokens`
 
     @property
     def frames(self) -> int:
@@ -61,17 +68,20 @@ def room_tone(samples, rng, low, high) -> tuple[np.ndarray, float]:
     return (tone * 10.0 ** (level / 20.0)).astype(np.float32), float(level)
 
 
-def compose(dialogue, rng, cfg, spec) -> Timeline:
+def compose(dialogue, rng, cfg, spec, tone="stage3b") -> Timeline:
     """The timeline of `dialogue`, turns of the user and of the agent in turn, the user first.
 
-    `rng` is a numpy Generator and `cfg` the table of `configs/data/timeline.toml`. The room tone lies on the
-    user's channel. The events are `user_turn` (`start_f`, `end_f`, `kind`, `pause`: the frames of a thinking
-    pause) and `agent_turn` (`se_f`, `first_tok_f`, `ss_f`, `yielded`, `tokens`, and `late`:
-    its tokens fed more than one frame behind their sound).
+    `rng` is a numpy Generator and `cfg` the table of `configs/data/timeline.toml`. The room tone, of the level
+    `tone` of the table, lies on the user's channel. The events are `user_turn` (`start_f`, `end_f`, `kind`,
+    `pause`: the frames of a thinking pause) and `agent_turn` (`se_f`, `first_tok_f`, `ss_f`, `yielded`, `tokens`,
+    and `late`: its tokens fed more than one frame behind their sound). The user speaks over an agent turn with
+    `heard`, `barge_in.overlap_s` of `cfg` before the agent yields (`barge_in.place`): the event `barge_in` behind
+    the turn has `user_f` and `cut_f`. Where that cannot be done the turn is said to its end and the dialogue ends
+    with it: what follows was written for the turn as heard.
     """
-    clips, rows, events = {"user": [], "agent": []}, [], []
+    clips, rows, events, heard_tokens, floor = {"user": [], "agent": []}, [], [], {}, 0
     at = round(rng.uniform(*cfg["lead_in_s"]) * RATE)  # the sample at which the user speaks next
-    for turn in dialogue:
+    for number, turn in enumerate(dialogue):
         start, end = (round(second * RATE) for second in turn.speech)
         if turn.role == "user":
             at, pcm, pause = max(0, at - start), turn.pcm, []  # from here on: the sample at which the clip starts
@@ -86,27 +96,45 @@ def compose(dialogue, rng, cfg, spec) -> Timeline:
             )
             events[-1]["pause"] = pause
             low, middle, high = cfg["se_offset"]["trailing" if turn.kind in TRAILING else "clear"]
-            se = heard + round(rng.triangular(low, middle, high))
+            se = max(floor, heard + round(rng.triangular(low, middle, high)))
         else:
             label, fed, cls, stats = turn.stream
-            rows += [(se + k, *row) for k, row in enumerate(zip(label, fed, cls, strict=True))]
-            clip = (se + stats["clip"]) * SAMPLES
-            clips["agent"].append((clip, turn.pcm))
-            events.append({"type": "agent_turn", "se_f": se, "first_tok_f": se + 2, "ss_f": se + len(label) - 1})
-            events[-1] |= {"yielded": False, "tokens": len(stats["offset"])}
-            events[-1]["late"] = sum(offset > 1 for offset in stats["offset"])  # tokens fed over a frame late
-            gaps = cfg["user_gap_s"]
-            gap = rng.uniform(*gaps["long" if rng.random() < gaps["long_prob"] else "usual"])
-            at = max(clip + end, (se + len(label)) * SAMPLES) + round(gap * RATE)
+            placed = [(se + k, y, x) for k, (y, x) in enumerate(zip(label, fed, strict=True))]
+            clip, over, made = (se + stats["clip"]) * SAMPLES, None, None
+            if turn.heard is not None and number + 1 < len(dialogue):
+                overlap = rng.uniform(*cfg["barge_in"]["overlap_s"])
+                pieces = [k for k, kind in enumerate(cls) if kind == 2]
+                # A group behind an SS ... SE silence is no place to yield: the agent would resume and say nothing.
+                starts = [start for start in stats["starts"] if label[pieces[start] - 2] != spec.se]
+                over = barge_in.place(turn.onsets, starts, turn.heard, clip, overlap)
+                made = over and barge_in.cut(placed, turn.pcm, clip, turn.onsets, turn.speech[1], spec, over[1])
+            if made is None or isinstance(made, Rejection):
+                made, over = barge_in.cut(placed, turn.pcm, clip, turn.onsets, turn.speech[1], spec), None
+            placed, pcm, counts = made
+            rows += [(*row, kind) for row, kind in zip(placed, classes([y for _, y, _ in placed], spec), strict=True)]
+            clips["agent"].append((clip, pcm))
+            events.append({"type": "agent_turn", "se_f": se, "first_tok_f": se + 2, "ss_f": placed[-1][0]})
+            events[-1] |= {"yielded": over is not None, "tokens": counts[0]}
+            events[-1]["late"] = sum(offset > 1 for offset in stats["offset"][: counts[0]])  # over a frame late
+            if turn.heard is not None and over is None:
+                break
+            if over is None:
+                gaps = cfg["user_gap_s"]
+                gap = rng.uniform(*gaps["long" if rng.random() < gaps["long_prob"] else "usual"])
+                at = max(clip + end, (se + len(label)) * SAMPLES) + round(gap * RATE)
+            else:
+                heard_tokens[str(len(events) - 1)] = counts
+                events.append({"type": "barge_in", "user_f": over[1][0], "cut_f": placed[-1][0]})
+                at, floor = over[0], placed[-1][0] + 2
     ends = [start + len(pcm) for channel in clips.values() for start, pcm in channel]
     frames = math.ceil((max(ends) + cfg["tail_s"] * RATE) / SAMPLES)
     user, agent = (np.zeros(frames * SAMPLES, np.float32) for _ in range(2))
     for channel, placed in ((user, clips["user"]), (agent, clips["agent"])):
         for start, pcm in placed:
             channel[start : start + len(pcm)] += pcm
-    tone, level = room_tone(len(user), rng, *cfg["room_tone_dbfs"]["stage3b"])
+    tone, level = room_tone(len(user), rng, *cfg["room_tone_dbfs"][tone])
     label, fed, cls = [spec.pad] * frames, [spec.pad] * frames, [1] * frames
     label[0], fed[0], cls[0] = IGNORE, spec.ss, 0
     for frame, y, x, c in rows:
         label[frame], fed[frame], cls[frame] = y, x, c
-    return Timeline(user + tone, agent, label, fed, cls, events, level)
+    return Timeline(user + tone, agent, label, fed, cls, events, level, heard_tokens)

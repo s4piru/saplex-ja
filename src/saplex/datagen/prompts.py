@@ -80,6 +80,7 @@ SIMULATOR = (
     "アルファベット、算用数字、記号、絵文字、かっこは使いません。数字は漢数字で書き、英語の言葉はカタカナで書きます。\n"
     "発話は改行をせずに一行で書きます。話し手の名前、説明、ト書きは書きません。"
 )
+NAMES = {"user": "人", "agent": "サプ"}  # the speakers, as the judge of stage 4a reads them
 OPENING = "会話はまだ始まっていません。あなたから話しかけます。\n{kind}\n最初の発話を書いてください。"
 NEXT = "ここまでの会話です。\n{lines}{kind}\nあなたの次の発話を書いてください。"
 READING = (
@@ -92,13 +93,37 @@ READING = (
 )
 
 
-def simulator(persona, topic, style, kind, history) -> list[dict]:
+# Stage 4a: the user speaks over a reply (docs/spec/03-data-pipeline.md, "Barge-in on the data side").
+OVER = (
+    "サプの最後の返事は、あなたが途中で話し始めたので、「…」のところで止まりました。その先は聞いていません。\n"
+    "次の発話は、その返事をさえぎって言う言葉です。聞いていない先の内容には触れません。\n"
+)
+STOP_PHRASE = "次の発話では、「ちょっと待って」のような、相手の話を止める短いひとことだけを言います。"
+JUDGE = (
+    "次は、音声で話すエーアイの「サプ」と、ある人との会話です。\n{lines}"
+    "サプの最後の返事は、人が途中で話し始めたので、「…」のところで止まりました。人はその先を聞いていません。\n"
+    "このあと、会話は次のように続きます。\n{rest}"
+    "この続きは、人が聞いたところまでの会話と合っていますか。人が聞いていない内容に触れていたり、"
+    "返事をさえぎって言う言葉として不自然だったりすれば「いいえ」、合っていれば「はい」と、一言だけ答えてください。"
+)
+
+
+def simulator(persona, topic, style, kind, history, over=False) -> list[dict]:
     """The conversation that asks the simulator for the next utterance of the user, of the kind `kind`. `history`
-    has the texts of the exchanges so far as (user, agent)."""
+    has the texts of the exchanges so far as (user, agent). With `over` the user speaks over the last reply, which
+    ends in "…" where the user stopped hearing it; a `stop_phrase` is what such an utterance can be."""
     lines = "".join(f"あなた：{user}\nサプ：{agent}\n" for user, agent in history)
-    ask = NEXT.format(lines=lines, kind=KINDS[kind][1]) if history else OPENING.format(kind=KINDS[kind][1])
+    said = (OVER if over else "") + (STOP_PHRASE if kind == "stop_phrase" else KINDS[kind][1])
+    ask = NEXT.format(lines=lines, kind=said) if history else OPENING.format(kind=said)
     system = SIMULATOR.format(persona=persona, topic=topic, style=style)
     return [{"role": "system", "content": system}, {"role": "user", "content": ask}]
+
+
+def judge(heard, rest) -> list[dict]:
+    """The conversation that asks whether `rest`, the utterances that follow as (role, text), fit the dialogue
+    `heard`, (role, text) as the user heard it: its last reply ends in "…" where the user spoke over it."""
+    lines, rest = ("".join(f"{NAMES[role]}：{text}\n" for role, text in said) for said in (heard, rest))
+    return [{"role": "user", "content": JUDGE.format(lines=lines, rest=rest)}]
 
 
 def reading(display, words) -> list[dict]:

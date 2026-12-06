@@ -453,7 +453,7 @@ def test_generate_job_takes_its_attempt_before_anything_is_loaded(tmp_path, monk
     deadline = time.time() + 60
     assert script_.generate_job.local("run2", deadline, PERSONA, "abc1234", 8, 3) == {"run": "run2"}
     (out, _, *rest), lock = calls[0], "/root/locks/models.json"
-    assert out == tmp_path / "M1-02" / "run2" and rest == [deadline, lock, PERSONA, "abc1234", 8, 3, False, False]
+    assert out == tmp_path / "M1-02" / "run2" and rest == [deadline, lock, PERSONA, "abc1234", 8, 3, False, False, ""]
     with pytest.raises(RuntimeError, match="attempted before"):
         script_.generate_job.local("run2", deadline, PERSONA, "abc1234", 8, 3)
     assert len(calls) == 1
@@ -489,10 +489,10 @@ def test_generate_bounds_the_job_and_fills_its_section(full, count, heading, oth
     monkeypatch.setattr(script_, "inputs", lambda: (PERSONA, "abc1234"))
     began = time.time()
     script_.generate.info.raw_f(minutes=30, full=full, seed=3)
-    timeout, (run_id, deadline, persona, code, dialogues, seed, single) = asked
+    timeout, (run_id, deadline, persona, code, dialogues, seed, single, source) = asked
     # The timeout of the function is the deadline of the job: the bound of what the run can cost.
     assert timeout == 1800 and began + 1800 <= deadline <= time.time() + 1800
-    assert (persona, code, dialogues, seed, single) == (PERSONA, "abc1234", count, 3, False)
+    assert (persona, code, dialogues, seed, single, source) == (PERSONA, "abc1234", count, 3, False, "")
     assert re.fullmatch(r"\d{8}T\d{6}Z", run_id)
     assert f"run {run_id}, function call fc-1, at most $3.20\n" in capsys.readouterr().out  # 30 minutes of the H200
 
@@ -506,9 +506,11 @@ def test_generate_bounds_the_job_and_fills_its_section(full, count, heading, oth
     # Another task asks for single questions: its run is not the one of the report.
     monkeypatch.setattr(script_, "TASK", "M1-10")
     script_.generate.info.raw_f(minutes=30, single=4400)
-    assert asked[-1][4:] == (4400, 0, True) and report.read_text(encoding="utf-8") == after
+    assert asked[-1][4:] == (4400, 0, True, "") and report.read_text(encoding="utf-8") == after
     script_.generate.info.raw_f(minutes=75, count=870, seed=2)  # and for whole dialogues
-    assert asked[-1][4:] == (870, 2, False) and report.read_text(encoding="utf-8") == after
+    assert asked[-1][4:] == (870, 2, False, "") and report.read_text(encoding="utf-8") == after
+    script_.generate.info.raw_f(minutes=60, count=400, source="M2-04/run")  # and for those of stage 4a
+    assert asked[-1][4:] == (400, 0, False, "M2-04/run")
 
 
 def test_the_image_of_the_script_installs_the_extras_thinker_and_textgen():
@@ -520,3 +522,88 @@ def test_the_image_of_the_script_installs_the_extras_thinker_and_textgen():
     ]
     pins = re.findall(r'"([A-Za-z_-]+==[0-9.]+)"', script_)
     assert pins and pins == declared[0] + declared[1]
+
+
+def spoken(family, kinds, *texts) -> Script:
+    """A script that has its turns, the user first; a reply has one token for every character."""
+    turns = [
+        Utterance("agent", text, "", list(map(ord, text)), "statement", "")
+        if at % 2
+        else Utterance("user", text, "", None, kinds[at // 2], "")
+        for at, text in enumerate(texts)
+    ]
+    return Script(family, prompts.PERSONAS[0], prompts.TOPICS[0], prompts.STYLES[0], list(kinds), turns)
+
+
+LONG = "はい、それはとてもいい考えだと思います。まずは近くの公園を歩いてみるのはどうでしょうか。"
+AGAIN = "はい、どうぞ。何か気になることがありましたら、どんなことでもくわしく聞かせてくださいね。"
+
+
+def test_dialogues_of_stage_4a_keep_what_fits_the_dialogue_as_heard_and_write_the_rest_again(monkeypatch, tmp_path):
+    monkeypatch.setattr(textgen, "BARGE", 1.0)  # the user speaks over every answer that has one behind it
+    monkeypatch.setattr(textgen, "SHORT", 1.0)  # and every utterance that is written for it is a stop phrase
+    texts = ["運動を始めたいんです。", LONG, "公園は遠いんです。", LONG.replace("公園", "川"), "なるほど。", "はい。"]
+    scripts = [spoken("run-0000", ["statement"] * 3, *texts), spoken("run-0001", ["statement"] * 3, *texts)]
+    known = {(one.family, turn): [] for one in scripts for turn in range(6)} | {
+        ("run-0001", 2): [("公園", "コウエン", "")]
+    }
+    models = Models(
+        user=[written("ちょっと待って。"), written("あ、待ってください。")],
+        agent=[reply(AGAIN), reply("はい、なんでしょうか。")],
+    )
+    # The judge: what follows the first answer of the first script does not fit; the second script is kept.
+    models.rows["judge"] = [written("いいえ"), written("はい"), written("はい")]
+    counts, rejects, rows = textgen.dialogues(scripts, PERSONA, TOKENS, Thinker(), Gemma(), models, known, 0)
+
+    first, second = scripts
+    assert counts["barge"] == {"again": 1, "kept": 2, "new": 1} and rejects == []
+    assert [turn.display for turn in second.turns] == texts and second.kinds == ["statement"] * 3
+    assert [(turn.display, turn.kind) for turn in first.turns] == [
+        (texts[0], "statement"),
+        (LONG, "statement"),  # the reply is saved whole: the audio is cut, not the text
+        ("ちょっと待って。", "stop_phrase"),
+        (AGAIN, "statement"),
+        ("あ、待ってください。", "stop_phrase"),
+        ("はい、なんでしょうか。", "statement"),
+    ]
+    low, high = (round(len(LONG) * share) + textgen.OVER for share in textgen.STARTS)
+    assert first.heard.keys() == second.heard.keys() == {1, 3}  # never the last answer
+    assert low <= first.heard[1] <= high < len(LONG) and first.heard[3] < len(AGAIN)
+    heard = LONG[: first.heard[1]]
+    judge, user, agent = ([asks for step, asks in models.asked if step == name] for name in ("judge", "user", "agent"))
+    asked = Gemma().decode(judge[0][0], skip_special_tokens=True)
+    assert f"人：{texts[0]}\nサプ：{heard}…\n" in asked and f"続きます。\n人：{texts[2]}\nサプ：{texts[3]}\n" in asked
+    asked = Gemma().decode(user[0][0], skip_special_tokens=True)  # the simulator speaks over what it heard
+    assert f"サプ：{heard}…\n{prompts.OVER}{prompts.STOP_PHRASE}\n" in asked and LONG not in asked
+    ids = agent[0][0]  # and the thinker answers the dialogue as heard
+    cut = [*map(ord, heard), japanese.END]
+    assert any(ids[at : at + len(cut)] == cut for at in range(len(ids)))
+    assert LONG not in "".join(chr(one) for one in ids if one < 0x10000)
+    assert [row["span"] for row in rows] == ["公園"]  # the spans of the turns that are kept stay
+
+    names = ("family", "persona", "topic", "style", "kinds")
+    record = {"scripts": [{name: getattr(one, name) for name in names} | {"finished": True} for one in scripts]}
+    textgen.save(tmp_path, scripts, rows, {}, record)
+    saved = json.loads((tmp_path / "heard.json").read_text(encoding="utf-8"))
+    assert saved == {one.family: {str(turn): count for turn, count in one.heard.items()} for one in scripts}
+    again, spans = textgen.variants(tmp_path)
+    assert [(one.family, one.kinds, one.turns, one.heard) for one in again] == [
+        (one.family, one.kinds, one.turns, {}) for one in scripts
+    ]
+    assert spans == {(one.family, turn): [] for one in scripts for turn in range(6)} | {
+        ("run-0001", 2): [("公園", "コウエン", rows[0]["dictionary"])]
+    }
+
+
+def test_heard_tokens_end_on_a_character_and_before_the_end_of_the_reply():
+    class Always:
+        def random(self):
+            return 0.0
+
+        def uniform(self, low, high):
+            return low
+
+    ids = [*map(ord, "あいうえおかきく"), 1, 2, *map(ord, "けこ")]  # round(12 * 0.35) + 5 tokens end inside あ
+    assert textgen.heard_tokens(ids, TOKENS, Always()) == 10
+    assert textgen.heard_tokens([*ids[:7], 1, 2], TOKENS, Always()) is None  # no character ends before the end
+    assert textgen.heard_tokens(list(map(ord, "はい、そうです。")), TOKENS, Always()) is None  # too short

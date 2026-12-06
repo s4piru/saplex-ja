@@ -60,3 +60,20 @@ def test_readings_are_asked_for_the_words_in_their_order():
     (ask,) = prompts.reading("富士山は三千七百七十六メートルです。", ["富士山", "三千七百七十六メートル"])
     assert ask["role"] == "user"
     assert ask["content"].endswith("文：富士山は三千七百七十六メートルです。\n言葉：\n富士山\n三千七百七十六メートル")
+
+
+def test_simulator_speaks_over_the_last_reply_and_the_judge_reads_what_follows():
+    cut = [("こんにちは。", "こんにちは、サプです。"), ("今日は寒いですね。", "そうですね。今日は…")]
+    _, ask = prompts.simulator(prompts.PERSONAS[0], prompts.TOPICS[0], prompts.STYLES[0], "stop_phrase", cut, True)
+    assert ask["content"].endswith(
+        f"サプ：そうですね。今日は…\n{prompts.OVER}{prompts.STOP_PHRASE}\nあなたの次の発話を書いてください。"
+    )
+    _, ask = prompts.simulator(prompts.PERSONAS[0], prompts.TOPICS[0], prompts.STYLES[0], "question", cut, True)
+    assert f"{prompts.OVER}{prompts.KINDS['question'][1]}\n" in ask["content"]
+    heard = [("user", "今日は寒いですね。"), ("agent", "そうですね。今日は…")]
+    (ask,) = prompts.judge(heard, [("user", "雪は降りますか？"), ("agent", "いいえ、降りません。")])
+    assert (
+        ask["role"] == "user"
+        and "人：今日は寒いですね。\nサプ：そうですね。今日は…\nサプの最後の返事は" in ask["content"]
+    )
+    assert "続きます。\n人：雪は降りますか？\nサプ：いいえ、降りません。\nこの続きは" in ask["content"]

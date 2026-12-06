@@ -120,6 +120,20 @@ def test_turns_of_the_agent_alone_follow_a_silent_turn_and_leave_out_what_cannot
     assert [turn.row for turn in records.turns(alone, found, words, spans, read, SPEC)] == ["", "0000-03"]
 
 
+def test_a_reply_that_the_user_speaks_over_keeps_its_onsets_and_the_record_has_the_room_of_stage_4a(tmp_path):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    script = [row | {"heard": 1 if row["id"] == "0000-01" else None} for row in dialogues["0000"][1]]
+    said = records.turns(script, found, words, spans, read, SPEC)
+    assert [turn.heard for turn in said] == [None, 1, None, None] and len(said[1].onsets) == len(script[1]["ids"])
+    with stream() as step:
+        made = records.record("d4a-000000", said, 0, ("a000", "u000"), CFG, SPEC, step, lambda *pcm: b"", {}, ("4a",))
+    low, high = CFG["room_tone_dbfs"]["stage4a"]
+    assert low <= made["meta"].noise_dbfs <= high and made["meta"].stage == ["4a"]
+    kinds = ["user_turn", "agent_turn", "barge_in", "user_turn", "agent_turn"]
+    assert [event["type"] for event in made["meta"].events] == kinds and made["meta"].heard_tokens == {"1": [1, 1]}
+    assert not replay([int(y) for y in made["label"]], [int(x) for x in made["fed"]], SPEC)
+
+
 def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
     _, _, dialogues, found, words, spans = run(tmp_path)
     said = records.turns(dialogues["0000"][1], found, words, spans, read, SPEC)
