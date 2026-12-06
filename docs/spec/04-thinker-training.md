@@ -107,8 +107,8 @@ go through all examples in passes, each pass in an order drawn with the seed, an
 with the seed and the step, so a run that resumes is the run that never stopped. The loss function of the loop
 back-propagates and returns None for a window without a target: then the step makes no update.
 
-`scripts/train_thinker.py::train --stage <1a|1b|2|3a>` runs it on Modal. `--start` gives the run whose `model.pt`
-the stage starts from, `--overfit 32` the first run of a stage (for the stages 2 and 3a it reports the numbers of
+`scripts/train_thinker.py::train --stage <1a|1b|2|3a|3b>` runs it on Modal. `--start` gives the run whose `model.pt`
+the stage starts from, `--overfit 32` the first run of a stage (from stage 2 on it reports the numbers of
 `pauses` on its examples), `--steps` its pilot. The update of a stage is `thinker_train.one_stream` or, from 3a
 on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` runs every step of the script on a stand-in for the thinker on a CPU.
 
@@ -130,10 +130,15 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   of the record (`duplex_data.two_channel`). Its reference is the model of `--start` as it is loaded, which
   reads the record as stage 2 does. `--quiet` puts digital silence outside the question, the input of the
   plan (`duplex_data.quiet_outside`); it is not used (`docs/reports/M3-02-3a.md`).
+- 3b reads every record of the split `train`, dialogues too, as two channels, cut behind `frames` frames
+  (`duplex_data.cropped`), 12 of them an update as 6 micro-batches of 2. Its reference is the model of `--start`
+  and reads the same example.
 - `pauses` is the check of stage 2 and, with `--stage 3a`, of two channels, on the single turns of the split
   `dev` with the turn of the record fed (`thinker_train.accuracies`): the pause tokens given exactly and within
   one step, by the steps of the target; the word pieces given; the CER of the text of these word pieces against
-  the text of the record; and for two channels the PAD, SE and SS given.
+  the text of the record; and for two channels the PAD, SE and SS given and the F1 of SE and of SS within two
+  frames (`thinker_train.f1`). With `--stage 3b` it reads all records of `dev`, whole, and writes
+  `dialogues.json`.
 - The frozen LLM stays in evaluation mode while its trained parts train (`Thinker.train`).
 
 ## Checks built into the trainer

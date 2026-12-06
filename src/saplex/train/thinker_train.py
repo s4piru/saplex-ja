@@ -95,13 +95,16 @@ def accuracies(model, batches, spec, read=thinker_loss.inputs) -> dict:
     pause token at most one step away gets it (`near`); under `piece` the same two for the targets that are no
     control token; under `pad`, `se` and `ss` the same two for the targets that are this token (two channels have
     them); `written`, for each example its targets that are no control token and what gets the highest logit
-    there; and `steps`, for each pause target its number of steps and that of the token given, -1 for another
-    token. `read` is what the decoder reads of a batch (`thinker_loss.target_logits`).
+    there; `steps`, for each pause target its number of steps and that of the token given, -1 for another
+    token; and `events`, for each example and each of `se` and `ss` the positions whose target it is and those
+    at which it gets the highest logit (`f1`). `read` is what the decoder reads of a batch
+    (`thinker_loss.target_logits`).
     """
     kind, training = model.pin.device.type, model.training
     first, last = spec.pause[0], spec.pause[-1]
     pause, piece, written = dict.fromkeys(("count", "exact", "near"), 0), dict.fromkeys(("count", "exact"), 0), []
     steps, control = [], {name: dict.fromkeys(("count", "exact"), 0) for name in ("pad", "se", "ss")}
+    events = []
     model.eval()
     with torch.no_grad(), torch.autocast(kind, torch.bfloat16, enabled=kind == "cuda"):
         for batch in batches:
@@ -121,11 +124,37 @@ def accuracies(model, batches, spec, read=thinker_loss.inputs) -> dict:
             for name, found in control.items():
                 found["count"] += int((targets == getattr(spec, name)).sum())
                 found["exact"] += int((given == targets)[targets == getattr(spec, name)].sum())
-            sizes = (torch.as_tensor(batch["targets"]) != IGNORE).sum(-1).tolist()
-            for wanted, got in zip(targets.split(sizes), given.split(sizes), strict=True):
+            there = torch.as_tensor(batch["targets"]) != IGNORE
+            sizes = there.sum(-1).tolist()
+            for row, wanted, got in zip(there, targets.split(sizes), given.split(sizes), strict=True):
                 written.append((wanted[wanted < spec.pad].tolist(), got[wanted < spec.pad].tolist()))
+                at = row.nonzero()[:, 0].to(wanted.device)
+                events.append(
+                    {name: [at[ids == getattr(spec, name)].tolist() for ids in (wanted, got)] for name in ("se", "ss")}
+                )
     model.train(training)
-    return {"pause": pause, "piece": piece, "written": written, "steps": steps} | control
+    return {"pause": pause, "piece": piece, "written": written, "steps": steps, "events": events} | control
+
+
+def f1(pairs, tolerance=2) -> dict:
+    """How the positions given for an event meet those of its targets, over the examples `pairs` (targets, given;
+    both rising): a target is met by the first given position at most `tolerance` positions away that met no
+    other target. `gold`, `given`, `matched`, and `f1`, twice the matched over both sums (None without any)."""
+    gold = given = matched = 0
+    for wanted, got in pairs:
+        free = list(got)
+        for target in wanted:
+            near = next((one for one in free if abs(one - target) <= tolerance), None)
+            if near is not None:
+                free.remove(near)
+                matched += 1
+        gold, given = gold + len(wanted), given + len(got)
+    return {
+        "gold": gold,
+        "given": given,
+        "matched": matched,
+        "f1": 2 * matched / (gold + given) if gold + given else None,
+    }
 
 
 def write(model, prompts, limit, end, pad) -> list[list[int]]:

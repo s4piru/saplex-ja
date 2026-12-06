@@ -200,11 +200,21 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         "1b": (733, 8, 2, {"adapter": 1e-4}),
         "2": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
         "3a": (3375, 8, 1, {"lora": 1e-4, "rows": 1e-3}),  # the plan: 1,125 (decision 0049)
+        "3b": (1000, 2, 6, {"lora": 1e-5, "rows": 1e-4, "proj": 1e-4, "adapter": 5e-5}),  # 12 dialogues an update
     }
-    # Eq. 9 in 3a: beta, and the weights of no target, PAD, a word piece, a pause, SS and SE.
+    # Eq. 9: beta, and the weights of no target, PAD, a word piece, a pause, SS and SE.
     assert (read["3a"]["beta"], read["3a"]["weights"]) == (0.8, [0.0, 0.3, 1.5, 1.0, 1.5, 1.5])
+    assert (read["3b"]["beta"], read["3b"]["weights"]) == (0.4, [0.0, 0.3, 1.0, 1.0, 1.5, 1.5])
+    assert (read["3b"]["frames"], read["3b"]["warm"]) == (2048, 0.03)  # only 3b has a cosine
     for stage, settings in read.items():
-        assert set(settings["rates"]) == set(thinker.STAGES[stage]) and "warm" not in settings
+        assert set(settings["rates"]) == set(thinker.STAGES[stage]) and ("warm" in settings) == (stage == "3b")
+
+
+def test_f1_meets_a_target_with_one_position_within_the_tolerance():
+    pairs = [([10, 20], [12, 13, 23]), ([5], []), ([], [7])]  # 12 meets 10; 13 is too many; 23 is too far from 20
+    assert thinker_train.f1(pairs) == {"gold": 3, "given": 4, "matched": 1, "f1": 2 / 7}
+    assert thinker_train.f1(pairs, 3)["matched"] == 2 and thinker_train.f1([([], [])])["f1"] is None
+    assert thinker_train.f1([([10, 11], [11])])["matched"] == 1  # a given position meets one target only
 
 
 class Tok:
@@ -246,8 +256,8 @@ def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_
     assert (result["reached"], result["examples"]) == (5, 40) and "pause" not in result
     with pytest.raises(ValueError, match="is of the run"):  # other examples: another manifest
         script.run(tmp_path / "b", model(), "2", settings, made, 32, 0, late, lambda: None)
-    with pytest.raises(ValueError, match="no examples for stage 3b"):
-        script.staged("3b", records, None, Tok(), None, "persona")
+    with pytest.raises(ValueError, match="no examples for stage 4a"):
+        script.staged("4a", records, None, Tok(), None, "persona")
 
 
 def test_turn_parts_are_the_chat_turns_around_the_audio():
