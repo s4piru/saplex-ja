@@ -41,8 +41,8 @@ Rules:
 - **Order of experiments.** D first (isolates the text-input replacement), then A to C on the same data,
   vocabulary, voice and test set. Measure speed and peak memory of D next to the thinker before training it
   for long (M0-13 measured D alone and next to a stand-in of the thinker's size: "Speed and memory of
-  candidate D" below). D is trained first without a measurement next to the real engine: until M2-07 measures the
-  pair, the budgets of that section stand in (`docs/decisions/0019-talker-d-memory.md`).
+  candidate D" below). D was trained first without a measurement next to the real engine
+  (`docs/decisions/0019-talker-d-memory.md`); M2-07 measured the pair ("Budgets next to the thinker").
 
 Training (starting values): batch 4, cosine, 5% warm-up, 96 s crops; D: projections and control rows only for
 500 to 1,000 steps at 2e-4, then LoRA 2e-5 and projections 1e-4; A to C: 1e-4. Talker v0 is D after 500 and
@@ -203,8 +203,8 @@ moshi's `LMGen` with CUDA graphs for 3,000 frames after 4 warm-up frames, withou
 - Serve D with its LoRA merged into the frozen weights (moshi's `replace_lora_with_linear`).
 - Over the 3,000 frames of the context the step does not slow down, and the peak of the memory is the same after
   104 frames as after 3,004.
-- The stand-in is no thinker. The step of the real thinker and the codec are in none of these numbers, so the frame
-  time of the whole system with D is still to be measured (M2-07).
+- The stand-in is no thinker. The step of the real thinker and the codec are in none of these numbers; the frame
+  time of the whole system with D is in "Budgets next to the thinker".
 
 ### Budgets next to the thinker
 
@@ -224,3 +224,6 @@ candidate against them, and M2-07 measures our engine against them.
   128.3 GB, and one of 634 tokens, the length of the authors' own, does not fit. The length of the persona is part
   of the budget: 100 tokens are 7.6 GB, and with D the persona may have about 575 tokens
   (`docs/decisions/0019-talker-d-memory.md`).
+- **Measured (M2-07, `docs/reports/M2-07-paper-engine.md`).** Our engine with D and a persona of 302 tokens, three
+  paced conversations of 48 s on an H200: D's step 14.4 ms; frame p95 71.8 to 76.0 ms (the gate of M6 is not met)
+  and p99 76.3 to 80.5 ms; 112.3 GB on the device at most, 17.1 GB below the 129.4 GB of the formula.

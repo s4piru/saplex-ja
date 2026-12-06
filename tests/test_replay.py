@@ -88,7 +88,7 @@ def test_the_command_wants_one_of_the_engines(arguments, capsys):
 
 
 def test_the_baseline_engine_is_given_its_files_on_the_model_volume():
-    assert sorted(replay.ENGINES) == ["fake", "llm_jp_moshi"]
+    assert sorted(replay.ENGINES) == ["fake", "llm_jp_moshi", "paper_ja"]
     root = replay.ENGINES["llm_jp_moshi"]().root
     lock = json.loads((ROOT / "locks" / "models.json").read_text(encoding="utf-8"))
     for name in ("model.safetensors", "tokenizer-e351c8d8-checkpoint125.safetensors", "tokenizer_spm_32k_3.model"):
@@ -153,6 +153,34 @@ def test_replay_is_one_conversation_over_the_whole_frames_and_times_every_step()
     assert next(ticks, None) is None  # six readings, no more
 
 
+def test_a_paced_replay_gives_every_frame_when_it_is_due_or_at_once_if_it_is_late():
+    pcm = np.zeros(3 * FRAME, np.float32)
+    # The origin, then for every frame: the time before the wait, and the times before and after the step.
+    ticks = iter([10.0, 10.0, 10.0, 10.02, 10.02, 10.08, 10.2, 10.2, 10.2, 10.21])
+    waits = []
+    outs, seconds = replay.replay(Recorder(), pcm, lambda: next(ticks), pace=True, sleep=waits.append)
+    assert waits == pytest.approx([0.0, 0.06, 0.0])  # frame 1 is due at 10.08; frame 2 was due at 10.16
+    assert len(outs) == 3 and seconds == pytest.approx([0.02, 0.12, 0.01])
+
+
+def test_more_pairs_of_files_are_more_conversations_of_one_engine_with_their_numbers(tmp_path, monkeypatch):
+    engine = Recorder()
+    engine.report = lambda: {"frames": 1}
+    monkeypatch.setitem(replay.ENGINES, "fake", lambda: engine)
+    one = wav(tmp_path / "a.wav", np.zeros(FRAME, "<i2"))
+    two = wav(tmp_path / "b.wav", np.full(2 * FRAME, 16384, "<i2"))
+    files = [str(one), str(tmp_path / "a-out.wav"), str(two), str(tmp_path / "b-out.wav")]
+    replay.main(["--engine", "fake", "--pace", "--numbers", str(tmp_path / "n.json"), *files])
+    steps = [("step", (FRAME,), 0.0), ("start", 0), ("step", (FRAME,), 0.5), ("step", (FRAME,), 0.5)]
+    assert engine.calls == ["open", ("start", 0), *steps, "close"]
+    assert fmt(tmp_path / "b-out.wav")[3].size == 2 * FRAME
+    numbers = json.loads((tmp_path / "n.json").read_text(encoding="utf-8"))
+    assert numbers["open_seconds"] >= 0 and [one["frames"] for one in numbers["conversations"]] == [1, 1]
+    assert numbers["conversations"][1]["reply"]["loud_frames"] == 2 and numbers["conversations"][1]["text"] == ""
+    with pytest.raises(SystemExit):
+        replay.main(["--engine", "fake", *files[:3]])
+
+
 def test_the_command_opens_the_engine_before_the_conversation_and_closes_it_after(tmp_path, monkeypatch):
     engine = Recorder()
     monkeypatch.setitem(replay.ENGINES, "fake", lambda: engine)
@@ -167,7 +195,8 @@ def test_stats_are_the_step_times_the_level_of_the_reply_and_its_text():
     steps = [(quiet, None), (loud, 5), (loud, 6), (quiet, 7)]
     outs = [StepOut(pcm, token, "none" if token is None else "content") for pcm, token in steps]
     numbers = replay.stats(outs, [0.01, 0.02, 0.04, 0.09], {5: "は", 6: " ", 7: "a"}.get)
-    times = {"mean": 40, "p50": 30, "p90": 75, "p99": 88.5, "max": 90, "over_80": 1}
+    times = {"mean": 40, "p50": 30, "p90": 75, "p95": 82.5, "p99": 88.5, "max": 90, "max_frame": 3, "over_80": 1}
+    times |= {"over_80_ms": 10}
     assert numbers.pop("step_ms") == pytest.approx(times)
     level = {"peak": 0.5, "rms": ((0.5**2 + 0.03**2) / 2) ** 0.5, "loud_frames": 2, "first_loud": 1, "last_loud": 2}
     assert numbers.pop("reply") == pytest.approx(level)

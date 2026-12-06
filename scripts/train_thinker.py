@@ -96,10 +96,11 @@ HOST = {
 
 
 def turn_parts(tok, persona) -> tuple[list[int], list[int]]:
-    """The tokens before and behind the user's audio in the single stream of the stages 1b and 2: the system turn
-    with the persona and the start of the user's turn, then its end and the start of the assistant's."""
-    head = f"<|im_start|>system\n{persona}<|im_end|>\n<|im_start|>user\n<|audio_start|>"
-    return tok(head).input_ids, tok("<|audio_end|><|im_end|>\n<|im_start|>assistant\n").input_ids
+    """The tokens before and behind the user's audio in the single stream of the stages 1b and 2
+    (`thinker_data.HEAD` with the persona, and `thinker_data.TAIL`)."""
+    from saplex.train import thinker_data
+
+    return tok(thinker_data.HEAD.format(persona)).input_ids, tok(thinker_data.TAIL).input_ids
 
 
 def ear(folder, name, tok, longest=0):
