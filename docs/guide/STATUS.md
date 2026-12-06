@@ -46,20 +46,20 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M2-01 | Thinker wrapper | M1-16 | done | #91 |
 | M2-02 | Stage 1-2 datasets and losses | M2-01 | done | #93 |
 | M2-03 | Thinker trainer and checks | M2-02, M1-13 | done | #95 |
-| M2-04 | Production data generation | M1-16 | waiting | #96 |
+| M2-04 | Production data generation | M1-16 | done | #96 |
 | M2-05 | Stage 1a and 1b runs | M2-03, M1-10 | done | #98 |
 | M2-06 | Stage 2 run | M2-05 | done | #100 |
 | M2-07 | Paper engine adapter (offline) | M2-06, M1-14, M1b-01 | done | #102 |
 | M2-08 | M2 gate review | M2-07 | done | #104 |
 | M3-01 | Two-channel collator and Eq. 9 loss | M2-08 | done | #106 |
 | M3-02 | Stage 3a run | M3-01 | done | #108 |
-| M3-03 | Stage 3b run | M3-02, M2-04 | todo | |
+| M3-03 | Stage 3b run | M3-02, M2-04 | doing | #113 |
 | M3-04 | Evaluator part 1 (E1, E3, E7) | M2-07 | done | #110 |
 | M3-05 | M3 gate review | M3-03, M3-04 | todo | |
 | M4-01 | Barge-in injection with heard-history consistency | M3-05 | todo | |
 | M4-02 | Backchannel data | M4-01 | todo | |
 | M4-03 | Stage 4a and 4b runs | M4-02 | todo | |
-| M4-04 | Evaluator part 2 (E2, E4, E5) | M3-04 | todo | |
+| M4-04 | Evaluator part 2 (E2, E4, E5) | M3-04 | doing | #112 |
 | M4-05 | Talker v1 | M2-04, M1-14 | todo | |
 | M4-06 | M4 gate review | M4-03, M4-04, M4-05 | todo | |
 | M5-01 | Evaluation sets and registry | M4-06 | todo | |
