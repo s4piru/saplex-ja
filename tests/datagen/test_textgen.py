@@ -426,7 +426,11 @@ def test_render_writes_the_tables_of_the_report():
     assert "| Not kept: `reading` | 4 (13.3%) | 0 (0.0%) |\n" in section
     assert "| Dialogues finished | 3 |\n" in section and "| Of these, read like the dictionary | 15 |\n" in section
     assert section.endswith("the full run (50 dialogues) takes about 1350 s, which is $2.70.\n")
-    assert "the full run" not in textgen.render(RESULT, 0.002)
+    assert "the full run" not in textgen.render(RESULT, 0.002) and "spoken over" not in section
+    over = RESULT | {"steps": RESULT["steps"] | {"judge": step(2.0, 9)}}  # a run of stage 4a
+    section = textgen.render(over | {"counts": RESULT["counts"] | {"barge": {"kept": 3, "again": 6}}}, 0.002)
+    assert "| What follows a barge-in, judged (Gemma) | 2.0 | 9 |" in section
+    assert "| Answers spoken over, what follows: `kept` | 3 |\n" in section and "`again` | 6 |\n" in section
     # A run with stand-ins writes nothing that is kept, and no step of the agent.
     empty = RESULT | {"gpu": None, "steps": {"user": step(1.0, 4), "agent": {}, "reading": {}}}
     empty |= {"counts": {"user": {"cut": 4}, "agent": {}}}
@@ -569,7 +573,7 @@ def test_dialogues_of_stage_4a_keep_what_fits_the_dialogue_as_heard_and_write_th
     ]
     low, high = (round(len(LONG) * share) + textgen.OVER for share in textgen.STARTS)
     assert first.heard.keys() == second.heard.keys() == {1, 3}  # never the last answer
-    assert low <= first.heard[1] <= high < len(LONG) and first.heard[3] < len(AGAIN)
+    assert low <= first.heard[1] <= high <= len(LONG) - textgen.LEFT and first.heard[3] < len(AGAIN)
     heard = LONG[: first.heard[1]]
     judge, user, agent = ([asks for step, asks in models.asked if step == name] for name in ("judge", "user", "agent"))
     asked = Gemma().decode(judge[0][0], skip_special_tokens=True)
@@ -604,7 +608,7 @@ def test_heard_tokens_end_on_a_character_and_before_the_end_of_the_reply():
         def uniform(self, low, high):
             return low
 
-    ids = [*map(ord, "あいうえおかきく"), 1, 2, *map(ord, "けこ")]  # round(12 * 0.35) + 5 tokens end inside あ
-    assert textgen.heard_tokens(ids, TOKENS, Always()) == 10
-    assert textgen.heard_tokens([*ids[:7], 1, 2], TOKENS, Always()) is None  # no character ends before the end
+    ids = [*map(ord, "あいうえおかきくけ"), 1, 2, *map(ord, "こさし")]  # round(14 * 0.35) + 5 tokens end inside あ
+    assert textgen.heard_tokens(ids, TOKENS, Always()) == 11 == len(ids) - textgen.LEFT
+    assert textgen.heard_tokens(ids[:-1], TOKENS, Always()) is None  # only two tokens would stay unsaid
     assert textgen.heard_tokens(list(map(ord, "はい、そうです。")), TOKENS, Always()) is None  # too short

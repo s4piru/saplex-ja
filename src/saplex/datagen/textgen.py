@@ -40,8 +40,9 @@ READING = STOP | {"max_new_tokens": 128, "do_sample": False}  # a reading is loo
 JUDGE = STOP | {"max_new_tokens": 4, "do_sample": False}  # yes or no
 # Stage 4a (docs/spec/03-data-pipeline.md, "Timeline rules"): the user speaks over BARGE of the answers and
 # starts at STARTS of the tokens of the answer; the agent says about OVER tokens more, a second, before it yields.
-# SHORT of the utterances that are written to speak over an answer are a stop phrase.
-BARGE, STARTS, OVER, SHORT = 0.35, (0.35, 0.70), 5, 0.15
+# At least LEFT tokens stay unsaid: nobody speaks over the last word of an answer. SHORT of the utterances that
+# are written to speak over an answer are a stop phrase.
+BARGE, STARTS, OVER, LEFT, SHORT = 0.35, (0.35, 0.70), 5, 3, 0.15
 EXCHANGES = (4, 8)  # of a script, user then agent each
 TRIES = 5  # how often an utterance is written before its script is given up
 PACKAGES = ("torch", "transformers", "tokenizers", "fugashi", "unidic-lite")
@@ -194,13 +195,14 @@ def variants(folder) -> tuple[list[Script], dict]:
 
 def heard_tokens(ids, tokens, rng) -> int | None:
     """How many of the tokens `ids` of a reply the user hears if the user speaks over it (a whole number of
-    characters, and never the whole reply); None if nobody speaks over it. `tokens` are the bytes of the tokens."""
+    characters, and LEFT tokens fewer than the reply has at most); None if nobody speaks over it. `tokens` are the
+    bytes of the tokens."""
     if rng.random() >= BARGE:
         return None
     count = round(len(ids) * rng.uniform(*STARTS)) + OVER
     while count < len(ids) and invalid_sequences(b"".join(tokens[one] for one in ids[:count])):
         count += 1
-    return count if count < len(ids) else None
+    return count if count <= len(ids) - LEFT else None
 
 
 def as_heard(script, tokens) -> list[Utterance]:
@@ -474,6 +476,8 @@ def render(result, usd_per_second, full=None) -> str:
         return japanese.share(counts[role].get(reason, 0), max(1, written[role]))
 
     names = {"user": "User utterances (Gemma)", "agent": "Agent replies (thinker)", "reading": "Readings (Gemma)"}
+    names["judge"] = "What follows a barge-in, judged (Gemma)"
+    over = counts.get("barge", {})  # stage 4a
     lines = [
         f"Run `{result['run']}` on {result['gpu'] or 'a CPU, with stand-ins for both models'}, seed "
         f"{result['seed']}, code `{result['gen']['code_rev']}`: "
@@ -513,6 +517,7 @@ def render(result, usd_per_second, full=None) -> str:
                 ["Spans with a reading from the generator, in the finished dialogues", result["readings"]["spans"]],
                 ["Of these, read like the dictionary", result["readings"]["agree"]],
                 ["Calls of `generate`, each with its seed", result["calls"]],
+                *([f"Answers spoken over, what follows: `{name}`", found] for name, found in over.items()),
             ],
         ),
     ]
