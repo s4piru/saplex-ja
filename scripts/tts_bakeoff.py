@@ -41,8 +41,8 @@ voice, has the aligner hear each for its text and for its reading, and prints th
 fails its gates (`saplex.datagen.quality`) again in a run of its own, up to three times, and a last job composes
 the dialogues, encodes the two channels with Mimi and writes `shards/000000.tar` and `records.json`, which
 `scripts/quality_report.py` reads (`saplex.cloud.records`). `--resume` names the first run of a command with the
-same options that ended early: the clips that it left are not made again (a clip that it did not reach counts as
-a failed try), and neither is what its recognition and its third job left.
+same options that ended early: the clips that it left are not made again (a clip that a run did not reach is
+made in a later run and keeps its tries), and neither is what its recognition and its third job left.
 
 `bakeoff` runs two jobs one after the other, `saplex.cloud.tts_bakeoff.synthesize` and `recognize`, and prints the
 tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `<task>/<run id>/`, with
@@ -262,6 +262,12 @@ def host(gpu, seconds) -> tuple[dict, float]:
     return {"gpu": gpu or None, "cpu": (cores, cores), "memory": (1024 * gib, 1024 * gib), "timeout": seconds}, usd
 
 
+def unsettled(tries) -> bool:
+    """Whether a clip with the problems `tries` of its tries so far is made again: its last try failed, and fewer
+    than TRIES of them reached it."""
+    return bool(tries[-1]) and sum(one != ["not made"] for one in tries) < quality.TRIES
+
+
 def stored(run, name) -> dict:
     """What a job of the run `run` left on the volume of the runs: `synthesis` or `recognition`."""
     return json.loads(b"".join(runs.read_file(f"{TASK}/{run}/{name}.json")))
@@ -402,7 +408,9 @@ def records(
     replies = [row for row in rows if row["role"] == "agent"]
     agent, speaker = made[0]["id"], {row["id"]: cell["voice"] for cell in cells for row in cell["rows"]}
     by_row, words, spans, tried, jobs = {}, {}, {}, {}, []
-    for seed in range(1, quality.TRIES + 1):  # a clip that fails its gates is made again with the next seed
+    # A clip that fails its gates is made again in a run with the next seed, TRIES times in all; a run that was cut
+    # short is no try of the clips it did not reach, and there are at most STARTS runs more for them.
+    for seed in range(1, quality.TRIES + STARTS + 1):
         started, old = time.time(), resume if seed == 1 else ""
         if old:
             clips, usd = stored(old, "synthesis"), host(gpu, 60)[1]
@@ -421,7 +429,7 @@ def records(
         for row in (row["id"] for cell in cells for row in cell["rows"]):
             tried.setdefault(row, []).append(problems[row]["problems"] if row in problems else ["not made"])
         by_row |= {clip["row"]: clip | {"file": f"{clips['run']}/{clip['file']}"} for clip in passed}
-        made, cells = real.again(made, cells, {row for row, tries in tried.items() if tries[-1]}, seed + 1)
+        made, cells = real.again(made, cells, {row for row, tries in tried.items() if unsettled(tries)}, seed + 1)
         if not cells:
             break
     run = jobs[0]["run"]

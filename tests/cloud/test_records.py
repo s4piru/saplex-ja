@@ -292,6 +292,37 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
         assert fourth.asked[1][5:8] == (by_row, words, spans) and fourth.asked[1][9][0] == 250.0
 
 
+def test_a_clip_that_a_run_did_not_reach_keeps_its_three_tries(tmp_path, monkeypatch):
+    script = pytest.importorskip("tts_bakeoff")
+    made, cells, dialogues, *_ = run(tmp_path)
+    rows = [row | {"target": "", "yomi": ""} for _, lines in dialogues.values() for row in lines]
+    plans = [(made, cells)]
+    for seed in (2, 3, 4):
+        plans.append(records.again(*plans[-1], {"0001-03"}, seed))
+    tries = [heard(*plan, rows, RATES | {"u000": 8.0, "u001": 8.0}, {}, ("line/a000/0001-03",)) for plan in plans]
+    # The first run was cut short before the clip of 0001-03, which then fails its gates in three runs.
+    tries[0] = tuple([one for one in part if "0001-03" not in one["file"]] for part in tries[0])
+    voices.save(tmp_path / "voices.jsonl", list(REGISTRY.values()))
+    said = [
+        {"run": f"run{n}", "clips": clips, "gpu": "NVIDIA L4", "seconds": {"job": 60.0}}
+        for n, (clips, _) in enumerate(tries, 1)
+    ]
+    listened = [{"rows": found, "seconds": {"job": 20.0}} for _, found in tries]
+    passing = ["line/a000/0000-01.wav", "line/a000/0001-01.wav", "line/a000/0000-03.wav"]
+    aligned = {"rows": [{"file": file, "kana": [], "spans": [[0, 1]]} for file in passing], "seconds": {"job": 10.0}}
+    first, fourth = Jobs(list(said)), Job({"rows": [], "frames": [], "bytes": 0, "audio": 0, "same": 0})
+    fourth.result |= {"seconds": {"job": 30.0}, "device": "NVIDIA L4", "spent": [0.0, 0.0]}
+    jobs = (("synthesize_job", first), ("recognize_job", Jobs(listened)), ("second_job", Jobs([aligned])))
+    for name, job in (("TASK", "M1-08"), ("CONFIGS", tmp_path), *jobs, ("records_job", fourth)):
+        monkeypatch.setattr(script, name, job)
+    monkeypatch.setattr(script.real, "render", lambda packed: "")
+    script.records.info.raw_f(scripts=str(tmp_path), minutes=20)
+    assert [asked[2:4] for asked in first.asked[1::2]] == plans  # four runs: the first was no try of the clip
+    failed = ["kana CER above the gate", "its end is not heard"]
+    assert fourth.asked[1][8][7] == ["0001-03", "statement", "a000", [["not made"], failed, failed, failed]]
+    assert script.unsettled([["not made"]] * 5) and not script.unsettled([failed, []])
+
+
 class Taken(Job):
     """A job whose container the provider takes away `times` times: its second start ends at its marker."""
 
