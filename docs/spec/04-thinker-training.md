@@ -107,8 +107,8 @@ go through all examples in passes, each pass in an order drawn with the seed, an
 with the seed and the step, so a run that resumes is the run that never stopped. The loss function of the loop
 back-propagates and returns None for a window without a target: then the step makes no update.
 
-`scripts/train_thinker.py::train --stage <1a|1b|2|3a>` runs it on Modal. `--start` gives the run whose `model.pt`
-the stage starts from, `--overfit 32` the first run of a stage (for the stages 2 and 3a it reports the numbers of
+`scripts/train_thinker.py::train --stage <1a|1b|2|3a|3b>` runs it on Modal. `--start` gives the run whose `model.pt`
+the stage starts from, `--overfit 32` the first run of a stage (from stage 2 on it reports the numbers of
 `pauses` on its examples), `--steps` its pilot. The update of a stage is `thinker_train.one_stream` or, from 3a
 on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` runs every step of the script on a stand-in for the thinker on a CPU.
 
@@ -117,7 +117,8 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   development set; their Mimi codes and sentences lie on the private data volume, the archive and the clips do
   not). The stream is `Transcribe the speech to text.`, `Speech:`, the frames, `Text:`, the sentences,
   `<|im_end|>`. It trains on single clips (`--most 1`, run `20261205T215042Z`): on windows of several clips the
-  adapter does not start to hear (decision 0042).
+  adapter does not start to hear (decision 0042). `turns` writes the user's turns of the records of audio runs in
+  the same format, the line of the script as the sentence; `--data <task>/<run id>` reads them (decision 0055).
 - 1b and 2 read the records with one turn of the split `train`. Their stream is `<|im_start|>system`, the
   persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE, `<|audio_end|>`,
   `<|im_start|>assistant`, then for 1b the answer of the record and `<|im_end|>`, for 2 the turn with
@@ -130,10 +131,15 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   of the record (`duplex_data.two_channel`). Its reference is the model of `--start` as it is loaded, which
   reads the record as stage 2 does. `--quiet` puts digital silence outside the question, the input of the
   plan (`duplex_data.quiet_outside`); it is not used (`docs/reports/M3-02-3a.md`).
+- 3b reads every record of the split `train`, dialogues too, as two channels, cut behind `frames` frames
+  (`duplex_data.cropped`), 12 of them an update as 6 micro-batches of 2. Its reference is the model of `--start`
+  and reads the same example.
 - `pauses` is the check of stage 2 and, with `--stage 3a`, of two channels, on the single turns of the split
   `dev` with the turn of the record fed (`thinker_train.accuracies`): the pause tokens given exactly and within
   one step, by the steps of the target; the word pieces given; the CER of the text of these word pieces against
-  the text of the record; and for two channels the PAD, SE and SS given.
+  the text of the record; and for two channels the PAD, SE and SS given and the F1 of SE and of SS within two
+  frames (`thinker_train.f1`). With `--stage 3b` it reads all records of `dev`, whole, and writes
+  `dialogues.json`.
 - The frozen LLM stays in evaluation mode while its trained parts train (`Thinker.train`).
 
 ## Checks built into the trainer
@@ -159,4 +165,9 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
 - Stage 2: at least 85% of the pauses within one step. M2-06 measured 72.1% on the 138 single turns of `dev`
   (75.3% after three times the updates); later stages start from that model (decision 0045,
   `docs/reports/M2-06-pauses.md`).
-- After 3b: the model answers facts stated only in the user's audio.
+- After 3b: the model answers facts stated only in the user's audio. The fact probe has 30 facts, 15 numbers
+  and 15 names (`configs/eval/facts.json`): a voice of `dev` states one and asks for it in the same turn
+  (`saplex.eval.tasks.fact_scripts`, made into records by `records --each 3 --stage 3b`), the engine answers
+  (`run_paper.py::evaluate`), and a fact is right if the answer writes it in one of its ways
+  (`saplex.eval.scoring.facts`). It passes with 0.85 of the facts that the thinker has right turn by turn through
+  its own ear (`answer`), the rule of E7.

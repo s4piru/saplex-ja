@@ -1,11 +1,18 @@
 """Tests of `saplex.eval.scoring` and `saplex.eval.tasks` on hand-made traces and records with known answers."""
 
+import json
+import re
 import types
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from saplex.datagen import voices
+from saplex.datagen.schema import Utterance
 from saplex.eval import scoring, tasks
+
+ROOT = Path(__file__).parents[2]
 
 
 def loud(frames, *spoken):
@@ -115,6 +122,33 @@ def test_a_thinking_pause_is_room_tone_in_front_of_the_quietest_frame_of_the_mid
     short = user[: 26 * frame]
     channel, at = tasks.paused(short, 4, 23, 5)
     assert at == 15 and channel.size == 31 * frame and set(channel[15 * frame : 20 * frame]) == {np.float32(0.01)}
+
+
+def test_the_fact_probe_states_every_fact_and_gives_its_scripts_to_the_voices_of_dev():
+    probe = json.loads((ROOT / "configs/eval/facts.json").read_text(encoding="utf-8"))
+    assert len(probe["facts"]) == 30 and len({fact["display"] for fact in probe["facts"]}) == 30
+    for fact in probe["facts"]:
+        assert fact["answer"][0] in fact["display"].split("。")[0]  # the first sentence states it
+        assert not any(way in fact["display"].split("。")[1] for way in fact["answer"])  # the question does not
+        assert re.fullmatch("[ァ-ヴー]+", fact["reading"])
+    scripts = tasks.fact_scripts(probe)
+    assert list(scripts) == [f"facts-{number:04d}.jsonl" for number in range(471, 501)]
+    users = [who for who in voices.load(ROOT / "configs/voices.jsonl").values() if who.id[0] == "u"]
+    assert {voices.split(users[int(name[6:10]) // 3 % len(users)].id) for name in scripts} == {"dev"}
+    user, agent = (Utterance.from_json(line) for line in scripts["facts-0471.jsonl"].splitlines())
+    assert (user.role, user.display, user.token_ids) == ("user", probe["facts"][0]["display"], None)
+    assert (agent.role, agent.token_ids) == ("agent", probe["reply"]["token_ids"])
+
+
+def test_a_fact_is_right_if_the_answer_writes_it_in_one_of_its_ways():
+    probe = {"facts": [{"answer": ["三時", "3時"]}, {"answer": ["ミケ"]}, {"answer": ["京都", "キョウト"]}]}
+    traces = [
+        {"id": "d3b-000471", "text": "会議は3時からですね。"},
+        {"id": "d3b-000472", "text": "猫の名前はタマですね。"},
+        {"id": "d3b-000473", "text": "京都に行くんですね。"},
+    ]
+    assert scoring.facts(traces, probe, 471) == {"items": 3, "right": 2, "ids": ["d3b-000471", "d3b-000473"]}
+    assert scoring.facts(traces[1:2], probe, 471) == {"items": 1, "right": 0, "ids": []}
 
 
 def test_e7_is_scored_blind_to_the_path():

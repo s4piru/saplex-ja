@@ -2,10 +2,12 @@
 
     modal run --detach scripts/train_thinker.py::check                    every step below on a stand-in, on a CPU
     modal run --detach scripts/train_thinker.py::windows                  the windows of stage 1a from Common Voice
+    modal run --detach scripts/train_thinker.py::turns --data M2-04/<audio run id>=M2-04/<text run id>,...
     modal run --detach scripts/train_thinker.py::train --stage 1a --data <windows run id> --overfit 32 --steps 200
     modal run --detach scripts/train_thinker.py::train --stage 1b --data M1-10/<run id>,... --start M2-05/<run id>
     modal run --detach scripts/train_thinker.py::train --stage 2 --data M1-10/<run id>,... --start M2-05/<run id>
     modal run --detach scripts/train_thinker.py::train --stage 3a --data M1-10/<run id>,... --start M2-06/<run id>
+    modal run --detach scripts/train_thinker.py::train --stage 3b --data M2-04/<run id>,... --start M3-02/<run id>
     modal run --detach scripts/train_thinker.py::train ... --run <run id>                 go on from a checkpoint
     modal run --detach scripts/train_thinker.py::hear --start M2-05/<run id> --data <windows run id>
     modal run --detach scripts/train_thinker.py::answer --start M2-05/<run id> --data M1-10/<run id>,...
@@ -17,25 +19,32 @@ and those of the clips of the probe as the test set. The archive and the clips s
 that the provider takes away is started again by the provider, three times at most: each start spends a
 download and goes on from the codes that the one before kept.
 
+`turns` keeps, below `M2-05/<run id>/` on the volume of the runs, the turns of the user in the records of the
+split `train` of audio runs in the format of the windows: the codes of the frames of each turn and its line of the
+script. `train --stage 1a --data <task>/<run id>` trains on them.
+
 `train` trains a stage with the settings of `configs/stages/<stage>.toml`: 1a on the windows, 1b, 2 and 3a on the
 records of the split `train` with one turn of the agent in the shards of the folders of `--data` on the volume of
 the runs (1b needs their audio). Stage 3a reads them as two channels, and its reference model is the model of
-`--start`, which reads them as one stream. It writes below `M2-05/<run id>/` (SAPLEX_TASK names another task) the
+`--start`, which reads them as one stream. Stage 3b takes all records of the split `train`, dialogues too, cut
+behind `frames` frames of its settings; its reference, the model of `--start`, reads the same. It writes
+below `M2-05/<run id>/` (SAPLEX_TASK names another task) the
 `checkpoint.pt` and `log.jsonl` of the loop, `result.json` and, when the last step is reached, `model.pt`: the
 trained parts in the authors' format. `--start` names the run whose `model.pt` the stage starts from. It ends at
 its deadline, `--minutes` after the command started, with a checkpoint; the same command with `--run` goes on.
-With `--overfit N` only the first N examples are used (for the stages 2 and 3a, `result.json` has the numbers of
+With `--overfit N` only the first N examples are used (for the stages from 2 on, `result.json` has the numbers of
 `pauses` on them): the first run of a stage, before its pilot (`--steps`) and its production run. `--scale`
 multiplies the learning rates of the stage, and `--longest` keeps the windows of stage 1a of at most so many
 frames. `--quiet` gives the two channels of stage 3a digital silence outside the question, in `train` and in
 `pauses`.
 
-`hear` writes the test clips through the new ear and through the thinker's own, in the same batches, and
-`answer` answers the questions of the split `dev` through both ears and through the new ear with the audio of
-another question; the thinker itself says whether two answers say the same. `pauses` measures a model of stage
-2, or with `--stage 3a` one of two channels, on the single turns of the split `dev`, with the turn of the record
-fed: the pause tokens it gives exactly and within one step, its word pieces, the error rate of their text, and
-for two channels PAD, SE and SS. Each writes a JSON file beside `model.pt`.
+`hear` writes the test clips through the new ear and through the thinker's own, in the same batches, and `answer`
+answers the questions of the split `dev` (`--split` names another) through both ears and through the new ear with the
+audio of another question; the thinker itself says whether two answers say the same. `pauses` measures a model of
+stage 2, or with `--stage 3a` one of two channels, on the single turns of the split `dev`, with the turn of the record
+fed: the pause tokens it gives exactly and within one step, its word pieces, the error rate of their text, and for two
+channels PAD, SE and SS with the F1 of SE and SS within two frames. With `--stage 3b` it reads every record of the
+split `dev`, whole dialogues too, and writes `dialogues.json`. Each writes a JSON file beside `model.pt`.
 """
 
 import hashlib
@@ -63,6 +72,7 @@ SPEC = Spec.from_first_id()
 EAR = ("Transcribe the speech to text.\nSpeech:", "\nText:")  # around the audio of stage 1a
 SAME = "Do these two replies to one question say the same thing? Answer yes or no.\nFirst: {}\nSecond: {}"
 CORES, GIB = 8, 96  # the 59 GiB of the thinker's weights pass through the memory of the host
+WHOLE = {"frames": 10**9, "weights": None, "beta": None}  # of stage 3b where nothing is trained: no dialogue is cut
 BATCH = 16  # windows in one call of the codec, and clips in one batch of `hear`
 # Of a pause target and what the model gives for it (-1: no pause token): any, the same, at most one step away.
 CHECKS = (lambda gold, got: True, lambda gold, got: got == gold, lambda gold, got: got >= 0 and abs(got - gold) <= 1)
@@ -130,12 +140,35 @@ def ear(folder, name, tok, longest=0):
     return [texts[at] for at in kept], example
 
 
-def single_turns(folders, split) -> list:
-    """The records of the split `split` with one turn of the agent in the shards of `folders` on the volume of the
-    runs."""
+def dialogues(folders, split) -> list:
+    """The records of the split `split` in the shards of `folders` on the volume of the runs."""
     shards = [shard for folder in folders for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar"))]
-    records = (one for shard in shards for one in read_shard(shard))
-    return [one for one in records if one["meta"].split == split and one["fed"].tolist().count(SPEC.se) == 1]
+    return [one for shard in shards for one in read_shard(shard) if one["meta"].split == split]
+
+
+def user_turns(pairs) -> tuple[list[str], list]:
+    """The turns of the user in the records of the split `train` as clips of stage 1a: the sentence and the codes
+    of each. `pairs` are, on the volume of the runs, the folder of an audio run and that of the text run whose
+    scripts it spoke: `records.json` names the lines that a record kept, the answers of the agent, and the user
+    says the line before each."""
+    texts, codes = [], []
+    for audio, text in pairs:
+        kept = json.loads(Path(volume.RUNS_MOUNT, audio, "records.json").read_text(encoding="utf-8"))["kept"]
+        for record in dialogues([audio], "train"):
+            number = record["meta"].id[-4:]
+            script = Path(volume.RUNS_MOUNT, text, "scripts", f"{Path(text).name}-{number}.jsonl")
+            lines = [json.loads(line)["display"] for line in script.read_text(encoding="utf-8").splitlines()]
+            said = [lines[int(name[5:]) - 1] for name in kept if name[:4] == number]
+            turns = [event for event in record["meta"].events if event["type"] == "user_turn"]
+            for event, line in zip(turns, said, strict=True):
+                texts.append(line)
+                codes.append(record["user_codes"][event["start_f"] : event["end_f"] + 1])
+    return texts, codes
+
+
+def single_turns(folders, split) -> list:
+    """The records of `dialogues` with one turn of the agent."""
+    return [one for one in dialogues(folders, split) if one["fed"].tolist().count(SPEC.se) == 1]
 
 
 def question(record, head, tail, answer=True) -> dict:
@@ -182,11 +215,12 @@ def distilled(model, batch, extractor, head, tail):
 def staged(stage, records, windows, tok, extractor, persona, settings=None, state=None):
     """The examples of stage `stage`: a line for each (the manifest), the function that makes one, and the update
     of an accumulation window (`thinker_train.run`). `records` are single turns, `windows` the folder of the
-    windows, of which stage 1a takes those of at most `longest` frames of `settings` if that is not 0. Stage 3a
-    takes its class weights and its beta from `settings`; `state` are the trained parts of its reference model.
-    With `quiet` in `settings` its two channels have digital silence outside the question
-    (`duplex_data.quiet_outside`); the reference reads the record as it is."""
-    from saplex.train import duplex_data, thinker_data, thinker_loss, thinker_train
+    windows, of which stage 1a takes those of at most `longest` frames of `settings` if that is not 0. The stages
+    3a and 3b take their class weights and their beta from `settings`; `state` are the trained parts of their
+    reference model. With `quiet` in `settings` the two channels of 3a have digital silence outside the question
+    (`duplex_data.quiet_outside`); its reference reads the record as it is, as one stream. For 3b `records` are
+    dialogues, cut behind `frames` frames of `settings`, and its reference reads the same two channels."""
+    from saplex.train import duplex_data, duplex_loss, thinker_data, thinker_loss, thinker_train
 
     settings = settings or {}
     if stage == "1a":
@@ -209,6 +243,16 @@ def staged(stage, records, windows, tok, extractor, persona, settings=None, stat
 
         weights, beta = settings.get("weights"), settings.get("beta")
         return lines, both, thinker_train.two_channels(state, weights, beta, japanese.PAD, thinker_loss.inputs)
+    if stage == "3b":
+        alone = tok(thinker_data.PERSONA.format(persona)).input_ids
+
+        def cut(i):
+            whole = duplex_data.two_channel(records[i], alone, SPEC)
+            example = duplex_data.cropped(whole, len(alone) + settings["frames"])
+            return example | {"reference": example}
+
+        weights, beta = settings["weights"], settings["beta"]
+        return lines, cut, thinker_train.two_channels(state, weights, beta, japanese.PAD, duplex_loss.inputs)
     raise ValueError(f"this script has no examples for stage {stage}")
 
 
@@ -216,13 +260,13 @@ def reader(stage):
     """How a model of stage `stage` reads a batch of its examples."""
     from saplex.train import duplex_loss, thinker_loss
 
-    return duplex_loss.inputs if stage == "3a" else thinker_loss.inputs
+    return duplex_loss.inputs if stage in ("3a", "3b") else thinker_loss.inputs
 
 
 def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> dict:
     """Train `model` in stage `stage` on the examples `made` (see `staged`), the first `overfit` of them if that
     is not 0, in the folder `out`; `commit` is called at every checkpoint. Returns the step that was reached, the
-    number of examples, the last line of the log and, for an overfit of the stages 2 and 3a, the numbers of
+    number of examples, the last line of the log and, for an overfit of the stages from 2 on, the numbers of
     `timed`."""
     from saplex.train import thinker_train
 
@@ -247,16 +291,17 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> d
         (Path(out) / "log.jsonl").read_text(encoding="utf-8").splitlines() if (Path(out) / "log.jsonl").exists() else []
     )
     result = {"reached": reached, "examples": count, "log": json.loads(log[-1]) if log else None}
-    if overfit and stage in ("2", "3a"):
+    if overfit and stage in ("2", "3a", "3b"):
         result |= timed(model, example, count, settings["batch"], read=reader(stage))
     return result
 
 
 def timed(model, example, count, size, tokens=None, read=None) -> dict:
     """The numbers of a model on the first `count` examples of `example`, in batches of `size`: the pause tokens
-    that the model gives exactly and within one step, its word pieces, and its PAD, SE and SS, which two channels
-    have; with `tokens`, the bytes of the vocabulary, also the error rate of the text of these word pieces
-    against the text of the examples. `read` is how the model reads a batch (`reader`), one stream if not given."""
+    that the model gives exactly and within one step, its word pieces, its PAD, SE and SS, which two channels
+    have, and the F1 of SE and of SS within two frames (`thinker_train.f1`); with `tokens`, the bytes of the
+    vocabulary, also the error rate of the text of these word pieces against the text of the examples. `read` is
+    how the model reads a batch (`reader`), one stream if not given."""
     from saplex.train import thinker_data, thinker_train
 
     batches = (
@@ -265,6 +310,7 @@ def timed(model, example, count, size, tokens=None, read=None) -> dict:
     )
     found = thinker_train.accuracies(model, batches, SPEC, *([read] if read else []))
     result = {name: found[name] for name in ("pause", "piece", "pad", "se", "ss")}
+    result["f1"] = {name: thinker_train.f1([one[name] for one in found["events"]]) for name in ("se", "ss")}
     values = sorted({gold for gold, _ in found["steps"]})  # by the steps of the target: how many, exact, within one
     result["by_steps"] = {
         value: [sum(1 for gold, got in found["steps"] if gold == value and check(gold, got)) for check in CHECKS]
@@ -380,9 +426,10 @@ def train_job(
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     model, tok, extractor = loaded(False, start)
-    records = [] if stage == "1a" else single_turns(where.split(","), "train")
-    state = {key: value.detach().clone() for key, value in trainable_state(model).items()}  # the reference of 3a
-    made = staged(stage, records, Path(commonvoice.WINDOWS, where), tok, extractor, persona, settings, state)
+    records = [] if stage == "1a" else (dialogues if stage == "3b" else single_turns)(where.split(","), "train")
+    state = {key: value.detach().clone() for key, value in trainable_state(model).items()}  # the reference of 3a, 3b
+    windows = Path(volume.RUNS_MOUNT if "/" in where else commonvoice.WINDOWS, where)  # of `turns`, or of `windows`
+    made = staged(stage, records, windows, tok, extractor, persona, settings, state)
     loaded_at = time.time()
     result = run(out, model, stage, settings, made, overfit, seed, deadline, runs.commit)
     if result["reached"] == settings["steps"]:
@@ -421,10 +468,10 @@ def hear_job(run_id: str, deadline: float, start: str, where: str, excluded: lis
 
 
 @app.function(gpu="H200", **HOST)
-def answer_job(run_id: str, deadline: float, start: str, where: str, persona: str, size: int) -> dict:
+def answer_job(run_id: str, deadline: float, start: str, where: str, persona: str, size: int, split: str) -> dict:
     began = time.time()
     model, tok, extractor = loaded(False, start)
-    tokens, records = japanese.vocabulary(), single_turns(where.split(","), "dev")
+    tokens, records = japanese.vocabulary(), single_turns(where.split(","), split)
     head, tail = turn_parts(tok, persona)
     rows = []
     for at in range(0, len(records), size):
@@ -450,12 +497,16 @@ def pauses_job(
 ) -> dict:
     began = time.time()
     model, tok, extractor = loaded(False, start)
-    records = single_turns(where.split(","), "dev")
-    _, example, _ = staged(stage, records, None, tok, extractor, persona, {"quiet": quiet})
+    records = (dialogues if stage == "3b" else single_turns)(where.split(","), "dev")
+    _, example, _ = staged(stage, records, None, tok, extractor, persona, {"quiet": quiet} | WHOLE)
     result = {"run": run_id, "start": start, "stage": stage, "quiet": quiet, "turns": len(records)}
-    result |= timed(model, example, len(records), size, japanese.vocabulary(), reader(stage))
+    # No text of a dialogue: `japanese.text` ends at the first END, which would drop the later turns.
+    tokens = None if stage == "3b" else japanese.vocabulary()
+    result |= timed(model, example, len(records), size, tokens, reader(stage))
     result |= {"seconds": time.time() - began}
-    Path(volume.RUNS_MOUNT, start, "pauses.json").write_text(json.dumps(result), encoding="utf-8")
+    # A model has both files: the model of 3a reads the dialogues too.
+    name = "dialogues.json" if stage == "3b" else "pauses.json"
+    Path(volume.RUNS_MOUNT, start, name).write_text(json.dumps(result), encoding="utf-8")
     runs.commit()
     return result
 
@@ -564,6 +615,19 @@ def windows_job(run_id: str, deadline: float, count: int, most: int, seed: int) 
 
 
 @app.function(**HOST | {"cpu": 4, "memory": 1024 * 16})
+def turns_job(run_id: str, pairs: list) -> dict:
+    import numpy as np
+
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    texts, codes = user_turns(pairs)
+    out.mkdir(parents=True)
+    np.savez(out / "train.npz", codes=np.concatenate(codes), ends=np.cumsum([len(one) for one in codes]))
+    (out / "train.json").write_text(json.dumps(texts, ensure_ascii=False), encoding="utf-8")
+    runs.commit()
+    return {"run": run_id, "turns": len(texts), "frames": sum(len(one) for one in codes)}
+
+
+@app.function(**HOST | {"cpu": 4, "memory": 1024 * 16})
 def check_job() -> dict:
     """Every step of the other jobs on the stand-in for the thinker, with made-up windows and records."""
     import numpy as np
@@ -598,8 +662,9 @@ def check_job() -> dict:
 
     records = [record(index) for index in range(4)]
     settings = {"steps": 2, "batch": 2, "accumulate": 2, "weights": [0.0, 0.3, 1.5, 1.0, 1.5, 1.5], "beta": 0.8}
+    settings |= {"frames": 30}
     rates = {"1a": {"adapter": 1e-4}, "1b": {"adapter": 1e-4}, "2": {"lora": 1e-4, "rows": 1e-3}}
-    rates["3a"] = rates["2"]
+    rates["3a"], rates["3b"] = rates["2"], rates["2"] | {"proj": 1e-4, "adapter": 1e-4}
     result = {}
     for stage in rates:
         state = {key: value.detach().clone() for key, value in trainable_state(model).items()}
@@ -625,7 +690,7 @@ def check_job() -> dict:
 
 META = {
     "split": "train",
-    "stage": ["1b", "2", "3a"],
+    "stage": ["1b", "2", "3a", "3b"],
     "seed": 0,
     "persona": "",
     "agent_voice": "a000",
@@ -659,6 +724,13 @@ def windows(count: int = 16000, most: int = 12, seed: int = 0, minutes: int = 18
     job = windows_job.with_options(timeout=60 * minutes)
     result = job.spawn(run_id, time.time() + 60 * minutes, count, most, seed).get()
     print(f"{result}, ${sum(result['seconds'].values()) * usd('L4', 4, 24):.2f}")
+
+
+@app.local_entrypoint()
+def turns(data: str, minutes: int = 60):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    job = turns_job.with_options(timeout=60 * minutes)
+    print(job.spawn(run_id, [pair.split("=") for pair in data.split(",")]).get())
 
 
 @app.local_entrypoint()
@@ -706,10 +778,10 @@ def hear(start: str, data: str, minutes: int = 30):
 
 
 @app.local_entrypoint()
-def answer(start: str, data: str, size: int = 8, minutes: int = 30):
+def answer(start: str, data: str, size: int = 8, minutes: int = 30, split: str = "dev"):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     job = answer_job.with_options(timeout=60 * minutes)
-    result = job.spawn(run_id, time.time() + 60 * minutes, start, data, persona(), size).get()
+    result = job.spawn(run_id, time.time() + 60 * minutes, start, data, persona(), size, split).get()
     print(f"{result}, ${result['seconds'] * usd('H200'):.2f}")
 
 
