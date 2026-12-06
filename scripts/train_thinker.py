@@ -38,14 +38,13 @@ multiplies the learning rates of the stage, and `--longest` keeps the windows of
 frames. `--quiet` gives the two channels of stage 3a digital silence outside the question, in `train` and in
 `pauses`.
 
-`hear` writes the test clips through the new ear and through the thinker's own, in the same batches, and
-`answer` answers the questions of the split `dev` through both ears and through the new ear with the audio of
-another question; the thinker itself says whether two answers say the same. `pauses` measures a model of stage
-2, or with `--stage 3a` one of two channels, on the single turns of the split `dev`, with the turn of the record
-fed: the pause tokens it gives exactly and within one step, its word pieces, the error rate of their text, and
-for two channels PAD, SE and SS with the F1 of SE and SS within two frames. With `--stage 3b` it reads every
-record of the split `dev`, whole dialogues too, and writes `dialogues.json`. Each writes a JSON file beside
-`model.pt`.
+`hear` writes the test clips through the new ear and through the thinker's own, in the same batches, and `answer`
+answers the questions of the split `dev` (`--split` names another) through both ears and through the new ear with the
+audio of another question; the thinker itself says whether two answers say the same. `pauses` measures a model of
+stage 2, or with `--stage 3a` one of two channels, on the single turns of the split `dev`, with the turn of the record
+fed: the pause tokens it gives exactly and within one step, its word pieces, the error rate of their text, and for two
+channels PAD, SE and SS with the F1 of SE and SS within two frames. With `--stage 3b` it reads every record of the
+split `dev`, whole dialogues too, and writes `dialogues.json`. Each writes a JSON file beside `model.pt`.
 """
 
 import hashlib
@@ -469,10 +468,10 @@ def hear_job(run_id: str, deadline: float, start: str, where: str, excluded: lis
 
 
 @app.function(gpu="H200", **HOST)
-def answer_job(run_id: str, deadline: float, start: str, where: str, persona: str, size: int) -> dict:
+def answer_job(run_id: str, deadline: float, start: str, where: str, persona: str, size: int, split: str) -> dict:
     began = time.time()
     model, tok, extractor = loaded(False, start)
-    tokens, records = japanese.vocabulary(), single_turns(where.split(","), "dev")
+    tokens, records = japanese.vocabulary(), single_turns(where.split(","), split)
     head, tail = turn_parts(tok, persona)
     rows = []
     for at in range(0, len(records), size):
@@ -779,10 +778,10 @@ def hear(start: str, data: str, minutes: int = 30):
 
 
 @app.local_entrypoint()
-def answer(start: str, data: str, size: int = 8, minutes: int = 30):
+def answer(start: str, data: str, size: int = 8, minutes: int = 30, split: str = "dev"):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     job = answer_job.with_options(timeout=60 * minutes)
-    result = job.spawn(run_id, time.time() + 60 * minutes, start, data, persona(), size).get()
+    result = job.spawn(run_id, time.time() + 60 * minutes, start, data, persona(), size, split).get()
     print(f"{result}, ${result['seconds'] * usd('H200'):.2f}")
 
 

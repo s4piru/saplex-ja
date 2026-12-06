@@ -117,7 +117,8 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   development set; their Mimi codes and sentences lie on the private data volume, the archive and the clips do
   not). The stream is `Transcribe the speech to text.`, `Speech:`, the frames, `Text:`, the sentences,
   `<|im_end|>`. It trains on single clips (`--most 1`, run `20261205T215042Z`): on windows of several clips the
-  adapter does not start to hear (decision 0042).
+  adapter does not start to hear (decision 0042). `turns` writes the user's turns of the records of audio runs in
+  the same format, the line of the script as the sentence; `--data <task>/<run id>` reads them (decision 0055).
 - 1b and 2 read the records with one turn of the split `train`. Their stream is `<|im_start|>system`, the
   persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE, `<|audio_end|>`,
   `<|im_start|>assistant`, then for 1b the answer of the record and `<|im_end|>`, for 2 the turn with
@@ -164,4 +165,9 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
 - Stage 2: at least 85% of the pauses within one step. M2-06 measured 72.1% on the 138 single turns of `dev`
   (75.3% after three times the updates); later stages start from that model (decision 0045,
   `docs/reports/M2-06-pauses.md`).
-- After 3b: the model answers facts stated only in the user's audio.
+- After 3b: the model answers facts stated only in the user's audio. The fact probe has 30 facts, 15 numbers
+  and 15 names (`configs/eval/facts.json`): a voice of `dev` states one and asks for it in the same turn
+  (`saplex.eval.tasks.fact_scripts`, made into records by `records --each 3 --stage 3b`), the engine answers
+  (`run_paper.py::evaluate`), and a fact is right if the answer writes it in one of its ways
+  (`saplex.eval.scoring.facts`). It passes with 0.85 of the facts that the thinker has right turn by turn through
+  its own ear (`answer`), the rule of E7.
