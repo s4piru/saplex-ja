@@ -50,7 +50,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M2-05 | Stage 1a and 1b runs | M2-03, M1-10 | done | #98 |
 | M2-06 | Stage 2 run | M2-05 | done | #100 |
 | M2-07 | Paper engine adapter (offline) | M2-06, M1-14, M1b-01 | done | #102 |
-| M2-08 | M2 gate review | M2-07 | todo | |
+| M2-08 | M2 gate review | M2-07 | done | #104 |
 | M3-01 | Two-channel collator and Eq. 9 loss | M2-08 | todo | |
 | M3-02 | Stage 3a run | M3-01 | todo | |
 | M3-03 | Stage 3b run | M3-02, M2-04 | todo | |

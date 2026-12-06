@@ -226,4 +226,5 @@ candidate against them, and M2-07 measures our engine against them.
   (`docs/decisions/0019-talker-d-memory.md`).
 - **Measured (M2-07, `docs/reports/M2-07-paper-engine.md`).** Our engine with D and a persona of 302 tokens, three
   paced conversations of 48 s on an H200: D's step 14.4 ms; frame p95 71.8 to 76.0 ms (the gate of M6 is not met)
-  and p99 76.3 to 80.5 ms; 112.3 GB on the device at most, 17.1 GB below the 129.4 GB of the formula.
+  and p99 76.3 to 80.5 ms; 112.3 GB on the device at most, 17.1 GB below the 129.4 GB of the formula. In a second
+  container, 30 conversations of 32 s: p95 62.5 to 79.5 ms, median 66.3 (`docs/reports/M2-gate.md`).
