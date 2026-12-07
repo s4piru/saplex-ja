@@ -181,7 +181,7 @@ def test_what_json_would_change_cannot_be_put_into_a_record(record, field, value
             USER,
             {"kind": "greeting"},
             r"Utterance\.kind: expected one of \('question', 'statement', 'trailing', 'short', 'backchannel', "
-            r"'stop_phrase'\), got 'greeting'",
+            r"'stop_phrase', 'monologue'\), got 'greeting'",
         ),
         (USER, {"token_ids": [105062]}, r"Utterance\.token_ids: expected a list for the agent and None for the user"),
         (AGENT, {"token_ids": None}, r"Utterance\.token_ids: expected a list for the agent and None for the user"),

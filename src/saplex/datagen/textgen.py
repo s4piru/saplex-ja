@@ -22,8 +22,9 @@ from pathlib import Path
 
 from saplex.cloud import japanese, volume
 from saplex.datagen import prompts, readings
-from saplex.datagen.filters import MAX_TOKENS, REASONS, ReplySpec, accept_reply, keep_reply
+from saplex.datagen.filters import MAX_TOKENS, REASONS, ReplySpec, accept_reply, keep_reply, sentences
 from saplex.datagen.schema import Utterance
+from saplex.datagen.voices import BACKCHANNELS
 from saplex.text import charset
 from saplex.text.mask import invalid_sequences
 
@@ -46,7 +47,9 @@ BARGE, STARTS, OVER, LEFT, SHORT = 0.35, (0.35, 0.70), 5, 3, 0.15
 EXCHANGES = (4, 8)  # of a script, user then agent each
 TRIES = 5  # how often an utterance is written before its script is given up
 PACKAGES = ("torch", "transformers", "tokenizers", "fugashi", "unidic-lite")
-USER_REASONS = ("cut", "empty", "characters")  # why an utterance of the simulator is not kept
+USER_REASONS = ("cut", "empty", "characters", "length")  # why an utterance of the simulator is not kept
+MONOLOGUE = (110, 240, 4)  # characters of a monologue, fewest and most (20 to 40 s said), and its fewest sentences
+LONG = 320  # tokens that the simulator may write for a monologue
 
 
 @dataclass
@@ -60,10 +63,11 @@ class Script:
     heard: dict = field(default_factory=dict)  # stage 4a: {index of a reply the user speaks over: its tokens heard}
 
 
-def draw(run_id, seed, count, single=False) -> list[Script]:
+def draw(run_id, seed, count, single=False, monologue=False) -> list[Script]:
     """`count` scripts without their turns: role, topic, register, the number of exchanges and the kind of each
     user utterance, drawn with `seed` and the number of the script. A script does not open with a short reaction.
-    With `single` a script is one question and its answer (the single-turn sets)."""
+    With `single` a script is one question and its answer (the single-turn sets), with `monologue` one exchange
+    and then a monologue of the user and what the agent says to it (stage 4b)."""
     names = list(prompts.KINDS)
     shares = [share for share, _ in prompts.KINDS.values()]
     scripts = []
@@ -73,6 +77,7 @@ def draw(run_id, seed, count, single=False) -> list[Script]:
         kinds = ["question"] if single else rng.choices(names, shares, k=rng.randint(*EXCHANGES))
         while kinds[0] == "short":
             kinds[0] = rng.choices(names, shares)[0]
+        kinds = [kinds[0], "monologue"] if monologue else kinds
         scripts.append(Script(f"{run_id}-{number:04d}", *drawn, kinds))
     return scripts
 
@@ -137,14 +142,18 @@ def utterance(tok, row) -> str | None:
     return tok.decode(kept, skip_special_tokens=True).strip()
 
 
-def user_reason(text) -> str:
+def user_reason(text, kind="") -> str:
     """The rule of USER_REASONS that the utterance `text` of the simulator breaks ("" if none): it did not end,
-    it says nothing, or it has a character outside the allowed set (a letter, a digit, a line break)."""
+    it says nothing, it has a character outside the allowed set (a letter, a digit, a line break), or it is of
+    the kind `monologue` and has not the length of one (MONOLOGUE)."""
     if text is None:
         return "cut"
     if not text:
         return "empty"
-    return "" if charset.is_allowed_text(text) else "characters"
+    if not charset.is_allowed_text(text):
+        return "characters"
+    low, high, parts = MONOLOGUE
+    return "length" if kind == "monologue" and not (low <= len(text) <= high and sentences(text) >= parts) else ""
 
 
 def prompt_ids(tok, persona, turns) -> list[int]:
@@ -306,7 +315,9 @@ def dialogues(scripts, persona, tokens, tok, gtok, write, known=None, seed=None)
             history = list(zip(said[0::2], said[1::2], strict=True))
             asks.append(prompts.simulator(script.persona, script.topic, script.style, kind, history, last))
         texts = [utterance(gtok, row) for row in write("user", [simulator_ids(gtok, messages) for messages in asks])]
-        return voiced("user", pending, texts, [None] * len(texts), [user_reason(text) for text in texts])
+        kinds = [script.kinds[len(script.turns) // 2] for script in pending]
+        reasons = [user_reason(text, kind) for text, kind in zip(texts, kinds, strict=True)]
+        return voiced("user", pending, texts, [None] * len(texts), reasons)
 
     def agent(pending):
         rows = write("agent", [prompt_ids(tok, persona, as_heard(script, tokens)) for script in pending])
@@ -365,10 +376,14 @@ def save(out, scripts, rows, result, record):
         Path(out, f"{name}.json").write_text(json.dumps(content, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def run(out, commit, deadline, lock, persona, code, count, seed, stand_in, single=False, source="") -> dict:
+def run(
+    out, commit, deadline, lock, persona, code, count, seed, stand_in, single=False, source="", monologue=False
+) -> dict:
     """Write `count` scripts (`single`: of one question and its answer) and return the numbers of the run. With
     `source`, the folder of a run, its first `count` scripts become dialogues of stage 4a (`dialogues`): the run
-    also leaves `heard.json`, for every script the tokens heard of the replies that the user speaks over.
+    also leaves `heard.json`, for every script the tokens heard of the replies that the user speaks over. With
+    `monologue` a script is an exchange, a monologue of the user and the reply to it (stage 4b), and the numbers
+    have under `backchannels` the ids of the backchannels that the agent can say with one or two tokens.
 
     `persona` is the system message of the thinker, `code` the commit of the checkout that started the job, `lock`
     the lock file of the models. Below `out` the run leaves the files of `save`: the scripts, the readings that
@@ -400,7 +415,8 @@ def run(out, commit, deadline, lock, persona, code, count, seed, stand_in, singl
         raise RuntimeError("the prompt of the thinker in pieces is not the tokenization of the whole prompt")
 
     simulated, ends = (simulator, gtok), (TURN_END, PAD)
-    models = {"user": (*simulated, SIMULATOR, *ends), "reading": (*simulated, READING, *ends)}
+    long = SIMULATOR | {"max_new_tokens": LONG} if monologue else SIMULATOR
+    models = {"user": (*simulated, long, *ends), "reading": (*simulated, READING, *ends)}
     models["judge"] = (*simulated, JUDGE, *ends)
     models["agent"] = (thinker, tok, THINKER | {"banned": japanese.content_mask(tokens)}, japanese.END, japanese.PAD)
     steps, calls = {step: {} for step in models}, []
@@ -422,7 +438,7 @@ def run(out, commit, deadline, lock, persona, code, count, seed, stand_in, singl
             steps[step][name] = max(before, value) if name in ("batch", "peak") else before + value
         return ids
 
-    scripts, known = variants(source) if source else (draw(Path(out).name, seed, count, single), None)
+    scripts, known = variants(source) if source else (draw(Path(out).name, seed, count, single, monologue), None)
     scripts = scripts[:count]
     counts, rejects, rows = dialogues(scripts, persona, tokens, tok, gtok, write, known, seed if source else None)
     done = list(filter(finished, scripts))
@@ -443,6 +459,9 @@ def run(out, commit, deadline, lock, persona, code, count, seed, stand_in, singl
         "readings": {"spans": len(rows), "agree": sum(row["agree"] for row in rows)},
         "calls": len(calls),
     }
+    if monologue:
+        said = {item: tok(item)["input_ids"] for item in BACKCHANNELS["a"]}
+        result["backchannels"] = {item: ids for item, ids in said.items() if len(ids) <= 2}
     result["memory"]["host"] = 1024 * resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     result["seconds"]["job"] = time.time() - started
     drawn = [

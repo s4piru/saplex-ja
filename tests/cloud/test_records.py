@@ -154,6 +154,46 @@ def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
 TOKENS = {1: "は".encode(), 2: "い".encode(), 3: "三".encode()}
 
 
+def test_a_monologue_is_one_turn_and_its_records_have_backchannels_in_three_variants(tmp_path):
+    made, cells, dialogues, found, words, spans = run(tmp_path, 1)
+    user, (ask, reply, *_) = dialogues["0000"]
+    said = [ask | {"id": f"0000-00.{k:02d}", "kind": "monologue"} for k in range(4)]  # four sentences, one reply
+    found |= {row["id"]: {"file": f"line/{user}/{row['id']}.wav", "voice": user, "passes": True} for row in said}
+    words |= {found[row["id"]]["file"]: [["こんにちは", 0.1, 2.4]] for row in said}
+    turns = records.turns([*said, reply], found, words, spans, read, SPEC)
+    whole, answer = turns
+    piece = round(2.4 * 24000)  # the speech of a sentence and ROOM s before and behind it
+    assert (whole.role, whole.kind, whole.row, len(whole.pcm)) == ("user", "monologue", "0000-00.00", 4 * piece)
+    assert whole.ends == pytest.approx([2.4, 4.8, 7.2]) and whole.speech == pytest.approx((0.05, 9.55))
+    assert (
+        answer.role == "agent"
+        and records.turns([*said, reply], found | {"0000-00.02": None}, words, spans, read, SPEC) == []
+    )
+    back = np.concatenate([np.zeros(1200, np.float32), np.full(7200, 0.3, np.float32)])
+    bank = {"a": [("はい", [1, 2], back)], "u": {user: [("うん", back)], "u001": []}}
+    build = (read, CFG, SPEC, stream, lambda *pcm: b"", {}, TOKENS, ("4b",), bank, 3)
+    records_, test, rows, dropped, kept = records.build(
+        {"0000": (user, [*said, reply])}, "a000", found, words, spans, *build
+    )
+    assert rows == [["0000", 1, 1]] and dropped == {} and kept == ["0000-01"]
+    metas = [one["meta"] for one in records_]
+    assert [(meta.id, meta.seed) for meta in metas] == [
+        ("d4b-000000", 0),
+        ("d4b-000000-v1", 10**6),
+        ("d4b-000000-v2", 2 * 10**6),
+    ]
+    assert len({tuple(meta.events[0]["clauses"]) for meta in metas}) == 3  # another draw in every variant
+    for one in records_:
+        meta = one["meta"]
+        kinds = [event["type"] for event in meta.events]
+        assert kinds[0] == "user_turn" and kinds[-1] == "agent_turn" and "agent_backchannel" in kinds
+        assert meta.stage == ["4b"] and not replay([int(y) for y in one["label"]], [int(x) for x in one["fed"]], SPEC)
+        assert CFG["room_tone_dbfs"]["stage4b"][0] <= meta.noise_dbfs <= CFG["room_tone_dbfs"]["stage4b"][1]
+    assert records.judged(records_, [])["set"] == []  # the variants are in the split of their parent
+    shards.write_shard(records_, tmp_path / "b.tar", test)  # a shard keeps the three apart
+    assert [back["meta"].id for back in shards.read_shard(tmp_path / "b.tar")] == [meta.id for meta in metas]
+
+
 def test_again_plans_the_failed_rows_with_another_seed(tmp_path):
     made, cells, *_ = run(tmp_path)
     voices_, once_more = records.again(made, cells, {"0000-03", "0001-00", "0001-01"}, 2)
@@ -272,8 +312,9 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     assert [asked[2:4] for asked in first.asked[1::2]] == plans  # the failing rows again, with the seeds 2 and 3
     assert len(third.asked) == 2  # once: the later tries have no reply that passes
     assert sorted(one["file"] for one in third.asked[1][3]) == sorted(passing)
-    options, (run_id, _, deadline, asked, agent, by_row, words, spans, items, spent, stage) = fourth.asked
+    options, (run_id, _, deadline, asked, agent, by_row, words, spans, items, spent, stage, *bank) = fourth.asked
     assert (options["gpu"], run_id, agent, asked, stage) == ("L4", "run1", "a000", dialogues, ["3b"])
+    assert bank == [None, 1]  # no backchannels, every dialogue composed once
     assert set(by_row) == {row["id"] for row in rows} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" and by_row["0000-01"]["passes"]
     assert by_row["0000-02"]["file"] == "run2/line/u000/0000-02.wav" in words

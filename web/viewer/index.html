@@ -90,6 +90,10 @@ async function show(id) {
       for (const [from, to] of event.pause || []) cell(rows.user, from, to, "wait", "");
     } else if (event.type === "agent_turn") {
       cell(rows.agent, event.se_f, event.ss_f + 1, "agent", event.yielded ? "yielded" : "");
+    } else if (event.type === "agent_backchannel") {
+      cell(rows.agent, event.se_f, event.ss_f + 1, "agent", event.item);
+    } else if (event.type === "user_aizuchi") {
+      cell(rows.user, event.start_f, event.end_f + 1, "user", event.item);
     }
   }
   for (const name of ["label", "fed"]) {

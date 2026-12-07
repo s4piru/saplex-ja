@@ -5,7 +5,9 @@ composed, encoded with Mimi and packed into a shard.
 second hearing (`saplex.cloud.onsets`) left and makes the records. A dialogue ends before the first exchange with
 a clip that does not pass its gates (`saplex.datagen.quality`) after its tries, or with a reply that the planner
 rejects. A script without a user (the coverage sentences of M1-10) gives a record in which nobody speaks before a
-sentence, and only loses the sentences that cannot be used.
+sentence, and only loses the sentences that cannot be used. The sentences of a monologue (stage 4b), rows of the
+user one after the other, are one turn of the user; a record of stage 4b has backchannels from the bank
+(`saplex.datagen.backchannel`) and is composed `variants` times.
 """
 
 import numpy as np
@@ -23,6 +25,7 @@ from saplex.datagen.voices import split
 
 RIGHTS = "synthetic-ja-v0"  # the row of configs/rights.jsonl for speech and text that the confirmed models made
 SILENT = 0.5  # s of a user's turn in which nobody speaks, before a sentence of a script without a user
+ROOM = 0.05  # s of a sentence's clip that a monologue keeps before its first and behind its last word
 
 
 def plan(spoken, registry, count, first=0, each=1) -> tuple[list, list, dict]:
@@ -55,10 +58,22 @@ def again(made, cells, failed, seed) -> tuple[list, list]:
     return [who for who in made if who["id"] in {cell["voice"] for cell in cells}], cells
 
 
+def monologue(said) -> Turn:
+    """One turn of the user for the turns `said`, the sentences of a monologue: their speech one after the other,
+    with `ends`, the seconds at which each but the last ends (the composer puts a silence there)."""
+    pieces = []
+    for one in said:
+        start, end = max(0, round((one.speech[0] - ROOM) * RATE)), round((one.speech[1] + ROOM) * RATE)
+        pieces.append(one.pcm[start:end])
+    ends = (np.cumsum([len(piece) for piece in pieces]) / RATE).tolist()
+    speech = (min(ROOM, said[0].speech[0]), ends[-1] - ROOM)
+    return Turn("user", said[0].kind, np.concatenate(pieces), speech, ends=ends[:-1], row=said[0].row)
+
+
 def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
     """The turns of the dialogue `rows` (user and agent in turn) up to the first exchange that cannot be used. If
     the agent alone speaks in `rows`, a user's turn of SILENT s without a sound stands before every sentence, and
-    a sentence that cannot be used is left out.
+    a sentence that cannot be used is left out. Rows of the user one after the other are one turn (`monologue`).
 
     `found` maps the id of a row to the numbers of its clip (`tts_bakeoff.tabulate`), `heard` a file to the words
     of the aligner for its text, `seen` a file to the characters of its tokens; `read(file)` gives a clip. A reply
@@ -78,23 +93,29 @@ def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
             one.stream, one.onsets, one.heard = build_stream(said, timing, spec, {}), timing.onset_s, row.get("heard")
         return None if isinstance(one.stream, Rejection) else one
 
-    kept, alone = [], all(row["role"] == "agent" for row in rows)
-    for ask, reply in ((None, row) for row in rows) if alone else zip(rows[::2], rows[1::2], strict=False):
+    kept, asked = [], []
+    for row in rows:
+        if row["role"] == "user":
+            asked.append(turn(row))
+            continue
         quiet = Turn("user", "silent", np.zeros(round(SILENT * RATE), np.float32), (0.0, SILENT))
-        pair = [quiet if alone else turn(ask), turn(reply)]
-        if None not in pair:
-            kept += pair
-        elif not alone:
+        pair, alone, asked = [*asked, turn(row)], not asked, []
+        if None in pair:
+            if alone:
+                continue
             break
+        kept += [quiet if alone else pair[0] if len(pair) == 2 else monologue(pair[:-1]), pair[-1]]
     return kept
 
 
-def record(name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",)) -> dict:
+def record(name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",), bank=None) -> dict:
     """The record `name` of a dialogue with the turns `said`, as `saplex.datagen.shards` takes it. `voices` are
     the ids of the agent's and of the user's voice, whose number gives the split; `step` is a new stream of the
     codec, `pack(user, agent)` the bytes of `audio.flac`, `gen` the revisions for `DialogueMeta.gen`, `stage` the
-    stages that train on the record: a record of stage 4a has the room tone of that stage."""
-    line = compose(said, np.random.default_rng(seed), cfg, spec, "stage4a" if stage[0] == "4a" else "stage3b")
+    stages that train on the record: a record of stage 4a or 4b has the room tone of that stage. `bank` are the
+    backchannels that `compose` may lay."""
+    tone = f"stage{stage[0]}" if f"stage{stage[0]}" in cfg["room_tone_dbfs"] else "stage3b"
+    line = compose(said, np.random.default_rng(seed), cfg, spec, tone, bank)
     user, agent = encode(step, line.user, line.agent)
     meta = DialogueMeta(
         id=name,
@@ -115,36 +136,62 @@ def record(name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",)) 
     return {"meta": meta, "audio": pack(line.user, line.agent)} | arrays
 
 
-def build(dialogues, agent, found, heard, seen, read, cfg, spec, stream, pack, gen, tokens, stage=("3b",)) -> tuple:
+def build(
+    dialogues,
+    agent,
+    found,
+    heard,
+    seen,
+    read,
+    cfg,
+    spec,
+    stream,
+    pack,
+    gen,
+    tokens,
+    stage=("3b",),
+    bank=None,
+    variants=1,
+) -> tuple:
     """The records of `dialogues` (see `plan`), the codes of the tone test, one row for every dialogue,
     `[number, exchanges kept, exchanges of the script]`, what `saplex.datagen.quality.check_record` finds
     in the records that it drops, by their id (`tokens`: the bytes of the thinker's tokens), and the ids of the
     replies in the records. `stream()` opens a new stream of the codec, as a context; a dialogue without a usable
-    exchange gives no record. A record is named after the first of `stage`, the stages that train on it."""
+    exchange gives no record. A record is named after the first of `stage`, the stages that train on it.
+
+    With `bank`, the clips of the backchannels (`a`: `(item, token ids, clip)` of the agent, `u`: such
+    `(item, clip)` by the user voice), a dialogue is composed with them, `variants` times: the first record is
+    the parent and has the name of the dialogue, the others have `-v1`, `-v2` behind it (a name has no dot: a
+    shard takes what is before the first one for the key of a sample) and another seed."""
     with stream() as step:
         test = encode(step, *tone())
     records, rows, dropped, kept = [], [], {}, []
     for number, (user, script) in dialogues.items():
         said = turns(script, found, heard, seen, read, spec)
         rows.append([number, len(said) // 2, sum(row["role"] == "agent" for row in script)])
-        if said:
+        mine = bank and {"a": bank["a"], "u": bank["u"].get(user, [])}
+        for variant in range(variants if said else 0):
             with stream() as step:
-                name = f"d{stage[0]}-{int(number):06d}"
-                one = record(name, said, int(number), (agent, user), cfg, spec, step, pack, gen, stage)
+                name = f"d{stage[0]}-{int(number):06d}" + f"-v{variant}" * (variant > 0)
+                seed = int(number) + 1_000_000 * variant
+                one = record(name, said, seed, (agent, user), cfg, spec, step, pack, gen, stage, mine)
             if problems := check_record(one, spec, tokens):
                 dropped[name] = problems
             else:
                 records.append(one)
-                kept += [turn.row for turn in said if turn.role == "agent"]
+                kept += [turn.row for turn in said if turn.role == "agent"] * (variant == 0)
     return records, test, rows, dropped, kept
 
 
 def judged(records, items) -> dict:
     """What the gates of a set find for `records` and for `items`, `[id, kind, voice, findings of every try]` of
     every utterance: `late` (`saplex.datagen.quality.late`) and `set` (`check_set`). An utterance is rejected if
-    its last try has a finding; every record is its own script family."""
-    metas = [one["meta"] for one in records]
-    manifest = [Entry(meta.id, meta.split, meta.user_voice, meta.id, None) for meta in metas]
+    its last try has a finding; every dialogue is its own script family, and the parent of its variants."""
+    metas = [(one["meta"], one["meta"].id.partition("-v")[0]) for one in records]
+    manifest = [
+        Entry(meta.id, meta.split, meta.user_voice, first, None if first == meta.id else first) for meta, first in metas
+    ]
+    metas = [meta for meta, _ in metas]
     lost = [(kind, voice, bool(tries[-1])) for _, kind, voice, tries in items]
     counted = late(metas)
     return {"late": list(counted), "set": check_set(counted, manifest, lost)}

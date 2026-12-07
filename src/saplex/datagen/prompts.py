@@ -99,6 +99,11 @@ OVER = (
     "次の発話は、その返事をさえぎって言う言葉です。聞いていない先の内容には触れません。\n"
 )
 STOP_PHRASE = "次の発話では、「ちょっと待って」のような、相手の話を止める短いひとことだけを言います。"
+MONOLOGUE = (
+    "次の発話では、最近あったことや、いま考えていることを、ひとりで長く話します。"
+    "六文から八文で、全部で百五十字から二百字くらいです。短い文を「。」で区切って続けます。途中で質問はしません。"
+)
+OTHER = {"stop_phrase": STOP_PHRASE, "monologue": MONOLOGUE}  # the kinds that are not drawn for a dialogue
 JUDGE = (
     "次は、音声で話すエーアイの「サプ」と、ある人との会話です。\n{lines}"
     "サプの最後の返事は、人が途中で話し始めたので、「…」のところで止まりました。人はその先を聞いていません。\n"
@@ -111,9 +116,10 @@ JUDGE = (
 def simulator(persona, topic, style, kind, history, over=False) -> list[dict]:
     """The conversation that asks the simulator for the next utterance of the user, of the kind `kind`. `history`
     has the texts of the exchanges so far as (user, agent). With `over` the user speaks over the last reply, which
-    ends in "…" where the user stopped hearing it; a `stop_phrase` is what such an utterance can be."""
+    ends in "…" where the user stopped hearing it; a `stop_phrase` is what such an utterance can be. A `monologue`
+    is the long utterance of a script of stage 4b."""
     lines = "".join(f"あなた：{user}\nサプ：{agent}\n" for user, agent in history)
-    said = (OVER if over else "") + (STOP_PHRASE if kind == "stop_phrase" else KINDS[kind][1])
+    said = (OVER if over else "") + (OTHER.get(kind) or KINDS[kind][1])
     ask = NEXT.format(lines=lines, kind=said) if history else OPENING.format(kind=said)
     system = SIMULATOR.format(persona=persona, topic=topic, style=style)
     return [{"role": "system", "content": system}, {"role": "user", "content": ask}]
