@@ -23,11 +23,13 @@ download and goes on from the codes that the one before kept.
 split `train` of audio runs in the format of the windows: the codes of the frames of each turn and its line of the
 script. `train --stage 1a --data <task>/<run id>` trains on them.
 
-`train` trains a stage with the settings of `configs/stages/<stage>.toml`: 1a on the windows, 1b, 2 and 3a on the
+`train` trains a stage with the settings of `configs/stages/<stage>.toml`: 1a on the windows of the folders of
+`--data` (those of `windows`, and those of `turns` with their task), 1b, 2 and 3a on the
 records of the split `train` with one turn of the agent in the shards of the folders of `--data` on the volume of
 the runs (1b needs their audio). Stage 3a reads them as two channels, and its reference model is the model of
-`--start`, which reads them as one stream. Stage 3b takes all records of the split `train`, dialogues too, cut
-behind `frames` frames of its settings; its reference, the model of `--start`, reads the same. It writes
+`--start`, which reads them as one stream. The stages 3b, 4a and 4b take all records of the split
+`train`, dialogues too, cut behind `frames` frames of their settings; their reference, the model of `--start`, reads
+the same. A folder named several times in `--data` is read as often: its records are drawn so much more often. It writes
 below `M2-05/<run id>/` (SAPLEX_TASK names another task) the
 `checkpoint.pt` and `log.jsonl` of the loop, `result.json` and, when the last step is reached, `model.pt`: the
 trained parts in the authors' format. `--start` names the run whose `model.pt` the stage starts from. It ends at
@@ -72,6 +74,7 @@ SPEC = Spec.from_first_id()
 EAR = ("Transcribe the speech to text.\nSpeech:", "\nText:")  # around the audio of stage 1a
 SAME = "Do these two replies to one question say the same thing? Answer yes or no.\nFirst: {}\nSecond: {}"
 CORES, GIB = 8, 96  # the 59 GiB of the thinker's weights pass through the memory of the host
+DIALOGUES = ("3b", "4a", "4b")  # the stages that train on whole dialogues in two channels
 WHOLE = {"frames": 10**9, "weights": None, "beta": None}  # of stage 3b where nothing is trained: no dialogue is cut
 BATCH = 16  # windows in one call of the codec, and clips in one batch of `hear`
 # Of a pause target and what the model gives for it (-1: no pause token): any, the same, at most one step away.
@@ -244,7 +247,7 @@ def staged(stage, records, windows, tok, extractor, persona, settings=None, stat
 
         weights, beta = settings.get("weights"), settings.get("beta")
         return lines, both, thinker_train.two_channels(state, weights, beta, japanese.PAD, thinker_loss.inputs)
-    if stage == "3b":
+    if stage in DIALOGUES:
         alone = tok(thinker_data.PERSONA.format(persona)).input_ids
 
         def cut(i):
@@ -261,7 +264,7 @@ def reader(stage):
     """How a model of stage `stage` reads a batch of its examples."""
     from saplex.train import duplex_loss, thinker_loss
 
-    return duplex_loss.inputs if stage in ("3a", "3b") else thinker_loss.inputs
+    return thinker_loss.inputs if stage in ("1a", "1b", "2") else duplex_loss.inputs
 
 
 def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> dict:
@@ -292,7 +295,7 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> d
         (Path(out) / "log.jsonl").read_text(encoding="utf-8").splitlines() if (Path(out) / "log.jsonl").exists() else []
     )
     result = {"reached": reached, "examples": count, "log": json.loads(log[-1]) if log else None}
-    if overfit and stage in ("2", "3a", "3b"):
+    if overfit and stage not in ("1a", "1b"):
         result |= timed(model, example, count, settings["batch"], read=reader(stage))
     return result
 
@@ -427,7 +430,7 @@ def train_job(
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     model, tok, extractor = loaded(False, start)
-    records = [] if stage == "1a" else (dialogues if stage == "3b" else single_turns)(where.split(","), "train")
+    records = [] if stage == "1a" else (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "train")
     state = {key: value.detach().clone() for key, value in trainable_state(model).items()}  # the reference of 3a, 3b
     # Stage 1a: the folders of `turns` (on the volume of the runs) and of `windows`.
     windows = [Path(volume.RUNS_MOUNT if "/" in one else commonvoice.WINDOWS, one) for one in where.split(",")]
@@ -667,6 +670,7 @@ def check_job() -> dict:
     settings |= {"frames": 30}
     rates = {"1a": {"adapter": 1e-4, "lora": 1e-4}, "1b": {"adapter": 1e-4}, "2": {"lora": 1e-4, "rows": 1e-3}}
     rates["3a"], rates["3b"] = rates["2"], rates["2"] | {"proj": 1e-4, "adapter": 1e-4}
+    rates["4a"] = rates["4b"] = rates["3b"]
     result = {}
     for stage in rates:
         state = {key: value.detach().clone() for key, value in trainable_state(model).items()}
