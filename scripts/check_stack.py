@@ -6,20 +6,24 @@
 The app of this script is one plain function: no server, no web endpoint, no tunnel, nothing that is reached from
 outside. Its container serves the worker (the fake engine) and the gateway on the loopback interface, the gateway
 on the real store of the ledger with admission open for an origin of its own, and is the visitor of
-`smoke_deploy.py visit` for 20 s, twice: straight, and with 150 ms on each way between the gateway and the worker.
-It also times the transactions of the ledger and sends a request as the probe of the provider does.
+`smoke_deploy.py visit` four times: for 40 s straight, with a count of the requests by which the gateway keeps the
+worker awake meanwhile; for 40 s with 150 ms on each way between the gateway and the worker; for 40 s with a
+microphone that sends in bursts of 0.24 s, inside the 0.4 s of slack of the relay; and with bursts of 0.5 s, which
+the relay must end with `stale`. It also times the transactions of the ledger, sends a request as the probe of the
+provider does, and prints the line that the worker and the gateway log at the end of each conversation.
 
 A line begins with `ok` or `FAIL`, and the status of the command is 1 if any check failed. The secrets are read in
-the container only, and no value of one is printed. One core for about two minutes: under a cent. Each of the two
-sessions is a lease of the real ledger with a visitor of its own, and books a cent on its day and its month: the
-day of the fake engine has 6, so a day that holds 5 already fails the check with `budget`, and the rows stay until
-the test store is started again (docs/reports/M1b-05-deploy.md, step 8).
+the container only, and no value of one is printed. One core for about three minutes: under a cent. Each of the
+four sessions is a lease of the real ledger with a visitor of its own, and books a cent on its day and its month:
+the day of the fake engine has 6, so the check needs a day that holds at most 2 (one that holds 3 already fails it
+with `budget`), and the rows stay until the test store is started again (docs/reports/M1b-05-deploy.md, step 8).
 """
 
 import asyncio
 import contextlib
 import io
 import json
+import logging
 import os
 import random
 import statistics
@@ -43,8 +47,12 @@ SECRET = "saplex-demo"  # the Modal Secret with the keys `saplex.serve.gateway.S
 LOCKS = "/root/locks"  # where the image holds the directory `locks` of the repository
 ORIGIN = "https://check-stack.invalid"  # the one origin that the gateway of the check lets in
 PASSES = "1x0000000000000000000000000000000AA"  # the public test key of Turnstile that says yes to every token
-SECONDS = 20.0  # of each session
+SECONDS = 40.0  # of each session: the second ping of the gateway is sent after 30 s
 DELAY_S = 0.15  # on each way between the gateway and the worker, in the second session
+# How long the microphone of the third and of the fourth session holds its packets back. Input waits as long as its
+# burst and what is short of a frame: 0.24 s are three frames and leave 0.16 s of the slack for a shared core
+# (0.3 s would leave 0.04 s), and 25 packets at once are more than the 0.4 s that the relay keeps.
+BURST_S, LONG_BURST_S = 0.24, 0.5
 WORKER, SLOW_WORKER, GATEWAY, SLOW_GATEWAY = 8001, 8002, 8003, 8004  # ports on the loopback interface
 COLD_S = 60  # what a lease gives the worker of the fake engine to start (`saplex.serve.cloud_app.ENGINES`)
 
@@ -143,6 +151,22 @@ def slow(port: int, to: int, delay: float) -> None:
         raise RuntimeError(f"nothing listens at port {port}")
 
 
+def counted(asgi, seen: dict):
+    """Return the ASGI app `asgi`, which also counts in `seen["pings"]` the HTTP requests that reach it while a
+    WebSocket is open there: for a worker, the requests of the gateway that holds a conversation."""
+
+    async def app(scope, receive, send) -> None:
+        if scope["type"] == "http":
+            seen["pings"] += seen["open"] > 0
+        seen["open"] += scope["type"] == "websocket"
+        try:
+            await asgi(scope, receive, send)
+        finally:
+            seen["open"] -= scope["type"] == "websocket"
+
+    return app
+
+
 def attempt(step, *args) -> bool:
     """Run a step of the check and return whether it ran to its end. One that stops or raises is a line that fails."""
     try:
@@ -157,10 +181,16 @@ def attempt(step, *args) -> bool:
     return False
 
 
-def session(port: int) -> None:
-    """Be one visitor of the gateway at `port`, with an address of its own: a visitor has two sessions a day."""
+def session(port: int, hold: float = 0.0, ends: str = "end") -> None:
+    """Be one visitor of the gateway at `port`, with an address of its own: a visitor has two sessions a day. With
+    `hold` its microphone sends in bursts that long, and the session must end with `ends`."""
     address = f"198.18.{random.randrange(256)}.{random.randrange(1, 255)}"  # of the range for benchmarks
-    smoke_deploy.visit(f"http://127.0.0.1:{port}", ORIGIN, smoke_deploy.DUMMY, SECONDS, address)
+    smoke_deploy.visit(f"http://127.0.0.1:{port}", ORIGIN, smoke_deploy.DUMMY, SECONDS, address, hold, ends)
+
+
+def pinged(seen: dict) -> None:
+    text = f"{seen['pings']} requests of the gateway reached the worker while it held the conversation"
+    smoke_deploy.check(seen["pings"] >= 2, f"{text} (one at its start, then one every {gateway.PING_S:.0f} s)")
 
 
 def probe(port: int) -> None:
@@ -168,11 +198,13 @@ def probe(port: int) -> None:
     smoke_deploy.check(status == 200, f"a request without X-Forwarded-For, as the probe sends one, gets {status}")
 
 
-def stack() -> None:
-    """Serve the worker and two gateways: one that reaches the worker straight, one through the slow way."""
+def stack(seen: dict) -> None:
+    """Serve the worker and two gateways: one that reaches the worker straight, one through the slow way. The
+    worker counts in `seen` the requests of a gateway that holds a conversation there."""
     environ = settings(os.environ)
     price = locks.usd_per_second(json.loads(Path(LOCKS, "prices.json").read_text(encoding="utf-8")), None, 1, 1)
-    serve(worker_app(FakeEngine(), "none", str), WORKER, lifespan="off", ws_max_size=MAX_CONTROL_BYTES)
+    worker = counted(worker_app(FakeEngine(), "none", str), seen)
+    serve(worker, WORKER, lifespan="off", ws_max_size=MAX_CONTROL_BYTES)
     slow(SLOW_WORKER, WORKER, DELAY_S)
     for port, worker in ((GATEWAY, WORKER), (SLOW_GATEWAY, SLOW_WORKER)):
         db = store.connect(environ["SAPLEX_LEDGER_DSN"])  # a connection each: a ledger takes one call at a time
@@ -182,17 +214,26 @@ def stack() -> None:
 
 def check() -> list:
     """Run the check in this process and return its lines."""
-    out = io.StringIO()
+    out, seen = io.StringIO(), {"open": 0, "pings": 0}
+    logged = gateway.log_to(
+        out, "      %(message)s"
+    )  # the end of each conversation, as the worker and the gateway saw it
     with contextlib.redirect_stdout(out):
         region, cloud = os.environ.get("MODAL_REGION", "unknown"), os.environ.get("MODAL_CLOUD_PROVIDER", "unknown")
         print(f"      the container runs in the region {region} of the cloud {cloud}")
         attempt(lambda: timings(store.connect(os.environ["SAPLEX_LEDGER_DSN"])))
-        if attempt(stack):  # without its servers a visitor would wait ten minutes for an answer
+        if attempt(stack, seen):  # without its servers a visitor would wait ten minutes for an answer
             print(f"      a session of {SECONDS:.0f} s, the worker reached straight:")
             attempt(session, GATEWAY)
+            attempt(pinged, seen)
             attempt(probe, GATEWAY)
             print(f"      a session of {SECONDS:.0f} s, {1000 * DELAY_S:.0f} ms on each way to the worker and back:")
             attempt(session, SLOW_GATEWAY)
+            print(f"      a session of {SECONDS:.0f} s, the microphone in bursts of {BURST_S:.2f} s: inside the slack")
+            attempt(session, GATEWAY, BURST_S)
+            print(f"      a session with the microphone in bursts of {LONG_BURST_S:.2f} s: `stale` is its end")
+            attempt(session, GATEWAY, LONG_BURST_S, "stale")
+    logging.getLogger("saplex").removeHandler(logged)
     return out.getvalue().splitlines()
 
 

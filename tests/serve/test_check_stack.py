@@ -6,6 +6,7 @@ replaced by functions that note their arguments; the way with a delay runs on th
 
 import asyncio
 import importlib
+import logging
 import sqlite3
 import sys
 import types
@@ -65,6 +66,8 @@ def script(monkeypatch):
     sys.modules.pop("check_stack", None)
     yield importlib.import_module("check_stack")
     sys.modules.pop("check_stack", None)
+    for name in ("saplex.serve.gateway", "saplex.serve.relay"):  # a check has made their lines at INFO its own
+        logging.getLogger(name).setLevel(logging.NOTSET)
 
 
 def test_the_app_is_one_plain_function_on_a_cpu_with_the_secret_of_the_demo(script):
@@ -190,26 +193,48 @@ class Steps:
         )
         monkeypatch.setattr(script.smoke_deploy, "visit", self.visit)
         monkeypatch.setattr(script.smoke_deploy, "ask", lambda method, url, headers: (200, None))
+        monkeypatch.setattr(script, "worker_app", lambda *args: self.worker)
+
+    async def worker(self, scope, receive, send):
+        """A worker during whose conversation the gateway asks it twice by HTTP."""
+        if scope["type"] == "websocket":
+            for _ in range(2):
+                await self.served[0][0]({"type": "http"}, receive, send)
 
     def visit(self, *args):
         self.visits.append(args)
         if self.fail and len(self.visits) == 1:
             raise self.fail
-        print("ok    the relay closed the session with the reason end")
+        for kind in ("http", "websocket", "http"):  # the worker is also asked before and after a conversation
+            asyncio.run(self.served[0][0]({"type": kind}, None, None))
+        logging.getLogger("saplex.serve.relay").info("conversation: %s after 40.0 s", args[-1])
+        logging.getLogger("saplex.serve.admission").info("lease a-lease-id ended")
+        print(f"ok    the relay closed the session with the reason {args[-1]}")
 
 
-def test_check_serves_the_stack_on_the_loopback_interface_and_visits_it_twice(script, monkeypatch, tmp_path):
+def test_check_serves_the_stack_on_the_loopback_interface_and_visits_it_four_times(script, monkeypatch, tmp_path):
     steps = Steps(script, monkeypatch, tmp_path)
     assert script.check() == [
         "      the container runs in the region ap-northeast-1 of the cloud unknown",
         "      the ledger: slot_epoch takes 0 ms (median of 5)",
         "      the ledger: reap takes 0 ms (median of 5)",
-        "      a session of 20 s, the worker reached straight:",
+        "      a session of 40 s, the worker reached straight:",
+        "      conversation: end after 40.0 s",  # the line of the log of the worker, and none that names a lease
         "ok    the relay closed the session with the reason end",
+        "ok    2 requests of the gateway reached the worker while it held the conversation"
+        " (one at its start, then one every 30 s)",
         "ok    a request without X-Forwarded-For, as the probe sends one, gets 200",
-        "      a session of 20 s, 150 ms on each way to the worker and back:",
+        "      a session of 40 s, 150 ms on each way to the worker and back:",
+        "      conversation: end after 40.0 s",
         "ok    the relay closed the session with the reason end",
+        "      a session of 40 s, the microphone in bursts of 0.24 s: inside the slack",
+        "      conversation: end after 40.0 s",
+        "ok    the relay closed the session with the reason end",
+        "      a session with the microphone in bursts of 0.50 s: `stale` is its end",
+        "      conversation: stale after 40.0 s",
+        "ok    the relay closed the session with the reason stale",
     ]
+    assert logging.getLogger("saplex").handlers == []  # the log of the package is the check's only while it runs
     # The worker, and a gateway for each way to it: straight, and through the port that is 150 ms late.
     limit = {"ws_max_size": 1024}
     assert [(port, how) for _, port, how in steps.served] == [
@@ -225,10 +250,16 @@ def test_check_serves_the_stack_on_the_loopback_interface_and_visits_it_twice(sc
     assert (straight, late, cold_s) == ("http://127.0.0.1:8001", "http://127.0.0.1:8002", 60)
     assert environ == script.settings(SECRETS) and 3600 * price == pytest.approx(0.0553, abs=0.0001)
     assert steps.asked == 3 * [SECRETS["SAPLEX_LEDGER_DSN"]]  # the timings, and a connection for each gateway
-    # Each visit has an address of its own, the test token of the bot check and the origin of the check.
-    (first, second) = steps.visits
-    assert first[:4] == ("http://127.0.0.1:8003", "https://check-stack.invalid", "XXXX.DUMMY.TOKEN.XXXX", 20.0)
-    assert second[0] == "http://127.0.0.1:8004" and first[4].startswith("198.18.") and second[4].startswith("198.18.")
+    # Each visit has an address of its own, the test token of the bot check and the origin of the check. The third
+    # and the fourth send in bursts: three frames at a time, and more than the relay keeps.
+    assert [visit[:4] for visit in steps.visits] == [
+        (f"http://127.0.0.1:{port}", "https://check-stack.invalid", "XXXX.DUMMY.TOKEN.XXXX", 40.0)
+        for port in (8003, 8004, 8003, 8003)
+    ]
+    assert len({visit[4] for visit in steps.visits}) == 4 and all(
+        visit[4].startswith("198.18.") for visit in steps.visits
+    )
+    assert [visit[5:] for visit in steps.visits] == [(0.0, "end"), (0.0, "end"), (0.24, "end"), (0.5, "stale")]
 
 
 @pytest.mark.parametrize(
@@ -247,12 +278,14 @@ def test_a_step_that_stops_or_raises_is_a_line_that_fails_and_the_steps_after_it
     steps = Steps(script, monkeypatch, tmp_path, visit=error)
     lines = script.check()
     assert lines[4].startswith(line or str(error)) and "a-password" not in "\n".join(lines)
-    assert lines[5:] == [
+    assert lines[5:9] == [
+        "FAIL  0 requests of the gateway reached the worker while it held the conversation"
+        " (one at its start, then one every 30 s)",
         "ok    a request without X-Forwarded-For, as the probe sends one, gets 200",
-        "      a session of 20 s, 150 ms on each way to the worker and back:",
-        "ok    the relay closed the session with the reason end",
+        "      a session of 40 s, 150 ms on each way to the worker and back:",
+        "      conversation: end after 40.0 s",
     ]
-    assert len(steps.visits) == 2
+    assert len(steps.visits) == 4
 
 
 def test_a_stack_that_does_not_start_is_one_line_and_nobody_visits_it(script, monkeypatch, tmp_path):
