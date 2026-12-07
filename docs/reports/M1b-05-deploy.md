@@ -16,8 +16,8 @@ the checks and the measured cold start of the baseline, is **open** until that s
 flowchart LR
     V[Visitor's browser<br/>static page + Turnstile widget] -->|"HTTPS POST/GET /api/session<br/>WSS /ws, ticket in hello"| GW
     subgraph M[Modal app saplex-demo]
-        GW["Server Gateway, public<br/>1 core, 1 GiB, at most 1 container<br/>admission + relay + RemoteEngine"]
-        WK["Server Worker, proxy token only<br/>at most 1 container, ends 180 s after its last request<br/>fake: 1 core, 1 GiB / baseline: A10, 4 cores, 16 GiB"]
+        GW["Server Gateway, public<br/>1 core, 1 GiB, at most 1 container<br/>admission + front of the relay"]
+        WK["Server Worker, proxy token only<br/>the conversation beside the engine<br/>at most 1 container, ends 180 s after its last request<br/>fake: 1 core, 1 GiB / baseline: A10, 4 cores, 16 GiB"]
         VOL[(Volume saplex-models<br/>read-only)]
         GW -->|"GET (warm) and one WSS per conversation<br/>Modal-Key, Modal-Secret"| WK
         WK --- VOL
@@ -29,13 +29,14 @@ flowchart LR
 | Part | File | What it is |
 |---|---|---|
 | Modal app | `src/saplex/serve/cloud_app.py` | the two Servers and their images; the only module that imports `modal` |
-| Gateway | `src/saplex/serve/gateway.py` | `build(...)`: admission, relay, `warm`, bot check, opening hours, cost, sweep |
-| Worker link | `src/saplex/serve/engines/remote.py` | `worker_app` in the worker, `RemoteEngine` in the relay |
+| Gateway | `src/saplex/serve/gateway.py` | `build(...)`: admission, the front of the relay, `warm`, bot check, opening hours, cost, sweep |
+| Worker link | `src/saplex/serve/worker.py`, `gateway.forward` | `worker_app` holds the conversation in the worker; the gateway passes the messages on both ways (decision 0061) |
 | Store | `src/saplex/serve/store.py` | the ledger on PostgreSQL through psycopg |
-| Checks | `scripts/smoke_deploy.py` | `worker` and `visit`, run from outside |
+| Checks | `scripts/smoke_deploy.py`, `scripts/check_stack.py` | `worker` and `visit`, run from outside; the stack in one container, without a deployment |
 
 Design and reasons: `docs/spec/07-serving.md` ("Deployment", "Worker link"),
-`docs/decisions/0012-demo-on-modal-servers.md` (two Modal Servers instead of a web function or a sandbox) and
+`docs/decisions/0012-demo-on-modal-servers.md` (two Modal Servers instead of a web function or a sandbox),
+`docs/decisions/0061-relay-beside-the-engine.md` (the conversation in the worker, after the session of 2026-12-07) and
 `docs/decisions/0003-ledger-store.md` (the store: a proposal that waits for the owner).
 
 ## Settings and secrets, by name
@@ -91,6 +92,20 @@ Together the three runs are billed $0.0034 (`modal billing report --for today --
 Nothing was deployed, no address was opened, no GPU was requested. After the runs `modal app list` shows the three
 check apps as stopped and no app `saplex-demo`, and `modal container list` is empty.
 
+### Before the next session: `scripts/check_stack.py`
+
+```
+MODAL_PROFILE=saplex-demo modal run scripts/check_stack.py
+```
+
+One plain function on one core, about two minutes, under a cent; nothing is deployed and nothing is reached from
+outside. In its container: the region, the median time of `slot_epoch` and of `reap` on the real store, then the
+worker (fake engine) and the gateway on the loopback interface with the real store and Turnstile's test key, the
+visit of `smoke_deploy.py visit` for 20 s, a request without `X-Forwarded-For`, and the visit again with 150 ms
+on each way between the gateway and the worker. Every `ok`/`FAIL` line is printed; each visit books a cent in the
+ledger (the day of the fake engine has 6). On the loopback interface of a laptop, with SQLite (2026-12-07): every
+line `ok`; a packet came 6 ms after its frame straight and 305 ms with the slow way, both sessions `closed{end}`.
+
 ## What only a deployment can show
 
 Modal's documentation does not state these, or they were derived and not seen. No code depends on them silently:
@@ -99,18 +114,18 @@ each has a line in the smoke script or a visible failure.
 | # | Open | Seen in | If it is not so |
 |---|---|---|---|
 | U1 | The workspace may deploy a Server (`@app.server`, client 1.7.0) [Unverified] | step 7 | `modal deploy` fails; stop |
-| U2 | A WebSocket handshake with a Proxy Token passes the proxy of a Server [Unverified] | `worker`, last line | stop: no other variant is built. A Server with Sticky Sessions is the documented route for a WebSocket and is tried first, then the sandbox with a connect token (decision 0012) |
+| U2 | A WebSocket handshake with a Proxy Token passes the proxy of a Server (seen on 2026-12-07: `visit` got `ready` and 10 frames back through it) | `worker`, last three lines | stop: no other variant is built. A Server with Sticky Sessions is the documented route for a WebSocket and is tried first, then the sandbox with a connect token (decision 0012) |
 | U3 | A refused request starts no container (documented: "will not contribute to autoscaler accounting") | `worker`, lines 1 to 4 | stop: the worker must not stay deployed |
-| U4 | The proxy names the visitor in `x-forwarded-for`, last entry [Derived] | `visit`, which sends a made-up entry of its own, and the count of visitor hashes after visits from two networks (step 8) | without the header every POST fails with 500 and the log names the headers that came: set `SAPLEX_CLIENT_HEADER`, deploy again. With a count of 1 the entry of the visitor wins: stop, and take the gateway down until `SAPLEX_CLIENT_HEADER` names a header that a visitor cannot set |
+| U4 | The proxy names the visitor in `x-forwarded-for`, last entry [Derived] | `visit`, which sends a made-up entry of its own, and the count of visitor hashes after visits from two networks (step 8) | without the header every POST is answered with 200 and an empty body, and `visit` stops with `answered with 200 None`: set `SAPLEX_CLIENT_HEADER` to the header that the proxy sends, deploy again. With a count of 1 the entry of the visitor wins: stop, and take the gateway down until `SAPLEX_CLIENT_HEADER` names a header that a visitor cannot set |
 | U5 | The gateway finds the address of the worker by name from inside its container [Unverified] | `visit` gets past its first line | the gateway does not start (503 for good); the log shows the error |
 | U6 | A connection of more than 150 s lives through both proxies [Unverified] | `visit` speaks for 160 s | the session ends early with a close that has no `closed` |
 | U7 | A gateway without a container answers 503 until it has one (documented) | `visit`, "POST /api/session is answered after ... s" | - |
 | U8 | The store: the pooled address works with `prepare_threshold=None`; how long a sleeping database takes to wake [Unverified] | step 3, and "a transaction of the ledger adds ... ms" | use the direct address |
 | U9 | The cold start of the baseline, and whether 180 s (`cold_s`) cover it; the first use of an image took 167 s longer in M1b-02 | step 10 | raise `cold_s` in `cloud_app.ENGINES`; a lease then reserves more |
-| U10 | The baseline in this arrangement: uvicorn and the engine in one thread next to the main thread of the container | `worker --engine llm-jp-moshi-v1`: 50 steps, median near 48 ms plus the round trip | - |
+| U10 | The baseline in this arrangement: uvicorn and the engine in one thread next to the main thread of the container | `worker`: 4 s of audio back, a packet some 50 ms (a step) and the way there and back after its frame | - |
 | U11 | Memory: the host asks for 16 GiB and the process peaked at 18.9 GiB in M1b-02 | the bill of step 12 | ask for 20 GiB (`GIB` in `cloud_app.ENGINES`; $0.03 an hour) |
 | U12 | A deploy with `--strategy recreate` and without `SAPLEX_OPEN` leaves no container of the earlier, open deployment that answers [Unverified] | the two checks after the deploy of step 9, and again in step 11 | `modal app stop saplex-demo -y`, then deploy again |
-| U13 | A new workspace accepts a monthly budget of $120 on its first day [Unverified] | step 1, way A | set the highest value that is offered and write it into "Results" |
+| U13 | A new workspace accepts a monthly budget of $120 on its first day (seen on 2026-12-07: $42.50 at most) | step 1, way A | set the highest value that is offered and write it into "Results" |
 
 ## The owner's session
 
@@ -160,6 +175,10 @@ choice is the owner's:
 
 Dashboard, Settings, Proxy Auth Tokens: create one. Its ID begins with `wk-` and its secret with `ws-`. They go
 into the Modal Secret (step 5) and into the shell that runs `worker` (step 8).
+
+Then switch the token on for the environment of the deployment: Settings, Proxy tokens, Manage, Environments,
+`main` on. A new token is accepted in no environment: until this is done the worker answers a request with the
+token with 401 (seen on 2026-12-07), `warm` logs `the worker answered 401` and a session stays `starting`.
 
 ### 3. The store
 
@@ -227,7 +246,10 @@ python scripts/smoke_deploy.py visit "$GATEWAY" --origin http://localhost:8080
 ```
 
 `worker` wants a worker without a container: run it first, or 4 minutes after anything else touched the worker.
-Every line must begin with `ok`. Copy the lines into "Results".
+Every line must begin with `ok`. Copy the lines into "Results". After the refusals and the cold start, `worker`
+speaks to the worker as the gateway does: `ready`, 4 s of a tone in real time, the audio back, `closed{end}`.
+Both commands print how long after its frame a packet of the answer came: the way there and back, which delays a
+session and no longer ends it with `stale`. A first request with the token that is answered with 401: step 2.
 
 For U4, run `visit` once more from another network (a phone as hotspot) and count the visitors that the ledger saw:
 `SELECT COUNT(DISTINCT visitor_hash) FROM lease` in the SQL console of the store must give 2. `visit` sends
@@ -263,7 +285,7 @@ Once both hold, nothing but a request with the proxy token can start the GPU. Th
 ### 10. The cold start of the baseline, three times
 
 ```
-python scripts/smoke_deploy.py worker "$WORKER" --engine llm-jp-moshi-v1
+python scripts/smoke_deploy.py worker "$WORKER"
 modal app logs saplex-demo | grep "cold start"
 ```
 
@@ -338,31 +360,39 @@ and the two checks of step 9 (U12). A running conversation ends within its 180 s
 
 ## Results
 
-To be filled by the owner's session.
-
 | Date (UTC) | Workspace way (A or B) | Client | Store | Commit deployed |
 |---|---|---|---|---|
-| | | | | |
+| 2026-12-07 | A: workspace `s4piru-demo`, profile `saplex-demo`, usage limit $42.50 (the most it offered, U13) | 1.7.0 | Neon free plan, AWS us-east-1, pooled address | `ee7596e`; Servers at `*.us-east.modal.direct` |
 
-Checks with the fake engine (step 8):
+Checks with the fake engine (step 8). "Seen" is the session of 2026-12-07 on `ee7596e`, which stopped here; the
+causes are fixed on this branch since (decision 0061) and the next session fills the column again.
 
-| Check | Expected | Seen |
+| Check | Expected | Seen on 2026-12-07 |
 |---|---|---|
-| request without a token | 401 | |
-| WebSocket handshake without a token | 401 | |
-| containers started by them | 0 | |
-| first request with the token | 503 | |
-| conversation over a WebSocket with the token (U2) | 50 steps | |
-| `visit`: POST answered after | some seconds if the gateway was cold | |
-| `visit`: a transaction adds | ms | |
-| `visit`: 160 s up, audio back, reason | about 160 s, `end` | |
-| `visit`: lease in the ledger | settled, 1 cent | |
-| visitor hashes after visits from two networks (U4) | 2 | |
-| after the deploy of step 9: containers listed, answer to the `curl` (U12) | none, `{"reason": "origin"} 403` | |
+| deploy of two Servers (U1) | deployed | ok, in 9.4 s |
+| request without a token | 401 | 401 |
+| WebSocket handshake without a token | 401 | 401 |
+| containers started by them | 0 | 0 |
+| first request with the token | 503 | 401: the token was switched on for no environment (step 2); `worker` was not run again |
+| conversation with the token (U2) | `ready`, 4 s back, `end` | not run with `worker`; `visit` got 10 frames through it |
+| `visit`: POST answered after | some seconds if the gateway was cold | 8.5 s; ready at 268.2 s (the token was fixed during it) |
+| `visit`: a transaction adds | ms | 662.3 ms (U8) |
+| `visit`: 160 s up, audio back, reason | about 160 s, `end` | 0.8 s back in 10 packets, `stale` |
+| `visit`: lease in the ledger | settled, 1 cent | settled, 1 cent |
+| the page of #37 in Chrome, fake engine | a session | connects, then ends with the text of `stale` |
+| log of the gateway | no error | a 500 every 10 s: the probe of the provider, without `x-forwarded-for` (19 times) |
+| visitor hashes after visits from two networks (U4) | 2 | not run |
+| after the deploy of step 9: containers listed, answer to the `curl` (U12) | none, `{"reason": "origin"} 403` | not run |
+
+`scripts/check_stack.py` on Modal, before the next session:
+
+| Date (UTC) | Region | `slot_epoch` / `reap` (ms) | Straight: packet after its frame (ms), reason | 150 ms each way: the same | Probe |
+|---|---|---|---|---|---|
+| | | | | | |
 
 Cold start of the baseline (step 10):
 
-| Run | Script: s to the first 200 | Log: weights verified at (s) | Log: engine open at (s) | Steps: median / slowest (ms) |
+| Run | Script: s to the first 200 | Log: weights verified at (s) | Log: engine open at (s) | A packet after its frame: median / latest (ms) |
 |---|---|---|---|---|
 | 1 (first use of the image) | | | | |
 | 2 | | | | |
@@ -372,7 +402,7 @@ Bill (step 12):
 
 | Read at (UTC) | GPU | CPU | Memory | Other | Total USD |
 |---|---|---|---|---|---|
-| | | | | | |
+| 2026-12-07, dashboard, app stopped at about 14:22 | | | | | 0.01 |
 
 ## What this changes in the specs
 
@@ -384,6 +414,8 @@ measured value, and decisions 0003 and 0012 get their final status.
 ## What remains unknown
 
 - Everything in "What only a deployment can show".
-- What a round trip between gateway and worker costs per frame, and what a visitor in Japan hears: M1b-07.
-- Whether the relay should move next to the engine: decided by the numbers of M1b-07. "A transaction adds ... ms"
-  above is what the relay waits on its loop, twice when a session starts and twice when it ends.
+- What the way between gateway and worker adds to the delay of a session, and what a visitor in Japan hears:
+  the smoke lines of the next session, then M1b-07.
+- Why a transaction takes 662 ms with the store and the Servers both in us-east: `check_stack.py` prints the
+  region of its container and the two medians. The relay waits for the ledger in threads now, twice when a
+  session starts (before `ready`) and twice when it ends (before `closed`).

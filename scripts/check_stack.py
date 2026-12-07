@@ -1,5 +1,5 @@
 """Check the stack of the demo inside one container of the provider, without a deployment
-(docs/reports/M1b-05-deploy.md, "Check without a deployment").
+(docs/reports/M1b-05-deploy.md, "Before the next session").
 
     MODAL_PROFILE=saplex-demo modal run scripts/check_stack.py
 
