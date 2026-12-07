@@ -13,6 +13,11 @@
     modal run --detach scripts/train_thinker.py::answer --start M2-05/<run id> --data M1-10/<run id>,...
     modal run --detach scripts/train_thinker.py::pauses --start M2-06/<run id> --data M1-10/<run id>,...
 
+`reazonspeech` reads `--count` archives of ReazonSpeech (the subset `medium`, `saplex.cloud.reazon`) from the
+archive `--first` on and keeps, below `<task>/<run id>/` on the volume of the runs, the Mimi codes and the sentences
+of their clips of at most 12 s as windows of stage 1a (`train --stage 1a --data ...,<task>/<run id>`). The audio
+stays in the container.
+
 `windows` downloads the archive of Common Voice once more and keeps, below `windows/<run id>/` on the private data
 volume, the Mimi codes and the sentences of clips heard one after the other (`saplex.cloud.commonvoice.windows`),
 and those of the clips of the probe as the test set; `--skip N` leaves out the first N windows of the seed, which
@@ -448,6 +453,80 @@ def train_job(
     return result
 
 
+@app.function(
+    image=codec,
+    gpu="L4",
+    cpu=4,
+    memory=1024 * 24,
+    retries=0,
+    timeout=600,
+    volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs},
+)
+def reazon_job(run_id: str, deadline: float, first: int, count: int) -> dict:
+    import numpy as np
+    import soundfile
+    import soxr
+    from moshi.models import loaders
+
+    from saplex.cloud import reazon
+
+    began = time.time()
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    out.mkdir(parents=True, exist_ok=True)
+    file = volume.snapshot(encode.REPO) / encode.FILE
+    volume.verify("/root/locks/models.json", {"of the codec": {str(file.relative_to(volume.MOUNT))}.__contains__})
+    mimi = loaders.get_mimi(str(file), device="cuda")
+    mimi.set_num_codebooks(encode.CODEBOOKS)
+    pool, folder = ThreadPoolExecutor(4), Path(tempfile.mkdtemp())
+    reazon.fetch(reazon.TABLE, folder / "table.tsv")
+    texts = reazon.sentences((folder / "table.tsv").read_text(encoding="utf-8"))
+
+    def wave(blob):
+        """The clip `blob` at the rate of the codec, filled up to whole frames."""
+        samples, rate = soundfile.read(io.BytesIO(blob), dtype="float32", always_2d=True)
+        heard = soxr.resample(samples.mean(axis=1), rate, encode.RATE)
+        return np.pad(heard, (0, -len(heard) % encode.SAMPLES))
+
+    longest = commonvoice.CLIP_MS * encode.RATE // 1000
+    for number in range(first, first + count):
+        part = out / f"part-{number:03x}.npz"
+        if part.exists():  # of a start that the provider took away
+            continue
+        volume.check_deadline(deadline)
+        reazon.fetch(reazon.shard(number), folder / "shard.tar")
+        # The longest go first into the codec, so the clips of one call are of one length.
+        found = sorted(reazon.clips(folder / "shard.tar", texts), key=lambda clip: -len(clip[1]))
+        names, codes = [], []
+        for at in range(0, len(found), 4 * BATCH):
+            rows = found[at : at + 4 * BATCH]
+            waves = list(pool.map(wave, [blob for _, blob in rows]))
+            short = [row for row, heard in enumerate(waves) if 0 < len(heard) <= longest]
+            if short:
+                codes += encode.encode_many(mimi, [waves[row] for row in short], "cuda")
+                names += [rows[row][0] for row in short]
+        part.with_suffix(".json").write_text(json.dumps([texts[name] for name in names], ensure_ascii=False), "utf-8")
+        np.savez(part, codes=np.concatenate(codes), ends=np.cumsum([len(one) for one in codes]))
+        runs.commit()
+        print(f"archive {number:03x}: {len(names)} of {len(found)} clips after {time.time() - began:.0f} s")
+    kept = sorted(out.glob("part-*.npz"))
+    stored = [np.load(part) for part in kept]
+    ends = np.cumsum(np.concatenate([np.diff(one["ends"], prepend=0) for one in stored]))
+    np.savez(out / "train.npz", codes=np.concatenate([one["codes"] for one in stored]), ends=ends)
+    said = [text for part in kept for text in json.loads(part.with_suffix(".json").read_text(encoding="utf-8"))]
+    (out / "train.json").write_text(json.dumps(said, ensure_ascii=False), encoding="utf-8")
+    for part in kept:
+        part.unlink()
+        part.with_suffix(".json").unlink()
+    runs.commit()
+    return {
+        "run": run_id,
+        "archives": [first, first + count],
+        "clips": len(said),
+        "hours": int(ends[-1]) * 0.08 / 3600,
+        "seconds": time.time() - began,
+    }
+
+
 @app.function(gpu="H200", **HOST)
 def hear_job(run_id: str, deadline: float, start: str, where: str, excluded: list) -> dict:
     began = time.time()
@@ -772,6 +851,15 @@ def train(
     print(f"last line of the log: {result['log']}; {result['allocated'] / 2**30:.1f} GiB of the GPU")
     if "pause" in result:
         print(f"on the {result['examples']} examples: pauses {result['pause']}, word pieces {result['piece']}")
+
+
+@app.local_entrypoint()
+def reazonspeech(first: int = 0, count: int = 29, minutes: int = 180):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    print(f"run {run_id} on L4: at most ${60 * minutes * usd('L4', 4, 24):.2f} at list price")
+    job = reazon_job.with_options(timeout=60 * minutes)
+    result = job.spawn(run_id, time.time() + 60 * minutes, first, count).get()
+    print(f"{result}, ${result['seconds'] * usd('L4', 4, 24):.2f}")
 
 
 @app.local_entrypoint()
