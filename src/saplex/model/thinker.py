@@ -20,7 +20,7 @@ GROUPS = {
     "rows": ("pin", "pout"),
 }
 STAGES = {  # what a stage trains (spec 04, "Stages")
-    "1a": ("adapter",),
+    "1a": ("adapter", "lora"),
     "1b": ("adapter",),
     "2": ("lora", "rows"),
     "3a": ("lora", "rows"),

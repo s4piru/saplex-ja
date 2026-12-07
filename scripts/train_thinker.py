@@ -118,17 +118,18 @@ def turn_parts(tok, persona) -> tuple[list[int], list[int]]:
     return tok(thinker_data.HEAD.format(persona)).input_ids, tok(thinker_data.TAIL).input_ids
 
 
-def ear(folder, name, tok, longest=0):
-    """The windows `name` of the folder `folder` as examples of stage 1a: their sentences, and a function from the
-    number of a window to its example; without `written`, to the prompt that its transcript follows. With
-    `longest`, only the windows of at most so many frames."""
+def ear(folders, name, tok, longest=0):
+    """The windows `name` of the folders `folders`, one after the other, as examples of stage 1a: their sentences,
+    and a function from the number of a window to its example; without `written`, to the prompt that its
+    transcript follows. With `longest`, only the windows of at most so many frames."""
     import numpy as np
 
     from saplex.train import thinker_data
 
-    texts = json.loads(Path(folder, f"{name}.json").read_text(encoding="utf-8"))
-    stored = np.load(Path(folder, f"{name}.npz"))
-    codes, ends = stored["codes"], stored["ends"].tolist()
+    texts = [text for folder in folders for text in json.loads(Path(folder, f"{name}.json").read_text("utf-8"))]
+    stored = [np.load(Path(folder, f"{name}.npz")) for folder in folders]
+    codes = np.concatenate([one["codes"] for one in stored])
+    ends = np.cumsum(np.concatenate([np.diff(one["ends"], prepend=0) for one in stored])).tolist()
     starts, head, tail = [0, *ends[:-1]], tok(EAR[0]).input_ids, tok(EAR[1]).input_ids
     kept = [at for at in range(len(texts)) if not longest or ends[at] - starts[at] <= longest]
 
@@ -428,7 +429,8 @@ def train_job(
     model, tok, extractor = loaded(False, start)
     records = [] if stage == "1a" else (dialogues if stage == "3b" else single_turns)(where.split(","), "train")
     state = {key: value.detach().clone() for key, value in trainable_state(model).items()}  # the reference of 3a, 3b
-    windows = Path(volume.RUNS_MOUNT if "/" in where else commonvoice.WINDOWS, where)  # of `turns`, or of `windows`
+    # Stage 1a: the folders of `turns` (on the volume of the runs) and of `windows`.
+    windows = [Path(volume.RUNS_MOUNT if "/" in one else commonvoice.WINDOWS, one) for one in where.split(",")]
     made = staged(stage, records, windows, tok, extractor, persona, settings, state)
     loaded_at = time.time()
     result = run(out, model, stage, settings, made, overfit, seed, deadline, runs.commit)
@@ -448,7 +450,7 @@ def hear_job(run_id: str, deadline: float, start: str, where: str, excluded: lis
     model, tok, extractor = loaded(False, start)
     folder, tokens = Path(commonvoice.WINDOWS, where), japanese.vocabulary()
     names = json.loads((folder / "names.json").read_text(encoding="utf-8"))
-    texts, example = ear(folder, "test", tok)
+    texts, example = ear([folder], "test", tok)
     kept, rows = [index for index, name in enumerate(names) if name not in excluded], []
     for at in range(0, len(kept), BATCH):
         volume.check_deadline(deadline)
@@ -663,12 +665,12 @@ def check_job() -> dict:
     records = [record(index) for index in range(4)]
     settings = {"steps": 2, "batch": 2, "accumulate": 2, "weights": [0.0, 0.3, 1.5, 1.0, 1.5, 1.5], "beta": 0.8}
     settings |= {"frames": 30}
-    rates = {"1a": {"adapter": 1e-4}, "1b": {"adapter": 1e-4}, "2": {"lora": 1e-4, "rows": 1e-3}}
+    rates = {"1a": {"adapter": 1e-4, "lora": 1e-4}, "1b": {"adapter": 1e-4}, "2": {"lora": 1e-4, "rows": 1e-3}}
     rates["3a"], rates["3b"] = rates["2"], rates["2"] | {"proj": 1e-4, "adapter": 1e-4}
     result = {}
     for stage in rates:
         state = {key: value.detach().clone() for key, value in trainable_state(model).items()}
-        made = staged(stage, records, folder, tok, extractor, "persona", settings, state)
+        made = staged(stage, records, [folder], tok, extractor, "persona", settings, state)
         out = folder / stage
         result[stage] = run(
             out, model, stage, settings | {"rates": rates[stage]}, made, 4, 0, time.time() + 600, lambda: None
@@ -677,7 +679,7 @@ def check_job() -> dict:
         before = {key: value.detach().clone() for key, value in trainable_state(model).items()}
         load_trainable(model, out / "model.pt")
         result[stage]["kept"] = all(torch.equal(value, before[key]) for key, value in trainable_state(model).items())
-    _, example = ear(folder, "test", tok)
+    _, example = ear([folder], "test", tok)
     waves = [0.1 * rng.standard_normal(16000 * (2 + index)).astype(np.float32) for index in range(2)]
     result["hear"] = heard_rows(model, tok, extractor, tokens, example, list(enumerate(waves)))
     head, tail = turn_parts(tok, "persona")

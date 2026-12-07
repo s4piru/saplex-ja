@@ -196,7 +196,7 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         path.stem: tomllib.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "configs/stages").glob("*.toml")
     }
     assert {stage: (s["steps"], s["batch"], s["accumulate"], s["rates"]) for stage, s in read.items()} == {
-        "1a": (6000, 4, 4, {"adapter": 1e-4}),
+        "1a": (6000, 4, 4, {"adapter": 1e-4, "lora": 1e-4}),
         "1b": (733, 8, 2, {"adapter": 1e-4}),
         "2": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
         "3a": (3375, 8, 1, {"lora": 1e-4, "rows": 1e-3}),  # the plan: 1,125 (decision 0049)
@@ -302,7 +302,7 @@ def test_stage_1a_reads_the_windows_and_their_sentences(script, tmp_path):
     codes = np.arange(8 * 9).reshape(9, 8)
     np.savez(tmp_path / "train.npz", codes=codes, ends=np.array([4, 9]))
     (tmp_path / "train.json").write_text(json.dumps(["6\n7", "8"]), encoding="utf-8")
-    texts, made, update = script.staged("1a", [], tmp_path, Tok(), None, "persona")
+    texts, made, update = script.staged("1a", [], [tmp_path], Tok(), None, "persona")
     assert texts == ["6\n7", "8"]
     assert update(model(), [thinker_data.batch([made(0), made(1)], PAD)]) > 0  # the NLL of the window
     assert made(0)["ids"].tolist() == [1, 2, 3, 0, 0, 0, 0, 4, 5, 6, 7] and made(0)["targets"][-3:].tolist() == [
@@ -311,10 +311,12 @@ def test_stage_1a_reads_the_windows_and_their_sentences(script, tmp_path):
         END,
     ]
     assert np.array_equal(made(1)["codes"][3:8], codes[4:]) and made(1)["targets"][-2:].tolist() == [8, END]
-    prompt = script.ear(tmp_path, "train", Tok())[1](1, written=False)
+    prompt = script.ear([tmp_path], "train", Tok())[1](1, written=False)
     assert prompt["ids"].tolist() == [1, 2, 3, 0, 0, 0, 0, 0, 4, 5] and prompt["targets"][-1] == END
-    short, made, _ = script.staged("1a", [], tmp_path, Tok(), None, "persona", {"longest": 4})
+    short, made, _ = script.staged("1a", [], [tmp_path], Tok(), None, "persona", {"longest": 4})
     assert short == ["6\n7"] and made(0)["targets"][-3:].tolist() == [6, 7, END]
+    both, made = script.ear([tmp_path, tmp_path], "train", Tok())  # two folders, one after the other
+    assert both == texts * 2 and np.array_equal(made(3)["codes"][3:8], codes[4:]) and len(made(2)["codes"]) == 11
 
 
 def test_stage_1b_distils_the_thinkers_own_ear_at_the_answer(script, tmp_path, monkeypatch):
@@ -416,7 +418,13 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
     )
     monkeypatch.setattr(script, "train_job", job)
     script.train.info.raw_f(stage="1a", data="w", scale=10.0, longest=150, minutes=5)
-    assert job.asked[1][3] == {"steps": 6000, "batch": 4, "accumulate": 4, "rates": {"adapter": 1e-3}, "longest": 150}
+    assert job.asked[1][3] == {
+        "steps": 6000,
+        "batch": 4,
+        "accumulate": 4,
+        "rates": {"adapter": 1e-3, "lora": 1e-3},
+        "longest": 150,
+    }
     job.asked.clear()
     capsys.readouterr()
     script.train.info.raw_f(stage="2", data="M1-10/a,M1-10/b", start="M2-05/run", overfit=32, steps=300, minutes=30)
