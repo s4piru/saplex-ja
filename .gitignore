@@ -8,7 +8,8 @@ __pycache__/
 *.pt
 *.wav
 *.flac
-data/
+data/*
+!data/talker_canon_ja.json
 !configs/data/
 checkpoints/
 outputs/

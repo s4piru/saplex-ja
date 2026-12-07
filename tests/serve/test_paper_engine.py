@@ -226,7 +226,10 @@ def test_pack_writes_the_files_that_a_profile_names(tmp_path, torch):
     phases = [tmp_path / "warmup.pt", tmp_path / "main.pt"]
     out = tmp_path / "out"
     prompt = "<|im_start|>system\nサプです。<|im_end|>\n"
-    files = paper_ja.pack(out, tmp_path / "thinker.pt", phases, prefix, prompt, tmp_path / "talker.yaml")
+    table = {"c1": {"7": ["curly", 8]}, "space": {}, "punct": []}
+    (tmp_path / "canon.json").write_text(json.dumps(table), encoding="utf-8")
+    config = tmp_path / "talker.yaml"
+    files = paper_ja.pack(out, tmp_path / "thinker.pt", phases, prefix, prompt, config, tmp_path / "canon.json")
 
     names = [
         "checkpoints/talker/model.safetensors",
@@ -241,4 +244,4 @@ def test_pack_writes_the_files_that_a_profile_names(tmp_path, torch):
     persona = (out / names[2]).read_text(encoding="utf-8")
     assert persona == "<|im_start|>system\nサプです。<|im_end|>\n"
     assert np.load(out / names[5]).shape == (3, 8) and np.load(out / names[6]).tolist() == [7, 8, 9]
-    assert json.loads((out / names[3]).read_text()) == {"c1": {}, "space": {}, "punct": []}
+    assert json.loads((out / names[3]).read_text()) == table

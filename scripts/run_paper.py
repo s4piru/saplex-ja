@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TASK = os.environ.get("SAPLEX_TASK", "M2-07")
 GPU, CORES, GIB = "H200", (8, 24), (128, 192)  # the host of the authors' demo (scripts/run_upstream.py)
 BANK = "/configs/backchannels.json"  # the user's backchannels of E5
+CANON = "/data/talker_canon_ja.json"  # the table of the talker's canonicalizer
 REVISION = "import json; print(json.load(open('/locks/code.json'))['third_party/awaken']['revision'])"
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
@@ -54,6 +55,7 @@ image = (
     .add_local_dir(ROOT / "configs" / "serve", "/configs/serve")
     .add_local_file(ROOT / "configs" / "persona_ja.txt", "/configs/persona_ja.txt")
     .add_local_file(ROOT / "configs" / "backchannels.json", BANK)
+    .add_local_file(ROOT / "data" / "talker_canon_ja.json", CANON)
 )
 # The extras `align` (the recognizer) and `text` (the dictionary behind the kana) of pyproject.toml.
 ears = (
@@ -72,7 +74,7 @@ machine = {"gpu": GPU, "cpu": CORES, "memory": tuple(1024 * gib for gib in GIB),
 def pack_job(run_id: str, deadline: float, thinker: str, talker: str, voices: str) -> dict:
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     files = paper.pack_models(
-        out, thinker, talker, voices, "/configs/persona_ja.txt", "/configs/serve/talker_ja.yaml", deadline
+        out, thinker, talker, voices, "/configs/persona_ja.txt", "/configs/serve/talker_ja.yaml", CANON, deadline
     )
     runs.commit()
     return {str(out / name): md5 for name, md5 in files.items()}

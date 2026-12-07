@@ -53,6 +53,48 @@ def test_an_example_pairs_fed_and_codes_frame_by_frame_behind_the_prefix():
         talker_data.example(DIALOGUE, {"fed": [SPEC.pad] * 60, "codes": np.zeros((60, 8))}, 0, SPEC)
 
 
+def test_jitter_moves_a_group_with_its_epad_by_one_or_two_frames_where_pad_gives_the_room():
+    pad, epad, groups = SPEC.pad, SPEC.epad, [[5, 6], [7], [8, 9, 10]]
+    fed = [SPEC.ss, pad, SPEC.se, epad, 5, 6, pad, pad, pad, epad, 7, pad, pad, pad, epad, 8, 9, 10, epad, 11, SPEC.ss]
+    control, moved = {pad, epad, SPEC.ss, SPEC.se}, set()
+    for seed in range(40):
+        new = talker_data.jitter(fed, np.random.default_rng(seed), SPEC)
+        assert len(new) == len(fed) and [t for t in new if t != pad] == [t for t in fed if t != pad]
+        assert new[:6] == fed[:6] and new[-1] == SPEC.ss  # the first group stays behind its SE
+        for group in groups[1:]:
+            old, at = fed.index(group[0]), new.index(group[0])
+            assert abs(at - old) <= 2 and new[at - 1] == epad and new[at : at + len(group)] == group
+            moved.add((group[0], at - old))
+        words = [frame for frame, token in enumerate(new) if token not in control]
+        assert all(new[a + 1] in control for a, b in zip(words, words[1:], strict=False) if b - a > 1)
+    assert {move for _, move in moved} == {-2, -1, 0, 1, 2}  # 0: the group before took the room
+    assert talker_data.jitter([SPEC.se, epad, 5, epad, 6, SPEC.ss], np.random.default_rng(0), SPEC)[2] == 5
+    # The last group of a turn stays before its SS, and a gap of 12 frames of PAD, the longest pause, does not grow.
+    end = [SPEC.se, epad, 5, pad, pad, epad, 6, SPEC.ss]
+    long = [SPEC.se, epad, 5, *[pad] * 12, epad, 6, pad, pad, epad, 7, SPEC.ss]
+    assert all(talker_data.jitter(end, np.random.default_rng(seed), SPEC) == end for seed in range(40))
+    # 6 moves earlier or stays: later, the gap before it would have 13 frames of PAD.
+    assert {talker_data.jitter(long, np.random.default_rng(seed), SPEC).index(6) for seed in range(40)} == {14, 15, 16}
+
+
+def test_a_longer_lead_pairs_a_token_with_the_codes_of_an_earlier_frame_and_a_shaken_batch_moves_groups():
+    plain, late = (talker_data.example(DIALOGUE, PREFIX, 2, SPEC, extra) for extra in (0, 2))
+    assert np.array_equal(plain["fed"], late["fed"]) and np.array_equal(plain["keep"], late["keep"])
+    assert late["codes"][0, 72:78].tolist() == [0, 1, 2, 3, 4, 5] and plain["codes"][0, 72:78].tolist() == [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+    ]
+    assert talker_data.example(DIALOGUE, PREFIX, 0, SPEC, 2)["codes"][0, 72:76].tolist() == [0, 0, 0, 1]
+    wide = record([SPEC.ss, SPEC.se, SPEC.epad, WORD] + [SPEC.pad, SPEC.pad, SPEC.pad, SPEC.epad, WORD] * 30)
+    still, shaken = (talker_data.batch([wide], {"a000": PREFIX}, 4, 3, 0, SPEC, share) for share in (0.0, 1.0))
+    assert np.array_equal(still["codes"], shaken["codes"]) and not np.array_equal(still["fed"], shaken["fed"])
+    assert sorted(still["fed"][0].tolist()) == sorted(shaken["fed"][0].tolist())
+
+
 def test_a_prompt_is_the_start_of_the_clip_with_its_stream_and_the_silence_after_it():
     stream, frame = [SPEC.se, SPEC.epad, WORD, WORD, SPEC.ss], talker_data.SAMPLES
     fed, pcm = talker_data.prompt(stream, 2, np.ones(3 * frame, np.float32), SPEC)
@@ -322,7 +364,7 @@ def test_train_asks_for_one_job_with_its_deadline(monkeypatch, capsys):
     job = Job({"reached": {"warmup": 500, "main": 120}, "seconds": {"load": 100.0, "train": 1700.0}})
     monkeypatch.setattr(script, "train_job", job)
     script.train.info.raw_f(data="M1-11/run1", minutes=30, run="20261204T000000Z")
-    options, (run, deadline, data, candidate, steps, size, seed) = job.asked
+    options, (run, deadline, data, candidate, steps, size, seed, start, shaken, lead) = job.asked
     assert options == {"gpu": "H200", "timeout": 2100} and time.time() + 1790 < deadline < time.time() + 1801
     assert (run, data, candidate, steps, size, seed) == (
         "20261204T000000Z",
@@ -332,10 +374,26 @@ def test_train_asks_for_one_job_with_its_deadline(monkeypatch, capsys):
         4,
         0,
     )
+    assert (start, shaken, lead) == ("", 0.0, 3)
+    job.asked.clear()
+    script.train.info.raw_f(data="M4-05/a/train", warm=0, steps=900, start="M1-14/v0", jitter=0.3, lead=4)
+    assert job.asked[1][4:] == ({"warmup": 0, "main": 900}, 4, 0, "M1-14/v0", 0.3, 4)
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("run 20261204T000000Z on H200: at most $") and out[1].startswith(
         "{'warmup': 500, 'main': 120} of"
     )
+
+
+def test_the_checkpoints_of_a_start_run_are_loaded_in_the_order_of_the_phases(tmp_path):
+    script = pytest.importorskip("train_talker")
+    with pytest.raises(RuntimeError, match="has no checkpoint of a phase"):
+        script.checkpoints(tmp_path / "run")  # a run id without its task, for one
+    for phase in ("main", "warmup"):
+        (tmp_path / "run" / phase).mkdir(parents=True)
+        (tmp_path / "run" / phase / "checkpoint.pt").touch()
+    assert [file.parent.name for file in script.checkpoints(tmp_path / "run")] == ["warmup", "main"]
+    (tmp_path / "run/warmup/checkpoint.pt").unlink()  # a run of `--warm 0`
+    assert [file.parent.name for file in script.checkpoints(tmp_path / "run")] == ["main"]
 
 
 def test_prepare_and_evaluate_ask_for_one_job_each(monkeypatch, capsys):

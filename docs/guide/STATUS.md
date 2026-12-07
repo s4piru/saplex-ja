@@ -60,7 +60,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M4-02 | Backchannel data | M4-01 | done | #121 |
 | M4-03 | Stage 4a and 4b runs | M4-02 | todo | |
 | M4-04 | Evaluator part 2 (E2, E4, E5) | M3-04 | done | #112 |
-| M4-05 | Talker v1 | M2-04, M1-14 | todo | |
+| M4-05 | Talker v1 | M2-04, M1-14 | done | #123 |
 | M4-06 | M4 gate review | M4-03, M4-04, M4-05 | todo | |
 | M5-01 | Evaluation sets and registry | M4-06 | todo | |
 | M5-02 | Full evaluation and baselines | M5-01 | todo | |

@@ -31,33 +31,70 @@ def starts(fed, spec) -> list[int]:
     return [0] + [frame for frame, token in enumerate(fed) if token == spec.se and frame]
 
 
-def example(record, prefix, start, spec) -> dict:
+def jitter(fed, rng, spec) -> list[int]:
+    """`fed` with the groups of its word pieces moved: each group, with the EPAD before it, by one or two frames,
+    earlier or later as `rng` draws, where frames of PAD give the room; the first group of a turn stays behind its
+    SE, the last one before its SS, and no gap grows beyond the PAD frames of the longest pause. The talker then
+    reads a thinker whose pauses are a frame or two off (spec 05, "Training data")."""
+    fed, at = list(fed), 1
+    control = {spec.pad, spec.epad, spec.ss, spec.se, *spec.pause}
+    while at < len(fed):
+        if fed[at] in control or fed[at - 1] != spec.epad:
+            at += 1
+            continue
+        head, end = at - 1, at
+        while end < len(fed) and fed[end] not in control:
+            end += 1
+        move = int(rng.choice([-2, -1, 1, 2]))
+        room = fed[head + move : head] if move < 0 else fed[end : end + move]
+        grown = fed[end:] if move < 0 else fed[:head][::-1]  # the gap that the move makes longer, from the group on
+        gap = next((frames for frames, token in enumerate(grown) if token != spec.pad), len(grown))
+        fixed = fed[head - 1] == spec.se or (move < 0 and (end == len(fed) or fed[end] == spec.ss))
+        if len(room) == abs(move) and set(room) == {spec.pad} and not fixed and gap + abs(move) < len(spec.pause):
+            group = fed[head:end]
+            fed[min(head, head + move) : max(end, end + move)] = (
+                group + [spec.pad] * -move if move < 0 else [spec.pad] * move + group
+            )
+            end += max(move, 0)
+        at = end
+    return fed
+
+
+def example(record, prefix, start, spec, extra=0, rng=None) -> dict:
     """The example of `record` from frame `start` on, behind `prefix`: `fed` [T], `codes` [8, T] with `fed[t]` and
     `codes[:, t]` of one frame (no shift), and `keep` [T], False where the loss does not count: in the prefix and
-    before the first word piece of the crop."""
+    before the first word piece of the crop. With `extra` the audio is that many frames later, a lead of
+    LEAD + `extra`: `fed[t]` stands with the codes of frame `t - extra`. With `rng` the groups are moved
+    (`jitter`)."""
     if len(prefix["fed"]) != PROMPT + SPACER or np.shape(prefix["codes"]) != (PROMPT + SPACER, 8):
         raise ValueError(f"a prefix has {PROMPT + SPACER} frames of fed tokens and of 8 codes")
     fed = [int(token) for token in record["fed"][start : start + CROP]]
+    if rng is not None:
+        fed = jitter(fed, rng, spec)
     control = {spec.pad, spec.epad, spec.ss, spec.se, *spec.pause}
     words = [frame for frame, token in enumerate(fed) if token not in control]
     keep = np.zeros(len(prefix["fed"]) + len(fed), bool)
     if words:
         keep[len(prefix["fed"]) + words[0] :] = True
-    codes = np.concatenate([prefix["codes"], record["agent_codes"][start : start + CROP]])
+    frames = np.clip(np.arange(start - extra, start - extra + len(fed)), 0, None)
+    codes = np.concatenate([prefix["codes"], record["agent_codes"][frames]])
     return {"fed": np.array([*prefix["fed"], *fed], np.int64), "codes": codes.T.astype(np.int64), "keep": keep}
 
 
-def batch(records, prefixes, size, seed, step, spec) -> dict:
+def batch(records, prefixes, size, seed, step, spec, shaken=0.0, extra=0) -> dict:
     """Batch `step` of a run with the seed `seed`: `size` examples, each of a record and a start drawn with the
     two numbers alone, so a run that resumes at a step makes the batch it would have made. `prefixes` maps the id
     of an agent's voice to its prefix. `fed` [B, T], `codes` [B, 8, T], `keep` [B, T]: a shorter example is filled
-    up with PAD, with codes of -1 (nothing to predict) and with False."""
-    rng = np.random.default_rng([seed, step])
+    up with PAD, with codes of -1 (nothing to predict) and with False. `shaken` is the share of the examples whose
+    groups are moved, and `extra` the frames by which the audio is later (`example`)."""
+    rng, shake = np.random.default_rng([seed, step]), np.random.default_rng([seed, step, 1])
     made = []
     for index in rng.integers(len(records), size=size):
         record = records[index]
         where = starts(record["fed"], spec)
-        made.append(example(record, prefixes[record["meta"].agent_voice], where[rng.integers(len(where))], spec))
+        start = where[rng.integers(len(where))]
+        moved = shake if shake.random() < shaken else None
+        made.append(example(record, prefixes[record["meta"].agent_voice], start, spec, extra, moved))
     frames = max(len(one["fed"]) for one in made)
     fill = {"fed": spec.pad, "codes": -1, "keep": False}
     return {

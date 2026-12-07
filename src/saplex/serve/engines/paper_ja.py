@@ -13,7 +13,6 @@ imports without them. Their code is not changed: `open` puts two things of ours 
 
 import gc
 import hashlib
-import json
 import shutil
 from pathlib import Path
 
@@ -25,7 +24,6 @@ from saplex.text import mask
 NAME = "saplex-ja"  # of the engine and of every conversation: the authors' seeds come from it and the seed of `start`
 DRY = 25  # frames of the conversation that `open` runs before the engine is ready
 KINDS = {"pad": "none"}  # the kind of the authors' session that the engine interface names otherwise
-CANON = {"c1": {}, "space": {}, "punct": []}  # no token is mapped: talker v0 reads the fed stream as it is (spec 05)
 REPORT = ("frames", "cap_frames", "component_ms", "arm", "validate_violations", "talker_input_gate", "gate_error")
 
 
@@ -203,14 +201,15 @@ class PaperJaEngine:
         torch.cuda.empty_cache()
 
 
-def pack(folder, thinker, talker, prefix, prompt, config) -> dict:
+def pack(folder, thinker, talker, prefix, prompt, config, canon) -> dict:
     """Write the files that a profile of the engine names below `folder`; returns the MD5 of each by its path there.
 
     `thinker` is the checkpoint of the thinker and `talker` are the checkpoints of the trainer for the talker, in
     the order of its phases: their trained parts become one file. `prefix` is the prefix of the agent's voice that
     the talker was trained behind (`saplex.train.talker_data`): its codes and its stream are the voice prompt.
     `prompt` is what the thinker reads before the first frame, the system turn with the persona as it was trained
-    (`saplex.train.thinker_data.PERSONA`), and `config` the file with the settings of the talker.
+    (`saplex.train.thinker_data.PERSONA`), `config` the file with the settings of the talker and `canon` the table
+    of its canonicalizer (`data/talker_canon_ja.json`, `saplex.text.canon`).
     """
     import torch
     from safetensors.torch import save_file
@@ -227,6 +226,6 @@ def pack(folder, thinker, talker, prefix, prompt, config) -> dict:
     shutil.copyfile(config, folder / "data/talker_ja.yaml")
     np.save(folder / "data/vp_codes_ja.npy", np.asarray(prefix["codes"], np.int64))
     np.save(folder / "data/vp_text_ja.npy", np.asarray(prefix["fed"], np.int64))
-    (folder / "data/talker_canon_ja.json").write_text(json.dumps(CANON), encoding="utf-8")
+    shutil.copyfile(canon, folder / "data/talker_canon_ja.json")
     files = sorted(path for path in folder.rglob("*") if path.is_file())
     return {str(path.relative_to(folder)): hashlib.md5(path.read_bytes()).hexdigest() for path in files}
