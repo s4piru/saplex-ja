@@ -624,7 +624,8 @@ async def test_a_browser_that_leaves_ends_the_session():
 
 
 @fake_clock
-async def test_a_send_that_fails_because_the_browser_has_gone_ends_the_session():
+async def test_a_send_that_fails_because_the_browser_has_gone_ends_the_session(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
     engine, desk = Spy(), Desk()
     browser = Browser(relay(engine, desk))
     browser.hello()
@@ -635,6 +636,23 @@ async def test_a_send_that_fails_because_the_browser_has_gone_ends_the_session()
 
     assert kinds(events) == "aR." and len(engine.heard) == 2
     assert desk.ended == [("lease-1", "disconnect", pytest.approx(0.14))]
+    assert caplog.records[-1].getMessage().startswith("conversation: disconnect after ")  # as the ledger hears it
+
+
+@fake_clock
+async def test_the_line_of_a_stale_session_has_the_wait_that_ended_it(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    browser = Browser(relay(Spy(), Desk()))
+    browser.hello()
+    await browser.speak(mic(*[True] * 12))
+    await browser.speak(mic(True)[:PACKET])  # a packet short of a frame, and then nothing more comes
+    events = await browser.closed()
+
+    assert told(events)[-1] == {"type": "closed", "reason": "stale"}
+    assert caplog.records[-1].getMessage() == (
+        "conversation: stale after 1.4 s; 49 mic packets, the largest gap 400 ms at 1.4 s, a packet at most 380 ms"
+        " later than the earliest; 12 frames"
+    )  # the packet that was due is 380 ms late, and the 20 ms that wait for a whole frame make the 400 of `stale`
 
 
 @fake_clock

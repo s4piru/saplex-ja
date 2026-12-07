@@ -127,6 +127,9 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
     try:
         reason = await _paced(engine, revision, token_text, grant, began, receive, send, seen)
         return reason
+    except OSError:  # of a `send`: the peer has gone
+        reason = "disconnect"
+        raise
     finally:
         # Packets times 20 ms against the seconds says whether the microphone kept up with the clock; the largest
         # gap and the lateness say whether its packets came in bursts.
@@ -170,6 +173,10 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
         stale = origin + read / SAMPLE_RATE + STALE_S if received > read else math.inf
         limit, reason = min((spoke + SILENCE_S, "silence"), (stale, "stale"))
         if now >= limit:
+            if last is not None:  # the wait that ends the session is its last gap, and the packet due is as late
+                if now - last > seen["gap"]:
+                    seen["gap"], seen["gap_at"] = now - last, now - began
+                seen["latest"] = max(seen["latest"], now - received / SAMPLE_RATE)
             return reason
         if received - read >= frame and now >= due:
             try:

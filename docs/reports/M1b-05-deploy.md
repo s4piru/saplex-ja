@@ -120,8 +120,8 @@ the check on a day that holds more, and after it before the visits of step 8, wh
 
 Input waits as long as its burst and what is short of a frame: bursts of 0.3 s leave 0.04 s of the slack on a
 steady clock (one burst 0.06 s late is `stale`), bursts of 0.24 s (three frames) leave 0.16 s; so the check holds
-0.24 s. On the test clock bursts of up to 0.4 s end with `end` and 25 packets at once are `stale`
-(`tests/serve/test_relay.py`).
+0.24 s. On the test clock bursts of 0.3 s (15 packets) end with `end` and 25 packets at once
+are `stale` (`tests/serve/test_relay.py`): a burst and what is short of a frame must stay under 0.4 s.
 
 In the workspace `s4piru-demo`, in its earlier form (two visits of 20 s; 2026-12-07, commit 69961cf): every line `ok`.
 
@@ -307,7 +307,7 @@ modal app logs saplex-demo | grep -E "region:|conversation:|forwarded:|ping"    
   `conversation: end after 16x s; 8000 mic packets, the largest gap ... ms at ... s, a packet at most ... ms later
   than the earliest; about 2000 frames` from the worker; `forwarded: end ...; 6 pings, 6 answered` from the
   gateway; and no line `a ping of the worker failed`. Copy the two `region:` lines and the two lines of the visit
-  into "Results": the lateness of a packet against the earliest is what `stale` compares with 400 ms.
+  into "Results": `stale` ends a session once that lateness and up to 60 ms short of a frame reach 400 ms: about 340 ms is the limit.
 
 `worker` wants a worker without a container: run it first, or 4 minutes after anything else touched the worker.
 Every line must begin with `ok`. Copy the lines into "Results". After the refusals and the cold start, `worker`
@@ -423,7 +423,7 @@ and the two checks of step 9 (U12). A running conversation ends within its 180 s
   the gateway needs a new token (with the same key, which gives the same session back).
 - **A gateway without a container** answers 503 from the proxy, without CORS headers: in a browser the `fetch`
   fails instead of returning a status. The page sends its POST again for some seconds (same key). The other way,
-  one gateway container that always runs (`min_containers=1`), costs $41 a month and keeps the database awake
+  one gateway container that always runs (`min_containers=1`), costs $70 a month in `us-east` ($41 at the list price) and keeps the database awake
   (decision 0003).
 - **Hosting of the page.** Not decided and not built: the gateway serves no files. Any static host works; the
   host name decides `SAPLEX_ORIGINS` and the Turnstile widget. The choice, and the text of the page (spec 08, open

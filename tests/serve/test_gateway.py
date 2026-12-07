@@ -689,7 +689,8 @@ async def test_a_browser_that_leaves_closes_the_connection_to_the_worker_at_once
 
 
 @fake_clock
-async def test_a_send_that_fails_because_the_browser_has_gone_ends_the_forwarded_session(monkeypatch):
+async def test_a_send_that_fails_because_the_browser_has_gone_ends_the_forwarded_session(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.gateway")
     way = Way(monkeypatch, Spy())
     browser = Browser(way.app)
     browser.hello()
@@ -700,6 +701,7 @@ async def test_a_send_that_fails_because_the_browser_has_gone_ends_the_forwarded
 
     assert kinds(events) == "aR."  # the audio of the second frame is the `send` that fails
     assert way.desk.ended == [("lease-1", "disconnect", pytest.approx(0.14), [True])]
+    assert caplog.records[-1].getMessage().startswith("forwarded: disconnect after ")  # as the ledger hears it
 
 
 @fake_clock

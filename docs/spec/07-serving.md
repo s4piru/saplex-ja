@@ -395,7 +395,8 @@ One WebSocket connection is one conversation.
   after a session: the requests add no GPU second that a lease does not reserve.
 - **Log.** Neither end logs or keeps a frame. Each writes one line when a conversation ends, of numbers and the
   reason only. The worker: the seconds, the mic packets, the largest gap between two of them and when, how much
-  later than the earliest a packet came at most (what `stale` compares with 0.4 s), and the frames stepped. The
+  later than the earliest a packet came at most (on the clock of `stale`, which ends a session once that and the
+  up to 0.06 s of packets short of a frame reach 0.4 s: about 340 ms is the limit), and the frames stepped. The
   gateway: the seconds, the messages of the browser and of the worker with the largest gap between two of each,
   and the requests sent and answered. Besides that the gateway logs the class of an error of the connection.
 
@@ -625,8 +626,9 @@ worker, so a day stays 60 GPU-minutes (`docs/decisions/0062-regions-and-servers-
 The gateway (1 core, 1 GiB) is outside the ledger. It costs $0.0553 an hour at the list price and $0.0968 in
 `us-east` (its default; $0.0636 in `us`). Staying 300 s and not 60 s after its last request adds 240 s to each
 visit that no other follows: 0.37 cents at the list price, 0.65 in `us-east`. A gateway that is asked at least
-every 5 minutes never stops: at most $1.33 a day at the list price, $2.32 in `us-east` (about $70 a month, inside
-layer 1; `SAPLEX_GATEWAY_REGION=us` makes it $1.53, empty $1.33). The requests that keep the worker awake during
+every 5 minutes never stops: at most $1.33 a day at the list price, $2.32 in `us-east` (about $70 a month: inside
+the $120 of layer 1, above the $42.50 that the workspace of the demo offered on 2026-12-07;
+`SAPLEX_GATEWAY_REGION=us` makes it $1.53 a day, empty $1.33, about $41 a month). The requests that keep the worker awake during
 a conversation change nothing: the worker stops at most 180 s after a session, as a lease reserves.
 
 The baseline was measured in M1b-02 (`docs/reports/M1b-02-baseline.md`). One step of the engine takes 48.1 ms on an

@@ -173,6 +173,9 @@ def forward(url: str, headers: dict, ping):
             await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
             reason = down.result() if down.done() else up.result() or await down
             return reason
+        except OSError:  # of a `send` to the browser, which has gone
+            reason = "disconnect"
+            raise
         finally:
             log.info(
                 "forwarded: %s after %.1f s; %d messages of the browser, the largest gap %.0f ms; %d of the worker,"
