@@ -1,6 +1,8 @@
 """Tests of `saplex.eval.overlap` on synthetic agent tracks, and of the clip that a trace puts into a conversation."""
 
+import io
 import json
+import types
 
 import numpy as np
 import pytest
@@ -151,3 +153,83 @@ def test_main_runs_the_barge_ins_of_the_answers_that_can_be_interrupted(tmp_path
     assert (
         run.main(Engine(), ["a"], 0, 0, tmp_path / "few", barged=2, plain=str(tmp_path / "plain"))["E4"]["items"] == 2
     )
+
+
+def test_the_item_of_a_monologue_starts_behind_the_agents_turn_before_it():
+    events = [
+        {"type": "user_turn", "kind": "question", "start_f": 2, "end_f": 20},
+        {"type": "agent_turn", "se_f": 22, "ss_f": 60},
+        {"type": "user_turn", "kind": "monologue", "start_f": 66, "end_f": 400, "clauses": [120, 200, 310]},
+        {"type": "agent_turn", "se_f": 404, "ss_f": 450},
+    ]
+    meta = types.SimpleNamespace(id="d4b-000007-v1", user_voice="u185", events=events)
+    user = np.arange(460 * FRAME, dtype=np.float32)
+    made = tasks.monologue({"meta": meta}, user)
+    assert (made["id"], made["voice"], made["start"], made["end"], made["clauses"]) == (
+        "d4b-000007-v1",
+        "u185",
+        5,
+        339,
+        [59, 139, 249],
+    )
+    assert made["pcm"][0] == 61 * FRAME and made["pcm"].size == 399 * FRAME  # from the frame behind the agent's SS
+    events[1]["ss_f"] = 40  # a longer silence before the monologue: 12 frames of it are kept
+    assert tasks.monologue({"meta": meta}, user)["start"] == 12
+    assert tasks.monologue({"meta": types.SimpleNamespace(events=events[:2])}, user) is None
+
+
+def test_main_runs_the_backchannels_of_e5_and_the_monologues_of_e2(tmp_path, monkeypatch):
+    items = [item(name=f"s-{k}", frames=90) for k in range(4)]
+    monkeypatch.setattr(run, "dev_items", lambda *asked: items)
+    plain = [{"id": f"s-{k}", "end": 20, "pause": None, "loud": [0] * 23 + [1] * 40 + [0] * 27} for k in range(4)]
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "plain" / "traces.json").write_text(json.dumps(plain), encoding="utf-8")
+    clips = [("a.wav", np.full(4 * FRAME, 0.5, np.float32)), ("b.wav", np.full(5 * FRAME, 0.5, np.float32))]
+    monkeypatch.setattr(run, "backchannel_clips", lambda bank: clips if bank == "bank.json" else None)
+    asked = {"backs": 4, "plain": str(tmp_path / "plain"), "bank": "bank.json"}
+    result = run.main(Engine(frames=40), ["a"], 0, 0, tmp_path / "e5", **asked)
+    # The scripted engine speaks through a backchannel: every answer goes on.
+    assert result["E5"] == {"items": 4, "interrupted": 4, "continued": 4, "rate": 1.0, "false": 0}
+    traces = json.loads((tmp_path / "e5" / "traces.json").read_text(encoding="utf-8"))
+    assert [(one["clip_id"], one["clip_frames"]) for one in traces] == [("a.wav", 4), ("b.wav", 5)] * 2
+
+    talk = {"id": "m-1", "voice": "u185", "start": 5, "end": 60, "clauses": [20, 40], "pcm": items[0]["pcm"]}
+    monkeypatch.setattr(run, "monologue_items", lambda folders, count: [talk] * count if folders == ["b"] else None)
+    result = run.main(Engine(), ["b"], 0, 0, tmp_path / "e2", monologues=2)
+    assert result["E2"]["items"] == 2 and set(result) == {"engine", "E2"}
+
+
+def test_the_items_of_e2_and_the_clips_of_e5_are_read_from_the_volume(tmp_path, monkeypatch):
+    import soundfile
+
+    from saplex.cloud import volume
+    from saplex.datagen import shards
+
+    def record(name, split, monologue=True):
+        audio = io.BytesIO()
+        soundfile.write(audio, np.full((100 * FRAME, 2), 0.25, np.float32), 24000, format="FLAC")
+        events = [{"type": "user_turn", "kind": "monologue", "start_f": 20, "end_f": 80, "clauses": [40]}]
+        meta = types.SimpleNamespace(id=name, split=split, events=events if monologue else [], user_voice="u185")
+        return {"meta": meta, "audio": audio.getvalue()}
+
+    stored = [record("m-0", "dev"), record("m-1", "train"), record("m-2", "dev", False), record("m-3", "dev")]
+    (tmp_path / "a/shards").mkdir(parents=True)
+    (tmp_path / "a/shards/0.tar").touch()
+    monkeypatch.setattr(volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(shards, "read_shard", lambda path: iter(stored))
+    items = run.monologue_items(["a"], 5)
+    assert [one["id"] for one in items] == ["m-0", "m-3"] and items[0]["pcm"].size == 92 * FRAME
+    assert (items[0]["start"], items[0]["end"], items[0]["clauses"]) == (12, 72, [32])
+    assert [one["id"] for one in run.monologue_items(["a"], 1)] == ["m-0"]
+
+    pcm = np.zeros(24000, np.float32)
+    pcm[6000:9000] = 0.5
+    (tmp_path / "bank/u001").mkdir(parents=True)
+    for name in ("x.wav", "y.wav"):
+        soundfile.write(tmp_path / "bank/u001" / name, pcm, 24000 if name == "x.wav" else 16000)
+    (tmp_path / "bank.json").write_text(json.dumps({"u": {"うん": ["bank/u001/x.wav", "bank/u001/y.wav"]}}), "utf-8")
+    ((name, clip),) = run.backchannel_clips(tmp_path / "bank.json")
+    assert name == "bank/u001/x.wav" and clip.size == 3000 and clip.min() > 0.4
+    (tmp_path / "bank.json").write_text(json.dumps({"u": {"うん": ["bank/u001/y.wav"]}}), "utf-8")
+    with pytest.raises(ValueError, match="y.wav has 16000 Hz"):
+        run.backchannel_clips(tmp_path / "bank.json")
