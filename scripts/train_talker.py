@@ -329,7 +329,7 @@ def evaluate_job(run_id: str, deadline: float, data: str, count: int, frames: in
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     trained = json.loads((out / "result.json").read_text(encoding="utf-8"))
     lm, codec = built(trained["candidate"])
-    for phase in trained["reached"]:
+    for phase in (phase for phase, steps in trained["reached"].items() if steps):  # a phase of no step has none
         # Read on the CPU: a checkpoint left on the GPU would count as memory of the candidate.
         saved = torch.load(out / phase / "checkpoint.pt", weights_only=True, map_location="cpu")["named"]
         if lm.load_state_dict(saved, strict=False).unexpected_keys:

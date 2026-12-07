@@ -18,8 +18,9 @@ QUOTES = "\"'"
 
 def fold(text) -> str:
     """The spelling that the forms of one sign share: the full-width and half-width forms as the ordinary
-    character, one wave dash for its variants, one ellipsis for a row of dots. No other character changes, so
-    two texts with the same fold are the same word with the same sound."""
+    character, a compatibility ideograph as the ideograph it doubles (NFC), one wave dash for its variants, one
+    ellipsis for a row of dots. No other character changes, so two texts with the same fold are the same word
+    with the same sound."""
     plain = []
     for char in text:
         form = unicodedata.decomposition(char).split()

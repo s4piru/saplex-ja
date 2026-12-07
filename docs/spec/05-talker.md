@@ -25,7 +25,11 @@ Rules:
   ("Training phases").
 - **Pulse test.** One word at tick 22 produces sound starting at logical frame 25, offline and streaming.
 - **Canonicalizer.** Map tokens unseen in talker training to seen equivalents (punctuation variants, brackets
-  to PAD). Refuse a mapping that changes the word or its pronunciation.
+  to PAD). Refuse a mapping that changes the word or its pronunciation. `saplex.text.canon.build(tokens, counts,
+  pad)` makes the table `data/talker_canon_ja.json` in the format of the authors' engine (mode `c1`) from how
+  often the talker read each token in its training data (`train_talker.py::prepare`): a token never read becomes
+  PAD if it is brackets or quotation marks alone, or the most read token with the same `fold` (the widths, a
+  compatibility ideograph, the wave dashes, the ways to write an ellipsis); `checked` refuses any other mapping.
 - **Coverage.** Dialogue agent audio plus 15,000 coverage sentences; keep a manifest of word, reading and
   context, and report measured coverage. The targets are tokens of the thinker
   (`docs/decisions/0037-coverage-targets.md`): every kanji of the first level of JIS X 0208 that is a token alone,
@@ -110,7 +114,7 @@ logits are NaN there.
 
 **Canonicalizer hook.** `canon` is a tensor of token ids with one entry for each row of the Qwen table: the talker
 reads token `canon[i]` wherever the fed stream has token `i`. Without it the talker reads the fed stream as it is,
-which is what talker v0 does (the table is built from the token counts of the training data in M4-05). The hook only
+which is what talker v0 does; `evaluate` and the pack of the engine give talker v1 the table of M4-05. The hook only
 applies a table; building one and refusing a mapping that changes the word or its pronunciation belong to its
 builder. It acts on the fed stream and not inside `TextEmb`, which also reads moshi's own start token. A path that
 feeds the talker frame by frame applies the same table to a fed token before it forces it. The fed stream has PAD
@@ -131,8 +135,11 @@ prefix of the agent's voice: `{"fed": [72], "codes": [72, 8]}`, the 60 frames of
 of its transcript and the 12 silent frames, encoded in one stream of the codec. `keep` is False where the loss does
 not count: in the prefix and before the first word piece of the crop. A crop starts at the first frame of a record
 or at the SE of a turn (`starts`), where the agent is silent and every word of the turn is still to come.
-`batch(records, prefixes, size, seed, step, spec)` draws the records and the starts of a batch from the seed and
-the step alone and fills a shorter example up with PAD, codes of -1 and False.
+`batch(records, prefixes, size, seed, step, spec, shaken, extra)` draws the records and the starts of a batch from
+the seed and the step alone and fills a shorter example up with PAD, codes of -1 and False. In the share `shaken`
+of the examples (0.3 for talker v1) `jitter` moves every group of word pieces, with the EPAD before it, by one or
+two frames, earlier or later, where frames of PAD give the room; the first group of a turn stays behind its SE.
+With `extra` the audio of an example is that many frames later: a talker with a lead of 3 + `extra` frames.
 `saplex.train.talker_loss.loss(lm, batch)` is the mean cross-entropy over the codes of the 8 codebooks where
 `forward` has something to predict and `keep` is True.
 
