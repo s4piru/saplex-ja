@@ -448,8 +448,8 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
     script.train.info.raw_f(stage="1a", data="w", scale=10.0, longest=150, minutes=5)
     assert job.asked[1][3] == {
         "steps": 6000,
-        "batch": 4,
-        "accumulate": 4,
+        "batch": 2,
+        "accumulate": 8,
         "rates": {"adapter": 1e-3, "lora": 1e-3},
         "longest": 150,
     }
