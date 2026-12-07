@@ -105,8 +105,19 @@ visit of `smoke_deploy.py visit` for 20 s, a request without `X-Forwarded-For`, 
 on each way between the gateway and the worker. Every `ok`/`FAIL` line is printed. Each visit is a lease of the
 real ledger with a visitor of its own and books a cent: on a day that already holds 5 of the 6 cents of the fake
 engine the check fails with `budget`, and its two leases stay, so start the test store again (the statement of
-step 8) after the check and before the visits of step 8, whose count of visitors must be 2. On the loopback interface of a laptop, with SQLite (2026-12-07): every
-line `ok`; a packet came 6 ms after its frame straight and 305 ms with the slow way, both sessions `closed{end}`.
+step 8) after the check and before the visits of step 8, whose count of visitors must be 2. In the workspace `s4piru-demo` (2026-12-07, commit 69961cf): every line `ok`.
+
+| Seen in the container | Value |
+|---|---|
+| Region of the container (the store is in us-east-1) | eu-west, GCP |
+| `slot_epoch` / `reap` on the real store, median of 5 | 246 ms / 329 ms |
+| A transaction of the ledger adds to a poll | 581 ms, 586 ms |
+| Session of 20 s, worker straight | `ready` after 0.76 s, 20.0 s of audio back, a packet 1 ms after its frame, `closed{end}`, lease settled |
+| Session of 20 s, 150 ms on each way to the worker | `ready` after 1.36 s, 19.9 s back, a packet 301 ms after its frame, `closed{end}`, lease settled |
+| A request without `X-Forwarded-For` | 200 |
+
+The slow transactions are the distance between the container and the store; they now delay an answer of
+admission and no longer a frame.
 
 ## What only a deployment can show
 
