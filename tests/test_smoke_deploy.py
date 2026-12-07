@@ -43,7 +43,15 @@ def clock(monkeypatch):
 
 
 class Closed(Exception):
-    """Stands in for `websockets.exceptions.ConnectionClosed`."""
+    """Stands in for `websockets.exceptions.ConnectionClosed`: `rcvd` is the close frame that came, if one did."""
+
+    rcvd = None
+
+
+class Left(Closed):
+    """A connection that the other end closed with a close frame."""
+
+    rcvd = types.SimpleNamespace(code=1001)
 
 
 class Refused(Exception):
@@ -70,8 +78,8 @@ class RelaySocket:
         self.sent, self.answers, self.times = [], [], []
 
     def send(self, data):
-        if self.answers and self.answers[-1] is Closed:
-            raise Closed
+        if self.answers and isinstance(self.answers[-1], type):
+            raise self.answers[-1]
         self.sent.append(data)
         self.times.append(self.clock.now)
         packets = sum(isinstance(message, bytes) for message in self.sent)
@@ -87,8 +95,8 @@ class RelaySocket:
     def recv(self, timeout):
         if not self.answers:
             raise TimeoutError
-        if self.answers[0] is Closed:
-            raise Closed
+        if isinstance(self.answers[0], type):
+            raise self.answers[0]
         self.clock.sleep(self.way)
         return self.answers.pop(0)
 
@@ -113,6 +121,15 @@ class Late(RelaySocket):
         if self.sent[1:] and not self.met:
             raise TimeoutError
         return super().recv(timeout)
+
+
+class Cut(RelaySocket):
+    """A connection that is cut after ten mic packets, as under a server that the provider stops: no `closed`."""
+
+    def send(self, data):
+        super().send(data)
+        if len(self.sent) == 11:
+            self.answers.append(Closed)
 
 
 class Unreached(RelaySocket):
@@ -327,6 +344,23 @@ def test_converse_stops_when_the_relay_closes_the_session(clock):
     socket.send = lambda data: send(data) or (len(socket.sent) == 11 and socket.answers.append(Closed))
     found = smoke_deploy.summary(smoke_deploy.converse(socket, hello("the-ticket"), 2))
     assert len(socket.sent) == 11 and found["reason"] is None and found["ready"]["engine"] == "fake"
+    # The close code says how: 1006 without a close frame, as under a server that the provider stops.
+    assert found["code"] == 1006 and smoke_deploy.ending(found) == (
+        "no reason: the connection closed with the code 1006"
+    )
+    socket = RelaySocket(clock)
+    send = socket.send
+    socket.send = lambda data: send(data) or (len(socket.sent) == 11 and socket.answers.append(Left))
+    assert smoke_deploy.summary(smoke_deploy.converse(socket, hello("the-ticket"), 2))["code"] == 1001
+
+
+def test_converse_sends_the_packets_of_a_burst_together_when_the_last_of_them_is_due(clock):
+    socket = RelaySocket(clock)
+    found = smoke_deploy.summary(smoke_deploy.converse(socket, hello("the-ticket"), 2, hold=0.2))
+    packets = [unpack_audio(message) for message in socket.sent[1:-1]]
+    assert [(seq, first) for _, seq, first, _ in packets] == [(n, 480 * n) for n in range(100)]  # none is lost
+    assert np.allclose(socket.times[1:-1], np.repeat(0.18 + 0.2 * np.arange(10), 10))  # ten at a time
+    assert found["reason"] == "end" and found["seconds"] == 2.0 and found["code"] is None
 
 
 def test_summary_counts_what_the_relay_sent():
@@ -347,12 +381,17 @@ def test_summary_counts_what_the_relay_sent():
         "loud": 2,
         "tokens": 1,
         "reason": None,
+        "code": None,
     }
     assert smoke_deploy.heard({**found, "late_ms": [20.0, 90.0, 20.0]}) == (
         "0.2 s of audio came back, 2 packets with sound, 1 tokens; "
         "a packet came 20 ms after its frame (median), the latest 90 ms"
     )
     nothing = {"ready": None, "ready_s": 0.0, "seconds": 0.0, "loud": 0, "tokens": 0, "late_ms": [], "reason": None}
+    nothing["code"] = None
+    assert smoke_deploy.ending(nothing) == "the reason None" and smoke_deploy.ending({"reason": "end"}) == (
+        "the reason end"
+    )
     assert smoke_deploy.summary([]) == nothing
     assert smoke_deploy.heard(nothing) == "0.0 s of audio came back, 0 packets with sound, 0 tokens"
 
@@ -454,6 +493,11 @@ def test_visit_fails_when_the_lease_is_not_settled(monkeypatch, clock, tmp_path,
     [
         (lambda clock: RelaySocket(clock, stale_after=10), [True, False, False, True, True], "reason stale"),
         (Unreached, [False, False, False, True, True], "FAIL  the relay is ready with the engine None"),
+        (
+            Cut,
+            [True, False, False, True, True],
+            "FAIL  the relay closed the session with no reason: the connection closed with the code 1006",
+        ),
     ],
 )
 def test_visit_fails_a_session_that_is_not_a_full_one_though_its_lease_is_settled(
@@ -463,6 +507,25 @@ def test_visit_fails_a_session_that_is_not_a_full_one_though_its_lease_is_settle
     assert smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2) == passed
     out = "\n".join(lines(capsys))
     assert line in out and "ok    the lease is settled in the ledger: 3 cent(s) reserved, 2 billed" in out
+
+
+def test_a_visit_in_bursts_that_must_end_with_stale_passes_when_the_relay_ends_it_so(
+    monkeypatch, clock, tmp_path, capsys
+):
+    deployed = Gateway(monkeypatch, clock, tmp_path)
+    deployed.socket = RelaySocket(clock, stale_after=10)
+    assert smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2, hold=0.1, ends="stale") == 5 * [True]
+    assert deployed.socket.times[1:6] == 5 * [pytest.approx(deployed.socket.times[1])]  # five packets at a time
+    out = "\n".join(lines(capsys))
+    assert "ok    a tone went up until the relay closed; 0.2 s of audio came back, 2 packets with sound" in out
+    assert "ok    the relay closed the session with the reason stale" in out
+
+
+def test_a_visit_that_must_end_with_stale_fails_when_the_relay_takes_its_bursts_to_the_end(
+    monkeypatch, clock, tmp_path
+):
+    Gateway(monkeypatch, clock, tmp_path)  # this relay has more slack than the spec says
+    assert smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2, hold=0.1, ends="stale")[1:3] == [False, False]
 
 
 def test_visit_reads_the_lease_of_its_own_request(monkeypatch, clock, tmp_path):

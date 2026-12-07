@@ -11,6 +11,7 @@ the token, and holds a conversation of 4 s with the worker as the gateway does.
 `visit` needs the connection string of the ledger in SAPLEX_LEDGER_DSN and an open admission. It is one visitor:
 it asks for a session, waits for its ticket, speaks a tone for 160 s in real time, ends the session, and reads in
 the ledger that the lease is settled. Before it speaks it measures what a transaction of the ledger costs a poll.
+A session that ends without `closed` is named by its close code: 1006 is how a server that the provider stops shows.
 
 Both say how long after the end of a frame of the tone its answer came: the time of the way there and back.
 
@@ -135,17 +136,19 @@ def worker(url: str) -> list:
     engine = found["ready"] and f"{found['ready']['engine']} {found['ready']['revision']}"
     ok.append(check(found["ready"], f"the worker is ready with the engine {engine} after {found['ready_s']:.2f} s"))
     ok.append(check(found["seconds"] >= WORKER_S - 1, f"{WORKER_S:.0f} s of a tone went up and {heard(found)}"))
-    ok.append(check(found["reason"] == "end", f"the worker closed the conversation with the reason {found['reason']}"))
+    ok.append(check(found["reason"] == "end", f"the worker closed the conversation with {ending(found)}"))
     return ok
 
 
-def converse(socket, first: str, seconds: float) -> list:
+def converse(socket, first: str, seconds: float, hold: float = 0.0) -> list:
     """Hold one session on the connection `socket` and return every message that came, each with the seconds
     since `first` was sent.
 
     Say `first` (the `hello` of a browser to the relay, or what the gateway says to the worker), wait for `ready`,
-    send a tone in packets of 20 ms, each at its time, for `seconds`, and say `end`. The session is over when the
-    other end says `closed` or closes the connection.
+    send a tone in packets of 20 ms, each at its time, for `seconds`, and say `end`. With `hold`, the packets of
+    that many seconds leave together, at the time of the last of them: a microphone that sends in bursts. The
+    session is over when the other end says `closed` or closes the connection; a connection that closes without
+    `closed` leaves its close code as the last entry (1006: it was cut off, as under a server that is stopped).
     """
     from websockets.exceptions import ConnectionClosed
 
@@ -165,25 +168,30 @@ def converse(socket, first: str, seconds: float) -> list:
         message = socket.recv(10)  # `ready`: the worker has started a conversation
         began = time.monotonic()
         heard.append((began - sent, message))
+        burst = max(1, round(hold * SAMPLE_RATE / MIC_SAMPLES))  # packets that leave together
         for seq in range(round(seconds * SAMPLE_RATE / MIC_SAMPLES)):
-            time.sleep(max(0.0, began + seq * MIC_SAMPLES / SAMPLE_RATE - time.monotonic()))
+            leaves = (seq // burst + 1) * burst - 1  # with the last packet of its burst
+            time.sleep(max(0.0, began + leaves * MIC_SAMPLES / SAMPLE_RATE - time.monotonic()))
             socket.send(pack_audio(MIC, seq, seq * MIC_SAMPLES, tone(seq * MIC_SAMPLES, MIC_SAMPLES)))
             if listen(0):
                 return heard
         socket.send(pack_control("end"))
         listen(10)
-    except ConnectionClosed:
+    except ConnectionClosed as error:
         try:
             listen(0)  # what was said before the connection closed
         except ConnectionClosed:
             pass
+        if not (heard and isinstance(heard[-1][1], str) and json.loads(heard[-1][1])["type"] == "closed"):
+            heard.append((time.monotonic() - sent, error.rcvd.code if error.rcvd else 1006))
     return heard
 
 
 def summary(heard: list) -> dict:
     """What came in a session that `converse` held: its `ready` and the seconds until it, the audio, the tokens,
-    the reason of its `closed`, and `late_ms`: for each agent packet, how long after the end of its frame of the
-    tone it came (the tone starts with `ready`, and the last packet of a frame is sent 20 ms before the frame ends).
+    the reason of its `closed`, the close code of a connection that ended without one, and `late_ms`: for each
+    agent packet, how long after the end of its frame of the tone it came (the tone starts with `ready`, and the
+    last packet of a frame is sent 20 ms before the frame ends).
     """
     packets = [(at, *unpack_audio(message)[2:]) for at, message in heard if isinstance(message, bytes)]
     told = [(at, json.loads(message)) for at, message in heard if isinstance(message, str)]
@@ -196,7 +204,15 @@ def summary(heard: list) -> dict:
         "tokens": sum(message["type"] == "token" for _, message in told),
         "late_ms": [1000 * (at - ready_s - (first + len(pcm)) / SAMPLE_RATE) for at, first, pcm in packets],
         "reason": told[-1][1]["reason"] if told and told[-1][1]["type"] == "closed" else None,
+        "code": next((message for _, message in heard if isinstance(message, int)), None),
     }
+
+
+def ending(found: dict) -> str:
+    """How the session of a summary ended, as text: the reason of its `closed`, or the close code without one."""
+    if found["reason"] or found["code"] is None:
+        return f"the reason {found['reason']}"
+    return f"no reason: the connection closed with the code {found['code']}"
 
 
 def heard(found: dict) -> str:
@@ -225,7 +241,11 @@ def hold_up(url: str, headers: dict) -> float:
     return median("/api/session/nobody") - median("/")
 
 
-def visit(url: str, origin: str, bot: str, seconds: float, address: str = "203.0.113.1") -> list:
+def visit(
+    url: str, origin: str, bot: str, seconds: float, address: str = "203.0.113.1", hold: float = 0.0, ends: str = "end"
+) -> list:
+    """Be one visitor, and return what each check found. With `hold` the microphone sends in bursts of that many
+    seconds (`converse`), and `ends` is the reason that the session must then end with."""
     db = store.connect(os.environ["SAPLEX_LEDGER_DSN"])
     # The entry of X-Forwarded-For is made up: a proxy that lets the entry of a visitor win gives every network of
     # this script one visitor hash, and the ledger shows it. Without a proxy, `address` is the visitor.
@@ -258,13 +278,17 @@ def visit(url: str, origin: str, bot: str, seconds: float, address: str = "203.0
 
         socket = dial(url.replace("http", "ws", 1) + "/ws", {"Origin": origin})
         try:
-            found = summary(converse(socket, pack_control("hello", v=VERSION, ticket=session["ticket"]), seconds))
+            hello = pack_control("hello", v=VERSION, ticket=session["ticket"])
+            found = summary(converse(socket, hello, seconds, hold))
         finally:
             socket.close()
         engine = found["ready"] and f"{found['ready']['engine']} {found['ready']['revision']}"
         ok = [check(found["ready"], f"the relay is ready with the engine {engine} after {found['ready_s']:.2f} s")]
-        ok.append(check(found["seconds"] >= seconds - 1, f"{seconds:.0f} s of a tone went up and {heard(found)}"))
-        ok.append(check(found["reason"] == "end", f"the relay closed the session with the reason {found['reason']}"))
+        if ends == "end":
+            ok.append(check(found["seconds"] >= seconds - 1, f"{seconds:.0f} s of a tone went up and {heard(found)}"))
+        else:  # the relay is to end the session before the tone does
+            ok.append(check(found["seconds"] < seconds - 1, f"a tone went up until the relay closed; {heard(found)}"))
+        ok.append(check(found["reason"] == ends, f"the relay closed the session with {ending(found)}"))
 
         status, session = ask("GET", poll, headers)
         state = session["state"] if status == 200 else f"unknown: the poll is answered with {status}"
