@@ -122,7 +122,7 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
     """Run the conversation of one grant and return why it ended. Its end is one line of the log, of numbers only:
     how the mic packets came, which is what `stale` judges."""
     loop = asyncio.get_running_loop()
-    seen = {"packets": 0, "gap": 0.0, "gap_at": 0.0, "late": 0.0, "frames": 0}
+    seen = {"packets": 0, "gap": 0.0, "gap_at": 0.0, "earliest": 0.0, "latest": 0.0, "frames": 0}  # of `_paced`
     reason = "cut off"  # from outside: the cap of the session, or the watchdog of the worker
     try:
         reason = await _paced(engine, revision, token_text, grant, began, receive, send, seen)
@@ -138,7 +138,7 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
             seen["packets"],
             1000 * seen["gap"],
             seen["gap_at"],
-            1000 * seen["late"],
+            1000 * (seen["latest"] - seen["earliest"]),
             seen["frames"],
         )
 
@@ -214,7 +214,11 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
             seen["gap"], seen["gap_at"] = now - last, now - began
         last = now
         seen["packets"] += 1
-        seen["late"] = max(seen["late"], now - received / SAMPLE_RATE - origin)
+        # When each packet came against its place on the sample clock: the earliest is the origin, and the latest
+        # is compared with it at the end, since a later packet may still become the earliest.
+        came = now - received / SAMPLE_RATE
+        seen["earliest"] = origin
+        seen["latest"] = came if seen["packets"] == 1 else max(seen["latest"], came)
         samples = pcm.astype(np.float32) / 32768
         if np.abs(samples).max() > SPEECH_PEAK:
             spoke = now

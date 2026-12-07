@@ -939,9 +939,12 @@ async def test_the_end_of_a_conversation_is_one_line_of_numbers_about_its_input(
     assert caplog.records[0].levelno == logging.INFO and "lease" not in caplog.text and "ticket" not in caplog.text
 
 
-@pytest.mark.parametrize(("burst", "reason", "frames"), [(15, "end", 71), (25, "stale", 1)])
+@pytest.mark.parametrize(("burst", "reason", "frames", "late"), [(15, "end", 71, 280), (25, "stale", 1, 480)])
 @fake_clock
-async def test_a_microphone_that_sends_in_bursts_is_inside_the_slack_of_400_ms_or_stale(burst, reason, frames):
+async def test_a_microphone_that_sends_in_bursts_is_inside_the_slack_of_400_ms_or_stale(
+    caplog, burst, reason, frames, late
+):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
     engine = Spy()
     browser = Browser(relay(engine, Desk()))
     browser.hello()
@@ -954,3 +957,5 @@ async def test_a_microphone_that_sends_in_bursts_is_inside_the_slack_of_400_ms_o
 
     # Held for 0.3 s, the oldest unread input is at most 0.36 s old: the burst and three packets short of a frame.
     assert told(events)[-1] == {"type": "closed", "reason": reason} and len(engine.times) == frames
+    # The log says how late: the first packet of a burst against its last, also when the first burst is the end.
+    assert f"a packet at most {late} ms later than the earliest; {frames} frames" in caplog.text
