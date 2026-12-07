@@ -272,7 +272,7 @@ As built (decision 0059), in `saplex.datagen.backchannel`; the clips are those o
    answer, not in the first or the last second of its speech. The streams do not change. Event `user_aizuchi`:
    `start_f`, `end_f`, `item`.
 5. **Variants.** A dialogue is composed `--variants` times with other seeds (silences, places, items, room
-   tone): `d4b-00NNNN` is the parent, `d4b-00NNNN.1` and `.2` are its variants, in its family and its split.
+   tone): `d4b-00NNNN` is the parent, `d4b-00NNNN-v1` and `-v2` are its variants, in its family and its split.
 
 ## Quality gates
 

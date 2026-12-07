@@ -172,15 +172,15 @@ def test_a_monologue_is_one_turn_and_its_records_have_backchannels_in_three_vari
     back = np.concatenate([np.zeros(1200, np.float32), np.full(7200, 0.3, np.float32)])
     bank = {"a": [("はい", [1, 2], back)], "u": {user: [("うん", back)], "u001": []}}
     build = (read, CFG, SPEC, stream, lambda *pcm: b"", {}, TOKENS, ("4b",), bank, 3)
-    records_, _, rows, dropped, kept = records.build(
+    records_, test, rows, dropped, kept = records.build(
         {"0000": (user, [*said, reply])}, "a000", found, words, spans, *build
     )
     assert rows == [["0000", 1, 1]] and dropped == {} and kept == ["0000-01"]
     metas = [one["meta"] for one in records_]
     assert [(meta.id, meta.seed) for meta in metas] == [
         ("d4b-000000", 0),
-        ("d4b-000000.1", 10**6),
-        ("d4b-000000.2", 2 * 10**6),
+        ("d4b-000000-v1", 10**6),
+        ("d4b-000000-v2", 2 * 10**6),
     ]
     assert len({tuple(meta.events[0]["clauses"]) for meta in metas}) == 3  # another draw in every variant
     for one in records_:
@@ -190,6 +190,8 @@ def test_a_monologue_is_one_turn_and_its_records_have_backchannels_in_three_vari
         assert meta.stage == ["4b"] and not replay([int(y) for y in one["label"]], [int(x) for x in one["fed"]], SPEC)
         assert CFG["room_tone_dbfs"]["stage4b"][0] <= meta.noise_dbfs <= CFG["room_tone_dbfs"]["stage4b"][1]
     assert records.judged(records_, [])["set"] == []  # the variants are in the split of their parent
+    shards.write_shard(records_, tmp_path / "b.tar", test)  # a shard keeps the three apart
+    assert [back["meta"].id for back in shards.read_shard(tmp_path / "b.tar")] == [meta.id for meta in metas]
 
 
 def test_again_plans_the_failed_rows_with_another_seed(tmp_path):

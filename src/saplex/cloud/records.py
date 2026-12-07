@@ -161,7 +161,8 @@ def build(
 
     With `bank`, the clips of the backchannels (`a`: `(item, token ids, clip)` of the agent, `u`: such
     `(item, clip)` by the user voice), a dialogue is composed with them, `variants` times: the first record is
-    the parent and has the name of the dialogue, the others have `.1`, `.2` behind it and another seed."""
+    the parent and has the name of the dialogue, the others have `-v1`, `-v2` behind it (a name has no dot: a
+    shard takes what is before the first one for the key of a sample) and another seed."""
     with stream() as step:
         test = encode(step, *tone())
     records, rows, dropped, kept = [], [], {}, []
@@ -171,7 +172,7 @@ def build(
         mine = bank and {"a": bank["a"], "u": bank["u"].get(user, [])}
         for variant in range(variants if said else 0):
             with stream() as step:
-                name = f"d{stage[0]}-{int(number):06d}" + f".{variant}" * (variant > 0)
+                name = f"d{stage[0]}-{int(number):06d}" + f"-v{variant}" * (variant > 0)
                 seed = int(number) + 1_000_000 * variant
                 one = record(name, said, seed, (agent, user), cfg, spec, step, pack, gen, stage, mine)
             if problems := check_record(one, spec, tokens):
@@ -186,7 +187,7 @@ def judged(records, items) -> dict:
     """What the gates of a set find for `records` and for `items`, `[id, kind, voice, findings of every try]` of
     every utterance: `late` (`saplex.datagen.quality.late`) and `set` (`check_set`). An utterance is rejected if
     its last try has a finding; every dialogue is its own script family, and the parent of its variants."""
-    metas = [(one["meta"], one["meta"].id.partition(".")[0]) for one in records]
+    metas = [(one["meta"], one["meta"].id.partition("-v")[0]) for one in records]
     manifest = [
         Entry(meta.id, meta.split, meta.user_voice, first, None if first == meta.id else first) for meta, first in metas
     ]
