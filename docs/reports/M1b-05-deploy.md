@@ -123,15 +123,17 @@ steady clock (one burst 0.06 s late is `stale`), bursts of 0.24 s (three frames)
 0.24 s. On the test clock bursts of 0.3 s (15 packets) end with `end` and 25 packets at once
 are `stale` (`tests/serve/test_relay.py`): a burst and what is short of a frame must stay under 0.4 s.
 
-In the workspace `s4piru-demo`, in its earlier form (two visits of 20 s; 2026-12-07, commit 69961cf): every line `ok`.
+In the workspace `s4piru-demo` (2026-12-07 17:20Z, commit c73e3e5): every line `ok`. The container ran in
+eu-west (Azure; at 15:36Z eu-west on GCP, in the owner's run us-east), the store is in us-east-1.
 
 | Seen in the container | Value |
 |---|---|
-| Region of the container (the store is in us-east-1) | eu-west, GCP |
-| `slot_epoch` / `reap` on the real store, median of 5 | 246 ms / 329 ms |
-| A transaction of the ledger adds to a poll | 581 ms, 586 ms |
-| Session of 20 s, worker straight | `ready` after 0.76 s, 20.0 s of audio back, a packet 1 ms after its frame, `closed{end}`, lease settled |
-| Session of 20 s, 150 ms on each way to the worker | `ready` after 1.36 s, 19.9 s back, a packet 301 ms after its frame, `closed{end}`, lease settled |
+| `slot_epoch` / `reap` on the real store, median of 5 | 255 ms / 342 ms (37 ms from us-east) |
+| A transaction of the ledger adds to a poll | 618 to 621 ms (85 ms from us-east) |
+| 40 s, worker straight | 39.9 s back, a packet 1 ms after its frame, `end`; 2 pings reached the worker, 2 answered |
+| 40 s, 150 ms on each way to the worker | 39.9 s back, 301 ms after its frame, `end`; a packet at most 23 ms later than the earliest |
+| 40 s, bursts of 0.24 s | 39.8 s back, `end`; the largest gap 234 ms, a packet at most 216 ms later than the earliest |
+| bursts of 0.5 s | `stale` after 0.5 s; a packet 458 ms later than the earliest |
 | A request without `X-Forwarded-For` | 200 |
 
 The slow transactions are the distance between the container and the store; they now delay an answer of
