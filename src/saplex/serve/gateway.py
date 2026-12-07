@@ -207,7 +207,8 @@ def route(admission, relay, reap, client_header: bytes):
 
     `admission` answers each request in a thread and `reap` runs in one: what they wait for (the store, the bot
     check, the worker) does not hold up the event loop, on which the relay passes the messages of a conversation
-    on.
+    on. A request without `client_header` is not a visitor's (the probe of the provider sends such): it is
+    answered with 200 and reaches nothing.
 
     reap           settles the leases past their deadline; called once a minute while the server runs
     client_header  the header, in lower case, whose last entry is the address of the visitor as the proxy of the
@@ -224,8 +225,10 @@ def route(admission, relay, reap, client_header: bytes):
             await send({"type": "lifespan.shutdown.complete"})
         elif scope["type"] == "http":
             headers = dict(scope["headers"])
-            if client_header not in headers:  # the names only: a value may be an address or a key
-                raise LookupError(f"no header {client_header!r} among {sorted(headers)}")
+            if client_header not in headers:
+                await send({"type": "http.response.start", "status": 200, "headers": []})
+                await send({"type": "http.response.body", "body": b""})
+                return
             address = headers[client_header].decode("latin-1").rpartition(",")[2].strip()
             body, more, answer = b"", True, []
             while more and len(body) <= MAX_BODY_BYTES:  # admission refuses a longer one

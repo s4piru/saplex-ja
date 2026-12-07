@@ -276,12 +276,25 @@ def test_a_websocket_anywhere_but_at_ws_is_refused_and_any_http_request_goes_to_
     assert stack.leases() == []
 
 
-def test_a_request_without_the_header_of_the_proxy_fails_and_names_no_value(stack):
-    headers = [(b"cookie", b"a-value-that-is-nobodys-business"), (b"x-real-ip", b"203.0.113.7")]
-    with pytest.raises(LookupError) as error:
-        stack.call("POST", "/api/session", {"key": "key-1", "bot": "human"}, headers=headers)
-    assert str(error.value) == "no header b'x-forwarded-for' among [b'cookie', b'origin', b'x-real-ip']"
-    assert stack.leases() == []
+@pytest.mark.parametrize(("method", "path"), [("GET", "/"), ("POST", "/api/session")])
+def test_a_request_without_the_header_of_the_proxy_is_answered_with_200_and_reaches_nothing(stack, method, path):
+    # The probe of the provider comes every 10 s with these three headers and no address of a visitor.
+    headers = [(b"accept", b"*/*"), (b"accept-encoding", b"gzip"), (b"host", b"gateway.example")]
+    sent = []
+
+    async def receive():
+        return {"type": "http.request", "body": b'{"key": "key-1", "bot": "human"}'}
+
+    async def send(event):
+        sent.append(event)
+
+    scope = {"type": "http", "method": method, "path": path, "headers": headers, "client": ("10.0.0.1", 4000)}
+    asyncio.run(stack.app(scope, receive, send))
+    assert sent == [
+        {"type": "http.response.start", "status": 200, "headers": []},
+        {"type": "http.response.body", "body": b""},
+    ]
+    assert stack.leases() == [] and stack.net.requests == []  # no lease, no bot check, no call of the worker
 
 
 def test_two_visitors_behind_the_same_proxy_have_a_quota_each(stack):

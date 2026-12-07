@@ -504,8 +504,9 @@ class of the driver's error, never a value.
 - **Routing.** An HTTP request goes to admission, whatever its path; a WebSocket at `/ws` goes to the relay, and a
   WebSocket anywhere else is refused with 403.
 - **Address of the visitor.** The last entry of the header `SAPLEX_CLIENT_HEADER`: the one that the proxy added. An
-  earlier entry is what the visitor sent. A request without the header fails, and the error names the headers that
-  came, never a value.
+  earlier entry is what the visitor sent. An HTTP request without the header is not a visitor's (the probe of the
+  provider sends one every 10 s): it is answered with 200 and an empty body, and reaches neither admission nor
+  the ledger.
 - **Cost.** `cost(seconds)` is the price of the host of the worker for those seconds, the 180 s of idle time and
   20 s for the end of the container, rounded up to a cent. The price is `saplex.locks.usd_per_second` of
   `locks/prices.json`. A lease lasts the start of the worker, 60 s and 180 s, and the cap of a day is an hour of
