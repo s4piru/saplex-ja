@@ -34,7 +34,8 @@ def starts(fed, spec) -> list[int]:
 def jitter(fed, rng, spec) -> list[int]:
     """`fed` with the groups of its word pieces moved: each group, with the EPAD before it, by one or two frames,
     earlier or later as `rng` draws, where frames of PAD give the room; the first group of a turn stays behind its
-    SE. The talker then reads a thinker whose pauses are a frame or two off (spec 05, "Training data")."""
+    SE, the last one before its SS, and no gap grows beyond the PAD frames of the longest pause. The talker then
+    reads a thinker whose pauses are a frame or two off (spec 05, "Training data")."""
     fed, at = list(fed), 1
     control = {spec.pad, spec.epad, spec.ss, spec.se, *spec.pause}
     while at < len(fed):
@@ -46,7 +47,10 @@ def jitter(fed, rng, spec) -> list[int]:
             end += 1
         move = int(rng.choice([-2, -1, 1, 2]))
         room = fed[head + move : head] if move < 0 else fed[end : end + move]
-        if len(room) == abs(move) and all(token == spec.pad for token in room) and fed[head - 1] != spec.se:
+        grown = fed[end:] if move < 0 else fed[:head][::-1]  # the gap that the move makes longer, from the group on
+        gap = next((frames for frames, token in enumerate(grown) if token != spec.pad), len(grown))
+        fixed = fed[head - 1] == spec.se or (move < 0 and (end == len(fed) or fed[end] == spec.ss))
+        if len(room) == abs(move) and set(room) == {spec.pad} and not fixed and gap + abs(move) < len(spec.pause):
             group = fed[head:end]
             fed[min(head, head + move) : max(end, end + move)] = (
                 group + [spec.pad] * -move if move < 0 else [spec.pad] * move + group

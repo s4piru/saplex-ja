@@ -41,6 +41,7 @@ from saplex.datagen import encode, readings, voices
 from saplex.datagen.schema import Utterance
 from saplex.datagen.shards import read_shard, write_shard
 from saplex.datagen.streams import LEAD, Rejection, build_stream
+from saplex.model.talker_keys import PHASES
 from saplex.stream import Spec
 from saplex.text import canon
 from saplex.text.mask import split
@@ -263,6 +264,15 @@ def prepare_job(run_id: str, deadline: float, sets: list, agents: list) -> dict:
     return result
 
 
+def checkpoints(folder) -> list[Path]:
+    """The checkpoints of the run in `folder`, in the order of its phases: the main phase trained what the warm-up
+    did, so its values are loaded last. Raises if the run has none."""
+    found = [file for phase in PHASES if (file := Path(folder, phase, "checkpoint.pt")).exists()]
+    if not found:
+        raise RuntimeError(f"{folder} has no checkpoint of a phase")
+    return found
+
+
 @app.function(**HOST)
 def train_job(
     run_id: str,
@@ -285,7 +295,7 @@ def train_job(
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     lm, codec = built(candidate)
     lm.float()  # the checkpoint is in bf16, in which a weight does not take an update of a ten-thousandth of it
-    for phase in sorted(Path(volume.RUNS_MOUNT, start).glob("*/checkpoint.pt")) if start else ():
+    for phase in checkpoints(Path(volume.RUNS_MOUNT, start)) if start else ():
         saved = torch.load(phase, weights_only=True, map_location="cpu")["named"]
         if lm.load_state_dict(saved, strict=False).unexpected_keys:
             raise RuntimeError(f"{phase} has parameters that candidate {candidate} lacks")

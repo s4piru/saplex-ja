@@ -138,7 +138,8 @@ or at the SE of a turn (`starts`), where the agent is silent and every word of t
 `batch(records, prefixes, size, seed, step, spec, shaken, extra)` draws the records and the starts of a batch from
 the seed and the step alone and fills a shorter example up with PAD, codes of -1 and False. In the share `shaken`
 of the examples (0.3 for talker v1) `jitter` moves every group of word pieces, with the EPAD before it, by one or
-two frames, earlier or later, where frames of PAD give the room; the first group of a turn stays behind its SE.
+two frames, earlier or later, where frames of PAD give the room; the first group of a turn stays behind its SE,
+the last one before its SS, and no gap grows beyond 12 frames of PAD, so the stream stays one of spec 02.
 With `extra` the audio of an example is that many frames later: a talker with a lead of 3 + `extra` frames.
 `saplex.train.talker_loss.loss(lm, batch)` is the mean cross-entropy over the codes of the 8 codebooks where
 `forward` has something to predict and `keep` is True.
