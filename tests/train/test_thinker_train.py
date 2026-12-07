@@ -196,7 +196,7 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         path.stem: tomllib.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "configs/stages").glob("*.toml")
     }
     assert {stage: (s["steps"], s["batch"], s["accumulate"], s["rates"]) for stage, s in read.items()} == {
-        "1a": (6000, 4, 4, {"adapter": 1e-4, "lora": 1e-4}),  # the plan: the adapter alone (decision 0060)
+        "1a": (6000, 2, 8, {"adapter": 1e-4, "lora": 1e-4}),  # the plan: the adapter alone (decision 0063)
         "1b": (1000, 4, 4, {"adapter": 1e-4, "lora": 1e-4}),  # the plan: 733 of 8 x 2 on 4,000 questions
         "2": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
         "3a": (3375, 8, 1, {"lora": 1e-4, "rows": 1e-3}),  # the plan: 1,125 (decision 0049)
