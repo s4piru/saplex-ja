@@ -7,20 +7,26 @@
 
 `prepare` writes below `M1-14/<run id>/` (SAPLEX_TASK names another task) the folders `train` and `dev`: the
 records of these splits in the runs of `--sets`, without their audio, one shard for each run, and `prefixes.json`,
-the voice prompt of every agent voice of the registry with the silence after it (`saplex.train.talker_data`).
+the voice prompt of every agent voice of the registry with the silence after it (`saplex.train.talker_data`), and
+beside them `talker_canon_ja.json`, the table of the canonicalizer from the tokens of the folder `train`
+(`saplex.text.canon`).
 
 `train` reads such a folder and writes below `M1-14/<run id>/`: `warmup/` and `main/` with `checkpoint.pt` and
 `log.jsonl`, and `samples/<phase>-<step>.wav`, what the talker says freely for the first record at every checkpoint.
 It ends at its deadline, `--minutes` after the command started, with a checkpoint; the same command with `--run`
-goes on. The model is trained in float32 with the forward pass in bf16.
+goes on. The model is trained in float32 with the forward pass in bf16. `--start <task>/<run id>` starts from the
+trained parts of another run, `--jitter 0.3` moves the groups of that share of the examples by one or two frames,
+and `--lead 4` trains a talker whose sound is 4 frames behind its token (`talker_data.example`).
 
 `evaluate` lets the trained candidate of a run say `--count` records of each set of a folder, and writes
 `evaluation.json` beside the checkpoints: for every turn the kana CER of what Qwen3-ASR hears, the frames from the
 first token to the first sound, the same two for the audio of the record (its codes, decoded), and the step time
-and the memory of the candidate alone (`saplex.model.talker_bench.frame_times`, D with its LoRA merged). Every job
+and the memory of the candidate alone (`saplex.model.talker_bench.frame_times`, D with its LoRA merged). It reads
+the fed stream through the table of the canonicalizer beside the folder, if there is one. Every job
 keeps `result.json` or `evaluation.json` on the volume, so a command that lost its terminal lost nothing.
 """
 
+import collections
 import dataclasses
 import hashlib
 import json
@@ -34,8 +40,9 @@ from saplex.cloud import format_diag, japanese, onsets, tts_bakeoff, volume
 from saplex.datagen import encode, readings, voices
 from saplex.datagen.schema import Utterance
 from saplex.datagen.shards import read_shard, write_shard
-from saplex.datagen.streams import Rejection, build_stream
+from saplex.datagen.streams import LEAD, Rejection, build_stream
 from saplex.stream import Spec
+from saplex.text import canon
 from saplex.text.mask import split
 from saplex.train import talker_data, talker_eval
 
@@ -46,6 +53,7 @@ QWEN = ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "model-00001-of-00015.safetensors") 
 SPEC = Spec.from_first_id()
 RATES = {"warmup": 2e-4, "main": 1e-4, "lora": 2e-5}  # the starting values of spec 05
 SAMPLE = 250  # frames of the first record that a sample says: 20 s
+CANON = "talker_canon_ja.json"  # the table of the canonicalizer beside the folders of `prepare`
 CORES, GIB = 8, 64
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
@@ -113,11 +121,12 @@ def optimizer(lm, phase):
     return named, torch.optim.AdamW([group for group in groups if group["params"]])
 
 
-def run(out, lm, records, prefixes, steps, size, seed, deadline, sample) -> dict:
+def run(out, lm, records, prefixes, steps, size, seed, deadline, sample, shaken=0.0, extra=0) -> dict:
     """Train `lm` on `records` in the folder `out`: the phases of `steps` (`{"warmup": 500, "main": 1000}`) in
     their order, each in its own folder and from its checkpoint if it has one. `sample(phase, step)` is called at
-    every checkpoint. On a GPU the forward pass is in bf16, whatever the type of the weights. Returns the step
-    that every phase reached; a phase that the deadline cut is the last."""
+    every checkpoint. On a GPU the forward pass is in bf16, whatever the type of the weights. `shaken` and `extra`
+    are those of `talker_data.batch`: the share of examples with moved groups, and the frames of a longer lead.
+    Returns the step that every phase reached; a phase that the deadline cut is the last."""
     import torch
 
     from saplex.train import loop
@@ -139,7 +148,7 @@ def run(out, lm, records, prefixes, steps, size, seed, deadline, sample) -> dict
             named,
             adam,
             count,
-            lambda step: talker_data.batch(records, prefixes, size, seed, step, SPEC),
+            lambda step: talker_data.batch(records, prefixes, size, seed, step, SPEC, shaken, extra),
             cast,
             seed,
             manifest,
@@ -230,7 +239,7 @@ def prepare_job(run_id: str, deadline: float, sets: list, agents: list) -> dict:
         fed, pcm = talker_data.prompt(made[1], made[3]["clip"], replay.read_wav(out.parents[1] / clip["file"]), SPEC)
         with stream() as step:
             prefixes[who["id"]] = {"fed": fed, "codes": encode.encode(step, np.zeros_like(pcm), pcm)[1].tolist()}
-    counts = {}
+    counts, read = {}, collections.Counter()
     for part in ("train", "dev"):
         (out / part / "shards").mkdir(parents=True, exist_ok=True)
         (out / part / "prefixes.json").write_text(json.dumps(prefixes), encoding="utf-8")
@@ -243,14 +252,30 @@ def prepare_job(run_id: str, deadline: float, sets: list, agents: list) -> dict:
             counts[f"{source} {part}"] = [len(kept), sum(one["meta"].frames for one in kept)]
             if kept:
                 write_shard(kept, out / part / "shards" / f"{number:06d}.tar", tone)
+            for one in kept if part == "train" else ():
+                read.update(one["fed"].tolist())
+    table = canon.build(japanese.vocabulary(), read, SPEC.pad)
+    (out / CANON).write_text(json.dumps(table, ensure_ascii=False, indent=1), encoding="utf-8")
     result = {"run": run_id, "prefixes": prefixes, "records": counts, "seconds": time.time() - began}
+    result |= {"read": len(read), "mapped": len(table["c1"])}
     (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
     runs.commit()
     return result
 
 
 @app.function(**HOST)
-def train_job(run_id: str, deadline: float, data: str, candidate: str, steps: dict, size: int, seed: int) -> dict:
+def train_job(
+    run_id: str,
+    deadline: float,
+    data: str,
+    candidate: str,
+    steps: dict,
+    size: int,
+    seed: int,
+    start: str,
+    shaken: float,
+    lead: int,
+) -> dict:
     import replay
     import torch
 
@@ -260,6 +285,10 @@ def train_job(run_id: str, deadline: float, data: str, candidate: str, steps: di
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     lm, codec = built(candidate)
     lm.float()  # the checkpoint is in bf16, in which a weight does not take an update of a ten-thousandth of it
+    for phase in sorted(Path(volume.RUNS_MOUNT, start).glob("*/checkpoint.pt")) if start else ():
+        saved = torch.load(phase, weights_only=True, map_location="cpu")["named"]
+        if lm.load_state_dict(saved, strict=False).unexpected_keys:
+            raise RuntimeError(f"{phase} has parameters that candidate {candidate} lacks")
     records, prefixes = stored(data)
     decode = decoder(codec)
     (out / "samples").mkdir(parents=True, exist_ok=True)
@@ -275,9 +304,10 @@ def train_job(run_id: str, deadline: float, data: str, candidate: str, steps: di
         runs.commit()
 
     loaded = time.time()
-    reached = run(out, lm, records, prefixes, steps, size, seed, deadline, sample)
+    reached = run(out, lm, records, prefixes, steps, size, seed, deadline, sample, shaken, lead - LEAD)
     seconds = {"load": loaded - began, "train": time.time() - loaded}
     result = {"run": run_id, "candidate": candidate, "reached": reached, "records": len(records), "seconds": seconds}
+    result |= {"start": start, "jitter": shaken, "lead": lead}
     result |= {"gpu": torch.cuda.get_device_name(), "allocated": torch.cuda.max_memory_allocated()}
     (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
     runs.commit()
@@ -315,6 +345,10 @@ def evaluate_job(run_id: str, deadline: float, data: str, count: int, frames: in
 
     records, prefixes = stored(data)
     decode, tokens, given = decoder(codec), japanese.vocabulary(), talker_data.PROMPT + talker_data.SPACER
+    table, mapped = Path(volume.RUNS_MOUNT, data).parent / CANON, 0
+    hook = None  # talker v0 has no table: it reads the fed stream as it is
+    if table.exists():
+        hook = torch.tensor(canon.rows(json.loads(table.read_text(encoding="utf-8")), japanese.ROWS), device="cuda")
     tts_bakeoff.verify("/root/locks/models.json", (tts_bakeoff.ASR,))
     where = {"dtype": torch.bfloat16, "device_map": "cuda:0"}
     asr = Qwen3ASRModel.from_pretrained(str(volume.snapshot(tts_bakeoff.ASR)), max_new_tokens=128, **where)
@@ -326,7 +360,11 @@ def evaluate_job(run_id: str, deadline: float, data: str, count: int, frames: in
             volume.check_deadline(deadline)
             first = talker_data.example(record, prefixes[record["meta"].agent_voice], 0, SPEC)
             fed, codes = (torch.as_tensor(first[name], device="cuda") for name in ("fed", "codes"))
-            audio = {"said": decode(speak(lm, fed, codes[:, :given])[:, given:]), "real": decode(codes[:, given:])}
+            audio = {
+                "said": decode(speak(lm, fed, codes[:, :given], hook)[:, given:]),
+                "real": decode(codes[:, given:]),
+            }
+            mapped += 0 if hook is None else int((hook[fed] != fed).sum())
             if number < 4:
                 replay.write_wav(out / "listen" / f"{record['meta'].id}.wav", audio["said"])
             turns = talker_eval.turns(first["fed"][given:].tolist(), SPEC, tokens)
@@ -346,6 +384,7 @@ def evaluate_job(run_id: str, deadline: float, data: str, count: int, frames: in
         "run": run_id,
         "trained": trained,
         "speed": speed,
+        "mapped": mapped,
         "rows": rows,
         **{
             name: talker_eval.summary([{"record": row["record"]} | row[name] for row in rows])
@@ -385,12 +424,16 @@ def train(
     gpu: str = "H200",
     minutes: int = 60,
     run: str = "",
+    start: str = "",
+    jitter: float = 0.0,
+    lead: int = LEAD,
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id} on {gpu}: at most ${60 * minutes * usd(gpu):.2f} at list price")
     job = train_job.with_options(gpu=gpu, timeout=60 * minutes + 300)  # the deadline ends the job, not the timeout
     phases = {"warmup": warm, "main": steps}
-    result = job.spawn(run_id, time.time() + 60 * minutes, data, candidate, phases, batch, seed).get()
+    late = time.time() + 60 * minutes
+    result = job.spawn(run_id, late, data, candidate, phases, batch, seed, start, jitter, lead).get()
     seconds = sum(result["seconds"].values())
     print(f"{result['reached']} of {phases} steps in {seconds:.0f} s, ${seconds * usd(gpu):.2f}")
 
