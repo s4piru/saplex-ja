@@ -14,6 +14,7 @@ import hashlib
 import http.client
 import io
 import json
+import random
 import re
 import shutil
 import tarfile
@@ -46,6 +47,8 @@ RULE = (
     f"the first {CLIPS} of these"
 )
 CLIP_NAME = re.compile(r"common_voice_ja_\d+\.mp3")
+WINDOWS = f"{ROOT}/windows"  # `<run id>/`: the codes and the sentences of the windows of stage 1a
+CLIP_MS, WINDOW_MS = 12_000, 60_000  # the longest clip that goes into a window, and the longest window
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -151,6 +154,31 @@ def select(test, count) -> list[dict]:
             speakers.add(row["client_id"])
             chosen.append(row)
     return chosen
+
+
+def windows(validated, held, durations, count, most, seed) -> list[list[dict]]:
+    """Up to `count` windows for stage 1a: each the `path` and the `sentence` of 1 to `most` rows of `validated`
+    whose clips are heard one after the other, WINDOW_MS at most. No clip is taken twice, none longer than
+    CLIP_MS, and none of a speaker of the rows `held` (the test and the development set). The order is drawn with
+    `seed`. The speaker field is read here for this choice and is not in what is returned."""
+    speakers = {row["client_id"] for row in held}
+    free = [
+        row
+        for row in validated
+        if row["client_id"] not in speakers
+        and CLIP_NAME.fullmatch(row["path"])
+        and durations.get(row["path"], CLIP_MS + 1) <= CLIP_MS
+    ]
+    free.sort(key=lambda row: hashlib.sha256(f"{seed}:{row['path']}".encode()).hexdigest())
+    rng, made, at = random.Random(seed), [], 0
+    while len(made) < count and at < len(free):
+        size, window, length = rng.randint(1, most), [], 0
+        while at < len(free) and len(window) < size and length + durations[free[at]["path"]] <= WINDOW_MS:
+            window.append({"path": free[at]["path"], "sentence": free[at]["sentence"]})
+            length += durations[free[at]["path"]]
+            at += 1
+        made.append(window)
+    return made
 
 
 def store(archive, root, commit) -> dict:

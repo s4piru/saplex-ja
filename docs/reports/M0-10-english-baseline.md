@@ -1,7 +1,9 @@
 # M0-10 English baseline: the authors' demo on one H200
 
 Status: measured on 2026-12-03. One smoke start and three cold starts ran on an H200 at Modal; every table below is
-filled from the files of those runs. The owner's own step, talking to the demo, is open ("For the owner").
+filled from the files of those runs. Step 4 of the task, the owner's impression, is closed without one: the owner
+decided on 2026-12-04 not to talk to the demo and not to listen to the sessions, and a second recognizer stands in
+("In place of the owner's impression"). No human has listened to any audio of this task.
 
 | What | Measured in the three cold starts of the full run | Assumed before |
 |---|---|---|
@@ -351,7 +353,7 @@ Other facts from the runs:
   of D are more than the 13.0 GiB that are free: the 10.6 GiB of the plan do not carry over to the real engine.
   Whether D fits is not decided by these runs. D takes the place of the authors' talker (a file of 6.45 GB; its
   share of GPU memory was not measured), and 14.9 GiB of the 127.4 are the allocator's reserve (126.5 reserved
-  against 111.58 allocated).
+  against 111.58 allocated). "The kept files, read again for the open points" takes the peak apart.
 - **Frame time.** Below a frame at the median and at p90 in every session, but 15% to 25% above the authors'
   p90 of 52.6 ms when unpaced and 24% to 37% above it at real-time pace. The gate of M6 (spec 00: p95 <= 68 ms,
   p99 < 80 ms) is met by all three unpaced sessions of the full run and by none of the three paced ones (p95
@@ -368,10 +370,120 @@ Other facts from the runs:
   microphone, which the server starts every 25 frames and whose first run imports `scipy.signal`
   (`serving/realtime/inputcheck.py`); the offline entry point has no such check. This is a reading of their code,
   not a measured cause. It matters for M6: the relay of spec 07 never makes up lost time and closes a session at
-  400 ms, so a step of 392 ms would leave 8 ms for the rest of the session.
+  400 ms, of which an engine has 340 ms ("Late frames, as a relay counts them"), so a step of 392 ms uses 312 of
+  those 340 ms.
 - **Cost of a visit** (spec 07, with $6.39 an hour and the slowest cold start, 3.5 minutes): $1.01 for an isolated
   visit where the assumptions gave $1.37, and $0.32 for a back-to-back visit where they gave $0.29; about 99
   isolated or 310 back-to-back visits for $100.
+
+## The kept files, read again for the open points
+
+Added on 2026-12-04 for issue #46. Nothing ran on a GPU for this section: every number is computed from the
+`meta.json`, `timing.json` and `client.json` of the eight sessions on `saplex-runs`, or is read in the authors'
+code at the pinned commit. The decisions that rest on it are under "Open points".
+
+**What the 127.4 GiB are.** The authors' engine prefills the persona again at the start of every session and
+writes its memory around that step into `arm.mem_gb` of `meta.json`, in GB of 10^9 bytes (`_arm` in
+`serving/realtime/engine.py`). In every server session: `reserved_gb_before` 88.0, `cached_gb` 16.2,
+`reserved_gb_after` 136.0, `free_gb` 61.3, `need_gb` 51.9. With the samples of the device (84,745 MiB at "ready",
+130,461 MiB in the session, 143,771 MiB in all, which is 150.75 GB; CUDA gets 150.1 GB of them:
+150,123,511,808 bytes in M0-13, and here `free_gb` 61.3 next to the 88.86 GB in use at "ready"):
+
+| Part of the peak on the device | GB | GiB | Where it comes from |
+|---|---|---|---|
+| Allocated when the server is ready | 71.8 | 66.9 | reserved 88.0 minus cached 16.2 |
+| The allocator's cache when the server is ready | 16.2 | 15.1 | `cached_gb` |
+| Transient of the prefill of the persona, 634 tokens | 48.0 | 44.7 | reserved 88.0 -> 136.0; the device rises by 45,716 MiB (47.9 GB) |
+| Outside the allocator | 0.8 | 0.7 | the device minus the reserved memory |
+| Sum | 136.8 | 127.4 | the largest sample of the device, 130,461 MiB |
+
+- The transient is the authors' own constant: `PREFILL_GB_PER_TOKEN = 0.0755` times 634 tokens is 47.9 GB, and
+  `need_gb` is that plus a margin of 4.0 GB. It grows with the length of the persona, not with the session.
+- The cache did not serve it: the reserved memory grew by the whole transient although 16.2 GB were cached. The
+  authors' check before a prefill counts the cache as usable (`free + cached >= need`: 77.5 GB against 51.9).
+- On the device the peak is the state of a whole session, because the allocator keeps the blocks. As tensors it
+  is a transient at the start of every session: the allocated peak of the offline process, 111.58 GiB (119.8 GB),
+  is the 71.8 GB plus the 48.0 GB.
+- The 71.8 GB by the sizes of the files, not measured on the GPU: 63.4 GB for the 31,719,205,488 parameters of
+  the thinker in bf16, 6.45 GB for the authors' talker if it lies on the GPU as it lies in its file, and 1.9 GB
+  for the two instances of the codec, the caches and the buffers of the CUDA graphs.
+
+**Candidate D in that sum.** Our engine is the authors' runtime with our weights (spec 07, `paper_ja`): D takes
+the place of their talker, the codec stays and the persona is the Japanese one. D alone reserves 16.45 GiB, which
+is 17.7 GB (M0-13). With `T` for what the authors' talker holds (between 0 and about 6.45 GB) and the 0.9 GB that
+lie outside the allocator at "ready", the device needs
+
+`0.9 + (71.8 - T + 17.7) + 16.2 + 0.0755 x tokens of the persona` GB of the 150.1 GB that CUDA gets.
+
+| Persona | Transient | `T` = 0: needed, free | `T` = 6.45: needed, free |
+|---|---|---|---|
+| the authors' English one, 634 tokens | 47.9 GB | 154.5 GB, 4.4 GB short | 148.0 GB, 2.1 GB free |
+| `configs/persona_ja.txt`, 287 tokens as M0-12 counted it | 21.7 GB | 128.3 GB, 21.8 GB free | 121.8 GB, 28.3 GB free |
+
+- Both rows count the 16.2 GB of the cache as lost to the prefill, as the first session of a process showed it.
+  If the allocator gives the cache back when the device is full, every case has 16.2 GB more.
+- The comparison "13.0 GiB free against the 16.2 GiB of D" counted the authors' talker and their long persona in
+  the 127.4 GiB and D on top. Read with `T` = 0 and the cache as lost, D fits with a persona of up to about 575
+  tokens.
+- The third row of M0-13 (D next to 112 GiB of stand-in: 129.2 of 139.8 GiB in use) is this sum for the English
+  persona without the allocator's cache: the stand-in holds what the authors' engine allocates at its peak
+  (111.58 GiB).
+- Derived, not measured: `T`, whether the cache is used again, D inside the authors' runtime, and the token count
+  of the Japanese persona in the layout of the engine.
+
+**Late frames, as a relay counts them.** The relay of spec 07 never makes up lost time, so what counts is the
+time that steps take above 80 ms, summed over a session. A frame is whole 60 ms after its first sample is due
+(four packets of 20 ms; spec 07, "Pacing", and `tests/serve/test_relay.py`), so of the relay's limit of 400 ms an
+engine has 340 ms:
+
+| Run | Start | Session | Above 80 ms, summed over frames 20 to 30 | Over the other frames | The other frames, scaled to 180 s |
+|---|---|---|---|---|---|
+| smoke | 0 | server, paced | 240.0 ms | 0.0 ms | 0 ms |
+| full | 0 | server, paced | 226.5 ms | 4.1 ms | 17 ms |
+| full | 1 | server, paced | 188.6 ms | 26.2 ms | 109 ms |
+| full | 2 | server, paced | 405.5 ms | 0.0 ms | 0 ms |
+| smoke | 0 | offline | 14.1 ms | 0.0 ms | 0 ms |
+| full | 0 | offline | 0.1 ms | 0.0 ms | 0 ms |
+| full | 1 | offline | 0.0 ms | 11.4 ms | 48 ms |
+| full | 2 | offline | 14.1 ms | 0.0 ms | 0 ms |
+
+- The stall of the paced sessions is in frames 25 to 27 of all four, whatever the recording. In those frames the
+  codec and the talker are slow in turn (encoding 27.1 to 105.4 ms where it takes 12 to 14, decoding up to
+  240.8 ms where it takes 11 to 14, the talker 74 to 75 ms in two sessions where it takes 7.5); the thinker's step
+  stays at 32 to 37 ms in the full run (69.2 and 73.5 ms in the smoke start). That fits a second thread that holds
+  the interpreter while the steps written in Python wait, as the first run of the microphone check would
+  (`InputMonitor` with `every_frames=25`, whose `analyze` imports `scipy.signal`). The check is created and called
+  in `serving/realtime/server.py` only; `engine.py` and `session.py`, which the offline entry point drives, do not
+  call it. Still a reading.
+- The four offline sessions drive the same engine without that server: their largest step is 80.1 to 94.1 ms.
+- Apart from the stall every session of the full run has one step of the thinker of 51.0 to 62.9 ms where it
+  takes 31 to 33: at frame 24, 40 and 28 of the paced sessions, which is the first word piece of the session, two
+  frames after its first SE (`client.json`), and at frame 24, 40 and 27 of the offline sessions of the same
+  recordings. It makes a frame of 80.1 to 97.5 ms. The cause was not measured.
+- Without the frames 20 to 30 the authors' engine at real-time pace is late by 0 to 109 ms in 180 s, about a
+  third of that budget at most, although it misses the gate of M6 at p95.
+
+**The frame without the talker's step.** Frame time minus the talker's step, frame by frame, and the same with a
+step of 14.5 ms in the talker's place (candidate D at p99, M0-13). Percentiles without the first five frames, full
+run. The last columns are derived and assume that nothing else in a frame changes with the talker:
+
+| Start | Session | Without the talker, p50 / p90 / p95 / p99 ms | With 14.5 ms, p50 / p90 / p95 / p99 ms | Frames above 80 ms | Above 80 ms outside frames 20 to 30, scaled to 180 s |
+|---|---|---|---|---|---|
+| 0 | server, paced | 55.40 / 59.12 / 60.69 / 65.08 | 69.90 / 73.62 / 75.19 / 79.58 | 6 of 563 | 53 ms |
+| 0 | offline | 51.89 / 53.16 / 53.51 / 54.20 | 66.39 / 67.66 / 68.01 / 68.70 | 1 of 565 | 0 ms |
+| 1 | server, paced | 55.40 / 57.89 / 59.98 / 73.15 | 69.90 / 72.39 / 74.48 / 87.65 | 10 of 545 | 277 ms |
+| 1 | offline | 51.79 / 53.61 / 54.66 / 63.72 | 66.29 / 68.11 / 69.17 / 78.22 | 5 of 546 | 121 ms |
+| 2 | server, paced | 61.28 / 64.60 / 65.74 / 69.56 | 75.78 / 79.10 / 80.24 / 84.06 | 34 of 587 | 187 ms |
+| 2 | offline | 55.85 / 58.24 / 59.32 / 62.40 | 70.35 / 72.74 / 73.82 / 76.90 | 1 of 589 | 0 ms |
+
+- At real-time pace the frame without a talker leaves 7.3, 8.0 and 2.3 ms below 68 ms at p95, where the authors'
+  talker takes 7.4 to 7.6 ms, and 19.3, 20.0 and 14.3 ms below 80 ms.
+- With a step of 14.5 ms the paced p95 is 74.5 to 80.2 ms and the paced p99 79.6 to 87.7 ms: no session meets
+  the p95 of the gate, and one of three meets its p99. The lateness outside the stall would be 53 to 277 ms in
+  180 s.
+- The codec takes 23.5 to 27.6 ms of a paced frame at the median (encoding and decoding), and the authors'
+  default profile runs it without CUDA graphs (`frontend.mimi_cuda_graph` is false in every `meta.json`). What
+  the switch gives was not measured.
 
 ## Limits of the measurement
 
@@ -390,10 +502,76 @@ Other facts from the runs:
 - The cold start begins with the container. The queue before it is reported next to it (`queued_s`), and it is
   measured with two clocks, the caller's and the container's.
 
+## In place of the owner's impression
+
+The owner will not talk to the demo and will not listen to the sessions ("For the owner"). In the place of an
+impression stand a second recognizer on the agent's side of the six kept sessions of the full run, and the checks
+that the authors' engine wrote into the kept files. **No human listened.**
+
+Method, 2026-12-04 UTC: one Modal function without a GPU (8 cores, 24 GiB, tag `task=M0-10`, both volumes
+read-only), run twice (one session, then the other five; 63 s and 298 s in the job, $0.06 billed).
+Image: `debian_slim` with Python 3.12, `qwen-asr==0.0.6`, `torch==2.8.0` (which brings transformers 4.57.6). The
+job hashes the files of `Qwen/Qwen3-ASR-1.7B` (revision `7278e1e70fe206f11671096ffdd38061171dd6e5`) and the
+tokenizer files of the thinker against `locks/models.json`, then for every session
+`M0-10/20261203T162915Z/start<k>/{offline,server}`:
+
+- `agent.wav` (mono, 16 bits, 24 kHz) in frames of 1,920 samples; a frame sounds if its RMS is above -60 dBFS;
+- the text that the thinker wrote: the tokens of `stream.json` (`sampled` where `kinds` is `content`), decoded turn
+  by turn with the thinker's tokenizer, the turns joined by a space;
+- the text that the recognizer hears in the whole file: float32 on the CPU, no language given,
+  `max_new_tokens=512`;
+- both texts in lower case, with everything but letters, digits and apostrophes turned into spaces. S, D and I
+  are the substituted, missing and added words of the cheapest alignment, and the word error rate is their sum
+  over the words written.
+
+The script was a throw-away one outside the repository, like those of "Checks without a GPU". The audio stayed on
+the volume; the function returned the counts and the two texts of every session, which are model output and are
+not committed.
+
+| Start | Session | Frames | Sounding | Turns with words | Words written | Words heard | S / D / I | Word error rate | Words written per second of sound |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | offline | 573 | 314 (54.8%) | 8 | 96 | 94 | 8 / 6 / 4 | 18.8% | 3.82 |
+| 0 | server, paced | 571 | 306 (53.6%) | 9 | 97 | 101 | 3 / 3 / 7 | 13.4% | 3.96 |
+| 1 | offline | 554 | 285 (51.4%) | 5 | 98 | 98 | 12 / 4 / 4 | 20.4% | 4.30 |
+| 1 | server, paced | 553 | 281 (50.8%) | 5 | 91 | 91 | 8 / 3 / 3 | 15.4% | 4.05 |
+| 2 | offline | 597 | 331 (55.4%) | 7 | 92 | 90 | 10 / 4 / 2 | 17.4% | 3.47 |
+| 2 | server, paced | 595 | 322 (54.1%) | 5 | 94 | 99 | 3 / 1 / 6 | 10.6% | 3.65 |
+| all | | 3,443 | 1,839 (53.4%) | 39 | 568 | 573 | 44 / 21 / 26 | 16.0% | 3.86 |
+
+The recognizer names English as the language of all six files. In the `meta.json` of the eight sessions (the
+smoke start included) the authors' own checks are clean: `validate_violations` 0 (the grammar of the stream),
+`errors` empty, the gate of the talker's input `GREEN` with `builder_equal` true, no violation of the talker's
+random-number tripwire, and no warning of the input check in a server session.
+
+Reading (of counts and of the two texts side by side, not of sound):
+
+- The agent's audio is English speech that says what the thinker wrote. Sentences come back word for word or
+  nearly so in every session; 89% of the written words are heard in their place (503 of 568).
+- The errors sit at the edges. About 18 times, in all six sessions, the recognizer hears one short word that
+  the thinker did not write directly after the last word of a sentence or of a turn: the audio carries a short
+  sound there (a breath, a cut syllable or an artefact of the talker; a recognizer cannot say which). Turns of one
+  to five words and single interjections are heard as other words, and one place name is heard as other words in
+  three of its four occurrences (start 2). The first words of a session are misheard in two of the six.
+- A little more than half of the frames sound, and the agent speaks 3.5 to 4.3 written words per second of sound:
+  by the count alone neither dragged nor rushed.
+- The paced sessions (10.6% to 15.4%) are not worse than the unpaced ones (17.4% to 20.4%): the late frames at
+  real-time pace leave no mark that this recognizer finds.
+
+What this cannot say: how the voice sounds, whether the prosody is natural, what the short sounds at the ends
+are, and whether the turn-taking feels right to a person who talks to it. Where the model takes and yields the
+turn against the user's words is tabulated by M0-11 (`docs/reports/M0-11-format.md`, in preparation).
+
+Judgement, made by the coding agent under the owner's delegation of 2026-12-04 (point 2: judge by the best
+automatic evidence and say that no human listened): step 4 is closed. The demo is taken to run as a reference for
+memory, speed and start-up, and its streams as material for the format diagnosis: it speaks intelligible English
+in turns and its own checks are clean. The files stay on the volume for whoever wants to hear them (below).
+
 ## For the owner
 
-Step 4 of the task is the owner's: talk to the demo for a few minutes and note the impression. It was never run.
-No agent starts it, because it puts a GPU on the internet.
+Step 4 of the task was the owner's: talk to the demo for a few minutes and note the impression. The owner decided
+not to (prompt of 2026-12-04): "I will not listen to the M0-10 sessions, read the M0-12 replies or talk to the live
+demo: decide without my impression, and never run scripts/run_upstream.py::talk." The command was never run by
+anybody, and no agent starts it: it puts a GPU on the internet. What follows stays as the warning of what it does.
 
 Stated plainly, the command below **opens a public URL without a password for up to 20 minutes**. Whoever has the
 URL can talk to the GPU while it is open. **The authors' server records the audio of every session**, the voice
@@ -426,31 +604,46 @@ modal run scripts/run_upstream.py::talk --i-am-the-owner
 - State: tested are the refusal without the flag and, in the measured runs, the server process and the wait for
   "ready". The tunnel, the server on every interface, the page in a browser and the microphone were never run.
 
-Listening to the measured sessions is the other part of step 4 and needs nothing public. The agent's side of the
-three paced sessions and of the three unpaced ones is on the volume:
+Listening to the measured sessions was the other part of step 4 and needs nothing public. Nobody has listened;
+the two commands are in the issue "[review] listening backlog", which blocks nothing. The agent's side of the three
+paced sessions and of the three unpaced ones is on the volume:
 
 ```
 modal volume get saplex-runs M0-10/20261203T162915Z/start<k>/server/agent.wav <a folder outside the repository>
 modal volume get saplex-runs M0-10/20261203T162915Z/start<k>/offline/agent.wav <a folder outside the repository>
 ```
 
-Open points for the owner:
+Open points, and what became of them. The owner delegated their decision to the coding agent on 2026-12-04 and can
+overturn every record:
 
-- The impression of step 4: whether the demo sounds and behaves as the paper says. No number above says anything
-  about that, and no impression is noted yet.
-- The operating mode of the demo (plan, section 15, decision 1) can now be decided with a measured wait: a first
-  visitor waits about 3 minutes, and such a visit costs about $1.
+- The impression of step 4: the owner's decision, not to listen and not to talk to the demo. A recognizer stands
+  in ("In place of the owner's impression"); no human listened.
+- The operating mode of the demo (plan, section 15, decision 1), with a measured wait: a first visitor waits about
+  3 minutes, and such a visit costs about $1. Decided: on demand, for the baseline demo and for the paper engine.
+  A warm container costs as much an hour as the 6.3 isolated visits that fit into it, and its time would be in no
+  lease of the ledger. The caps of spec 07 stay; the owner sets the real ones at deployment
+  (`docs/decisions/0021-operating-mode.md`).
 - The frame-time gate of M6 (spec 00: p95 <= 68 ms, p99 < 80 ms): the authors' own engine on the H200 meets it at
   real-time pace in none of the three sessions (p95 68.31, 67.52, 73.44 ms; p99 72.69, 80.63, 77.21 ms), before a
   Japanese talker or a vocabulary mask is added. The step of candidate D, 14.5 ms (M0-13), is about 7 ms longer
   than the 7.4 to 7.6 ms of their talker; derived and not measured, that puts a paced p90 at about 72 to 79 ms.
-  The gate is unchanged here. Whether the gate, the GPU, the engine path or the order of the talker candidates
-  changes is the owner's call, at the gate review of M0 or later. The limits above apply (the authors' server, a
-  sampler running next to it, sessions of 44 to 47.5 s, one day), so the decision can wait for the measurement of
-  our own engine in M6.
-- For the gate review of M0: whether candidate D fits into GPU memory next to the real engine is open. M0-13
-  measured it next to 112 GiB that stand for the thinker; the authors' engine holds 127.4 GiB on the device at its
-  peak, about 15 GiB more, with 13.0 GiB free ("Reading" and "What remains unknown").
+  Decided: the gate stays as it is, the order of the talker candidates stays, and the frame time of our own
+  engine is first measured in M2-07 and judged through the relay in M6-01
+  (`docs/decisions/0018-frame-time-gate.md`). The limits above apply (the authors' server, a sampler running next
+  to it, sessions of 44 to 47.5 s, one day).
+- The late frames two seconds into every paced session (one of 219 to 392 ms; above 80 ms they sum to 188.6 to
+  405.5 ms) against the 340 ms that the relay's limit of 400 ms leaves. Decided: nothing changes in the relay. The
+  offline sessions drive the same engine without the authors' server and have no such frames, and the microphone
+  check that the reading points to lives in that server only. M2-07 reports the largest step of our engine and
+  moves what is slow once into `open` or `start`; M6-01 measures the lateness through the relay
+  (`docs/decisions/0020-late-frame.md`).
+- Whether candidate D fits into GPU memory next to the real engine. M0-13 measured it next to 112 GiB that stand
+  for the thinker; the authors' engine holds 127.4 GiB on the device at its peak, about 15 GiB more, with
+  13.0 GiB free ("Reading" and "What remains unknown"). Decided: D stays the first
+  candidate of M1-14. The peak holds the authors' talker and 48.0 GB of transient for their persona of 634 tokens;
+  with D and the Japanese persona the same sum is 128.3 of 150.1 GB in its most cautious reading. The length of
+  the persona becomes part of the memory budget of spec 05, and M2-07 measures the pair
+  (`docs/decisions/0019-talker-d-memory.md`).
 
 ## What this changes
 
@@ -466,11 +659,17 @@ Open points for the owner:
   the 10.6 GiB that M0-13 found free next to its stand-in are not the margin next to the real engine.
 - Not changed: the totals and tranches of the development cost (the gate review of M0 recomputes them; the 32 to
   57 H200 hours of the plan cost $16 to $29 more at $6.39), and the gate of M6 for the frame time, which the
-  reading above marks as tight.
+  reading above marks as tight and which stays (`docs/decisions/0018-frame-time-gate.md`).
 - Spec 01: `saplex-runs` and `/runs` in the table of names, `saplex.cloud.upstream` in the package map, and the
   rule that a job with a GPU whose files are most of the volume may leave the hashing to its caller (decision 0009;
   a job that reads few files hashes them itself), whose cost is now stated with the measured price and cold start:
   about $0.27 and 154 s at every start.
+- Added on 2026-12-04 with the decisions of the open points (`docs/decisions/0018-frame-time-gate.md` to
+  `0021-operating-mode.md`): spec 05 has "Budgets next to the thinker" (what a talker may take of a frame and of
+  the GPU memory, the length of the persona included); spec 07 has the operating mode (on demand) and, under
+  "Engine interface", the rule that an engine does in `open` or `start` what it does slowly once; M1-14, M2-07 and
+  M6-01 have the measurements that the records wait for (`tasks/tasks.json`); the plan names the records in
+  sections 4.5, 9.4 and 15. No gate, cap or limit changed its value.
 - `docs/reports/M0-09-models.md` left two points open that the checks close: a timeout set with `with_options`
   above the one of the decorator applies (check 4), and the authors' code loads from a read-only cache without
   writing to it (checks 2 and 3, and every GPU start).
@@ -484,14 +683,18 @@ Open points for the owner:
 - Why the third start was slower, and how cold starts spread over days and hosts.
 - What the authors' talker holds on the GPU, and with it whether candidate D (16.2 GiB, M0-13) fits next to the
   real thinker at the peak of the prefill. It also depends on whether the allocator's reserve (126.5 against
-  111.58 GiB) can be used again; neither was tried.
+  111.58 GiB) can be used again; neither was tried. M2-07 measures the pair
+  (`docs/decisions/0019-talker-d-memory.md`).
 - The frame time of a session of 180 s, and of a server that no sampler runs next to.
-- Whether the stall at frame 25 is the check of the microphone, and whether the engine without the authors' server
-  has it. M6 has to look before the relay's limit of 400 ms meets it.
+- Whether the stall at frame 25 is the check of the microphone. The offline sessions, which drive the engine
+  without the authors' server, do not have it ("The kept files, read again for the open points"); whether our own
+  engine has it is for M2-07 and M6-01 to see (`docs/decisions/0020-late-frame.md`).
 - Why the unpaced session was 3.6 to 5.5 ms faster at the median than the paced one in the three starts of the
   full run and not in the smoke start.
 - Whether the link to `libcuda` that the wrapper prepares was needed: the compilation worked, and whether the link
   was made is not recorded.
 - The license of the three demo recordings is not stated apart from the repository. They are used as input inside
   the container only.
-- Whether the demo sounds right. Frame times say nothing about that; the owner listens.
+- Whether the demo sounds right to a person. A recognizer hears English that says what the thinker wrote, with a
+  word error rate of 16.0% that sits at the ends of turns ("In place of the owner's impression"); no human
+  listened, and the sessions are in the listening backlog.

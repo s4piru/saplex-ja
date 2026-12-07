@@ -1,0 +1,7 @@
+# 0050 The development items of E1, E3 and E7 come from the single turns, and Gemma judges E7 (M3-04)
+
+Decided by the coding agent as the owner would (CLAUDE.md, standing delegation: points the plan leaves open). The owner can overturn it.
+
+- **Choice:** the items are the 138 single turns of `dev`. E1 puts a thinking pause of 0.8 to 2.0 s into the user's speech, room tone in front of the quietest frame of its middle half. A take-over is agent speech of at least 1 s, read from the level of the audio. E7 asks Gemma 4 31B, blind to the path, whether an answer says what the answer of the record says; path A are the answers of stage 1b's check (`M2-05/20261206T001701Z/answer.json`). The 20 questions about a fact stated earlier and the 50 recorded pauses are not built.
+- **Reason:** no record has a pause of its own (the record builder names no place for one), and no data states a fact for a later question; recordings of real people stay with the owner. The plan asks for an open judge and names none: Gemma is on the volume and did not write the answers it judges, which the thinker did (decision 0043 stays for stage 1b). A recognizer and an aligner on the agent's audio (the plan's way to the speech intervals) would add a second model to every run for a number that the level gives.
+- **Undo:** `saplex.eval.tasks.item` takes any record with one turn; give `tasks.e7` other references or `run.judged` another `ask`; `traces.json` and `e7.json` keep every text and verdict.

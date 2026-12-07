@@ -22,7 +22,6 @@ flowchart LR
 - Take the first task in `docs/guide/STATUS.md` whose dependencies are all `done`. Gate reviews are tasks
   like any other, so the next milestone waits for the gate. M1b does not depend on the M0 gate and runs
   alongside M0 and M1.
-- A task may run ahead of a gate review only when the owner names it (`AUTOPILOT.md`, switch "Ahead of gate").
 - One task at a time. If a task turns out to be more than about 400 changed lines, split it: open a new issue
   for the remainder and say so in the PR.
 
@@ -49,15 +48,16 @@ measurement tasks). The task ID is always in the branch name.
 - Small commits that each leave `make check` green.
 - Message format: `<type>(<area>): <what changed> (<TASK-ID>)`, for example
   `feat(stream): add group planner (M0-03)`. Body only when the reason is not obvious.
-- Each commit includes its entry in `docs/logs/<TASK-ID>.md` (see `docs/logs/README.md`).
+- Each commit includes its one line in `docs/logs/<TASK-ID>.md` (see `docs/logs/README.md`).
 
 ## 5. Tests
 
 - Write the tests named in the task first, or together with the code. A task without tests is not done unless
   the task says "no tests" (pure documentation or a measurement report).
-- `make check` before every push. Paste its last line into the PR.
+- `make check` before every push. Its last line goes into the PR.
 - Tests are deterministic: seed every random generator, no network, no GPU. GPU and third-party checks carry
-  the markers `gpu`, `upstream` and `moshi` and are excluded by default.
+  the markers `gpu`, `upstream` and `moshi` and are excluded by default. CI runs the marker `upstream` in a step
+  of its own after `make check` (`docs/decisions/0024-upstream-check-in-ci.md`).
 - Never change an assertion to make a test pass without understanding why it failed. If the spec is wrong,
   fix the spec in the same PR and say so.
 
@@ -65,7 +65,7 @@ measurement tasks). The task ID is always in the branch name.
 
 ```
 git push -u origin HEAD
-gh pr create --fill --body-file .github/pull_request_template.md   # then fill in the sections
+gh pr create --fill --body-file .github/pull_request_template.md   # filled in, at most 10 lines
 gh pr checks --watch
 gh pr merge --merge --delete-branch
 ```
@@ -85,25 +85,20 @@ gh pr merge --merge --delete-branch
 - Jobs have no automatic retries and carry an absolute deadline. On Modal neither is a setting (`retries=0` does
   not stop the restart of a preempted input, and a timeout counts each attempt): a job gets both from `claim` and
   `check_deadline` of `saplex.cloud.volume` (spec 01, "Model volume and cloud jobs").
-- A new spending tranche opens only after the human approves the gate review of the previous milestone.
-- GPU jobs run only when the owner's prompt switched GPU spending on for that milestone (`AUTOPILOT.md`).
+- Switches, the monthly cap and the spending tranches: `CLAUDE.md`, "Owner's standing delegation".
 
 ## 8. When the owner is needed
 
-Some steps belong to the owner alone: a license or terms question; a listening check; approving a gate
-review; more money than a task's planned spend; missing accounts or credentials; anything reachable from the
-internet. A measured value that contradicts the spec is also the owner's call when it changes the plan.
-
-Never do these steps yourself and never work around them. Write exactly what is needed in the issue, label it
-`owner-queue`, and then continue with other tasks as `AUTOPILOT.md` describes. Only when the owner is present
-and has asked to be consulted do you stop and wait.
+Only the steps that `CLAUDE.md` ("Owner's standing delegation") keeps for the owner, and missing accounts or
+credentials. Never do these yourself and never work around them: hand them over as `AUTOPILOT.md` says and
+continue with other tasks. Everything else you decide as the owner would.
 
 ## 9. Documents produced along the way
 
 | When | Document |
 |---|---|
-| Every commit | `docs/logs/<TASK-ID>.md` entry |
-| A measurement or experiment finishes | `docs/reports/<TASK-ID>-<slug>.md` (method, numbers, what changes) |
-| A choice between alternatives is made | `docs/decisions/NNNN-<slug>.md` (context, decision, consequences; 20 lines) |
+| Every commit | one line in `docs/logs/<TASK-ID>.md` |
+| A measurement or experiment finishes | `docs/reports/<TASK-ID>-<slug>.md` (a table of the numbers and decisions that are used later) |
+| A choice between alternatives is made | `docs/decisions/NNNN-<slug>.md` (choice, reason, how to undo; 10 lines) |
 | An interface changes | the matching file in `docs/spec/` |
 | A milestone ends | `docs/reports/<M>-gate.md` (each gate condition: value, pass or fail, next step) |

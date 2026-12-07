@@ -1,0 +1,9 @@
+# Talker v0 for the authors' engine (`scripts/run_paper.py::pack` puts a copy beside the weights; the profile pins it).
+candidate: D            # of saplex.model.talker_build
+moshi_lm:
+  context: 3000         # moshi's default; the authors' engine works out the frames of a conversation from it
+text_lead_frames: 3     # a word piece is fed 3 frames before its sound (spec 02, LEAD)
+ch0_encoding: thinker_stream
+zero_user_emb: true
+vp_frames: 72           # the prefix of the training: 60 frames of the voice and 12 silent ones, codes and stream
+vp_silence_frames: 0

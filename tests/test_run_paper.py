@@ -1,0 +1,67 @@
+"""Tests of `scripts/run_paper.py` that need no provider: what the entry points start and print."""
+
+import json
+import time
+
+import pytest
+
+run_paper = pytest.importorskip("run_paper")  # needs the extra `cloud`, which make setup does not install
+
+
+class Job:  # in the place of a cloud function
+    def __init__(self, result):
+        self.result, self.spawned = result, []
+
+    def with_options(self, timeout):
+        self.timeout = timeout
+        return self
+
+    def spawn(self, *arguments):
+        self.spawned.append(arguments)
+        return self
+
+    def get(self):
+        return self.result
+
+
+def test_pack_prints_the_files_of_the_profile(monkeypatch, capsys):
+    job = Job({"/runs/M2-07/x/data/a.npy": "0f"})
+    monkeypatch.setattr(run_paper, "pack_job", job)
+    run_paper.pack.info.raw_f(thinker="M2-06/a", talker="M1-14/b", voices="M1-14/c/train", minutes=5)
+    head, files = capsys.readouterr().out.split("\n", 1)
+    ((run_id, deadline, *runs),) = job.spawned
+    assert head == f"run {run_id}" and json.loads(files) == job.result and job.timeout == 300
+    assert runs == ["M2-06/a", "M1-14/b", "M1-14/c/train"] and time.time() + 290 < deadline <= time.time() + 300
+
+
+def test_main_prints_the_steps_of_every_conversation_and_the_list_price(monkeypatch, capsys):
+    row = {"record": "s-1", "step_ms": {"p95": 70.0}, "text": "はい。", "frames": 600}
+    job = Job({"rows": [row], "open_seconds": 150.0, "device_mib": 107141, "seconds": 360.0})
+    monkeypatch.setattr(run_paper, "answer_job", job)
+    run_paper.main.info.raw_f(data="M1-10/a,M1-10/b", count=1, seconds=48.0, minutes=30)
+    head, first, last = capsys.readouterr().out.splitlines()
+    ((run_id, deadline, *rest),) = job.spawned
+    # at most 30 minutes of an H200 with 24 cores and 192 GiB; billed about as one with 8 cores and 128 GiB
+    assert head == f"run {run_id}: at most $3.83 at list price" and job.timeout == 2100
+    assert rest == [["M1-10/a", "M1-10/b"], 1, 48.0] and time.time() + 1790 < deadline <= time.time() + 1800
+    assert json.loads(first) == {"record": "s-1", "step_ms": {"p95": 70.0}, "text": "はい。"}
+    assert last == "{'open_seconds': 150.0, 'device_mib': 107141, 'seconds': 360.0}, $0.64"
+
+
+def test_hear_prints_what_the_recognizer_heard(monkeypatch, capsys):
+    job = Job({"rows": [{"record": "s-1", "heard": "はい"}], "kana": [0, 2]})
+    monkeypatch.setattr(run_paper, "hear_job", job)
+    run_paper.hear.info.raw_f(run="20261206T022623Z", minutes=10)
+    assert json.loads(capsys.readouterr().out) == job.result and job.spawned == [("20261206T022623Z",)]
+
+
+def test_evaluate_prints_the_scores_and_the_price(monkeypatch, capsys):
+    job = Job({"engine": "saplex-ja", "E3": {"items": 2, "tor": 1.0}, "seconds": 360.0})
+    monkeypatch.setattr(run_paper, "evaluate_job", job)
+    run_paper.evaluate.info.raw_f(data="M1-10/a,M1-10/b", count=2, paused=1, barged=3, plain="M3-04/x", minutes=30)
+    head, *scores, last = capsys.readouterr().out.splitlines()
+    ((run_id, deadline, *rest),) = job.spawned
+    assert head == f"run {run_id}: at most $3.83 at list price" and job.timeout == 2100
+    assert rest == [["M1-10/a", "M1-10/b"], 2, 1, 3, "M3-04/x"]
+    assert time.time() + 1790 < deadline <= time.time() + 1800
+    assert json.loads("".join(scores)) == job.result and last == "$0.64"

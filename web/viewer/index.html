@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>saplex-ja listening viewer</title>
+<!-- Listening viewer (task M1-15). The files in data/ come from scripts/export_viewer.py; serve this folder with
+     `python -m http.server --directory web/viewer --bind 127.0.0.1 8000`. No build step, nothing from the network. -->
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 12px; color: #222; }
+  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 8px; }
+  audio { flex: 1 1 420px; }
+  #legend span, .cell { border-radius: 3px; padding: 0 3px; }
+  #legend span { margin-right: 6px; }
+  #scroll { overflow-x: auto; border: 1px solid #ccc; cursor: pointer; }
+  #strip { position: relative; height: 150px; }
+  .row { position: absolute; left: 0; right: 0; height: 24px; }
+  .name { position: sticky; left: 0; z-index: 3; display: inline-block; width: 56px; height: 22px; background: #fff; font-size: 11px; color: #555; }
+  .cell { position: absolute; top: 0; height: 22px; box-sizing: border-box; white-space: nowrap; padding: 1px 2px; }
+  .second { color: #777; font-size: 11px; border-left: 1px solid #bbb; border-radius: 0; }
+  .user { background: #cfe3ff; } .agent { background: #d9f2d9; } .wait { background: #eee; }
+  .none { background: #e4e4e4; } .pad { background: #f5f5f5; color: #888; } .piece { background: #bcd7ff; z-index: 1; }
+  .pause { background: #ffe1a8; } .ss { background: #ffb3b3; } .se { background: #a8e6a8; }
+  #cursor { position: absolute; top: 0; bottom: 0; width: 2px; background: #d00; z-index: 4; pointer-events: none; }
+</style>
+</head>
+<body>
+<header>
+  <button id="before" title="the dialogue before (key: [)">&#9664;</button>
+  <select id="pick" title="dialogue"></select>
+  <button id="after" title="the next dialogue (key: ])">&#9654;</button>
+  <audio id="audio" controls preload="auto"></audio>
+  <label>Hear <select id="hear">
+    <option value="both">user left, agent right</option>
+    <option value="user">the user only</option>
+    <option value="agent">the agent only</option>
+  </select></label>
+</header>
+<div id="info"></div>
+<p id="legend">
+  <span class="user">user speaks</span><span class="agent">agent turn</span><span class="wait">thinking pause</span>
+  <span class="se">SE</span><span class="piece">word piece</span><span class="pause">pause</span><span class="ss">SS</span>
+  <span class="none">forced frame</span><span class="pad">EPAD</span>
+  Space plays and stops, the arrow keys move two seconds, a click on the strip moves there.
+</p>
+<div id="scroll"><div id="strip"></div></div>
+<script>
+"use strict";
+const WIDTH = 30, LEFT = 60;  // pixels of one frame, and of the names of the rows
+const CLASSES = ["none", "pad", "piece", "pause", "ss", "se"];  // `cls` of spec 03
+const ROWS = ["seconds", "user", "agent", "label", "fed"];
+const HEAR = {both: [[1, 0], [0, 1]], user: [[1, 1], [0, 0]], agent: [[0, 0], [1, 1]]};  // [channel][ear]
+const $ = (id) => document.getElementById(id);
+const audio = $("audio"), strip = $("strip"), scroll = $("scroll"), pick = $("pick"), hear = $("hear");
+let record = null, context = null, gains = null;
+
+function cell(row, from, to, kind, text) {
+  const one = document.createElement("span");
+  one.className = "cell " + kind;
+  one.style.left = LEFT + from * WIDTH + "px";
+  one.style.minWidth = (to - from) * WIDTH + "px";
+  one.textContent = text;
+  one.title = `frame ${from}, ${(from * record.frame_s).toFixed(2)} s`;
+  row.appendChild(one);
+}
+
+async function show(id) {
+  record = await (await fetch(`data/${id}.json`)).json();
+  audio.src = `data/${id}.flac`;
+  $("info").textContent = `${record.id}: ${record.frames} frames, ${(record.frames * record.frame_s).toFixed(1)} s, ` +
+    `user ${record.voices.user}, agent ${record.voices.agent}`;
+  strip.replaceChildren();
+  strip.style.width = LEFT + record.frames * WIDTH + "px";
+  const rows = {};
+  ROWS.forEach((name, index) => {
+    rows[name] = document.createElement("div");
+    rows[name].className = "row";
+    rows[name].style.top = 4 + 28 * index + "px";
+    const label = document.createElement("span");
+    label.className = "name";
+    label.textContent = name;
+    rows[name].appendChild(label);
+    strip.appendChild(rows[name]);
+  });
+  for (let second = 0; second < record.frames * record.frame_s; second++) {
+    cell(rows.seconds, second / record.frame_s, second / record.frame_s, "second", second + " s");
+  }
+  for (const event of record.events) {
+    if (event.type === "user_turn") {
+      cell(rows.user, event.start_f, event.end_f + 1, "user", event.kind || "user");
+      for (const [from, to] of event.pause || []) cell(rows.user, from, to, "wait", "");
+    } else if (event.type === "agent_turn") {
+      cell(rows.agent, event.se_f, event.ss_f + 1, "agent", event.yielded ? "yielded" : "");
+    } else if (event.type === "agent_backchannel") {
+      cell(rows.agent, event.se_f, event.ss_f + 1, "agent", event.item);
+    } else if (event.type === "user_aizuchi") {
+      cell(rows.user, event.start_f, event.end_f + 1, "user", event.item);
+    }
+  }
+  for (const name of ["label", "fed"]) {
+    record[name].forEach(([text, kind], frame) => {
+      if (kind !== 1 || text) cell(rows[name], frame, frame + 1, text === "EPAD" ? "pad" : CLASSES[kind], text);
+    });
+  }
+  const cursor = document.createElement("div");
+  cursor.id = "cursor";
+  strip.appendChild(cursor);
+  scroll.scrollLeft = 0;
+}
+
+function wire() {  // the two channels through four gains, so that one of them can be heard alone in both ears
+  if (context) return;
+  context = new AudioContext();
+  const source = context.createMediaElementSource(audio);
+  const split = context.createChannelSplitter(2), merge = context.createChannelMerger(2);
+  source.connect(split);
+  gains = [0, 1].map((channel) => [0, 1].map((ear) => {
+    const gain = context.createGain();
+    split.connect(gain, channel);
+    gain.connect(merge, 0, ear);
+    return gain;
+  }));
+  merge.connect(context.destination);
+  mix();
+}
+
+function mix() {
+  if (gains) gains.forEach((ears, channel) => ears.forEach((gain, ear) => { gain.gain.value = HEAR[hear.value][channel][ear]; }));
+}
+
+function step(by) {
+  const next = pick.selectedIndex + by;
+  if (next >= 0 && next < pick.options.length) {
+    pick.selectedIndex = next;
+    show(pick.value);
+  }
+}
+
+function follow() {
+  const cursor = $("cursor");
+  if (record && cursor) {
+    const at = LEFT + audio.currentTime / record.frame_s * WIDTH;
+    cursor.style.left = at + "px";
+    if (!audio.paused && (at < scroll.scrollLeft || at > scroll.scrollLeft + scroll.clientWidth - 120)) {
+      scroll.scrollLeft = at - LEFT - 120;
+    }
+  }
+  requestAnimationFrame(follow);
+}
+
+audio.addEventListener("play", () => { wire(); context.resume(); });
+hear.addEventListener("change", mix);
+pick.addEventListener("change", () => show(pick.value));
+$("before").addEventListener("click", () => step(-1));
+$("after").addEventListener("click", () => step(1));
+strip.addEventListener("click", (event) => {
+  const at = (event.clientX - strip.getBoundingClientRect().left - LEFT) / WIDTH;
+  if (record && at >= 0) audio.currentTime = at * record.frame_s;
+});
+document.addEventListener("keydown", (event) => {
+  if (["SELECT", "BUTTON", "AUDIO"].includes(event.target.tagName)) return;  // they have their own keys
+  if (event.key === " ") { event.preventDefault(); audio.paused ? audio.play() : audio.pause(); }
+  if (event.key === "ArrowLeft") audio.currentTime -= 2;
+  if (event.key === "ArrowRight") audio.currentTime += 2;
+  if (event.key === "[") step(-1);
+  if (event.key === "]") step(1);
+});
+
+fetch("data/index.json").then((answer) => answer.json()).then((ids) => {
+  for (const id of ids) pick.add(new Option(id, id));
+  if (ids.length) show(ids[0]);
+  follow();
+}).catch(() => { $("info").textContent = "No data/index.json: run scripts/export_viewer.py first."; });
+</script>
+</body>
+</html>

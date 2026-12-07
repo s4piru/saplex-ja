@@ -23,8 +23,8 @@ PRICES = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8")
 # Spec 08, "Hourly prices used" and the measured host of the H200: GPU, physical cores and GiB of memory of its host
 # (design-plan 10.2), USD per hour.
 HOURLY = [
-    ("H200", 8, 64, "5.88"),  # the host that the totals of spec 08 were computed with
-    ("H200", 8, 128, "6.39"),  # the host that M0-10 measured; the next size above the 119.9 GiB of M0-12
+    ("H200", 8, 64, "5.88"),  # an H200 job that does not load the thinker (M0-13)
+    ("H200", 8, 128, "6.39"),  # the host that M0-10 measured and the totals of spec 08 use; M0-12 saw 119.9 GiB
     ("B200", 8, 128, "8.89"),
     ("A100-80GB", 8, 64, "3.58"),
     ("H100", 8, 64, "5.18"),

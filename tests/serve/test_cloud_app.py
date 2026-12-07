@@ -20,6 +20,7 @@ from test_gateway import ENV, WORKER, Stack
 from test_relay import Browser, fake_clock, kinds, mic, told
 from test_remote import Talker
 
+from saplex import locks
 from saplex.cloud import volume
 from saplex.serve import gateway
 from saplex.serve.protocol import pack_control
@@ -268,7 +269,7 @@ def baseline(deploy, monkeypatch, tmp_path):
     root = volume.snapshot("llm-jp/llm-jp-moshi-v1")
     root.mkdir(parents=True)
     (root / "model.safetensors").write_bytes(b"weights")
-    pinned = {"revision": "r", "size": 7, "sha256": volume.sha256(root / "model.safetensors")}
+    pinned = {"revision": "r", "size": 7, "sha256": locks.sha256(root / "model.safetensors")}
     record = {str(root.relative_to(tmp_path) / "model.safetensors"): pinned}
     (tmp_path / "models.json").write_text(json.dumps(record), encoding="utf-8")
     return cloud, root

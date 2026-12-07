@@ -16,23 +16,57 @@ Parameter check: 8 x 2049 x 4096 + (4096 x 2048 + 2048) = 75.53M; 4096 x 2048 = 
 Checkpoint keys match the authors' format so their inference engine loads our weights:
 `pin, pout, proj.weight, user_codebook_emb.weight, user_in_proj.{weight,bias}, lora.*`.
 
-Input layout: `<|im_start|>system\n{persona}<|im_end|>\n` prefilled as token embeddings, then one position per
-frame. Output: frozen LM head logits with the 17 rows replaced by `h @ pout.T`.
+Input layout [Code]: `<|im_start|>system\n{persona}<|im_end|>\n` prefilled as token embeddings, then one position
+per frame (the authors' engine prefills the persona file as it is; the framing is in the file, `design-plan.md`
+section 4.3.4). Output: frozen LM head logits with the 17 rows replaced by `h @ pout.T`.
+
+## Wrapper
+
+`saplex.model.thinker.Thinker(lm, control)` holds the frozen LLM (`lm.model` with `embed_tokens`, `lm.lm_head`)
+and the trained parts under the names of the checkpoint keys; `saplex.model.lora.inject` wraps q/k/v/o as the
+authors' code does, so a LoRA weight is saved as `lora.model.layers.<n>.self_attn.<target>.<A|B>.weight`.
+
+- `embed(ids)` reads `pin` for a control token; `hear(codes)` is the audio adapter for codes [..., 8];
+  `fuse(user, tokens)` is `proj`; `model(embeds)` gives the hidden states; `logits(hidden)` splices `hidden @ pout.T`
+  into the logits of the frozen head. A frame of the two-channel layout is `fuse(hear(codes[t]), embed(fed[t-1]))`.
+- The trained parts are float32 whatever the type of the backbone (a bf16 weight does not take a small update,
+  `docs/reports/M1-14-talker-v0.md`); on a GPU the forward pass runs under autocast.
+- `trainable_parameters(model, stage)` names what a stage trains and `set_stage` applies it: only these ask for a
+  gradient, and in stage 2 the rows of SS and SE in `pin` and `pout` get a gradient of zero (15 rows train).
+- `save_trainable` and `load_trainable` write and read exactly the keys above; `parameter_counts` is the check
+  of the table.
 
 ## Stages
 
 | Run | Input format | Trains | Data | LR | Batch / steps | Loss |
 |---|---|---|---|---|---|---|
-| 1a read-out | transcription prompt + audio + transcript | audio adapter | 18,000 windows | 1e-4 | 16 / 2,000 | transcript NLL |
+| 1a read-out | transcription prompt + audio + transcript | audio adapter | 110,000 clips of Common Voice, one an example (decision 0042; the plan: 18,000 windows) | 1e-4 | 16 in 4 micro-batches / 6,000 | transcript NLL |
 | 1b distill | spoken question -> Japanese answer; same answering prompt for teacher (original ear) and student (new ear) | audio adapter | 4,000 questions | 1e-4 | 8 x 2 acc / 733 | tau^2 KL(teacher, student), tau 1.5, teacher answer positions |
 | 2 pauses | single stream: system + user audio + assistant (fed in, label out) | LoRA, 15 rows | 3,000 single turns | LoRA 1e-4, rows 1e-3 | 8 / 1,125 | CE |
-| 3a transfer | two channels, digital silence outside the question | LoRA, 17 rows; `proj` frozen at [I, I] | same 3,000 | same | 8 / 1,125 | Eq. 9, beta 0.8, ref = stage 2 |
+| 3a transfer | two channels; the user's channel as the records have it, with their room tone (decision 0048; the plan: digital silence outside the question) | LoRA, 17 rows; `proj` frozen at [I, I] | same 3,000 | same | 8 / 3,375 (decision 0049; the plan: 1,125) | Eq. 9, beta 0.8, ref = stage 2 |
 | 3b multi-turn | two channels + room tone | + `proj`, + audio adapter | 12,000 dialogues | LoRA 1e-5, rows and `proj` 1e-4, adapter 5e-5, cosine, 3% warmup | 12 / 1,000, 2,048 frames | Eq. 9, beta 0.4, ref = 3a |
 | 4a barge-in | same | same | 36,000 | same | 12 / 3,000 | Eq. 9, beta 0.4, ref = 3b |
 | 4b backchannel | same | same | 42,000 | same | 12 / 3,000, 2,560 frames | Eq. 9, beta 0.4, ref = 4a |
 
 AdamW, betas (0.9, 0.95), no weight decay, gradient clip 1.0. Backbone bf16; `proj`, `pin`, `pout` fp32.
 GPU-hour figures in the plan are projections; measure seconds per step on the first 100 to 200 steps.
+
+## Layouts of one stream (stages 1a, 1b and 2) [Inferred]
+
+`saplex.train.thinker_data` makes an example as one sequence of positions, each a token or a frame of the user's
+audio (`ids`, `codes`, `audio`, `targets`); `saplex.train.thinker_loss.inputs` reads a frame through the audio
+adapter and a token through `embed`, with no `proj`. A position predicts its target from what stands before it.
+
+| Stage | Sequence (`spoken`, `single_turn`) | Targets |
+|---|---|---|
+| 1a | head, the frames of the window, tail, the transcript | the transcript and the token that ends it |
+| 1b, student | head, the frames of the question, tail, the teacher's answer | the answer and its end; the teacher reads the same tokens with the placeholders of its own ear in the place of the frames |
+| 2 | head (the system turn and the start of the user's), every frame before the SE, tail (the end of the user's turn and the start of the assistant's), the fed stream from the frame after the SE to the frame before the SS | the label stream of the same frames, shifted by one, then the token that ends a turn in the place of SS; SE and SS are no targets (their rows train from 3a on) |
+
+The head and the tail are token ids that the job makes with the thinker's tokenizer. `thinker_loss`: `nll` and
+`distill` (tau^2 KL at tau 1.5, no gradient to the teacher) give sums; `window` counts the targets of every
+micro-batch of an accumulation window first, back-propagates each sum over that count, and returns None without
+back-propagating if the window has no target, so the caller makes no update.
 
 ## Loss (stage 3 onward)
 
@@ -54,16 +88,86 @@ Rules (pseudo-code in `design-plan.md` Appendix C.2):
 - Project to the vocabulary only at positions that need it (all-position logits at B 12, T 2,048 are 7.47 GB in
   bf16, per model).
 
+`saplex.train.duplex_data.two_channel(record, head, spec)` makes the example: the tokens `head` (the persona as
+the engine primes it), then a position for every frame, which reads `fuse(hear(codes[t]), embed(fed[t-1]))` (SS
+before frame 0) and has `label[t]` as its target and its class in `cls`. `one_stream` is the example of stage 2
+with `cls`, for the reference of 3a, and `word_index(batch, reference)` gives the positions of the word pieces on
+both sides, row by row in their order, and raises unless the tokens agree. `saplex.train.duplex_loss`:
+`loss_terms` is Appendix C.2; `reference_logp` puts the trained parts of the reference into the one model for a
+pass in evaluation mode and takes them out again (`as_reference`), so the LLM is held once; `window` is the
+update over the sums of a whole accumulation window. The cache of the reference's top 128 probabilities is not
+built: the reference pass runs at every step.
+
+## Trainer
+
+`saplex.train.thinker_train.run` trains a stage over the loop of spec 05 with the settings of
+`configs/stages/<stage>.toml` (`steps`, `batch`, `accumulate`, a learning rate for each group of the stage, and
+`warm` unless the rate is constant). An update is one accumulation window of `thinker_loss.window`; its examples
+go through all examples in passes, each pass in an order drawn with the seed, and the dropout of a step is drawn
+with the seed and the step, so a run that resumes is the run that never stopped. The loss function of the loop
+back-propagates and returns None for a window without a target: then the step makes no update.
+
+`scripts/train_thinker.py::train --stage <1a|1b|2|3a|3b>` runs it on Modal. `--start` gives the run whose `model.pt`
+the stage starts from, `--overfit 32` the first run of a stage (from stage 2 on it reports the numbers of
+`pauses` on its examples), `--steps` its pilot. The update of a stage is `thinker_train.one_stream` or, from 3a
+on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` runs every step of the script on a stand-in for the thinker on a CPU.
+
+- 1a reads the windows that `windows` made from Common Voice (`saplex.cloud.commonvoice.windows`: validated
+  clips heard one after the other, `--most` of them and 60 s at most, no clip of a speaker of the test or
+  development set; their Mimi codes and sentences lie on the private data volume, the archive and the clips do
+  not). The stream is `Transcribe the speech to text.`, `Speech:`, the frames, `Text:`, the sentences,
+  `<|im_end|>`. It trains on single clips (`--most 1`, run `20261205T215042Z`): on windows of several clips the
+  adapter does not start to hear (decision 0042). `turns` writes the user's turns of the records of audio runs in
+  the same format, the line of the script as the sentence; `--data <task>/<run id>` reads them (decision 0055).
+- 1b and 2 read the records with one turn of the split `train`. Their stream is `<|im_start|>system`, the
+  persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE, `<|audio_end|>`,
+  `<|im_start|>assistant`, then for 1b the answer of the record and `<|im_end|>`, for 2 the turn with
+  `<|im_end|>` in the place of SS [Inferred]. The teacher of 1b is the same LLM through its own ear on the same
+  audio at 16 kHz (`saplex.cloud.japanese.heard_logits`), computed at every step.
+- `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches. In
+  `answer` the thinker itself says whether two answers say the same thing, and the audio of the next question
+  is the negative control.
+- 3a reads the same records as two channels: `<|im_start|>system`, the persona, `<|im_end|>`, then every frame
+  of the record (`duplex_data.two_channel`). Its reference is the model of `--start` as it is loaded, which
+  reads the record as stage 2 does. `--quiet` puts digital silence outside the question, the input of the
+  plan (`duplex_data.quiet_outside`); it is not used (`docs/reports/M3-02-3a.md`).
+- 3b reads every record of the split `train`, dialogues too, as two channels, cut behind `frames` frames
+  (`duplex_data.cropped`), 12 of them an update as 6 micro-batches of 2. Its reference is the model of `--start`
+  and reads the same example.
+- `pauses` is the check of stage 2 and, with `--stage 3a`, of two channels, on the single turns of the split
+  `dev` with the turn of the record fed (`thinker_train.accuracies`): the pause tokens given exactly and within
+  one step, by the steps of the target; the word pieces given; the CER of the text of these word pieces against
+  the text of the record; and for two channels the PAD, SE and SS given and the F1 of SE and of SS within two
+  frames (`thinker_train.f1`). With `--stage 3b` it reads all records of `dev`, whole, and writes
+  `dialogues.json`.
+- The frozen LLM stays in evaluation mode while its trained parts train (`Thinker.train`).
+
 ## Checks built into the trainer
 
 - Freeze verification: optimizer parameter groups list exactly the trainable names of the stage, and frozen
   parameters have no gradient after a backward pass.
-- Causality: rewriting inputs after a random frame leaves earlier logits unchanged; streaming equals
-  teacher-forced replay.
-- State reset between examples: KV cache, codec state, grammar state.
+- Both of the above are `check_frozen`, after every backward pass, with the rows of SS and SE in stage 2.
+- Causality: rewriting inputs after a random frame leaves earlier logits unchanged (`check_causal`, before the
+  first step of a run); streaming equals teacher-forced replay.
+- State reset between examples: KV cache, codec state, grammar state. The trainer has none of them: a step is one
+  teacher-forced pass without a cache. Streaming and its state are checked where the engine is (M2-07).
 - `proj = [0, I]` makes the user-audio contribution vanish (the paper's failure case, kept as a test).
-- 1a gate: character error rate through the new ear at most 5 points worse than the original ear. The original
-  ear has 20.52% on 200 Common Voice clips (`saplex.text.cer`; `docs/reports/M0-12-japanese.md`). A transcript
-  depends on the batch it is written in, so both ears are run on the same clips in the same batches.
+- 1a gate: character error rate through the new ear at most 5 points worse than the original ear. The reference
+  set is the 200 Common Voice clips of `docs/reports/M0-12-clips.json` without the seven under `excluded`, whose
+  recording is too short for its sentence (`docs/decisions/0017-clips-too-short-for-their-sentence.md`). The
+  original ear has 15.89% on these 193 clips (613 of 3,858 characters; 20.52% on all 200; `saplex.text.cer`;
+  `docs/reports/M0-12-japanese.md`). A transcript depends on the batch it is written in, so both ears are run on
+  the same clips in the same batches.
 - 1b negative control: swapping in another question's audio must sharply lower accuracy.
-- After 3b: the model answers facts stated only in the user's audio.
+- M2-05 measured both: 78 to 83% CER through the new ear, and 54.3% of the answers with the same content (1.4%
+  with the audio of another question). Neither gate is met; stage 2 starts from this ear (decision 0044,
+  `docs/reports/M2-05-ear.md`).
+- Stage 2: at least 85% of the pauses within one step. M2-06 measured 72.1% on the 138 single turns of `dev`
+  (75.3% after three times the updates); later stages start from that model (decision 0045,
+  `docs/reports/M2-06-pauses.md`).
+- After 3b: the model answers facts stated only in the user's audio. The fact probe has 30 facts, 15 numbers
+  and 15 names (`configs/eval/facts.json`): a voice of `dev` states one and asks for it in the same turn
+  (`saplex.eval.tasks.fact_scripts`, made into records by `records --each 3 --stage 3b`), the engine answers
+  (`run_paper.py::evaluate`), and a fact is right if the answer writes it in one of its ways
+  (`saplex.eval.scoring.facts`). It passes with 0.85 of the facts that the thinker has right turn by turn through
+  its own ear (`answer`), the rule of E7.

@@ -8,12 +8,14 @@ the host, on an L4 and on an A10. The first run on a GPU is also the check of ri
 asks for `moshi<=0.2.2`, and this project runs the model on `moshi==0.2.13`.
 
 The sections up to "Checks without a GPU" were written before any GPU run and say what was planned and expected.
-"Results" and everything after it were written after the three GPU runs of 2026-12-03.
+"Results" and everything after it were written after the three GPU runs of 2026-12-03, and "After the review" on
+2026-12-04, when the owner had listened and had delegated the decisions on the open points.
 
 **In short.** The model loads and answers under `moshi==0.2.13` on both GPUs: a reply at 24 kHz that is not silent,
 with Japanese text. It uses 16.8 to 16.9 GiB of the 22.1 GiB of either GPU. A frame takes 48.1 ms on the A10 and
-77.5 ms on the L4, where a frame lasts 80 ms: the L4 has no margin, and the A10 is the GPU this measurement points
-to. Nobody has listened to the reply yet; that is the owner's step ("Open points for the owner").
+77.5 ms on the L4, where a frame lasts 80 ms: the L4 has no margin, and the baseline demo runs on the A10. The owner
+listened to both replies and understood them but for one word, and a recognizer reads the model's text back from
+the audio; risk R10 is closed for the demo stack ("After the review").
 
 ## Environment
 
@@ -87,7 +89,8 @@ never reads (`docs/decisions/0011-baseline-first-frame.md`), so every `step` tak
   full run has). Nothing else of it is read or recorded: no sentence, no speaker. Neither the clip nor any audio is
   committed, and `reply.wav` stays on the volume.
 
-Whether the reply is sensible Japanese is the owner's judgement by ear; no number here answers it.
+Whether the reply is sensible Japanese is the owner's judgement by ear; no number here answers it. What the owner
+heard is under "After the review".
 
 ## Commands
 
@@ -137,7 +140,7 @@ language model took 6.9 s after that, and a model that keeps up with real time n
   `{"task": "M1b-02"}` (the day is the UTC day). In the two runs without a GPU the billed seconds were those of the
   function plus 10 to 20 s.
 - The reply for the owner's ear: `modal volume get saplex-runs M1b-02/<run id>/reply.wav <a folder outside the
-  repository>` (the commands for the runs that were made are under "Open points for the owner").
+  repository>` (the commands for the runs that were made are under "After the review").
 - "CUDA driver initialization failed" on an L4 is a known fault of some L4 hosts of the provider, not a result:
   start the command again (a new command is a new run).
 
@@ -294,8 +297,8 @@ and computes its cost on the L4.
   behind after 400 frames, that is after 32 s, and end as `stale` (arithmetic from the rule, not a measurement).
 - On the A10 a step takes 48.1 ms (60 % of a frame), the slowest of 303 took 49.0 ms, and 31.9 ms are left at the
   median. The A10 host costs 1.24 times the L4 host per hour and steps 1.61 times as fast.
-- So the memory of both GPUs fits and only the A10 keeps up with room to spare. M1b-05 fixes the GPU class of the
-  deployment; this measurement points to the A10.
+- So the memory of both GPUs fits and only the A10 keeps up with room to spare. The baseline demo runs on the A10
+  (`docs/decisions/0014-baseline-demo-gpu.md`).
 
 **Memory: the plan's "runs in 24 GB" holds.**
 
@@ -317,8 +320,8 @@ and computes its cost on the L4.
 - The reply stays below the speech level while the clip speaks and for 1.21 s after it: the clip ends at 4.31 s and
   the first loud frame is frame 69, at 5.52 s, in all three runs.
 - What this does not show: that the audio is intelligible Japanese, that it says the text, or that it is a fitting
-  answer. A wrong version could still leave a reply that has the right level and sounds wrong. That is the owner's
-  judgement by ear.
+  answer. A wrong version could still leave a reply that has the right level and sounds wrong. The owner listened
+  afterwards and a recognizer read the replies; the risk is closed for the demo stack ("After the review").
 
 **The reply did not end.** The full runs were to give the model "enough silence for the reply to end". In both, the
 last loud frame is the last frame of the run (302), and 84 % (L4) and 72 % (A10) of the frames from frame 69 on are
@@ -371,12 +374,93 @@ Not changed, for the tasks that own them:
   high-water mark of the whole job, not the memory of the conversation.
 - The frame time is that of the adapter as it is: the sampling settings of the package, batch size 1, no change to
   how `moshi` compiles its graphs.
-- Nobody listened. Level, length and text are all that was checked of the reply.
+- Nobody had listened when the sections above were written: level, length and text were all that was checked of
+  the reply. What the owner heard since, and what a recognizer reads, is under "After the review".
 
-## Open points for the owner
+## After the review (2026-12-04)
 
-1. **Listen to the reply of the two full runs** (this decides risk R10 and is the only check of the audio). In a
-   folder outside the repository, with the Modal client of the project's environment:
+The open points of this report went to the owner as issue #41. This section has what came back.
+
+### Owner's listening note
+
+The owner listened to the replies of the two full runs and wrote:
+
+> the L4 reply is fine; the A10 reply mispronounces 「図書館」; everything else sounded fine.
+
+- The issue asked whether each reply is Japanese speech that can be understood and says the text quoted under
+  "The reply". By the note both are, and one word of one reply is said wrongly.
+- The word 図書館 is in the text of the L4 run, twice, and nowhere in the text of the A10 run ("The reply"). The
+  recognizer below writes another word at both places of the L4 reply, and the reply of the A10 run has no place
+  for the word: its text and its transcript agree over its whole length but for the words listed below. So the
+  mispronounced word is most likely in the reply of the L4 run, and the note names the other file. Nobody has
+  confirmed this by ear.
+- The two replies are two samples of one model. Both runs hashed the same seven files and gave the engine the same
+  clip and the seed 0. The engine draws every text token and every audio code at random (temperature 0.7 and 0.8),
+  so the first draw that falls differently changes everything after it; on the A10 that happens after six
+  characters ("The seed"). The runs do not say whether the A10 draws other random numbers or computes
+  probabilities that differ in their last bits. One word in one sample says that the model can misread a word. It
+  does not compare the two GPUs, which ran the same files with the same code. It is not the sign of a wrong
+  version of the package either: the package computes every frame of a reply, and the rest of both replies was
+  understood.
+
+### Recognizer check (no GPU; no human listened for it)
+
+A recognizer read the two replies, to check what the note leaves open: whether the audio says the text that the
+model wrote. One run on Modal of a one-off script outside the repository (app `saplex-m1b-02-asr-check`, 8 cores,
+24 GiB, no GPU; 125.5 s in the job, $0.03 billed):
+
+- `Qwen/Qwen3-ASR-1.7B` at `7278e1e70fe206f11671096ffdd38061171dd6e5` from the model volume, offline and by path,
+  after `verify` of its 12 files; `qwen-asr` 0.0.6, transformers 4.57.6, torch 2.8.0, float32 on the CPU.
+- Each `reply.wav` whole (24.24 s), read from the runs volume, once with the language left open and once with
+  Japanese given. The recognizer never sees the text of the model. Both passes named Japanese and wrote the same
+  text, in 23 to 30 s a pass.
+- What it wrote is on the runs volume, `M1b-02/asr-20261204T015802Z/asr.json`. No audio left the volume.
+
+| Run | Character error rate | Kana error rate |
+|---|---|---|
+| Full, L4 | 0.21 (20 of 95) | 0.12 (17 of 144) |
+| Full, A10 | 0.15 (14 of 92) | 0.15 (17 of 112) |
+
+The reference is the text of the model ("The reply") and the hypothesis is the transcript, compared by
+`saplex.text.cer.cer`; the kana rate compares what `saplex.text.kana.to_kana` makes of the two. The transcripts:
+
+- Full, L4:
+  `あの私ですね。私ともは小学生の時に小学校に食パンがあったと思うんですけど、あのその小学校の方の食玩の食パンじゃなくて、多分母の職場の方の商店の食パンじゃにあってで小学生の頃からの私の想像の通りの`
+- Full, A10:
+  `あの私小説を書くのにもう30年が経ちましてようやくですね自分の中での勉強がつまったので今回はお買い求めして小説書こうと思っているんですけどマスコニーは何か書いていらっしゃることありますか。`
+
+Where a transcript differs from the text (text, then transcript):
+
+- Both: the `はい` at the start is not in the transcript.
+- L4: `図書館` and `食パン` (both times), `母が` and `もは`, `職場` and `食玩` (the first of the two), `書店` and `商店`,
+  `出版社に` and `食パンじゃに`. `とおり` and `通り` are one reading.
+- A10: `整った` and `つまった`, `お二人` and `マスコニー`, `書こうかと` and `書こうと`, `思ってる` and `思っている`,
+  `書いてらっしゃることは` and `書いていらっしゃること`. `たちまして` and `経ちまして` are one reading. Of the 17
+  kana, 3 are the tagger reading the same written `私小説` in two ways.
+
+Reading:
+
+- From the audio alone the recognizer writes back four of five characters of the text on the L4 and more on the
+  A10, in the order of the text and up to its last word. The replies are Japanese speech that can be understood,
+  and they say the text that the model wrote with them.
+- The differences are single words, most of them close in sound. A recognizer cannot tell whether the voice or the
+  recognizer is wrong at such a place; for 図書館 the owner's ear and the recognizer agree.
+- Length against duration: the text of the L4 run has 132 morae for 15.8 s above the speech level (8.4 a second),
+  that of the A10 run 110 morae, with `30` read as さんじゅう, for 13.5 s (8.1 a second).
+- This is not a listening test. A recognizer has a language model of its own, which can repair a word or break
+  one, and nobody compared the transcripts with the audio.
+
+### The three open points and what was decided
+
+The owner delegated the three decisions to the coding agent on 2026-12-04. Each record says how to undo it.
+
+1. **Risk R10 is closed for the demo stack, and the baseline stays on `moshi==0.2.13`**
+   (`docs/decisions/0013-baseline-moshi-version.md`; decided by the coding agent under the owner's delegation of
+   2026-12-04). The model loads, the owner understood both replies, and a recognizer reads the model's text back
+   from the audio. The model card names its `moshi<=0.2.2` once, in the installation line for `moshi.server`, and
+   gives no reason. A small loss of quality against 0.2.2 is not excluded by this; M3-04 compares the two versions
+   before it reports a score of the baseline. To hear the replies, in a folder outside the repository, with the
+   Modal client of the project's environment:
 
    ```
    mkdir -p ~/saplex-listen/L4 ~/saplex-listen/A10 ~/saplex-listen/input
@@ -387,19 +471,22 @@ Not changed, for the tasks that own them:
 
    Each `reply.wav` is 24.24 s of the model alone (mono, 24 kHz): by its level it is quiet for the first 5.5 s,
    while the clip of 4.3 s plays on the other side, and then loud to the end. The third file is the clip the model
-   heard. To judge: is the reply Japanese speech that can be understood, and does it say the text quoted under "The
-   reply". The files are not to be committed, and the clip is not to be passed on.
-2. **The GPU of the baseline demo.** The measurement points to the A10 ($1.31 an hour against $1.06; about 570
-   isolated visits for $100 against about 700). M1b-05 fixes it; say so if the L4 should be tried in a session
-   first.
-3. **Optional: how long the model speaks into silence.** A run with 60 s of silence (the constant `SILENCE` of the
-   script) on the A10 is 803 frames and costs about $0.03 for `job` at the price of the request; the bill of the
-   A10 run above was about 3.3 times its figure for `job` ($0.061 against $0.018).
+   heard. The files are not to be committed, and the clip is not to be passed on.
+2. **The baseline demo runs on the A10** (`docs/decisions/0014-baseline-demo-gpu.md`), at $1.31 an hour against
+   $1.06 and about 570 isolated visits for $100 against about 700. The L4 is not tried in a session first: it
+   leaves the relay 2.5 ms of a frame, and a session that falls behind ends as `stale`.
+3. **No run with 60 s of silence now** (same record). The relay ends a session after 45 s without user speech and
+   at its cap of 180 s whatever the model does, so nothing waits for the result. Such a run (the constant `SILENCE`
+   of the script) would be 803 frames on the A10, about $0.03 for `job` at the price of the request; the bill of
+   the A10 run above was about 3.3 times its figure for `job` ($0.061 against $0.018).
 
 ## What remains unknown
 
-- Whether the reply is sensible Japanese (point 1 above).
-- Whether and when the model stops speaking when the user stays silent.
+- Which of the two replies has the mispronounced 図書館, by ear, and how often the model misreads a word: one
+  conversation per GPU was heard.
+- Whether the model sounds the same under the `moshi<=0.2.2` of its card (M3-04 compares).
+- Whether and when the model stops speaking when the user stays silent (no task is planned to measure it;
+  nothing waits for it).
 - Whether a second conversation on a GPU repeats the first one sample for sample. The test with the stand-ins shows
   it for the adapter on a CPU; on a GPU the random numbers are drawn inside the CUDA graphs, and the runs show only
   that the first 9 text tokens repeat on an L4.

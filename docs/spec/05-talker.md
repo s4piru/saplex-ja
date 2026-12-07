@@ -27,16 +27,26 @@ Rules:
 - **Canonicalizer.** Map tokens unseen in talker training to seen equivalents (punctuation variants, brackets
   to PAD). Refuse a mapping that changes the word or its pronunciation.
 - **Coverage.** Dialogue agent audio plus 15,000 coverage sentences; keep a manifest of word, reading and
-  context, and report measured coverage.
+  context, and report measured coverage. The targets are tokens of the thinker
+  (`docs/decisions/0037-coverage-targets.md`): every kanji of the first level of JIS X 0208 that is a token alone,
+  and every token of several characters with a kanji that the dictionary knows as one word.
+  `saplex.datagen.coverage` asks Gemma 4 31B for a sentence with two targets, in rounds that ask first for what the
+  kept sentences hold least; a sentence passes the filter of a reply and holds one of its targets as a token.
+  `manifest.jsonl` has a row for every target in a sentence (token, word and reading of the dictionary, the
+  sentence); `coverage.render` counts the tokens that the sentences in the records hold once and three times.
 - **Evaluation.** Kana CER via ASR round trip, plus recognition that outputs kana directly (kanji transcripts
-  converted to kana can hide misreadings), plus listening for dates, counters and names.
+  converted to kana can hide misreadings), plus listening for dates, counters and names. Also the frames from the
+  first token of a turn to its first sound: the lead says 3, and the released English talker takes 6 (spec 02,
+  "What the released model's streams show").
 - **Order of experiments.** D first (isolates the text-input replacement), then A to C on the same data,
   vocabulary, voice and test set. Measure speed and peak memory of D next to the thinker before training it
   for long (M0-13 measured D alone and next to a stand-in of the thinker's size: "Speed and memory of
-  candidate D" below).
+  candidate D" below). D was trained first without a measurement next to the real engine
+  (`docs/decisions/0019-talker-d-memory.md`); M2-07 measured the pair ("Budgets next to the thinker").
 
 Training (starting values): batch 4, cosine, 5% warm-up, 96 s crops; D: projections and control rows only for
-500 to 1,000 steps at 2e-4, then LoRA 2e-5 and projections 1e-4; A to C: 1e-4. Listen to free-running
+500 to 1,000 steps at 2e-4, then LoRA 2e-5 and projections 1e-4; A to C: 1e-4. Talker v0 is D after 500 and
+6,000 steps (`docs/decisions/0002-talker-candidate.md`). Listen to free-running
 samples every 250 steps (teacher-forced loss misses collapse into silence). Loss: mean cross-entropy over the
 8 codebooks, excluding the voice prompt, the spacer and audio before the first word.
 
@@ -106,6 +116,60 @@ builder. It acts on the fed stream and not inside `TextEmb`, which also reads mo
 feeds the talker frame by frame applies the same table to a fed token before it forces it. The fed stream has PAD
 and EPAD in the place of the pause labels already (spec 02), so nothing here maps a pause.
 
+**Free run.** `saplex.model.talker.speak(lm, fed, forced, canon=None, sample=True)` is the talker frame by frame,
+as at run time: step t forces the text to `fed[t]` and returns the codes of frame t - 1, so it gives [8, T - 1] for
+a stream of T frames. The first frames are not its own: their codes are `forced` [8, P], the voice prompt and the
+silence after it. The rest is sampled as moshi samples (temperature 0.8, top-k 250), or the likeliest code is taken.
+The pulse test trains a tiny model on single words and reads both paths: with one word at tick 22, `forward` and
+`speak` put the first sound in frame 25.
+
+## Training data
+
+`saplex.train.talker_data` (numpy only) makes the examples. `example(record, prefix, start, spec)` gives `fed`
+[T], `codes` [8, T] and `keep` [T] for the frames of a record from `start` on, 1,200 at most (96 s), behind the
+prefix of the agent's voice: `{"fed": [72], "codes": [72, 8]}`, the 60 frames of the voice prompt with the stream
+of its transcript and the 12 silent frames, encoded in one stream of the codec. `keep` is False where the loss does
+not count: in the prefix and before the first word piece of the crop. A crop starts at the first frame of a record
+or at the SE of a turn (`starts`), where the agent is silent and every word of the turn is still to come.
+`batch(records, prefixes, size, seed, step, spec)` draws the records and the starts of a batch from the seed and
+the step alone and fills a shorter example up with PAD, codes of -1 and False.
+`saplex.train.talker_loss.loss(lm, batch)` is the mean cross-entropy over the codes of the 8 codebooks where
+`forward` has something to predict and `keep` is True.
+
+## Training loop
+
+`saplex.train.loop.train(folder, named, optimizer, steps, batch, loss, seed, manifest, deadline)` is the one loop of
+every model. The learning rate of a group is its starting value times `factor(step, steps)`: a linear warm-up over
+5% of the steps, then half a cosine (`warm` gives another share, or a constant rate). `loss(batch)` back-propagates
+and returns the value, or None for a batch with nothing to learn from: no update; `clip` cuts the norm of the
+gradient. It writes `checkpoint.pt` (the step, the trained parameters by name, the
+optimizer) every 250 steps, at the end and at the deadline, where it stops and returns the step it reached; called
+again, it goes on from the checkpoint and makes the batch that it would have made, because a batch is a function of
+the seed and the step. It refuses the checkpoint of another seed, number of steps or `manifest` (the hash of the
+data). A hook is called at every checkpoint, and `log.jsonl` gets the mean loss and the mean seconds of a step since the
+one before. A step that
+fails is not tried again.
+
+`scripts/train_talker.py::train` runs the two phases below with it on the records of a folder of shards: AdamW
+over the parameters of `trainable_parameters` alone (`optimizer`), the starting rates of the table at the top, and
+at every checkpoint a sample of `speak` for the first record, decoded to `samples/<phase>-<step>.wav`. It makes
+the list of matched tokens for `talker` (`pairs`) from the thinker's vocabulary and the SentencePiece model of
+LLM-jp-Moshi-v1. The weights are trained in float32 with the forward pass in bf16: the checkpoint is in bf16, in
+which a weight does not take an update of a ten-thousandth of its size.
+
+`::prepare` makes the folders that `train` and `evaluate` read, `train` and `dev`: the records of these splits in
+the runs it is given, without their audio, and `prefixes.json`. A prefix is `talker_data.prompt` of the reference
+clip of the agent's voice and the stream of its transcript (the aligner hears the clip for its reading, as for a
+reply), encoded in one stream of the codec.
+
+`::evaluate` lets the trained candidate of a run, in bf16 and D with its LoRA merged, say records of the folder
+`dev` from their start (1,200 frames at most) and writes `evaluation.json`. `saplex.train.talker_eval` cuts the
+fed stream at every SE into turns and gives each turn the kana CER of what Qwen3-ASR hears between its frames
+(both sides read by the dictionary, digits as the number they write) and the frames from its first word piece to
+the first frame above -40 dBFS; a turn without such a frame is silent. The same numbers of the record's own codes,
+decoded, stand beside them: what the recognizer and the measure give the audio that the talker was trained on.
+The step time and the memory of the candidate alone are those of `talker_bench.frame_times`.
+
 ## Training phases
 
 `saplex.model.talker.trainable_parameters(model, phase) -> list[str]` is the one place that says what trains: the
@@ -139,5 +203,28 @@ moshi's `LMGen` with CUDA graphs for 3,000 frames after 4 warm-up frames, withou
 - Serve D with its LoRA merged into the frozen weights (moshi's `replace_lora_with_linear`).
 - Over the 3,000 frames of the context the step does not slow down, and the peak of the memory is the same after
   104 frames as after 3,004.
-- The stand-in is no thinker. The step of the real thinker and the codec are in none of these numbers, so the frame
-  time of the whole system with D is still to be measured.
+- The stand-in is no thinker. The step of the real thinker and the codec are in none of these numbers; the frame
+  time of the whole system with D is in "Budgets next to the thinker".
+
+### Budgets next to the thinker
+
+What a talker may take next to the authors' engine on an H200, from the sessions of M0-10
+(`docs/reports/M0-10-english-baseline.md`, "The kept files, read again for the open points"). M1-14 sets every
+candidate against them, and M2-07 measures our engine against them.
+
+- **Frame.** At real-time pace a frame without the talker's step takes 60.0 to 65.7 ms at p95 (55.4 to 61.3 ms at
+  the median). A talker's step of at most 2.3 to 8.0 ms keeps the p95 of the gate of M6 (68 ms), and one of at most
+  14.3 to 20.0 ms keeps the p95 below the frame of 80 ms. The authors' talker takes 7.4 to 7.6 ms and candidate D
+  14.5 ms. The gate stays as it is (`docs/decisions/0018-frame-time-gate.md`).
+- **Memory.** Of the 150.1 GB that the device gives CUDA (GB of 10^9 bytes, the unit of the authors' code) the
+  authors' runtime needs `0.9 + 71.8 - T + R + 16.2 + 0.0755 x P`: 0.9 outside the allocator; 71.8 allocated when
+  the engine is ready, with the authors' talker in it (`T`, not measured, at most about 6.45); `R` reserved by our
+  talker alone; 16.2 of allocator cache, which the first prefill of a process did not use; and the transient of the
+  prefill for a persona of `P` tokens. With D (`R` = 17.7) and `T` counted as 0, the persona of 287 tokens needs
+  128.3 GB, and one of 634 tokens, the length of the authors' own, does not fit. The length of the persona is part
+  of the budget: 100 tokens are 7.6 GB, and with D the persona may have about 575 tokens
+  (`docs/decisions/0019-talker-d-memory.md`).
+- **Measured (M2-07, `docs/reports/M2-07-paper-engine.md`).** Our engine with D and a persona of 302 tokens, three
+  paced conversations of 48 s on an H200: D's step 14.4 ms; frame p95 71.8 to 76.0 ms (the gate of M6 is not met)
+  and p99 76.3 to 80.5 ms; 112.3 GB on the device at most, 17.1 GB below the 129.4 GB of the formula. In a second
+  container, 30 conversations of 32 s: p95 62.5 to 79.5 ms, median 66.3 (`docs/reports/M2-gate.md`).

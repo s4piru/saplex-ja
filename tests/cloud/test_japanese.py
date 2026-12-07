@@ -7,8 +7,10 @@ needs the tokenizer of the model volume.
 import hashlib
 import json
 import re
+import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -88,9 +90,30 @@ def test_batch_size_follows_from_the_memory_of_the_first_batch():
     assert japanese.batch_size(0, 0, 8, 32) == 32  # no GPU: nothing was measured
 
 
+def test_batched_writes_a_batch_that_the_gpu_does_not_hold_in_halves(monkeypatch):
+    class Full(Exception):
+        pass
+
+    sizes, emptied = [], []
+    cuda = SimpleNamespace(is_available=lambda: False, empty_cache=lambda: emptied.append(sizes[-1]))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda, OutOfMemoryError=Full))
+
+    def write(rows):
+        sizes.append(len(rows))
+        if len(rows) > 10:
+            raise Full
+        return [[row, END] for row in rows]
+
+    ids, numbers = japanese.batched(list(range(30)), write, time.time() + 60)
+    assert [row[0] for row in ids] == list(range(30)) and numbers["batch"] == 8
+    assert sizes == [8, 22, 16, 8, 8, 6] and emptied == [22, 16]  # the later batches stay small
+    with pytest.raises(Full):  # one row alone does not fit: nothing is left to halve
+        japanese.batched(list(range(9)), lambda rows: write(rows * 11), time.time() + 60)
+
+
 def test_batched_writes_the_first_rows_and_then_whole_batches(monkeypatch):
-    pytest.importorskip("torch")  # the extra `thinker`, which make setup does not install; no GPU is used
-    monkeypatch.setattr("torch.cuda.is_available", lambda: False)
+    # `batched` asks torch for the GPU alone; make setup installs no torch, so a stand-in says there is none.
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)))
     sizes = []
 
     def write(rows):
@@ -103,6 +126,12 @@ def test_batched_writes_the_first_rows_and_then_whole_batches(monkeypatch):
     # The step of a smoke run: no batch of 32 rows is written, so none is reported.
     assert japanese.batched(list(range(32)), write, time.time() + 60)[1]["batch"] == 24 and sizes[3:] == [8, 24]
     assert japanese.batched(list(range(5)), write, time.time() + 60)[1]["batch"] == 5
+
+    # The rows of another model end and are filled with its ids.
+    numbers = japanese.batched(list(range(50)), lambda rows: [[7, 106, 0], [7, 7, 7]] * (len(rows) // 2), 2e9, 106, 0)[
+        1
+    ]
+    assert (numbers["tokens"], numbers["cut"]) == (125, 25)
     with pytest.raises(TimeoutError):
         japanese.batched(list(range(50)), write, time.time() - 1)
     assert sizes[6:] == []  # the deadline is read before every batch
@@ -148,9 +177,31 @@ def test_verify_compares_the_files_of_the_thinker_with_the_lock(tmp_path, monkey
     (japanese.snapshot() / "config.json").unlink()
     with pytest.raises(RuntimeError, match=r"config\.json: missing"):
         japanese.verify(lock, weights=False)
+    # Another repository of the volume is compared in the same way.
+    other = volume.snapshot("google/gemma-4-31B-it")
+    other.mkdir(parents=True)
+    (other / "config.json").write_bytes(b"{}")
+    with pytest.raises(RuntimeError, match="has no record below huggingface/hub/models--google--gemma-4-31B-it"):
+        japanese.verify(lock, weights=False, repo="google/gemma-4-31B-it")
+    records[str((other / "config.json").relative_to(tmp_path))] = {
+        "size": 2,
+        "sha256": hashlib.sha256(b"{}").hexdigest(),
+    }
+    lock.write_text(json.dumps(records), encoding="utf-8")
+    japanese.verify(lock, weights=False, repo="google/gemma-4-31B-it")
     lock.write_text("{}", encoding="utf-8")
     with pytest.raises(RuntimeError, match="has no record below huggingface/hub/models--Qwen--Qwen3-Omni"):
         japanese.verify(lock, weights=False)
+
+
+def test_vocabulary_is_read_from_the_snapshot_and_counted(tmp_path, monkeypatch):
+    monkeypatch.setattr(volume, "HF_HOME", f"{tmp_path}/huggingface")
+    japanese.snapshot().mkdir(parents=True)
+    (japanese.snapshot() / "vocab.json").write_text(json.dumps({"ok": 0, "!": 1}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="the vocabulary has"):
+        japanese.vocabulary()  # two tokens are not the vocabulary that the mask was worked out on
+    monkeypatch.setattr(japanese.mask, "CENSUS", japanese.mask.census({0: b"ok", 1: b"!"}))
+    assert japanese.vocabulary() == {0: b"ok", 1: b"!"}
 
 
 def test_audio_reads_the_longest_clip_first_and_refuses_another_file(tmp_path, monkeypatch):

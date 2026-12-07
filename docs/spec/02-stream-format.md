@@ -70,8 +70,10 @@ SE, EPAD, [group 1 tokens], gap, [group 2 tokens], gap, ..., [group n tokens], S
 - A group's k tokens sit on k consecutive frames starting at frame f.
 - The gap after it starts at `d = f + k` and has `G >= 1` frames; the next group starts at `d + G`.
 - `G <= 13`: `pause_(G-1)` and its forced frames. `G > 13`: either an `SS ... SE EPAD` event (when a real silence
-  of 0.6 s or more precedes the next group and `long_gap = "ss_se"`) or chained pauses of at most 13 frames.
-  Which one the released model uses inside an utterance is unknown; it is checked in M0-11 [Inferred].
+  of 0.6 s or more precedes the next group and `long_gap = "ss_se"`, the default) or chained pauses of at most 13
+  frames (`long_gap = "chain"`). Which one the released model uses inside an utterance is still unknown
+  [Inferred]: the six sessions of M0-11 hold no gap above 11 frames. The default stays `"ss_se"`
+  (`docs/decisions/0022-long-gap-default.md`).
 - `build_agent_turn` returns `(rows, None)`, the turn as rows `(frame, label, fed)`, or `(None, reason)`: a
   reason of the planner, or `turn starts too early` if SE would fall before `lo`, the first frame the turn may
   use (1 by default, because frame 0 is the forced SS). `to_arrays(rows, T, spec)` returns `(label, fed)` with
@@ -94,7 +96,10 @@ index. The lead is applied in this one place only. With this convention the comp
 what the user hears at run time, 1 frame later (the talker returns frame k-1 at tick k).
 
 Audible response delay is about `(se_offset + 6) x 80 ms` plus decoding, network and playout buffer, where
-`se_offset` is the number of frames from the end of the user's speech to SE.
+`se_offset` is the number of frames from the end of the user's speech to SE. The 6 holds by construction for a
+talker that starts the sound LEAD frames after the first token. The released English model does not: its first
+sound comes 6 frames after the first token of a turn, so its delay is about `(se_offset + 9) x 80 ms` (see "What
+the released model's streams show"). Talker v0 is measured the same way (spec 05, "Evaluation").
 
 ## Group planning
 
@@ -106,9 +111,10 @@ A token never wants an earlier frame than the token before it: the planner first
 `saplex.text.segment.candidates(token_spans, morphs)` builds `cand` from the char span of every token and the
 morphemes of the same text (`analyse(text)`). A token is a candidate only if it starts exactly where a bunsetsu
 starts (tier 1, rules of `design-plan.md` section 4.3.2) or where another morpheme starts (tier 2). A boundary
-that falls inside a token is dropped, punctuation never starts a group, and token 0 has no entry. A token that
-starts inside the span of the token before it continues a character (the byte tokens of a split character share
-its span, and a token can end with the first bytes of the next character); it is never a candidate.
+that falls inside a token is dropped, punctuation never starts a group (the authors' English streams differ:
+see "What the released model's streams show"), and token 0 has no entry. A token that starts inside the span of
+the token before it continues a character (the byte tokens of a split character share its span, and a token can
+end with the first bytes of the next character); it is never a candidate.
 
 Dynamic programming over candidate boundaries; it always terminates. The first group starts on `real[0]`; a
 later group starts on the wanted frame of its first token, or after a gap of 1 frame if the group before it
@@ -122,7 +128,16 @@ the first token of every group, or `(None, None, reason)`.
 - No solution: the reason is `empty`, `token lag` or `token too early`; the caller re-synthesizes slower or
   drops the utterance.
 
-Weights and limits are starting values [Ext], tuned in M1 on real TTS timings.
+Weights and limits are starting values [Ext]. On the real timings of 189 replies they give no late token, no
+rejection and a group at 99.5% of the bunsetsu starts, so M1-06 left them as they are
+(`docs/reports/M1-06-units.md`).
+
+`saplex.datagen.streams.build_stream(utterance, timing, spec, cfg)` makes the stream of one turn from a
+`TokenTiming`: `real[i] = round(onset_i / 0.08) - LEAD`, `cand` from `bunsetsu_starts` and `morph_starts`,
+`sil_before` from `pauses`. A token with the onset of the token before it (the rest of a split character, of a
+word whose reading cannot be divided) wants the frame after that token, so the two can head a group without
+a late token (decision 0032). It returns `(label, fed, cls, stats)` with the SE of the turn on frame 0 and its SS
+on the last frame, or a `Rejection` with the reason of the planner or `alignment confidence`.
 
 For reports, `planner_stats(real, starts, firsts)`, with `starts` and `firsts` as returned by `plan_groups`, returns
 `{"late": {frames late: number of tokens}, "advance": {"p50", "p90", "p99", "max"}}`: `advance` holds
@@ -146,6 +161,29 @@ the SS that now ends the turn.
 Data-side rules (audio cut time, heard versus fed tokens, consistency of what follows) are in
 `03-data-pipeline.md`.
 
+## What the released model's streams show [Measured]
+
+Six sessions of the authors' English model (3,425 frames, 39 turns, 724 word pieces, 546 groups), read in M0-11
+(`docs/reports/M0-11-format.md`). The grammar above describes them: `replay` reports no violation in four sessions
+and only `sequence ends inside a forced run` in the two that the client stopped inside a pause.
+
+| Convention of this spec | In the released model's streams |
+|---|---|
+| SE, forced EPAD, first word piece | 39 of 39 turns |
+| A pause is declared after a word piece | 510 of 512 pauses; 2 follow another pause, none follows an SE |
+| A gap of at most 13 frames is one pause | 505 of 507 gaps; 2 are two pauses in a row (8 and 2 frames) |
+| SS on the frame after the last word piece | 33 of 33 |
+| A gap above 13 frames inside an utterance (`long_gap`) | no event: the longest gap has 11 frames |
+| A group starts at the start of a unit | no group starts inside a word (0 of 63 pieces); 415 of 529 later word starts head one |
+| Punctuation never starts a group | 92 of 93 marks head a group, at the end of the silence: `word, pause_m, mark, word` |
+| A token lies LEAD = 3 frames before its sound | from the seventh word of a turn on: median 3 (mean 3.40, 300 group heads); first token of a turn: median 6 (4 to 8) |
+| `se_offset` (spec 03) | 8 to 11 frames, median 10, over 24 turns after the user stopped, in the replays of M0-10; in the authors' own recordings of the same conversations the agent's first word ends a median 7.5 frames earlier |
+
+Three of these rows differ from this format, and the format does not follow them
+(`docs/decisions/0023-timing-not-copied.md`): a mark stays with the unit before it, so the pause is declared after
+the mark; LEAD is 3 for every token, the first of a turn included; `se_offset` keeps its own starting values. The
+authors' groups are English words (1.3 word pieces per group); ours are bunsetsu.
+
 ## Invariants (each one is a test)
 
 | # | Invariant |
@@ -161,4 +199,4 @@ Data-side rules (audio cut time, heard versus fed tokens, consistency of what fo
 | I9 | Empty input and a turn that would start before frame 1 are rejected with a reason |
 | I10 | After a barge-in cut the sequence is legal; the SS it places is at or after `max(c_f, u0_f + 2)` and not on a forced frame (a cut inside an `SS ... SE` silence places none) |
 | I11 | `[SS, SE, word, SS]` (no EPAD) is rejected by `replay` |
-| I12 | With the same legal samples, `Feed` and the upstream `EventFeed` (set up as the released engine does: `events_in_input=True`, silent before frame 1) hold the same state and feed the same token on every frame, and built timelines have no violation in the upstream `validate_stream` (marker `upstream`) |
+| I12 | With the same legal samples, `Feed` and the upstream `EventFeed` (set up as the released engine does: `events_in_input=True`, silent before frame 1) hold the same state and feed the same token on every frame, and built timelines have no violation in the upstream `validate_stream` (marker `upstream`: not in `make check`; CI runs it in a step of its own in the job `check`) |

@@ -1,0 +1,7 @@
+# 0035 Quality gates on automatic evidence, without a recognizer that writes kana (M1-09)
+
+Decided by the coding agent as the owner would (CLAUDE.md, standing delegation). No human listened.
+
+- **Choice:** no recognizer that writes kana is chosen: the kana-direct error is not logged, and a clip is judged by the kana CER of the Qwen3-ASR transcript read by the dictionary (digits read as the number they write, `saplex.text.kana.numerals`). A user clip under 1 s is judged by its word and its level instead of the CER. Levels: a clip under -40 dBFS is too quiet, sound above -45 dBFS before the first word is a finding. A slice under 20 utterances is not judged alone. The set of the first 100 dialogues is accepted: 2.6% rejected, every gate of the set passes (`docs/reports/M1-09-quality.md`).
+- **Reason:** with a kana instruction or context Qwen3-ASR still writes kanji and digits, and copies a kana context into its transcript (8 clips); Qwen3-Omni would spell what it understood and needs an H200; any other recognizer has terms the owner has not confirmed (issue #74). In the smoke run the leads of good clips were at most -61.7 dBFS and the flagged one -31.5; clip levels ran from -29.6 to -16.6 dBFS. A CER over the one or two words of a short clip is 0 or far above any gate.
+- **Undo:** confirm a recognizer in issue #74 and add its error as a finding of `quality.check_clip`; the constants are at the top of `src/saplex/datagen/quality.py`; no record has to be made again to judge it again, `records.json` keeps the findings of every try.

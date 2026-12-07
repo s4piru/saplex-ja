@@ -1,0 +1,8 @@
+# Stage 2, pauses (docs/spec/04-thinker-training.md, "Stages"). The learning rates are constant.
+steps = 1125
+batch = 8
+accumulate = 1
+
+[rates]
+lora = 1e-4
+rows = 1e-3

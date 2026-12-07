@@ -84,6 +84,7 @@ def test_pinned_list_is_the_one_the_owner_confirmed():
         "Qwen/Qwen3-ASR-1.7B",
         "Qwen/Qwen3-ForcedAligner-0.6B",
         "openmartdev/AwakenFullDuplex-Qwen3Omni",
+        "google/gemma-4-31B-it",
     }
     assert all(re.fullmatch("[0-9a-f]{40}", revision) for revision in volume.MODELS.values())
     assert len(set(volume.MODELS.values())) == len(volume.MODELS)
@@ -190,7 +191,7 @@ def test_fetch_fills_the_cache_and_describes_every_file(mount, hub):
     lock = mount / "models.json"
     lock.write_text(json.dumps(volume.lock(result)))
     assert verify({lock: mount}) == []
-    assert len(volume.lock(result)) == 7 * len(FILES) + 2
+    assert len(volume.lock(result)) == 8 * len(FILES) + 2
     on_volume = {str(p.relative_to(mount)) for p in mount.glob("huggingface/hub/*/snapshots/*/*")}
     assert on_volume == set(volume.lock(result))  # nothing else was downloaded
     # A job that loads a model by path finds its files in `snapshot`.
