@@ -15,7 +15,8 @@
 
 `windows` downloads the archive of Common Voice once more and keeps, below `windows/<run id>/` on the private data
 volume, the Mimi codes and the sentences of clips heard one after the other (`saplex.cloud.commonvoice.windows`),
-and those of the clips of the probe as the test set. The archive and the clips stay in the container. A start
+and those of the clips of the probe as the test set; `--skip N` leaves out the first N windows of the seed, which
+an earlier run took. The archive and the clips stay in the container. A start
 that the provider takes away is started again by the provider, three times at most: each start spends a
 download and goes on from the codes that the one before kept.
 
@@ -526,7 +527,7 @@ def pauses_job(
     volumes={volume.MOUNT: models, commonvoice.MOUNT: data},
     secrets=[modal.Secret.from_name("mdc", required_keys=["MDC_API_KEY"])],
 )
-def windows_job(run_id: str, deadline: float, count: int, most: int, seed: int) -> dict:
+def windows_job(run_id: str, deadline: float, count: int, most: int, seed: int, skip: int) -> dict:
     import numpy as np
     import soundfile
     import soxr
@@ -547,7 +548,8 @@ def windows_job(run_id: str, deadline: float, count: int, most: int, seed: int) 
     tables = {name: commonvoice.rows(blob) for name, blob in commonvoice.read_members(archive, names).items()}
     durations = {row["clip"]: int(row["duration[ms]"]) for row in tables["clip_durations.tsv"]}
     held = tables["test.tsv"] + tables["dev.tsv"]
-    chosen = commonvoice.windows(tables["validated.tsv"], held, durations, count, most, f"M2-05:{seed}")
+    # The windows behind the first `skip` of the same seed: the clips that an earlier run did not take.
+    chosen = commonvoice.windows(tables["validated.tsv"], held, durations, skip + count, most, f"M2-05:{seed}")[skip:]
     print(f"{len(tables['validated.tsv'])} validated rows, {len(chosen)} windows after {time.time() - began:.0f} s")
     clips = commonvoice.read_members(archive, {clip["path"] for window in chosen for clip in window})
     archive.unlink()
@@ -724,11 +726,11 @@ def check():
 
 
 @app.local_entrypoint()
-def windows(count: int = 16000, most: int = 12, seed: int = 0, minutes: int = 180):
+def windows(count: int = 16000, most: int = 12, seed: int = 0, minutes: int = 180, skip: int = 0):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id} on L4: at most ${60 * minutes * usd('L4', 4, 24):.2f} at list price")
     job = windows_job.with_options(timeout=60 * minutes)
-    result = job.spawn(run_id, time.time() + 60 * minutes, count, most, seed).get()
+    result = job.spawn(run_id, time.time() + 60 * minutes, count, most, seed, skip).get()
     print(f"{result}, ${sum(result['seconds'].values()) * usd('L4', 4, 24):.2f}")
 
 
