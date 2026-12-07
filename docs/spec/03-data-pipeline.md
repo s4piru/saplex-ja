@@ -11,7 +11,7 @@ class Utterance:
     display: str  # text as written
     reading: str  # kana reading, fixed at script time for numbers, counters, dates, names
     token_ids: list[int] | None  # agent only: IDs saved when the frozen thinker generated the reply
-    kind: str  # question | statement | trailing | short | backchannel | stop_phrase
+    kind: str  # question | statement | trailing | short | backchannel | stop_phrase | monologue
     voice: str  # voice id (designed voices only)
 
 
@@ -150,7 +150,8 @@ that is dropped after the filter (for its reading) does not count against the tw
 - **Fields.** `Utterance.voice` is the empty string until the synthesis (M1-04) gives the utterance a voice.
   `kind` of a user utterance is the kind that was drawn for it (what the simulator was asked for; nothing checks
   that it wrote that). `kind` of a reply is `question` if it ends with ？ and `statement` otherwise.
-  `backchannel` and `stop_phrase` are written by the timeline composer, not here.
+  `backchannel` is written by the timeline composer, not here; `stop_phrase` comes with the dialogues of
+  stage 4a and `monologue` with `--monologues` (stage 4b, "Backchannels").
 - **Seeds.** Every call of `generate` has its own seed, `1000000 * <seed of the run> + <number of the call>`,
   recorded with its step and its rows. Rows of one batch influence each other's sampling, so a run is repeated
   only as a whole, on the same GPU and versions.
@@ -202,20 +203,20 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form; synthesize the whole utterance once, then cut and insert silence |
 | Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap |
 | Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01) |
-| User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged |
-| Minimal pairs | 15% of 4a: same opening, different continuation ("うん" versus "うん、待って、...") |
-| Agent backchannel (4b) | on 20 to 40 s user monologues, 0.1 to 0.5 s after 40 to 60% of clause ends; SE, EPAD, 1 to 2 tokens, SS |
+| User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged (in the records of 4b) |
+| Minimal pairs | 15% of 4a: same opening, different continuation ("うん" versus "うん、待って、..."); not built as pairs (decision 0059) |
+| Agent backchannel (4b) | on 20 to 40 s user monologues, the SE 0.1 to 0.5 s after 40 to 60% of clause ends; SE, EPAD, 1 to 2 tokens, SS |
 | Room tone | 3b: -75 to -45 dBFS; 4a/4b: -78 to -63 dBFS, colored noise |
 
-`saplex.datagen.timeline.compose(dialogue, rng, cfg, spec, tone)` lays the turns of a dialogue (user and agent
+`saplex.datagen.timeline.compose(dialogue, rng, cfg, spec, tone, bank)` lays the turns of a dialogue (user and agent
 in turn) on the two channels and the frames: the lead-in, a thinking pause where a user utterance has a place
 for one, SE `se_offset` frames behind the frame in which the user's speech ends, the agent's clip where the
 stream of its turn says (the turn moves as a whole), the next user utterance behind the end of the agent's
 speech, and the room tone of the stage `tone` on the user's channel. It returns a `Timeline`: the two channels
 (`frames` x 1,920 samples), `label`, `fed`, `cls`, the events, the level of the room tone and `heard`, the
 `heard_tokens` of the record. `cfg` is the table of `configs/data/timeline.toml` (TOML, read with the standard
-library; decision 0033). Of the rows for 4a and 4b the composer has the barge-in (next section) and the room
-tone of 4a; the user backchannel, the minimal pairs and the agent backchannel come with M4-02.
+library; decision 0033). The barge-in of 4a and the backchannels of 4b (`bank`: their clips) have the next two
+sections.
 
 ## Barge-in on the data side
 
@@ -247,6 +248,30 @@ As built (decision 0058): the text side plans, the audio side cuts, in `saplex.d
    written for the answer as heard.
 6. Controls (no cut) go through the same `barge_in.cut`: every agent clip ends in the same fade, so that
    artifacts do not reveal the label.
+
+## Backchannels
+
+As built (decision 0059), in `saplex.datagen.backchannel`; the clips are those of the backchannel bank.
+
+1. **Text** (`generate_text.py::generate --monologues N`). A script is one utterance of the user of the kind
+   `monologue` (110 to 240 characters in four sentences or more, 20 to 40 s said; else the reason `length`) and
+   the reply of the thinker. `result.json` has under `backchannels` the ids of the agent's items that the
+   thinker writes in one or two tokens.
+2. **Clips** (`records --stage 4b --variants 3`). `voice_bank.lines` gives a row for each sentence of a
+   monologue (ids `NNNN-TT.KK`): each is said, heard and gated as a clip of its own. `records.monologue` puts
+   their speech one after the other into one user turn with `ends`, the seconds at which they end.
+3. **Monologue** (`backchannel.spread`, `backchannel.lay`). The composer puts 0.2 to 0.7 s of silence behind
+   every sentence but the last; the `user_turn` event has `clauses`, the frames in which they end. 40 to 60% of
+   them have a backchannel of the agent: the SE 0.1 to 0.5 s behind the end, EPAD, the one or two tokens, SS,
+   and the clip from five frames behind the SE on (0.5 to 0.9 s behind the clause). One sounds no earlier than
+   1 s behind the end of the one before it and ends two frames before the frame in which the monologue ends,
+   never in the agent's own turn. Event `agent_backchannel`: `se_f`, `ss_f`, `item`.
+4. **Answer** (`backchannel.over`). With probability 0.30 the user says a backchannel in the user's own voice
+   over an answer of 3 s or more that nobody speaks over: 0.1 to 0.5 s behind the start of a group of the
+   answer, not in the first or the last second of its speech. The streams do not change. Event `user_aizuchi`:
+   `start_f`, `end_f`, `item`.
+5. **Variants.** A dialogue is composed `--variants` times with other seeds (silences, places, items, room
+   tone): `d4b-00NNNN` is the parent, `d4b-00NNNN.1` and `.2` are its variants, in its family and its split.
 
 ## Quality gates
 

@@ -11,7 +11,7 @@ from types import UnionType
 from typing import get_args, get_origin
 
 ROLES = ("user", "agent")
-KINDS = ("question", "statement", "trailing", "short", "backchannel", "stop_phrase")
+KINDS = ("question", "statement", "trailing", "short", "backchannel", "stop_phrase", "monologue")
 SPLITS = ("train", "dev", "sealed")  # the sets of docs/spec/06-evaluation.md
 EVENTS = ("user_turn", "agent_turn", "barge_in", "user_aizuchi", "agent_backchannel")
 
@@ -82,7 +82,7 @@ class Utterance(Record):
     display: str  # text as written
     reading: str  # kana reading, fixed at script time for numbers, counters, dates, names
     token_ids: list[int] | None  # agent only: IDs saved when the frozen thinker generated the reply
-    kind: str  # question | statement | trailing | short | backchannel | stop_phrase
+    kind: str  # question | statement | trailing | short | backchannel | stop_phrase | monologue
     voice: str  # voice id (designed voices only)
 
     def __post_init__(self):

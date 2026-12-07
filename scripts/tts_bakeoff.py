@@ -28,6 +28,8 @@ that makes the voices and the backchannel bank (task M1-04).
         --count 1150 --each 23 --stage 1b,2,3a --minutes 240                         single turns, the second quarter
     SAPLEX_TASK=M1-10 modal run --detach scripts/tts_bakeoff.py::records --scripts <folder> --count 470
         --stage talker --minutes 240                                                 coverage sentences
+    SAPLEX_TASK=M4-02 modal run --detach scripts/tts_bakeoff.py::records --scripts <folder> --count 150
+        --stage 4b --variants 3 --minutes 240                                        monologues with backchannels
     SAPLEX_TASK=M1-10 modal run --detach scripts/tts_bakeoff.py::records <the same options> --resume <run id>
                                                                                      go on after a command that ended
 
@@ -37,7 +39,9 @@ seeds for the agent's voice, the full run takes the seed it is given. `onsets` m
 voice, has the aligner hear each for its text and for its reading, and prints the table of
 `docs/reports/M1-05-alignment.md`; what the third job returned stays on the volume as `alignment.json`.
 `records` has the voices of the registry say whole dialogues (`--count` of them from the dialogue `--first` on,
-`--each` after one another for a user voice; docs/spec/03-data-pipeline.md, "Sets of M1"), makes a clip that
+`--each` after one another for a user voice; docs/spec/03-data-pipeline.md, "Sets of M1"; with `--stage 4b` the
+dialogues have the backchannels of the bank, each is composed `--variants` times, and `<folder>` holds
+`result.json` too), makes a clip that
 fails its gates (`saplex.datagen.quality`) again in a run of its own, up to three times, and a last job composes
 the dialogues, encodes the two channels with Mimi and writes `shards/000000.tar` and `records.json`, which
 `scripts/quality_report.py` reads (`saplex.cloud.records`). `--resume` names the first run of a command with the
@@ -185,6 +189,8 @@ def records_job(
     items: list,
     spent: list,
     stage: list,
+    bank: dict | None = None,
+    variants: int = 1,
 ) -> dict:
     import numpy as np
     import soundfile
@@ -208,6 +214,11 @@ def records_job(
     def read(file):  # the clips of a later try are in the folder of its run
         return replay.read_wav(out.parent / file)
 
+    def said(found):  # the clips of the bank, which lie below the folders of their own runs
+        return [(*row[:-1], replay.read_wav(Path(volume.RUNS_MOUNT, row[-1]))) for row in found]
+
+    users = {user for user, _ in dialogues.values()}
+    clips = bank and {"a": said(bank["a"]), "u": {who: said(bank["u"].get(who, [])) for who in users}}
     cfg = tomllib.loads(Path("/root/timeline.toml").read_text(encoding="utf-8"))
     gen = {"audio": f"{TASK}/{run_id}", "moshi": "0.2.13"}
     made, test, rows, dropped, kept = real.build(
@@ -224,6 +235,8 @@ def records_job(
         gen,
         japanese.vocabulary(),
         stage,
+        clips,
+        variants,
     )
     shard = out / "shards" / "000000.tar"
     shard.parent.mkdir(exist_ok=True)
@@ -399,11 +412,15 @@ def records(
     each: int = 1,
     stage: str = "3b",
     resume: str = "",
+    variants: int = 1,
 ):
     if TASK == "M1-03":
         sys.exit("the records are task M1-08: run it with SAPLEX_TASK=M1-08")
     registry = voices.load(CONFIGS / "voices.jsonl")
     made, cells, dialogues = real.plan(voice_bank.lines(scripts, 10**9), registry, count, first, each)
+    backs = None
+    if stage == "4b":  # with the backchannels of the bank
+        backs = voice_bank.bank(scripts, json.loads((CONFIGS / "backchannels.json").read_text(encoding="utf-8")))
     rows = [row | {"target": "", "yomi": ""} for _, script in dialogues.values() for row in script]
     replies = [row for row in rows if row["role"] == "agent"]
     agent, speaker = made[0]["id"], {row["id"]: cell["voice"] for cell in cells for row in cell["rows"]}
@@ -439,7 +456,7 @@ def records(
     last = time.time() + 60 * minutes
     packed = patient(
         lambda attempt: job.spawn(
-            run, attempt, last, dialogues, agent, by_row, words, spans, items, spent, stage.split(",")
+            run, attempt, last, dialogues, agent, by_row, words, spans, items, spent, stage.split(","), backs, variants
         )
     )
     seconds = packed["spent"][0]

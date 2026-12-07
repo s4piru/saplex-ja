@@ -77,5 +77,7 @@ def test_simulator_speaks_over_the_last_reply_and_the_judge_reads_what_follows()
         and "人：今日は寒いですね。\nサプ：そうですね。今日は…\nサプの最後の返事は" in ask["content"]
     )
     assert "続きます。\n人：雪は降りますか？\nサプ：いいえ、降りません。\nこの続きは" in ask["content"]
-    shown = prompts.OVER + prompts.STOP_PHRASE + prompts.JUDGE.format(lines="", rest="")
+    _, ask = prompts.simulator(prompts.PERSONAS[0], prompts.TOPICS[0], prompts.STYLES[0], "monologue", [])
+    assert f"あなたから話しかけます。\n{prompts.MONOLOGUE}\n" in ask["content"]
+    shown = prompts.OVER + prompts.STOP_PHRASE + prompts.MONOLOGUE + prompts.JUDGE.format(lines="", rest="")
     assert set(disallowed_chars(shown)) == {"\n"}  # a model copies the spelling it sees

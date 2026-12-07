@@ -29,6 +29,45 @@ def folder(tmp_path, scripts=3):
     return tmp_path
 
 
+def test_a_monologue_is_a_row_for_each_of_its_sentences_and_the_bank_has_what_the_thinker_writes_short(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    turns = [
+        Utterance("user", "昨日は三本買いました。えーと、安かったので！それで…", "キノウワ", None, "monologue", ""),
+        Utterance("agent", "三本ですね。わかりました。", "サンボンデスネワカリマシタ", [3], "statement", ""),
+    ]
+    (tmp_path / "scripts" / "run-0000.jsonl").write_text("".join(turn.to_json() + "\n" for turn in turns), "utf-8")
+    spans = [{"family": "run-0000", "turn": 0, "span": "三本", "reading": "サンボン"}]
+    (tmp_path / "readings.jsonl").write_text("".join(json.dumps(row) + "\n" for row in spans), "utf-8")
+    reply, *said = voice_bank.lines(tmp_path, 10)
+    assert reply["id"] == "0000-01" and reply["text"] == "三本ですね。わかりました。"
+    assert [(row["id"], row["text"]) for row in said] == [
+        ("0000-00.00", "昨日はさんぼん買いました。"),
+        ("0000-00.01", "えーと、安かったので！"),
+        ("0000-00.02", "それで…"),
+    ]
+    assert all((row["display"], row["reading"], row["kind"]) == (row["text"], "", "monologue") for row in said)
+    # The bank of stage 4b: the agent's items with the ids of the text run, the users' clips by their voice.
+    (tmp_path / "result.json").write_text(json.dumps({"backchannels": {"はい": [1, 2], "うん": [7]}}), "utf-8")
+    clips = {
+        "a": {
+            "はい": ["M1-04/run/bc0/a000/ab00.wav", "M1-04/run/bc1/a000/ab00.wav"],
+            "そうですね": ["x.wav"],
+            "うん": [],
+        },
+        "u": {
+            "うん": ["M1-04/run/bc/u000/ub01.wav", "M1-04/run/bc/u007/ub01.wav"],
+            "へえ": ["M1-04/run/bc/u007/ub06.wav"],
+        },
+    }
+    assert voice_bank.bank(tmp_path, clips) == {
+        "a": [["はい", [1, 2], "M1-04/run/bc0/a000/ab00.wav"], ["はい", [1, 2], "M1-04/run/bc1/a000/ab00.wav"]],
+        "u": {
+            "u000": [["うん", "M1-04/run/bc/u000/ub01.wav"]],
+            "u007": [["うん", "M1-04/run/bc/u007/ub01.wav"], ["へえ", "M1-04/run/bc/u007/ub06.wav"]],
+        },
+    }
+
+
 def test_lines_takes_the_utterances_of_both_roles_with_the_fixed_readings_in_hiragana(tmp_path):
     rows = voice_bank.lines(folder(tmp_path), 4)
     assert [row["id"] for row in rows] == [

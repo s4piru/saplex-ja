@@ -98,6 +98,7 @@ def test_draw_gives_every_script_its_role_its_topic_and_its_kinds():
     )
     single = textgen.draw("run", 7, 200, single=True)  # one question each, of the same people about the same things
     assert {tuple(s.kinds) for s in single} == {("question",)}
+    assert {tuple(s.kinds) for s in textgen.draw("run", 7, 200, monologue=True)} == {("monologue",)}
     assert [(s.family, s.persona, s.topic, s.style) for s in single] == [
         (s.family, s.persona, s.topic, s.style) for s in scripts
     ]
@@ -131,6 +132,15 @@ def test_utterance_is_the_text_before_the_end_of_the_turn():
 def test_user_utterance_is_kept_or_names_its_reason(text, reason):
     assert textgen.user_reason(text) == reason
     assert reason in ("", *textgen.USER_REASONS)
+
+
+def test_a_monologue_has_its_length_and_its_sentences():
+    one = "昨日は朝から雨が降っていて、駅まで歩くのも大変でした。"
+    assert textgen.user_reason(one, "monologue") == "length" and textgen.user_reason(one, "statement") == ""
+    assert textgen.user_reason(one * 5, "monologue") == ""  # 135 characters in five sentences
+    assert textgen.user_reason(one * 9, "monologue") == "length"
+    assert textgen.user_reason("、".join([one[:-1]] * 5) + "。", "monologue") == "length"  # one sentence
+    assert "length" in textgen.USER_REASONS
 
 
 def test_prompt_of_the_simulator_has_one_start():
@@ -339,6 +349,8 @@ def test_run_seeds_every_call_and_samples_the_thinker_as_the_plan_says(tmp_path,
                 reply("はい、" + "".join("あいうえおかきけこさ"[int(d)] for d in str(next(number))) + "ですね。")
                 for _ in rows
             ]
+        if settings["max_new_tokens"] == textgen.LONG:
+            return [written("きのうはあさからあめがふっていました。" * 6) for _ in rows]
         return [written("富士山：フジサン" if step == "reading" else "富士山が好きです。") for _ in rows]
 
     monkeypatch.setattr(japanese, "generate", generate)
@@ -361,6 +373,18 @@ def test_run_seeds_every_call_and_samples_the_thinker_as_the_plan_says(tmp_path,
     assert result["counts"] == {"user": {"kept": kept}, "agent": {"kept": kept}}
     assert result["dialogues"] == {"started": 3, "finished": 3, "exchanges": kept}
     assert result["readings"] == {"spans": kept, "agree": 0}  # the dictionary reads 富士山 as フジヤマ
+    # A run of monologues: the simulator may write more, and the numbers have the agent's short backchannels.
+    generated.clear()
+    (tmp_path / "run2").mkdir()
+    run = (tmp_path / "run2", lambda: None, time.time() + 60, "lock", PERSONA, "abc1234", 2, 5, False)
+    result = textgen.run(*run, monologue=True)
+    assert {settings["max_new_tokens"] for step, settings, _ in generated if step == "user"} == {textgen.LONG}
+    assert result["dialogues"] == {"started": 2, "finished": 2, "exchanges": 2}
+    assert result["backchannels"] == {
+        item: [*map(ord, item)] for item in ("はい", "ええ", "うん", "へえ", "ああ", "おお")
+    }
+    first = (tmp_path / "run2" / "scripts" / "run2-0000.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    assert json.loads(first)["kind"] == "monologue"
 
 
 def test_save_writes_the_finished_scripts_one_utterance_a_line(tmp_path):
@@ -458,7 +482,8 @@ def test_generate_job_takes_its_attempt_before_anything_is_loaded(tmp_path, monk
     deadline = time.time() + 60
     assert script_.generate_job.local("run2", deadline, PERSONA, "abc1234", 8, 3) == {"run": "run2"}
     (out, _, *rest), lock = calls[0], "/root/locks/models.json"
-    assert out == tmp_path / "M1-02" / "run2" and rest == [deadline, lock, PERSONA, "abc1234", 8, 3, False, False, ""]
+    assert out == tmp_path / "M1-02" / "run2"
+    assert rest == [deadline, lock, PERSONA, "abc1234", 8, 3, False, False, "", False]
     with pytest.raises(RuntimeError, match="attempted before"):
         script_.generate_job.local("run2", deadline, PERSONA, "abc1234", 8, 3)
     assert len(calls) == 1
@@ -494,10 +519,11 @@ def test_generate_bounds_the_job_and_fills_its_section(full, count, heading, oth
     monkeypatch.setattr(script_, "inputs", lambda: (PERSONA, "abc1234"))
     began = time.time()
     script_.generate.info.raw_f(minutes=30, full=full, seed=3)
-    timeout, (run_id, deadline, persona, code, dialogues, seed, single, source) = asked
+    timeout, (run_id, deadline, persona, code, dialogues, seed, single, source, monologue) = asked
     # The timeout of the function is the deadline of the job: the bound of what the run can cost.
     assert timeout == 1800 and began + 1800 <= deadline <= time.time() + 1800
     assert (persona, code, dialogues, seed, single, source) == (PERSONA, "abc1234", count, 3, False, "")
+    assert monologue is False
     assert re.fullmatch(r"\d{8}T\d{6}Z", run_id)
     assert f"run {run_id}, function call fc-1, at most $3.20\n" in capsys.readouterr().out  # 30 minutes of the H200
 
@@ -511,11 +537,13 @@ def test_generate_bounds_the_job_and_fills_its_section(full, count, heading, oth
     # Another task asks for single questions: its run is not the one of the report.
     monkeypatch.setattr(script_, "TASK", "M1-10")
     script_.generate.info.raw_f(minutes=30, single=4400)
-    assert asked[-1][4:] == (4400, 0, True, "") and report.read_text(encoding="utf-8") == after
+    assert asked[-1][4:] == (4400, 0, True, "", False) and report.read_text(encoding="utf-8") == after
     script_.generate.info.raw_f(minutes=75, count=870, seed=2)  # and for whole dialogues
-    assert asked[-1][4:] == (870, 2, False, "") and report.read_text(encoding="utf-8") == after
+    assert asked[-1][4:] == (870, 2, False, "", False) and report.read_text(encoding="utf-8") == after
     script_.generate.info.raw_f(minutes=60, count=400, source="M2-04/run")  # and for those of stage 4a
-    assert asked[-1][4:] == (400, 0, False, "M2-04/run")
+    assert asked[-1][4:] == (400, 0, False, "M2-04/run", False)
+    script_.generate.info.raw_f(minutes=60, monologues=1500)  # and for the monologues of stage 4b
+    assert asked[-1][4:] == (1500, 0, False, "", True)
 
 
 def test_the_image_of_the_script_installs_the_extras_thinker_and_textgen():

@@ -7,6 +7,7 @@ which backchannel clips are in the bank. Nobody listens: a clip is kept if the r
 """
 
 import json
+import re
 from pathlib import Path
 
 from saplex.cloud.japanese import share, spread, table
@@ -23,7 +24,9 @@ def lines(folder, count) -> list[dict]:
     """`count` replies and `count` user utterances of the text generation run whose `scripts` and `readings.jsonl`
     are in `folder`, spread over the run: `id`, `role`, `kind`, `display`, `reading`, `ids` (the tokens of a
     reply), `text`, what the engine is given, and `heard`: the tokens of a reply that the user hears before
-    speaking over it (`heard.json` of a run of stage 4a), None for every other row."""
+    speaking over it (`heard.json` of a run of stage 4a), None for every other row. A monologue of the user
+    (stage 4b) gives a row for each of its sentences, which is said as a clip of its own: `.00`, `.01` behind the
+    id, and no reading but the one that the dictionary gives its text."""
     fixed, over = {}, Path(folder, "heard.json")
     heard = json.loads(over.read_text(encoding="utf-8")) if over.exists() else {}
     for line in Path(folder, "readings.jsonl").read_text(encoding="utf-8").splitlines():
@@ -36,8 +39,24 @@ def lines(folder, count) -> list[dict]:
             text = voices.spoken(one.display, fixed.get((path.stem, turn), []))
             row = {"id": f"{path.stem[-4:]}-{turn:02d}", "role": one.role, "kind": one.kind, "display": one.display}
             row |= {"reading": one.reading, "ids": one.token_ids, "text": text}
-            rows.append(row | {"heard": heard.get(path.stem, {}).get(str(turn))})
+            row |= {"heard": heard.get(path.stem, {}).get(str(turn))}
+            parts = re.findall("[^。！？]*[。！？]+|[^。！？]+$", text) if one.kind == "monologue" else []
+            said = [{"id": f"{row['id']}.{k:02d}", "display": part, "text": part} for k, part in enumerate(parts)]
+            rows += [row | {"reading": ""} | part for part in said] or [row]
     return [row for role in ("agent", "user") for row in spread([row for row in rows if row["role"] == role], count)]
+
+
+def bank(folder, clips) -> dict:
+    """The backchannels that the records of stage 4b can have, of the bank `clips` (`configs/backchannels.json`):
+    under `a` `[item, token ids, file]` for every clip of an item that the thinker writes in one or two tokens
+    (`backchannels` in `result.json` of the text run in `folder`), under `u` `[item, file]` by the user voice."""
+    ids = json.loads(Path(folder, "result.json").read_text(encoding="utf-8"))["backchannels"]
+    users = {}
+    for item, files in clips["u"].items():
+        for file in files:
+            users.setdefault(file.split("/")[-2], []).append([item, file])
+    agent = [[item, ids[item], file] for item, files in clips["a"].items() if item in ids for file in files]
+    return {"a": agent, "u": users}
 
 
 def voice(role, number, description) -> dict:

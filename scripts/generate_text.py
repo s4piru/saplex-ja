@@ -7,6 +7,7 @@
     SAPLEX_TASK=M1-10 modal run --detach scripts/generate_text.py::generate --single 4400 --minutes 120
     SAPLEX_TASK=M1-11 modal run --detach scripts/generate_text.py::generate --count 870 --minutes 75
     SAPLEX_TASK=M4-01 modal run --detach scripts/generate_text.py::generate --source M2-04/<run id> --count 400
+    SAPLEX_TASK=M4-02 modal run --detach scripts/generate_text.py::generate --monologues 1500 --minutes 60
     SAPLEX_TASK=M3-04 modal run --detach scripts/generate_text.py::judge --own M2-05/<run id> --traced M3-04/<run id>
 
 `check` runs the whole job with small random models in place of both and prints its tables. `generate` loads both
@@ -17,7 +18,8 @@ gives another draw. A job ends at its deadline, `--minutes` after the command st
 run. Another task names itself in SAPLEX_TASK: its run is billed to it, lies below its own folder and leaves the
 report alone; `--single` gives it that many scripts of one question and its answer, `--count` that many dialogues.
 With `--source`, a text generation run, the first `--count` dialogues of that run become dialogues of stage 4a, in
-which the user speaks over answers (`saplex.datagen.textgen.dialogues`); the outcomes are printed.
+which the user speaks over answers (`saplex.datagen.textgen.dialogues`); the outcomes are printed. `--monologues`
+gives that many scripts of one monologue of the user and the reply to it (stage 4b).
 
 `judge` is the judge of E7 (docs/spec/06-evaluation.md): Gemma says, blind to the path, whether an answer says what
 the answer of the record says, for the texts in `traces.json` of the runs `--traced` (`saplex.eval.run`, path B)
@@ -78,13 +80,21 @@ app = modal.App("saplex-generate-text", image=image, tags={"task": TASK})
     volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs},
 )
 def generate_job(
-    run_id: str, deadline: float, persona: str, code: str, count: int, seed: int, single: bool = False, source: str = ""
+    run_id: str,
+    deadline: float,
+    persona: str,
+    code: str,
+    count: int,
+    seed: int,
+    single: bool = False,
+    source: str = "",
+    monologue: bool = False,
 ) -> dict:
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / "attempt", runs.commit)
     volume.check_deadline(deadline)
     lock, source = "/root/locks/models.json", source and Path(volume.RUNS_MOUNT, source)
-    return textgen.run(out, runs.commit, deadline, lock, persona, code, count, seed, False, single, source)
+    return textgen.run(out, runs.commit, deadline, lock, persona, code, count, seed, False, single, source, monologue)
 
 
 @app.function(
@@ -145,13 +155,22 @@ def check():
 
 
 @app.local_entrypoint()
-def generate(minutes: int = 15, full: bool = False, seed: int = 0, single: int = 0, count: int = 0, source: str = ""):
+def generate(
+    minutes: int = 15,
+    full: bool = False,
+    seed: int = 0,
+    single: int = 0,
+    count: int = 0,
+    source: str = "",
+    monologues: int = 0,
+):
     usd = japanese.price(json.loads(PRICES.read_text(encoding="utf-8")), CORES, GIB, GPU)
     report = REPORT.read_text(encoding="utf-8")
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     job = generate_job.with_options(timeout=60 * minutes)
-    count = single or count or (FULL if full else SMOKE)
-    call = job.spawn(run_id, time.time() + 60 * minutes, *inputs(), count, seed, bool(single), source)
+    count = single or monologues or count or (FULL if full else SMOKE)
+    job_inputs = (*inputs(), count, seed, bool(single), source, bool(monologues))
+    call = job.spawn(run_id, time.time() + 60 * minutes, *job_inputs)
     print(f"run {run_id}, function call {call.object_id}, at most ${60 * minutes * usd:.2f}")
     section = textgen.render(call.get(), usd, None if full or count > SMOKE else FULL)
     print(section)
