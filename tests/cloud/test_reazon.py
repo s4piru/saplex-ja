@@ -26,12 +26,15 @@ def test_the_clips_of_an_archive_are_the_files_of_the_table(tmp_path):
 
 
 def test_a_dropped_or_failed_download_starts_again_and_a_refusal_is_final(tmp_path, monkeypatch):
-    class Dropped(io.BytesIO):
+    class Answer(io.BytesIO):
+        headers = {"Content-Length": "5"}
+
+    class Dropped(Answer):
         def read(self, *asked):
             raise http.client.IncompleteRead(b"par")
 
     class Opener:
-        answers = [Dropped(b"partial"), 502, io.BytesIO(b"whole"), 403, 502, 502, 502]
+        answers = [Dropped(b"partial"), Answer(b"who"), Answer(b"whole"), 502, Answer(b"again"), 403, 502, 502, 502]
         asked = []
 
         def open(self, request, timeout):
@@ -44,13 +47,15 @@ def test_a_dropped_or_failed_download_starts_again_and_a_refusal_is_final(tmp_pa
     monkeypatch.setattr(reazon.urllib.request, "build_opener", lambda handler: Opener())
     reazon.fetch("all.tsv", tmp_path / "table.tsv", "secret")
     assert (tmp_path / "table.tsv").read_bytes() == b"whole"
-    assert Opener.asked == [(reazon.BASE + "all.tsv", "Bearer secret")] * 3  # dropped, 502, whole
+    assert Opener.asked == [(reazon.BASE + "all.tsv", "Bearer secret")] * 3  # dropped, cut short, whole
+    reazon.fetch("all.tsv", tmp_path / "table.tsv", "secret")  # a failure of the server, then the file
+    assert (tmp_path / "table.tsv").read_bytes() == b"again" and len(Opener.asked) == 5
     with pytest.raises(RuntimeError, match="data/000.tar: HTTP 403"):
         reazon.fetch("data/000.tar", tmp_path / "shard.tar", "secret")
-    assert len(Opener.asked) == 4  # not asked again
+    assert len(Opener.asked) == 6  # not asked again
     with pytest.raises(RuntimeError, match="data/000.tar: HTTP 502"):
         reazon.fetch("data/000.tar", tmp_path / "shard.tar", "secret")
-    assert len(Opener.asked) == 4 + reazon.TRIES
+    assert len(Opener.asked) == 6 + reazon.TRIES
 
 
 def test_a_redirection_to_another_host_goes_without_the_token():
