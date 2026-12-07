@@ -119,7 +119,32 @@ def conversation(engine: Engine, revision: str, token_text: Callable[[int], str]
 
 
 async def _converse(engine, revision, token_text, grant, began, receive, send) -> str:
-    """Run the conversation of one grant and return why it ended."""
+    """Run the conversation of one grant and return why it ended. Its end is one line of the log, of numbers only:
+    how the mic packets came, which is what `stale` judges."""
+    loop = asyncio.get_running_loop()
+    seen = {"packets": 0, "gap": 0.0, "gap_at": 0.0, "late": 0.0, "frames": 0}
+    reason = "cut off"  # from outside: the cap of the session, or the watchdog of the worker
+    try:
+        reason = await _paced(engine, revision, token_text, grant, began, receive, send, seen)
+        return reason
+    finally:
+        # Packets times 20 ms against the seconds says whether the microphone kept up with the clock; the largest
+        # gap and the lateness say whether its packets came in bursts.
+        log.info(
+            "conversation: %s after %.1f s; %d mic packets, the largest gap %.0f ms at %.1f s, a packet at most"
+            " %.0f ms later than the earliest; %d frames",
+            reason,
+            loop.time() - began,
+            seen["packets"],
+            1000 * seen["gap"],
+            seen["gap_at"],
+            1000 * seen["late"],
+            seen["frames"],
+        )
+
+
+async def _paced(engine, revision, token_text, grant, began, receive, send, seen) -> str:
+    """Hold the conversation of `_converse`, and note in `seen` how its input came."""
     loop = asyncio.get_running_loop()
     frame = engine.frame_samples
     # Limit: the input buffer is a ring of fixed size, 400 ms and one packet. A packet finds no room only when
@@ -129,6 +154,7 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
     received = read = 0  # samples that the browser has sent, samples that the engine has read
     origin = math.inf  # when sample 0 was due: the earliest arrival of a packet minus its place on the sample clock
     spoke = began  # when the user last spoke
+    last = None  # when the last mic packet came
     due = began  # the engine reads its next frame no earlier
     woke = began  # the time that the last wait which ran out was to end at
     try:
@@ -160,6 +186,7 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
             if out.token is not None:
                 await _say(send, "token", frame=read // frame, id=out.token, kind=out.kind, text=token_text(out.token))
             read += frame
+            seen["frames"] += 1
             due += max(frame / SAMPLE_RATE, loop.time() - now)  # a slow step or send moves the frame times too
             continue
         wake = min(limit, due) if received - read >= frame else limit
@@ -183,6 +210,11 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
             return "sequence"
         now = loop.time()
         origin = min(origin, now - received / SAMPLE_RATE)
+        if last is not None and now - last > seen["gap"]:
+            seen["gap"], seen["gap_at"] = now - last, now - began
+        last = now
+        seen["packets"] += 1
+        seen["late"] = max(seen["late"], now - received / SAMPLE_RATE - origin)
         samples = pcm.astype(np.float32) / 32768
         if np.abs(samples).max() > SPEECH_PEAK:
             spoke = now

@@ -9,6 +9,7 @@ import asyncio
 import functools
 import inspect
 import json
+import logging
 import selectors
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -917,3 +918,39 @@ async def test_a_ledger_that_waits_for_its_store_does_not_hold_up_the_event_loop
     while not waiting.app.done():
         await asyncio.sleep(0.001)
     assert told(waiting.events)[-1] == {"type": "closed", "reason": "end"}
+
+
+@fake_clock
+async def test_the_end_of_a_conversation_is_one_line_of_numbers_about_its_input(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    desk = Desk()
+    browser = Browser(relay(Spy(), desk))
+    browser.hello()
+    await browser.speak(mic(*[True] * 12))
+    await asyncio.sleep(0.25)  # the microphone holds its packets back for a moment: all later ones are that late
+    await browser.speak(mic(*[True] * 13, seed=1))
+    browser.text(pack_control("end"))
+    await browser.closed()
+
+    assert [record.getMessage() for record in caplog.records] == [
+        "conversation: end after 2.2 s; 100 mic packets, the largest gap 270 ms at 1.2 s, a packet at most 250 ms"
+        " later than the earliest; 25 frames"
+    ]
+    assert caplog.records[0].levelno == logging.INFO and "lease" not in caplog.text and "ticket" not in caplog.text
+
+
+@pytest.mark.parametrize(("burst", "reason", "frames"), [(15, "end", 71), (25, "stale", 1)])
+@fake_clock
+async def test_a_microphone_that_sends_in_bursts_is_inside_the_slack_of_400_ms_or_stale(burst, reason, frames):
+    engine = Spy()
+    browser = Browser(relay(engine, Desk()))
+    browser.hello()
+    for held in mic(*[True] * 75).reshape(-1, burst, PACKET):  # 6 s, in bursts of 0.3 s or of 0.5 s
+        await asyncio.sleep(0.02 * burst)
+        for chunk in held:
+            browser.packet(chunk)
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    # Held for 0.3 s, the oldest unread input is at most 0.36 s old: the burst and three packets short of a frame.
+    assert told(events)[-1] == {"type": "closed", "reason": reason} and len(engine.times) == frames
