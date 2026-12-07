@@ -225,11 +225,11 @@ def hold_up(url: str, headers: dict) -> float:
     return median("/api/session/nobody") - median("/")
 
 
-def visit(url: str, origin: str, bot: str, seconds: float) -> list:
+def visit(url: str, origin: str, bot: str, seconds: float, address: str = "203.0.113.1") -> list:
     db = store.connect(os.environ["SAPLEX_LEDGER_DSN"])
     # The entry of X-Forwarded-For is made up: a proxy that lets the entry of a visitor win gives every network of
-    # this script one visitor hash, and the ledger shows it.
-    headers = {"Origin": origin, "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.1"}
+    # this script one visitor hash, and the ledger shows it. Without a proxy, `address` is the visitor.
+    headers = {"Origin": origin, "Content-Type": "application/json", "X-Forwarded-For": address}
     key = secrets.token_urlsafe(16)
     began = time.monotonic()
     status, session = ask("POST", url + "/api/session", headers, {"key": key, "bot": bot})

@@ -547,8 +547,10 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   ID of a visitor.
 - **Images.** Debian with Python 3.12, the package, the directory `locks`, and pinned versions of what
   `pyproject.toml` declares: the extra `serve`, and for the worker of the baseline `moshi` and `torch`.
-- **Checks from outside.** `scripts/smoke_deploy.py worker <address>` and `scripts/smoke_deploy.py visit <address>`
-  (`docs/reports/M1b-05-deploy.md`).
+- **Checks.** From outside: `scripts/smoke_deploy.py worker <address>` and `scripts/smoke_deploy.py visit <address>`
+  (`docs/reports/M1b-05-deploy.md`). Without a deployment: `modal run scripts/check_stack.py` serves the worker
+  and the gateway on the loopback interface of one container, on the real store, and is one visitor there; its
+  app has one plain function and nothing that is reached from outside.
 
 ## Limits (defaults, all configurable)
 
