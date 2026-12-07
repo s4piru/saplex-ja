@@ -249,8 +249,9 @@ def dialogues(scripts, persona, tokens, tok, gtok, write, known=None, seed=None)
 
     With `seed` the scripts come with their turns and with `known`, the spans of those turns (`variants`), and
     become dialogues of stage 4a: the user speaks over answers that `heard_tokens` draws, and what follows is
-    kept if the judge finds that it fits the dialogue as heard, and written again from there if not. The
-    outcomes are counted under `barge`: `kept`, `again`, and `new` for an answer that was itself written again.
+    kept if the judge finds that it fits the dialogue as heard, and written again from there if not. SHORT of
+    them are written again unjudged, as a stop phrase. The outcomes are counted under `barge`: `kept`, `again`,
+    `new` for an answer that was itself written again, and `stop`.
     """
     spec, counts = ReplySpec(tokens), {"user": Counter(), "agent": Counter()}
     spans, rejects = dict(known or {}), []
@@ -263,14 +264,15 @@ def dialogues(scripts, persona, tokens, tok, gtok, write, known=None, seed=None)
             if count is not None and exchange + 1 < len(script.kinds):
                 script.heard[reply] = count
                 cut.append((script, rng.random() < SHORT))
-        asked = [script for script, _ in cut if len(script.turns) > reply + 1]
+        asked = [script for script, short in cut if not short and len(script.turns) > reply + 1]
         told = [[(turn.role, turn.display) for turn in as_heard(script, tokens)] for script in asked]
         asks = [prompts.judge(said[:reply] + [("agent", said[reply][1] + "…")], said[reply + 1 :]) for said in told]
         rows = write("judge", [simulator_ids(gtok, messages) for messages in asks]) if asks else []
         said = ["はい" in gtok.decode(row, skip_special_tokens=True) for row in rows]
         fits = dict(zip(map(id, asked), said, strict=True))
         for script, short in cut:
-            counts["barge"]["new" if id(script) not in fits else "kept" if fits[id(script)] else "again"] += 1
+            found = "new" if id(script) not in fits else "kept" if fits[id(script)] else "again"
+            counts["barge"]["stop" if short else found] += 1
             if not fits.get(id(script)):
                 del script.turns[reply + 1 :]
                 script.kinds[exchange + 1] = "stop_phrase" if short else script.kinds[exchange + 1]

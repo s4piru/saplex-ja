@@ -226,11 +226,12 @@ As built (decision 0058): the text side plans, the audio side cuts, in `saplex.d
    have an utterance behind them: the user starts at 35 to 70% of the tokens of the answer and the agent says
    5 tokens more (about 1 s); the count ends on a whole character and leaves at least 3 tokens unsaid, else
    nobody speaks over that answer. `heard.json` of the run has `{family: {index of the reply: tokens heard}}`.
-2. **Judge.** Gemma reads the dialogue as heard (the reply ends in "…" at its last token heard) and what
-   follows, and answers whether that fits. If it does, the turns stay. If not, the dialogue is written again
-   from the user's next utterance: the simulator is told that it speaks over the reply, 15% of these
-   utterances are a stop phrase ("ちょっと待って", kind `stop_phrase`), and the thinker answers the dialogue as
-   heard, with the ids of the cut reply up to its last token heard. A reply is saved whole: the audio is cut.
+2. **Judge.** 15% of these barge-ins are a stop phrase ("ちょっと待って", kind `stop_phrase`) and are written
+   again unjudged. For the others Gemma reads the dialogue as heard (the reply ends in "…" at its last token
+   heard) and what follows, and answers whether that fits. If it does, the turns stay. If not, the dialogue is
+   written again from the user's next utterance: the simulator is told that it speaks over the reply, and the
+   thinker answers the dialogue as heard, with the ids of the cut reply up to its last token heard. A reply is
+   saved whole: the audio is cut.
 3. **Audio facts** (`barge_in.place`). The whole dialogue is spoken as stage 4a (`records --stage 4a`). The
    cut time `c` is the sound of the first token of the first group at or behind the planned tokens, so that
    the tokens fed are the tokens heard; a group behind an `SS ... SE` silence is no place to yield. The user

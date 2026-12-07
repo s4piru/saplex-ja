@@ -546,7 +546,7 @@ AGAIN = "はい、どうぞ。何か気になることがありましたら、�
 
 def test_dialogues_of_stage_4a_keep_what_fits_the_dialogue_as_heard_and_write_the_rest_again(monkeypatch, tmp_path):
     monkeypatch.setattr(textgen, "BARGE", 1.0)  # the user speaks over every answer that has one behind it
-    monkeypatch.setattr(textgen, "SHORT", 1.0)  # and every utterance that is written for it is a stop phrase
+    monkeypatch.setattr(textgen, "SHORT", 0.0)  # with no stop phrase: the judge reads what follows every one
     texts = ["運動を始めたいんです。", LONG, "公園は遠いんです。", LONG.replace("公園", "川"), "なるほど。", "はい。"]
     scripts = [spoken("run-0000", ["statement"] * 3, *texts), spoken("run-0001", ["statement"] * 3, *texts)]
     known = {(one.family, turn): [] for one in scripts for turn in range(6)} | {
@@ -566,9 +566,9 @@ def test_dialogues_of_stage_4a_keep_what_fits_the_dialogue_as_heard_and_write_th
     assert [(turn.display, turn.kind) for turn in first.turns] == [
         (texts[0], "statement"),
         (LONG, "statement"),  # the reply is saved whole: the audio is cut, not the text
-        ("ちょっと待って。", "stop_phrase"),
+        ("ちょっと待って。", "statement"),
         (AGAIN, "statement"),
-        ("あ、待ってください。", "stop_phrase"),
+        ("あ、待ってください。", "statement"),
         ("はい、なんでしょうか。", "statement"),
     ]
     low, high = (round(len(LONG) * share) + textgen.OVER for share in textgen.STARTS)
@@ -579,7 +579,7 @@ def test_dialogues_of_stage_4a_keep_what_fits_the_dialogue_as_heard_and_write_th
     asked = Gemma().decode(judge[0][0], skip_special_tokens=True)
     assert f"人：{texts[0]}\nサプ：{heard}…\n" in asked and f"続きます。\n人：{texts[2]}\nサプ：{texts[3]}\n" in asked
     asked = Gemma().decode(user[0][0], skip_special_tokens=True)  # the simulator speaks over what it heard
-    assert f"サプ：{heard}…\n{prompts.OVER}{prompts.STOP_PHRASE}\n" in asked and LONG not in asked
+    assert f"サプ：{heard}…\n{prompts.OVER}{prompts.KINDS['statement'][1]}\n" in asked and LONG not in asked
     ids = agent[0][0]  # and the thinker answers the dialogue as heard
     cut = [*map(ord, heard), japanese.END]
     assert any(ids[at : at + len(cut)] == cut for at in range(len(ids)))
@@ -598,6 +598,24 @@ def test_dialogues_of_stage_4a_keep_what_fits_the_dialogue_as_heard_and_write_th
     assert spans == {(one.family, turn): [] for one in scripts for turn in range(6)} | {
         ("run-0001", 2): [("公園", "コウエン", rows[0]["dictionary"])]
     }
+
+
+def test_a_stop_phrase_of_stage_4a_is_written_unjudged_whatever_follows(monkeypatch):
+    monkeypatch.setattr(textgen, "BARGE", 1.0)
+    monkeypatch.setattr(textgen, "SHORT", 1.0)  # every utterance that speaks over an answer is a stop phrase
+    script = spoken("run-0000", ["statement"] * 2, "運動を始めたいんです。", LONG, "公園は遠いんです。", "はい。")
+    models = Models(user=[written("ちょっと待って。")], agent=[reply("はい、なんでしょうか。")])
+    known = {("run-0000", turn): [] for turn in range(4)}
+    counts, rejects, _ = textgen.dialogues([script], PERSONA, TOKENS, Thinker(), Gemma(), models, known, 0)
+
+    assert counts["barge"] == {"stop": 1} and rejects == [] and script.heard.keys() == {1}
+    assert [(turn.display, turn.kind) for turn in script.turns[2:]] == [
+        ("ちょっと待って。", "stop_phrase"),
+        ("はい、なんでしょうか。", "statement"),
+    ]
+    asked = [Gemma().decode(asks[0], skip_special_tokens=True) for step, asks in models.asked if step == "user"]
+    assert [step for step, _ in models.asked].count("judge") == 0
+    assert f"…\n{prompts.OVER}{prompts.STOP_PHRASE}\n" in asked[0]
 
 
 def test_heard_tokens_end_on_a_character_and_before_the_end_of_the_reply():
