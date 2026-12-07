@@ -201,7 +201,7 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Next user turn | 0.3 to 1.5 s after the agent's audio ends; 5% long gaps of 2 to 4 s |
 | Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form; synthesize the whole utterance once, then cut and insert silence |
 | Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap |
-| Short stop phrase | 15% of barge-ins are under 1 s ("ちょっと待って") |
+| Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01) |
 | User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged |
 | Minimal pairs | 15% of 4a: same opening, different continuation ("うん" versus "うん、待って、...") |
 | Agent backchannel (4b) | on 20 to 40 s user monologues, 0.1 to 0.5 s after 40 to 60% of clause ends; SE, EPAD, 1 to 2 tokens, SS |
