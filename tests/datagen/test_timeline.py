@@ -5,6 +5,7 @@ import pytest
 import tomllib
 from test_streams import REPLY, SPEC, TIMING
 
+from saplex.datagen.barge_in import FADE
 from saplex.datagen.streams import build_stream, classes
 from saplex.datagen.timeline import RATE, SAMPLES, Turn, compose, room_tone
 from saplex.stream import replay
@@ -20,7 +21,7 @@ def clip(seconds, level):
 def dialogue(exchanges=3, kind="question", cut=None):
     """`exchanges` times a user utterance of 2 s (speech from 0.1 to 1.8 s) and the reply of the stream tests."""
     ask = Turn("user", kind, clip(2.0, 0.25), (0.1, 1.8), cut=cut)
-    answer = Turn("agent", "statement", clip(2.9, 0.5), (0.16, 2.8), stream=STREAM)
+    answer = Turn("agent", "statement", clip(2.9, 0.5), (0.16, 2.8), stream=STREAM, onsets=TIMING.onset_s)
     return [ask, answer] * exchanges
 
 
@@ -65,7 +66,8 @@ def test_compose_is_the_same_for_a_seed_and_puts_every_clip_where_its_events_say
     assert one.events != compose(turns, np.random.default_rng(8), CFG, SPEC).events
     se = one.events[1]["se_f"]
     start = (se + STREAM[3]["clip"]) * SAMPLES  # the clip of the reply starts on a frame, with its stream
-    assert np.all(one.agent[start : start + len(turns[1].pcm)] == 0.5) and one.agent[start - 1] == 0.0
+    faded = start + len(turns[1].pcm) - round(FADE * RATE)  # every clip ends in the fade of `barge_in.cut`
+    assert np.all(one.agent[start:faded] == 0.5) and one.agent[start - 1] == 0.0 and one.agent[faded + 1] < 0.5
     assert one.label[se : se + len(STREAM[0])] == STREAM[0] and one.fed[se : se + len(STREAM[1])] == STREAM[1]
     tone = 10 ** (one.noise_dbfs / 20)
     assert np.sqrt(np.mean(one.user[:4000] ** 2)) == pytest.approx(tone, rel=0.5)  # only the room before the user

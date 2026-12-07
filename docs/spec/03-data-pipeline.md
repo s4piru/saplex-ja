@@ -122,7 +122,8 @@ that is dropped after the filter (for its reading) does not count against the tw
   not have (a model copies the spelling it sees).
 - **Script family.** The id of a script family is `<run id>-<number of the script in its run, four digits>`, for
   example `20261204T010203Z-0007`. The script as it was written is the family; a variant that is derived from
-  its text keeps the id (`check_splits` below compares it).
+  its text keeps the id (`check_splits` below compares it): a dialogue of stage 4a keeps the family of the
+  dialogue it was made from ("Barge-in on the data side").
 - **User.** `google/gemma-4-31B-it`, sampled as its model card says (temperature 1.0, top-p 0.95, top-k 64), with
   thinking off and at most 96 new tokens. The system message gives the role, the topic and the register; the user
   message gives the dialogue so far and the kind of the next utterance. An utterance is kept unless it did not
@@ -200,33 +201,52 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Next user turn | 0.3 to 1.5 s after the agent's audio ends; 5% long gaps of 2 to 4 s |
 | Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form; synthesize the whole utterance once, then cut and insert silence |
 | Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap |
-| Short stop phrase | 15% of barge-ins are under 1 s ("ちょっと待って") |
+| Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01) |
 | User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged |
 | Minimal pairs | 15% of 4a: same opening, different continuation ("うん" versus "うん、待って、...") |
 | Agent backchannel (4b) | on 20 to 40 s user monologues, 0.1 to 0.5 s after 40 to 60% of clause ends; SE, EPAD, 1 to 2 tokens, SS |
 | Room tone | 3b: -75 to -45 dBFS; 4a/4b: -78 to -63 dBFS, colored noise |
 
-`saplex.datagen.timeline.compose(dialogue, rng, cfg, spec)` lays the turns of a stage-3 dialogue (user and agent
-in turn, no overlap) on the two channels and the frames: the lead-in, a thinking pause where a user utterance
-has a place for one, SE `se_offset` frames behind the frame in which the user's speech ends, the agent's clip
-where the stream of its turn says (the turn moves as a whole), the next user utterance behind the end of the
-agent's speech, and the room tone on the user's channel. It returns a `Timeline`: the two channels (`frames` x
-1,920 samples), `label`, `fed`, `cls`, the events and the level of the room tone. `cfg` is the table of
-`configs/data/timeline.toml` (TOML, read with the standard library; decision 0033). The rows of the table
-above for 4a and 4b are not in the composer yet.
+`saplex.datagen.timeline.compose(dialogue, rng, cfg, spec, tone)` lays the turns of a dialogue (user and agent
+in turn) on the two channels and the frames: the lead-in, a thinking pause where a user utterance has a place
+for one, SE `se_offset` frames behind the frame in which the user's speech ends, the agent's clip where the
+stream of its turn says (the turn moves as a whole), the next user utterance behind the end of the agent's
+speech, and the room tone of the stage `tone` on the user's channel. It returns a `Timeline`: the two channels
+(`frames` x 1,920 samples), `label`, `fed`, `cls`, the events, the level of the room tone and `heard`, the
+`heard_tokens` of the record. `cfg` is the table of `configs/data/timeline.toml` (TOML, read with the standard
+library; decision 0033). Of the rows for 4a and 4b the composer has the barge-in (next section) and the room
+tone of 4a; the user backchannel, the minimal pairs and the agent backchannel come with M4-02.
 
 ## Barge-in on the data side
 
-1. Fix the audio facts first: user start `u0`, cut time `c`. Move `c` to a group boundary if one lies in range;
-   then the tokens fed equal the tokens heard.
-2. `rows, kept_tokens, ss_frame = cut_for_barge_in(rows, u0_f, c_f, spec)` with `c_f = round(c / 0.08) - LEAD`
-   (the three values are described in `02-stream-format.md`).
-3. Cut the agent's audio with a 30 ms fade at `(ss_frame + LEAD) x 0.08`. Tokens fed but not fully voiced are
-   recorded as not heard; drop examples with more than 2.
-4. Zero tokens kept: no agent audio in that turn. User starts before SE: not a barge-in, inject nothing.
-5. An LLM judges whether the next user utterance and later answers are consistent with the history **as
-   heard**. If not, regenerate from that point and re-synthesize only those turns.
-6. Controls (no cut) go through the same cut-and-fade processing so that artifacts do not reveal the label.
+As built (decision 0058): the text side plans, the audio side cuts, in `saplex.datagen.barge_in`.
+
+1. **Plan, in the text** (`textgen.dialogues` with a seed, `generate_text.py::generate --source <text run>`).
+   The dialogues of a text run are taken with all their turns. The user speaks over 35% of the answers that
+   have an utterance behind them: the user starts at 35 to 70% of the tokens of the answer and the agent says
+   5 tokens more (about 1 s); the count ends on a whole character and leaves at least 3 tokens unsaid, else
+   nobody speaks over that answer. `heard.json` of the run has `{family: {index of the reply: tokens heard}}`.
+2. **Judge.** 15% of these barge-ins are a stop phrase ("ちょっと待って", kind `stop_phrase`) and are written
+   again unjudged. For the others Gemma reads the dialogue as heard (the reply ends in "…" at its last token
+   heard) and what follows, and answers whether that fits. If it does, the turns stay. If not, the dialogue is
+   written again from the user's next utterance: the simulator is told that it speaks over the reply, and the
+   thinker answers the dialogue as heard, with the ids of the cut reply up to its last token heard. A reply is
+   saved whole: the audio is cut.
+3. **Audio facts** (`barge_in.place`). The whole dialogue is spoken as stage 4a (`records --stage 4a`). The
+   cut time `c` is the sound of the first token of the first group at or behind the planned tokens, so that
+   the tokens fed are the tokens heard; a group behind an `SS ... SE` silence is no place to yield. The user
+   starts at `u0 = c` minus 0.8 to 1.3 s (`barge_in.overlap_s` of the table).
+4. **Cut** (`barge_in.cut`). `rows, kept_tokens, ss_frame = cut_for_barge_in(rows, u0_f, c_f, spec)` with
+   `c_f = round(c / 0.08) - LEAD`; the agent's clip ends at `(ss_frame + LEAD) x 0.08` in a fade of 30 ms. A
+   token is heard if the sound behind it starts no later than the clip ends (half a frame is allowed for the
+   frame of the cut). More than 2 tokens fed and not heard, a user who starts before the SE, or a turn that
+   ends before the cut: no barge-in.
+5. **Events.** The `agent_turn` has `yielded: true` and the tokens fed; a `barge_in` event behind it has
+   `user_f` and `cut_f`; `heard_tokens` has `[fed, heard]`. The next SE is at least 2 frames behind the SS.
+   Where no barge-in can be made the answer is said to its end and the dialogue ends with it: what follows was
+   written for the answer as heard.
+6. Controls (no cut) go through the same `barge_in.cut`: every agent clip ends in the same fade, so that
+   artifacts do not reveal the label.
 
 ## Quality gates
 

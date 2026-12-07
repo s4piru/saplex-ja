@@ -16,7 +16,7 @@ import resource
 import time
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib.metadata import version
 from pathlib import Path
 
@@ -25,6 +25,7 @@ from saplex.datagen import prompts, readings
 from saplex.datagen.filters import MAX_TOKENS, REASONS, ReplySpec, accept_reply, keep_reply
 from saplex.datagen.schema import Utterance
 from saplex.text import charset
+from saplex.text.mask import invalid_sequences
 
 GEMMA = "google/gemma-4-31B-it"
 PAD, EOS, BOS, TOOL_RESPONSE, CHANNEL_END, TURN_END = 0, 1, 2, 50, 101, 106  # of Gemma; a turn ends with TURN_END
@@ -36,6 +37,12 @@ THINKER = {"max_new_tokens": MAX_TOKENS + 1, "do_sample": True, "temperature": 0
 # utterances of three sentences have 39 and 54 ids for 83 and 102 morae.
 SIMULATOR = STOP | {"max_new_tokens": 96, "do_sample": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64}
 READING = STOP | {"max_new_tokens": 128, "do_sample": False}  # a reading is looked up, not invented
+JUDGE = STOP | {"max_new_tokens": 4, "do_sample": False}  # yes or no
+# Stage 4a (docs/spec/03-data-pipeline.md, "Timeline rules"): the user speaks over BARGE of the answers and
+# starts at STARTS of the tokens of the answer; the agent says about OVER tokens more, a second, before it yields.
+# At least LEFT tokens stay unsaid: nobody speaks over the last word of an answer. SHORT of the utterances that
+# are written to speak over an answer are a stop phrase.
+BARGE, STARTS, OVER, LEFT, SHORT = 0.35, (0.35, 0.70), 5, 3, 0.15
 EXCHANGES = (4, 8)  # of a script, user then agent each
 TRIES = 5  # how often an utterance is written before its script is given up
 PACKAGES = ("torch", "transformers", "tokenizers", "fugashi", "unidic-lite")
@@ -50,6 +57,7 @@ class Script:
     style: str
     kinds: list[str]  # the kind of the user's utterance in each exchange
     turns: list[Utterance] = field(default_factory=list)  # user, agent, user, ...
+    heard: dict = field(default_factory=dict)  # stage 4a: {index of a reply the user speaks over: its tokens heard}
 
 
 def draw(run_id, seed, count, single=False) -> list[Script]:
@@ -168,15 +176,55 @@ def read(displays, ask) -> list[tuple[str, list] | None]:
     return out
 
 
-def converse(scripts, speak, counts):
+def variants(folder) -> tuple[list[Script], dict]:
+    """The finished scripts of the run in `folder` with all their turns, and the spans of every turn whose
+    reading the generator fixed there: what `dialogues` with a seed starts from."""
+    drawn = json.loads(Path(folder, "record.json").read_text(encoding="utf-8"))["scripts"]
+    scripts = []
+    for row in drawn:
+        if row["finished"]:
+            lines = Path(folder, "scripts", f"{row['family']}.jsonl").read_text(encoding="utf-8").splitlines()
+            turns = [Utterance.from_json(line) for line in lines]
+            scripts.append(Script(*(row[name] for name in ("family", "persona", "topic", "style", "kinds")), turns))
+    known = {(script.family, turn): [] for script in scripts for turn in range(len(script.turns))}
+    for line in Path(folder, "readings.jsonl").read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        known[row["family"], row["turn"]].append((row["span"], row["reading"], row["dictionary"]))
+    return scripts, known
+
+
+def heard_tokens(ids, tokens, rng) -> int | None:
+    """How many of the tokens `ids` of a reply the user hears if the user speaks over it (a whole number of
+    characters, and LEFT tokens fewer than the reply has at most); None if nobody speaks over it. `tokens` are the
+    bytes of the tokens."""
+    if rng.random() >= BARGE:
+        return None
+    count = round(len(ids) * rng.uniform(*STARTS)) + OVER
+    while count < len(ids) and invalid_sequences(b"".join(tokens[one] for one in ids[:count])):
+        count += 1
+    return count if count <= len(ids) - LEFT else None
+
+
+def as_heard(script, tokens) -> list[Utterance]:
+    """The turns of `script` as the user heard them: a reply that the user spoke over has only its tokens heard."""
+    said = list(script.turns)
+    for turn, count in script.heard.items():
+        if turn < len(said):
+            ids = said[turn].token_ids[:count]
+            said[turn] = replace(said[turn], display=japanese.text(tokens, ids), token_ids=ids)
+    return said
+
+
+def converse(scripts, speak, counts, after=lambda exchange, alive: None):
     """Fill `scripts` exchange by exchange. `speak[role](scripts)` gives the next utterance of each script, or
     the reason why what was written is not kept; such an utterance is written again, TRIES times in all, and a
-    script that still has none ends there, unfinished. `counts[role]` counts every outcome."""
+    script that still has none ends there, unfinished. `counts[role]` counts every outcome. A script that has
+    the utterance already keeps it; `after(exchange, alive)` sees the scripts that have this exchange."""
     alive = list(scripts)
     for exchange in range(EXCHANGES[1]):
         alive = [script for script in alive if len(script.kinds) > exchange]
         for role in ("user", "agent"):
-            pending = alive
+            pending = [script for script in alive if len(script.turns) == 2 * exchange + (role == "agent")]
             for _ in range(TRIES):
                 if not pending:
                     break
@@ -187,19 +235,47 @@ def converse(scripts, speak, counts):
                         script.turns.append(found)
                 pending = [script for script, found in zip(pending, made, strict=True) if isinstance(found, str)]
             alive = [script for script in alive if script not in pending]
+        after(exchange, alive)
 
 
-def dialogues(scripts, persona, tokens, tok, gtok, write) -> tuple[dict, list, list]:
+def dialogues(scripts, persona, tokens, tok, gtok, write, known=None, seed=None) -> tuple[dict, list, list]:
     """Fill `scripts`, and return the outcomes of every utterance that was written (counted by role), the
     utterances that were not kept, and one row for every span of a finished script whose reading the generator
     fixed.
 
     `persona` is the system message of the thinker, `tokens` the bytes of its ordinary tokens, `tok` and `gtok` the
     tokenizers of the thinker and of Gemma. `write(step, rows)` gives the ids that the model of the step ("user",
-    "agent" or "reading") writes after each prompt of `rows`.
+    "agent", "reading" or "judge") writes after each prompt of `rows`.
+
+    With `seed` the scripts come with their turns and with `known`, the spans of those turns (`variants`), and
+    become dialogues of stage 4a: the user speaks over answers that `heard_tokens` draws, and what follows is
+    kept if the judge finds that it fits the dialogue as heard, and written again from there if not. SHORT of
+    them are written again unjudged, as a stop phrase. The outcomes are counted under `barge`: `kept`, `again`,
+    `new` for an answer that was itself written again, and `stop`.
     """
     spec, counts = ReplySpec(tokens), {"user": Counter(), "agent": Counter()}
-    spans, rejects = {}, []
+    spans, rejects = dict(known or {}), []
+
+    def over(exchange, alive):
+        reply, cut = 2 * exchange + 1, []
+        for script in alive:
+            rng = random.Random(f"{seed}:{script.family}:{exchange}")
+            count = heard_tokens(script.turns[reply].token_ids, tokens, rng)
+            if count is not None and exchange + 1 < len(script.kinds):
+                script.heard[reply] = count
+                cut.append((script, rng.random() < SHORT))
+        asked = [script for script, short in cut if not short and len(script.turns) > reply + 1]
+        told = [[(turn.role, turn.display) for turn in as_heard(script, tokens)] for script in asked]
+        asks = [prompts.judge(said[:reply] + [("agent", said[reply][1] + "…")], said[reply + 1 :]) for said in told]
+        rows = write("judge", [simulator_ids(gtok, messages) for messages in asks]) if asks else []
+        said = ["はい" in gtok.decode(row, skip_special_tokens=True) for row in rows]
+        fits = dict(zip(map(id, asked), said, strict=True))
+        for script, short in cut:
+            found = "new" if id(script) not in fits else "kept" if fits[id(script)] else "again"
+            counts["barge"]["stop" if short else found] += 1
+            if not fits.get(id(script)):
+                del script.turns[reply + 1 :]
+                script.kinds[exchange + 1] = "stop_phrase" if short else script.kinds[exchange + 1]
 
     def ask(conversations):
         rows = write("reading", [simulator_ids(gtok, messages) for messages in conversations])
@@ -223,24 +299,17 @@ def dialogues(scripts, persona, tokens, tok, gtok, write) -> tuple[dict, list, l
         return made
 
     def user(pending):
-        asks = [
-            prompts.simulator(
-                script.persona,
-                script.topic,
-                script.style,
-                script.kinds[len(script.turns) // 2],
-                [
-                    (mine.display, reply.display)
-                    for mine, reply in zip(script.turns[0::2], script.turns[1::2], strict=True)
-                ],
-            )
-            for script in pending
-        ]
+        asks = []
+        for script in pending:
+            said = [turn.display + "…" * (at in script.heard) for at, turn in enumerate(as_heard(script, tokens))]
+            kind, last = script.kinds[len(said) // 2], len(said) - 1 in script.heard
+            history = list(zip(said[0::2], said[1::2], strict=True))
+            asks.append(prompts.simulator(script.persona, script.topic, script.style, kind, history, last))
         texts = [utterance(gtok, row) for row in write("user", [simulator_ids(gtok, messages) for messages in asks])]
         return voiced("user", pending, texts, [None] * len(texts), [user_reason(text) for text in texts])
 
     def agent(pending):
-        rows = write("agent", [prompt_ids(tok, persona, script.turns) for script in pending])
+        rows = write("agent", [prompt_ids(tok, persona, as_heard(script, tokens)) for script in pending])
         ids = [row[: row.index(japanese.END)] if japanese.END in row else row for row in rows]  # the end is stripped
         texts = [japanese.text(tokens, row) for row in rows]
         reasons = [accept_reply(text, saved, spec)[1] for text, saved in zip(texts, ids, strict=True)]
@@ -260,7 +329,11 @@ def dialogues(scripts, persona, tokens, tok, gtok, write) -> tuple[dict, list, l
                 rejects.append({"role": "agent", "reason": reason, "text": found.display})
         return made
 
-    converse(scripts, {"user": user, "agent": agent}, counts)
+    if seed is None:
+        converse(scripts, {"user": user, "agent": agent}, counts)
+    else:
+        counts["barge"] = Counter()
+        converse(scripts, {"user": user, "agent": agent}, counts, over)
     rows = [
         {"family": script.family, "turn": turn, "display": script.turns[turn].display, "span": span}
         | {"reading": given, "dictionary": known, "agree": readings.fold(given) == readings.fold(known)}
@@ -285,12 +358,17 @@ def save(out, scripts, rows, result, record):
         Path(out, "scripts", f"{script.family}.jsonl").write_text(lines, encoding="utf-8")
     lines = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
     Path(out, "readings.jsonl").write_text(lines, encoding="utf-8")
+    heard = {script.family: script.heard for script in filter(finished, scripts) if script.heard}
+    if heard:  # a run of stage 4a
+        Path(out, "heard.json").write_text(json.dumps(heard), encoding="utf-8")
     for name, content in (("result", result), ("record", record)):
         Path(out, f"{name}.json").write_text(json.dumps(content, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def run(out, commit, deadline, lock, persona, code, count, seed, stand_in, single=False) -> dict:
-    """Write `count` scripts (`single`: of one question and its answer) and return the numbers of the run.
+def run(out, commit, deadline, lock, persona, code, count, seed, stand_in, single=False, source="") -> dict:
+    """Write `count` scripts (`single`: of one question and its answer) and return the numbers of the run. With
+    `source`, the folder of a run, its first `count` scripts become dialogues of stage 4a (`dialogues`): the run
+    also leaves `heard.json`, for every script the tokens heard of the replies that the user speaks over.
 
     `persona` is the system message of the thinker, `code` the commit of the checkout that started the job, `lock`
     the lock file of the models. Below `out` the run leaves the files of `save`: the scripts, the readings that
@@ -323,6 +401,7 @@ def run(out, commit, deadline, lock, persona, code, count, seed, stand_in, singl
 
     simulated, ends = (simulator, gtok), (TURN_END, PAD)
     models = {"user": (*simulated, SIMULATOR, *ends), "reading": (*simulated, READING, *ends)}
+    models["judge"] = (*simulated, JUDGE, *ends)
     models["agent"] = (thinker, tok, THINKER | {"banned": japanese.content_mask(tokens)}, japanese.END, japanese.PAD)
     steps, calls = {step: {} for step in models}, []
 
@@ -343,8 +422,9 @@ def run(out, commit, deadline, lock, persona, code, count, seed, stand_in, singl
             steps[step][name] = max(before, value) if name in ("batch", "peak") else before + value
         return ids
 
-    scripts = draw(Path(out).name, seed, count, single)
-    counts, rejects, rows = dialogues(scripts, persona, tokens, tok, gtok, write)
+    scripts, known = variants(source) if source else (draw(Path(out).name, seed, count, single), None)
+    scripts = scripts[:count]
+    counts, rejects, rows = dialogues(scripts, persona, tokens, tok, gtok, write, known, seed if source else None)
     done = list(filter(finished, scripts))
     versions = {"CUDA": torch.version.cuda, "Unicode": unicodedata.unidata_version}
     result = {
@@ -353,6 +433,7 @@ def run(out, commit, deadline, lock, persona, code, count, seed, stand_in, singl
         "versions": {name: version(name) for name in PACKAGES} | versions,
         "gen": {"thinker": volume.MODELS[japanese.REPO], "simulator": volume.MODELS[GEMMA], "code_rev": code},
         "seed": seed,
+        "source": str(source),
         "sampling": {"thinker": THINKER, "simulator": SIMULATOR, "reading": READING},
         "memory": {"total": total, "thinker": held, "simulator": both - held, "host_thinker": host},
         "seconds": seconds,
@@ -397,6 +478,8 @@ def render(result, usd_per_second, full=None) -> str:
         return japanese.share(counts[role].get(reason, 0), max(1, written[role]))
 
     names = {"user": "User utterances (Gemma)", "agent": "Agent replies (thinker)", "reading": "Readings (Gemma)"}
+    names["judge"] = "What follows a barge-in, judged (Gemma)"
+    over = counts.get("barge", {})  # stage 4a
     lines = [
         f"Run `{result['run']}` on {result['gpu'] or 'a CPU, with stand-ins for both models'}, seed "
         f"{result['seed']}, code `{result['gen']['code_rev']}`: "
@@ -436,6 +519,7 @@ def render(result, usd_per_second, full=None) -> str:
                 ["Spans with a reading from the generator, in the finished dialogues", result["readings"]["spans"]],
                 ["Of these, read like the dictionary", result["readings"]["agree"]],
                 ["Calls of `generate`, each with its seed", result["calls"]],
+                *([f"Answers spoken over, what follows: `{name}`", found] for name, found in over.items()),
             ],
         ),
     ]

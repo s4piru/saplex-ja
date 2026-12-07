@@ -61,7 +61,8 @@ def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
     a sentence that cannot be used is left out.
 
     `found` maps the id of a row to the numbers of its clip (`tts_bakeoff.tabulate`), `heard` a file to the words
-    of the aligner for its text, `seen` a file to the characters of its tokens; `read(file)` gives a clip.
+    of the aligner for its text, `seen` a file to the characters of its tokens; `read(file)` gives a clip. A reply
+    whose row has `heard`, that many tokens, is one that the user speaks over (`saplex.datagen.barge_in`).
     """
 
     def turn(row):
@@ -74,7 +75,7 @@ def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
             spans = [tuple(span) for span in seen[clip["file"]]]
             timing = token_onsets(row["display"], row["reading"], spans, words)
             said = Utterance("agent", row["display"], row["reading"], row["ids"], row["kind"], clip["voice"])
-            one.stream = build_stream(said, timing, spec, {})
+            one.stream, one.onsets, one.heard = build_stream(said, timing, spec, {}), timing.onset_s, row.get("heard")
         return None if isinstance(one.stream, Rejection) else one
 
     kept, alone = [], all(row["role"] == "agent" for row in rows)
@@ -92,8 +93,8 @@ def record(name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",)) 
     """The record `name` of a dialogue with the turns `said`, as `saplex.datagen.shards` takes it. `voices` are
     the ids of the agent's and of the user's voice, whose number gives the split; `step` is a new stream of the
     codec, `pack(user, agent)` the bytes of `audio.flac`, `gen` the revisions for `DialogueMeta.gen`, `stage` the
-    stages that train on the record."""
-    line = compose(said, np.random.default_rng(seed), cfg, spec)
+    stages that train on the record: a record of stage 4a has the room tone of that stage."""
+    line = compose(said, np.random.default_rng(seed), cfg, spec, "stage4a" if stage[0] == "4a" else "stage3b")
     user, agent = encode(step, line.user, line.agent)
     meta = DialogueMeta(
         id=name,
@@ -106,7 +107,7 @@ def record(name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",)) 
         user_voice=voices[1],
         noise_dbfs=round(line.noise_dbfs, 2),
         events=line.events,
-        heard_tokens={},
+        heard_tokens=line.heard,
         gen=gen,
         rights_id=RIGHTS,
     )

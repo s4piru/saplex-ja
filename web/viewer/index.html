@@ -89,7 +89,7 @@ async function show(id) {
       cell(rows.user, event.start_f, event.end_f + 1, "user", event.kind || "user");
       for (const [from, to] of event.pause || []) cell(rows.user, from, to, "wait", "");
     } else if (event.type === "agent_turn") {
-      cell(rows.agent, event.se_f, event.ss_f + 1, "agent", "");
+      cell(rows.agent, event.se_f, event.ss_f + 1, "agent", event.yielded ? "yielded" : "");
     }
   }
   for (const name of ["label", "fed"]) {
