@@ -83,6 +83,7 @@ CORES, GIB = 8, 96  # the 59 GiB of the thinker's weights pass through the memor
 DIALOGUES = ("3b", "4a", "4b")  # the stages that train on whole dialogues in two channels
 WHOLE = {"frames": 10**9, "weights": None, "beta": None}  # of stage 3b where nothing is trained: no dialogue is cut
 BATCH = 16  # windows in one call of the codec, and clips in one batch of `hear`
+TEACH = 48  # the longest answer, in tokens, that the teacher of `teach` writes to an utterance
 # Of a pause target and what the model gives for it (-1: no pause token): any, the same, at most one step away.
 CHECKS = (lambda gold, got: True, lambda gold, got: got == gold, lambda gold, got: got >= 0 and abs(got - gold) <= 1)
 PART, TRIES = 50, 3  # calls of the codec between two saves of `windows`, and the starts that a run of it may have
@@ -131,15 +132,10 @@ def ear(folders, name, tok, longest=0):
     """The windows `name` of the folders `folders`, one after the other, as examples of stage 1a: their sentences,
     and a function from the number of a window to its example; without `written`, to the prompt that its
     transcript follows. With `longest`, only the windows of at most so many frames."""
-    import numpy as np
-
     from saplex.train import thinker_data
 
-    texts = [text for folder in folders for text in json.loads(Path(folder, f"{name}.json").read_text("utf-8"))]
-    stored = [np.load(Path(folder, f"{name}.npz")) for folder in folders]
-    codes = np.concatenate([one["codes"] for one in stored])
-    ends = np.cumsum(np.concatenate([np.diff(one["ends"], prepend=0) for one in stored])).tolist()
-    starts, head, tail = [0, *ends[:-1]], tok(EAR[0]).input_ids, tok(EAR[1]).input_ids
+    texts, codes, starts, ends = stored(folders, name)
+    head, tail = tok(EAR[0]).input_ids, tok(EAR[1]).input_ids
     kept = [at for at in range(len(texts)) if not longest or ends[at] - starts[at] <= longest]
 
     def example(index, written=True):
@@ -148,6 +144,40 @@ def ear(folders, name, tok, longest=0):
         return thinker_data.spoken(head, codes[starts[at] : ends[at]], tail, [*ids, japanese.END])
 
     return [texts[at] for at in kept], example
+
+
+def stored(folders, name) -> tuple:
+    """The windows `name` of the folders `folders`, one after the other: their sentences, their codes [T, 8] in
+    one array, and the frames in it at which each window starts and ends."""
+    import numpy as np
+
+    texts = [text for folder in folders for text in json.loads(Path(folder, f"{name}.json").read_text("utf-8"))]
+    kept = [np.load(Path(folder, f"{name}.npz")) for folder in folders]
+    ends = np.cumsum(np.concatenate([np.diff(one["ends"], prepend=0) for one in kept])).tolist()
+    return texts, np.concatenate([one["codes"] for one in kept]), [0, *ends[:-1]], ends
+
+
+def uttered(folders, tok, head, tail, persona):
+    """The utterances of the folders `folders` of `teach` as examples of stage 1b: their sentences, and a function
+    from the number of an utterance to its example: `head`, its frames, `tail`, then the answer that the teacher
+    wrote to its sentence; `prompt` is what the teacher reads before that answer, the sentence as text."""
+    from saplex.train import thinker_data
+
+    texts, codes, starts, ends = stored(folders, "train")
+    answers = [ids for folder in folders for ids in json.loads(Path(folder, "answers.json").read_text("utf-8"))]
+
+    def example(index):
+        made = thinker_data.spoken(head, codes[starts[index] : ends[index]], tail, answers[index])
+        return made | {"prompt": tok(japanese.chat_prompt(persona, texts[index])).input_ids}
+
+    return texts, example
+
+
+def window_folders(named) -> list[Path]:
+    """The folders of windows named `named`: on the volume of the runs if a name has a task, else of `windows`."""
+    return [
+        Path(volume.RUNS_MOUNT if "/" in one else commonvoice.WINDOWS, one) for one in filter(None, named.split(","))
+    ]
 
 
 def dialogues(folders, split) -> list:
@@ -207,25 +237,29 @@ def cast(model):
     return torch.autocast(kind, torch.bfloat16, enabled=kind == "cuda")
 
 
-def distilled(model, batch, extractor, head, tail):
-    """The summed loss of stage 1b for a micro-batch of `question`: the thinker through its own ear is the
-    teacher of the thinker through the new one, at the ids of the answers."""
+def distilled(model, batch, base):
+    """The summed loss of stage 1b for a micro-batch of `uttered` with windows of stage 1a as `heard`: the thinker
+    that reads the sentence of an utterance, with the trained parts `base` (no LoRA), is the teacher of the thinker
+    that hears it through the new ear, at the ids of the answer; the read-out loss of the windows is added, the
+    mean of one to the mean of the other, so the ear goes on hearing what 1a taught it."""
     import torch
 
-    from saplex.train import thinker_loss
+    from saplex.train import duplex_loss, thinker_data, thinker_loss
 
     written = [row[row != IGNORE].tolist() for row in batch["targets"]]
+    with duplex_loss.as_reference(model, base), cast(model), torch.no_grad():
+        teacher = japanese.written_logits(model.lm, batch["prompt"], written)
     with cast(model):
-        with torch.no_grad():
-            teacher = japanese.heard_logits(model.lm, extractor, batch["wave"], head, tail, written)
         student, _ = thinker_loss.target_logits(model, batch)
-    return thinker_loss.distill(student, teacher)
+        logits, targets = thinker_loss.target_logits(model, thinker_data.batch(batch["heard"], japanese.PAD))
+        return thinker_loss.distill(student, teacher) + thinker_loss.nll(logits, targets) * len(teacher) / len(targets)
 
 
-def staged(stage, records, windows, tok, extractor, persona, settings=None, state=None):
+def staged(stage, records, windows, tok, persona, settings=None, state=None, taught=None):
     """The examples of stage `stage`: a line for each (the manifest), the function that makes one, and the update
-    of an accumulation window (`thinker_train.run`). `records` are single turns, `windows` the folder of the
-    windows, of which stage 1a takes those of at most `longest` frames of `settings` if that is not 0. The stages
+    of an accumulation window (`thinker_train.run`). `records` are single turns, `windows` the folders of the
+    windows, of which stage 1a takes those of at most `longest` frames of `settings` if that is not 0. Stage 1b
+    takes the utterances of the folders `taught` (`teach`), each with one of the windows for the read-out. The stages
     3a and 3b take their class weights and their beta from `settings`; `state` are the trained parts of their
     reference model. With `quiet` in `settings` the two channels of 3a have digital silence outside the question
     (`duplex_data.quiet_outside`); its reference reads the record as it is, as one stream. For 3b `records` are
@@ -238,8 +272,11 @@ def staged(stage, records, windows, tok, extractor, persona, settings=None, stat
     head, tail = turn_parts(tok, persona)
     lines = [f"{one['meta'].id} {one['meta'].frames}" for one in records]
     if stage == "1b":
-        update = thinker_train.one_stream(lambda m, b: distilled(m, b, extractor, head, tail))
-        return lines, lambda i: question(records[i], head, tail), update
+        base = {key: value * (".B." not in key) for key, value in (state or {}).items()}  # LoRA: B is zero
+        lines, ask = uttered(taught, tok, head, tail, persona)
+        texts, heard = ear(windows, "train", tok)  # utterance i goes with a window, spread over all of them
+        update = thinker_train.one_stream(lambda m, b: distilled(m, b, base))
+        return lines, lambda i: ask(i) | {"heard": heard(i * len(texts) // len(lines))}, update
     if stage == "2":
         example = lambda i: thinker_data.single_turn(records[i], head, tail, SPEC, japanese.END)  # noqa: E731
         return lines, example, thinker_train.one_stream()
@@ -428,6 +465,7 @@ def train_job(
     persona: str,
     overfit: int,
     seed: int,
+    heard: str,
 ) -> dict:
     import torch
 
@@ -435,12 +473,13 @@ def train_job(
 
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    model, tok, extractor = loaded(False, start)
-    records = [] if stage == "1a" else (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "train")
+    model, tok, _ = loaded(False, start)
+    plain = stage in ("1a", "1b")  # their data are folders: windows, or the utterances of `teach`
+    records = [] if plain else (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "train")
     state = {key: value.detach().clone() for key, value in trainable_state(model).items()}  # the reference of 3a, 3b
-    # Stage 1a: the folders of `turns` (on the volume of the runs) and of `windows`.
-    windows = [Path(volume.RUNS_MOUNT if "/" in one else commonvoice.WINDOWS, one) for one in where.split(",")]
-    made = staged(stage, records, windows, tok, extractor, persona, settings, state)
+    windows = window_folders(where if stage == "1a" else heard)  # of stage 1a, and of the read-out of 1b
+    taught = window_folders(where) if stage == "1b" else None
+    made = staged(stage, records, windows, tok, persona, settings, state, taught)
     loaded_at = time.time()
     result = run(out, model, stage, settings, made, overfit, seed, deadline, runs.commit)
     if result["reached"] == settings["steps"]:
@@ -485,8 +524,12 @@ def reazon_job(run_id: str, deadline: float, first: int, count: int) -> dict:
     (folder / "table.tsv").unlink()
 
     def wave(blob):
-        """The clip `blob` at the rate of the codec, filled up to whole frames."""
-        samples, rate = soundfile.read(io.BytesIO(blob), dtype="float32", always_2d=True)
+        """The clip `blob` at the rate of the codec, filled up to whole frames; nothing of a clip that does not
+        decode (the corpus has some), which is then left out."""
+        try:
+            samples, rate = soundfile.read(io.BytesIO(blob), dtype="float32", always_2d=True)
+        except soundfile.LibsndfileError:
+            return np.zeros(0, np.float32)
         heard = soxr.resample(samples.mean(axis=1), rate, encode.RATE)
         return np.pad(heard, (0, -len(heard) % encode.SAMPLES))
 
@@ -580,13 +623,42 @@ def answer_job(run_id: str, deadline: float, start: str, where: str, persona: st
 
 
 @app.function(gpu="H200", **HOST)
+def teach_job(run_id: str, deadline: float, where: str, persona: str, count: int) -> dict:
+    import numpy as np
+
+    began = time.time()
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    model, tok, _ = loaded(False)
+    chosen = []
+    for folder in window_folders(where):
+        texts, codes, starts, ends = stored([folder], "train")
+        chosen += [(texts[at], codes[starts[at] : ends[at]]) for at in japanese.spread(range(len(texts)), count)]
+
+    def write(prompts):
+        with cast(model):
+            return japanese.generate(model.lm, tok, prompts, max_new_tokens=TEACH)
+
+    prompts = [japanese.chat_prompt(persona, text) for text, _ in chosen]
+    answers, numbers = japanese.batched(prompts, write, deadline, most=8 * japanese.MOST)
+    answers = [row[: row.index(japanese.END) + 1] if japanese.END in row else row for row in answers]
+    out.mkdir(parents=True, exist_ok=True)
+    ends = np.cumsum([len(codes) for _, codes in chosen])
+    np.savez(out / "train.npz", codes=np.concatenate([codes for _, codes in chosen]), ends=ends)
+    (out / "train.json").write_text(json.dumps([text for text, _ in chosen], ensure_ascii=False), encoding="utf-8")
+    (out / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
+    runs.commit()
+    result = {"run": run_id, "data": where, "utterances": len(chosen), "seconds": time.time() - began}
+    return result | {name: numbers[name] for name in ("tokens", "cut", "batch")}
+
+
+@app.function(gpu="H200", **HOST)
 def pauses_job(
     run_id: str, deadline: float, start: str, where: str, persona: str, size: int, stage: str, quiet: bool
 ) -> dict:
     began = time.time()
-    model, tok, extractor = loaded(False, start)
+    model, tok, _ = loaded(False, start)
     records = (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "dev")
-    _, example, _ = staged(stage, records, None, tok, extractor, persona, {"quiet": quiet} | WHOLE)
+    _, example, _ = staged(stage, records, None, tok, persona, {"quiet": quiet} | WHOLE)
     result = {"run": run_id, "start": start, "stage": stage, "quiet": quiet, "turns": len(records)}
     # No text of a dialogue: `japanese.text` ends at the first END, which would drop the later turns.
     tokens = None if stage in DIALOGUES else japanese.vocabulary()
@@ -734,6 +806,8 @@ def check_job() -> dict:
         (folder / f"{name}.json").write_text(
             json.dumps([sentence] * len(lengths), ensure_ascii=False), encoding="utf-8"
         )
+    answer = tok("はい、そうです。").input_ids + [japanese.END]
+    (folder / "answers.json").write_text(json.dumps([answer] * len(lengths)), encoding="utf-8")  # as `teach` writes
 
     def record(index):
         answer, quiet = tok("はい、そうです。").input_ids, 25 + index
@@ -752,13 +826,14 @@ def check_job() -> dict:
     records = [record(index) for index in range(4)]
     settings = {"steps": 2, "batch": 2, "accumulate": 2, "weights": [0.0, 0.3, 1.5, 1.0, 1.5, 1.5], "beta": 0.8}
     settings |= {"frames": 30}
-    rates = {"1a": {"adapter": 1e-4}, "1b": {"adapter": 1e-4}, "2": {"lora": 1e-4, "rows": 1e-3}}
+    rates = {"1a": {"adapter": 1e-4, "lora": 1e-4}, "1b": {"adapter": 1e-4, "lora": 1e-4}}
+    rates["2"] = {"lora": 1e-4, "rows": 1e-3}
     rates["3a"], rates["3b"] = rates["2"], rates["2"] | {"proj": 1e-4, "adapter": 1e-4}
     rates["4a"] = rates["4b"] = rates["3b"]
     result = {}
     for stage in rates:
         state = {key: value.detach().clone() for key, value in trainable_state(model).items()}
-        made = staged(stage, records, [folder], tok, extractor, "persona", settings, state)
+        made = staged(stage, records, [folder], tok, "persona", settings, state, [folder])
         out = folder / stage
         result[stage] = run(
             out, model, stage, settings | {"rates": rates[stage]}, made, 4, 0, time.time() + 600, lambda: None
@@ -837,6 +912,7 @@ def train(
     scale: float = 1.0,
     longest: int = 0,
     quiet: bool = False,
+    heard: str = "",
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     settings = tomllib.loads((ROOT / "configs" / "stages" / f"{stage}.toml").read_text(encoding="utf-8"))
@@ -848,12 +924,22 @@ def train(
         settings["quiet"] = True
     print(f"run {run_id} on {gpu}: at most ${60 * minutes * usd(gpu):.2f} at list price")
     job = train_job.with_options(gpu=gpu, timeout=60 * minutes + 300)  # the deadline ends the job, not the timeout
-    result = job.spawn(run_id, time.time() + 60 * minutes, stage, settings, data, start, persona(), overfit, seed).get()
+    asked = (stage, settings, data, start, persona(), overfit, seed, heard)
+    result = job.spawn(run_id, time.time() + 60 * minutes, *asked).get()
     seconds = sum(result["seconds"].values())
     print(f"{result['reached']} of {settings['steps']} steps in {seconds:.0f} s, ${seconds * usd(gpu):.2f}")
     print(f"last line of the log: {result['log']}; {result['allocated'] / 2**30:.1f} GiB of the GPU")
     if "pause" in result:
         print(f"on the {result['examples']} examples: pauses {result['pause']}, word pieces {result['piece']}")
+
+
+@app.local_entrypoint()
+def teach(data: str, count: int = 8000, minutes: int = 60):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    print(f"run {run_id} on H200: at most ${60 * minutes * usd('H200'):.2f} at list price")
+    job = teach_job.with_options(timeout=60 * minutes)
+    result = job.spawn(run_id, time.time() + 60 * minutes, data, persona(), count).get()
+    print(f"{result}, ${result['seconds'] * usd('H200'):.2f}")
 
 
 @app.local_entrypoint()

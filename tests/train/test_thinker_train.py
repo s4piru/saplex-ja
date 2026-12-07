@@ -19,7 +19,7 @@ import test_thinker  # noqa: E402
 
 from saplex.model import thinker  # noqa: E402
 from saplex.stream import IGNORE, Spec  # noqa: E402
-from saplex.train import loop, thinker_data, thinker_train  # noqa: E402
+from saplex.train import loop, thinker_data, thinker_loss, thinker_train  # noqa: E402
 
 pytestmark = pytest.mark.torch
 ROOT = Path(__file__).parents[2]
@@ -196,8 +196,8 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         path.stem: tomllib.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "configs/stages").glob("*.toml")
     }
     assert {stage: (s["steps"], s["batch"], s["accumulate"], s["rates"]) for stage, s in read.items()} == {
-        "1a": (6000, 4, 4, {"adapter": 1e-4}),
-        "1b": (733, 8, 2, {"adapter": 1e-4}),
+        "1a": (6000, 4, 4, {"adapter": 1e-4, "lora": 1e-4}),  # the plan: the adapter alone (decision 0060)
+        "1b": (1000, 4, 4, {"adapter": 1e-4, "lora": 1e-4}),  # the plan: 733 of 8 x 2 on 4,000 questions
         "2": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
         "3a": (3375, 8, 1, {"lora": 1e-4, "rows": 1e-3}),  # the plan: 1,125 (decision 0049)
         "3b": (1000, 2, 6, {"lora": 1e-5, "rows": 1e-4, "proj": 1e-4, "adapter": 5e-5}),  # 12 dialogues an update
@@ -278,7 +278,7 @@ def test_the_turns_of_the_user_are_clips_of_stage_1a_with_the_line_before_each_a
 def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_overfit(script, tmp_path, monkeypatch):
     records, commits = [turn(index) for index in range(40)], []
     settings, late = SETTINGS | {"steps": 5}, time.time() + 600
-    made = script.staged("2", records, None, Tok(), None, "persona")
+    made = script.staged("2", records, None, Tok(), "persona")
     assert made[0][:2] == ["t0 " + str(turn(0)["meta"].frames), "t1 " + str(turn(1)["meta"].frames)]
     assert np.array_equal(made[1](3)["targets"], example(3)["targets"])
     result = script.run(tmp_path / "a", model(), "2", settings, made, 32, 0, late, lambda: commits.append(1))
@@ -297,7 +297,7 @@ def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_
     with pytest.raises(ValueError, match="is of the run"):  # other examples: another manifest
         script.run(tmp_path / "b", model(), "2", settings, made, 32, 0, late, lambda: None)
     with pytest.raises(ValueError, match="no examples for stage 5"):
-        script.staged("5", records, None, Tok(), None, "persona")
+        script.staged("5", records, None, Tok(), "persona")
 
 
 def test_turn_parts_are_the_chat_turns_around_the_audio():
@@ -310,7 +310,7 @@ def test_stage_1a_reads_the_windows_and_their_sentences(script, tmp_path):
     codes = np.arange(8 * 9).reshape(9, 8)
     np.savez(tmp_path / "train.npz", codes=codes, ends=np.array([4, 9]))
     (tmp_path / "train.json").write_text(json.dumps(["6\n7", "8"]), encoding="utf-8")
-    texts, made, update = script.staged("1a", [], [tmp_path], Tok(), None, "persona")
+    texts, made, update = script.staged("1a", [], [tmp_path], Tok(), "persona")
     assert texts == ["6\n7", "8"]
     assert update(model(), [thinker_data.batch([made(0), made(1)], PAD)]) > 0  # the NLL of the window
     assert made(0)["ids"].tolist() == [1, 2, 3, 0, 0, 0, 0, 4, 5, 6, 7] and made(0)["targets"][-3:].tolist() == [
@@ -321,13 +321,13 @@ def test_stage_1a_reads_the_windows_and_their_sentences(script, tmp_path):
     assert np.array_equal(made(1)["codes"][3:8], codes[4:]) and made(1)["targets"][-2:].tolist() == [8, END]
     prompt = script.ear([tmp_path], "train", Tok())[1](1, written=False)
     assert prompt["ids"].tolist() == [1, 2, 3, 0, 0, 0, 0, 0, 4, 5] and prompt["targets"][-1] == END
-    short, made, _ = script.staged("1a", [], [tmp_path], Tok(), None, "persona", {"longest": 4})
+    short, made, _ = script.staged("1a", [], [tmp_path], Tok(), "persona", {"longest": 4})
     assert short == ["6\n7"] and made(0)["targets"][-3:].tolist() == [6, 7, END]
     both, made = script.ear([tmp_path, tmp_path], "train", Tok())  # two folders, one after the other
     assert both == texts * 2 and np.array_equal(made(3)["codes"][3:8], codes[4:]) and len(made(2)["codes"]) == 11
 
 
-def test_stage_1b_distils_the_thinkers_own_ear_at_the_answer(script, tmp_path, monkeypatch):
+def test_a_question_is_the_user_before_the_se_for_both_ears(script, monkeypatch):
     def read(blob, dtype, always_2d):  # two channels at 24 kHz: the user's is its sample numbers
         frames = int(blob.read().decode())
         return np.stack(
@@ -338,8 +338,7 @@ def test_stage_1b_distils_the_thinkers_own_ear_at_the_answer(script, tmp_path, m
     monkeypatch.setitem(sys.modules, "soxr", SimpleNamespace(resample=lambda wave, rate, to: wave[:: rate // 8000]))
     records = [turn(index) | {"audio": str(turn(index)["meta"].frames).encode()} for index in range(8)]
     records = [one | {"fed": np.array(one["fed"]), "label": np.array(one["label"])} for one in records]
-    lines, made, update = script.staged("1b", records, None, Tok(), "extractor", "persona")
-    one, quiet = made(0), records[0]["fed"].tolist().index(SPEC.se)
+    one, quiet = script.question(records[0], HEAD, TAIL), records[0]["fed"].tolist().index(SPEC.se)
     pieces = [token for token in records[0]["fed"].tolist() if token < SPEC.pad]
     assert one["targets"][one["targets"] != IGNORE].tolist() == [*pieces, END] and int(one["audio"].sum()) == quiet
     assert one["wave"].tolist() == list(range(0, quiet * 1920, 3))  # the user's channel before the SE
@@ -347,20 +346,41 @@ def test_stage_1b_distils_the_thinkers_own_ear_at_the_answer(script, tmp_path, m
     assert prompt["ids"].tolist() == [*HEAD, *[0] * quiet, *TAIL]
     assert script.own_prompts([prompt], [2]) == [[*HEAD, script.japanese.AUDIO, script.japanese.AUDIO, *TAIL]]
 
-    tiny, asked = model(), []
 
-    def teacher(lm, extractor, waves, head, tail, written):
-        asked.append((lm is tiny.lm, extractor, len(waves), head, tail, written))
+def test_stage_1b_distils_the_thinker_that_reads_an_utterance_and_keeps_the_read_out(script, tmp_path, monkeypatch):
+    # Two utterances of `teach` with the answers that the teacher wrote, and the same folder as windows of 1a.
+    np.savez(tmp_path / "train.npz", codes=np.arange(8 * 9).reshape(9, 8), ends=np.array([4, 9]))
+    (tmp_path / "train.json").write_text(json.dumps(["6\n7", "8"]), encoding="utf-8")
+    (tmp_path / "answers.json").write_text(json.dumps([[7, 8, END], [9, END]]), encoding="utf-8")
+    tiny, read = model(), []
+    state = {key: value.detach().clone() for key, value in thinker.trainable_state(tiny).items()}
+    texts, made, update = script.staged("1b", [], [tmp_path], Tok(), "persona", state=state, taught=[tmp_path])
+    assert texts == ["6\n7", "8"] and made(1)["targets"][-2:].tolist() == [9, END] and int(made(1)["audio"].sum()) == 5
+    assert made(1)["ids"].tolist()[: len(HEAD)] == HEAD  # the student hears the utterance where the question was
+    assert made(1)["prompt"] == Tok()(script.japanese.chat_prompt("persona", "8")).input_ids  # the teacher reads it
+    assert [made(i)["heard"]["targets"][-2].item() for i in (0, 1)] == [7, 8]  # a window of 1a with each
+
+    lora = [parameter for name, parameter in tiny.named_parameters() if ".B." in name]
+    torch.nn.init.ones_(lora[0])  # a LoRA that an earlier stage trained
+    plain = []
+
+    def teacher(lm, prompts, written):
+        read.append((lm is tiny.lm, prompts, written))
+        plain.append(all(not parameter.any() for parameter in lora) and not tiny.training)
         return torch.zeros(sum(map(len, written)), test_thinker.VOCAB)  # a teacher without an opinion
 
-    monkeypatch.setattr(script.japanese, "heard_logits", teacher)
+    monkeypatch.setattr(script.japanese, "written_logits", teacher)
     batch = thinker_data.batch([made(0), made(1)], PAD)
     value = update(tiny, [batch])
-    wrote = [[*[t for t in one["fed"].tolist() if t < SPEC.pad], END] for one in records[:2]]
-    assert asked == [(True, "extractor", 2, HEAD, TAIL, wrote)] and value > 0
-    settings = {"steps": 3, "batch": 2, "accumulate": 2, "rates": {"adapter": 1e-2}}
-    result = script.run(tmp_path, tiny, "1b", settings, (lines, made, update), 0, 0, time.time() + 600, lambda: None)
-    assert result["reached"] == 3 and result["examples"] == 8 and len(asked) == 1 + 2 * 3
+    assert read == [(True, [made(0)["prompt"], made(1)["prompt"]], [[7, 8, END], [9, END]])]
+    assert plain == [True] and lora[0].all() and tiny.training  # the teacher reads without the LoRA; it is back
+    with torch.no_grad():
+        student, _ = thinker_loss.target_logits(tiny, batch)
+        distilled = thinker_loss.distill(student, torch.zeros(5, test_thinker.VOCAB)).item()
+    assert value > distilled > 0  # the read-out of the windows is added
+    settings = {"steps": 3, "batch": 2, "accumulate": 2, "rates": {"adapter": 1e-2, "lora": 1e-2}}
+    result = script.run(tmp_path, tiny, "1b", settings, (texts, made, update), 0, 0, time.time() + 600, lambda: None)
+    assert result["reached"] == 3 and result["examples"] == 2 and len(read) == 1 + 2 * 3
 
 
 def test_both_ears_write_the_same_clips_and_the_thinker_judges_the_answers(script, monkeypatch):
@@ -430,20 +450,23 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
         "steps": 6000,
         "batch": 4,
         "accumulate": 4,
-        "rates": {"adapter": 1e-3},
+        "rates": {"adapter": 1e-3, "lora": 1e-3},
         "longest": 150,
     }
     job.asked.clear()
     capsys.readouterr()
     script.train.info.raw_f(stage="2", data="M1-10/a,M1-10/b", start="M2-05/run", overfit=32, steps=300, minutes=30)
-    options, (run_id, deadline, stage, settings, data, start, persona, overfit, seed) = job.asked
+    options, (run_id, deadline, stage, settings, data, start, persona, overfit, seed, heard) = job.asked
     assert options == {"gpu": "H200", "timeout": 2100} and time.time() + 1790 < deadline < time.time() + 1801
-    assert (stage, data, start, overfit, seed) == ("2", "M1-10/a,M1-10/b", "M2-05/run", 32, 0)
+    assert (stage, data, start, overfit, seed, heard) == ("2", "M1-10/a,M1-10/b", "M2-05/run", 32, 0, "")
     assert settings == {"steps": 300, "batch": 8, "accumulate": 1, "rates": {"lora": 1e-4, "rows": 1e-3}}
     assert persona.startswith("あなたは") and not persona.endswith("\n")
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith(f"run {run_id} on H200: at most $") and out[1].startswith("300 of 300 steps in 600 s, $")
     assert out[2].endswith("64.0 GiB of the GPU") and out[3] == "on the 32 examples: pauses {'near': 9}, word pieces 1"
+    job.asked.clear()
+    script.train.info.raw_f(stage="1b", data="M4-03/taught", start="M4-03/run", heard="w,M2-05/turns")
+    assert job.asked[1][2] == "1b" and job.asked[1][-1] == "w,M2-05/turns"  # the windows of the read-out
 
     job = Job({"windows": 3, "seconds": {"fetch": 60.0, "encode": 60.0}})
     monkeypatch.setattr(script, "windows_job", job)
@@ -452,6 +475,10 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
     job.asked.clear()
     script.windows.info.raw_f(count=100, most=1, minutes=20, skip=40)
     assert job.asked[1][2:] == (100, 1, 0, 40)
+    job = Job({"seconds": 60.0, "utterances": 16})
+    monkeypatch.setattr(script, "teach_job", job)
+    script.teach.info.raw_f(data="w,M2-05/turns", count=8, minutes=20)
+    assert job.asked[0] == {"timeout": 1200} and job.asked[1][2] == "w,M2-05/turns" and job.asked[1][4] == 8
     job = Job({"seconds": 60.0, "clips": 3})
     monkeypatch.setattr(script, "reazon_job", job)
     script.reazonspeech.info.raw_f(first=29, minutes=20)
