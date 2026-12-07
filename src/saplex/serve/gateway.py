@@ -42,6 +42,10 @@ SECRETS = (
 )
 
 IDLE_S = 180  # the worker stops this long after its last request, and is billed until then
+# The provider stops a server by its HTTP requests: an open WebSocket keeps none (seen on 2026-12-07, issue #19).
+PING_S = 30.0  # so the gateway asks the worker this often while it holds a conversation there
+FRONT_IDLE_S = TICKET_S + int(SESSION_S) + 60  # and stops itself only when a ticket and its session are over
+FRONT_GRACE_S = int(SESSION_S) + 30  # with this long for what is in flight then: a session, should it stop sooner
 TEARDOWN_S = 20  # and for its end: the provider billed 10 to 20 s more than a job ran (docs/reports/M1b-02-baseline.md)
 SWEEP_S = 60.0  # between two sweeps of the ledger
 WARM_S = 2.0  # `warm` waits this long for the worker; the proxy answers at once while no container is ready
@@ -77,16 +81,22 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
     def now() -> datetime:
         return datetime.now(timezone.utc)
 
-    def warm() -> bool:
+    def ask() -> str | None:
+        """Ask the worker by HTTP: that starts it, and keeps it. Return None if it answered, or else what came in
+        place of its answer: a status of the proxy, or the name of an error."""
         try:
             urlopen(Request(worker, headers=token), timeout=WARM_S).close()
         except HTTPError as error:
-            if error.code != 503:  # 503 is the proxy while no container is ready, and the request has asked for one
-                log.warning("the worker answered %s", error.code)
-            return False
-        except OSError:
-            return False
-        return True
+            return str(error.code)
+        except OSError as error:
+            return type(error).__name__
+        return None
+
+    def warm() -> bool:
+        failed = ask()
+        if failed and failed.isdigit() and failed != "503":  # 503: no container is ready, and one is asked for
+            log.warning("the worker answered %s", failed)
+        return not failed
 
     # Limit: 60 GPU-minutes a day, as cents at the price of the host of the worker.
     limits = Limits(day_cents=math.ceil(360_000 * usd_per_second), lease_seconds=cold_s + TICKET_S + SESSION_S)
@@ -103,7 +113,7 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
         now=now,
     )
     relay = relay_app(
-        forward(worker.replace("http", "ws", 1), token),
+        forward(worker.replace("http", "ws", 1), token, ask),
         origins=origins,
         redeem=admission.redeem,
         slot_epoch=ledger.slot_epoch,
@@ -121,14 +131,28 @@ def proxy_token(environ) -> dict:
     return {"Modal-Key": key, "Modal-Secret": secret}
 
 
-def forward(url: str, headers: dict):
+def log_to(stream, form: str = "%(message)s") -> logging.Handler:
+    """Write the log of the package to `stream`, each line as `form`, and return the handler that does. The lines
+    at INFO are those of a conversation's end, in the relay and here; not those of admission, which name a lease."""
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(logging.Formatter(form))
+    logging.getLogger("saplex").addHandler(handler)
+    for name in (__name__, relay_app.__module__):
+        logging.getLogger(name).setLevel(logging.INFO)
+    return handler
+
+
+def forward(url: str, headers: dict, ping):
     """Return `converse` of `relay_app` for the worker at `url`: one connection to it per session, opened with
     `headers` (docs/spec/07-serving.md, section "Worker link").
 
     The worker is told what the ticket grants and holds the conversation. From then on the messages of the browser
     go to the worker and those of the worker to the browser, each way as they come: neither waits for the other,
     so the time of the way to the worker delays a session and does not pace it. The reason of the session is the
-    one of the `closed` of the worker; `engine` if the worker is not reached or goes without one.
+    one of the `closed` of the worker; `engine` if the worker is not reached or goes without one. Meanwhile `ping`
+    (an HTTP request to the worker: None if it was answered, or else the name of what failed) is called in a thread,
+    at once and then every PING_S: the requests keep the worker from stopping under the conversation. The end is
+    one line of the log, of numbers only: how the messages of either direction came.
     """
 
     async def converse(grant, began, receive, send) -> str:
@@ -137,15 +161,31 @@ def forward(url: str, headers: dict):
         except Exception as error:  # whatever the client raises: a refusal of the proxy, no route, no answer in time
             log.warning("the worker is not reached: %s", type(error).__name__)  # the name only: no address, no key
             return "engine"
-        left = began + grant.seconds - asyncio.get_running_loop().time()
-        up = asyncio.ensure_future(_up(worker, json.dumps({"epoch": grant.epoch, "seconds": left}), receive))
-        down = asyncio.ensure_future(_down(worker, send))
+        loop = asyncio.get_running_loop()
+        left = began + grant.seconds - loop.time()
+        came, went = _Flow(loop.time), _Flow(loop.time)  # from the browser, from the worker
+        pings = [0, 0]  # sent, answered
+        up = asyncio.ensure_future(_up(worker, json.dumps({"epoch": grant.epoch, "seconds": left}), receive, came))
+        down = asyncio.ensure_future(_down(worker, send, went))
+        kept = asyncio.ensure_future(_keep(ping, pings))
+        reason = "cut off"  # from outside: the cap of the session
         try:
             await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
-            if down.done():
-                return down.result()
-            return up.result() or await down
+            reason = down.result() if down.done() else up.result() or await down
+            return reason
         finally:
+            log.info(
+                "forwarded: %s after %.1f s; %d messages of the browser, the largest gap %.0f ms; %d of the worker,"
+                " the largest gap %.0f ms; %d pings, %d answered",
+                reason,
+                loop.time() - began,
+                came.count,
+                1000 * came.gap,
+                went.count,
+                1000 * went.gap,
+                *pings,
+            )
+            kept.cancel()
             up.cancel()
             down.cancel()
             # At once: a connection that stays open keeps the worker, and its bill, running. Limit: a close that
@@ -158,7 +198,32 @@ def forward(url: str, headers: dict):
     return converse
 
 
-async def _up(worker, granted: str, receive) -> str | None:
+class _Flow:
+    """How the messages of one direction came: how many, and the longest time between two of them."""
+
+    def __init__(self, clock) -> None:
+        self.count, self.gap, self._last, self._clock = 0, 0.0, None, clock
+
+    def note(self) -> None:
+        now = self._clock()
+        if self._last is not None:
+            self.gap = max(self.gap, now - self._last)
+        self.count, self._last = self.count + 1, now
+
+
+async def _keep(ping, pings: list) -> None:
+    """Call `ping` in a thread now and every PING_S after its answer, until cancelled, and count in `pings` those
+    sent and those answered. One that fails is a line of the log and ends nothing."""
+    while True:
+        pings[0] += 1
+        failed = await asyncio.to_thread(ping)
+        if failed:
+            log.warning("a ping of the worker failed: %s", failed)
+        pings[1] += not failed
+        await asyncio.sleep(PING_S)
+
+
+async def _up(worker, granted: str, receive, came: _Flow) -> str | None:
     """Send `granted` to the worker, and then every message of the browser. Return `disconnect` when the browser
     has left, or None when the worker takes no more: `_down` then finds the reason."""
     data = granted
@@ -170,10 +235,11 @@ async def _up(worker, granted: str, receive) -> str | None:
         message = await receive()
         if message["type"] != "websocket.receive":
             return "disconnect"
+        came.note()
         data = message["text"] if message.get("bytes") is None else message["bytes"]
 
 
-async def _down(worker, send) -> str:
+async def _down(worker, send, went: _Flow) -> str:
     """Send every message of the worker to the browser until the worker says `closed`, and return its reason."""
     while True:
         try:
@@ -181,6 +247,7 @@ async def _down(worker, send) -> str:
         except Exception as error:  # the connection ended without `closed`: the worker or the way to it broke
             log.warning("the worker is gone: %s", type(error).__name__)
             return "engine"
+        went.note()
         if isinstance(data, bytes):
             await send({"type": "websocket.send", "bytes": data})
         elif (told := json.loads(data))["type"] == "closed":

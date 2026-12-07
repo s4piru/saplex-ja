@@ -8,9 +8,11 @@ options of a server when the class is decorated.
 
 import importlib
 import json
+import logging
 import sqlite3
 import sys
 import types
+from fractions import Fraction
 from importlib.metadata import requires
 from pathlib import Path
 
@@ -89,7 +91,7 @@ def deploy(monkeypatch):
     """Import the module as `modal deploy` does in an environment with the settings `env`, and return it."""
 
     def deploy(**env):
-        for name in ("SAPLEX_ENGINE", *gateway.SETTINGS):
+        for name in ("SAPLEX_ENGINE", "SAPLEX_GATEWAY_REGION", "SAPLEX_WORKER_REGION", *gateway.SETTINGS):
             monkeypatch.delenv(name, raising=False)
         for name, value in env.items():
             monkeypatch.setenv(name, value)
@@ -100,6 +102,9 @@ def deploy(monkeypatch):
 
     yield deploy
     sys.modules.pop("saplex.serve.cloud_app", None)
+    logging.getLogger("saplex").handlers.clear()  # a server that started has set up the log of its container
+    for name in ("saplex.serve.gateway", "saplex.serve.relay"):
+        logging.getLogger(name).setLevel(logging.NOTSET)
 
 
 def test_the_worker_opens_to_a_proxy_token_only_and_the_gateway_is_the_one_public_address(deploy):
@@ -134,22 +139,48 @@ def test_the_worker_is_one_container_on_the_host_of_its_engine_that_ends_180_s_a
     worker, front = cloud.modal.servers["Worker"], cloud.modal.servers["Gateway"]
     assert {name: worker[name] for name in host} == host
     assert (worker["max_containers"], worker["scaledown_window"], worker["port"]) == (1, 180, 8000)
-    # No floor, no buffer and no option that changes the price: nothing runs that the options above do not name.
+    # No floor, no buffer and no grace period: nothing runs that the options above do not name. The region is the
+    # one option that changes the price, and the ledger of the gateway is given that price.
     options = {"image", "env", "gpu", "cpu", "memory", "volumes", "max_containers", "scaledown_window"}
-    assert set(worker) == options | {"startup_timeout", "port"}
+    assert set(worker) == options | {"startup_timeout", "port", "compute_region"}
     assert worker["env"]["HF_HOME"] == "/models/huggingface" and worker["env"]["HF_HUB_OFFLINE"] == "1"
     # The gateway is a small CPU host whatever the engine is, and one process: the relay holds one engine.
     assert "gpu" not in front and "volumes" not in front
     assert (front["cpu"], front["memory"], front["max_containers"], front["port"]) == (1, 1024, 1, 8000)
     assert front["startup_timeout"] == 60
+    # The provider stops a server by its last HTTP request, also under an open WebSocket: the gateway outlasts the
+    # ticket and the session that may follow that request, and has a session long for what is in flight when it stops.
+    assert (front["scaledown_window"], front["exit_grace_period"]) == (60 + 180 + 60, 180 + 30)
     options = {"image", "env", "secrets", "cpu", "memory", "max_containers", "startup_timeout", "port"}
-    assert set(front) == options | {"unauthenticated"}
+    assert set(front) == options | {"unauthenticated", "scaledown_window", "exit_grace_period", "compute_region"}
+
+
+@pytest.mark.parametrize(
+    ("setting", "regions", "times"),
+    [
+        ({}, ("us", "us-east"), ("1.15", "1.75")),  # the worker in the broad region around that of the gateway
+        ({"SAPLEX_WORKER_REGION": "us-east"}, ("us-east", "us-east"), ("1.75", "1.75")),
+        ({"SAPLEX_WORKER_REGION": "", "SAPLEX_GATEWAY_REGION": "eu"}, (None, "eu"), ("1", "1.15")),
+        ({"SAPLEX_GATEWAY_REGION": ""}, ("us", None), ("1.15", "1")),
+    ],
+)
+def test_each_server_runs_in_the_region_of_its_setting_and_the_price_of_that_is_known(deploy, setting, regions, times):
+    cloud = deploy(**setting)
+    assert tuple(cloud.modal.servers[name]["compute_region"] for name in ("Worker", "Gateway")) == regions
+    assert (cloud.WORKER_TIMES, cloud.GATEWAY_TIMES) == tuple(Fraction(factor) for factor in times)
+
+
+@pytest.mark.parametrize("name", ["SAPLEX_WORKER_REGION", "SAPLEX_GATEWAY_REGION"])
+def test_a_region_without_a_price_in_the_table_deploys_nothing(deploy, name):
+    with pytest.raises(KeyError):
+        deploy(**{name: "us-east-1"})
 
 
 def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy):
     servers = deploy().modal.servers
     closed = {"SAPLEX_ENGINE": "fake", "SAPLEX_OPEN": "0", "SAPLEX_HOURS": "", "SAPLEX_ORIGINS": ""}
-    assert servers["Gateway"]["env"] == {**closed, "SAPLEX_CLIENT_HEADER": "x-forwarded-for"}
+    regions = {"SAPLEX_GATEWAY_REGION": "us-east", "SAPLEX_WORKER_REGION": "us"}
+    assert servers["Gateway"]["env"] == {**closed, "SAPLEX_CLIENT_HEADER": "x-forwarded-for", **regions}
     assert servers["Gateway"]["env"].items() <= servers["Worker"]["env"].items()
 
 
@@ -160,6 +191,8 @@ def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(dep
         "SAPLEX_HOURS": "19:00-23:00",
         "SAPLEX_ORIGINS": "https://demo.example",
         "SAPLEX_CLIENT_HEADER": "x-real-ip",
+        "SAPLEX_GATEWAY_REGION": "eu-west",
+        "SAPLEX_WORKER_REGION": "eu",
     }
     servers = deploy(**env).modal.servers
     assert servers["Gateway"]["env"] == env and servers["Gateway"]["env"].items() <= servers["Worker"]["env"].items()
@@ -229,7 +262,8 @@ async def test_a_visit_runs_through_the_apps_that_the_two_containers_serve(deplo
     ready = {"type": "ready", "engine": "fake", "revision": "none", "frame_samples": 1920, "deadline": 180.0}
     assert told(events)[0] == ready
     assert stack.dialled == [("wss://worker.example", {"Modal-Key": "wk-made-up", "Modal-Secret": "ws-made-up"})]
-    # The host of the fake engine is a core and a GiB: 5.53 cents an hour, so a lease reserves a cent of the 6 of a day.
+    # The host of the fake engine is a core and a GiB: 5.53 cents an hour, and 1.15 times that in the region `us`.
+    # A lease reserves a cent of the 7 of a day.
     assert [(lease[0], *lease[2:]) for lease in stack.leases()] == [("settled", 1, 1)]
 
 
@@ -291,9 +325,33 @@ def test_the_worker_of_the_baseline_verifies_its_weights_opens_the_engine_and_th
     assert Model.opened == [root] and len(sys.modules["uvicorn"].served) == 1
     lines = capsys.readouterr().out.splitlines()
     assert [line.rsplit(" at ", 1)[0] for line in lines] == [
+        "region: the worker runs in unknown of unknown",
         "cold start: the weights are verified",
         "cold start: the engine is open",
     ]
+
+
+def test_a_container_says_where_it_runs_and_logs_the_lines_of_the_package(deploy, monkeypatch, capsys):
+    monkeypatch.setenv("MODAL_REGION", "us-east")
+    monkeypatch.setenv("MODAL_CLOUD_PROVIDER", "CLOUD_PROVIDER_GCP")
+    cloud = deploy()
+    cloud.Worker().start()
+    assert capsys.readouterr().out.splitlines()[0] == "region: the worker runs in us-east of CLOUD_PROVIDER_GCP"
+    # The end of a conversation is a line at INFO of the relay and of the forwarder, and a ping that fails is a
+    # warning: they reach the log of the container. The line of admission that names a lease does not.
+    logging.getLogger("saplex.serve.relay").info("conversation: end after 2.0 s")
+    logging.getLogger("saplex.serve.gateway").info("forwarded: end after 2.0 s")
+    logging.getLogger("saplex.serve.gateway").warning("a ping of the worker failed: 503")
+    logging.getLogger("saplex.serve.admission").info("lease a-lease-id ended")
+    assert capsys.readouterr().out.splitlines() == [
+        "conversation: end after 2.0 s",
+        "forwarded: end after 2.0 s",
+        "a ping of the worker failed: 503",
+    ]
+    logging.getLogger("saplex").handlers.clear()
+    with pytest.raises(RuntimeError):  # the gateway of this test has no store: it says where it runs all the same
+        cloud.Gateway().start()
+    assert capsys.readouterr().out.splitlines()[0] == "region: the gateway runs in us-east of CLOUD_PROVIDER_GCP"
 
 
 @fake_clock
@@ -309,8 +367,9 @@ async def test_a_visit_to_the_baseline_runs_at_the_price_and_with_the_revision_o
 
     stack.net.worker = 200
     _, session = await stack.post()
-    # An A10, 4 cores and 16 GiB are 1.31 USD an hour, and the worker has 180 s to start: 620 s with the idle time.
-    assert [lease[2] for lease in stack.leases()] == [23]
+    # An A10, 4 cores and 16 GiB are 1.31 USD an hour, 1.50 in the region `us`, and the worker has 180 s to start:
+    # 620 s with the idle time are 26 cents (23 at the list price, 40 pinned to us-east).
+    assert [lease[2] for lease in stack.leases()] == [26]
     browser = Browser(stack.app)
     browser.hello(session["ticket"])
     await browser.speak(mic(True, True))

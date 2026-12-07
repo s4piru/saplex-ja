@@ -140,7 +140,8 @@ def visitor_hash(address):
 def test_spec_07_names_the_settings_and_the_secrets_that_the_gateway_reads():
     section = SPEC_07.read_text(encoding="utf-8").split("## Deployment\n")[1].split("\n## ")[0]
     named = [line.split("`")[1] for line in section.splitlines() if line.startswith("| `SAPLEX_")]
-    assert named == ["SAPLEX_ENGINE", *gateway.SETTINGS, *gateway.SECRETS]
+    deployment = ["SAPLEX_ENGINE", "SAPLEX_GATEWAY_REGION", "SAPLEX_WORKER_REGION"]  # read by `cloud_app` alone
+    assert named == [*deployment, *gateway.SETTINGS, *gateway.SECRETS]
     assert set(ENV) == {*gateway.SETTINGS, *gateway.SECRETS}
 
 
@@ -175,11 +176,29 @@ async def test_a_visit_goes_from_the_page_through_the_gateway_to_the_worker_and_
 
     # One connection to the worker, with the proxy token, and it is over: nothing keeps the worker awake.
     assert stack.dialled == [("wss://worker.example", {"Modal-Key": "wk-made-up", "Modal-Secret": "ws-made-up"})]
+    # While it was open the gateway asked the worker once more by HTTP, as `warm` does: the provider counts that.
+    assert stack.net.to(WORKER) == 3 * [(WORKER, TOKEN, None, 2.0)]
     assert [(link.closed, link.app.done()) for link in stack.worker.links] == [(True, True)]
     # The lease held the slot for milliseconds: it is billed the 200 s that follow a session, 4 minutes begun.
     assert await stack.request("GET", "/api/session/" + session["id"]) == (200, {"id": session["id"], "state": "ended"})
     assert stack.leases() == [("settled", visitor_hash("203.0.113.7"), RESERVED, 4)]
     assert stack.books() == {day: (0, 4), day[:7]: (0, 4)}
+
+
+@pytest.mark.parametrize(("answer", "named"), [(503, "503"), (TimeoutError("timed out"), "TimeoutError")])
+@fake_clock
+async def test_a_ping_that_fails_is_named_in_the_log_and_the_session_goes_on(stack, caplog, answer, named):
+    _, session = await stack.post()
+    stack.net.worker = 200
+    _, session = await stack.request("GET", "/api/session/" + session["id"])
+    stack.net.worker = answer  # from the first ping on
+    browser = Browser(stack.app)
+    browser.hello(session["ticket"])
+    await browser.speak(mic(True, True))
+    browser.text(pack_control("end"))
+
+    assert told(await browser.closed())[-1] == {"type": "closed", "reason": "end"}
+    assert [record.getMessage() for record in caplog.records] == [f"a ping of the worker failed: {named}"]
 
 
 @fake_clock
@@ -588,9 +607,11 @@ class Way:
 
     def __init__(self, monkeypatch, engine, delay=0.0, seconds=180.0):
         self.worker, self.desk, self.delay, self.dialled = Worker(engine), Desk(seconds), delay, []
+        self.pings, self.threads = [], set()  # when the gateway asked the worker by HTTP, and from which threads
+        self.answer = lambda: None  # what it then heard: nothing but the answer
         monkeypatch.setattr(gateway, "dial", self.dial)
         self.app = relay_app(
-            gateway.forward("wss://worker.example", {"Modal-Key": "wk-made-up"}),
+            gateway.forward("wss://worker.example", {"Modal-Key": "wk-made-up"}, self.ping),
             origins={ORIGIN},
             redeem=self.desk.redeem,
             slot_epoch=lambda: self.desk.epoch,
@@ -599,7 +620,13 @@ class Way:
 
     async def dial(self, url, headers):
         self.dialled.append((url, headers))
+        self.loop = asyncio.get_running_loop()
         return self.worker.connect(self.delay)
+
+    def ping(self):
+        self.pings.append(self.loop.time())
+        self.threads.add(threading.get_ident())
+        return self.answer()
 
     def ended(self, *told):
         # With what the ledger hears: whether the connection to the worker was closed by then.
@@ -744,3 +771,62 @@ async def test_a_browser_that_has_stopped_reading_does_not_hold_up_the_way_to_th
 
     assert len(engine.heard) == 25  # the worker went on hearing the browser until the deadline
     assert way.desk.ended == [("lease-1", "deadline", pytest.approx(2.0), [True])]
+
+
+@fake_clock
+async def test_the_gateway_asks_the_worker_by_http_at_once_and_every_30_s_while_a_conversation_runs(
+    monkeypatch, caplog
+):
+    way = Way(monkeypatch, Spy())
+    browser = Browser(way.app)
+    browser.hello()
+    await browser.speak(mic(*[True] * 250))  # 20 s
+    way.answer = lambda: "TimeoutError"  # from here on the worker does not answer a ping: that ends nothing
+    await browser.speak(mic(*[True] * 550, seed=1))  # until 64 s
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+    await asyncio.sleep(100)
+
+    assert told(events)[-1] == {"type": "closed", "reason": "end"}
+    assert way.pings == pytest.approx([0.0, 30.0, 60.0])  # and none after the end
+    assert gateway.PING_S == 30.0 and threading.get_ident() not in way.threads  # never on the event loop
+    assert [record.getMessage() for record in caplog.records] == ["a ping of the worker failed: TimeoutError"] * 2
+
+
+@fake_clock
+async def test_a_ping_that_waits_for_its_answer_holds_up_neither_the_conversation_nor_its_end(monkeypatch):
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(2))  # the loop goes on while a thread works
+    way, answered = Way(monkeypatch, Spy()), threading.Event()
+    way.answer = lambda: None if answered.wait(5) else "TimeoutError"
+    browser = Browser(way.app)
+    browser.hello()
+    while len(browser.events) < 2:  # `ready`: the ledger answers from the other thread
+        await asyncio.sleep(0.001)
+    await browser.speak(mic(True, True, True, True))
+    browser.text(pack_control("end"))
+    while not browser.app.done():
+        await asyncio.sleep(0.001)
+
+    assert kinds(browser.events) == "aR....Cc" and told(browser.events)[-1] == {"type": "closed", "reason": "end"}
+    assert len(way.pings) == 1 and not answered.is_set()  # the ping still waits: the session is over without it
+    answered.set()
+
+
+@fake_clock
+async def test_the_end_of_a_forwarded_session_is_one_line_of_numbers(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.gateway")
+    way = Way(monkeypatch, Spy())
+    browser = Browser(way.app)
+    browser.hello()
+    await browser.speak(mic(*[True] * 12))
+    await asyncio.sleep(0.25)  # the browser holds its packets back for a moment
+    await browser.speak(mic(*[True] * 13, seed=1))
+    browser.text(pack_control("end"))
+    await browser.closed()
+
+    # 100 mic packets and `end` came, 270 ms apart at most; `ready`, 25 frames and `closed` went back.
+    assert [record.getMessage() for record in caplog.records] == [
+        "forwarded: end after 2.2 s; 101 messages of the browser, the largest gap 270 ms; 27 of the worker,"
+        " the largest gap 330 ms; 1 pings, 1 answered"
+    ]
+    assert caplog.records[0].levelno == logging.INFO and "lease" not in caplog.text and "ticket" not in caplog.text

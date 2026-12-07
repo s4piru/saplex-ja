@@ -361,7 +361,8 @@ The model runs in the worker and the front of the relay in the gateway, on a CPU
 (`docs/decisions/0012-demo-on-modal-servers.md`). The conversation runs in the worker, beside the engine
 (`docs/decisions/0061-relay-beside-the-engine.md`): a frame of 80 ms then pays no way through a network before the
 engine reads it. `saplex.serve.worker.worker_app(engine, revision, token_text)` is the ASGI app that the worker
-serves around its open engine, and `saplex.serve.gateway.forward(url, headers)` is the `converse` of the gateway.
+serves around its open engine, and `saplex.serve.gateway.forward(url, headers, ping)` is the `converse` of the
+gateway.
 One WebSocket connection is one conversation.
 
 | Direction | Message | Meaning |
@@ -387,7 +388,16 @@ One WebSocket connection is one conversation.
   gateway to take that `closed`, so nothing holds the GPU longer than a session. A first message that grants nothing fails the connection.
 - **Ready.** The worker answers any HTTP request with 200. Its server listens only when the engine is open, so the
   proxy of the provider answers for it until then, and `warm` reads 200 as ready.
-- Neither end logs or keeps a frame. The gateway logs the class of an error of the connection, nothing else.
+- **Kept awake.** The provider stops a server by its HTTP requests: an open WebSocket keeps none (seen on
+  2026-12-07). While the gateway holds a conversation it sends the worker the request of `warm`, from a thread, at
+  once and then every 30 s. A request that fails is a line of the log with the status or the class of the error,
+  and ends nothing. The last one is sent before the conversation ends, so the worker still stops at most 180 s
+  after a session: the requests add no GPU second that a lease does not reserve.
+- **Log.** Neither end logs or keeps a frame. Each writes one line when a conversation ends, of numbers and the
+  reason only. The worker: the seconds, the mic packets, the largest gap between two of them and when, how much
+  later than the earliest a packet came at most (what `stale` compares with 0.4 s), and the frames stepped. The
+  gateway: the seconds, the messages of the browser and of the worker with the largest gap between two of each,
+  and the requests sent and answered. Besides that the gateway logs the class of an error of the connection.
 
 ## Ledger
 
@@ -483,6 +493,8 @@ that sets nothing runs the fake engine and admits nobody.
 | Setting | Unset | Meaning |
 |---|---|---|
 | `SAPLEX_ENGINE` | `fake` | the engine of the worker: `fake`, or `llm_jp_moshi` for the baseline |
+| `SAPLEX_GATEWAY_REGION` | `us-east` | the region of the container of the gateway: where the provider routes a server and where the store is. Empty pins none |
+| `SAPLEX_WORKER_REGION` | `us` | the region of the container of the worker; `us-east` puts it beside the gateway. Empty pins none |
 | `SAPLEX_OPEN` | `0` | the kill switch: admission is open only while this is `1` |
 | `SAPLEX_HOURS` | empty | the opening hours in Japan time, as `19:00-23:00` (from the first minute until just before the second, over midnight if the first is the later one); empty is the whole day |
 | `SAPLEX_ORIGINS` | empty | the origins of the page that may call the gateway, separated by commas; empty lets nobody in |
@@ -510,9 +522,10 @@ class of the driver's error, never a value.
   the ledger.
 - **Cost.** `cost(seconds)` is the price of the host of the worker for those seconds, the 180 s of idle time and
   20 s for the end of the container, rounded up to a cent. The price is `saplex.locks.usd_per_second` of
-  `locks/prices.json`. A lease lasts the start of the worker, 60 s and 180 s, and the cap of a day is an hour of
-  the host. The baseline on its host (1.31 USD an hour, 180 s for the start): a lease of 420 s reserves 23 cents,
-  and a day has 131.
+  `locks/prices.json` times what the region of the worker costs ("Cost model"). A lease lasts the start of the
+  worker, 60 s and 180 s, and the cap of a day is an hour of the host. The baseline on its host (1.31 USD an hour
+  at the list price, 1.50 in the region `us`, 180 s for the start): a lease of 420 s reserves 26 cents, and a day
+  has 151.
 - **`warm`.** A GET to the worker with the proxy token, 2 s at most. 200 is ready. While the worker has no
   container the proxy answers 503, and that request has asked for one.
 - **Bot check.** Turnstile: the token goes to its `siteverify` with the secret key, and nothing of the visitor
@@ -531,8 +544,17 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 
 | Server | Reached by | Host | Containers | Serves |
 |---|---|---|---|---|
-| `Worker` | a request with the proxy token; the proxy answers any other with 401 and starts nothing for it | of its engine. `fake`: 1 core, 1 GiB. `llm_jp_moshi`: an A10, 4 cores, 16 GiB, the model volume read-only | at most 1; it ends 180 s after its last request | `worker_app` around the engine, with the revision of its weights |
-| `Gateway` | anyone | 1 core, 1 GiB | at most 1 | `gateway.build` |
+| `Worker` | a request with the proxy token; the proxy answers any other with 401 and starts nothing for it | of its engine. `fake`: 1 core, 1 GiB. `llm_jp_moshi`: an A10, 4 cores, 16 GiB, the model volume read-only | at most 1, in `SAPLEX_WORKER_REGION`; it ends 180 s after its last HTTP request | `worker_app` around the engine, with the revision of its weights |
+| `Gateway` | anyone | 1 core, 1 GiB | at most 1, in `SAPLEX_GATEWAY_REGION`; it ends 300 s after its last HTTP request, with 210 s for what is in flight then | `gateway.build` |
+
+- **Stopping.** The provider counts HTTP requests, not open WebSockets. The last request of a visitor to the
+  gateway comes before the ticket (60 s) and the session (180 s), so the gateway stays 300 s
+  (`scaledown_window`), and has the time of a session and 30 s for what is in flight when it is stopped all the
+  same (`exit_grace_period`). The worker has no such period: whether an idle container waits it out is not known,
+  and no lease reserves those GPU seconds. Its 180 s are kept open by the requests of "Worker link".
+- **Regions.** A region is a name of the provider's table (`cloud_app.REGIONS`, with the factor that it puts on
+  every price: 1.15 for a broad region as `us`, 1.75 for a narrow one as `us-east`); a deployment with any other
+  name stops before it deploys. Each container prints the region and the cloud in which it runs when it starts.
 
 - **Start of the worker.** It verifies the files of its model against `locks/models.json`
   (`saplex.cloud.volume.drift`), opens the engine, and listens only then: a 200 says that the engine is ready. It
@@ -542,23 +564,26 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   lease, the idle time and the end, which is what the lease reserves. A second container that a later poll of the
   same lease asks for, after the first one failed, is not covered.
 - **Start of the gateway.** It asks the provider for the address of `Worker` by name, reads the price of the host
-  of the worker from the `locks/prices.json` of its image, and connects to the store.
+  of the worker from the `locks/prices.json` of its image, times the factor of the region of the worker, and
+  connects to the store.
 - **Servers.** Both refuse a WebSocket message of more than 1024 bytes: the gateway of a client, and the worker
   of the gateway, which passes on what a client sent. They write no access log: the path of a poll is the lease
-  ID of a visitor.
+  ID of a visitor. The log of a container has the warnings of the package and the lines of "Worker link", and no
+  line that names a lease.
 - **Images.** Debian with Python 3.12, the package, the directory `locks`, and pinned versions of what
   `pyproject.toml` declares: the extra `serve`, and for the worker of the baseline `moshi` and `torch`.
 - **Checks.** From outside: `scripts/smoke_deploy.py worker <address>` and `scripts/smoke_deploy.py visit <address>`
   (`docs/reports/M1b-05-deploy.md`). Without a deployment: `modal run scripts/check_stack.py` serves the worker
-  and the gateway on the loopback interface of one container, on the real store, and is one visitor there; its
-  app has one plain function and nothing that is reached from outside.
+  and the gateway on the loopback interface of one container, on the real store, and is four visitors there (two
+  of them with a microphone that sends in bursts, inside and beyond the 0.4 s of "Pacing"); its app has one plain
+  function and nothing that is reached from outside.
 
 ## Limits (defaults, all configurable)
 
 | Layer | Mechanism | Default |
 |---|---|---|
 | 1 | Provider workspace budget, separate workspaces for demo and training | $120 a month for the demo |
-| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents) |
+| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents at the price of the region of the worker: 151 for the baseline in `us`) |
 | 3 | One GPU container; one conversation enforced by the slot and the engine | 1 |
 | 4 | Session | 180 s cap, 45 s without speech, GPU stops after 180 s idle |
 | 5 | Visitor | 2 sessions per visitor hash per day, bot check, Origin check, single-use ticket |
@@ -586,6 +611,23 @@ twice the daily cap.
 | Baseline LLM-jp-Moshi-v1 on A10 (4 cores, 16 GiB) | 1.31 | ~2 min | $0.17 | ~570 / ~1,500 |
 | Baseline on L4 (4 cores, 16 GiB): no margin against the frame | 1.06 | ~2 min | $0.14 | ~700 / ~1,900 |
 | Paper engine on H200 (8 cores, 128 GiB) | 6.39 | 3.5 min | $1.01 | ~99 / ~310 |
+
+The table is at list prices. A pinned region multiplies every price of its container (the provider's page
+"Region selection", read on 2026-12-07), and the ledger reserves and caps at the price of the region of the
+worker, so a day stays 60 GPU-minutes (`docs/decisions/0062-regions-and-servers-that-stay.md`):
+
+| Baseline worker (A10) in | Factor | P ($/h) | A lease of 420 s reserves | A day at most | Isolated visit |
+|---|---|---|---|---|---|
+| no region (`SAPLEX_WORKER_REGION=`) | 1.0 | 1.31 | 23 cents | 131 cents | $0.17 |
+| `us`, the default | 1.15 | 1.50 | 26 cents | 151 cents | $0.20 |
+| `us-east`, beside the gateway | 1.75 | 2.29 | 40 cents | 229 cents | $0.31 |
+
+The gateway (1 core, 1 GiB) is outside the ledger. It costs $0.0553 an hour at the list price and $0.0968 in
+`us-east` (its default; $0.0636 in `us`). Staying 300 s and not 60 s after its last request adds 240 s to each
+visit that no other follows: 0.37 cents at the list price, 0.65 in `us-east`. A gateway that is asked at least
+every 5 minutes never stops: at most $1.33 a day at the list price, $2.32 in `us-east` (about $70 a month, inside
+layer 1; `SAPLEX_GATEWAY_REGION=us` makes it $1.53, empty $1.33). The requests that keep the worker awake during
+a conversation change nothing: the worker stops at most 180 s after a session, as a lease reserves.
 
 The baseline was measured in M1b-02 (`docs/reports/M1b-02-baseline.md`). One step of the engine takes 48.1 ms on an
 A10 and 77.5 ms on an L4 (means over 303 frames; the slowest step took 49.0 and 80.2 ms), and a frame lasts 80 ms:
