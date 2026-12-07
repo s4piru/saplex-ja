@@ -1,9 +1,10 @@
-"""Tests of the gateway: admission, the relay and the remote engine as a deployment composes them
+"""Tests of the gateway: admission, the front of the relay and the way to the worker as a deployment composes them
 (docs/spec/07-serving.md, section "Deployment").
 
 No socket and no network. The ledger is a SQLite file, the worker is the app of a worker around the fake engine
-behind a `Wire`, and the two addresses that the gateway calls over HTTP (the worker and the bot check) are answered by
-`Net`. Admission reads the real clock here; a visit takes milliseconds of it. The relay runs on the fake clock.
+behind a `Link`, and the two addresses that the gateway calls over HTTP (the worker and the bot check) are answered by
+`Net`. Admission reads the real clock here; a visit takes milliseconds of it. The relay and the worker run on the
+fake clock.
 """
 
 import asyncio
@@ -24,15 +25,16 @@ from urllib.parse import parse_qs
 
 import numpy as np
 import pytest
-from test_relay import ORIGIN, Browser, Scripted, fake_clock, kinds, mic, told
-from test_remote import Talker, Worker
+from test_relay import ORIGIN, PACKET, Browser, Desk, Scripted, Spy, fake_clock, kinds, mic, now, told
+from test_worker import Talker, Worker
 
 from saplex import locks
 from saplex.serve import gateway
 from saplex.serve.engines.base import StepOut
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.ledger import Ledger, Limits
-from saplex.serve.protocol import pack_control
+from saplex.serve.protocol import MIC, pack_audio, pack_control
+from saplex.serve.relay import relay_app
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC_07 = ROOT / "docs" / "spec" / "07-serving.md"
@@ -89,11 +91,10 @@ class Stack:
         self.witness = sqlite3.connect(store)  # a second connection: it sees what is committed and nothing else
         monkeypatch.setattr(gateway, "urlopen", self.net.urlopen)
         monkeypatch.setattr(gateway, "dial", self.dial)
-        kind = FakeEngine if engine is None else engine
-        db = sqlite3.connect(store, check_same_thread=False)  # admission answers a request in a thread
-        self.app = gateway.build(env, db, WORKER, kind, "r1", price, COLD_S)
+        db = sqlite3.connect(store, check_same_thread=False)  # the gateway calls the ledger from its threads
+        self.app = gateway.build(env, db, WORKER, price, COLD_S)
 
-    def dial(self, url, headers):
+    async def dial(self, url, headers):
         self.dialled.append((url, headers))
         return self.worker.connect()
 
@@ -174,7 +175,7 @@ async def test_a_visit_goes_from_the_page_through_the_gateway_to_the_worker_and_
 
     # One connection to the worker, with the proxy token, and it is over: nothing keeps the worker awake.
     assert stack.dialled == [("wss://worker.example", {"Modal-Key": "wk-made-up", "Modal-Secret": "ws-made-up"})]
-    assert [wire.thread.is_alive() for wire in stack.worker.wires] == [False]
+    assert [(link.closed, link.app.done()) for link in stack.worker.links] == [(True, True)]
     # The lease held the slot for milliseconds: it is billed the 200 s that follow a session, 4 minutes begun.
     assert await stack.request("GET", "/api/session/" + session["id"]) == (200, {"id": session["id"], "state": "ended"})
     assert stack.leases() == [("settled", visitor_hash("203.0.113.7"), RESERVED, 4)]
@@ -206,35 +207,24 @@ async def test_an_engine_that_fails_in_the_worker_closes_the_session_and_the_lea
 
     assert kinds(events) == "aR.TCc" and told(events)[-1] == {"type": "closed", "reason": "engine"}
     assert told(events)[1] == {"type": "token", "frame": 0, "id": 5, "kind": "content", "text": "<5>"}
-    assert [lease[0] for lease in stack.leases()] == ["settled"] and not stack.worker.wires[0].thread.is_alive()
+    assert [lease[0] for lease in stack.leases()] == ["settled"] and stack.worker.links[0].closed
 
 
 @fake_clock
-async def test_a_worker_that_does_not_answer_the_start_closes_the_session_with_engine(monkeypatch, store, stack):
+async def test_a_worker_that_is_not_reached_closes_the_session_with_engine(monkeypatch, stack, caplog):
     stack.net.worker = 200
     _, session = await stack.post()
-    monkeypatch.setattr(gateway, "dial", lambda url, headers: (_ for _ in ()).throw(OSError("503 from the proxy")))
+
+    async def refused(url, headers):
+        raise OSError(f"HTTP 401 for {headers}")
+
+    monkeypatch.setattr(gateway, "dial", refused)
     browser = Browser(stack.app)
     browser.hello(session["ticket"])
     events = await browser.closed()
     assert told(events) == [{"type": "closed", "reason": "engine"}]
     assert [lease[0] for lease in stack.leases()] == ["settled"]
-
-
-@fake_clock
-async def test_the_lease_is_settled_even_if_the_connection_to_the_worker_does_not_close(stack):
-    stack.net.worker = 200
-    _, session = await stack.post()
-    browser = Browser(stack.app)
-    browser.hello(session["ticket"])
-    await asyncio.sleep(0.01)
-    wire = stack.worker.wires[0]
-    wire.shut, wire.close = wire.close, lambda: (_ for _ in ()).throw(OSError("the connection is broken"))
-    browser.text(pack_control("end"))
-    with pytest.raises(OSError, match="the connection is broken"):
-        await browser.closed()
-    assert [lease[0] for lease in stack.leases()] == ["settled"]
-    wire.shut()
+    assert [record.getMessage() for record in caplog.records] == ["the worker is not reached: OSError"]
 
 
 @fake_clock
@@ -249,18 +239,21 @@ async def test_a_bot_check_that_waits_does_not_hold_up_a_running_conversation(mo
         return answer(request, timeout)
 
     monkeypatch.setattr(gateway, "urlopen", slow)
-    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))  # the loop goes on while a thread works
-    other = asyncio.ensure_future(stack.post("key-2", "robot", address="198.51.100.2"))
     browser = Browser(stack.app)
     browser.hello(session["ticket"])
+    await asyncio.sleep(0.01)
+    assert kinds(browser.events) == "aR"
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))  # the loop goes on while a thread works
+    other = asyncio.ensure_future(stack.post("key-2", "robot", address="198.51.100.2"))
     await browser.speak(mic(True, True))
-    browser.text(pack_control("end"))
-    assert told(await browser.closed())[-1] == {"type": "closed", "reason": "end"}
+    assert kinds(browser.events) == "aR.." and not other.done()  # both frames are answered while the other waits
 
     over.set()
-    while not other.done():
+    browser.text(pack_control("end"))
+    while not (other.done() and browser.app.done()):
         await asyncio.sleep(0.001)
-    assert waited == [True] and other.result() == (403, {"reason": "bot"})  # it waited until the session was over
+    assert waited == [True] and other.result() == (403, {"reason": "bot"})
+    assert told(browser.events)[-1] == {"type": "closed", "reason": "end"}
     assert [lease[0] for lease in stack.leases()] == ["settled"]
 
 
@@ -458,11 +451,15 @@ def test_a_ticket_is_signed_with_the_ticket_key(stack):
 
 def test_dial_connects_with_the_headers_and_bounded_waits(monkeypatch):
     asked = []
-    client = types.SimpleNamespace(connect=lambda url, **how: asked.append((url, how)) or "the connection")
+
+    async def connect(url, **how):
+        asked.append((url, how))
+        return "the connection"
+
     monkeypatch.setitem(sys.modules, "websockets", types.ModuleType("websockets"))
-    monkeypatch.setitem(sys.modules, "websockets.sync", types.ModuleType("websockets.sync"))
-    monkeypatch.setitem(sys.modules, "websockets.sync.client", client)
-    assert gateway.dial("wss://worker.example", {"Modal-Key": "wk"}) == "the connection"
+    monkeypatch.setitem(sys.modules, "websockets.asyncio", types.ModuleType("websockets.asyncio"))
+    monkeypatch.setitem(sys.modules, "websockets.asyncio.client", types.SimpleNamespace(connect=connect))
+    assert asyncio.run(gateway.dial("wss://worker.example", {"Modal-Key": "wk"})) == "the connection"
     how = {"additional_headers": {"Modal-Key": "wk"}, "compression": None, "open_timeout": 5.0, "close_timeout": 1.0}
     assert asked == [("wss://worker.example", how)]  # 5 s for the handshake and 1 s for the close (spec 07)
 
@@ -562,3 +559,157 @@ async def test_a_token_of_the_worker_reaches_the_browser_with_its_text(monkeypat
 
     assert kinds(events) == "aR..TCc"
     assert told(events)[1] == {"type": "token", "frame": 1, "id": 102, "kind": "content", "text": "<102>"}
+
+
+class Timed(Browser):
+    """A browser that notes when each event of the relay reached it."""
+
+    async def send(self, event):
+        await super().send(event)
+        self.times = [*getattr(self, "times", []), now()]
+
+
+class Way:
+    """The front of the relay with `gateway.forward` as its conversation, on the desk of the tests of the relay:
+    the way to a worker around `engine`, on which a message takes `delay` seconds in either direction."""
+
+    def __init__(self, monkeypatch, engine, delay=0.0, seconds=180.0):
+        self.worker, self.desk, self.delay, self.dialled = Worker(engine), Desk(seconds), delay, []
+        monkeypatch.setattr(gateway, "dial", self.dial)
+        self.app = relay_app(
+            gateway.forward("wss://worker.example", {"Modal-Key": "wk-made-up"}),
+            origins={ORIGIN},
+            redeem=self.desk.redeem,
+            slot_epoch=lambda: self.desk.epoch,
+            ended=self.ended,
+        )
+
+    async def dial(self, url, headers):
+        self.dialled.append((url, headers))
+        return self.worker.connect(self.delay)
+
+    def ended(self, *told):
+        # With what the ledger hears: whether the connection to the worker was closed by then.
+        self.desk.ended.append((*told, [link.closed for link in self.worker.links]))
+
+
+@fake_clock
+async def test_a_slow_way_to_the_worker_delays_a_session_and_does_not_make_its_input_stale(monkeypatch):
+    engine = Spy()
+    way = Way(monkeypatch, engine, delay=0.15)  # a round trip of 300 ms: more than three frames
+    browser = Timed(way.app)
+    browser.hello()
+    await asyncio.sleep(0.3)  # a browser sends its first packet when it has `ready`
+    sent = np.concatenate([mic(*[True] * 25), mic(True)[:PACKET]])  # 2 s and the first packet of another frame
+    await browser.speak(sent)
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    assert kinds(events) == "aR" + 25 * "." + "Cc" and told(events)[-1] == {"type": "closed", "reason": "end"}
+    assert way.dialled == [("wss://worker.example", {"Modal-Key": "wk-made-up"})]
+    # The worker was told the epoch of the lease and the seconds that were left when the gateway reached it.
+    assert engine.seeds == [7] and told(events)[0]["deadline"] == 180.0
+    # Every frame is read by the engine 150 ms after the browser sent its last packet, and its audio reaches the
+    # browser 150 ms after that: the session runs 300 ms behind, frame after frame, and nothing is lost.
+    assert engine.times == pytest.approx([0.3 + 0.06 + 0.15 + 0.08 * k for k in range(25)])
+    assert browser.times[2:27] == pytest.approx([0.3 + 0.06 + 0.3 + 0.08 * k for k in range(25)])
+    assert np.array_equal(np.concatenate(engine.heard), sent[: 25 * 1920] / 32768)
+    assert way.desk.ended == [("lease-1", "end", pytest.approx(0.3 + 2.02 + 0.3), [True])]
+
+
+@fake_clock
+async def test_the_reason_of_the_worker_is_told_once_and_the_connection_to_it_is_closed_first(monkeypatch):
+    way = Way(monkeypatch, Spy())
+    browser = Browser(way.app)
+    browser.hello()
+    await browser.speak(mic(True))
+    browser.binary(pack_audio(MIC, 9, 9 * PACKET, mic(True)[:PACKET]))  # a gap: the worker closes with `sequence`
+    events = await browser.closed()
+
+    assert kinds(events) == "aR.Cc" and told(events)[-1] == {"type": "closed", "reason": "sequence"}
+    assert way.desk.ended == [("lease-1", "sequence", pytest.approx(0.08), [True])]
+    await asyncio.sleep(1)
+    assert way.worker.links[0].app.done()  # nothing keeps the worker awake
+
+
+@fake_clock
+async def test_a_browser_that_leaves_closes_the_connection_to_the_worker_at_once(monkeypatch):
+    way = Way(monkeypatch, Spy(), delay=0.15)
+    browser = Browser(way.app)
+    browser.hello()
+    await asyncio.sleep(0.3)
+    await browser.speak(mic(True, True))
+    browser.inbox.put_nowait({"type": "websocket.disconnect", "code": 1001})
+    events = await browser.closed()
+
+    assert kinds(events) == "aR" and now() == pytest.approx(0.46)  # nobody is left to tell, and nothing is waited for
+    assert way.desk.ended == [("lease-1", "disconnect", pytest.approx(0.46), [True])]
+    await asyncio.sleep(1)
+    assert way.worker.links[0].app.done()  # nothing keeps the worker awake
+
+
+@fake_clock
+async def test_a_send_that_fails_because_the_browser_has_gone_ends_the_forwarded_session(monkeypatch):
+    way = Way(monkeypatch, Spy())
+    browser = Browser(way.app)
+    browser.hello()
+    await browser.speak(mic(True))
+    browser.gone = True
+    await browser.speak(mic(True, seed=1))
+    events = await browser.closed()
+
+    assert kinds(events) == "aR."  # the audio of the second frame is the `send` that fails
+    assert way.desk.ended == [("lease-1", "disconnect", pytest.approx(0.14), [True])]
+
+
+@fake_clock
+async def test_a_worker_that_goes_without_a_reason_closes_the_session_with_engine(monkeypatch, caplog):
+    way = Way(monkeypatch, Spy())
+
+    async def breaks(scope, receive, send):  # a server closes the connection when its app has failed
+        await receive()
+        await send({"type": "websocket.accept"})
+        await receive()
+        await send({"type": "websocket.send", "text": pack_control("ready")})
+        await asyncio.sleep(0.5)
+
+    way.worker.app = breaks
+    browser = Browser(way.app)
+    browser.hello()
+    await browser.speak(mic(*[True] * 10))  # the packets after 0.5 s find no worker
+    events = await browser.closed()
+
+    assert kinds(events) == "aRCc" and told(events)[-1] == {"type": "closed", "reason": "engine"}
+    assert way.desk.ended == [("lease-1", "engine", pytest.approx(0.5), [True])]
+    assert [record.getMessage() for record in caplog.records] == ["the worker is gone: ConnectionError"]
+
+
+@fake_clock
+async def test_the_gateway_ends_a_forwarded_session_at_the_deadline_of_its_grant(monkeypatch):
+    engine = Spy()
+    way = Way(monkeypatch, engine, seconds=2.0)
+    browser = Browser(way.app)
+    browser.hello()
+    await browser.speak(mic(*[True] * 30))  # 2.4 s
+    events = await browser.closed()
+
+    assert kinds(events) == "aR" + "." * 25 + "Cc" and told(events)[-1] == {"type": "closed", "reason": "deadline"}
+    assert told(events)[0]["deadline"] == 2.0
+    assert way.desk.ended == [("lease-1", "deadline", pytest.approx(2.0), [True])]
+    await asyncio.sleep(1)
+    assert way.worker.links[0].app.done() and len(engine.heard) == 25  # the worker heard nothing after the deadline
+
+
+@fake_clock
+async def test_a_browser_that_has_stopped_reading_does_not_hold_up_the_way_to_the_worker(monkeypatch):
+    engine = Spy()
+    way = Way(monkeypatch, engine, seconds=2.0)
+    browser = Browser(way.app)
+    browser.hello()
+    await browser.speak(mic(*[True] * 6))
+    browser.reads = False  # from 0.48 on, a `send` of the gateway takes an hour
+    await browser.speak(mic(*[True] * 24, seed=1))
+    await browser.closed()
+
+    assert len(engine.heard) == 25  # the worker went on hearing the browser until the deadline
+    assert way.desk.ended == [("lease-1", "deadline", pytest.approx(2.0), [True])]

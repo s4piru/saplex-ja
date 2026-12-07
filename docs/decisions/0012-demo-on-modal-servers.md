@@ -46,3 +46,6 @@
 ## Status
 
 Built on 2026-12-03 (M1b-05). The owner accepts or rejects it with the first deployment.
+Amended on 2026-12-07 by `0061-relay-beside-the-engine.md`: the conversation of the relay runs in the worker, the
+gateway passes its messages on without a round trip per frame, and the relay calls the ledger in threads. The two
+Servers, the Proxy Token and the one process of admission and the front of the relay stand.

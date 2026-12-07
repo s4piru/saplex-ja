@@ -10,6 +10,7 @@ import functools
 import inspect
 import json
 import selectors
+import threading
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
@@ -19,7 +20,7 @@ import pytest
 from saplex.serve.engines.base import StepOut
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, MIC, pack_audio, pack_control, unpack_audio
-from saplex.serve.relay import Grant, relay_app
+from saplex.serve.relay import Grant, conversation, relay_app
 
 SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md"
 ORIGIN = "https://demo.example"
@@ -135,9 +136,7 @@ class Scripted:
 
 def relay(engine, desk, token_text=str):
     return relay_app(
-        engine,
-        revision="r1",
-        token_text=token_text,
+        conversation(engine, "r1", token_text),
         origins={ORIGIN},
         redeem=desk.redeem,
         slot_epoch=lambda: desk.epoch,
@@ -795,3 +794,126 @@ async def test_the_ledger_hears_of_a_session_that_the_relay_itself_fails():
         await browser.closed()
 
     assert desk.ended == [("lease-1", "error", pytest.approx(0.12))]
+
+
+def front(converse, desk):
+    """The relay around a conversation of the test."""
+    return relay_app(
+        converse,
+        origins={ORIGIN},
+        redeem=desk.redeem,
+        slot_epoch=lambda: desk.epoch,
+        ended=lambda *told: desk.ended.append(told),
+    )
+
+
+@pytest.mark.parametrize(
+    ("ends", "reason", "seen"),
+    [
+        ("silence", "silence", "aTCc"),  # whatever the conversation returns is the reason
+        ("disconnect", "disconnect", "aT"),  # the browser has left: nobody is left to tell
+        (OSError("the browser has gone"), "disconnect", "aT"),
+        (KeyError("a bug"), "error", "aT"),
+    ],
+)
+@fake_clock
+async def test_the_front_hands_a_session_to_its_conversation_and_reports_how_it_ended(ends, reason, seen):
+    desk, held = Desk(seconds=5.0), []
+
+    async def converse(grant, began, receive, send):
+        held.append((grant, began))
+        await send({"type": "websocket.send", "text": pack_control("token", frame=0, id=1, kind="content", text="a")})
+        assert await receive() == {"type": "websocket.receive", "bytes": None, "text": "the next message"}
+        await asyncio.sleep(1.5)
+        if isinstance(ends, Exception):
+            raise ends
+        return ends
+
+    browser = Browser(front(converse, desk))
+    await asyncio.sleep(2)
+    browser.hello()
+    browser.text("the next message")  # the front reads `hello` and nothing after it
+    if reason == "error":
+        with pytest.raises(KeyError):
+            await browser.closed()
+    else:
+        await browser.closed()
+
+    assert held == [(Grant("lease-1", 7, 5.0), 2.0)]  # the session began when the ticket was redeemed
+    assert kinds(browser.events) == seen
+    assert told(browser.events)[1:] == ([{"type": "closed", "reason": reason}] if seen.endswith("Cc") else [])
+    assert desk.ended == [("lease-1", reason, 1.5)]
+
+
+@fake_clock
+async def test_the_front_ends_a_conversation_that_outlasts_the_seconds_of_its_grant():
+    desk, ended_at = Desk(seconds=5.0), []
+
+    async def converse(grant, began, receive, send):
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            ended_at.append(now())
+
+    browser = Browser(front(converse, desk))
+    browser.hello()
+    events = await browser.closed()
+
+    assert ended_at == [5.0] and kinds(events) == "aCc" and told(events) == [{"type": "closed", "reason": "deadline"}]
+    assert desk.ended == [("lease-1", "deadline", 5.0)]
+
+
+@fake_clock
+async def test_the_calls_of_the_ledger_run_in_a_thread_each_and_not_on_the_event_loop():
+    desk, threads = Desk(), []
+
+    def off_the_loop(call):
+        def run(*args):
+            threads.append(threading.get_ident())
+            return call(*args)
+
+        return run
+
+    app = relay_app(
+        conversation(Spy(), "r1", str),
+        origins={ORIGIN},
+        redeem=off_the_loop(desk.redeem),
+        slot_epoch=off_the_loop(lambda: desk.epoch),
+        ended=off_the_loop(lambda *told: desk.ended.append(told)),
+    )
+    browser = Browser(app)
+    browser.hello()
+    browser.text(pack_control("end"))
+    assert told(await browser.closed())[-1] == {"type": "closed", "reason": "end"}
+    assert len(threads) == 3 and threading.get_ident() not in threads and desk.ended == [("lease-1", "end", 0.0)]
+
+
+@fake_clock
+async def test_a_ledger_that_waits_for_its_store_does_not_hold_up_the_event_loop():
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))  # the loop goes on while a thread works
+    desk, answered = Desk(), threading.Event()
+
+    def redeem(ticket):
+        assert answered.wait(5)
+        return desk.redeem(ticket)
+
+    app = relay_app(
+        conversation(Spy(), "r1", str),
+        origins={ORIGIN},
+        redeem=redeem,
+        slot_epoch=lambda: desk.epoch,
+        ended=lambda *told: desk.ended.append(told),
+    )
+    waiting = Browser(app)
+    waiting.hello()
+    other = Browser(app)  # another connection is served meanwhile: its first message is not `hello`
+    other.text(pack_control("end"))
+    while not other.app.done():
+        await asyncio.sleep(0.001)
+    assert told(other.events) == [{"type": "closed", "reason": "protocol"}] and waiting.events == [ACCEPT]
+
+    answered.set()
+    waiting.text(pack_control("end"))
+    while not waiting.app.done():
+        await asyncio.sleep(0.001)
+    assert told(waiting.events)[-1] == {"type": "closed", "reason": "end"}

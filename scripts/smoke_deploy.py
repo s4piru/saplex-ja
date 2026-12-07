@@ -1,16 +1,18 @@
 """Check a deployment of the demo from outside (docs/reports/M1b-05-deploy.md says when, and what it costs).
 
-    python scripts/smoke_deploy.py worker <address of the worker> [--engine llm-jp-moshi-v1]
+    python scripts/smoke_deploy.py worker <address of the worker>
     python scripts/smoke_deploy.py visit <address of the gateway> --origin <origin of the page>
 
 `worker` needs the proxy token in SAPLEX_WORKER_KEY and SAPLEX_WORKER_SECRET, the `modal` command of the profile
 that deployed, and a worker without a container (4 minutes after its last request). It checks that a request and a
 WebSocket handshake without the token are refused with 401 and start no container, measures the cold start with
-the token, and holds a conversation of 4 s over the WebSocket of the relay.
+the token, and holds a conversation of 4 s with the worker as the gateway does.
 
 `visit` needs the connection string of the ledger in SAPLEX_LEDGER_DSN and an open admission. It is one visitor:
 it asks for a session, waits for its ticket, speaks a tone for 160 s in real time, ends the session, and reads in
 the ledger that the lease is settled. Before it speaks it measures what a transaction of the ledger costs a poll.
+
+Both say how long after the end of a frame of the tone its answer came: the time of the way there and back.
 
 A line begins with `ok` or `FAIL`, and the status of the command is 1 if any check failed. No secret, ticket or
 session ID is printed. The packages of the extra `serve` are needed.
@@ -30,12 +32,10 @@ from urllib.request import Request, urlopen
 import numpy as np
 
 from saplex.serve import gateway, store
-from saplex.serve.engines.remote import RemoteEngine
 from saplex.serve.protocol import MIC, MIC_SAMPLES, SAMPLE_RATE, VERSION, pack_audio, pack_control, unpack_audio
 
 APP = "saplex-demo"
-FRAME = 1920  # samples of a frame of either engine
-STEPS = 50  # frames of the conversation with the worker: 4 s
+WORKER_S = 4.0  # the conversation with the worker
 QUIET_S = 20  # between the refused requests and the second look at the containers
 START_S = 600  # a worker or a session that is not ready by then has failed
 DUMMY = "XXXX.DUMMY.TOKEN.XXXX"  # the token that the test keys of Turnstile accept and a real key refuses
@@ -70,12 +70,25 @@ def ask(method: str, url: str, headers: dict, body=None):
         return status, None
 
 
+def dial(url: str, headers: dict):
+    """Return a new WebSocket connection, with the waits of the gateway for its handshake and its close."""
+    from websockets.sync.client import connect
+
+    return connect(
+        url,
+        additional_headers=headers,
+        compression=None,
+        open_timeout=gateway.DIAL_S,
+        close_timeout=gateway.HANGUP_S,
+    )
+
+
 def handshake(url: str) -> int:
     """Return the status with which a WebSocket handshake without a token is refused, or 101 if it is accepted."""
     from websockets.exceptions import InvalidStatus
 
     try:
-        gateway.dial(url, {}).close()
+        dial(url, {}).close()
     except InvalidStatus as error:
         return error.response.status_code
     return 101
@@ -87,7 +100,7 @@ def containers() -> set:
     return {row["container_id"] for row in json.loads(listed.stdout) if row["app_name"] == APP}
 
 
-def worker(url: str, engine: str) -> list:
+def worker(url: str) -> list:
     token = gateway.proxy_token(os.environ)
     before = containers()
     status = ask("GET", url, {})[0]
@@ -111,45 +124,47 @@ def worker(url: str, engine: str) -> list:
         print(f"      cold start: {time.monotonic() - began:.1f} s from that request to the first 200")
     ok.append(cold)
 
-    remote, took, loud = RemoteEngine(lambda: gateway.dial(url.replace("http", "ws", 1), token), engine, FRAME), [], 0
     try:
-        remote.start(0)
-        for step in range(STEPS):
-            at = time.monotonic()
-            out = remote.step(tone(step * FRAME, FRAME).astype(np.float32) / 32768)
-            took.append(1000 * (time.monotonic() - at))
-            loud += bool(np.abs(out.pcm).max() > 1 / 32)
-        remote.close()
+        socket = dial(url.replace("http", "ws", 1), token)
+        # What the gateway says first (docs/spec/07-serving.md, "Worker link"): the seed, and the seconds left.
+        found = summary(converse(socket, json.dumps({"epoch": 0, "seconds": 60.0}), WORKER_S))
+        socket.close()
     except Exception as error:  # whatever the client or the proxy raises: the line names it
         ok.append(check(False, f"a conversation over a WebSocket with the token: {type(error).__name__}: {error}"))
-    else:
-        text = f"median {statistics.median(took):.1f} ms, slowest {max(took):.1f} ms, {loud} answered with sound"
-        ok.append(check(True, f"a conversation over a WebSocket with the token: {STEPS} steps, {text}"))
+        return ok
+    engine = found["ready"] and f"{found['ready']['engine']} {found['ready']['revision']}"
+    ok.append(check(found["ready"], f"the worker is ready with the engine {engine} after {found['ready_s']:.2f} s"))
+    ok.append(check(found["seconds"] >= WORKER_S - 1, f"{WORKER_S:.0f} s of a tone went up and {heard(found)}"))
+    ok.append(check(found["reason"] == "end", f"the worker closed the conversation with the reason {found['reason']}"))
     return ok
 
 
-def converse(socket, ticket: str, seconds: float) -> list:
-    """Hold one session on the connection `socket` to the relay and return every message that the relay sent.
+def converse(socket, first: str, seconds: float) -> list:
+    """Hold one session on the connection `socket` and return every message that came, each with the seconds
+    since `first` was sent.
 
-    Say `hello`, wait for `ready`, send a tone in packets of 20 ms, each at its time, for `seconds`, and say `end`.
-    The session is over when the relay says `closed` or closes the connection.
+    Say `first` (the `hello` of a browser to the relay, or what the gateway says to the worker), wait for `ready`,
+    send a tone in packets of 20 ms, each at its time, for `seconds`, and say `end`. The session is over when the
+    other end says `closed` or closes the connection.
     """
     from websockets.exceptions import ConnectionClosed
 
-    heard = []
+    heard, sent = [], time.monotonic()
 
-    def listen(wait: float) -> bool:  # until nothing comes for `wait` seconds; True when the relay has said `closed`
+    def listen(wait: float) -> bool:  # until nothing comes for `wait` seconds; True when `closed` has come
         try:
-            while not (heard and isinstance(heard[-1], str) and json.loads(heard[-1])["type"] == "closed"):
-                heard.append(socket.recv(wait))
+            while not (heard and isinstance(heard[-1][1], str) and json.loads(heard[-1][1])["type"] == "closed"):
+                message = socket.recv(wait)
+                heard.append((time.monotonic() - sent, message))
         except TimeoutError:
             return False
         return True
 
     try:
-        socket.send(pack_control("hello", v=VERSION, ticket=ticket))
-        heard.append(socket.recv(10))  # `ready`: the relay has reached the worker and started a conversation
+        socket.send(first)
+        message = socket.recv(10)  # `ready`: the worker has started a conversation
         began = time.monotonic()
+        heard.append((began - sent, message))
         for seq in range(round(seconds * SAMPLE_RATE / MIC_SAMPLES)):
             time.sleep(max(0.0, began + seq * MIC_SAMPLES / SAMPLE_RATE - time.monotonic()))
             socket.send(pack_audio(MIC, seq, seq * MIC_SAMPLES, tone(seq * MIC_SAMPLES, MIC_SAMPLES)))
@@ -159,23 +174,40 @@ def converse(socket, ticket: str, seconds: float) -> list:
         listen(10)
     except ConnectionClosed:
         try:
-            listen(0)  # what the relay said before it closed
+            listen(0)  # what was said before the connection closed
         except ConnectionClosed:
             pass
     return heard
 
 
 def summary(heard: list) -> dict:
-    """What the relay sent in a session: its `ready`, the audio, the tokens, and the reason of its `closed`."""
-    packets = [unpack_audio(message)[3] for message in heard if isinstance(message, bytes)]
-    told = [json.loads(message) for message in heard if isinstance(message, str)]
+    """What came in a session that `converse` held: its `ready` and the seconds until it, the audio, the tokens,
+    the reason of its `closed`, and `late_ms`: for each agent packet, how long after the end of its frame of the
+    tone it came (the tone starts with `ready`, and the last packet of a frame is sent 20 ms before the frame ends).
+    """
+    packets = [(at, *unpack_audio(message)[2:]) for at, message in heard if isinstance(message, bytes)]
+    told = [(at, json.loads(message)) for at, message in heard if isinstance(message, str)]
+    ready_s, ready = next(((at, message) for at, message in told if message["type"] == "ready"), (0.0, None))
     return {
-        "ready": next((message for message in told if message["type"] == "ready"), None),
-        "seconds": sum(map(len, packets)) / SAMPLE_RATE,
-        "loud": sum(int(np.abs(packet.astype(np.int32)).max()) > 1024 for packet in packets),
-        "tokens": sum(message["type"] == "token" for message in told),
-        "reason": told[-1]["reason"] if told and told[-1]["type"] == "closed" else None,
+        "ready": ready,
+        "ready_s": ready_s,
+        "seconds": sum(len(pcm) for _, _, pcm in packets) / SAMPLE_RATE,
+        "loud": sum(int(np.abs(pcm.astype(np.int32)).max()) > 1024 for _, _, pcm in packets),
+        "tokens": sum(message["type"] == "token" for _, message in told),
+        "late_ms": [1000 * (at - ready_s - (first + len(pcm)) / SAMPLE_RATE) for at, first, pcm in packets],
+        "reason": told[-1][1]["reason"] if told and told[-1][1]["type"] == "closed" else None,
     }
+
+
+def heard(found: dict) -> str:
+    """The audio of a summary as text."""
+    late = found["late_ms"]
+    text = f"{found['seconds']:.1f} s of audio came back, {found['loud']} packets with sound, {found['tokens']} tokens"
+    if late:
+        text += (
+            f"; a packet came {statistics.median(late):.0f} ms after its frame (median), the latest {max(late):.0f} ms"
+        )
+    return text
 
 
 def hold_up(url: str, headers: dict) -> float:
@@ -221,13 +253,12 @@ def visit(url: str, origin: str, bot: str, seconds: float) -> list:
     print(f"      ready at {time.monotonic() - began:.1f} s")
     print(f"      a transaction of the ledger adds {hold_up(url, headers):.1f} ms to a poll")
 
-    socket = gateway.dial(url.replace("http", "ws", 1) + "/ws", {"Origin": origin})
-    found = summary(converse(socket, session["ticket"], seconds))
+    socket = dial(url.replace("http", "ws", 1) + "/ws", {"Origin": origin})
+    found = summary(converse(socket, pack_control("hello", v=VERSION, ticket=session["ticket"]), seconds))
     socket.close()
     engine = found["ready"] and f"{found['ready']['engine']} {found['ready']['revision']}"
-    ok = [check(found["ready"], f"the relay is ready with the engine {engine}")]
-    text = f"{found['seconds']:.1f} s of audio came back, {found['loud']} packets with sound, {found['tokens']} tokens"
-    ok.append(check(found["seconds"] >= seconds - 1, f"{seconds:.0f} s of a tone went up and {text}"))
+    ok = [check(found["ready"], f"the relay is ready with the engine {engine} after {found['ready_s']:.2f} s")]
+    ok.append(check(found["seconds"] >= seconds - 1, f"{seconds:.0f} s of a tone went up and {heard(found)}"))
     ok.append(check(found["reason"] == "end", f"the relay closed the session with the reason {found['reason']}"))
 
     status, session = ask("GET", poll, headers)
@@ -250,7 +281,6 @@ def main(argv=None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("worker", help="refused without a proxy token, the cold start, a conversation")
     command.add_argument("url", help="the address of the worker, as `modal deploy` printed it")
-    command.add_argument("--engine", default="fake", help="the name of the engine that the worker runs")
     command = commands.add_parser("visit", help="one session through the gateway, and its lease in the ledger")
     command.add_argument("url", help="the address of the gateway")
     command.add_argument("--origin", required=True, help="an origin that the gateway allows")
@@ -258,7 +288,7 @@ def main(argv=None) -> int:
     command.add_argument("--seconds", type=float, default=160, help="how long to speak (default: 160)")
     args = parser.parse_args(argv)
     url = args.url.rstrip("/")
-    ok = worker(url, args.engine) if args.command == "worker" else visit(url, args.origin, args.bot, args.seconds)
+    ok = worker(url) if args.command == "worker" else visit(url, args.origin, args.bot, args.seconds)
     return 0 if all(ok) else 1
 
 

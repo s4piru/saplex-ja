@@ -1,5 +1,6 @@
-"""The gateway: admission and the relay behind one address, built from the settings of a deployment
-(docs/spec/07-serving.md, section "Deployment").
+"""The gateway: admission and the front of the relay behind one address, built from the settings of a deployment
+(docs/spec/07-serving.md, section "Deployment"). The conversation of a session is held by the worker: `forward`
+passes its messages on.
 
 Nothing here imports the client of the provider: `saplex.serve.cloud_app` passes in what only the provider knows.
 A setting or a secret is read from the environment by its name, and no value of a secret is logged. A comment that
@@ -20,7 +21,6 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from saplex.serve.admission import MAX_BODY_BYTES, SESSION_S, TICKET_S, Admission
-from saplex.serve.engines.remote import START_S, STEP_S, RemoteEngine
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.relay import relay_app
 
@@ -46,20 +46,20 @@ TEARDOWN_S = 20  # and for its end: the provider billed 10 to 20 s more than a j
 SWEEP_S = 60.0  # between two sweeps of the ledger
 WARM_S = 2.0  # `warm` waits this long for the worker; the proxy answers at once while no container is ready
 BOT_S = 3.0  # and the bot check this long for its verdict
+DIAL_S = 5.0  # the handshake of a connection to the worker ends within this time
+HANGUP_S = 1.0  # and its close within this one
 SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 JST = timezone(timedelta(hours=9))  # Japan has no daylight saving time
 
 log = logging.getLogger(__name__)
 
 
-def build(environ, db, worker: str, engine, revision: str, usd_per_second: Fraction, cold_s: float):
+def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
     """Return the ASGI app of the gateway of a deployment.
 
     environ         the environment: the settings and the secrets named above
     db              the store of the ledger, a DB-API connection
     worker          the address of the worker, which opens only to the proxy token of the secrets
-    engine          the engine that the worker runs: its `name` and its `frame_samples` are read
-    revision        the revision of its weights
     usd_per_second  the price of the host of the worker
     cold_s          the seconds that the worker may take to start: a lease has them, the 60 s of a ticket and the
                     180 s of a session
@@ -91,7 +91,6 @@ def build(environ, db, worker: str, engine, revision: str, usd_per_second: Fract
     # Limit: 60 GPU-minutes a day, as cents at the price of the host of the worker.
     limits = Limits(day_cents=math.ceil(360_000 * usd_per_second), lease_seconds=cold_s + TICKET_S + SESSION_S)
     ledger = _Serial(Ledger(db, limits))
-    remote = RemoteEngine(lambda: dial(worker.replace("http", "ws", 1), token), engine.name, engine.frame_samples)
     admission = Admission(
         ledger,
         key=environ["SAPLEX_TICKET_KEY"].encode(),
@@ -103,21 +102,12 @@ def build(environ, db, worker: str, engine, revision: str, usd_per_second: Fract
         warm=warm,
         now=now,
     )
-
-    def ended(lease: str, reason: str, seconds: float) -> None:
-        try:
-            remote.close()  # first: a connection that stays open keeps the worker, and its bill, running
-        finally:
-            admission.ended(lease, reason, seconds)
-
     relay = relay_app(
-        remote,
-        revision=revision,
-        token_text=remote.token_text,
+        forward(worker.replace("http", "ws", 1), token),
         origins=origins,
         redeem=admission.redeem,
         slot_epoch=ledger.slot_epoch,
-        ended=ended,
+        ended=admission.ended,
     )
     return route(admission, relay, lambda: ledger.reap(now()), environ["SAPLEX_CLIENT_HEADER"].lower().encode())
 
@@ -129,6 +119,69 @@ def proxy_token(environ) -> dict:
     if [key] != key.split() or [secret] != secret.split():
         raise ValueError("SAPLEX_WORKER_KEY or SAPLEX_WORKER_SECRET is empty or has white space in it")
     return {"Modal-Key": key, "Modal-Secret": secret}
+
+
+def forward(url: str, headers: dict):
+    """Return `converse` of `relay_app` for the worker at `url`: one connection to it per session, opened with
+    `headers` (docs/spec/07-serving.md, section "Worker link").
+
+    The worker is told what the ticket grants and holds the conversation. From then on the messages of the browser
+    go to the worker and those of the worker to the browser, each way as they come: neither waits for the other,
+    so the time of the way to the worker delays a session and does not pace it. The reason of the session is the
+    one of the `closed` of the worker; `engine` if the worker is not reached or goes without one.
+    """
+
+    async def converse(grant, began, receive, send) -> str:
+        try:
+            worker = await dial(url, headers)
+        except Exception as error:  # whatever the client raises: a refusal of the proxy, no route, no answer in time
+            log.warning("the worker is not reached: %s", type(error).__name__)  # the name only: no address, no key
+            return "engine"
+        left = began + grant.seconds - asyncio.get_running_loop().time()
+        up = asyncio.ensure_future(_up(worker, json.dumps({"epoch": grant.epoch, "seconds": left}), receive))
+        down = asyncio.ensure_future(_down(worker, send))
+        try:
+            await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
+            if down.done():
+                return down.result()
+            return up.result() or await down
+        finally:
+            up.cancel()
+            down.cancel()
+            await worker.close()  # at once: a connection that stays open keeps the worker, and its bill, running
+
+    return converse
+
+
+async def _up(worker, granted: str, receive) -> str | None:
+    """Send `granted` to the worker, and then every message of the browser. Return `disconnect` when the browser
+    has left, or None when the worker takes no more: `_down` then finds the reason."""
+    data = granted
+    while True:
+        try:
+            await worker.send(data)
+        except Exception:
+            return None
+        message = await receive()
+        if message["type"] != "websocket.receive":
+            return "disconnect"
+        data = message["text"] if message.get("bytes") is None else message["bytes"]
+
+
+async def _down(worker, send) -> str:
+    """Send every message of the worker to the browser until the worker says `closed`, and return its reason."""
+    while True:
+        try:
+            data = await worker.recv()
+        except Exception as error:  # the connection ended without `closed`: the worker or the way to it broke
+            log.warning("the worker is gone: %s", type(error).__name__)
+            return "engine"
+        if isinstance(data, bytes):
+            await send({"type": "websocket.send", "bytes": data})
+        elif (told := json.loads(data))["type"] == "closed":
+            return told["reason"]
+        else:
+            await send({"type": "websocket.send", "text": data})
 
 
 class _Serial:
@@ -153,7 +206,8 @@ def route(admission, relay, reap, client_header: bytes):
     """Return the ASGI app of the gateway: an HTTP request goes to `admission`, a WebSocket at /ws to `relay`.
 
     `admission` answers each request in a thread and `reap` runs in one: what they wait for (the store, the bot
-    check, the worker) does not hold up the event loop, on which the relay paces a conversation.
+    check, the worker) does not hold up the event loop, on which the relay passes the messages of a conversation
+    on.
 
     reap           settles the leases past their deadline; called once a minute while the server runs
     client_header  the header, in lower case, whose last entry is the address of the visitor as the proxy of the
@@ -240,8 +294,8 @@ def turnstile(secret: str):
     return bot_check
 
 
-def dial(url: str, headers: dict):
+async def dial(url: str, headers: dict):
     """Return a new WebSocket connection to the worker. websockets comes with the extra `serve`."""
-    from websockets.sync.client import connect
+    from websockets.asyncio.client import connect
 
-    return connect(url, additional_headers=headers, compression=None, open_timeout=START_S, close_timeout=STEP_S)
+    return await connect(url, additional_headers=headers, compression=None, open_timeout=DIAL_S, close_timeout=HANGUP_S)

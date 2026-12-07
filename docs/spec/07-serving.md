@@ -7,8 +7,8 @@
 | Static site | CDN | explanation, consent, local microphone check, sample gallery; works with zero GPUs |
 | Admission | CPU | bot check, per-visitor quota, queue, the single slot, budget reservation, ticket |
 | Ledger | transactional store | reservations, leases, settlement, daily and monthly totals |
-| Relay | CPU | validates ticket, Origin and lease epoch; forwards audio both ways; enforces pacing and deadlines |
-| GPU worker | GPU, not public | one engine, one conversation at a time; requires a proxy auth token |
+| Relay | CPU, and the GPU worker for the conversation | validates ticket, Origin and lease epoch; forwards audio both ways; enforces pacing and deadlines |
+| GPU worker | GPU, not public | one engine, one conversation at a time, paced beside the engine ("Worker link"); requires a proxy auth token |
 
 ## Admission sequence
 
@@ -272,7 +272,7 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 | `stale` | input is still unread 400 ms after it was due (see Pacing) |
 | `protocol` | a message has no place: a first message other than `hello` of version 1, or later anything but a mic packet of 480 samples and `end` |
 | `ticket` | no message came within the 10 s of step 2, the ticket is unknown, expired or used, or its lease has lost the slot |
-| `engine` | `start` or `step` of the engine raised |
+| `engine` | `start` or `step` of the engine raised, or the worker was not reached or went without a reason ("Worker link") |
 
 ### Pacing
 
@@ -290,12 +290,18 @@ sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pac
   late is read equally late until the session ends.
 - **Bounded buffer.** Unread input waits in a ring of 400 ms and one packet (10 080 samples). A browser that sends
   faster than real time moves `origin` back, so its input is stale as soon as more than 400 ms are unread.
+- **Where the clock is read.** In a deployment the conversation is paced in the worker ("Worker link"), and
+  `arrival` is the arrival there. The time of the way from the gateway to the worker delays every packet alike, so
+  it is not counted: a session over a slow way runs late by the way there and back and is not stale. What varies
+  on that way counts as what varies in the network of the browser does.
 
 ## Relay interface
 
-`saplex.serve.relay` is an ASGI app for WebSocket connections and needs no web framework. Admission and the ledger
-reach it only through the arguments below: the tests of the relay pass small fakes, and the real ones are
-`Admission.redeem`, `Ledger.slot_epoch` and `Admission.ended` (see "Admission interface").
+`saplex.serve.relay` is an ASGI app for WebSocket connections and needs no web framework. `relay_app` is the front
+of a session (steps 1 to 3 of "A connection", the cap of the session and the close) and takes the conversation
+(steps 4 and 5) as its first argument. Admission and the ledger reach it only through the other arguments: the
+tests of the relay pass small fakes, and the real ones are `Admission.redeem`, `Ledger.slot_epoch` and
+`Admission.ended` (see "Admission interface").
 
 ```python
 @dataclass(frozen=True)
@@ -308,19 +314,18 @@ class Grant:
 
 
 def relay_app(
-    engine: Engine,
+    converse: Callable[[Grant, float, Callable, Callable], Awaitable[str]],
     *,
-    revision: str,
-    token_text: Callable[[int], str],
     origins: Collection[str],
     redeem: Callable[[str], Grant | None],
     slot_epoch: Callable[[], int],
     ended: Callable[[str, str, float], None],
 ):
-    """Return the ASGI WebSocket app of the relay for `engine`, which the caller opens and closes.
+    """Return the ASGI WebSocket app of the relay: the front of every session, around its conversation.
 
-    revision    revision of the weights of the engine, shown on the page next to `engine.name`
-    token_text  the text of a token of the engine, for display
+    converse    holds the conversation of a grant: `await converse(grant, began, receive, send)` talks to the
+                browser through the ASGI callables of its connection from `ready` on, and returns why it ended
+                (a reason of `closed`, or `disconnect`). `began` is when the ticket was redeemed
     origins     the values of the Origin header that may connect
     redeem      takes a ticket out of use and returns its grant, or None if the ticket is unknown, expired or used
     slot_epoch  returns the epoch that the slot of the ledger has now
@@ -328,51 +333,60 @@ def relay_app(
     """
 ```
 
-- The relay calls, in this order: `redeem(ticket)`, `slot_epoch()`, `engine.start(grant.epoch)`, `engine.step`
-  once per frame, `ended(lease, reason, seconds)`. Only then does it tell the browser.
+- The relay calls, in this order: `redeem(ticket)`, `slot_epoch()`, `converse(grant, began, receive, send)`,
+  `ended(lease, reason, seconds)`. Only then does it tell the browser.
+- `conversation(engine, revision, token_text)` returns the `converse` of an engine of the same process, which the
+  caller opens and closes: `engine.start(grant.epoch)`, `ready`, `engine.step` once per frame, with the pacing
+  above. `revision` is the revision of the weights, shown on the page next to `engine.name`, and `token_text`
+  gives the text of a token for display. The worker of a deployment runs it, and the gateway passes
+  `saplex.serve.gateway.forward` to `relay_app` (see "Worker link").
 - `ended` is called exactly once for every grant whose epoch is the epoch of the slot, whatever ends the session.
   `reason` is a reason of `closed`, or `disconnect` (the browser went away) or `error` (the relay itself failed;
   the exception goes on to the server), and `seconds` counts from the redemption. A grant with another epoch
   starts nothing and `ended` does not hear of it: the ledger has given the slot to a later lease.
 - `Grant.seconds` is a duration, and every time of the relay is on the monotonic clock of the event loop: the
   relay never reads the wall clock, and a test runs it on a fake clock. Admission sets `seconds` to the cap of
-  180 s, or to what is left of the lease if that is less.
-- The callables and `engine.step` are plain functions that run on the event loop: while one of them runs, nothing
-  else in the process does, and a session cannot end before a step returns. The relay reads input and checks
-  `stale` and `silence` between its sends: while a send to the browser does not return (a browser that has
-  stopped reading), only the deadline ends the session. The engine of the deployment is `RemoteEngine` (see
-  "Worker link"); "Deployment" says where the app is mounted and how the server limits a message to 1024 bytes.
+  180 s, or to what is left of the lease if that is less. The relay ends `converse` when they are over, whatever
+  it is doing then.
+- `redeem`, `slot_epoch` and `ended` are plain functions, and each call runs in a thread of the event loop
+  (`asyncio.to_thread`): the loop goes on while the store of the ledger answers. `engine.step` of `conversation`
+  runs on the loop: while it runs, nothing else in that process does, and a conversation cannot end before a step
+  returns. The conversation reads input and checks `stale` and `silence` between its sends: while a send does not
+  return (a browser that has stopped reading), only the deadline ends the session. "Deployment" says where the
+  app is mounted and how the servers limit a message to 1024 bytes.
 
-## Worker link (relay <-> GPU worker)
+## Worker link (gateway <-> GPU worker)
 
-The model runs in the worker and the relay on a CPU (`docs/decisions/0012-demo-on-modal-servers.md`).
-`saplex.serve.engines.remote` holds both ends: `worker_app(engine, token_text)` is the ASGI app that the worker
-serves around its open engine, and `RemoteEngine(connect, name, frame_samples)` is that engine for the relay.
-`connect` returns a new connection to the worker (an object with `send`, `recv(timeout)` and `close`, as the
-WebSocket client of the deployment gives one).
+The model runs in the worker and the front of the relay in the gateway, on a CPU
+(`docs/decisions/0012-demo-on-modal-servers.md`). The conversation runs in the worker, beside the engine
+(`docs/decisions/0061-relay-beside-the-engine.md`): a frame of 80 ms then pays no way through a network before the
+engine reads it. `saplex.serve.worker.worker_app(engine, revision, token_text)` is the ASGI app that the worker
+serves around its open engine, and `saplex.serve.gateway.forward(url, headers)` is the `converse` of the gateway.
+One WebSocket connection is one conversation.
 
 | Direction | Message | Meaning |
 |---|---|---|
-| relay to worker | text `{"seed": n}` | a new conversation: `engine.start(n)` |
-| worker to relay | text `{"name": "...", "frame_samples": n}` | it has begun; the engine that the worker runs |
-| relay to worker | binary, `frame_samples` samples as float32 little-endian | one `engine.step` |
-| worker to relay | binary, in the same format | the audio of that step |
-| worker to relay | text `{"token": id or null, "kind": "...", "text": "..."}` | its token, and the text of the token for display |
+| gateway to worker | text `{"epoch": n, "seconds": s}`, once, first | what the ticket grants: the seed of `engine.start`, and the seconds of the session that are left |
+| gateway to worker | every message of the browser, as it came | wire protocol v1: mic packets and `end` |
+| worker to gateway | every message for the browser | wire protocol v1: `ready`, agent packets, `token`, and `closed` last |
 
-- **One connection, one conversation.** `RemoteEngine.start` ends the connection of the conversation before, opens
-  a new one and raises unless the worker names the engine and the frame that the relay was built for. The gateway
-  calls `RemoteEngine.close` when the relay reports the end of a session: an open connection would keep the worker
-  from scaling to zero.
-- **Exact.** The samples travel as the float32 that the engine reads and writes, so a remote engine gives bit for
-  bit what the engine gives in the same process (a test compares them).
-- **Bounded waits.** The relay waits 5 s for the handshake and for the start, and 1 s for the answer to a step. A
-  wait that runs out, a connection that the worker closed and an engine that raised in the worker all raise in
-  `start` or `step`, and the relay closes with `engine`.
+- **Two pumps.** The gateway opens the connection when a ticket is redeemed, says what it grants, and then passes
+  messages on in both directions, each as it comes: no direction waits for the other, and nothing is awaited per
+  frame. The worker holds the conversation as `conversation` does, with every limit of "A connection" and
+  "Pacing". Its `ready` says the seconds that were left when the grant arrived, so `deadline` is late by the time
+  of the way to the worker and back.
+- **Reason.** The session ends with the reason of the `closed` of the worker, which the gateway tells the browser
+  once, after it has closed the connection to the worker and told `ended`. `engine` if the worker is not reached
+  within 5 s or its connection ends without `closed`; `disconnect` when the browser leaves, also when it leaves
+  after `end` and before the `closed` of the worker has come; `deadline` is the gateway's. In each case the
+  gateway closes the connection to the worker at once (1 s for the close): an open connection would keep the
+  worker from scaling to zero.
 - **One at a time.** The worker holds one conversation: a second connection waits until the first has ended. It
-  ends a connection that is 190 s old, whatever the relay does, so nothing holds the GPU longer than a session.
+  ends a connection that is 190 s old with `deadline`, whatever the gateway does, so nothing holds the GPU longer
+  than a session. A first message that grants nothing fails the connection.
 - **Ready.** The worker answers any HTTP request with 200. Its server listens only when the engine is open, so the
   proxy of the provider answers for it until then, and `warm` reads 200 as ready.
-- Neither end logs or keeps a frame.
+- Neither end logs or keeps a frame. The gateway logs the class of an error of the connection, nothing else.
 
 ## Ledger
 
@@ -457,11 +471,10 @@ transaction when the server or the network has ended it. Which provider holds th
 
 ## Deployment
 
-`saplex.serve.gateway.build(environ, db, worker, engine, revision, usd_per_second, cold_s)` returns the ASGI app of
-the gateway: admission, the relay and the remote engine, wired as "Admission interface" and "Relay interface" say.
-It imports nothing of the provider. What only the provider knows is passed in: the store, the address of the
-worker, the engine that the worker runs with the revision of its weights, the price of the host of the worker, and
-the seconds that the worker may take to start.
+`saplex.serve.gateway.build(environ, db, worker, usd_per_second, cold_s)` returns the ASGI app of the gateway:
+admission, the front of the relay and the way to the worker, wired as "Admission interface", "Relay interface" and
+"Worker link" say. It imports nothing of the provider. What only the provider knows is passed in: the store, the
+address of the worker, the price of the host of the worker, and the seconds that the worker may take to start.
 
 A setting is read from the environment of the command that deploys and travels into the containers. A deployment
 that sets nothing runs the fake engine and admits nobody.
@@ -503,11 +516,10 @@ class of the driver's error, never a value.
 - **Bot check.** Turnstile: the token goes to its `siteverify` with the secret key, and nothing of the visitor
   with it. Anything but its yes within 3 s is a no.
 - **Sweep.** While the server of the gateway runs, it calls `Ledger.reap` once a minute (the ASGI lifespan).
-- **Threads.** The relay paces a conversation on the event loop of the server, and ends it with `stale` when the
-  loop is held up for 400 ms. So the gateway reads the body of an HTTP request on the loop and lets admission
-  answer it in a thread, and the sweep runs in one: the bot check, `warm` and their transactions of the ledger wait
-  there. The ledger is one connection and takes one call at a time. What the relay asks of it stays on the loop:
-  two calls when a ticket is redeemed and two when a session ends
+- **Threads.** The event loop of the gateway passes the messages of a conversation on, and nothing may hold it
+  up. So the gateway reads the body of an HTTP request on the loop and lets admission answer it in a thread, the
+  sweep runs in one, and so does every call of the relay to the ledger: the bot check, `warm` and the transactions
+  of the ledger wait there. The ledger is one connection and takes one call at a time
   (`docs/decisions/0012-demo-on-modal-servers.md`).
 
 `saplex.serve.cloud_app` is the Modal app `saplex-demo`, and the only module that imports the client of the
@@ -517,7 +529,7 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 
 | Server | Reached by | Host | Containers | Serves |
 |---|---|---|---|---|
-| `Worker` | a request with the proxy token; the proxy answers any other with 401 and starts nothing for it | of its engine. `fake`: 1 core, 1 GiB. `llm_jp_moshi`: an A10, 4 cores, 16 GiB, the model volume read-only | at most 1; it ends 180 s after its last request | `worker_app` around the engine |
+| `Worker` | a request with the proxy token; the proxy answers any other with 401 and starts nothing for it | of its engine. `fake`: 1 core, 1 GiB. `llm_jp_moshi`: an A10, 4 cores, 16 GiB, the model volume read-only | at most 1; it ends 180 s after its last request | `worker_app` around the engine, with the revision of its weights |
 | `Gateway` | anyone | 1 core, 1 GiB | at most 1 | `gateway.build` |
 
 - **Start of the worker.** It verifies the files of its model against `locks/models.json`
@@ -529,8 +541,9 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   same lease asks for, after the first one failed, is not covered.
 - **Start of the gateway.** It asks the provider for the address of `Worker` by name, reads the price of the host
   of the worker from the `locks/prices.json` of its image, and connects to the store.
-- **Server of the gateway.** It refuses a WebSocket message of more than 1024 bytes, and it writes no access log:
-  the path of a poll is the lease ID of a visitor.
+- **Servers.** Both refuse a WebSocket message of more than 1024 bytes: the gateway of a client, and the worker
+  of the gateway, which passes on what a client sent. They write no access log: the path of a poll is the lease
+  ID of a visitor.
 - **Images.** Debian with Python 3.12, the package, the directory `locks`, and pinned versions of what
   `pyproject.toml` declares: the extra `serve`, and for the worker of the baseline `moshi` and `torch`.
 - **Checks from outside.** `scripts/smoke_deploy.py worker <address>` and `scripts/smoke_deploy.py visit <address>`

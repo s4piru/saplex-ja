@@ -17,7 +17,6 @@ import pytest
 import smoke_deploy
 
 from saplex.serve import ledger
-from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, pack_audio, pack_control, unpack_audio
 
 WORKER, GATEWAY, ORIGIN = "https://worker.example", "https://gateway.example", "https://page.example"
@@ -61,33 +60,14 @@ def websockets(monkeypatch):
     monkeypatch.setitem(sys.modules, "websockets.exceptions", exceptions)
 
 
-class WorkerSocket:
-    """A connection to a worker of the fake engine: it answers as docs/spec/07-serving.md, "Worker link", says."""
-
-    def __init__(self):
-        self.engine, self.answers, self.closed = FakeEngine(), [], False
-
-    def send(self, data):
-        if isinstance(data, str):
-            self.engine.start(json.loads(data)["seed"])
-            self.answers.append(json.dumps({"name": "fake", "frame_samples": 1920}))
-        else:
-            out = self.engine.step(np.frombuffer(data, "<f4"))
-            self.answers += [out.pcm.astype("<f4").tobytes(), json.dumps({"token": None, "kind": "none", "text": ""})]
-
-    def recv(self, timeout):
-        return self.answers.pop(0)
-
-    def close(self):
-        self.closed = True
-
-
 class RelaySocket:
-    """A connection to a relay: `ready` for `hello`, a frame of the agent for every fourth mic packet, `closed` for
-    `end`. With `stale_after`, the relay closes the session itself when that many packets have come."""
+    """A connection to a relay, or to a worker as the gateway has one: `ready` for the first message, a frame of
+    the agent for every fourth mic packet, `closed` for `end`. With `stale_after`, the other end closes the session
+    itself when that many packets have come. An answer takes `way` seconds to come."""
 
-    def __init__(self, clock, stale_after=None):
-        self.clock, self.stale_after, self.sent, self.answers, self.times = clock, stale_after, [], [], []
+    def __init__(self, clock, stale_after=None, way=0.0):
+        self.clock, self.stale_after, self.way = clock, stale_after, way
+        self.sent, self.answers, self.times = [], [], []
 
     def send(self, data):
         if self.answers and self.answers[-1] is Closed:
@@ -96,9 +76,8 @@ class RelaySocket:
         self.times.append(self.clock.now)
         packets = sum(isinstance(message, bytes) for message in self.sent)
         if isinstance(data, str):
-            hello = json.loads(data)["type"] == "hello"
             ready = pack_control("ready", engine="fake", revision="none", frame_samples=1920, deadline=180.0)
-            self.answers.append(ready if hello else pack_control("closed", reason="end"))
+            self.answers.append(ready if len(self.sent) == 1 else pack_control("closed", reason="end"))
         elif packets == self.stale_after:
             self.answers += [pack_control("closed", reason="stale"), Closed]
         elif packets % 4 == 0:
@@ -110,6 +89,7 @@ class RelaySocket:
             raise TimeoutError
         if self.answers[0] is Closed:
             raise Closed
+        self.clock.sleep(self.way)
         return self.answers.pop(0)
 
     def close(self):
@@ -196,29 +176,40 @@ def test_containers_are_those_of_the_app_that_the_modal_command_lists(monkeypatc
     assert ran == [(["modal", "container", "list", "--json"], {"capture_output": True, "text": True, "check": True})]
 
 
-def test_a_handshake_is_the_status_of_its_refusal_or_101(monkeypatch):
-    socket = WorkerSocket()
+def test_dial_connects_with_the_headers_and_the_waits_of_the_gateway(monkeypatch):
+    asked = []
+    client = types.SimpleNamespace(connect=lambda url, **how: asked.append((url, how)) or "the connection")
+    monkeypatch.setitem(sys.modules, "websockets.sync", types.ModuleType("websockets.sync"))
+    monkeypatch.setitem(sys.modules, "websockets.sync.client", client)
+    assert smoke_deploy.dial("wss://worker.example", TOKEN) == "the connection"
+    how = {"additional_headers": TOKEN, "compression": None, "open_timeout": 5.0, "close_timeout": 1.0}
+    assert asked == [("wss://worker.example", how)]
+
+
+def test_a_handshake_is_the_status_of_its_refusal_or_101(monkeypatch, clock):
+    socket = RelaySocket(clock)
     dialled = []
-    monkeypatch.setattr(smoke_deploy.gateway, "dial", lambda url, headers: dialled.append((url, headers)) or socket)
-    assert smoke_deploy.handshake("wss://worker.example") == 101 and socket.closed
+    monkeypatch.setattr(smoke_deploy, "dial", lambda url, headers: dialled.append((url, headers)) or socket)
+    assert smoke_deploy.handshake("wss://worker.example") == 101 and socket.sent == ["closed by the script"]
     assert dialled == [("wss://worker.example", {})]  # no token
 
-    monkeypatch.setattr(smoke_deploy.gateway, "dial", lambda url, headers: (_ for _ in ()).throw(Refused(401)))
+    monkeypatch.setattr(smoke_deploy, "dial", lambda url, headers: (_ for _ in ()).throw(Refused(401)))
     assert smoke_deploy.handshake("wss://worker.example") == 401
 
 
 class Deployed:
     """A worker behind the proxy of the provider, as the script sees it: scripted answers, and what was asked."""
 
-    def __init__(self, monkeypatch, with_token=(503, 503, 200), without_token=401, handshake=401, started=()):
+    def __init__(self, monkeypatch, clock, with_token=(503, 503, 200), without_token=401, handshake=401, started=()):
         self.asked, self.dialled, self.with_token, self.without_token = [], [], list(with_token), without_token
+        self.socket = RelaySocket(clock, way=0.03)
         self.listed = [{"ta-gateway"}, {"ta-gateway", *started}]
         monkeypatch.setenv("SAPLEX_WORKER_KEY", TOKEN["Modal-Key"])
         monkeypatch.setenv("SAPLEX_WORKER_SECRET", TOKEN["Modal-Secret"])
         monkeypatch.setattr(smoke_deploy, "ask", self.ask)
         monkeypatch.setattr(smoke_deploy, "handshake", lambda url: self.asked.append(url) or handshake)
         monkeypatch.setattr(smoke_deploy, "containers", lambda: self.listed.pop(0))
-        monkeypatch.setattr(smoke_deploy.gateway, "dial", self.dial)
+        monkeypatch.setattr(smoke_deploy, "dial", self.dial)
 
     def ask(self, method, url, headers):
         self.asked.append((method, url, headers))
@@ -227,7 +218,7 @@ class Deployed:
 
     def dial(self, url, headers):
         self.dialled.append((url, headers))
-        return WorkerSocket()
+        return self.socket
 
 
 def lines(capsys):
@@ -235,22 +226,26 @@ def lines(capsys):
 
 
 def test_worker_checks_the_refusals_measures_the_cold_start_and_holds_a_conversation(monkeypatch, clock, capsys):
-    deployed = Deployed(monkeypatch)
-    assert smoke_deploy.worker(WORKER, "fake") == [True, True, True, True, True]
-    out = lines(capsys)
-    assert out[:5] == [
+    deployed = Deployed(monkeypatch, clock)
+    assert smoke_deploy.worker(WORKER) == [True, True, True, True, True, True, True]
+    assert lines(capsys) == [
         "ok    a request without a proxy token is answered with 401 (401: refused)",
         "ok    a WebSocket handshake without a proxy token is answered with 401",
         "ok    0 container(s) of saplex-demo started in the 20 s after these requests",
         "ok    the first request with the token is answered with 503 (503: no container)",
         "      cold start: 2.0 s from that request to the first 200",  # two polls, a second apart
+        "ok    the worker is ready with the engine fake none after 0.03 s",
+        "ok    4 s of a tone went up and 4.0 s of audio came back, 50 packets with sound, 0 tokens; "
+        "a packet came 10 ms after its frame (median), the latest 10 ms",
+        "ok    the worker closed the conversation with the reason end",
     ]
-    assert out[5].startswith("ok    a conversation over a WebSocket with the token: 50 steps, median 0.0 ms")
-    assert out[5].endswith("50 answered with sound") and len(out) == 6
     # The refusals are asked for without the token, before anything is asked with it; the conversation has it.
     assert deployed.asked == [("GET", WORKER, {}), "wss://worker.example", *3 * [("GET", WORKER, TOKEN)]]
-    assert deployed.dialled == [("wss://worker.example", TOKEN)] and clock.now == 22.0
-    assert "made-up" not in "\n".join(out)
+    assert deployed.dialled == [("wss://worker.example", TOKEN)]
+    # The worker is told what the gateway tells it, hears 4 s of the tone and `end`, and the connection is closed.
+    sent = deployed.socket.sent
+    assert json.loads(sent[0]) == {"epoch": 0, "seconds": 60.0} and len(sent) == 203
+    assert json.loads(sent[-2]) == {"type": "end"} and sent[-1] == "closed by the script"
 
 
 @pytest.mark.parametrize(
@@ -263,33 +258,41 @@ def test_worker_checks_the_refusals_measures_the_cold_start_and_holds_a_conversa
     ],
 )
 def test_worker_fails_the_check_that_a_deployment_does_not_pass(monkeypatch, clock, capsys, how, failed, line):
-    Deployed(monkeypatch, **how)
-    ok = smoke_deploy.worker(WORKER, "fake")
+    Deployed(monkeypatch, clock, **how)
+    ok = smoke_deploy.worker(WORKER)
     out = lines(capsys)
     assert [n for n, passed in enumerate(ok) if not passed] == [failed] and line in out
     assert ("cold start" in "\n".join(out)) == (failed != 3)  # a worker that was running has no cold start to time
 
 
 def test_worker_stops_when_the_token_does_not_open_the_worker(monkeypatch, clock):
-    Deployed(monkeypatch, with_token=[503, 0, 401])  # no container, no answer in time, refused
+    Deployed(monkeypatch, clock, with_token=[503, 0, 401])  # no container, no answer in time, refused
     with pytest.raises(SystemExit, match="FAIL  the worker is not ready 2 s later: it answers 401"):
-        smoke_deploy.worker(WORKER, "fake")
+        smoke_deploy.worker(WORKER)
 
 
 def test_worker_names_what_a_websocket_with_the_token_fails_with(monkeypatch, clock, capsys):
-    deployed = Deployed(monkeypatch)
-    monkeypatch.setattr(smoke_deploy.gateway, "dial", lambda url, headers: (_ for _ in ()).throw(Refused(401)))
-    assert smoke_deploy.worker(WORKER, "fake") == [True, True, True, True, False]
+    Deployed(monkeypatch, clock)
+    monkeypatch.setattr(smoke_deploy, "dial", lambda url, headers: (_ for _ in ()).throw(Refused(401)))
+    assert smoke_deploy.worker(WORKER) == [True, True, True, True, False]
     assert lines(capsys)[-1].startswith("FAIL  a conversation over a WebSocket with the token: Refused")
 
-    deployed.__init__(monkeypatch)  # the worker runs another engine than the one that was named
-    assert smoke_deploy.worker(WORKER, "llm-jp-moshi-v1")[-1] is False
-    assert "RuntimeError: the worker runs {'name': 'fake', 'frame_samples': 1920}" in lines(capsys)[-1]
+
+def test_worker_fails_a_conversation_that_the_worker_closes_itself(monkeypatch, clock, capsys):
+    Deployed(monkeypatch, clock).socket = RelaySocket(clock, stale_after=10)
+    assert smoke_deploy.worker(WORKER) == [True, True, True, True, True, False, False]
+    out = lines(capsys)
+    assert out[-2].startswith("FAIL  4 s of a tone went up and 0.2 s of audio came back")
+    assert out[-1] == "FAIL  the worker closed the conversation with the reason stale"
+
+
+def hello(ticket):
+    return pack_control("hello", v=1, ticket=ticket)
 
 
 def test_converse_says_hello_speaks_in_real_time_and_ends(clock):
     socket = RelaySocket(clock)
-    heard = smoke_deploy.converse(socket, "the-ticket", 2)
+    heard = smoke_deploy.converse(socket, hello("the-ticket"), 2)
     assert json.loads(socket.sent[0]) == {"type": "hello", "v": 1, "ticket": "the-ticket"}
     assert json.loads(socket.sent[-1]) == {"type": "end"} and len(socket.sent) == 102
     packets = [unpack_audio(message) for message in socket.sent[1:-1]]
@@ -299,36 +302,59 @@ def test_converse_says_hello_speaks_in_real_time_and_ends(clock):
     found = smoke_deploy.summary(heard)
     assert found["ready"]["engine"] == "fake" and found["reason"] == "end"
     assert (found["seconds"], found["loud"], found["tokens"]) == (2.0, 25, 0)
+    # A frame of the tone ends 20 ms after its last packet is sent, and this relay answers at once.
+    assert found["ready_s"] == 0.0 and found["late_ms"] == pytest.approx(25 * [-20.0])
+
+
+def test_converse_notes_when_each_message_came(clock):
+    socket = RelaySocket(clock, way=0.25)  # every answer takes 250 ms to come
+    found = smoke_deploy.summary(smoke_deploy.converse(socket, hello("the-ticket"), 2))
+    assert found["ready_s"] == 0.25 and found["reason"] == "end" and found["seconds"] == 2.0
+    assert found["late_ms"][0] == pytest.approx(230.0) and min(found["late_ms"]) >= 229.9
 
 
 def test_converse_stops_when_the_relay_closes_the_session(clock):
     socket = RelaySocket(clock, stale_after=10)
-    found = smoke_deploy.summary(smoke_deploy.converse(socket, "the-ticket", 2))
+    found = smoke_deploy.summary(smoke_deploy.converse(socket, hello("the-ticket"), 2))
     assert len(socket.sent) == 11 and found["reason"] == "stale" and found["seconds"] == 0.16
 
     socket = Late(clock, stale_after=10)  # the next `send` meets the end, and the reason is read after it
-    found = smoke_deploy.summary(smoke_deploy.converse(socket, "the-ticket", 2))
+    found = smoke_deploy.summary(smoke_deploy.converse(socket, hello("the-ticket"), 2))
     assert len(socket.sent) == 11 and found["reason"] == "stale" and found["ready"]["engine"] == "fake"
 
     socket = RelaySocket(clock)  # the connection is cut after ten packets: no `closed` comes
     send = socket.send
     socket.send = lambda data: send(data) or (len(socket.sent) == 11 and socket.answers.append(Closed))
-    found = smoke_deploy.summary(smoke_deploy.converse(socket, "the-ticket", 2))
+    found = smoke_deploy.summary(smoke_deploy.converse(socket, hello("the-ticket"), 2))
     assert len(socket.sent) == 11 and found["reason"] is None and found["ready"]["engine"] == "fake"
 
 
 def test_summary_counts_what_the_relay_sent():
     quiet, loud = np.zeros(1920, np.int16), np.full(1920, -32768, np.int16)
     heard = [
-        pack_control("ready", engine="llm-jp-moshi-v1", revision="r", frame_samples=1920, deadline=180.0),
-        pack_audio(AGENT, 0, 0, quiet),
-        pack_audio(AGENT, 1, 1920, loud),
-        pack_control("token", frame=1, id=7, kind="content", text="は"),
-        pack_audio(AGENT, 2, 3840, loud),
+        (1.5, pack_control("ready", engine="llm-jp-moshi-v1", revision="r", frame_samples=1920, deadline=180.0)),
+        (1.6, pack_audio(AGENT, 0, 0, quiet)),
+        (1.75, pack_audio(AGENT, 1, 1920, loud)),
+        (1.75, pack_control("token", frame=1, id=7, kind="content", text="は")),
+        (1.76, pack_audio(AGENT, 2, 3840, loud)),
     ]
     found = smoke_deploy.summary(heard)
-    assert found == {"ready": json.loads(heard[0]), "seconds": 0.24, "loud": 2, "tokens": 1, "reason": None}
-    assert smoke_deploy.summary([]) == {"ready": None, "seconds": 0.0, "loud": 0, "tokens": 0, "reason": None}
+    assert found.pop("late_ms") == pytest.approx([20.0, 90.0, 20.0])  # the frames end 80, 160 and 240 ms after `ready`
+    assert found == {
+        "ready": json.loads(heard[0][1]),
+        "ready_s": 1.5,
+        "seconds": 0.24,
+        "loud": 2,
+        "tokens": 1,
+        "reason": None,
+    }
+    assert smoke_deploy.heard({**found, "late_ms": [20.0, 90.0, 20.0]}) == (
+        "0.2 s of audio came back, 2 packets with sound, 1 tokens; "
+        "a packet came 20 ms after its frame (median), the latest 90 ms"
+    )
+    nothing = {"ready": None, "ready_s": 0.0, "seconds": 0.0, "loud": 0, "tokens": 0, "late_ms": [], "reason": None}
+    assert smoke_deploy.summary([]) == nothing
+    assert smoke_deploy.heard(nothing) == "0.0 s of audio came back, 0 packets with sound, 0 tokens"
 
 
 def test_hold_up_is_the_median_of_the_polls_less_the_median_of_the_requests_without_the_ledger(monkeypatch, clock):
@@ -356,7 +382,7 @@ class Gateway:
         monkeypatch.setattr(smoke_deploy.store, "connect", lambda dsn: sqlite3.connect(self.path))
         monkeypatch.setattr(smoke_deploy, "ask", self.ask)
         monkeypatch.setattr(
-            smoke_deploy.gateway, "dial", lambda url, headers: self.dialled.append((url, headers)) or self.socket
+            smoke_deploy, "dial", lambda url, headers: self.dialled.append((url, headers)) or self.socket
         )
 
     def ask(self, method, url, headers, body=None):
@@ -393,8 +419,9 @@ def test_visit_is_one_session_from_the_request_to_the_settled_lease(monkeypatch,
         "      starting at 1.0 s",
         "      ready at 7.0 s",
         "      a transaction of the ledger adds 20.0 ms to a poll",
-        "ok    the relay is ready with the engine fake none",
-        "ok    2 s of a tone went up and 2.0 s of audio came back, 25 packets with sound, 0 tokens",
+        "ok    the relay is ready with the engine fake none after 0.00 s",
+        "ok    2 s of a tone went up and 2.0 s of audio came back, 25 packets with sound, 0 tokens; "
+        "a packet came -20 ms after its frame (median), the latest -20 ms",
         "ok    the relay closed the session with the reason end",
         "ok    admission says that the session is ended",
         "ok    the lease is settled in the ledger: 3 cent(s) reserved, 2 billed",
@@ -453,12 +480,10 @@ def test_main_passes_the_arguments_on_and_its_status_says_whether_every_check_pa
     monkeypatch.setattr(smoke_deploy, "worker", lambda *args: called.append(args) or [True, True])
     monkeypatch.setattr(smoke_deploy, "visit", lambda *args: called.append(args) or [True, False])
     assert smoke_deploy.main(["worker", WORKER + "/"]) == 0
-    assert smoke_deploy.main(["worker", WORKER, "--engine", "llm-jp-moshi-v1"]) == 0
     assert smoke_deploy.main(["visit", GATEWAY + "/", "--origin", ORIGIN]) == 1
     assert smoke_deploy.main(["visit", GATEWAY, "--origin", ORIGIN, "--bot", "a-token", "--seconds", "30"]) == 1
     assert called == [
-        (WORKER, "fake"),
-        (WORKER, "llm-jp-moshi-v1"),
+        (WORKER,),
         (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 160),
         (GATEWAY, ORIGIN, "a-token", 30.0),
     ]

@@ -44,8 +44,9 @@ def connect(dsn: str) -> Postgres:
     """Return the store at `dsn`, the connection string of the database.
 
     No statement is prepared on the server, so the pooled address of a provider works as its direct one does, and
-    an attempt to connect ends after 5 s: the relay calls the ledger on the event loop of the gateway. An error of
-    the driver is raised by the name of its class alone: its text can quote `dsn`, and the password with it.
+    an attempt to connect ends after 5 s: the ledger takes one call at a time, and the calls of the other threads
+    of the gateway wait for this one. An error of the driver is raised by the name of its class alone: its text can
+    quote `dsn`, and the password with it.
     """
     import psycopg
 

@@ -1,5 +1,9 @@
 """The relay: an ASGI WebSocket app that carries audio between one browser and the engine (docs/spec/07-serving.md).
 
+`relay_app` is the front of a session: the ticket, the lease and the cap. `conversation` is the session itself, paced
+beside the engine. A deployment runs the first in the gateway and the second in the worker
+(`saplex.serve.gateway.forward`, `saplex.serve.worker`).
+
 A comment that begins with "Limit:" marks the place where a limit of spec 07 is enforced. Every time is in seconds
 on the clock of the running event loop, so a test runs a whole session on a loop with a fake clock.
 """
@@ -7,9 +11,10 @@ on the clock of the running event loop, so a test runs a whole session on a loop
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import math
-from collections.abc import Callable, Collection
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 
 import numpy as np
@@ -44,19 +49,18 @@ class Grant:
 
 
 def relay_app(
-    engine: Engine,
+    converse: Callable[[Grant, float, Callable, Callable], Awaitable[str]],
     *,
-    revision: str,
-    token_text: Callable[[int], str],
     origins: Collection[str],
     redeem: Callable[[str], Grant | None],
     slot_epoch: Callable[[], int],
     ended: Callable[[str, str, float], None],
 ):
-    """Return the ASGI WebSocket app of the relay for `engine`, which the caller opens and closes.
+    """Return the ASGI WebSocket app of the relay: the front of every session, around its conversation.
 
-    revision    revision of the weights of the engine, shown on the page next to `engine.name`
-    token_text  the text of a token of the engine, for display
+    converse    holds the conversation of a grant: `await converse(grant, began, receive, send)` talks to the
+                browser through the ASGI callables of its connection from `ready` on, and returns why it ended
+                (a reason of `closed`, or `disconnect`). `began` is when the ticket was redeemed
     origins     the values of the Origin header that may connect
     redeem      takes a ticket out of use and returns its grant, or None if the ticket is unknown, expired or used
     slot_epoch  returns the epoch that the slot of the ledger has now
@@ -74,34 +78,44 @@ def relay_app(
         # Limit: no connection stays open without a ticket.
         message = await _next(receive, HELLO_S)
         if message is None:
-            return await _close(send, "ticket")
+            return await closed(send, "ticket")
         if message["type"] == "websocket.disconnect":
             return
         hello = _control(message)
         if hello is None or hello["type"] != "hello":
-            return await _close(send, "protocol")
+            return await closed(send, "protocol")
         # Limit: single-use ticket, and lease epoch: a lease that lost the slot to a later one starts nothing.
-        grant = redeem(hello["ticket"])
-        if grant is None or grant.epoch != slot_epoch():
-            return await _close(send, "ticket")
+        # The three calls of the ledger wait for its store in a thread, not on the loop.
+        grant = await asyncio.to_thread(redeem, hello["ticket"])
+        if grant is None or grant.epoch != await asyncio.to_thread(slot_epoch):
+            return await closed(send, "ticket")
         began = loop.time()
         reason = "error"  # what `ended` hears if the relay itself fails
         try:
             # Limit: the cap of the session. The wait ends at the deadline whatever the conversation is doing then,
             # even if it is held up in a `send` to a browser that has stopped reading.
-            reason = await asyncio.wait_for(
-                _converse(engine, revision, token_text, grant, began, receive, send), grant.seconds
-            )
+            reason = await asyncio.wait_for(converse(grant, began, receive, send), grant.seconds)
         except asyncio.TimeoutError:
             reason = "deadline"
         except OSError:  # raised by `send` when the browser is gone
             reason = "disconnect"
         finally:
-            ended(grant.lease, reason, loop.time() - began)
+            await asyncio.to_thread(ended, grant.lease, reason, loop.time() - began)
         if reason != "disconnect":
-            await _close(send, reason)
+            await closed(send, reason)
 
     return app
+
+
+def conversation(engine: Engine, revision: str, token_text: Callable[[int], str]):
+    """Return `converse` of `relay_app` for `engine`, which the caller opens and closes and which runs in this
+    process: its `start` and its steps run on the event loop.
+
+    revision    revision of the weights of the engine, shown on the page next to `engine.name`
+    token_text  the text of a token of the engine, for display
+    """
+
+    return functools.partial(_converse, engine, revision, token_text)
 
 
 async def _converse(engine, revision, token_text, grant, began, receive, send) -> str:
@@ -207,7 +221,7 @@ async def _say(send, type: str, **fields) -> None:
     await send({"type": "websocket.send", "text": pack_control(type, **fields)})
 
 
-async def _close(send, reason: str) -> None:
+async def closed(send, reason: str) -> None:
     """Say why and close: the relay ends every connection it accepted with `closed{reason}` and close code 1000."""
     await _say(send, "closed", reason=reason)
     await send({"type": "websocket.close", "code": 1000})

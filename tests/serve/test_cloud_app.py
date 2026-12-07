@@ -18,7 +18,7 @@ import pytest
 from packaging.requirements import Requirement
 from test_gateway import ENV, WORKER, Stack
 from test_relay import Browser, fake_clock, kinds, mic, told
-from test_remote import Talker
+from test_worker import Talker
 
 from saplex import locks
 from saplex.cloud import volume
@@ -211,8 +211,9 @@ async def test_a_visit_runs_through_the_apps_that_the_two_containers_serve(deplo
     monkeypatch.setattr(cloud, "LOCKS", str(ROOT / "locks"))  # the prices of the repository
     stack, worker, front, opened = start(cloud, monkeypatch, store)
     listens = {"host": "0.0.0.0", "port": 8000, "access_log": False, "log_level": "warning"}
-    assert worker == {**listens, "lifespan": "off"}
-    assert front == {**listens, "ws_max_size": 1024}  # no message of a client is longer
+    # No message of a client is longer than 1024 bytes, at the gateway and where the gateway passes it on.
+    assert worker == {**listens, "lifespan": "off", "ws_max_size": 1024}
+    assert front == {**listens, "ws_max_size": 1024}
     assert opened == [SECRETS["SAPLEX_LEDGER_DSN"]]
 
     stack.net.worker = 200

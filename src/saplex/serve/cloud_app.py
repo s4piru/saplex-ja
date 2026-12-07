@@ -24,8 +24,8 @@ from saplex.serve import gateway, store
 from saplex.serve.admission import SESSION_S, TICKET_S
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.engines.llm_jp_moshi import LlmJpMoshiEngine
-from saplex.serve.engines.remote import worker_app
 from saplex.serve.protocol import MAX_CONTROL_BYTES
+from saplex.serve.worker import worker_app
 
 APP = "saplex-demo"
 SECRET = "saplex-demo"  # the Modal Secret with the keys `saplex.serve.gateway.SECRETS`
@@ -98,7 +98,7 @@ def _worker():
         print(f"cold start: the weights are verified at {time.monotonic() - began:.1f} s")
     engine.open()
     print(f"cold start: the engine is open at {time.monotonic() - began:.1f} s")
-    return worker_app(engine, token_text)
+    return worker_app(engine, REVISION, token_text)
 
 
 def _gateway():
@@ -109,7 +109,7 @@ def _gateway():
     prices = json.loads(Path(LOCKS, "prices.json").read_text(encoding="utf-8"))
     price = locks.usd_per_second(prices, GPU, CORES, GIB)
     db = store.connect(os.environ["SAPLEX_LEDGER_DSN"])
-    return gateway.build({**os.environ, **SETTINGS}, db, worker, KIND, REVISION, price, COLD_S)
+    return gateway.build({**os.environ, **SETTINGS}, db, worker, price, COLD_S)
 
 
 # Not public: the proxy of the provider refuses a request without a proxy token before it reaches a container, and a
@@ -131,7 +131,8 @@ def _gateway():
 class Worker:
     @modal.enter()
     def start(self) -> None:
-        _serve(_worker, lifespan="off")
+        # Limit: the gateway passes on what a client sent, and no message of a client is longer than 1024 bytes.
+        _serve(_worker, lifespan="off", ws_max_size=MAX_CONTROL_BYTES)
 
 
 # The only public address. It writes no access log: the path of a poll is the lease ID of a visitor.
