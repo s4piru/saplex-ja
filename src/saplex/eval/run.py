@@ -70,18 +70,21 @@ def barged_items(folders, plain, count, clips=None) -> tuple[list[dict], int]:
     these are. An item is made where the answer of the trace can be interrupted (`overlap.interruptible`): the
     user speaks the question of the next item of the same voice into the answer, and `until` is the frame
     behind that answer in the trace. With `clips`, pairs of a name and samples, the items of E5: the user says
-    one of them into the answer, each item the next one."""
+    one of them into the answer, each item the next one, where the answer lasts a take-over's length behind it."""
     from saplex.cloud import japanese
 
     items = dev_items(folders, 10**9, 0)
     place = {item["id"]: at for at, item in enumerate(items)}
     wanted = japanese.spread([trace for trace in plain if not trace["pause"]], count)
     made = []
-    for trace in filter(overlap.interruptible, wanted):
+    for trace in wanted:
         item = items[place[trace["id"]]]
         if clips:
             name, clip = clips[len(made) % len(clips)]
-            made.append(tasks.overlapped(item, clip, name))
+            if overlap.interruptible(trace, clip.size // tasks.FRAME + scoring.LEAST):
+                made.append(tasks.overlapped(item, clip, name))
+            continue
+        if not overlap.interruptible(trace):
             continue
         later = items[place[trace["id"]] + 1 :] + items[: place[trace["id"]]]
         other = next(other for other in later if other["voice"] == item["voice"])
@@ -90,16 +93,16 @@ def barged_items(folders, plain, count, clips=None) -> tuple[list[dict], int]:
 
 
 def backchannel_clips(bank) -> list[tuple[str, np.ndarray]]:
-    """The user's backchannels of the bank `bank` (`configs/backchannels.json`) for E5, the first clip of each: its
-    file and the samples in which it sounds (`saplex.datagen.backchannel.sound`). The bank has voices of `train`
-    alone, so the clip of an item is not in the voice of its question."""
+    """The user's backchannels of the bank `bank` (`configs/backchannels.json`) for E5, the first clip of each that
+    has one: its file and the samples in which it sounds (`saplex.datagen.backchannel.sound`). The bank has voices
+    of `train` alone, so the clip of an item is not in the voice of its question."""
     import soundfile
 
     from saplex.cloud import volume
     from saplex.datagen import backchannel
 
     made = []
-    for files in json.loads(Path(bank).read_text(encoding="utf-8"))["u"].values():
+    for files in filter(None, json.loads(Path(bank).read_text(encoding="utf-8"))["u"].values()):
         pcm, rate = soundfile.read(Path(volume.RUNS_MOUNT, files[0]), dtype="float32")
         if rate != 24000:
             raise ValueError(f"{files[0]} has {rate} Hz, expected 24000")

@@ -503,15 +503,15 @@ def pauses_job(
 ) -> dict:
     began = time.time()
     model, tok, extractor = loaded(False, start)
-    records = (dialogues if stage == "3b" else single_turns)(where.split(","), "dev")
+    records = (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "dev")
     _, example, _ = staged(stage, records, None, tok, extractor, persona, {"quiet": quiet} | WHOLE)
     result = {"run": run_id, "start": start, "stage": stage, "quiet": quiet, "turns": len(records)}
     # No text of a dialogue: `japanese.text` ends at the first END, which would drop the later turns.
-    tokens = None if stage == "3b" else japanese.vocabulary()
+    tokens = None if stage in DIALOGUES else japanese.vocabulary()
     result |= timed(model, example, len(records), size, tokens, reader(stage))
     result |= {"seconds": time.time() - began}
     # A model has both files: the model of 3a reads the dialogues too.
-    name = "dialogues.json" if stage == "3b" else "pauses.json"
+    name = "dialogues.json" if stage in DIALOGUES else "pauses.json"
     Path(volume.RUNS_MOUNT, start, name).write_text(json.dumps(result), encoding="utf-8")
     runs.commit()
     return result

@@ -192,6 +192,9 @@ def test_main_runs_the_backchannels_of_e5_and_the_monologues_of_e2(tmp_path, mon
     assert result["E5"] == {"items": 4, "interrupted": 4, "continued": 4, "rate": 1.0, "false": 0}
     traces = json.loads((tmp_path / "e5" / "traces.json").read_text(encoding="utf-8"))
     assert [(one["clip_id"], one["clip_frames"]) for one in traces] == [("a.wav", 4), ("b.wav", 5)] * 2
+    # An answer of 40 frames is too short for a clip of 15: 13 frames before it and 13 behind it are needed.
+    clips[1] = ("b.wav", np.full(15 * FRAME, 0.5, np.float32))
+    assert run.main(Engine(frames=40), ["a"], 0, 0, tmp_path / "long", **asked)["E5"]["interrupted"] == 1
 
     talk = {"id": "m-1", "voice": "u185", "start": 5, "end": 60, "clauses": [20, 40], "pcm": items[0]["pcm"]}
     monkeypatch.setattr(run, "monologue_items", lambda folders, count: [talk] * count if folders == ["b"] else None)
@@ -227,7 +230,8 @@ def test_the_items_of_e2_and_the_clips_of_e5_are_read_from_the_volume(tmp_path, 
     (tmp_path / "bank/u001").mkdir(parents=True)
     for name in ("x.wav", "y.wav"):
         soundfile.write(tmp_path / "bank/u001" / name, pcm, 24000 if name == "x.wav" else 16000)
-    (tmp_path / "bank.json").write_text(json.dumps({"u": {"うん": ["bank/u001/x.wav", "bank/u001/y.wav"]}}), "utf-8")
+    bank = {"u": {"うん": ["bank/u001/x.wav", "bank/u001/y.wav"], "ほんと": []}}  # an item without a clip
+    (tmp_path / "bank.json").write_text(json.dumps(bank), "utf-8")
     ((name, clip),) = run.backchannel_clips(tmp_path / "bank.json")
     assert name == "bank/u001/x.wav" and clip.size == 3000 and clip.min() > 0.4
     (tmp_path / "bank.json").write_text(json.dumps({"u": {"うん": ["bank/u001/y.wav"]}}), "utf-8")

@@ -55,9 +55,9 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
   take-over behind the clip is a response. E5: the answer continued if it goes on
   for 13 frames behind the clip without an end. E2: backchannels are agent speech shorter than a take-over that
   starts inside the user's speech; one is well placed 0.2 to 1.0 s behind the end of a clause. The clip of an
-  item of E5 is a backchannel of the user's bank (`configs/backchannels.json`, the first clip of each of its 15
-  lines in turn, where it sounds): the bank has voices of `train` alone, so the clip is not in the voice of the
-  question. An item of E2 is the monologue of a record of stage 4b of `dev` (`tasks.monologue`): the user's
+  item of E5 is a backchannel of the user's bank (`configs/backchannels.json`, the first clip of each of its 14
+  lines that have one, in turn, where it sounds), in an answer that lasts 13 frames behind it in the run
+  without a clip: the bank has voices of `train` alone, so the clip is not in the voice of the question. An item of E2 is the monologue of a record of stage 4b of `dev` (`tasks.monologue`): the user's
   channel from the end of the agent's turn before it, at most 12 frames before the monologue; the three variants
   of a dialogue are three items with other silences. `run_paper.py::evaluate --backs` and `--monologues` run
   them. The relevance of E4 is not judged yet.
