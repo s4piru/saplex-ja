@@ -13,10 +13,10 @@
     modal run --detach scripts/train_thinker.py::answer --start M2-05/<run id> --data M1-10/<run id>,...
     modal run --detach scripts/train_thinker.py::pauses --start M2-06/<run id> --data M1-10/<run id>,...
 
-`reazonspeech` reads `--count` archives of ReazonSpeech (the subset `medium`, `saplex.cloud.reazon`) from the
-archive `--first` on and keeps, below `<task>/<run id>/` on the volume of the runs, the Mimi codes and the sentences
-of their clips of at most 12 s as windows of stage 1a (`train --stage 1a --data ...,<task>/<run id>`). The audio
-stays in the container.
+`reazonspeech` reads `--count` archives of ReazonSpeech from the archive `--first` on (the subset `medium`,
+`saplex.cloud.reazon`: a copy on Hugging Face, read with the owner's token) and keeps, below `<task>/<run id>/`
+on the volume of the runs, the Mimi codes and the sentences of their clips of at most 12 s as windows of stage 1a
+(`train --stage 1a --data ...,<task>/<run id>`). The audio stays in the container.
 
 `windows` downloads the archive of Common Voice once more and keeps, below `windows/<run id>/` on the private data
 volume, the Mimi codes and the sentences of clips heard one after the other (`saplex.cloud.commonvoice.windows`),
@@ -461,6 +461,7 @@ def train_job(
     retries=0,
     timeout=600,
     volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs},
+    secrets=[modal.Secret.from_name("huggingface", required_keys=["HF_TOKEN"])],
 )
 def reazon_job(run_id: str, deadline: float, first: int, count: int) -> dict:
     import numpy as np
@@ -478,8 +479,10 @@ def reazon_job(run_id: str, deadline: float, first: int, count: int) -> dict:
     mimi = loaders.get_mimi(str(file), device="cuda")
     mimi.set_num_codebooks(encode.CODEBOOKS)
     pool, folder = ThreadPoolExecutor(4), Path(tempfile.mkdtemp())
-    reazon.fetch(reazon.TABLE, folder / "table.tsv")
-    texts = reazon.sentences((folder / "table.tsv").read_text(encoding="utf-8"))
+    reazon.fetch(reazon.TABLE, folder / "table.tsv", os.environ["HF_TOKEN"])
+    with (folder / "table.tsv").open(encoding="utf-8") as lines:
+        texts = reazon.sentences(lines, first, count)
+    (folder / "table.tsv").unlink()
 
     def wave(blob):
         """The clip `blob` at the rate of the codec, filled up to whole frames."""
@@ -493,7 +496,7 @@ def reazon_job(run_id: str, deadline: float, first: int, count: int) -> dict:
         if part.exists():  # of a start that the provider took away
             continue
         volume.check_deadline(deadline)
-        reazon.fetch(reazon.shard(number), folder / "shard.tar")
+        reazon.fetch(reazon.shard(number), folder / "shard.tar", os.environ["HF_TOKEN"])
         # The longest go first into the codec, so the clips of one call are of one length.
         found = sorted(reazon.clips(folder / "shard.tar", texts), key=lambda clip: -len(clip[1]))
         names, codes = [], []
