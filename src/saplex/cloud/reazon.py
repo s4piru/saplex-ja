@@ -63,6 +63,8 @@ def fetch(file, dest, token):
             with urllib.request.build_opener(Redirect).open(request, timeout=60) as response, open(dest, "wb") as out:
                 shutil.copyfileobj(response, out, 1 << 20)
             return
-        except (OSError, http.client.HTTPException) as error:
-            if isinstance(error, urllib.error.HTTPError) or attempt == TRIES - 1:
+        except urllib.error.HTTPError as error:  # its own text goes to the caller: the error holds the open answer
+            raise RuntimeError(f"{file}: HTTP {error.code}") from None
+        except (OSError, http.client.HTTPException):
+            if attempt == TRIES - 1:
                 raise
