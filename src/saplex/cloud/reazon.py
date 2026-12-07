@@ -18,7 +18,7 @@ BASE = (
 )
 TABLE = "all.tsv"  # a line for every clip of the corpus: its name `<archive>/<clip>.flac`, a tab, its sentence
 SHARDS = 116  # the archives `data/000.tar` to `data/073.tar` hold the clips of `medium`, about 1,000 hours
-TRIES = 3  # connections for one file
+TRIES = 6  # connections for one file: the copy cut the table short three times in a row
 
 
 def shard(number) -> str:

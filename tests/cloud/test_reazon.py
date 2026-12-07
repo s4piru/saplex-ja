@@ -34,7 +34,15 @@ def test_a_dropped_or_failed_download_starts_again_and_a_refusal_is_final(tmp_pa
             raise http.client.IncompleteRead(b"par")
 
     class Opener:
-        answers = [Dropped(b"partial"), Answer(b"who"), Answer(b"whole"), 502, Answer(b"again"), 403, 502, 502, 502]
+        answers = [
+            Dropped(b"partial"),
+            Answer(b"who"),
+            Answer(b"whole"),
+            502,
+            Answer(b"again"),
+            403,
+            *[502] * reazon.TRIES,
+        ]
         asked = []
 
         def open(self, request, timeout):
