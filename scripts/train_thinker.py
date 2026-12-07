@@ -668,7 +668,7 @@ def check_job() -> dict:
     records = [record(index) for index in range(4)]
     settings = {"steps": 2, "batch": 2, "accumulate": 2, "weights": [0.0, 0.3, 1.5, 1.0, 1.5, 1.5], "beta": 0.8}
     settings |= {"frames": 30}
-    rates = {"1a": {"adapter": 1e-4, "lora": 1e-4}, "1b": {"adapter": 1e-4}, "2": {"lora": 1e-4, "rows": 1e-3}}
+    rates = {"1a": {"adapter": 1e-4}, "1b": {"adapter": 1e-4}, "2": {"lora": 1e-4, "rows": 1e-3}}
     rates["3a"], rates["3b"] = rates["2"], rates["2"] | {"proj": 1e-4, "adapter": 1e-4}
     rates["4a"] = rates["4b"] = rates["3b"]
     result = {}

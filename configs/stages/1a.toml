@@ -7,4 +7,3 @@ accumulate = 4
 
 [rates]
 adapter = 1e-4
-lora = 1e-4
