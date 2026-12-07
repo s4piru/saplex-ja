@@ -253,10 +253,11 @@ As built (decision 0058): the text side plans, the audio side cuts, in `saplex.d
 
 As built (decision 0059), in `saplex.datagen.backchannel`; the clips are those of the backchannel bank.
 
-1. **Text** (`generate_text.py::generate --monologues N`). A script is one utterance of the user of the kind
-   `monologue` (110 to 240 characters in four sentences or more, 20 to 40 s said; else the reason `length`) and
-   the reply of the thinker. `result.json` has under `backchannels` the ids of the agent's items that the
-   thinker writes in one or two tokens.
+1. **Text** (`generate_text.py::generate --monologues N`). A script is one ordinary exchange, then an utterance
+   of the user of the kind `monologue` (110 to 240 characters in four sentences or more, 20 to 40 s said; else
+   the reason `length`) and the reply of the thinker; a reply to a monologue that opens the dialogue is too long
+   six times in seven. `result.json` has under `backchannels` the ids of the agent's items that the thinker
+   writes in one or two tokens.
 2. **Clips** (`records --stage 4b --variants 3`). `voice_bank.lines` gives a row for each sentence of a
    monologue (ids `NNNN-TT.KK`): each is said, heard and gated as a clip of its own. `records.monologue` puts
    their speech one after the other into one user turn with `ends`, the seconds at which they end.

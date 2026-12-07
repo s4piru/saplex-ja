@@ -66,8 +66,8 @@ class Script:
 def draw(run_id, seed, count, single=False, monologue=False) -> list[Script]:
     """`count` scripts without their turns: role, topic, register, the number of exchanges and the kind of each
     user utterance, drawn with `seed` and the number of the script. A script does not open with a short reaction.
-    With `single` a script is one question and its answer (the single-turn sets), with `monologue` one monologue
-    of the user and what the agent says to it (stage 4b)."""
+    With `single` a script is one question and its answer (the single-turn sets), with `monologue` one exchange
+    and then a monologue of the user and what the agent says to it (stage 4b)."""
     names = list(prompts.KINDS)
     shares = [share for share, _ in prompts.KINDS.values()]
     scripts = []
@@ -75,9 +75,9 @@ def draw(run_id, seed, count, single=False, monologue=False) -> list[Script]:
         rng = random.Random(f"{seed}:{number}")
         drawn = [rng.choice(texts) for texts in (prompts.PERSONAS, prompts.TOPICS, prompts.STYLES)]
         kinds = ["question"] if single else rng.choices(names, shares, k=rng.randint(*EXCHANGES))
-        kinds = ["monologue"] if monologue else kinds
         while kinds[0] == "short":
             kinds[0] = rng.choices(names, shares)[0]
+        kinds = [kinds[0], "monologue"] if monologue else kinds
         scripts.append(Script(f"{run_id}-{number:04d}", *drawn, kinds))
     return scripts
 
@@ -382,8 +382,8 @@ def run(
     """Write `count` scripts (`single`: of one question and its answer) and return the numbers of the run. With
     `source`, the folder of a run, its first `count` scripts become dialogues of stage 4a (`dialogues`): the run
     also leaves `heard.json`, for every script the tokens heard of the replies that the user speaks over. With
-    `monologue` a script is one monologue of the user and the reply to it (stage 4b), and the numbers have under
-    `backchannels` the ids of the backchannels that the agent can say with one or two tokens.
+    `monologue` a script is an exchange, a monologue of the user and the reply to it (stage 4b), and the numbers
+    have under `backchannels` the ids of the backchannels that the agent can say with one or two tokens.
 
     `persona` is the system message of the thinker, `code` the commit of the checkout that started the job, `lock`
     the lock file of the models. Below `out` the run leaves the files of `save`: the scripts, the readings that

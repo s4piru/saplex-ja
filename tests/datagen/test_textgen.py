@@ -98,7 +98,10 @@ def test_draw_gives_every_script_its_role_its_topic_and_its_kinds():
     )
     single = textgen.draw("run", 7, 200, single=True)  # one question each, of the same people about the same things
     assert {tuple(s.kinds) for s in single} == {("question",)}
-    assert {tuple(s.kinds) for s in textgen.draw("run", 7, 200, monologue=True)} == {("monologue",)}
+    long = textgen.draw("run", 7, 200, monologue=True)  # an exchange, then the monologue
+    assert {(len(s.kinds), s.kinds[1]) for s in long} == {(2, "monologue")} and "short" not in {
+        s.kinds[0] for s in long
+    }
     assert [(s.family, s.persona, s.topic, s.style) for s in single] == [
         (s.family, s.persona, s.topic, s.style) for s in scripts
     ]
@@ -379,12 +382,12 @@ def test_run_seeds_every_call_and_samples_the_thinker_as_the_plan_says(tmp_path,
     run = (tmp_path / "run2", lambda: None, time.time() + 60, "lock", PERSONA, "abc1234", 2, 5, False)
     result = textgen.run(*run, monologue=True)
     assert {settings["max_new_tokens"] for step, settings, _ in generated if step == "user"} == {textgen.LONG}
-    assert result["dialogues"] == {"started": 2, "finished": 2, "exchanges": 2}
+    assert result["dialogues"] == {"started": 2, "finished": 2, "exchanges": 4}
     assert result["backchannels"] == {
         item: [*map(ord, item)] for item in ("はい", "ええ", "うん", "へえ", "ああ", "おお")
     }
-    first = (tmp_path / "run2" / "scripts" / "run2-0000.jsonl").read_text(encoding="utf-8").splitlines()[0]
-    assert json.loads(first)["kind"] == "monologue"
+    third = (tmp_path / "run2" / "scripts" / "run2-0000.jsonl").read_text(encoding="utf-8").splitlines()[2]
+    assert json.loads(third)["kind"] == "monologue"
 
 
 def test_save_writes_the_finished_scripts_one_utterance_a_line(tmp_path):
