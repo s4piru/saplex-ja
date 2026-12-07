@@ -25,28 +25,32 @@ def test_the_clips_of_an_archive_are_the_files_of_the_table(tmp_path):
     assert found == [("000/a.flac", b"aa"), ("000/c.flac", b"ccc")]
 
 
-def test_a_dropped_download_starts_again_and_an_answer_of_the_server_is_final(tmp_path, monkeypatch):
+def test_a_dropped_or_failed_download_starts_again_and_a_refusal_is_final(tmp_path, monkeypatch):
     class Dropped(io.BytesIO):
         def read(self, *asked):
             raise http.client.IncompleteRead(b"par")
 
     class Opener:
-        answers = [Dropped(b"partial"), io.BytesIO(b"whole")]
+        answers = [Dropped(b"partial"), 502, io.BytesIO(b"whole"), 403, 502, 502, 502]
         asked = []
 
         def open(self, request, timeout):
             self.asked.append((request.full_url, request.get_header("Authorization")))
-            if not self.answers:
-                raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, None)
-            return self.answers.pop(0)
+            answer = self.answers.pop(0)
+            if isinstance(answer, int):
+                raise urllib.error.HTTPError(request.full_url, answer, "refused", {}, None)
+            return answer
 
     monkeypatch.setattr(reazon.urllib.request, "build_opener", lambda handler: Opener())
     reazon.fetch("all.tsv", tmp_path / "table.tsv", "secret")
     assert (tmp_path / "table.tsv").read_bytes() == b"whole"
-    assert Opener.asked == [(reazon.BASE + "all.tsv", "Bearer secret")] * 2
+    assert Opener.asked == [(reazon.BASE + "all.tsv", "Bearer secret")] * 3  # dropped, 502, whole
     with pytest.raises(RuntimeError, match="data/000.tar: HTTP 403"):
         reazon.fetch("data/000.tar", tmp_path / "shard.tar", "secret")
-    assert len(Opener.asked) == 3  # not asked again
+    assert len(Opener.asked) == 4  # not asked again
+    with pytest.raises(RuntimeError, match="data/000.tar: HTTP 502"):
+        reazon.fetch("data/000.tar", tmp_path / "shard.tar", "secret")
+    assert len(Opener.asked) == 4 + reazon.TRIES
 
 
 def test_a_redirection_to_another_host_goes_without_the_token():

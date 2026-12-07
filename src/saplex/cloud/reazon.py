@@ -54,9 +54,9 @@ class Redirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(file, dest, token):
-    """Download the file `file` of the copy to the path `dest` with the token `token`. A dropped connection is
-    tried again from the start, TRIES times at most; an answer of the server (the file is not there, or not for
-    this token) is final. No error text holds the token."""
+    """Download the file `file` of the copy to the path `dest` with the token `token`. A dropped connection or a
+    failure of the server (a status from 500) is tried again from the start, TRIES times at most; any other answer
+    (the file is not there, or not for this token) is final. No error text holds the token."""
     request = urllib.request.Request(BASE + file, headers={"Authorization": f"Bearer {token}"})
     for attempt in range(TRIES):
         try:
@@ -64,7 +64,8 @@ def fetch(file, dest, token):
                 shutil.copyfileobj(response, out, 1 << 20)
             return
         except urllib.error.HTTPError as error:  # its own text goes to the caller: the error holds the open answer
-            raise RuntimeError(f"{file}: HTTP {error.code}") from None
+            if error.code < 500 or attempt == TRIES - 1:
+                raise RuntimeError(f"{file}: HTTP {error.code}") from None
         except (OSError, http.client.HTTPException):
             if attempt == TRIES - 1:
                 raise
