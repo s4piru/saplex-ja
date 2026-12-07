@@ -79,12 +79,17 @@ def test_pack_models_names_the_files_of_the_runs_and_returns_what_the_child_pack
 
     monkeypatch.setattr(paper, "call", call)
     out = tmp_path / "M2-07/now"
-    files = paper.pack_models(out, "M2-06/run", "M1-14/run", "M1-14/run/train", tmp_path / "persona.txt", "t.yaml", 5.0)
+    asked = (out, "M2-06/run", "M1-14/run", "M1-14/run/train", tmp_path / "persona.txt", "t.yaml", "c.json", 5.0)
+    files = paper.pack_models(*asked)
     assert files == {"data/a.npy": "0f"}
     checkpoints = [str(tmp_path / "M1-14/run" / phase / "checkpoint.pt") for phase in ("warmup", "main")]
     wanted = {"folder": str(out), "thinker": str(tmp_path / "M2-06/run/model.pt"), "talker": checkpoints}
-    wanted |= {"prefix": {"fed": [1], "codes": [[2]]}, "persona": "サプです。", "config": "t.yaml"}
+    wanted |= {"prefix": {"fed": [1], "codes": [[2]]}, "persona": "サプです。", "config": "t.yaml", "canon": "c.json"}
     assert calls == [("pack", wanted, 5.0)]
+    # A run that started from another one has no warm-up, and no checkpoint of it.
+    (tmp_path / "M1-14/run/result.json").write_text('{"reached": {"warmup": 0, "main": 900}}', encoding="utf-8")
+    paper.pack_models(*asked)
+    assert calls[-1][1]["talker"] == checkpoints[1:]
 
 
 def test_measure_adds_the_largest_sample_of_the_device_to_the_result_of_the_child(tmp_path, monkeypatch):

@@ -39,20 +39,22 @@ def call(action, args, deadline, sampled=False) -> tuple[str, list]:
     return (work / "log").read_text(), rows
 
 
-def pack_models(out, thinker, talker, voices, persona, config, deadline) -> dict:
+def pack_models(out, thinker, talker, voices, persona, config, canon, deadline) -> dict:
     """Write the files of a profile below `out` (`saplex.serve.engines.paper_ja.pack`) from runs on the volume of
     the runs: the model of the thinker's run `thinker`, the checkpoints of the talker's run `talker` in the order
-    of its phases, and the prefix of the one voice in the folder `voices`. Returns the MD5 of every file."""
+    of its phases (a phase of no step has none), and the prefix of the one voice in the folder `voices`.
+    `persona`, `config` and `canon` are files of the repository. Returns the MD5 of every file."""
     runs = Path(volume.RUNS_MOUNT)
     phases = json.loads((runs / talker / "result.json").read_text(encoding="utf-8"))["reached"]
     (prefix,) = json.loads((runs / voices / "prefixes.json").read_text(encoding="utf-8")).values()
     args = {
         "folder": str(out),
         "thinker": str(runs / thinker / "model.pt"),
-        "talker": [str(runs / talker / phase / "checkpoint.pt") for phase in phases],
+        "talker": [str(runs / talker / phase / "checkpoint.pt") for phase, steps in phases.items() if steps],
         "prefix": prefix,
         "persona": Path(persona).read_text(encoding="utf-8").strip(),
         "config": str(config),
+        "canon": str(canon),
     }
     printed, _ = call("pack", args, deadline)
     return json.loads(next(line for line in reversed(printed.splitlines()) if line.startswith(MARK))[len(MARK) :])
