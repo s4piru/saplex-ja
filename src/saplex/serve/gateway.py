@@ -47,7 +47,7 @@ SWEEP_S = 60.0  # between two sweeps of the ledger
 WARM_S = 2.0  # `warm` waits this long for the worker; the proxy answers at once while no container is ready
 BOT_S = 3.0  # and the bot check this long for its verdict
 DIAL_S = 5.0  # the handshake of a connection to the worker ends within this time
-HANGUP_S = 1.0  # and its close within this one
+HANGUP_S = 1.0  # and its close within this one, or the connection is cut off
 SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 JST = timezone(timedelta(hours=9))  # Japan has no daylight saving time
 
@@ -148,7 +148,12 @@ def forward(url: str, headers: dict):
         finally:
             up.cancel()
             down.cancel()
-            await worker.close()  # at once: a connection that stays open keeps the worker, and its bill, running
+            # At once: a connection that stays open keeps the worker, and its bill, running. Limit: a close that
+            # waits for a way that takes no more (a browser that has stopped reading backs it up) is cut off.
+            try:
+                await asyncio.wait_for(worker.close(), HANGUP_S)
+            except asyncio.TimeoutError:
+                worker.transport.abort()
 
     return converse
 

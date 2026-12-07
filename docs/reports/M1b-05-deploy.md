@@ -102,8 +102,10 @@ One plain function on one core, about two minutes, under a cent; nothing is depl
 outside. In its container: the region, the median time of `slot_epoch` and of `reap` on the real store, then the
 worker (fake engine) and the gateway on the loopback interface with the real store and Turnstile's test key, the
 visit of `smoke_deploy.py visit` for 20 s, a request without `X-Forwarded-For`, and the visit again with 150 ms
-on each way between the gateway and the worker. Every `ok`/`FAIL` line is printed; each visit books a cent in the
-ledger (the day of the fake engine has 6). On the loopback interface of a laptop, with SQLite (2026-12-07): every
+on each way between the gateway and the worker. Every `ok`/`FAIL` line is printed. Each visit is a lease of the
+real ledger with a visitor of its own and books a cent: on a day that already holds 5 of the 6 cents of the fake
+engine the check fails with `budget`, and its two leases stay, so start the test store again (the statement of
+step 8) after the check and before the visits of step 8, whose count of visitors must be 2. On the loopback interface of a laptop, with SQLite (2026-12-07): every
 line `ok`; a packet came 6 ms after its frame straight and 305 ms with the slow way, both sessions `closed{end}`.
 
 ## What only a deployment can show

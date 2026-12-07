@@ -376,6 +376,7 @@ class Gateway:
     def __init__(self, monkeypatch, clock, tmp_path, settle=True, refuse=None):
         self.clock, self.path, self.settle, self.refuse = clock, tmp_path / "ledger.db", settle, refuse
         self.posts, self.polls, self.socket, self.dialled = [], 0, RelaySocket(clock), []
+        self.cancelled = []  # the paths of the DELETE requests
         ledger.create(sqlite3.connect(self.path))
         self.ledger = ledger.Ledger(sqlite3.connect(self.path), ledger.Limits(day_cents=100, lease_seconds=300.0))
         monkeypatch.setenv("SAPLEX_LEDGER_DSN", "postgresql://owner:a-password@store.example/ledger")
@@ -400,6 +401,9 @@ class Gateway:
             self.clock.sleep(0.01 if path == "/" else 0.03)  # a transaction of the ledger takes 20 ms
             return 404, {"reason": "unknown"}
         assert path == "/api/session/" + self.lease.id
+        if method == "DELETE":
+            self.cancelled.append(path)
+            return 200, None
         self.polls += 1
         if self.polls < 3:
             return 200, {"id": self.lease.id, "state": "starting"}
@@ -498,3 +502,14 @@ def test_visit_stops_when_a_poll_is_not_answered_with_a_session(monkeypatch, clo
     with pytest.raises(SystemExit, match="FAIL  a poll of the session is answered with 500"):
         smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2)
     assert deployed.dialled == []
+    assert deployed.cancelled == ["/api/session/" + deployed.lease.id]  # its lease does not hold the slot
+
+
+def test_visit_closes_its_socket_and_cancels_its_session_when_the_conversation_fails(monkeypatch, clock, tmp_path):
+    deployed = Gateway(monkeypatch, clock, tmp_path)
+    closed = []
+    monkeypatch.setattr(deployed.socket, "recv", lambda timeout=None: 1 / 0)
+    monkeypatch.setattr(deployed.socket, "close", lambda: closed.append(True))
+    with pytest.raises(ZeroDivisionError):
+        smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2)
+    assert closed == [True] and deployed.cancelled == ["/api/session/" + deployed.lease.id]

@@ -11,7 +11,9 @@ It also times the transactions of the ledger and sends a request as the probe of
 
 A line begins with `ok` or `FAIL`, and the status of the command is 1 if any check failed. The secrets are read in
 the container only, and no value of one is printed. One core for about two minutes: under a cent. Each of the two
-sessions is a lease of the real ledger, and books a cent on its day and its month.
+sessions is a lease of the real ledger with a visitor of its own, and books a cent on its day and its month: the
+day of the fake engine has 6, so a day that holds 5 already fails the check with `budget`, and the rows stay until
+the test store is started again (docs/reports/M1b-05-deploy.md, step 8).
 """
 
 import asyncio

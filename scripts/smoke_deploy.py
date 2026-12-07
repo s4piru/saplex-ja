@@ -240,40 +240,47 @@ def visit(url: str, origin: str, bot: str, seconds: float, address: str = "203.0
         raise SystemExit(f"FAIL  POST /api/session is answered with {status} {session}")
     print(f"      POST /api/session is answered after {time.monotonic() - began:.1f} s")
     state, poll = None, f"{url}/api/session/{session['id']}"
-    while session["state"] != "ready":
-        if session["state"] != state:
-            state = session["state"]
-            print(f"      {state} at {time.monotonic() - began:.1f} s")
-        if state == "ended" or time.monotonic() - began > START_S:
-            raise SystemExit(f"FAIL  the session is {state} after {time.monotonic() - began:.1f} s and was never ready")
-        time.sleep(2)
+    try:
+        while session["state"] != "ready":
+            if session["state"] != state:
+                state = session["state"]
+                print(f"      {state} at {time.monotonic() - began:.1f} s")
+            if state == "ended" or time.monotonic() - began > START_S:
+                raise SystemExit(
+                    f"FAIL  the session is {state} after {time.monotonic() - began:.1f} s and was never ready"
+                )
+            time.sleep(2)
+            status, session = ask("GET", poll, headers)
+            if status != 200:
+                raise SystemExit(f"FAIL  a poll of the session is answered with {status}")
+        print(f"      ready at {time.monotonic() - began:.1f} s")
+        print(f"      a transaction of the ledger adds {hold_up(url, headers):.1f} ms to a poll")
+
+        socket = dial(url.replace("http", "ws", 1) + "/ws", {"Origin": origin})
+        try:
+            found = summary(converse(socket, pack_control("hello", v=VERSION, ticket=session["ticket"]), seconds))
+        finally:
+            socket.close()
+        engine = found["ready"] and f"{found['ready']['engine']} {found['ready']['revision']}"
+        ok = [check(found["ready"], f"the relay is ready with the engine {engine} after {found['ready_s']:.2f} s")]
+        ok.append(check(found["seconds"] >= seconds - 1, f"{seconds:.0f} s of a tone went up and {heard(found)}"))
+        ok.append(check(found["reason"] == "end", f"the relay closed the session with the reason {found['reason']}"))
+
         status, session = ask("GET", poll, headers)
-        if status != 200:
-            raise SystemExit(f"FAIL  a poll of the session is answered with {status}")
-    print(f"      ready at {time.monotonic() - began:.1f} s")
-    print(f"      a transaction of the ledger adds {hold_up(url, headers):.1f} ms to a poll")
-
-    socket = dial(url.replace("http", "ws", 1) + "/ws", {"Origin": origin})
-    found = summary(converse(socket, pack_control("hello", v=VERSION, ticket=session["ticket"]), seconds))
-    socket.close()
-    engine = found["ready"] and f"{found['ready']['engine']} {found['ready']['revision']}"
-    ok = [check(found["ready"], f"the relay is ready with the engine {engine} after {found['ready_s']:.2f} s")]
-    ok.append(check(found["seconds"] >= seconds - 1, f"{seconds:.0f} s of a tone went up and {heard(found)}"))
-    ok.append(check(found["reason"] == "end", f"the relay closed the session with the reason {found['reason']}"))
-
-    status, session = ask("GET", poll, headers)
-    state = session["state"] if status == 200 else f"unknown: the poll is answered with {status}"
-    ok.append(check(state == "ended", f"admission says that the session is {state}"))
-    cur = db.cursor()
-    cur.execute("SELECT state, reserved_cents, billed_cents FROM lease WHERE request_key = ?", (key,))
-    state, reserved, billed = cur.fetchone() or ("not there", None, None)
-    text = f"the lease is {state} in the ledger: {reserved} cent(s) reserved, {billed} billed"
-    ok.append(check(state == "settled" and billed is not None, text))
-    cur.execute("SELECT key, reserved_cents, billed_cents FROM period ORDER BY key")
-    for period, reserved, billed in cur.fetchall():
-        print(f"      {period}: {billed} cent(s) billed, {reserved} reserved")
-    db.rollback()
-    return ok
+        state = session["state"] if status == 200 else f"unknown: the poll is answered with {status}"
+        ok.append(check(state == "ended", f"admission says that the session is {state}"))
+        cur = db.cursor()
+        cur.execute("SELECT state, reserved_cents, billed_cents FROM lease WHERE request_key = ?", (key,))
+        state, reserved, billed = cur.fetchone() or ("not there", None, None)
+        text = f"the lease is {state} in the ledger: {reserved} cent(s) reserved, {billed} billed"
+        ok.append(check(state == "settled" and billed is not None, text))
+        cur.execute("SELECT key, reserved_cents, billed_cents FROM period ORDER BY key")
+        for period, reserved, billed in cur.fetchall():
+            print(f"      {period}: {billed} cent(s) billed, {reserved} reserved")
+        db.rollback()
+        return ok
+    finally:  # a visit that stops before its session began gives the slot back; a lease that began stays
+        ask("DELETE", poll, headers)
 
 
 def main(argv=None) -> int:

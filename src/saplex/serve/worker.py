@@ -17,9 +17,9 @@ import json
 
 from saplex.serve.relay import Grant, closed, conversation
 
-WATCHDOG_S = (
-    190.0  # the worker ends a connection of this age: the 180 s of a session and 10 s for the gateway to end it
-)
+# The worker ends a connection of this age: the 180 s of a session and 10 s for the gateway to end it.
+WATCHDOG_S = 190.0
+LAST_S = 2.0  # and waits this long for a gateway that reads no more to take its `closed`
 
 
 def worker_app(engine, revision: str, token_text):
@@ -56,8 +56,8 @@ def worker_app(engine, revision: str, token_text):
                     except asyncio.TimeoutError:
                         reason = "deadline"
                     if reason != "disconnect":
-                        await closed(send, reason)
-                except OSError:  # raised by `send` when the gateway has gone
+                        await asyncio.wait_for(closed(send, reason), LAST_S)
+                except (OSError, asyncio.TimeoutError):  # the gateway has gone, or takes no more
                     pass
 
     return app

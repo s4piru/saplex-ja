@@ -379,11 +379,12 @@ One WebSocket connection is one conversation.
   once, after it has closed the connection to the worker and told `ended`. `engine` if the worker is not reached
   within 5 s or its connection ends without `closed`; `disconnect` when the browser leaves, also when it leaves
   after `end` and before the `closed` of the worker has come; `deadline` is the gateway's. In each case the
-  gateway closes the connection to the worker at once (1 s for the close): an open connection would keep the
-  worker from scaling to zero.
+  gateway closes the connection to the worker at once: an open connection would keep the worker from scaling to
+  zero. A close that has not ended after 1 s (the way to the worker takes no more, as behind a browser that has
+  stopped reading) is cut off, and `ended` is told then.
 - **One at a time.** The worker holds one conversation: a second connection waits until the first has ended. It
-  ends a connection that is 190 s old with `deadline`, whatever the gateway does, so nothing holds the GPU longer
-  than a session. A first message that grants nothing fails the connection.
+  ends a connection that is 190 s old with `deadline`, whatever the gateway does, and waits 2 s at most for the
+  gateway to take that `closed`, so nothing holds the GPU longer than a session. A first message that grants nothing fails the connection.
 - **Ready.** The worker answers any HTTP request with 200. Its server listens only when the engine is open, so the
   proxy of the provider answers for it until then, and `warm` reads 200 as ready.
 - Neither end logs or keeps a frame. The gateway logs the class of an error of the connection, nothing else.

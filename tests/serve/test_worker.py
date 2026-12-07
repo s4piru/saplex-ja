@@ -33,7 +33,7 @@ from saplex.serve.admission import SESSION_S
 from saplex.serve.engines.base import StepOut
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.protocol import MIC, pack_audio, pack_control
-from saplex.serve.worker import WATCHDOG_S, worker_app
+from saplex.serve.worker import LAST_S, WATCHDOG_S, worker_app
 
 
 class Peer(Browser):
@@ -53,6 +53,8 @@ class Link:
 
     def __init__(self, app, delay=0.0):
         self.delay, self.closed = delay, False
+        self.stuck = False  # set to make `close` wait, as it does while the way to the worker takes no more
+        self.transport = self  # `transport.abort()` cuts the connection off
         self.inbox, self.outbox = asyncio.Queue(), asyncio.Queue()
         self.on_the_way = {self.inbox: deque(), self.outbox: deque()}
         self.inbox.put_nowait({"type": "websocket.connect"})
@@ -87,6 +89,11 @@ class Link:
         return event["text"] if event.get("text") is not None else event["bytes"]
 
     async def close(self):
+        if self.stuck:
+            await asyncio.sleep(3600)
+        self.abort()
+
+    def abort(self):
         if not self.closed:
             self.closed = True
             self.later(self.inbox, {"type": "websocket.disconnect", "code": 1000})
@@ -241,6 +248,27 @@ async def test_the_worker_ends_a_connection_that_outlives_a_session():
     silent = Peer(app)  # a connection that never says what it was granted has as long
     assert told(await silent.closed()) == [{"type": "closed", "reason": "deadline"}]
     assert now() == pytest.approx(2 * WATCHDOG_S) and engine.seeds == [7]
+
+    after = Peer(app)  # the worker is free for the next conversation
+    after.grant(8)
+    await asyncio.sleep(1)
+    assert kinds(after.events) == "aR" and engine.seeds == [7, 8]
+    after.leave()
+    await after.closed()
+
+
+@fake_clock
+async def test_a_gateway_that_reads_no_more_does_not_keep_the_worker_past_the_watchdog():
+    engine = Spy()
+    app = worker_app(engine, "r1", str)
+    stuck = Peer(app)
+    stuck.grant(seconds=3600.0)
+    await asyncio.sleep(1)
+    stuck.reads = False  # from now on a `send` of the worker waits: also the one of its `closed`
+    speaking = asyncio.ensure_future(stuck.speak(mic(*[True] * 2500)))
+    await stuck.closed()
+    assert now() == pytest.approx(WATCHDOG_S + LAST_S) and kinds(stuck.events) == "aR"  # it was told nothing more
+    speaking.cancel()
 
     after = Peer(app)  # the worker is free for the next conversation
     after.grant(8)

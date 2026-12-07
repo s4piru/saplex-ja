@@ -714,6 +714,24 @@ async def test_the_gateway_ends_a_forwarded_session_at_the_deadline_of_its_grant
 
 
 @fake_clock
+async def test_a_close_of_the_way_to_the_worker_that_waits_is_cut_off_and_the_session_is_ended(monkeypatch):
+    way = Way(monkeypatch, Spy(), seconds=2.0)
+    browser = Browser(way.app)
+    browser.hello()
+    await asyncio.sleep(0.1)
+    way.worker.links[0].stuck = True
+    await browser.speak(mic(*[True] * 30))
+    events = await browser.closed()
+
+    assert told(events)[-1] == {"type": "closed", "reason": "deadline"}
+    # The close had HANGUP_S after the deadline; then the connection was cut off and the ledger heard of the end.
+    assert way.desk.ended == [("lease-1", "deadline", pytest.approx(2.0 + gateway.HANGUP_S), [True])]
+    assert now() == pytest.approx(2.0 + gateway.HANGUP_S)
+    await asyncio.sleep(1)
+    assert way.worker.links[0].app.done()  # nothing keeps the worker awake
+
+
+@fake_clock
 async def test_a_browser_that_has_stopped_reading_does_not_hold_up_the_way_to_the_worker(monkeypatch):
     engine = Spy()
     way = Way(monkeypatch, engine, seconds=2.0)
