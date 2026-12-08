@@ -1,7 +1,8 @@
 """E11 on the stack as it is served, in one container, without a deployment (task M6-08).
 
     SAPLEX_TASK=M6-08 modal run --detach scripts/check_live.py --data M1-10/<run id>,... \
-        --ways '[["dev", 5, true], ["dev", 5, false]]' --pages 3 --plain 2
+        --ways '[["dev", 4, true], ["dev", 3, false], ["ojt", 4, true]]' \
+        --other '{"ojt": ["/runs/M6-06/inputs/ojt", 4]}' --pages 3 --plain 2
 
 One container with the host and the volumes of the worker of `saplex.serve.cloud_app` starts that worker as a
 deployment does, with the debug recording on (SAPLEX_RECORD=1; SAPLEX_OPEN is not set), and holds conversations of

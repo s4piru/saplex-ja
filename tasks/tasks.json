@@ -2244,7 +2244,7 @@
    "spec": [],
    "goal": "Show that a conversation of several turns works through the served stack before the fixes are called done.",
    "files": [
-    "scripts/converse_live.py",
+    "scripts/check_live.py",
     "docs/reports/M6-08-conversations.md"
    ],
    "steps": [
