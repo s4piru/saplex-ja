@@ -40,6 +40,7 @@ below `M2-05/<run id>/` (SAPLEX_TASK names another task) the
 `checkpoint.pt` and `log.jsonl` of the loop, `result.json` and, when the last step is reached, `model.pt`: the
 trained parts in the authors' format. `--start` names the run whose `model.pt` the stage starts from. It ends at
 its deadline, `--minutes` after the command started, with a checkpoint; the same command with `--run` goes on.
+`keep --run <run id>` writes the `model.pt` of a run of a constant learning rate that is left at its checkpoint.
 With `--overfit N` only the first N examples are used (for the stages from 2 on, `result.json` has the numbers of
 `pauses` on them): the first run of a stage, before its pilot (`--steps`) and its production run. `--scale`
 multiplies the learning rates of the stage, and `--longest` keeps the windows of stage 1a of at most so many
@@ -940,6 +941,26 @@ def train(
     print(f"last line of the log: {result['log']}; {result['allocated'] / 2**30:.1f} GiB of the GPU")
     if "pause" in result:
         print(f"on the {result['examples']} examples: pauses {result['pause']}, word pieces {result['piece']}")
+
+
+@app.function(**HOST)
+def keep_job(run_id: str) -> dict:
+    import torch
+
+    from saplex.model.thinker import kept
+
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    saved = torch.load(out / "checkpoint.pt", map_location="cpu", weights_only=True)
+    start = torch.load(Path(volume.RUNS_MOUNT, result["start"], "model.pt"), map_location="cpu", weights_only=True)
+    torch.save(kept(start, saved["named"]), out / "model.pt")
+    runs.commit()
+    return {"step": saved["step"], "steps": saved["run"]["steps"], "start": result["start"]}
+
+
+@app.local_entrypoint()
+def keep(run: str):
+    print(keep_job.remote(run))
 
 
 @app.local_entrypoint()
