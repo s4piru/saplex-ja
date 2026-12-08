@@ -62,6 +62,9 @@ def test_evaluate_prints_the_scores_and_the_price(monkeypatch, capsys):
     head, *scores, last = capsys.readouterr().out.splitlines()
     ((run_id, deadline, *rest),) = job.spawned
     assert head == f"run {run_id}: at most $3.83 at list price" and job.timeout == 2100
-    assert rest == [["M1-10/a", "M1-10/b"], 2, 1, 3, "M3-04/x"]
+    assert rest == [["M1-10/a", "M1-10/b"], 2, 1, 3, "M3-04/x", 0, 0]
     assert time.time() + 1790 < deadline <= time.time() + 1800
     assert json.loads("".join(scores)) == job.result and last == "$0.64"
+    job.spawned.clear()
+    run_paper.evaluate.info.raw_f(data="M4-02/a", backs=60, plain="M4-03/x", monologues=40)
+    assert job.spawned[0][2:] == (["M4-02/a"], 1000, 0, 0, "M4-03/x", 60, 40)

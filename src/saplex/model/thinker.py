@@ -20,8 +20,8 @@ GROUPS = {
     "rows": ("pin", "pout"),
 }
 STAGES = {  # what a stage trains (spec 04, "Stages")
-    "1a": ("adapter",),
-    "1b": ("adapter",),
+    "1a": ("adapter", "lora"),
+    "1b": ("adapter", "lora"),
     "2": ("lora", "rows"),
     "3a": ("lora", "rows"),
     "3b": ("lora", "rows", "proj", "adapter"),
@@ -138,15 +138,27 @@ def set_stage(model, stage) -> dict:
     return {name: parameter for name, parameter in model.named_parameters() if name in names}
 
 
+def file_key(name) -> str:
+    """The key of the parameter `name` of a thinker in the authors' checkpoint."""
+    return "lora." + name[3:] if is_lora(name) else name
+
+
+def kept(start: dict, named: dict) -> dict:
+    """The trained parts after a run that ended before its last step: those of the model it started from, `start`,
+    with the parameters `named` of its checkpoint (`saplex.train.loop`). ValueError for a parameter that `start`
+    does not hold in that shape."""
+    trained = {file_key(name): value for name, value in named.items()}
+    wrong = sorted(key for key, value in trained.items() if key not in start or start[key].shape != value.shape)
+    if wrong:
+        raise ValueError(f"the checkpoint trains what the model it started from does not hold: {wrong[:5]}")
+    return start | trained
+
+
 def trainable_state(model) -> dict:
     """The trained parts of `model` under the key names of the authors' checkpoint: `pin`, `pout`, `proj.weight`,
     `user_codebook_emb.weight`, `user_in_proj.weight`, `user_in_proj.bias` and `lora.<name below the LLM>`."""
     dense = [name for group in GROUPS.values() for name in group]
-    return {
-        ("lora." + name[3:] if is_lora(name) else name): parameter
-        for name, parameter in model.named_parameters()
-        if name in dense or is_lora(name)
-    }
+    return {file_key(name): parameter for name, parameter in model.named_parameters() if name in dense or is_lora(name)}
 
 
 def save_trainable(model, path):
