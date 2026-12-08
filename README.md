@@ -3,8 +3,8 @@
 A Japanese implementation of "An LLM Is All You Need" (arXiv:2611.14774): full-duplex spoken dialogue
 with a frozen Qwen3-Omni thinker that decides, every 80 ms, whether to speak, pause, yield or take the floor.
 
-Status: design complete (plan v1.2), implementation starting at milestone M0.
-Progress is tracked in `docs/guide/STATUS.md`.
+Status: the model of milestone M4 is described in `MODEL_CARD.md`; its public demo waits for the owner
+(`docs/reports/M6-release.md`). Progress is tracked in `docs/guide/STATUS.md`.
 
 - Design: `docs/spec/` (start with `00-overview.md`)
 - How to implement: `docs/guide/` (start with `README.md` and `WORKFLOW.md`)
