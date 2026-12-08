@@ -4,7 +4,11 @@
  * Between 60 and 240 ms of audio wait to be played. Playback starts 60 ms after a packet finds the queue empty,
  * so a packet may come up to 60 ms late before a gap is heard. When more than 240 ms wait (the network delivered
  * a burst, or the clock of the relay runs ahead of the loudspeaker), the oldest audio is dropped until the newest
- * packet is 60 ms away again. */
+ * packet is 60 ms away again.
+ *
+ * In measurement mode (web/site/measure.js) the worklet has the microphone as its input, plays none of it, and tells
+ * the page one line per call: the frame of the AudioContext at which the call begins, and the peaks of the
+ * microphone and of what it plays in that call. */
 
 import { SAMPLE_RATE } from "./protocol.js";
 import { Resampler } from "./resampler.js";
@@ -12,9 +16,12 @@ import { Resampler } from "./resampler.js";
 const MIN_S = 0.06;
 const MAX_S = 0.24;
 
+const peak = (samples = []) => samples.reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
+
 class Playout extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
+    this.measure = options.processorOptions.measure;
     this.resampler = new Resampler(SAMPLE_RATE, sampleRate);
     this.min = Math.round(MIN_S * sampleRate);
     this.max = Math.round(MAX_S * sampleRate);
@@ -55,6 +62,7 @@ class Playout extends AudioWorkletProcessor {
   process(inputs, outputs) {
     const output = outputs[0][0];
     this.take(Math.min(output.length, this.waiting), output); // what the queue cannot fill stays silent
+    if (this.measure) this.port.postMessage([currentFrame, peak(inputs[0][0]), peak(output)]);
     return true;
   }
 }

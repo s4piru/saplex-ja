@@ -4,6 +4,7 @@
  * microphone check has heard a voice and the visitor has pressed start, and audio leaves it only as mic packets to
  * the relay, from `ready` to the end. */
 
+import { calibrate, listen, report } from "./measure.js";
 import { AGENT, END, MIC, MIC_SAMPLES, SAMPLE_RATE, hello, packAudio, unpackAudio } from "./protocol.js";
 
 // The server: admission and the relay. All that the page takes for granted about it is in this block.
@@ -47,6 +48,10 @@ const VOICE = { packets: 25, of: 100 }; // the check has heard a voice when 0.5 
 const QUIET = 250; // mic packets without a voice heard after which the check gives its hint: 5 s
 const WARN_S = 20; // the page warns when this much of the session is left
 const OVERRUN_MS = 3000; // the page ends a session that the relay has not closed this long after its deadline
+// Measurement mode, for whoever runs the demo: with `?measure` in its address the page finds the delay of the
+// device before the microphone check and shows the latencies of the conversation when it has ended (spec 07).
+const MEASURE = new URLSearchParams(location.search).has("measure");
+const PEAKS = { mic: MIC_PEAK / 32768, agent: AGENT_PEAK / 32768 }; // of full scale, as the worklets have levels
 
 const $ = (id) => document.getElementById(id);
 const meters = document.querySelectorAll("meter");
@@ -65,6 +70,8 @@ let lease; // id of the session at admission, until the relay says that it has b
 let socket; // the connection to the relay
 let seq = null; // `seq` of the next mic packet while a conversation runs
 let ends; // performance.now() at the deadline of the conversation
+let calibration; // measurement mode: the delay of the device
+let lines; // measurement mode: what the playout worklet has told since `ready`
 
 const over = () => state === "ended" || state === "closed";
 
@@ -105,13 +112,22 @@ async function checkMicrophone() {
     await context.audioWorklet.addModule("capture-worklet.js");
     await context.audioWorklet.addModule("playout-worklet.js");
     const capture = new AudioWorkletNode(context, "capture", { numberOfOutputs: 0 });
-    capture.port.onmessage = (event) => onPacket(event.data);
-    context.createMediaStreamSource(stream).connect(capture);
-    playout = new AudioWorkletNode(context, "playout", { numberOfInputs: 0, outputChannelCount: [1] });
+    const source = context.createMediaStreamSource(stream);
+    source.connect(capture);
+    playout = new AudioWorkletNode(context, "playout", {
+      numberOfInputs: MEASURE ? 1 : 0,
+      outputChannelCount: [1],
+      processorOptions: { measure: MEASURE },
+    });
     playout.connect(context.destination);
     context.onstatechange = () => {
       if (context.state !== "running") leave("suspended");
     };
+    if (MEASURE) {
+      calibration = await calibrate(context, playout, stream.getTracks()[0], PEAKS);
+      source.connect(playout); // from here on the worklet tells the level of the microphone of the session
+    }
+    capture.port.onmessage = (event) => onPacket(event.data); // the check starts behind the bursts of a measurement
     $("mic").hidden = false;
     tell("speak");
   } catch (error) {
@@ -267,6 +283,7 @@ function receive(data) {
     lease = undefined; // the session has begun: it ends on this connection
     ends = performance.now() + 1000 * message.deadline;
     seq = 0; // from here on every mic packet is sent
+    if (MEASURE) lines = listen(playout);
     show("conversation");
   } else if (message.type === "token") {
     const cell = document.createElement("span");
@@ -294,6 +311,10 @@ function leave(reason) {
 function finish(next, reason) {
   if (over()) return;
   seq = null;
+  if (lines) {
+    $("measured").textContent = report(lines, PEAKS, context.sampleRate, calibration);
+    $("measured").hidden = false;
+  }
   closeAudio();
   if (socket) {
     socket.onopen = socket.onmessage = socket.onclose = null;
