@@ -40,13 +40,13 @@ authors' code does, so a LoRA weight is saved as `lora.model.layers.<n>.self_att
 
 | Run | Input format | Trains | Data | LR | Batch / steps | Loss |
 |---|---|---|---|---|---|---|
-| 1a read-out | transcription prompt + audio + transcript | audio adapter | 110,000 clips of Common Voice, one an example (decision 0042; the plan: 18,000 windows) | 1e-4 | 16 in 4 micro-batches / 6,000 | transcript NLL |
-| 1b distill | spoken question -> Japanese answer; same answering prompt for teacher (original ear) and student (new ear) | audio adapter | 4,000 questions | 1e-4 | 8 x 2 acc / 733 | tau^2 KL(teacher, student), tau 1.5, teacher answer positions |
+| 1a read-out | transcription prompt + audio + transcript | audio adapter, LoRA (decision 0063; the plan: the adapter) | 858,463 windows, one an example: 266,594 clips of Common Voice, 22,469 turns of the user in our records, 569,400 utterances of ReazonSpeech `medium` (decision 0063; the plan: 18,000 windows) | 1e-4 | 16 in 4 micro-batches / 6,000, then 8,000, then 15,109, each run on more of the data | transcript NLL |
+| 1b distill | spoken utterance -> Japanese answer; the teacher reads the utterance as text, without the LoRA, the student hears it (decision 0063; the plan: the teacher hears it through its own ear) | audio adapter, LoRA | 16,000 utterances with the teacher's answer (`teach`), each with a window of 1a for the read-out | 1e-4 | 16 in 4 micro-batches / 1,000 | tau^2 KL(teacher, student), tau 1.5, teacher answer positions; plus the transcript NLL of 1a |
 | 2 pauses | single stream: system + user audio + assistant (fed in, label out) | LoRA, 15 rows | 3,000 single turns | LoRA 1e-4, rows 1e-3 | 8 / 1,125 | CE |
 | 3a transfer | two channels; the user's channel as the records have it, with their room tone (decision 0048; the plan: digital silence outside the question) | LoRA, 17 rows; `proj` frozen at [I, I] | same 3,000 | same | 8 / 3,375 (decision 0049; the plan: 1,125) | Eq. 9, beta 0.8, ref = stage 2 |
 | 3b multi-turn | two channels + room tone | + `proj`, + audio adapter | 12,000 dialogues | LoRA 1e-5, rows and `proj` 1e-4, adapter 5e-5, cosine, 3% warmup | 12 / 1,000, 2,048 frames | Eq. 9, beta 0.4, ref = 3a |
-| 4a barge-in | same | same | 36,000 | same | 12 / 3,000 | Eq. 9, beta 0.4, ref = 3b |
-| 4b backchannel | same | same | 42,000 | same | 12 / 3,000, 2,560 frames | Eq. 9, beta 0.4, ref = 4a |
+| 4a barge-in | same | same | the dialogues of 3b and the dialogues with barge-ins of M4-01, drawn about as often (`M4-03-stage4.md`; the plan: 36,000) | same | 12 / 1,000 (the plan: 3,000) | Eq. 9, beta 0.4, ref = 3b |
+| 4b backchannel | same | same | the data of 4a and the monologues with backchannels of M4-02 (the plan: 42,000) | same | 12 / 1,000, 2,560 frames (the plan: 3,000) | Eq. 9, beta 0.4, ref = 4a |
 
 AdamW, betas (0.9, 0.95), no weight decay, gradient clip 1.0. Backbone bf16; `proj`, `pin`, `pout` fp32.
 GPU-hour figures in the plan are projections; measure seconds per step on the first 100 to 200 steps.
