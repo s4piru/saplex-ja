@@ -132,6 +132,25 @@ def test_the_trained_parts_are_saved_under_the_authors_keys_and_come_back(model,
         thinker.load_trainable(other, tmp_path / "less.pt")
 
 
+def test_a_run_left_at_its_checkpoint_keeps_what_it_trained_on_the_model_it_started_from(model, tmp_path):
+    thinker.save_trainable(model, tmp_path / "model.pt")
+    start = torch.load(tmp_path / "model.pt", weights_only=True)
+    named = thinker.set_stage(model, "1a")  # the names of a checkpoint of the loop
+    trained = {name: torch.full_like(parameter, 0.5) for name, parameter in named.items()}
+    after = thinker.kept(start, trained)
+    assert set(after) == set(start) and any(thinker.is_lora(name) for name in named)
+    for name in named:
+        assert torch.equal(after[thinker.file_key(name)], trained[name])
+    for key in set(start) - {thinker.file_key(name) for name in named}:
+        assert torch.equal(after[key], start[key])  # what the stage does not train stays
+    torch.save(after, tmp_path / "kept.pt")
+    thinker.load_trainable(model, tmp_path / "kept.pt")  # the file of a model
+    with pytest.raises(ValueError, match="user_in_proj.bias"):
+        thinker.kept({key: value for key, value in start.items() if key != "user_in_proj.bias"}, trained)
+    with pytest.raises(ValueError, match="does not hold"):
+        thinker.kept(start, {name: value[..., :1] for name, value in trained.items()})
+
+
 @pytest.mark.parametrize("stage", thinker.STAGES)
 def test_a_stage_gives_a_gradient_to_its_parameters_and_to_no_other(model, stage):
     named = thinker.set_stage(model, stage)

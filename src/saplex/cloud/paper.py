@@ -73,11 +73,13 @@ def measure(out, folders, count, seconds, deadline) -> dict:
     return result
 
 
-def evaluate(out, folders, count, paused, deadline, barged=0, plain="") -> dict:
+def evaluate(out, folders, count, paused, deadline, barged=0, plain="", backs=0, bank="", monologues=0) -> dict:
     """`saplex.eval.run.main` for the paper engine on the GPU: `count` items of the single turns in `folders`
     and `paused` items with a thinking pause or, with `barged`, that many items of E4 from the traces in the
-    folder `plain`. Returns its result, the scores; `out` gets it and the traces."""
+    folder `plain`; with `backs`, of E5, with the backchannels of the bank `bank`; with `monologues`, of E2.
+    Returns its result, the scores; `out` gets it and the traces."""
     args = {"folders": folders, "count": count, "paused": paused, "out": str(out), "barged": barged, "plain": plain}
+    args |= {"backs": backs, "bank": bank, "monologues": monologues}
     call("evaluate", args, deadline)
     return json.loads((Path(out) / "result.json").read_text(encoding="utf-8"))
 

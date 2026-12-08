@@ -47,7 +47,8 @@ tranches 2 and 3 when approving the gate before each.
 | Qwen3-TTS, Qwen3-ASR, Qwen3-ForcedAligner | Apache-2.0 | data generation and checks |
 | Gemma 4 | Apache-2.0 | user simulator, judges |
 | Common Voice Japanese 27.0 | CC0; no speaker identification, no re-hosting | M0-12 probe and stage 1a real speech; the repository keeps clip names, sentence ids, hashes and durations only (`docs/decisions/0010-common-voice-clips.md`) |
-| ReazonSpeech, J-CHAT | restricted purposes | not used by default |
+| ReazonSpeech (the subset `medium`, about 1,000 hours; more only as the owner's rule of 2026-12-07 allows) | CDLA-Sharing-1.0, to be used solely for the purpose of Article 30-4 of the Japanese Copyright Act; the owner accepted the terms on Hugging Face and confirmed the use on 2026-12-07 | non-commercial research, real speech for stage 1a (the ear) only, and only if the ear needs it; only what a run needs is downloaded, inside Modal functions with the owner's token, from the copy `litagin/reazon-speech-v2-clone` on Hugging Face (same data and terms; the owner allowed it on 2026-12-07 because the server of the corpus did not answer); never hosted again, no audio in the repository. A release names "ReazonSpeech, Reazon Human Interaction Laboratory, CDLA-Sharing-1.0" and cites Yin, Mori and Fujimoto, "ReazonSpeech: A Free and Massive Corpus for Japanese ASR" (2023) |
+| J-CHAT, Emilia | restricted purposes | not used |
 | Haru-4B, KABURI-TTS | Apache-2.0 (code and weights) | optional baseline; optional overlap data |
 | M3-DuplexBench code | LICENCE.pdf unread | not used until confirmed |
 

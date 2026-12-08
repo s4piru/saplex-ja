@@ -6,6 +6,7 @@ import numpy as np
 
 FRAME = 1920  # samples of a frame
 AFTER = 50  # frames of room tone behind the record, for an answer that is longer than the record's
+BEFORE = 12  # frames of room tone in front of the monologue of an item of E2, at most
 FACT = 471  # the number of the first script of the fact probe: `records --each 3` gives 471 to 500 to `dev`
 PAUSE = (10, 25)  # frames of a thinking pause of E1: 0.8 to 2.0 s
 FADE = 240  # samples over which the speech falls and rises around a pause (10 ms)
@@ -48,14 +49,34 @@ def item(record, user, pause=0) -> dict:
     return {"id": meta.id, "voice": meta.user_voice, "pcm": pcm, "start": start, "end": end, "pause": where}
 
 
-def barged(item, other) -> dict:
-    """The item of E4 for `item`: the user's speech of `other`, an item of the same voice, is the `clip` that
-    the user speaks into the agent's answer (`saplex.eval.run.trace`), and the item has that much more of the
-    room tone behind the user's turn, read back and forth."""
-    clip = other["pcm"][other["start"] * FRAME : (other["end"] + 1) * FRAME]
+def overlapped(item, clip, name) -> dict:
+    """`item` with `clip`, named `name`, that the user speaks into the agent's answer (`saplex.eval.run.trace`):
+    the item has that much more of the room tone behind the user's turn, read back and forth."""
     tone = item["pcm"][(item["end"] + 1) * FRAME :]
     pcm = np.concatenate([item["pcm"], np.pad(tone, (0, clip.size), mode="reflect")[tone.size :]])
-    return item | {"clip": clip, "clip_id": other["id"], "pcm": pcm}
+    return item | {"clip": clip, "clip_id": name, "pcm": pcm}
+
+
+def barged(item, other) -> dict:
+    """The item of E4 for `item`: the user's speech of `other`, an item of the same voice, is the clip."""
+    return overlapped(item, other["pcm"][other["start"] * FRAME : (other["end"] + 1) * FRAME], other["id"])
+
+
+def monologue(record, user) -> dict | None:
+    """The item of E2 for a record of stage 4b, or None if it has no monologue. `user` is the user's channel of
+    its audio. `pcm` is that channel from the end of the agent's turn before the monologue on, BEFORE frames
+    before the monologue at most; `start` and `end` are the first and the last frame of the monologue in it and
+    `clauses` the frames in which its clauses end, but the last."""
+    events = record["meta"].events
+    turn = next((one for one in events if one["type"] == "user_turn" and one.get("kind") == "monologue"), None)
+    if turn is None:
+        return None
+    said = [one["ss_f"] + 1 for one in events if one["type"] == "agent_turn" and one["ss_f"] < turn["start_f"]]
+    first = max([turn["start_f"] - BEFORE, *said])
+    meta = record["meta"]
+    found = {"id": meta.id, "voice": meta.user_voice, "pcm": user[first * FRAME :]}
+    found |= {"start": turn["start_f"] - first, "end": turn["end_f"] - first}
+    return found | {"clauses": [frame - first for frame in turn["clauses"]]}
 
 
 def fact_scripts(probe) -> dict:

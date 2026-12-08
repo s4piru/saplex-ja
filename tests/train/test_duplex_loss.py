@@ -211,7 +211,7 @@ def test_the_script_trains_stage_3a_against_the_model_it_starts_from(script, tmp
     start = state_of(tiny)
     settings = {"steps": 40, "batch": 8, "accumulate": 1, "rates": {"lora": 1e-2, "rows": 3e-2}}
     settings |= {"weights": list(W), "beta": 0.8}
-    lines, made, update = script.staged("3a", records, None, Tok(), None, "persona", settings, start)
+    lines, made, update = script.staged("3a", records, None, Tok(), "persona", settings, start)
     one = made(3)
     assert one["ids"][:3].tolist() == [1, 2, SPEC.ss] and one["targets"][2:].tolist() == record(3)["label"]
     assert one["reference"]["ids"][:3].tolist() == HEAD and one["reference"]["targets"][-1] == END
@@ -236,7 +236,7 @@ def test_the_script_trains_stage_3b_on_cut_dialogues_with_the_ear_and_proj(scrip
     rates = {"lora": 1e-2, "rows": 3e-2, "proj": 1e-3, "adapter": 1e-3}
     settings = {"steps": 40, "batch": 4, "accumulate": 2, "rates": rates, "warm": 0.03}
     settings |= {"weights": list(W), "beta": 0.4, "frames": 12}
-    lines, made, update = script.staged("3b", records, None, Tok(), None, "persona", settings, start)
+    lines, made, update = script.staged("3b", records, None, Tok(), "persona", settings, start)
     one, whole = made(3), duplex_data.two_channel(record(3), [1, 2], SPEC)
     assert len(whole["ids"]) > 14 and {name: len(value) for name, value in one.items() if name != "reference"} == (
         dict.fromkeys(("ids", "codes", "audio", "targets", "cls"), 14)  # the persona and 12 frames
