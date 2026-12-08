@@ -730,7 +730,7 @@ Hypothesis (fixed in advance): this method, which uses a frozen 30B LLM, beats t
 [relay (CPU)]  WSS /ws, then hello{v, ticket}  checks the ticket, Origin and the slot's lease epoch, then connects to the GPU side
    │ WSS (with a Modal proxy auth token; not reachable from a browser directly)
    ▼
-[GPU worker: Modal class, max_containers=1, proxy auth required; A10 for the baseline model (`docs/decisions/0014-baseline-demo-gpu.md`), H200 for the paper method]
+[GPU worker: Modal Server, max_containers=1, proxy auth required; A10 for the baseline model (`docs/decisions/0014-baseline-demo-gpu.md`), H200 for the paper method]
    up: int16 PCM 24 kHz (20 ms)  down: PCM per frame + tokens
    RealtimeEngine (the authors' implementation + Japanese profile). Holds one conversation at a time
    Modal Volume: Qwen3-Omni 70 GB, saplex-ja weights, LLM-jp-Moshi-v1, Mimi
@@ -813,7 +813,7 @@ Two operating modes can be switched.
 ### 9.6 Network and audio quality
 
 - Browser: `AudioContext({sampleRate: 24000})`, echo cancellation and noise suppression on, automatic gain off (the defaults of the authors' client). Recommend headphones.
-- Latency budget (rough): capture 20 ms + uplink + up to 80 ms waiting for a frame + about 50 ms of compute + 240 ms text lead + downlink + 60 to 160 ms playback buffer.
+- Latency budget (rough): capture 20 ms + uplink + up to 80 ms waiting for a frame + about 50 ms of compute + 240 ms text lead + downlink + 60 to 240 ms playback buffer.
 - Routing and region: by default, input to a Modal Function passes through an entry point in the US East (Virginia) before it reaches the container. From Japan expect roughly 150 to 200 ms of round-trip time to that entry point (a general guide, to be measured), plus a further hop if the container is in another area. There are three options. (a) Leave the default (cheapest). (b) Set `routing_region` and the container region both to US West (a narrow region, 1.75 times the price; roughly 100 to 130 ms from Japan). `routing_region` can only be set at the first deployment. The documentation says routes other than US East work for HTTP calls to web functions but does not mention WebSockets, so check this first in M1b. Japan (`jp`) appears in the narrow-region column, but its multiplier is not stated explicitly. (c) Put a Sandbox in Japan and connect from the browser directly (no relay; 1.75 times for the region, and Sandbox CPU and memory cost 3 times the Function rate; about $16.1 an hour for an H200 with 8 cores and 128 GiB, the host that M0-10 measured). Avoid placing only the container in Japan while the entry point stays in the US East, since the audio would then cross the Pacific twice in each direction. Measure latency with (a) first, and try (b) if response delay and barge-in stop time miss their targets.
 - Device sample rate: on devices that cannot create a 24 kHz AudioContext (some mobile devices and Bluetooth routes), resample from 44.1 or 48 kHz in the worklet. Support starts with Chrome and Edge on desktop; iOS Safari and Android Chrome are checked on real devices in M6.
 - Discarding playback on a barge-in (optional experiment) [Ext]: if the user is still speaking when the thinker emits SS, drop the unplayed audio on the device to stop sooner. Do not drop it for an SS that ends an ordinary utterance (the last syllables would be cut). Log it against the model-only behavior and enable it only if it helps.
@@ -1651,6 +1651,10 @@ What this shows:
 - These values come from 91 hand-written sentences, synthetic timings and a tokenizer rebuilt from llama.cpp's vocabulary file. P0-7 measured them again with the official tokenizer (`docs/reports/M0-07-density.md`): the tokens are the same, and the script of this appendix prints the last table again. That script could start a group inside a character whose bytes are split over two tokens (14 groups at every rate). The planner of `saplex` cannot, and of the 14 bunsetsu that begin with such a character 12 to 14 lose their group boundary; the report has the table under this rule. The tables of this appendix cut the sentences into 600 bunsetsu; the rule of section 4.3.2 (issue #28) cuts them into 641, so the planner of `saplex` is no longer comparable with them one to one, and the report has both runs. The values stay provisional until re-measured with real TTS timings (the M1 gate). The sentences are kept in `tests/fixtures/sentences_ja.txt`, the measurement code and the random seed (0) in `scripts/density_sim.py`.
 
 ## Appendix E. Modal skeleton (an example. API names follow the official documentation as of 2026-12; check before use)
+
+The demo of M1b is built differently: two Modal Servers in `src/saplex/serve/cloud_app.py`
+(`07-serving.md`, section "Deployment"; `docs/decisions/0012-demo-on-modal-servers.md`). The skeleton below is the
+plan that came before it.
 
 ```python
 import modal

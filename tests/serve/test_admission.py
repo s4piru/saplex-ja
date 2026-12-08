@@ -25,7 +25,7 @@ from saplex.serve.admission import Admission
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.protocol import pack_control
-from saplex.serve.relay import Grant, relay_app
+from saplex.serve.relay import Grant, conversation, relay_app
 
 SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md"
 KEY, SALT = b"a made-up key for the tickets", b"a made-up salt"
@@ -52,7 +52,8 @@ class Desk:
         self.warmed = []  # for every call of `warm`: the holder of the slot and its state, as the witness sees them
         self.witness = sqlite3.connect(store)  # a second connection: it sees what is committed and nothing else
         limits = Limits(**{"day_cents": 1000, "lease_seconds": LEASE_S, **limits})
-        self.ledger = Ledger(sqlite3.connect(store, factory=factory), limits)
+        # The relay calls the ledger from a thread, one call at a time.
+        self.ledger = Ledger(sqlite3.connect(store, factory=factory, check_same_thread=False), limits)
         self.app = Admission(
             self.ledger,
             key=KEY,
@@ -209,9 +210,7 @@ def test_a_ticket_of_admission_opens_a_session_of_the_relay_and_the_relay_settle
     """Admission, the ledger and the relay with the fake engine, joined as a deployment joins them."""
     engine = Seeds()
     relay = relay_app(
-        engine,
-        revision="r1",
-        token_text=str,
+        conversation(engine, "r1", str),
         origins={ORIGIN},
         redeem=desk.app.redeem,
         slot_epoch=desk.ledger.slot_epoch,
