@@ -87,8 +87,9 @@ checkout = Path(__file__).resolve().parents[3]  # of the command that deploys; a
 if ENGINE == "paper_ja":
     # The image of scripts/run_paper.py, layer for layer: the authors' checkout at the commit of the code lock and
     # their environment, which has the server too. Then numpy, which this module imports in the Python of the
-    # container, and the profile, where `PROFILE` is in a container.
-    worker_image = (
+    # container, and the profile, where `PROFILE` is in a container. `worker_built` are the layers that are built:
+    # `scripts/check_live.py` puts a browser on them, below the files of the checkout.
+    worker_built = (
         slim.apt_install("git", "ffmpeg")
         .pip_install("uv==0.13.12")
         .add_local_file(checkout / "locks" / "code.json", "/locks/code.json", copy=True)
@@ -98,8 +99,8 @@ if ENGINE == "paper_ja":
             "cd /opt/awaken && env -u UV_INDEX_URL UV_PYTHON_INSTALL_DIR=/opt/uv-python uv sync --locked",
         )
         .uv_pip_install(NUMPY)
-        .add_local_dir(checkout / "configs" / "serve", str(Path(PROFILE).parent))
     )
+    worker_image = worker_built.add_local_dir(checkout / "configs" / "serve", str(Path(PROFILE).parent))
 worker_image, gateway_image = (
     image.add_local_python_source("saplex").add_local_dir(checkout / "locks", LOCKS)
     for image in (worker_image, gateway_image)

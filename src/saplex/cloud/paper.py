@@ -197,6 +197,24 @@ def visit(folders, port):
     print(MARK + json.dumps(rows | {"same": first == again}, ensure_ascii=False), flush=True)
 
 
+def questions(folders, count, turns, other, out):
+    """The child of `scripts/check_live.py`: the questions of conversations of E11 as files below `out`, where a
+    Python without the readers of audio finds them. `dev` are `count` conversations of the split `dev` in `folders`
+    (`saplex.eval.run.chain_items`); `other` names more sets, each as a folder of audio files and its number of
+    conversations (`heard_items`). `<set>-<k>.npz` has the clips of a conversation, `index.json` their ids."""
+    import numpy as np
+
+    from saplex.eval import run
+
+    sets = {"dev": run.chain_items(folders, count, turns)}
+    sets |= {name: run.heard_items(folder, many, turns) for name, (folder, many) in other.items()}
+    for name, items in sets.items():
+        for k, item in enumerate(items):
+            np.savez(Path(out, f"{name}-{k}.npz"), *item["clips"])
+    index = {name: [item["ids"] for item in items] for name, items in sets.items()}
+    Path(out, "index.json").write_text(json.dumps(index), encoding="utf-8")
+
+
 def main(action, args):
     if action == "pack":
         from saplex.serve.engines.paper_ja import pack
@@ -214,6 +232,8 @@ def main(action, args):
         run.main(served(replay.LIVE, watch=True) if args["chains"] else replay.ENGINES["paper_ja"](), **args)
     elif action == "visit":
         visit(**args)
+    elif action == "questions":
+        questions(**args)
     else:
         answer(**args)
 

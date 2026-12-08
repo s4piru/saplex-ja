@@ -73,4 +73,4 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M6-05 | Room tone under the served microphone | M6-01 | doing | #143 |
 | M6-06 | Conversations of several turns: cause and check | M6-05 | todo | #144 |
 | M6-07 | Debug recording and the numbers of a conversation | M6-06 | doing | #145 |
-| M6-08 | Conversation checks, end to end | M6-07 | todo | #146 |
+| M6-08 | Conversation checks, end to end | M6-07 | doing | #146 |
