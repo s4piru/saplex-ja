@@ -55,6 +55,9 @@ measurement tasks). The task ID is always in the branch name.
 - Write the tests named in the task first, or together with the code. A task without tests is not done unless
   the task says "no tests" (pure documentation or a measurement report).
 - `make check` before every push. Its last line goes into the PR.
+- The web client (`web/site/`) is tested without a browser: `make test-web`, part of `make check`, runs
+  `tests/web/*.test.mjs` with the test runner of Node.js 22. No npm package is installed; a new test file is
+  added to `WEB_TESTS` in the Makefile.
 - Tests are deterministic: seed every random generator, no network, no GPU. GPU and third-party checks carry
   the markers `gpu`, `upstream` and `moshi` and are excluded by default. CI runs the marker `upstream` in a step
   of its own after `make check` (`docs/decisions/0024-upstream-check-in-ci.md`).

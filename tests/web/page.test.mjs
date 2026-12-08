@@ -1,0 +1,121 @@
+/** Tests of the page (web/site/index.html, web/site/app.js) that need no browser: the script and the page name the
+ * same elements, every state and every reason has its text, and the files hold nothing that reaches anything but
+ * the server of the demo and the bot check, or keeps audio. */
+
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import test from "node:test";
+
+const SITE = new URL("../../web/site/", import.meta.url);
+const names = readdirSync(SITE).filter((name) => !name.startsWith(".")); // not what Finder leaves behind
+const FILES = Object.fromEntries(names.map((name) => [name, readFileSync(new URL(name, SITE), "utf8")]));
+const PAGE = FILES["index.html"];
+const APP = FILES["app.js"];
+const SERVER = "http://127.0.0.1:8001"; // a server on this machine, until M1b-05 has deployed one
+const WIDGET = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; // the script of the bot check
+const SPEC_07 = readFileSync(new URL("../../docs/spec/07-serving.md", import.meta.url), "utf8");
+
+/** The first group of every match of `pattern` in `text`. */
+const all = (text, pattern) => [...text.matchAll(pattern)].map((match) => match[1]);
+
+/** Fail with the name of the file and what was found if `pattern` matches `text`. */
+const absent = (name, text, pattern) => assert.equal(text.match(pattern)?.[0], undefined, name);
+
+/** The section of the page for `state`, as text. */
+function section(state) {
+  const [, rest] = PAGE.split(`<section data-state="${state}"`);
+  assert.ok(rest, `no section for the state ${state}`);
+  return rest.split("</section>")[0];
+}
+
+test("every element that the script asks for by id is on the page, once", () => {
+  const ids = all(PAGE, /\sid="([^"]+)"/g);
+  assert.deepEqual(ids, [...new Set(ids)]);
+  const asked = new Set(all(APP, /\$\("([^"]+)"\)/g));
+  assert.ok(asked.size >= 10);
+  assert.deepEqual([...asked].filter((id) => !ids.includes(id)), []);
+  assert.deepEqual(ids.filter((id) => !asked.has(id)), []); // and the page has no id that nothing uses
+});
+
+test("the page has the six states of the task, and the script shows no other", () => {
+  const states = ["available", "queued", "starting", "conversation", "ended", "closed"];
+  assert.deepEqual(all(PAGE, /<section data-state="([^"]+)"/g), states);
+  assert.deepEqual(all(PAGE, /<section data-state="([^"]+)" hidden>/g), states.slice(1)); // the first one shows
+  const shown = new Set([...all(APP, /\bshow\("([^"]+)"/g), ...all(APP, /\bfinish\("([^"]+)"/g)]);
+  assert.deepEqual([...shown].sort(), ["closed", "conversation", "ended", "starting"]);
+  assert.match(APP, /session\.state === "queued" \|\| session\.state === "starting"/); // these two show as they are
+});
+
+test("every reason for which the relay closes (spec 07) has its text, and so has every reason of the page", () => {
+  const table = SPEC_07.split("| `reason` | The relay closes when |\n|---|---|\n")[1].split("\n\n")[0];
+  const ofRelay = all(table, /^\| `([a-z]+)` \|/gm);
+  assert.deepEqual(ofRelay, ["end", "deadline", "silence", "sequence", "stale", "protocol", "ticket", "engine"]);
+  const ofPage = [...all(APP, /\bleave\("([^"]+)"\)/g), ...all(PAGE, /data-leave="([^"]+)"/g)];
+  assert.deepEqual([...new Set(ofPage)].sort(), ["cancelled", "connection", "end", "suspended"]);
+  assert.deepEqual(all(APP, /\bfinish\("ended", "([^"]+)"\)/g), ["ticket"]); // a wait that admission ended
+  const texts = all(section("ended"), /data-reason="([^"]+)"/g);
+  assert.deepEqual([...texts].sort(), [...new Set([...ofRelay, ...ofPage])].sort());
+  assert.equal(texts.at(-1), "connection"); // the text for a reason that the page does not know
+});
+
+test("the reasons for which admission refuses a visitor have their texts, and any other reason has one", () => {
+  // The refusals of the admission API that a visitor can meet. `origin`, `mismatch`, `request` and `unknown` are
+  // faults of the deployment or of the page: they get the last text, as a reason that the page does not know does.
+  const texts = all(section("closed"), /data-reason="([^"]+)"/g);
+  assert.deepEqual(texts, ["budget", "closed", "quota", "full", "bot", "other"]);
+});
+
+test("the page takes for speech what the relay takes for speech (spec 07)", () => {
+  const [level] = all(SPEC_07, /^\| `silence` \|.* a sample beyond ±(\d+), which is 1\/128 of full scale/gm);
+  assert.deepEqual(all(APP, /^const MIC_PEAK = (\d+);/gm), [level]);
+  assert.equal(Number(level), 32768 / 128);
+  // The meters mark that level as the lower edge of a good one, in dB of full scale.
+  assert.deepEqual(all(PAGE, /<meter [^>]*low="(-?\d+)"/g).map(Number), Array(2).fill(Math.round(20 * Math.log10(1 / 128))));
+});
+
+test("every outcome of the microphone check has its text", () => {
+  const told = all(APP, /\btell\("([^"]+)"\)/g);
+  const failed = [...all(APP, /Error: "([^"]+)"/g), ...all(APP, /\btell\(outcomes\[error\.name\] \?\? "([^"]+)"\)/g)];
+  const outcomes = [...told, ...failed].sort();
+  assert.deepEqual(outcomes, ["denied", "failed", "heard", "missing", "quiet", "speak", "unsupported"]);
+  assert.deepEqual(all(PAGE, /data-mic="([^"]+)"/g).sort(), outcomes);
+});
+
+test("the text for visitors is Japanese and all of it is in index.html: the scripts are ASCII", () => {
+  assert.match(PAGE, /<html lang="ja">/);
+  for (const [name, text] of Object.entries(FILES)) {
+    if (name !== "index.html") absent(name, text, /[^\x00-\x7f]/);
+  }
+});
+
+test("before the box of consent, the page says that the start button loads Turnstile and contacts Cloudflare", () => {
+  const [terms] = section("available").split('id="consent"');
+  assert.match(terms, /<li>[^<]*会話を始める[^<]*Cloudflare 社の Turnstile[^<]*Cloudflare 社のサーバーと通信[^<]*<\/li>/);
+  assert.match(PAGE, /<\/section>\s*<!--[^>]*-->\s*<div id="bot" hidden><\/div>\s*<\/main>/); // below every state
+});
+
+test("no file of the site reaches anything but the server and the bot check, and none keeps or records audio", () => {
+  for (const [name, text] of Object.entries(FILES)) {
+    const addresses = all(text, /((?:https?:|wss?:)[^"'`\s]*|\/\/[a-z0-9.-]+\.[a-z]{2,})/gi);
+    assert.deepEqual(addresses, name === "app.js" ? [SERVER, WIDGET] : [], name);
+    // One script on the page, app.js, and one that app.js adds when it needs a token: that of the bot check, the
+    // one file that is not of the site.
+    const scripts = { "index.html": ["<script"], "app.js": ['createElement("script")'] };
+    assert.deepEqual(all(text, /(createElement\("script"\)|<script\b)/g), scripts[name] ?? [], name);
+    absent(name, text, /@import|\burl\(|importScripts|\beval\b/); // other ways to load something
+    absent(name, text, /MediaRecorder|localStorage|sessionStorage|indexedDB|\bcaches\b|cookie/); // ways to keep
+    absent(name, text, /XMLHttpRequest|EventSource|RTCPeerConnection|sendBeacon/); // other ways to send
+    // The page talks to admission and to the relay, from app.js only.
+    assert.equal(all(text, /(\bfetch\()/g).length, name === "app.js" ? 1 : 0, name);
+    assert.equal(all(text, /(new WebSocket\()/g).length, name === "app.js" ? 1 : 0, name);
+  }
+  assert.deepEqual(all(PAGE, /<script[^>]*src="([^"]+)"/g), ["app.js"]);
+  assert.deepEqual(all(PAGE, /(<link[^>]*>)/g), ['<link rel="icon" href="data:," />']); // no request for an icon
+  assert.deepEqual(all(PAGE, /<(img|iframe|audio|video|form|object|embed)\b/g), []);
+  assert.deepEqual(all(APP, /addModule\("([^"]+)"\)/g), ["capture-worklet.js", "playout-worklet.js"]);
+  assert.match(APP, new RegExp(`^const SERVER = "${SERVER}";$`, "m"));
+  assert.match(APP, /^const SITE_KEY = "";$/m); // no widget, until the owner has made one for the host of the page
+  assert.match(APP, new RegExp(`^const TURNSTILE = "${WIDGET.replace("?", "\\?")}";$`, "m"));
+  assert.deepEqual(all(APP, /\.src = ([^;]+);/g), ["TURNSTILE"]);
+  assert.deepEqual(all(APP, /\$\{SERVER[^}]*\}(\/[a-z/]+)/g), ["/api/session", "/ws"]);
+});
