@@ -13,25 +13,32 @@ Definitions (spec 07, "Measurement mode" and "Cost model"):
 - **Latency.** One clock, the frames of the AudioContext, in steps of 128. A turn is the take-over of spec 06: speech of 1.04 s or more, where quiet up to 0.48 s ends nothing (visitor: microphone beyond ±256; agent: what the playout worklet plays beyond ±1024). Response: end of a visitor's turn to the start of the agent's next. Stop: start of a visitor's turn inside the agent's to the end of that turn. Fake engine: path delay, start to start and end to end. The median loopback delay (5 bursts, a microphone stream without echo cancellation) is added to each.
 - **Bill.** It matches when every lease is settled and the leases were billed at least what the provider billed for the worker from `--since` on (the GPU's bill times 1.32; the gateway is outside the ledger: decision 0065). The ledger may bill more, up to what the leases reserved; the surplus is printed, not judged.
 
-## Targets
+## Targets (the owner, 2026-12-08)
 
-| Measure | Target in the specs |
+| Measure, from the owner's Mac in California | Target |
 |---|---|
-| Response latency in the browser | none. Spec 06 has E3 "median audible latency <= 1.0 s" for the harness: frames of the engine, no network, no playout queue |
-| Stop latency in the browser | none. Spec 06 has E4 "median stop latency <= 1.0 s" for the harness |
+| Response latency in the browser, median | <= 1.0 s (E3 of spec 06, taken as it is) |
+| Stop latency in the browser, median | <= 1.0 s (E4 of spec 06, taken as it is) |
 
-Design-plan 9.6 tries route (b) "if response delay and barge-in stop time miss their targets" and names no number.
-Whether the two targets of the harness are also those of the browser is a decision; none is taken here.
+Route (b) is tried only if route (a) misses one of the two.
+
+What a visitor in Japan adds is one round trip more of the way to the entry point, in each latency [Inferred:
+general figures of design-plan 9.6 and of the public cloud maps, nothing measured from Japan]:
+
+| Route | Round trip from California | From Japan | A visitor in Japan adds |
+|---|---|---|---|
+| (a) entry point in US East | 60 to 80 ms; step 4 measures it | 150 to 200 ms | about 70 to 140 ms |
+| (b) entry point and containers in US West | 10 to 25 ms | 100 to 130 ms | about 75 to 120 ms, on a way about 50 ms shorter |
 
 ## The owner's session
 
-On this branch (it holds #47 and #37), with the profile, secrets and variables of `docs/reports/M1b-05-deploy.md`.
+On this branch, with the profile, secrets and variables of `docs/reports/M1b-05-deploy.md`.
 A visitor has 2 sessions a day: leave out `smoke_deploy.py visit`. A store reset is allowed before step 6 only.
 
 1. SQL console of the store: `DELETE FROM lease; DELETE FROM period; UPDATE slot SET lease_id = NULL;`
 2. Fake engine: step 7 of M1b-05 (deploy, `WORKER`, `GATEWAY`).
 3. The page: `rm -rf /tmp/saplex-site && cp -R web/site /tmp/saplex-site && sed -i '' "s|^const SERVER = .*|const SERVER = \"$GATEWAY\";|" /tmp/saplex-site/app.js && python -m http.server 8080 -d /tmp/saplex-site` (and `SITE_KEY`, if the fourth session set one).
-4. Chrome, loudspeakers and no headphones, a quiet room: `http://localhost:8080/?measure`. After the check button five beeps come: stay silent until the page asks for a voice. In the conversation say a loud "aaa" for 2 s, then 3 s of nothing, ten times; End. Copy the nine lines on the ended page, and `modal app logs saplex-demo | grep -E "region:|conversation:|forwarded:"`.
+4. The round trip to the entry point, five times: `curl -o /dev/null -s -w '%{time_connect}\n' "$GATEWAY/"`. Then Chrome, loudspeakers and no headphones, a quiet room: `http://localhost:8080/?measure`. After the check button five beeps come: stay silent until the page asks for a voice. In the conversation say a loud "aaa" for 2 s, then 3 s of nothing, ten times; End. Copy the nine lines on the ended page, and `modal app logs saplex-demo | grep -E "region:|conversation:|forwarded:"`.
 5. Baseline closed, cold start three times: steps 9 and 10 of M1b-05.
 6. Wait 4 minutes after the last `worker` run and for the next UTC hour: `SINCE=$(date -u +%Y-%m-%dT%H)`. From here on nothing but step 7.
 7. Baseline open: `SAPLEX_OPEN=1 SAPLEX_ORIGINS=http://localhost:8080 SAPLEX_ENGINE=llm_jp_moshi modal deploy --strategy recreate -m saplex.serve.cloud_app`. Chrome as in step 4: 3 minutes of conversation, 6 questions of 2 s or more, each after the agent has ended, and 4 sentences of 2 s spoken into the agent's speech. Copy the nine lines and count the turns you spoke.
@@ -48,6 +55,7 @@ Latency by route, in ms at the mouth and the ear. Route (a): the default entry p
 | (a) | fake | | | path delay at the end | | | |
 | (a) | baseline | | | response latency | | | |
 | (a) | baseline | | | stop latency (and not stopped) | | | |
+| (a) | | | | round trip to the entry point (`time_connect`, five) | 5 | | |
 | (b) | | | | not run: only if (a) misses a target. `routing_region` is no setting of `cloud_app.py`, is fixed at the first deployment of an app, costs 1.75 times on both Servers, and WebSockets on that route are not documented | | | |
 
 Turns of step 7: spoken ___, `turns: visitor` ___ (more than spoken: the echo of the agent was taken for speech).
