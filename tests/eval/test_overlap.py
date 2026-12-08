@@ -203,7 +203,7 @@ def test_main_runs_the_backchannels_of_e5_and_the_monologues_of_e2(tmp_path, mon
 
 
 def test_the_items_of_e2_and_the_clips_of_e5_are_read_from_the_volume(tmp_path, monkeypatch):
-    import soundfile
+    soundfile = pytest.importorskip("soundfile")  # the extra `data`, which `make setup` does not install
 
     from saplex.cloud import volume
     from saplex.datagen import shards
