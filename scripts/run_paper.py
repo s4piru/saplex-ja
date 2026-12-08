@@ -21,7 +21,7 @@ with the engine as it is served (`configs/serve/profile_ja_live.yaml`): `--turns
 the next one 1.5 s after the agent's audio stops; the traces have a log of every frame. `--how` is a list in JSON
 that runs them once for each of its entries in the same container, for comparisons: `{"gap": 6}` asks 6 s after
 the question, `{"lead": 10}` waits 10 s before the first one, `{"gain": -12}` makes the user 12 dB quieter,
-`{"data": "/data/common-voice-27.0-ja/clips"}` asks the audio files of a folder on a volume in the place of the
+`{"data": "/voices/common-voice-27.0-ja/clips"}` asks the audio files of a folder on a volume in the place of the
 questions of `dev`, `{"floor": false}` leaves the room tone out, `{"mask": false}` the content mask,
 `{"se_bias": 2}` changes the decoding (`saplex.serve.engines.paper_ja.PaperJaEngine.tune`).
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
@@ -75,7 +75,7 @@ ears = (
 )
 app = modal.App("saplex-run-paper", image=image, tags={"task": TASK})
 host = {"retries": 0, "timeout": 600}
-host["volumes"] = {volume.MOUNT: models, volume.RUNS_MOUNT: runs, commonvoice.MOUNT: voices}
+host["volumes"] = {volume.MOUNT: models, volume.RUNS_MOUNT: runs, "/voices": voices}  # /data is of the image
 machine = {"gpu": GPU, "cpu": CORES, "memory": tuple(1024 * gib for gib in GIB), "max_containers": 1}
 
 
