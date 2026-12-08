@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from saplex.eval import scoring
 from saplex.serve.engines.base import Engine
 from saplex.serve.protocol import (
     AGENT,
@@ -37,6 +38,7 @@ KEEP_S = 0.3  # late silence is left out only beyond this much unread input and 
 SILENCE_S = 45.0  # a session ends after this long without user speech
 MIC_PEAK = 1 / 128  # a mic packet with a sample above this level (about -42 dBFS) is user speech
 SPEECH_PEAK = 1 / 32  # audio of the agent with a sample above this level (about -30 dBFS) is speech (spec 06)
+TURN = 6  # frames: a stretch of user speech that is shorter, about 0.5 s, is no turn in the numbers of the log
 
 log = logging.getLogger(__name__)
 
@@ -121,10 +123,13 @@ def conversation(engine: Engine, revision: str, token_text: Callable[[int], str]
 
 
 async def _converse(engine, revision, token_text, grant, began, receive, send) -> str:
-    """Run the conversation of one grant and return why it ended. Its end is two lines of the log, of numbers only:
-    how long the engine took for a step, and how the mic packets came, which is what `stale` judges."""
+    """Run the conversation of one grant and return why it ended. Its end is three lines of the log, of numbers
+    only: how long the engine took for a step, which turns of the user the agent answered (`_turns`), and how the
+    mic packets came, which is what `stale` judges. An engine with `end` is told there that the conversation is
+    over; what it returns is of the second line."""
     loop = asyncio.get_running_loop()
     seen = {"packets": 0, "gap": 0.0, "gap_at": 0.0, "earliest": 0.0, "latest": 0.0, "frames": 0, "left out": 0}
+    seen |= {"user": [], "agent": [], "ss": 0, "se": 0}  # by step: whether each side spoke; the turn tokens
     steps = seen["steps"] = []  # the seconds that the engine took for each step
     reason = "cut off"  # from outside: the cap of the session, or the watchdog of the worker
     try:
@@ -147,6 +152,7 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
                 1000 * sum(over),
                 len(over),
             )
+            log.info(_turns(seen, frame_s, getattr(engine, "end", dict)()))
         # Packets times 20 ms against the seconds says whether the microphone kept up with the clock; the largest
         # gap and the lateness say whether its packets came in bursts.
         log.info(
@@ -161,6 +167,22 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
             seen["frames"],
             seen["left out"],
         )
+
+
+def _turns(seen, frame_s, noted) -> str:
+    """The line of the log about the turns of a conversation, numbers only: the turns of the user (stretches of
+    speech of TURN frames or more), which of them the agent answered before the next one, in their order (1 or 0),
+    the audible delay of the answers, how many SS and SE the engine emitted, and the level of the room tone that
+    the engine `noted` (`floor`, in dBFS; None: it lays none)."""
+    turns = [(first, last - 1) for first, last in scoring.stretches(seen["user"]) if last - first >= TURN]
+    found = scoring.answers(turns, seen["agent"])
+    delays = [frame_s * (at - end - 1) for end, at, _ in found if at is not None]
+    marks = "".join("01"[at is not None] for _, at, _ in found) or "-"
+    if delays:
+        middle, late = (scoring.quantile(delays, q) for q in (0.5, 0.9))
+        marks += f", after {middle:.2f} s at the median, {late:.2f} at p90"
+    turn_tokens = f"{seen['ss']} SS, {seen['se']} SE"
+    return f"turns: {len(turns)} of the user, answered {marks}; {turn_tokens}; room tone {noted.get('floor')} dBFS"
 
 
 async def _paced(engine, revision, token_text, grant, began, receive, send, seen) -> str:
@@ -213,12 +235,17 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
         if message is None and step:
             stepped = seen["frames"]  # the packets of the agent count the steps: nothing of its audio is left out
             at = loop.time()
+            heard = ring[np.arange(read, read + frame) % ring.size]
             try:
-                out = engine.step(ring[np.arange(read, read + frame) % ring.size])
+                out = engine.step(heard)
             except Exception:
                 log.exception("the engine failed")
                 return "engine"
             seen["steps"].append(loop.time() - at)
+            seen["user"].append(bool(np.abs(heard).max() > MIC_PEAK))
+            seen["agent"].append(bool(np.abs(out.pcm).max() > SPEECH_PEAK))
+            if out.kind in ("ss", "se"):
+                seen[out.kind] += 1
             await send(
                 {
                     "type": "websocket.send",

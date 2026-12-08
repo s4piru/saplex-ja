@@ -4,6 +4,8 @@
     modal deploy -m saplex.serve.cloud_app                               the fake engine, admission closed
     SAPLEX_ENGINE=llm_jp_moshi modal deploy -m saplex.serve.cloud_app    the baseline on its GPU
     SAPLEX_WORKER_REGION=us-east modal deploy -m saplex.serve.cloud_app  the worker pinned beside the gateway
+    SAPLEX_ENGINE=paper_ja SAPLEX_RECORD=1 modal deploy -m saplex.serve.cloud_app
+                                                                         closed, and the worker keeps its conversations
 
 Deploying makes the gateway reachable from the internet: it is the owner's step. The workspace and the environment
 are those of the Modal profile of the command; the settings are read from its environment and travel into the
@@ -25,7 +27,7 @@ import modal
 
 from saplex import locks
 from saplex.cloud import upstream, volume
-from saplex.serve import gateway, store
+from saplex.serve import gateway, recordings, store
 from saplex.serve.admission import SESSION_S, TICKET_S
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.engines.llm_jp_moshi import LlmJpMoshiEngine
@@ -71,6 +73,8 @@ WORKER_REGION = os.environ.get("SAPLEX_WORKER_REGION", "us")
 GATEWAY_TIMES, WORKER_TIMES = REGIONS[GATEWAY_REGION], REGIONS[WORKER_REGION]
 SETTINGS = {name: os.environ.get(name, unset) for name, unset in gateway.SETTINGS.items()}
 SETTINGS |= {"SAPLEX_ENGINE": ENGINE, "SAPLEX_GATEWAY_REGION": GATEWAY_REGION, "SAPLEX_WORKER_REGION": WORKER_REGION}
+# Limit: a public visitor is never recorded. A deployment that records and is open stops here.
+RECORD = gateway.recording(SETTINGS) and ENGINE == "paper_ja"
 
 # pyproject.toml declares these as the dependencies of the package and its extras `serve` and `moshi`. The package
 # `moshi` brings the numpy that it works with.
@@ -101,6 +105,7 @@ worker_image, gateway_image = (
     for image in (worker_image, gateway_image)
 )
 app = modal.App(APP)
+recorded = modal.Volume.from_name(recordings.NAME, create_if_missing=True)
 
 
 def _where(server: str) -> None:
@@ -194,7 +199,8 @@ def _gateway():
     gpu=GPU,
     cpu=CORES,
     memory=1024 * GIB,
-    volumes={mount: modal.Volume.from_name(name).with_mount_options(read_only=True) for mount, name in VOLUMES},
+    volumes={mount: modal.Volume.from_name(name).with_mount_options(read_only=True) for mount, name in VOLUMES}
+    | ({recordings.MOUNT: recorded} if RECORD else {}),
     max_containers=1,
     # No grace period here: whether an idle container waits it out is not known, and no lease reserves those GPU
     # seconds. The gateway asks the worker every 30 s while a conversation runs, which keeps this window open.
@@ -238,3 +244,10 @@ class Gateway:
     @modal.enter()
     def start(self) -> None:
         _serve(_gateway, ws_max_size=MAX_CONTROL_BYTES)  # Limit: no message of a client is longer than 1024 bytes
+
+
+# Limit: a recording is deleted 14 days after its conversation. Every deployment has this, also one that records
+# no more.
+@app.function(image=gateway_image, schedule=modal.Period(days=1), volumes={recordings.MOUNT: recorded})
+def prune() -> None:
+    print(f"recordings: {len(recordings.prune(recordings.MOUNT, time.time()))} deleted")
