@@ -122,18 +122,20 @@ Input waits as long as its burst and what is short of a frame: bursts of 0.5 s l
 test clock bursts of 0.5 s (25 packets) end with `end` and 60 packets at once are `stale`
 (`tests/serve/test_relay.py`): a burst and what is short of a frame must stay under 1 s.
 
-In the workspace `s4piru-demo` (2026-12-07 17:20Z, commit c73e3e5): every line `ok`. The container ran in
-eu-west (Azure; at 15:36Z eu-west on GCP, in the owner's run us-east), the store is in us-east-1.
+In the workspace `s4piru-demo` (2026-12-08 00:04Z, commit a72856a): every line `ok`. The container ran in
+us-west (Azure; eu-west in the two runs before, us-east in the owner's), the store is in us-east-1.
 
 | Seen in the container | Value |
 |---|---|
-| `slot_epoch` / `reap` on the real store, median of 5 | 255 ms / 342 ms (37 ms from us-east) |
-| A transaction of the ledger adds to a poll | 618 to 621 ms (85 ms from us-east) |
+| `slot_epoch` / `reap` on the real store, median of 5 | 255 ms / 342 ms from eu-west, 37 ms from us-east (earlier runs) |
 | 40 s, worker straight | 39.9 s back, a packet 1 ms after its frame, `end`; 2 pings reached the worker, 2 answered |
-| 40 s, 150 ms on each way to the worker | 39.9 s back, 301 ms after its frame, `end`; a packet at most 23 ms later than the earliest |
-| 40 s, bursts of 0.24 s | 39.8 s back, `end`; the largest gap 234 ms, a packet at most 216 ms later than the earliest |
-| bursts of 0.5 s | `stale` after 0.5 s; a packet 458 ms later than the earliest |
+| 40 s, 150 ms on each way to the worker | 39.9 s back, 301 ms after its frame, `end`; a packet at most 11 ms later than the earliest |
+| 40 s, bursts of 0.5 s | 39.5 s back, `end`; the largest gap 489 ms, a packet at most 471 ms later than the earliest |
+| bursts of 1.2 s | `stale` after 1.2 s; a packet 1038 ms later than the earliest |
 | A request without `X-Forwarded-For` | 200 |
+
+The visits send a tone without a pause, so no silence was left out in the cloud: that rule is shown on the test
+clock only (`tests/serve/test_relay.py`).
 
 The slow transactions are the distance between the container and the store; they now delay an answer of
 admission and no longer a frame.
@@ -474,12 +476,12 @@ the two failures are what this branch changes since (decision 0062):
 
 `scripts/check_stack.py` on Modal, before the next session:
 
-| Date (UTC) | Region | `slot_epoch` / `reap` (ms) | Straight: late (ms), reason, pings at the worker | 150 ms each way: late, reason | Bursts of 0.24 s: reason, a packet at most later than the earliest (ms) | Bursts of 0.5 s: reason | Probe |
+| Date (UTC) | Region | `slot_epoch` / `reap` (ms) | Straight: late (ms), reason, pings at the worker | 150 ms each way: late, reason | Bursts inside the slack (0.24 s, 0.5 s since decision 0064): reason, a packet at most later than the earliest (ms) | Bursts beyond it (0.5 s, then 1.2 s): reason | Probe |
 |---|---|---|---|---|---|---|---|
 | | | | | | | | |
 
 The third session (2026-12-07, the fake engine at 4fb39a1 with the page of pull request #37; the worker in us-west
-of GCP, the gateway in us-east of AWS; from the owner's comment on issue #19):
+of GCP, the gateway in us-east of AWS; as the owner read it from the logs and reported it on 2026-12-07):
 
 | Visitor | End | A packet at most late |
 |---|---|---|
@@ -488,7 +490,7 @@ of GCP, the gateway in us-east of AWS; from the owner's comment on issue #19):
 | Chrome, a real microphone | `stale` after 8.0 s: a gap of 249 ms from the browser, of 361 ms at the worker | over 340 ms |
 | Chrome, a real microphone, a loud voice | ended by the owner at 90.9 s | 247 ms |
 
-What followed (decision 0064): 1 s of slack with late silence left out, speech from about -42 dBFS. Nothing of
+What followed (decision 0064): 1 s of slack with late silence left out down to 0.3 s, speech from about -42 dBFS. Nothing of
 the gateway holds its event loop during a conversation (the ping, the ledger and admission run in threads); the
 line `forwarded:` now says when its largest gaps were.
 
@@ -531,7 +533,8 @@ matters is how unevenly packets leave:
 | Echo cancellation and noise suppression of the browser | not seen to delay packets [Inferred] |
 
 The relay itself turns a burst of h seconds into input that waits h and up to 0.06 s more (what is short of a
-frame), so the page has about 0.3 s for all of the above, less the jitter of the path. The owner's Chrome ended
+frame), so the page had about 0.3 s for all of the above, less the jitter of the path (about 0.9 s since
+decision 0064). The owner's Chrome ended
 with `stale` after 5 to 10 s on a path that was already 0.54 s late and growing; whether a real microphone alone
 does it is open until the `conversation:` line of a session in Chrome is read: its largest gap and its lateness
 are the two numbers. No human listened.

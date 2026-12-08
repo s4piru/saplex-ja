@@ -378,31 +378,43 @@ async def test_late_input_is_never_replayed_fast():
     assert np.array_equal(np.concatenate(engine.heard), sent[: 7 * FRAME] / 32768)
 
 
+async def late(browser, sent, stall, more=()):
+    """Send `sent` as a browser whose packets are held back once for `stall` seconds after the first frame, and
+    for each (packets, seconds) of `more` again after that many more packets; else in real time. Then end."""
+    at = 4 * PACKET
+    await browser.speak(sent[:at])
+    for packets, seconds in [(0, stall), *more]:
+        await browser.speak(sent[at : at + packets * PACKET])
+        at += packets * PACKET
+        await asyncio.sleep(seconds)  # the network stalls,
+        held = (round(seconds / 0.02) + 1) * PACKET
+        for chunk in sent[at : at + held].reshape(-1, PACKET):
+            browser.packet(chunk)  # then delivers at once the packets that were due meanwhile
+        at += held
+        await asyncio.sleep(0.02)
+    await browser.speak(sent[at:])
+    browser.text(pack_control("end"))
+    return await browser.closed()
+
+
 @fake_clock
-async def test_late_silence_is_left_out_until_less_than_two_frames_wait(caplog):
+async def test_late_silence_is_left_out_down_to_what_is_kept(caplog):
     caplog.set_level(logging.INFO, logger="saplex.serve.relay")
     engine, desk = Spy(), Desk()
     browser = Browser(relay(engine, desk))
     browser.hello()
-    sent = mic(True, *[False] * 9, True, True)
-    await browser.speak(sent[: 4 * PACKET])  # frame 0, with speech and in time
-    await asyncio.sleep(0.28)  # the network stalls until 0.36,
-    for chunk in sent[4 * PACKET : 19 * PACKET].reshape(-1, PACKET):
-        browser.packet(chunk)  # then delivers at once the 15 packets that were due meanwhile: silence
-    await asyncio.sleep(0.02)
-    await browser.speak(sent[19 * PACKET :])  # and the browser goes on in real time until 0.96
-    browser.text(pack_control("end"))
-    events = await browser.closed()
+    sent = mic(True, *[False] * 19)
+    events = await late(browser, sent, 0.60)  # silence that comes 600 ms late, at 0.68
 
-    # Frame 1 follows speech and is read, 280 ms late. Frames 2 and 3 are left out, the second when frame 4 is
-    # nearly whole: from then on a frame is read 60 ms after it was due, and no step waited for its input.
+    # Frame 1 follows speech and is read. Frames 2 to 5 are left out: from then on less than 380 ms wait, a
+    # frame is read 200 ms after it was whole and not 600 ms, and no step waited for its input.
     assert told(events)[-1] == {"type": "closed", "reason": "end"}
-    assert engine.times == pytest.approx([0.06, 0.36, 0.44, 0.52, 0.60, 0.68, 0.76, 0.84, 0.92])
+    assert engine.times == pytest.approx([0.06, *(0.68 + 0.08 * k for k in range(12))])
     frames = sent.reshape(-1, FRAME) / 32768
-    assert np.array_equal(np.array(engine.heard), frames[[0, 1, 4, 5, 6, 7, 8, 9, 10]])
+    assert np.array_equal(np.array(engine.heard), frames[[0, 1, *range(6, 17)]])
     # The packets of the agent count its steps: its audio has no gap.
-    assert [(seq, first) for _, seq, first, _ in audio(events)] == [(k, k * FRAME) for k in range(9)]
-    assert "9 frames, 2 late frames of silence left out" in caplog.text
+    assert [(seq, first) for _, seq, first, _ in audio(events)] == [(k, k * FRAME) for k in range(13)]
+    assert "13 frames, 4 late frames of silence left out" in caplog.text
 
 
 @fake_clock
@@ -410,22 +422,46 @@ async def test_the_frames_beside_speech_are_read_however_late():
     engine, desk = Spy(), Desk()
     browser = Browser(relay(engine, desk))
     browser.hello()
-    sent = mic(True, False, False, False, True, *[False] * 7)
-    await browser.speak(sent[: 4 * PACKET])  # frame 0, in time
-    await asyncio.sleep(0.36)  # the network stalls until 0.44,
-    for chunk in sent[4 * PACKET : 23 * PACKET].reshape(-1, PACKET):
-        browser.packet(chunk)  # then delivers at once the 19 packets that were due meanwhile: a pause, then speech
-    await asyncio.sleep(0.02)
-    await browser.speak(sent[23 * PACKET :])  # and the browser goes on in real time until 0.96
-    browser.text(pack_control("end"))
-    events = await browser.closed()
+    sent = mic(True, False, False, False, True, *[False] * 15)
+    events = await late(browser, sent, 0.60)  # a pause, a word and silence come 600 ms late
 
-    # Frames 1, 3 and 5 are beside speech and are read; of the pause before the word frame 2 is left out, and of
-    # the silence after it frames 6 and 7: frame 8 is read 40 ms after it was due, not 360 ms.
+    # The pause before the word, the word (frame 4) and the frame after it are read; then frames 6 to 9 are
+    # left out.
     assert told(events)[-1] == {"type": "closed", "reason": "end"}
     frames = sent.reshape(-1, FRAME) / 32768
-    assert np.array_equal(np.array(engine.heard), frames[[0, 1, 3, 4, 5, 8, 9, 10]])
-    assert engine.times == pytest.approx([0.06, 0.44, 0.52, 0.60, 0.68, 0.76, 0.84, 0.92])
+    assert np.array_equal(np.array(engine.heard), frames[[*range(6), *range(10, 17)]])
+    assert engine.times == pytest.approx([0.06, *(0.68 + 0.08 * k for k in range(12))])
+
+
+@fake_clock
+async def test_what_is_kept_carries_the_steps_over_the_next_hiccup(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    sent = mic(True, *[False] * 24)
+    events = await late(browser, sent, 0.28, more=[(20, 0.20)])  # 280 ms late at 0.36, a gap of 220 ms from 0.76
+
+    # 280 ms are inside what is kept: nothing is left out, and the second gap makes no step late.
+    assert told(events)[-1] == {"type": "closed", "reason": "end"} and "0 late frames of silence" in caplog.text
+    assert engine.times == pytest.approx([0.06, *(0.36 + 0.08 * k for k in range(len(engine.times) - 1))])
+    assert np.array_equal(np.concatenate(engine.heard), sent[: len(engine.heard) * FRAME] / 32768)
+
+
+@fake_clock
+async def test_silence_behind_an_engine_slower_than_real_time_is_left_out(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    engine, desk = Spy(step_seconds=0.085), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(*[False] * 600))  # 48 s
+    events = await browser.closed()
+
+    # A step of 85 ms for a frame of 80 ms: what the engine falls behind waits in the connection, each step takes
+    # it from there, and the session ends for its silence, not as `stale` after 16 s.
+    assert told(events)[-1] == {"type": "closed", "reason": "silence"}
+    assert desk.ended == [("lease-1", "silence", pytest.approx(45.025))]
+    assert "529 frames, 30 late frames of silence left out" in caplog.text
 
 
 @fake_clock
@@ -463,6 +499,21 @@ async def test_input_faster_than_real_time_is_stale_before_the_buffer_is_full():
     # (56 if the rounding of the times goes the other way).
     assert len(engine.heard) == 1
     assert 200 - browser.inbox.qsize() in (55, 56)
+
+
+@fake_clock
+async def test_silence_faster_than_real_time_is_stale_too():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    for chunk in mic(*[False] * 100).reshape(-1, PACKET):
+        browser.packet(chunk)  # 8 s of silence at once
+    events = await browser.closed()
+
+    # Input that comes before it can have been spoken is not late: after the first second of it nothing more is
+    # left out, and the next second is stale.
+    assert told(events)[-1] == {"type": "closed", "reason": "stale"} and desk.ended == [("lease-1", "stale", 0.0)]
+    assert len(engine.heard) == 1 and 400 - browser.inbox.qsize() in (87, 88)
 
 
 @fake_clock

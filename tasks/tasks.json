@@ -2039,7 +2039,7 @@
    ],
    "steps": [
     "Deploy `paper_ja` on an H200 behind the same admission and relay; state reset test between sessions on the real engine; measure cold start three times.",
-    "Through the relay at real-time pace, over a session of 180 s: frame time p50, p90, p95, p99, the largest step and its frame, and the milliseconds above 80 ms summed over the session, against the 340 ms that the relay's limit of 400 ms leaves an engine (`docs/decisions/0018-frame-time-gate.md`, `docs/decisions/0020-late-frame.md`)."
+    "Through the relay at real-time pace, over a session of 180 s: frame time p50, p90, p95, p99, the largest step and its frame, and the milliseconds above 80 ms summed over the session, against what the relay's limit for stale input leaves an engine (340 ms of 400 ms; 940 ms of 1 s since decision 0064) (`docs/decisions/0018-frame-time-gate.md`, `docs/decisions/0020-late-frame.md`)."
    ],
    "tests": [
     "Session-reset test on the deployed engine (marker `gpu`)."

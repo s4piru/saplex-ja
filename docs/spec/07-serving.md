@@ -279,7 +279,8 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 
 The mic stream is the clock of the session: sample `n` is due at `origin + n / 24000`, where `origin` is the
 smallest `arrival - first_sample / 24000` over the packets received so far (the packet that travelled fastest
-sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pacing.md`.
+sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pacing.md` and, for the slack of 1 s
+and the silence that is left out, in `docs/decisions/0064-a-second-of-slack-and-quiet-speech.md`.
 
 - **Stale input.** The relay closes when the oldest sample that the engine has not read was due 1 s ago (0.4 s
   until decision 0064: one lost packet between Japan and the gateway holds the stream back for about 0.25 s). The
@@ -289,11 +290,15 @@ sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pac
 - **No fast replay.** The engine reads one frame per frame time (80 ms for 1920 samples), never sooner. When it
   has to wait for input, the frame times count on from the arrival of that input, and when a step and its sends
   take longer than a frame time, from the moment these are over: lost time is not made up by reading faster.
-- **Late silence is left out.** While two frames or more wait unread and neither they nor the frame before them
-  hold a mic packet with speech (the level of `silence`), the oldest of them is not read. A whole frame still
-  waits, so no step is late for it; the frames beside speech are always read. Input that came late is so read
-  less than a frame time late again once the user pauses, and the pause is that much shorter for the engine. The
-  packets and the tokens of the agent count the frames stepped, so its audio has no gap.
+- **Late silence is left out.** While a frame and 0.3 s wait unread and neither they nor the frame before them
+  hold a mic packet with speech (the level of `silence`), the oldest frame of them is not read; the frames beside
+  speech are always read. Input that came up to 1 s late is so read about 0.3 s late again once the user pauses,
+  and the pause is that much shorter for the engine. The 0.3 s are kept on purpose: they carry the steps, and
+  with them the audio of the agent, over the next hiccup of that size; a longer one makes a step wait. A step
+  that is due first takes what has already arrived, so this also holds behind an engine whose steps take a frame
+  time or more. Input faster than real time is not late: once `origin` lies more than 1 s before the session,
+  nothing is left out and the input is stale as below. The packets and the tokens of the agent count the frames
+  stepped, so its audio has no gap.
 - **Bounded buffer.** Unread input waits in a ring of 1 s and one packet (24 480 samples). A browser that sends
   faster than real time moves `origin` back, so its input is stale as soon as more than 1 s is unread.
 - **Where the clock is read.** In a deployment the conversation is paced in the worker ("Worker link"), and

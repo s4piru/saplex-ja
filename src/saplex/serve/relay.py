@@ -33,6 +33,7 @@ from saplex.serve.protocol import (
 
 HELLO_S = 10.0  # a connection has this long to say `hello`
 STALE_S = 1.0  # input is read within this time of the moment it was due
+KEEP_S = 0.3  # late silence is left out only beyond this much unread input and a frame: a hiccup of the way here
 SILENCE_S = 45.0  # a session ends after this long without user speech
 MIC_PEAK = 1 / 128  # a mic packet with a sample above this level (about -42 dBFS) is user speech
 SPEECH_PEAK = 1 / 32  # audio of the agent with a sample above this level (about -30 dBFS) is speech (spec 06)
@@ -158,6 +159,7 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     ring = np.zeros(int(STALE_S * SAMPLE_RATE) + MIC_SAMPLES, np.float32)
     received = read = 0  # samples that the browser has sent, samples that the engine has read or that were left out
     voiced = 0  # where the last mic packet with speech ends, on the sample clock
+    keep = frame + int(KEEP_S * SAMPLE_RATE)  # unread samples from which late silence is left out
     origin = math.inf  # when sample 0 was due: the earliest arrival of a packet minus its place on the sample clock
     spoke = began  # when the user last spoke
     last = None  # when the last mic packet came
@@ -181,14 +183,20 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
                     seen["gap"], seen["gap_at"] = now - last, now - began
                 seen["latest"] = max(seen["latest"], now - received / SAMPLE_RATE)
             return reason
-        # Limit: late input is never replayed fast. Late silence is left out instead: while two frames or more wait
-        # and neither they nor the frame before them hold speech, the oldest is not read. A whole frame still
-        # waits, so no step is late for it, and the user's pause is that much shorter for the engine.
-        if received - read >= 2 * frame and voiced <= read - frame:
+        # Limit: late input is never replayed fast. Late silence is left out instead: while a frame and KEEP_S wait
+        # and neither they nor the frame before them hold speech, the oldest frame is not read. What is kept
+        # carries the steps over the next hiccup, and the user's pause is that much shorter for the engine. Input
+        # faster than real time is not late (it moves `origin` before the session): it waits until it is stale.
+        if received - read >= keep and voiced <= read - frame and origin >= began - STALE_S:
             read += frame
             seen["left out"] += 1
             continue
-        if received - read >= frame and now >= due:
+        # A step that is due first takes what has come already, up to `keep`: behind steps of a frame time or more
+        # the late input waits in the connection, and only in the ring does the rule above see it.
+        step = received - read >= frame and now >= due
+        wake = now if step else min(limit, due) if received - read >= frame else limit
+        message = None if step and received - read >= keep else await _next(receive, wake - now)
+        if message is None and step:
             stepped = seen["frames"]  # the packets of the agent count the steps: nothing of its audio is left out
             try:
                 out = engine.step(ring[np.arange(read, read + frame) % ring.size])
@@ -209,8 +217,6 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
             seen["frames"] += 1
             due += max(frame / SAMPLE_RATE, loop.time() - now)  # a slow step or send moves the frame times too
             continue
-        wake = min(limit, due) if received - read >= frame else limit
-        message = await _next(receive, wake - now)
         if message is None:
             woke = wake
             continue
@@ -244,7 +250,7 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
             spoke, voiced = now, received + MIC_SAMPLES
         # The engine reads one frame per frame time; when it has to wait
         # for input, the frame times count from the arrival of that input, and when a step and its sends took longer
-        # than a frame time, from their end (`due` above), so lost time is never made up.
+        # than a frame time, from their end (`due` above), so lost time is never made up by reading faster.
         if received - read < frame:
             due = max(due, now)
         ring[np.arange(received, received + MIC_SAMPLES) % ring.size] = samples
