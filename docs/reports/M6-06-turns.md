@@ -2,7 +2,8 @@
 
 The engine as it is served (`PaperJaEngine`, pack `M4-03/20261208T112843Z`, H200), offline: 5 questions per
 conversation, the next one 1.5 s behind the agent's audio (closed loop) unless a gap is named. Runs
-`M6-06/20261208T173912Z`, `T175527Z`, `T181232Z` (no nudge), `T184942Z`, `T190033Z`, `T191701Z` (nudge).
+`M6-06/20261208T173912Z`, `T175527Z`, `T181232Z` (no nudge), `T184942Z`, `T190033Z`, `T191701Z`, `T201633Z`,
+`T202528Z` (nudge).
 Voices: `dev` of the generator; Open JTalk (40 questions, synthesized for this check); Common Voice (read
 sentences, not questions, three in four under 4 s). No human listened.
 
@@ -47,9 +48,11 @@ Two failures behind an answered turn (SE - PAD for the 25 frames behind the end 
 | E11 dev, answered; inside the question | 28/30; 1 | 25/30; 4 (turn 1 to 5: 5/6 4/6 5/6 5/6 6/6) |
 | E3 TOR; turns inside the speech; delay p50 / p90 | 0.96; 4 of 50; 0.56 / 0.72 s (M6-05, other items) | 0.975; 9 of 40; 0.56 / 0.96 s |
 | E1 TOR in a thinking pause | 0.15 (gate, other items) | 0.25 (5 of 20) |
+| E4 stopped; stop latency p50 | 0.73 (44 of 60, gate); 1.44 s | 0.87 (13 of 15); 1.20 s |
+| E5 continues behind a backchannel; stops | 0.62 (37 of 60, gate); 8 | 0.53 (8 of 15); 5 |
 
-- E4 and E5 are not measured ($1.40): the nudge acts only while the agent is silent and behind 0.48 s of the
-  user's speech heard in silence, so it cannot change whether the agent stops or continues.
+- E4 and E5 have 15 items: no sign of a change. The nudge acts only while the agent is silent, behind 0.48 s
+  of the user's speech heard in silence, so it cannot make the agent stop.
 - Rejected on the frame logs: a constant `se_bias` (+2 answers 19/20 of Open JTalk but adds SE inside 4 more of
   40 dev questions and in later silence); sampling the silent decision (dev falls to 0.72).
 - **The target (0.9 at every turn, p50 <= 1.0 s) is not met by decoding.** In the other voice it is 0.875 to
@@ -61,4 +64,4 @@ The user's side of every stage has the voices of one generator. Stages 3a to 4b 
 the user's turns in other voices and channels: Common Voice clips as the user's turns with replies written by
 Gemma 4, pitch, speed and band changes of the existing ones, digital silence and floors from none to -55 dBFS;
 E11 in a held-out voice as a gate. About $15 of data, $35 of training, $20 of evaluations: $70.
-Cost of M6-06: $9.75 at list price (six jobs).
+Cost of M6-06: $11.63 (eight jobs).
