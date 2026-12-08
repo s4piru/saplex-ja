@@ -189,7 +189,7 @@ def visit(folders, port):
 
     rows = {"long": conversation(1, 0.0, LONG_S)[0]}
     (rows["first"], first), (rows["between"], _), (rows["again"], again) = (
-        conversation(epoch, start, SHORT_S) for epoch, start in ((2, 0.0), (3, SHORT_S), (2, 0.0))
+        conversation(epoch, start, SHORT_S) for epoch, start in ((2, SHORT_S), (3, 0.0), (2, SHORT_S))
     )
     print(MARK + json.dumps(rows | {"same": first == again}, ensure_ascii=False), flush=True)
 

@@ -665,9 +665,11 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   listens; it has ended if the process ends first. The process builds the engine of the profile on the pinned
   models (`saplex.serve.engines.paper_ja.served`), opens it, and serves the app of the worker with the server of
   the authors' environment (uvicorn 0.49.0, websockets 16.0). The authors' loader checks every file of the profile
-  against its MD5; the pinned models are not hashed at a start (the 15 shards of Qwen3-Omni are about 66 GB). The
+  against its MD5; the pinned models are not hashed at a start (the files of Qwen3-Omni are about 70 GB). The
   files of the profile are read from the volume of the runs, mounted read-only like the models. The revision that
   a client is told is the run of `pack` that the profile names, as `<task>/<run id>`.
+  `scripts/measure_live.py` runs this worker in one container with a client on the loopback interface, without a
+  deployment (`docs/reports/M6-01-live.md`).
 - **Start of the gateway.** It asks the provider for the address of `Worker` by name, reads the price of the host
   of the worker from the `locks/prices.json` of its image, times the factor of the region of the worker, and
   connects to the store.

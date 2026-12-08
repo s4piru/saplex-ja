@@ -255,9 +255,9 @@ def test_visit_holds_a_long_conversation_and_three_short_ones_of_which_two_are_t
     url = "ws://127.0.0.1:8000"
     assert sessions == [
         (url, {}, 1, 176.0, 1, 20, "int16"),  # the long one: from the first question into the twentieth
-        (url, {}, 2, 24.0, 1, 3, "int16"),
-        (url, {}, 3, 24.0, 3, 6, "int16"),  # another seed and the questions behind
-        (url, {}, 2, 24.0, 1, 3, "int16"),
+        (url, {}, 2, 24.0, 3, 6, "int16"),
+        (url, {}, 3, 24.0, 1, 3, "int16"),  # another seed and other questions
+        (url, {}, 2, 24.0, 3, 6, "int16"),
     ]
     found = json.loads(capsys.readouterr().out.removeprefix("PACKED "))
     row = {"ready_s": 1.0, "tokens": 2, "reason": "end", "loud_s": 2.0, "text": "はい", "late_ms": [30.0, 50.0, 50.0]}
