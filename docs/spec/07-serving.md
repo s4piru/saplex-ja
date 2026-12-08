@@ -714,6 +714,12 @@ worker, so a day stays 60 GPU-minutes (`docs/decisions/0062-regions-and-servers-
 | `us`, the default | 1.15 | 1.50 | 26 cents | 151 cents | $0.20 |
 | `us-east`, beside the gateway | 1.75 | 2.29 | 40 cents | 229 cents | $0.31 |
 
+`scripts/reconcile_billing.py` sets the leases of the store beside the provider's report, per UTC day. The ledger
+matches the bill when every lease is settled and the leases were billed at least what the provider billed for the
+whole app on the days of the leases. The ledger may bill more, up to what the leases reserved ("Billing"). The
+provider bills by the hour and a worker that is started with the proxy token has no lease, so `--since` names the
+UTC hour from which on the app did nothing but sessions.
+
 The gateway (1 core, 1 GiB) is outside the ledger. It costs $0.0553 an hour at the list price and $0.0968 in
 `us-east` (its default; $0.0636 in `us`). Staying 300 s and not 60 s after its last request adds 240 s to each
 visit that no other follows: 0.37 cents at the list price, 0.65 in `us-east`. A gateway that is asked at least
