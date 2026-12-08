@@ -42,7 +42,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1b-05 | Cloud deployment of the stack | M1b-02, M1b-04 | done | #47 |
 | M1b-06 | Web client | M1b-03 | done | #37 |
 | M1b-07 | Latency and billing measurement | M1b-05, M1b-06 | skipped | #130: the code; decision 0067: its checks run in M6-01 and M6-03 |
-| M1b-08 | M1b gate review and optional soft launch | M1b-07 | todo | |
+| M1b-08 | M1b gate review and optional soft launch | M1b-07 | done | decision 0068: approved, no soft launch; two conditions checked in M6 |
 | M2-01 | Thinker wrapper | M1-16 | done | #91 |
 | M2-02 | Stage 1-2 datasets and losses | M2-01 | done | #93 |
 | M2-03 | Thinker trainer and checks | M2-02, M1-13 | done | #95 |
