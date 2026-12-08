@@ -58,7 +58,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M3-05 | M3 gate review | M3-03, M3-04 | done | #117 |
 | M4-01 | Barge-in injection with heard-history consistency | M3-05 | done | #120 |
 | M4-02 | Backchannel data | M4-01 | done | #121 |
-| M4-03 | Stage 4a and 4b runs | M4-02 | todo | |
+| M4-03 | Stage 4a and 4b runs | M4-02 | done | #122: E4 stopped 0.73 at 1.44 s, E5 0.62; decision 0063 |
 | M4-04 | Evaluator part 2 (E2, E4, E5) | M3-04 | done | #112 |
 | M4-05 | Talker v1 | M2-04, M1-14 | done | #123 |
 | M4-06 | M4 gate review | M4-03, M4-04, M4-05 | todo | |
