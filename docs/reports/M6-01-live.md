@@ -69,4 +69,4 @@ target. What a visitor in Japan adds: `docs/reports/M1b-07-latency.md`, about 70
 
 ## Cost
 
-Six runs of about 400 s on one H200 with 8 cores and 128 GiB: $4.42 billed (tag `M6-01`, 2026-12-08).
+Six runs of about 400 s on one H200 with 8 cores and 128 GiB: $4.66 billed (tag `M6-01`, 2026-12-08).
