@@ -593,6 +593,9 @@ that sets nothing runs the fake engine and admits nobody.
 | `SAPLEX_HOURS` | empty | the opening hours in Japan time, as `19:00-23:00` (from the first minute until just before the second, over midnight if the first is the later one); empty is the whole day |
 | `SAPLEX_ORIGINS` | empty | the origins of the page that may call the gateway, separated by commas; empty lets nobody in |
 | `SAPLEX_CLIENT_HEADER` | `x-forwarded-for` | the header in which the proxy of the provider names the address of the visitor |
+| `SAPLEX_DAY_CENTS` | empty | for a test of the caps: the cap of a day in cents; empty is the price of 60 GPU-minutes of the worker's host |
+| `SAPLEX_MONTH_CENTS` | empty | for a test of the caps: the cap of a month in cents; empty is 10000 |
+| `SAPLEX_VISITOR_SESSIONS` | empty | for a load test: the sessions of one visitor a day; empty is 2 |
 
 A secret is read by its name from the secret store of the provider (the Modal Secret `saplex-demo`), and its value
 is never logged or printed. The gateway does not start with a secret that is empty, with a proxy token that has

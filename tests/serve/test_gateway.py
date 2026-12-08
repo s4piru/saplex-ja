@@ -45,6 +45,9 @@ ENV = {
     "SAPLEX_HOURS": "",
     "SAPLEX_ORIGINS": ORIGIN,
     "SAPLEX_CLIENT_HEADER": "X-Forwarded-For",
+    "SAPLEX_DAY_CENTS": "",
+    "SAPLEX_MONTH_CENTS": "",
+    "SAPLEX_VISITOR_SESSIONS": "",
     "SAPLEX_TICKET_KEY": "a made-up key for the tickets",
     "SAPLEX_VISITOR_SALT": "a made-up salt",
     "SAPLEX_LEDGER_DSN": "not read by the gateway",
@@ -327,6 +330,32 @@ def test_two_visitors_behind_the_same_proxy_have_a_quota_each(stack):
         return answers
 
     assert asyncio.run(visits()) == [(202, None), (202, None), (403, "quota"), (202, None)]
+
+
+@pytest.mark.parametrize(
+    ("limits", "answers"),
+    [
+        ({}, [(202, None), (202, None), (403, "quota")]),  # the limits of spec 07
+        ({"SAPLEX_VISITOR_SESSIONS": "3"}, [(202, None), (202, None), (202, None)]),
+        ({"SAPLEX_DAY_CENTS": "1"}, 3 * [(403, "budget")]),  # a cap below what one lease reserves: nobody gets in
+        ({"SAPLEX_MONTH_CENTS": "1"}, 3 * [(403, "budget")]),
+    ],
+)
+def test_a_deployment_that_tests_the_caps_names_its_own_limits(monkeypatch, store, limits, answers):
+    stack = Stack(monkeypatch, store, env={**ENV, **limits})
+
+    async def visits():
+        found = []
+        for key in range(3):
+            status, session = await stack.post(f"key-{key}", address="198.51.100.1")
+            found.append((status, session.get("reason")))
+            if status == 202:
+                await stack.request("DELETE", "/api/session/" + session["id"])
+        return found
+
+    assert asyncio.run(visits()) == answers
+    if answers[0][0] == 403:  # the bot check was asked, the worker never: a refused visitor starts no GPU
+        assert stack.net.to(WORKER) == [] and len(stack.net.requests) == 3
 
 
 @pytest.mark.parametrize(

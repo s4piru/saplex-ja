@@ -191,7 +191,8 @@ def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy
     servers = deploy().modal.servers
     closed = {"SAPLEX_ENGINE": "fake", "SAPLEX_OPEN": "0", "SAPLEX_HOURS": "", "SAPLEX_ORIGINS": ""}
     regions = {"SAPLEX_GATEWAY_REGION": "us-east", "SAPLEX_WORKER_REGION": "us"}
-    assert servers["Gateway"]["env"] == {**closed, "SAPLEX_CLIENT_HEADER": "x-forwarded-for", **regions}
+    limits = dict.fromkeys(("SAPLEX_DAY_CENTS", "SAPLEX_MONTH_CENTS", "SAPLEX_VISITOR_SESSIONS"), "")
+    assert servers["Gateway"]["env"] == {**closed, "SAPLEX_CLIENT_HEADER": "x-forwarded-for", **limits, **regions}
     assert servers["Gateway"]["env"].items() <= servers["Worker"]["env"].items()
 
 
@@ -202,6 +203,9 @@ def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(dep
         "SAPLEX_HOURS": "19:00-23:00",
         "SAPLEX_ORIGINS": "https://demo.example",
         "SAPLEX_CLIENT_HEADER": "x-real-ip",
+        "SAPLEX_DAY_CENTS": "200",
+        "SAPLEX_MONTH_CENTS": "300",
+        "SAPLEX_VISITOR_SESSIONS": "20",
         "SAPLEX_GATEWAY_REGION": "eu-west",
         "SAPLEX_WORKER_REGION": "eu",
     }
