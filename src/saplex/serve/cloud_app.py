@@ -207,7 +207,9 @@ class Worker:
     @modal.enter()
     def start(self) -> None:
         if ENGINE == "paper_ja":
-            _paper()
+            # A container whose engine has ended serves nothing: it ends too, and the next request starts another.
+            child = _paper()
+            threading.Thread(target=lambda: os._exit(child.wait() or 1), daemon=True).start()
         else:
             # Limit: the gateway passes on what a client sent, and no message of a client is longer than 1024 bytes.
             _serve(_worker, lifespan="off", ws_max_size=MAX_CONTROL_BYTES)

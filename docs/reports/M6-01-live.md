@@ -54,14 +54,39 @@ measurement on the model of M4, and the owner's session on the deployed stack (b
 In the demo workspace (`MODAL_PROFILE=saplex-demo`), with the settings of `docs/reports/M1b-05-deploy.md`:
 
 1. The models, once: step 6 of M1b-05 (`fetch_models.py::fetch --full`), if that workspace has the baseline only.
-2. The files of the profile, once: `modal volume get saplex-runs <task>/<run> pack/` in the main workspace, then
-   `MODAL_PROFILE=saplex-demo modal volume put saplex-runs pack/ <task>/<run>` (`<task>/<run>` as in
-   `configs/serve/profile_ja.yaml`). The weights stay in the owner's two workspaces.
+2. The files of the profile, once (`<task>/<run>` as in `configs/serve/profile_ja.yaml`; the weights stay in the
+   owner's two workspaces): `mkdir pack && modal volume get saplex-runs <task>/<run> pack/` in the main workspace,
+   then `MODAL_PROFILE=saplex-demo modal volume create saplex-runs` and
+   `MODAL_PROFILE=saplex-demo modal volume put saplex-runs pack/<run> <task>/<run>`.
 3. Closed: `SAPLEX_ENGINE=paper_ja modal deploy --strategy recreate -m saplex.serve.cloud_app`, the two checks of
    step 9, then step 10 three times (`smoke_deploy.py worker "$WORKER"`; the cold start as a visitor has it).
-4. One visit of 3 minutes from the page (`SAPLEX_OPEN=1`, the origin of the page), then closed again and step 13.
-   From the log: the lines `steps:`, `conversation:` and `forwarded:`. About $1.10 a visit with its cold start
-   and its idle time; the workspace's limit of $42.50 holds about 35.
+4. Open for the page on this Mac: `SAPLEX_OPEN=1 SAPLEX_ORIGINS=http://localhost:8080 SAPLEX_ENGINE=paper_ja modal
+   deploy --strategy recreate -m saplex.serve.cloud_app`, then the page: `rm -rf /tmp/saplex-site && cp -R web/site
+   /tmp/saplex-site && sed -i '' "s|^const SERVER = .*|const SERVER = \"$GATEWAY\";|" /tmp/saplex-site/app.js &&
+   python -m http.server 8080 -d /tmp/saplex-site` (and `SITE_KEY`, if the fourth session of M1b-05 set one).
+5. The round trip to the entry point, five times: `curl -o /dev/null -s -w '%{time_connect}\n' "$GATEWAY/"`.
+6. The one visit, in measurement mode (decision 0067): Chrome, loudspeakers and no headphones, a quiet room,
+   `http://localhost:8080/?measure`. After the check button five beeps come: stay silent until the page asks for a
+   voice. Then 3 minutes of conversation: 6 questions of 2 s or more, each after the agent has ended, and 4
+   sentences of 2 s spoken into the agent's speech. Copy the nine lines of the ended page, count the turns you
+   spoke, and `modal app logs saplex-demo | grep -E "region:|steps:|conversation:|forwarded:"`.
+7. Closed again (step 3 without the three runs), or go on with `docs/reports/M6-03-tests.md`; at the end step 13.
+
+About $1.10 a visit with its cold start and its idle time; the workspace's limit of $42.50 holds about 35.
+
+## Results of the session (to fill)
+
+| Measure, in the browser on the owner's Mac in California | Target | n | Median | p90 |
+|---|---|---|---|---|
+| Response latency | median <= 1.0 s (E3 of spec 06; the owner, 2026-12-08) | | | |
+| Stop latency (and not stopped) | median <= 1.0 s (E4) | | | |
+| Round trip to the entry point (`time_connect`) | | 5 | | |
+| Added by the device: loopback (bursts heard) or the browser's sum | | | | |
+| Cold start until the worker listens, three runs | `cold_s` 300 s | 3 | | |
+| Step time of the conversation, p95 | <= 68 ms | | | |
+
+Route (b) (entry point and containers in US West, 1.75 times the price) is tried only if a median misses its
+target. What a visitor in Japan adds: `docs/reports/M1b-07-latency.md`, about 70 to 140 ms on route (a).
 
 ## Cost
 

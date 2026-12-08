@@ -664,7 +664,7 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   authors' checkout at the commit of the code lock and their environment), with `configs/serve`. The container
   starts one process of the authors' Python, `python -m saplex.serve.paper_worker <profile> <port>`, with the
   environment of the authors' processes (`saplex.cloud.upstream.environment`), and is ready when that process
-  listens; it has ended if the process ends first. The process builds the engine of the profile on the pinned
+  listens; it has ended if the process ends first, and it ends with the process if that ends later. The process builds the engine of the profile on the pinned
   models (`saplex.serve.engines.paper_ja.served`), opens it, and serves the app of the worker with the server of
   the authors' environment (uvicorn 0.49.0, websockets 16.0). The authors' loader checks every file of the profile
   against its MD5; the pinned models are not hashed at a start (the files of Qwen3-Omni are about 70 GB). The
