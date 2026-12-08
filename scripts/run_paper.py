@@ -20,8 +20,9 @@ items of E2, the monologues of the records of stage 4b in `--data`. `--chains` r
 with the engine as it is served (`configs/serve/profile_ja_live.yaml`): `--turns` questions of one voice of `dev`,
 the next one 1.5 s after the agent's audio stops; the traces have a log of every frame. `--how` is a list in JSON
 that runs them once for each of its entries in the same container, for comparisons: `{"gap": 6}` asks 6 s after
-the question, `{"floor": false}` leaves the room tone out, `{"mask": false}` the content mask, `{"se_bias": 2}`
-changes the decoding (`saplex.serve.engines.paper_ja.PaperJaEngine.tune`).
+the question, `{"lead": 10}` waits 10 s before the first one, `{"floor": false}` leaves the room tone out,
+`{"mask": false}` the content mask, `{"se_bias": 2}` changes the decoding
+(`saplex.serve.engines.paper_ja.PaperJaEngine.tune`).
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
 """
 

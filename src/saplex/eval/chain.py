@@ -30,19 +30,19 @@ def due(loud, start, end, gap=None) -> bool:
     return now > end + LONG or now > (heard[-1] + QUIET if heard else end + WAIT)
 
 
-def converse(engine, clips, gap=None, seed=0) -> dict:
+def converse(engine, clips, gap=None, seed=0, lead=LEAD) -> dict:
     """One conversation of the open `engine`: the user says the `clips`, float samples at 24 kHz, one after the
-    other, the next one when it is `due`. Returns `turns`, the first and the last frame of every question, `loud`,
-    whether the agent's frame was audible (1 or 0), `said`, the text of the agent's tokens by the turn they came
-    behind (the first entry: before the first question), and `frames`, the frame log of an engine that keeps one
-    (`saplex.serve.engines.paper_ja.FRAME`)."""
+    other, the first one after `lead` frames of silence and the next one when it is `due`. Returns `turns`, the
+    first and the last frame of every question, `loud`, whether the agent's frame was audible (1 or 0), `said`,
+    the text of the agent's tokens by the turn they came behind (the first entry: before the first question), and
+    `frames`, the frame log of an engine that keeps one (`saplex.serve.engines.paper_ja.FRAME`)."""
     n, text = engine.frame_samples, getattr(engine, "token_text", str)
     engine.start(seed)
     waiting, speaking, at = list(clips), None, 0
     turns, loud, said = [], [], [""]
     while len(loud) < LIMIT and (waiting or speaking is not None or len(loud) <= turns[-1][1] + TAIL):
         frame, heard = len(loud), np.zeros(n, np.float32)
-        if speaking is None and waiting and (due(loud, *turns[-1], gap) if turns else frame >= LEAD):
+        if speaking is None and waiting and (due(loud, *turns[-1], gap) if turns else frame >= lead):
             speaking, at = waiting.pop(0), 0
             turns.append([frame, None])
             said.append("")

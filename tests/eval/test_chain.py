@@ -61,8 +61,8 @@ def test_a_conversation_speaks_the_clips_into_silence_and_ends_eight_seconds_beh
     assert heard[second[0] : second[1] + 1] == [0.25] * 3 and set(heard[second[1] + 1 :]) == {0.0}
     watched = Engine()
     watched.frames = [["none", 20, True, 0.5, 1.5, 2.5, 22, 0.1]]  # an engine that keeps a log of its frames
-    fixed = chain.converse(watched, clips, gap=75)
-    assert fixed["turns"] == [[13, 15], [91, 93]] and fixed["frames"] is watched.frames
+    fixed = chain.converse(watched, clips, gap=75, lead=100)  # a visitor who waits 8 s before the first question
+    assert fixed["turns"] == [[100, 102], [178, 180]] and fixed["frames"] is watched.frames
 
 
 def test_a_conversation_ends_at_the_limit_of_a_session_and_a_question_that_it_cut_off_was_not_asked(monkeypatch):

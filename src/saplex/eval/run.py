@@ -180,7 +180,8 @@ def main(engine, folders, count, paused, out, barged=0, plain="", backs=0, bank=
     items of E2 from the records of stage 4b in `folders`. With `chains`, `[conversations, turns, how]`, the
     conversations of E11 (`chain_items`, `chain.converse`) once for every entry of `how`, in one open engine, and
     the score of each on E11. An entry names what is other than served: `gap`, the seconds between two questions
-    in the place of the closed loop, and what `PaperJaEngine.tune` takes."""
+    in the place of the closed loop, `lead`, the seconds of silence before the first one, and what
+    `PaperJaEngine.tune` takes."""
     out, candidates = Path(out), 0
     if chains:
         items = chain_items(folders, *chains[:2])
@@ -194,12 +195,13 @@ def main(engine, folders, count, paused, out, barged=0, plain="", backs=0, bank=
     out.mkdir(parents=True, exist_ok=True)
     engine.open()
     if chains:
-        traces, tunes = [], any(set(how) - {"gap"} for how in chains[2])
+        traces, tunes = [], any(set(how) - {"gap", "lead"} for how in chains[2])
         for how in chains[2]:
             if tunes:
-                engine.tune(**{key: value for key, value in how.items() if key != "gap"})
-            gap = round(how["gap"] / scoring.SECONDS) if "gap" in how else None
-            traces += [chain.converse(engine, item["clips"], gap) | {"ids": item["ids"], "how": how} for item in items]
+                engine.tune(**{key: value for key, value in how.items() if key not in ("gap", "lead")})
+            timing = {key: round(how[key] / scoring.SECONDS) for key in ("gap", "lead") if key in how}
+            for item in items:
+                traces.append(chain.converse(engine, item["clips"], **timing) | {"ids": item["ids"], "how": how})
     else:
         traces = [trace(engine, item) for item in items]
     engine.close()

@@ -186,7 +186,10 @@ def test_main_runs_the_conversations_of_e11_once_for_every_way_in_one_open_engin
 
     tuned = Engine()
     tuned.tune = lambda **how: tuned.calls.append(("tune", how))
-    run.main(tuned, ["a"], 0, 0, tmp_path / "out", chains=[1, 2, [{"floor": False, "gap": 6}, {}, {"se_bias": 2.0}]])
+    how = [{"floor": False, "gap": 6, "lead": 8}, {}, {"se_bias": 2.0}]
+    run.main(tuned, ["a"], 0, 0, tmp_path / "out", chains=[1, 2, how])
+    first = json.loads((tmp_path / "out" / "traces.json").read_text(encoding="utf-8"))[0]
+    assert first["turns"] == [[100, 109], [185, 194]] and first["how"] == how[0]
     assert [call for call in tuned.calls if call[0] == "tune"] == [
         ("tune", {"floor": False}),
         ("tune", {}),  # back to what is served
