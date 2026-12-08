@@ -37,6 +37,17 @@ def takeover(loud, first, last=None):
     return next((a for a, b in stretches(loud) if first <= a < last and b - a >= LEAST), None)
 
 
+def answers(turns, loud) -> list[tuple[int, int | None, int | None]]:
+    """For every turn of the user in `turns`, its first and its last frame: its last frame, the frame at which the
+    agent took the turn behind it and before the next one, or None, and the frame at which it took one inside it,
+    or None."""
+    nexts = [*(start for start, _ in turns[1:]), None][: len(turns)]
+    return [
+        (end, takeover(loud, end + 1, until), takeover(loud, start, end + 1))
+        for (start, end), until in zip(turns, nexts, strict=True)
+    ]
+
+
 def e1(traces) -> dict:
     """E1 over the traces with a thinking pause: `takeovers`, where the agent took the turn between the start of
     the pause and the end of the user's speech (`tor` is their share), and `never`, where it took no turn from

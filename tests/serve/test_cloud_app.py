@@ -25,7 +25,7 @@ from test_worker import Talker
 
 from saplex import locks
 from saplex.cloud import volume
-from saplex.serve import gateway
+from saplex.serve import gateway, recordings
 from saplex.serve.protocol import pack_control
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -44,7 +44,7 @@ class Image:
 
 def stand_in_for_modal():
     modal = types.ModuleType("modal")
-    modal.servers = {}
+    modal.servers, modal.functions = {}, {}
 
     class App:
         def __init__(self, name):
@@ -57,12 +57,23 @@ def stand_in_for_modal():
 
             return register
 
+        def function(self, **options):
+            def register(function):
+                modal.functions[function.__name__] = options
+                return function
+
+            return register
+
     modal.App = App
     modal.Image = Image()
     modal.enter = lambda: lambda method: method
     modal.Secret = types.SimpleNamespace(from_name=lambda name, required_keys: (name, required_keys))
     mounted = types.SimpleNamespace(with_mount_options=lambda read_only: ("read-only", read_only))
-    modal.Volume = types.SimpleNamespace(from_name=lambda name: {volume.NAME: mounted, volume.RUNS: mounted}[name])
+    kept = {volume.NAME: mounted, volume.RUNS: mounted, (recordings.NAME, True): "the volume of the recordings"}
+    modal.Volume = types.SimpleNamespace(
+        from_name=lambda name, create_if_missing=None: kept[(name, create_if_missing) if create_if_missing else name]
+    )
+    modal.Period = lambda days: ("every", days, "days")
     address = types.SimpleNamespace(get_url=lambda: modal.worker)
     modal.Server = types.SimpleNamespace(from_name=lambda app, name: {("saplex-demo", "Worker"): address}[app, name])
     modal.worker = WORKER
@@ -193,6 +204,7 @@ def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy
     closed = {"SAPLEX_ENGINE": "fake", "SAPLEX_OPEN": "0", "SAPLEX_HOURS": "", "SAPLEX_ORIGINS": ""}
     regions = {"SAPLEX_GATEWAY_REGION": "us-east", "SAPLEX_WORKER_REGION": "us"}
     limits = dict.fromkeys(("SAPLEX_DAY_CENTS", "SAPLEX_MONTH_CENTS", "SAPLEX_VISITOR_SESSIONS"), "")
+    limits["SAPLEX_RECORD"] = "0"
     assert servers["Gateway"]["env"] == {**closed, "SAPLEX_CLIENT_HEADER": "x-forwarded-for", **limits, **regions}
     assert servers["Gateway"]["env"].items() <= servers["Worker"]["env"].items()
 
@@ -207,6 +219,7 @@ def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(dep
         "SAPLEX_DAY_CENTS": "200",
         "SAPLEX_MONTH_CENTS": "300",
         "SAPLEX_VISITOR_SESSIONS": "20",
+        "SAPLEX_RECORD": "0",
         "SAPLEX_GATEWAY_REGION": "eu-west",
         "SAPLEX_WORKER_REGION": "eu",
     }
@@ -214,6 +227,28 @@ def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(dep
     assert servers["Gateway"]["env"] == env and servers["Gateway"]["env"].items() <= servers["Worker"]["env"].items()
     with pytest.raises(KeyError):
         deploy(SAPLEX_ENGINE="an engine that is not there")
+
+
+def test_a_closed_deployment_may_keep_the_conversations_of_its_worker_and_an_open_one_never(deploy):
+    plain = deploy(SAPLEX_ENGINE="paper_ja").modal
+    assert "/recordings" not in plain.servers["Worker"]["volumes"]
+    kept = deploy(SAPLEX_ENGINE="paper_ja", SAPLEX_RECORD="1").modal
+    assert kept.servers["Worker"]["volumes"]["/recordings"] == "the volume of the recordings"
+    assert kept.servers["Worker"]["env"]["SAPLEX_RECORD"] == "1"  # the process of the engine reads it
+    assert "volumes" not in kept.servers["Gateway"]
+    with pytest.raises(ValueError, match="records nobody"):  # the deployment stops: a visitor is never recorded
+        deploy(SAPLEX_ENGINE="paper_ja", SAPLEX_RECORD="1", SAPLEX_OPEN="1")
+    assert "/recordings" not in deploy(SAPLEX_RECORD="1").modal.servers["Worker"]["volumes"]  # no other engine records
+
+
+def test_every_deployment_deletes_the_recordings_of_more_than_14_days_once_a_day(deploy, monkeypatch, capsys):
+    module = deploy(SAPLEX_OPEN="1")
+    daily = module.modal.functions["prune"]
+    assert daily["schedule"] == ("every", 1, "days")
+    assert daily["volumes"] == {"/recordings": "the volume of the recordings"}
+    monkeypatch.setattr(module.recordings, "prune", lambda root, now: ["a", "b"] if root == "/recordings" else None)
+    module.prune()
+    assert capsys.readouterr().out == "recordings: 2 deleted\n"
 
 
 @pytest.mark.parametrize("engine", ["fake", "llm_jp_moshi"])

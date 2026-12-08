@@ -48,6 +48,7 @@ ENV = {
     "SAPLEX_DAY_CENTS": "",
     "SAPLEX_MONTH_CENTS": "",
     "SAPLEX_VISITOR_SESSIONS": "",
+    "SAPLEX_RECORD": "0",
     "SAPLEX_TICKET_KEY": "a made-up key for the tickets",
     "SAPLEX_VISITOR_SALT": "a made-up salt",
     "SAPLEX_LEDGER_DSN": "not read by the gateway",
@@ -146,6 +147,13 @@ def test_spec_07_names_the_settings_and_the_secrets_that_the_gateway_reads():
     deployment = ["SAPLEX_ENGINE", "SAPLEX_GATEWAY_REGION", "SAPLEX_WORKER_REGION"]  # read by `cloud_app` alone
     assert named == [*deployment, *gateway.SETTINGS, *gateway.SECRETS]
     assert set(ENV) == {*gateway.SETTINGS, *gateway.SECRETS}
+
+
+def test_conversations_are_kept_only_on_request_and_never_in_an_open_deployment():
+    assert not gateway.recording({}) and not gateway.recording({"SAPLEX_RECORD": "0", "SAPLEX_OPEN": "1"})
+    assert gateway.recording({"SAPLEX_RECORD": "1"}) and gateway.recording({"SAPLEX_RECORD": "1", "SAPLEX_OPEN": "0"})
+    with pytest.raises(ValueError, match="SAPLEX_RECORD=1 with SAPLEX_OPEN=1"):
+        gateway.recording({"SAPLEX_RECORD": "1", "SAPLEX_OPEN": "1"})
 
 
 @fake_clock

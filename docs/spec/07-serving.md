@@ -217,7 +217,9 @@ thinker's own token at every frame, and the thinker takes the floor by itself (t
 silent, then 8 to 25 quiet frames), the logit of SE gains 4: a thinker that is unsure of an unfamiliar voice then
 takes the floor (`docs/decisions/0072-a-nudge-to-take-the-floor.md`). `open` runs a dry conversation, so
 that no first step is left for a served one; `start` re-arms the authors' session (about 1 s) and resets the mask.
-`report()` ends the conversation and returns what their session measured of it.
+`report()` ends the conversation and returns what their session measured of it. `end()` ends it too, when the
+relay says that it is over, and returns the level of its room tone for the log; an engine that was given a folder
+writes the recording of the conversation there at that moment ("Debug recording" below).
 
 ## Wire protocol v1 (browser <-> relay)
 
@@ -437,7 +439,12 @@ def relay_app(
   caller opens and closes: `engine.start(grant.epoch)`, `ready`, `engine.step` once per frame, with the pacing
   above. `revision` is the revision of the weights, shown on the page next to `engine.name`, and `token_text`
   gives the text of a token for display. The worker of a deployment runs it, and the gateway passes
-  `saplex.serve.gateway.forward` to `relay_app` (see "Worker link").
+  `saplex.serve.gateway.forward` to `relay_app` (see "Worker link"). When a conversation ends, it calls
+  `engine.end()` if the engine has one and writes three lines of numbers to the log, for every session, open or
+  closed, and nothing else: no audio, no text, no token. The lines are the times of the engine's steps; `turns`,
+  the turns of the user (stretches of speech of 0.5 s or more above -42 dBFS), which of them the agent answered
+  before the next one (1 or 0, in their order), the audible delay of the answers, the counts of SS and SE and the
+  level of the room tone; and how the mic packets came.
 - `ended` is called exactly once for every grant whose epoch is the epoch of the slot, whatever ends the session.
   `reason` is a reason of `closed`, or `disconnect` (the browser went away) or `error` (the relay itself failed;
   the exception goes on to the server), and `seconds` counts from the redemption. A grant with another epoch
@@ -604,11 +611,23 @@ that sets nothing runs the fake engine and admits nobody.
 | `SAPLEX_DAY_CENTS` | empty | for a test of the caps: the cap of a day in cents; empty is the price of 60 GPU-minutes of the worker's host |
 | `SAPLEX_MONTH_CENTS` | empty | for a test of the caps: the cap of a month in cents; empty is 10000 |
 | `SAPLEX_VISITOR_SESSIONS` | empty | for a load test: the sessions of one visitor a day; empty is 2 |
+| `SAPLEX_RECORD` | `0` | `1`: the worker of the paper engine keeps its conversations ("Debug recording"); refused together with `SAPLEX_OPEN=1` |
 
 A secret is read by its name from the secret store of the provider (the Modal Secret `saplex-demo`), and its value
 is never logged or printed. The gateway does not start with a secret that is empty, with a proxy token that has
 white space in it, or with a connection string that the driver cannot open: the error names the secret or the
 class of the driver's error, never a value.
+
+**Debug recording.** For the owner's own sessions only. With `SAPLEX_RECORD=1` the worker of the paper engine keeps
+every conversation in a folder `<UTC time>-<seed>` of the private volume `saplex-debug` of its workspace (mounted
+at `/recordings`): what the authors' session records, of which `stereo.wav` has the user's channel as the encoder
+heard it, room tone included, on the left and the agent on the right, and `frames.json`, one row per frame (the
+kind, the sampled token, whether the agent was silent, and the logits of SS, SE, PAD and the best pause token).
+A public visitor is never recorded: `SAPLEX_RECORD=1` together with `SAPLEX_OPEN=1` raises where the deployment
+is made (`modal deploy` fails) and where a worker starts. A closed deployment admits nobody through the gateway,
+so a recorded session comes through the proxy token of the worker (`scripts/smoke_deploy.py`) or a gateway on
+the owner's machine. A function of every deployment deletes a folder 14 days after its conversation began, once
+a day. `python scripts/fetch_recording.py` lists the folders and fetches one; its files stay out of the repository.
 
 | Secret | Use |
 |---|---|

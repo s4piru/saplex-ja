@@ -479,7 +479,7 @@ async def test_the_log_tells_how_long_the_steps_of_the_engine_took(caplog):
     await browser.closed()
 
     # `end` comes while the engine is 0.14 s behind: 18 of the 20 frames were stepped, 16 of them in 10 ms
-    assert caplog.records[-2].getMessage() == (
+    assert caplog.records[-3].getMessage() == (
         "steps: 18, of 10.0 ms at the median, 100.0 at p90, 200.0 at p95, 200.0 at p99; the longest 200.0 ms at"
         " frame 2; 140 ms beyond a frame time in 2 steps"
     )
@@ -1070,7 +1070,7 @@ async def test_a_ledger_that_waits_for_its_store_does_not_hold_up_the_event_loop
 
 
 @fake_clock
-async def test_the_end_of_a_conversation_is_two_lines_of_numbers_about_its_steps_and_its_input(caplog):
+async def test_the_end_of_a_conversation_is_three_lines_of_numbers_about_its_steps_its_turns_and_its_input(caplog):
     caplog.set_level(logging.INFO, logger="saplex.serve.relay")
     desk = Desk()
     browser = Browser(relay(Spy(), desk))
@@ -1084,10 +1084,54 @@ async def test_the_end_of_a_conversation_is_two_lines_of_numbers_about_its_steps
     assert [record.getMessage() for record in caplog.records] == [
         "steps: 25, of 0.0 ms at the median, 0.0 at p90, 0.0 at p95, 0.0 at p99; the longest 0.0 ms at frame 0;"
         " 0 ms beyond a frame time in 0 steps",
+        # The fake engine speaks while the user does: it takes no turn behind the one of the user.
+        "turns: 1 of the user, answered 0; 0 SS, 0 SE; room tone None dBFS",
         "conversation: end after 2.2 s; 100 mic packets, the largest gap 270 ms at 1.2 s, a packet at most 250 ms"
         " later than the earliest; 25 frames, 0 late frames of silence left out",
     ]
     assert caplog.records[0].levelno == logging.INFO and "lease" not in caplog.text and "ticket" not in caplog.text
+
+
+@fake_clock
+async def test_the_log_tells_which_turns_of_the_user_were_answered_and_the_engine_hears_of_the_end(caplog):
+    class Answers:
+        """Answers the first turn of the user after 3 quiet frames with 15 frames of speech, and no other."""
+
+        name, frame_samples = "answers", FRAME
+
+        def __init__(self):
+            self.ended = 0
+
+        def start(self, seed):
+            self.frame, self.quiet, self.left = 0, 0, None
+
+        def step(self, pcm):
+            loud = np.abs(pcm).max() > 1 / 32
+            self.quiet = 0 if loud else self.quiet + 1
+            took = self.left is None and self.frame > 3 and self.quiet == 3
+            self.left = 15 if took else self.left and self.left - 1
+            self.frame += 1
+            kind = "se" if took else "ss" if self.left == 0 and self.quiet > 3 else "none"
+            if kind == "ss":
+                self.left = -1
+            return StepOut(np.full(FRAME, 0.25 if self.left and self.left > 0 else 0.0, np.float32), None, kind)
+
+        def end(self):
+            self.ended += 1
+            return {"floor": -70.5}
+
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    engine = Answers()
+    browser = Browser(relay(engine, Desk()))
+    browser.hello()
+    # Two turns of 10 frames, 25 quiet frames behind each; a cough of 3 frames is no turn.
+    await browser.speak(mic(*[True] * 10, *[False] * 25, *[True] * 3, *[False] * 10, *[True] * 10, *[False] * 25))
+    browser.text(pack_control("end"))
+    await browser.closed()
+    assert caplog.records[-2].getMessage() == (
+        "turns: 2 of the user, answered 10, after 0.16 s at the median, 0.16 at p90; 1 SS, 1 SE; room tone -70.5 dBFS"
+    )
+    assert engine.ended == 1
 
 
 @pytest.mark.parametrize(("burst", "reason", "frames", "late"), [(25, "end", 68, 480), (60, "stale", 1, 1080)])

@@ -13,11 +13,14 @@ imports without them. Their code is not changed: `open` puts two things of ours 
 
 import gc
 import hashlib
+import json
 import shutil
+import time
 from pathlib import Path
 
 import numpy as np
 
+from saplex.serve import recordings
 from saplex.serve.engines.base import StepOut
 from saplex.serve.relay import MIC_PEAK
 from saplex.text import mask
@@ -177,14 +180,20 @@ class PaperJaEngine:
     `base` has the files that our talker is built from: "moshi", the checkpoint of LLM-jp-Moshi-v1, and "qwen", the
     shard of Qwen3-Omni with the embedding table. `tokens` are the bytes of the thinker's ordinary tokens by id.
     With `watch`, `frames` has a row of FRAME for every step of the conversation.
-    Nothing of a conversation is written anywhere.
+    Nothing of a conversation is written anywhere, unless `record` names a folder: then every conversation behind
+    `open` leaves a folder there (`saplex.serve.recordings.folder`) with what the authors' session records, of
+    which `stereo.wav` has the user's channel as the encoder heard it, room tone included, on the left and the
+    agent on the right, and with `frames.json`, the frame log (`watch`). Only a worker whose deployment is closed
+    is given one (`saplex.serve.paper_worker`).
     """
 
     name = NAME
     frame_samples = 1920
 
-    def __init__(self, profile, base, tokens, device="cuda", watch=False):
+    def __init__(self, profile, base, tokens, device="cuda", watch=False, record=None):
         self.profile, self.base, self.tokens, self._device = Path(profile), base, tokens, device
+        self.record = None  # set behind the conversation of `open`, which is not kept
+        self._record = record
         self._session, self._seen = None, [] if watch else None
 
     def open(self) -> None:
@@ -206,6 +215,7 @@ class PaperJaEngine:
         for _ in range(DRY):
             self.step(np.zeros(self.frame_samples, np.float32))
         self._finish("open")
+        self.record = self._record
 
     def _talker(self, ckpt, config, **_):
         """Our talker in the place of the authors' loader: the candidate that `config` names, built from the files
@@ -229,9 +239,23 @@ class PaperJaEngine:
         return lm.eval()
 
     def _finish(self, reason):
-        """End the conversation, if there is one; returns what the authors' session noted of it."""
+        """End the conversation, if there is one; returns what the authors' session noted of it. A session that
+        records writes its files here, and the frame log goes beside them."""
         session, self._session = self._session, None
-        return self._engine.run(session.finalize, reason) if session else None
+        if session is None:
+            return None
+        meta = self._engine.run(session.finalize, reason)
+        if session.rec_dir is not None:
+            log = {"columns": FRAME, "frames": self.frames}
+            Path(session.rec_dir, "frames.json").write_text(json.dumps(log), encoding="utf-8")
+        return meta
+
+    def end(self) -> dict:
+        """The conversation is over (`saplex.serve.relay`): a recording is written now, not at the next `start`.
+        Returns `floor` for the log, the level of the room tone of the conversation in dBFS (None: none is laid)."""
+        floor = self._session.floor.level_db if self._session else None
+        self._finish("end")
+        return {"floor": floor}
 
     def tune(self, floor=True, mask=True, nudge=Ear.bias, after=Ear.AFTER, **decode) -> None:
         """For a comparison, from the next conversation on: the profile as it was loaded, without its room tone
@@ -250,7 +274,9 @@ class PaperJaEngine:
     def start(self, seed: int) -> None:
         """A new conversation: the authors' engine prefills the prompt again and resets both models and the codec."""
         self._finish("start")
-        self._session = self._engine.run(self._engine.new_session, NAME, seed, record=False)
+        kept = Path(self.record, recordings.folder(time.time(), seed)) if self.record else None
+        new = self._engine.new_session
+        self._session = self._engine.run(new, NAME, seed, record=kept is not None, rec_dir=kept)
         self._open, self.frames = b"", []
         if self._seen is not None:
             del self._seen[:]
@@ -293,13 +319,13 @@ class PaperJaEngine:
         torch.cuda.empty_cache()
 
 
-def served(profile, watch=False):
+def served(profile, watch=False, record=None):
     """The engine of `profile` on the pinned models of the model volume, not yet open, with its frame log if
-    `watch`."""
+    `watch`, and with the folder `record` for its conversations."""
     from saplex.cloud import japanese, volume
 
     base = {"moshi": volume.snapshot(MOSHI) / "model.safetensors", "qwen": volume.snapshot(QWEN[0]) / QWEN[1]}
-    return PaperJaEngine(profile, base, japanese.vocabulary(), watch=watch)
+    return PaperJaEngine(profile, base, japanese.vocabulary(), watch=watch, record=record)
 
 
 def pack(folder, thinker, talker, prefix, prompt, config, canon) -> dict:

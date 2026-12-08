@@ -62,23 +62,13 @@ def converse(engine, clips, gap=None, seed=0, lead=LEAD) -> dict:
     return found | {"frames": getattr(engine, "frames", None)}
 
 
-def answers(turns, loud) -> list[tuple[int, int | None, int | None]]:
-    """For every question of `turns`: its last frame, the frame at which the agent took the turn behind it and
-    before the next question, or None, and the frame at which it took one inside the question, or None."""
-    nexts = [start for start, _ in turns[1:]] + [None]
-    return [
-        (end, scoring.takeover(loud, end + 1, until), scoring.takeover(loud, start, end + 1))
-        for (start, end), until in zip(turns, nexts, strict=True)
-    ]
-
-
 def e11(traces) -> dict:
     """E11 over the traces of `converse`: for every turn of a conversation, the first one first, `asked`, the
     conversations that have it, `answered`, those in which the agent took the turn behind the question and before
     the next one (`rate` is their share), `early`, those in which it took it inside the question, and the audible
     delay of the answers in seconds as nearest-rank quantiles. `all_answered` counts the conversations with an
     answer to every question."""
-    found = [answers(trace["turns"], trace["loud"]) for trace in traces]
+    found = [scoring.answers(trace["turns"], trace["loud"]) for trace in traces]
     rows = []
     for index in range(max(map(len, found), default=0)):
         asked = [one[index] for one in found if index < len(one)]

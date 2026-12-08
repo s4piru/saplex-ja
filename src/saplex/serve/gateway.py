@@ -34,6 +34,7 @@ SETTINGS = {
     "SAPLEX_DAY_CENTS": "",  # the cap of a day in cents; empty: the price of 60 GPU-minutes of the worker's host
     "SAPLEX_MONTH_CENTS": "",  # the cap of a month in cents; empty: 10000
     "SAPLEX_VISITOR_SESSIONS": "",  # the sessions of one visitor a day; empty: 2
+    "SAPLEX_RECORD": "0",  # "1": the worker of the paper engine keeps its conversations (`recording`)
 }
 # The secrets of a deployment, in the secret store of the provider.
 SECRETS = (
@@ -140,6 +141,18 @@ def proxy_token(environ) -> dict:
     if [key] != key.split() or [secret] != secret.split():
         raise ValueError("SAPLEX_WORKER_KEY or SAPLEX_WORKER_SECRET is empty or has white space in it")
     return {"Modal-Key": key, "Modal-Secret": secret}
+
+
+def recording(environ) -> bool:
+    """Whether the worker keeps its conversations, for the owner's own sessions (`saplex.serve.recordings`).
+
+    Limit: a public visitor is never recorded. With SAPLEX_RECORD and SAPLEX_OPEN both "1" this raises, where the
+    deployment is made and where a worker starts: nothing of such a deployment runs."""
+    if environ.get("SAPLEX_RECORD", "0") != "1":
+        return False
+    if environ.get("SAPLEX_OPEN", "0") == "1":
+        raise ValueError("SAPLEX_RECORD=1 with SAPLEX_OPEN=1: an open deployment records nobody")
+    return True
 
 
 def log_to(stream, form: str = "%(message)s") -> logging.Handler:

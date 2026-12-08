@@ -144,8 +144,9 @@ def test_the_served_profile_lays_a_room_tone_of_its_band_under_the_microphone_an
 
 
 class Session:
-    def __init__(self, authors, seed):
-        self.authors, self.seed, self.frames = authors, seed, 0
+    def __init__(self, authors, seed, rec_dir=None):
+        self.authors, self.seed, self.frames, self.rec_dir = authors, seed, 0, rec_dir
+        self.floor = types.SimpleNamespace(level_db=-70.5)
 
     def tick(self, pcm):
         self.frames += 1
@@ -154,6 +155,9 @@ class Session:
 
     def finalize(self, reason):
         self.authors.calls.append(("finalize", self.seed, reason, self.frames))
+        if self.rec_dir is not None:  # their session writes its recordings here
+            self.rec_dir.mkdir(parents=True)
+            (self.rec_dir / "stereo.wav").touch()
         return {"frames": self.frames, "arm": {"prompt_len": 3}, "sid": "left out"}
 
 
@@ -176,9 +180,9 @@ def authors(monkeypatch, torch):
             self.thinker = types.SimpleNamespace(unmasked=machine.apply_state_machine, ear=paper_ja.Ear())
             self.calls.append(("load", load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner.__name__))
 
-        def new_session(self, name, seed, record):
+        def new_session(self, name, seed, record, rec_dir):
             self.calls.append(("new", name, seed, record))
-            return Session(self, seed)
+            return Session(self, seed, rec_dir)
 
     load = types.ModuleType("load")
     load.load_talker = "their loader"
@@ -286,6 +290,30 @@ def test_the_state_machine_is_watched_before_the_mask_and_runs_alone_without_it(
     assert step(feed(False), t4=9.0, t0=5.0) == (0, "content") and seen == [False, 0.0, 0.0, 0.0, 22, 0.0]
     watched.content.on = False  # as `tune` leaves it for a comparison: their state machine decides alone
     assert step(feed(False), t4=9.0, t0=5.0) == (4, "content")
+
+
+def test_an_engine_with_a_folder_keeps_every_conversation_behind_open_with_its_frame_log(tmp_path, monkeypatch, torch):
+    made, _ = authors(monkeypatch, torch)
+    monkeypatch.setattr("time.time", lambda: 1796760000.0)  # 2026-12-08 20:00:00 UTC
+    ours = paper_ja.PaperJaEngine("profile_ja_live.yaml", {}, TOKENS, "cpu", watch=True, record=tmp_path)
+    ours.open()
+    assert made[0].calls[1] == ("new", "saplex-ja", 0, False) and list(tmp_path.iterdir()) == []  # not the dry one
+    ours.start(7)
+    ours.step(QUIET)
+    ours.step(LOUD)
+    assert list(tmp_path.iterdir()) == []  # written when the conversation is over
+    assert ours.end() == {"floor": -70.5}
+    kept = tmp_path / "20261208T200000Z-7"
+    assert sorted(path.name for path in kept.iterdir()) == ["frames.json", "stereo.wav"]
+    log = json.loads((kept / "frames.json").read_text(encoding="utf-8"))
+    assert log["columns"] == list(paper_ja.FRAME) and [row[:2] for row in log["frames"]] == [["pad", 9], ["pad", 9]]
+    assert made[0].calls[-2:] == [("new", "saplex-ja", 7, True), ("finalize", 7, "end", 2)]
+    assert ours.end() == {"floor": None}  # no conversation is open: nothing is written twice
+    plain = paper_ja.PaperJaEngine("profile_ja_live.yaml", {}, TOKENS, "cpu")
+    plain.open()
+    plain.start(7)
+    assert plain.end() == {"floor": -70.5} and made[1].calls[-2] == ("new", "saplex-ja", 7, False)
+    assert [path.name for path in tmp_path.iterdir()] == [kept.name]
 
 
 def test_the_ear_hears_a_turn_of_the_user_end_only_while_the_agent_is_silent():

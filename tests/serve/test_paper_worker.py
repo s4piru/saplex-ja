@@ -27,8 +27,8 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         def token_text(self, token):
             return f"<{token}>"
 
-    def served(profile):
-        events.append(("engine", profile))
+    def served(profile, watch, record):
+        events.append(("engine", profile, watch, record))
         return Engine()
 
     def run(app, **how):
@@ -39,18 +39,28 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
     monkeypatch.setattr(paper_worker, "worker_app", lambda engine, revision, token_text: (revision, token_text(7)))
     profile = tmp_path / "profile.yaml"
     profile.write_text("thinker:\n  ckpt: /runs/M4-03/20261208T000000Z/checkpoints/thinker/model.pt\n")
+    for name in ("SAPLEX_RECORD", "SAPLEX_OPEN"):
+        monkeypatch.delenv(name, raising=False)
     try:
         paper_worker.main(str(profile), "8000")
+        # The owner's sessions in a closed deployment are kept, with the frame log; an open one does not start.
+        monkeypatch.setenv("SAPLEX_RECORD", "1")
+        paper_worker.main(str(profile), "8000")
+        monkeypatch.setenv("SAPLEX_OPEN", "1")
+        with pytest.raises(ValueError, match="records nobody"):
+            paper_worker.main(str(profile), "8000")
     finally:
         logging.getLogger("saplex").handlers.clear()
         for name in ("saplex.serve.gateway", "saplex.serve.relay"):
             logging.getLogger(name).setLevel(logging.NOTSET)
 
     how = {"host": "0.0.0.0", "port": 8000, "access_log": False, "log_level": "warning", "lifespan": "off"}
+    served = ["open", ("serve", ("M4-03/20261208T000000Z", "<7>"), how | {"ws_max_size": 1024})]
     assert events == [
-        ("engine", str(profile)),
-        "open",
-        ("serve", ("M4-03/20261208T000000Z", "<7>"), how | {"ws_max_size": 1024}),
+        ("engine", str(profile), False, None),
+        *served,
+        ("engine", str(profile), True, "/recordings"),
+        *served,
     ]
     assert capsys.readouterr().out.startswith("cold start: the engine is open at ")
 
