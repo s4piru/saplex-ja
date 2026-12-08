@@ -200,11 +200,16 @@ def main(engine, folders, count, paused, out, barged=0, plain="", backs=0, bank=
     the score of each on E11. An entry names what is other than served: `gap`, the seconds between two questions
     in the place of the closed loop, `lead`, the seconds of silence before the first one, `data`, a folder of
     audio files to ask in the place of the questions of `dev` (`heard_items`), `gain`, the dB by which the user is
-    louder, and what `PaperJaEngine.tune` takes. A trace has `peaks`, the peak of every question in dBFS."""
+    louder, `count`, its conversations where they are fewer, and what `PaperJaEngine.tune` takes. A trace has
+    `peaks`, the peak of every question in dBFS."""
     out, candidates = Path(out), 0
     if chains:  # every question is read before the engine is opened
         own = chain_items(folders, *chains[:2]) if not all("data" in how for how in chains[2]) else []
-        items = [heard_items(how["data"], *chains[:2]) if "data" in how else own for how in chains[2]]
+        counts = [how.get("count", chains[0]) for how in chains[2]]
+        items = [
+            heard_items(how["data"], count, chains[1]) if "data" in how else own[:count]
+            for how, count in zip(chains[2], counts, strict=True)
+        ]
     elif barged or backs:
         before = json.loads((Path(plain) / "traces.json").read_text(encoding="utf-8"))
         items, candidates = barged_items(folders, before, barged or backs, backchannel_clips(bank) if backs else None)
@@ -215,7 +220,7 @@ def main(engine, folders, count, paused, out, barged=0, plain="", backs=0, bank=
     out.mkdir(parents=True, exist_ok=True)
     engine.open()
     if chains:
-        ours = ("gap", "lead", "data", "gain")  # what is not of the engine
+        ours = ("gap", "lead", "data", "gain", "count")  # what is not of the engine
         traces, tunes = [], any(set(how) - set(ours) for how in chains[2])
         for how, asked in zip(chains[2], items, strict=True):
             if tunes:

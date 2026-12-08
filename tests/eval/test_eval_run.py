@@ -186,11 +186,11 @@ def test_main_runs_the_conversations_of_e11_once_for_every_way_in_one_open_engin
 
     tuned = Engine()
     tuned.tune = lambda **how: tuned.calls.append(("tune", how))
-    how = [{"floor": False, "gap": 6, "lead": 8}, {"data": "/data/spoken", "gain": -6.0}, {"se_bias": 2.0}]
+    how = [{"floor": False, "gap": 6, "lead": 8}, {"data": "/data/spoken", "gain": -6.0}, {"se_bias": 2.0, "count": 0}]
     other = [{"ids": ["a.mp3"], "clips": [np.full(4 * FRAME, 0.25, np.float32)]}]
     monkeypatch.setattr(run, "heard_items", lambda *asked: other if asked == ("/data/spoken", 1, 2) else None)
     run.main(tuned, ["a"], 0, 0, tmp_path / "out", chains=[1, 2, how])
-    first, second, _ = json.loads((tmp_path / "out" / "traces.json").read_text(encoding="utf-8"))
+    first, second = json.loads((tmp_path / "out" / "traces.json").read_text(encoding="utf-8"))  # none of the third
     assert first["turns"] == [[100, 109], [185, 194]] and first["how"] == how[0] and first["peaks"] == [-6.0, -6.0]
     # Other voices, 6 dB quieter: the engine of the test hears 0.125, which is speech to it.
     assert second["ids"] == ["a.mp3"] and second["turns"] == [[13, 16]] and second["peaks"] == [-18.0]

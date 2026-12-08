@@ -33,13 +33,14 @@ def due(loud, start, end, gap=None) -> bool:
 def converse(engine, clips, gap=None, seed=0, lead=LEAD) -> dict:
     """One conversation of the open `engine`: the user says the `clips`, float samples at 24 kHz, one after the
     other, the first one after `lead` frames of silence and the next one when it is `due`. Returns `turns`, the
-    first and the last frame of every question, `loud`, whether the agent's frame was audible (1 or 0), `said`,
-    the text of the agent's tokens by the turn they came behind (the first entry: before the first question), and
-    `frames`, the frame log of an engine that keeps one (`saplex.serve.engines.paper_ja.FRAME`)."""
+    first and the last frame of every question, `loud`, whether the agent's frame was audible (1 or 0), `user`,
+    the peak of the user's frame in 16-bit steps, `said`, the text of the agent's tokens by the turn they came
+    behind (the first entry: before the first question), and `frames`, the frame log of an engine that keeps one
+    (`saplex.serve.engines.paper_ja.FRAME`)."""
     n, text = engine.frame_samples, getattr(engine, "token_text", str)
     engine.start(seed)
     waiting, speaking, at = list(clips), None, 0
-    turns, loud, said = [], [], [""]
+    turns, loud, user, said = [], [], [], [""]
     while len(loud) < LIMIT and (waiting or speaking is not None or len(loud) <= turns[-1][1] + TAIL):
         frame, heard = len(loud), np.zeros(n, np.float32)
         if speaking is None and waiting and (due(loud, *turns[-1], gap) if turns else frame >= lead):
@@ -52,11 +53,13 @@ def converse(engine, clips, gap=None, seed=0, lead=LEAD) -> dict:
             at += n
             if at >= speaking.size:
                 speaking, turns[-1][1] = None, frame
+        user.append(round(32768 * float(np.abs(heard).max())))
         out = engine.step(heard)
         loud.append(int(np.abs(out.pcm).max() > SPEECH_PEAK))
         said[-1] += "" if out.token is None else text(out.token)
     turns = [turn for turn in turns if turn[1] is not None]  # a question that the limit cut off was not asked
-    return {"turns": turns, "loud": loud, "said": said[: len(turns) + 1], "frames": getattr(engine, "frames", None)}
+    found = {"turns": turns, "loud": loud, "user": user, "said": said[: len(turns) + 1]}
+    return found | {"frames": getattr(engine, "frames", None)}
 
 
 def answers(turns, loud) -> list[tuple[int, int | None, int | None]]:

@@ -56,6 +56,7 @@ def test_a_conversation_speaks_the_clips_into_silence_and_ends_eight_seconds_beh
     assert trace["turns"] == [first, second] and engine.seeds == [4]
     assert len(trace["loud"]) == second[1] + chain.TAIL + 1 and sum(trace["loud"]) == 20
     assert trace["said"] == ["", "あ" * 20, ""] and trace["frames"] is None
+    assert trace["user"][12:17] == [0, 16384, 16384, 16384, 0] and trace["user"][second[0]] == 8192
     heard = engine.heard
     assert set(heard[:13]) == {0.0} and heard[13:16] == [0.5] * 3 and set(heard[16 : second[0]]) == {0.0}
     assert heard[second[0] : second[1] + 1] == [0.25] * 3 and set(heard[second[1] + 1 :]) == {0.0}
