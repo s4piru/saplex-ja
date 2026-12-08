@@ -227,10 +227,10 @@ def test_check_serves_the_stack_on_the_loopback_interface_and_visits_it_four_tim
         "      a session of 40 s, 150 ms on each way to the worker and back:",
         "      conversation: end after 40.0 s",
         "ok    the relay closed the session with the reason end",
-        "      a session of 40 s, the microphone in bursts of 0.24 s: inside the slack",
+        "      a session of 40 s, the microphone in bursts of 0.50 s: inside the slack",
         "      conversation: end after 40.0 s",
         "ok    the relay closed the session with the reason end",
-        "      a session with the microphone in bursts of 0.50 s: `stale` is its end",
+        "      a session with the microphone in bursts of 1.20 s: `stale` is its end",
         "      conversation: stale after 40.0 s",
         "ok    the relay closed the session with the reason stale",
     ]
@@ -251,7 +251,7 @@ def test_check_serves_the_stack_on_the_loopback_interface_and_visits_it_four_tim
     assert environ == script.settings(SECRETS) and 3600 * price == pytest.approx(0.0553, abs=0.0001)
     assert steps.asked == 3 * [SECRETS["SAPLEX_LEDGER_DSN"]]  # the timings, and a connection for each gateway
     # Each visit has an address of its own, the test token of the bot check and the origin of the check. The third
-    # and the fourth send in bursts: three frames at a time, and more than the relay keeps.
+    # and the fourth send in bursts: half a second at a time, and more than the relay keeps.
     assert [visit[:4] for visit in steps.visits] == [
         (f"http://127.0.0.1:{port}", "https://check-stack.invalid", "XXXX.DUMMY.TOKEN.XXXX", 40.0)
         for port in (8003, 8004, 8003, 8003)
@@ -259,7 +259,7 @@ def test_check_serves_the_stack_on_the_loopback_interface_and_visits_it_four_tim
     assert len({visit[4] for visit in steps.visits}) == 4 and all(
         visit[4].startswith("198.18.") for visit in steps.visits
     )
-    assert [visit[5:] for visit in steps.visits] == [(0.0, "end"), (0.0, "end"), (0.24, "end"), (0.5, "stale")]
+    assert [visit[5:] for visit in steps.visits] == [(0.0, "end"), (0.0, "end"), (0.5, "end"), (1.2, "stale")]
 
 
 @pytest.mark.parametrize(

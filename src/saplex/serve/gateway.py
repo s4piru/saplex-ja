@@ -178,14 +178,16 @@ def forward(url: str, headers: dict, ping):
             raise
         finally:
             log.info(
-                "forwarded: %s after %.1f s; %d messages of the browser, the largest gap %.0f ms; %d of the worker,"
-                " the largest gap %.0f ms; %d pings, %d answered",
+                "forwarded: %s after %.1f s; %d messages of the browser, the largest gap %.0f ms at %.1f s; %d of the"
+                " worker, the largest gap %.0f ms at %.1f s; %d pings, %d answered",
                 reason,
                 loop.time() - began,
                 came.count,
                 1000 * came.gap,
+                came.at - began,
                 went.count,
                 1000 * went.gap,
+                went.at - began,
                 *pings,
             )
             kept.cancel()
@@ -202,15 +204,15 @@ def forward(url: str, headers: dict, ping):
 
 
 class _Flow:
-    """How the messages of one direction came: how many, and the longest time between two of them."""
+    """How the messages of one direction came: how many, and the longest time between two of them and its end."""
 
     def __init__(self, clock) -> None:
-        self.count, self.gap, self._last, self._clock = 0, 0.0, None, clock
+        self.count, self.gap, self.at, self._last, self._clock = 0, 0.0, clock(), None, clock
 
     def note(self) -> None:
         now = self._clock()
-        if self._last is not None:
-            self.gap = max(self.gap, now - self._last)
+        if self._last is not None and now - self._last > self.gap:
+            self.gap, self.at = now - self._last, now
         self.count, self._last = self.count + 1, now
 
 

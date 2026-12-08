@@ -32,9 +32,10 @@ from saplex.serve.protocol import (
 )
 
 HELLO_S = 10.0  # a connection has this long to say `hello`
-STALE_S = 0.4  # input is read within this time of the moment it was due
+STALE_S = 1.0  # input is read within this time of the moment it was due
 SILENCE_S = 45.0  # a session ends after this long without user speech
-SPEECH_PEAK = 1 / 32  # a mic packet with a sample above this level (about -30 dBFS) is user speech
+MIC_PEAK = 1 / 128  # a mic packet with a sample above this level (about -42 dBFS) is user speech
+SPEECH_PEAK = 1 / 32  # audio of the agent with a sample above this level (about -30 dBFS) is speech (spec 06)
 
 log = logging.getLogger(__name__)
 
@@ -122,7 +123,7 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
     """Run the conversation of one grant and return why it ended. Its end is one line of the log, of numbers only:
     how the mic packets came, which is what `stale` judges."""
     loop = asyncio.get_running_loop()
-    seen = {"packets": 0, "gap": 0.0, "gap_at": 0.0, "earliest": 0.0, "latest": 0.0, "frames": 0}  # of `_paced`
+    seen = {"packets": 0, "gap": 0.0, "gap_at": 0.0, "earliest": 0.0, "latest": 0.0, "frames": 0, "left out": 0}
     reason = "cut off"  # from outside: the cap of the session, or the watchdog of the worker
     try:
         reason = await _paced(engine, revision, token_text, grant, began, receive, send, seen)
@@ -135,7 +136,7 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
         # gap and the lateness say whether its packets came in bursts.
         log.info(
             "conversation: %s after %.1f s; %d mic packets, the largest gap %.0f ms at %.1f s, a packet at most"
-            " %.0f ms later than the earliest; %d frames",
+            " %.0f ms later than the earliest; %d frames, %d late frames of silence left out",
             reason,
             loop.time() - began,
             seen["packets"],
@@ -143,6 +144,7 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
             seen["gap_at"],
             1000 * (seen["latest"] - seen["earliest"]),
             seen["frames"],
+            seen["left out"],
         )
 
 
@@ -150,11 +152,12 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     """Hold the conversation of `_converse`, and note in `seen` how its input came."""
     loop = asyncio.get_running_loop()
     frame = engine.frame_samples
-    # Limit: the input buffer is a ring of fixed size, 400 ms and one packet. A packet finds no room only when
-    # more than 400 ms are unread, and then the oldest of them is stale: the session closes before the engine reads
+    # Limit: the input buffer is a ring of fixed size, 1 s and one packet. A packet finds no room only when
+    # more than 1 s is unread, and then the oldest of it is stale: the session closes before the engine reads
     # what the packet has overwritten.
     ring = np.zeros(int(STALE_S * SAMPLE_RATE) + MIC_SAMPLES, np.float32)
-    received = read = 0  # samples that the browser has sent, samples that the engine has read
+    received = read = 0  # samples that the browser has sent, samples that the engine has read or that were left out
+    voiced = 0  # where the last mic packet with speech ends, on the sample clock
     origin = math.inf  # when sample 0 was due: the earliest arrival of a packet minus its place on the sample clock
     spoke = began  # when the user last spoke
     last = None  # when the last mic packet came
@@ -169,7 +172,7 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     await _say(send, "ready", engine=engine.name, revision=revision, frame_samples=frame, deadline=left)
     while True:
         now = max(loop.time(), woke)  # a timer may run out a tick of the clock early: its time has come all the same
-        # Limits: 45 s without user speech, and input that has waited 400 ms to be read.
+        # Limits: 45 s without user speech, and input that has waited 1 s to be read.
         stale = origin + read / SAMPLE_RATE + STALE_S if received > read else math.inf
         limit, reason = min((spoke + SILENCE_S, "silence"), (stale, "stale"))
         if now >= limit:
@@ -178,7 +181,15 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
                     seen["gap"], seen["gap_at"] = now - last, now - began
                 seen["latest"] = max(seen["latest"], now - received / SAMPLE_RATE)
             return reason
+        # Limit: late input is never replayed fast. Late silence is left out instead: while two frames or more wait
+        # and neither they nor the frame before them hold speech, the oldest is not read. A whole frame still
+        # waits, so no step is late for it, and the user's pause is that much shorter for the engine.
+        if received - read >= 2 * frame and voiced <= read - frame:
+            read += frame
+            seen["left out"] += 1
+            continue
         if received - read >= frame and now >= due:
+            stepped = seen["frames"]  # the packets of the agent count the steps: nothing of its audio is left out
             try:
                 out = engine.step(ring[np.arange(read, read + frame) % ring.size])
             except Exception:
@@ -187,11 +198,13 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
             await send(
                 {
                     "type": "websocket.send",
-                    "bytes": pack_audio(AGENT, read // frame, read, np.clip(np.rint(out.pcm * 32768), -32768, 32767)),
+                    "bytes": pack_audio(
+                        AGENT, stepped, stepped * frame, np.clip(np.rint(out.pcm * 32768), -32768, 32767)
+                    ),
                 }
             )
             if out.token is not None:
-                await _say(send, "token", frame=read // frame, id=out.token, kind=out.kind, text=token_text(out.token))
+                await _say(send, "token", frame=stepped, id=out.token, kind=out.kind, text=token_text(out.token))
             read += frame
             seen["frames"] += 1
             due += max(frame / SAMPLE_RATE, loop.time() - now)  # a slow step or send moves the frame times too
@@ -227,9 +240,9 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
         seen["earliest"] = origin
         seen["latest"] = came if seen["packets"] == 1 else max(seen["latest"], came)
         samples = pcm.astype(np.float32) / 32768
-        if np.abs(samples).max() > SPEECH_PEAK:
-            spoke = now
-        # Limit: late input is never replayed fast. The engine reads one frame per frame time; when it has to wait
+        if np.abs(samples).max() > MIC_PEAK:
+            spoke, voiced = now, received + MIC_SAMPLES
+        # The engine reads one frame per frame time; when it has to wait
         # for input, the frame times count from the arrival of that input, and when a step and its sends took longer
         # than a frame time, from their end (`due` above), so lost time is never made up.
         if received - read < frame:

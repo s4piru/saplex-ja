@@ -828,7 +828,7 @@ async def test_the_end_of_a_forwarded_session_is_one_line_of_numbers(monkeypatch
 
     # 100 mic packets and `end` came, 270 ms apart at most; `ready`, 25 frames and `closed` went back.
     assert [record.getMessage() for record in caplog.records] == [
-        "forwarded: end after 2.2 s; 101 messages of the browser, the largest gap 270 ms; 27 of the worker,"
-        " the largest gap 330 ms; 1 pings, 1 answered"
+        "forwarded: end after 2.2 s; 101 messages of the browser, the largest gap 270 ms at 1.2 s; 27 of the worker,"
+        " the largest gap 330 ms at 1.3 s; 1 pings, 1 answered"
     ]
     assert caplog.records[0].levelno == logging.INFO and "lease" not in caplog.text and "ticket" not in caplog.text

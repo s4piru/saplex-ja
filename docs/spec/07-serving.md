@@ -219,8 +219,9 @@ that no first step is left for a served one; `start` re-arms the authors' sessio
   first_sample`, then mono PCM16LE at 24 kHz. Uplink packets carry 480 samples (20 ms).
 - JSON control: client `hello{v, ticket}`, `end`; server `ready{engine, revision, frame_samples, deadline}`,
   `token{frame, id, kind, text}`, `closed{reason}`.
-- The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 400 ms old,
-  at the deadline, after 45 s without user speech, and on any engine error. It never replays late input fast.
+- The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 1 s old,
+  at the deadline, after 45 s without user speech, and on any engine error. It never replays late input fast;
+  late silence it leaves out.
 - The End button stops local playback and capture immediately, without waiting for the model.
 
 ### Messages
@@ -267,9 +268,9 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 |---|---|
 | `end` | the browser sent `end` |
 | `deadline` | the seconds of the session are over (the cap of 180 s) |
-| `silence` | 45 s have passed since the last mic packet with a sample beyond ±1024, which is 1/32 of full scale or about -30 dBFS (since step 3 if there was none) |
+| `silence` | 45 s have passed since the last mic packet with a sample beyond ±256, which is 1/128 of full scale or about -42 dBFS (since step 3 if there was none) |
 | `sequence` | a mic packet does not carry the next `seq` and the next `first_sample`: a gap or a duplicate |
-| `stale` | input is still unread 400 ms after it was due (see Pacing) |
+| `stale` | input is still unread 1 s after it was due (see Pacing) |
 | `protocol` | a message has no place: a first message other than `hello` of version 1, or later anything but a mic packet of 480 samples and `end` |
 | `ticket` | no message came within the 10 s of step 2, the ticket is unknown, expired or used, or its lease has lost the slot |
 | `engine` | `start` or `step` of the engine raised, or the worker was not reached or went without a reason ("Worker link") |
@@ -280,16 +281,21 @@ The mic stream is the clock of the session: sample `n` is due at `origin + n / 2
 smallest `arrival - first_sample / 24000` over the packets received so far (the packet that travelled fastest
 sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pacing.md`.
 
-- **Stale input.** The relay closes when the oldest sample that the engine has not read was due 400 ms ago. The
+- **Stale input.** The relay closes when the oldest sample that the engine has not read was due 1 s ago (0.4 s
+  until decision 0064: one lost packet between Japan and the gateway holds the stream back for about 0.25 s). The
   delay counts wherever it arises: in the network, in a queue of the server, in an engine slower than real time.
   Time that the browser itself loses counts too: a capture that stalls, or a clock that runs slow (0.1 % is
   180 ms in 180 s).
 - **No fast replay.** The engine reads one frame per frame time (80 ms for 1920 samples), never sooner. When it
   has to wait for input, the frame times count on from the arrival of that input, and when a step and its sends
-  take longer than a frame time, from the moment these are over: lost time is not made up, and input that came
-  late is read equally late until the session ends.
-- **Bounded buffer.** Unread input waits in a ring of 400 ms and one packet (10 080 samples). A browser that sends
-  faster than real time moves `origin` back, so its input is stale as soon as more than 400 ms are unread.
+  take longer than a frame time, from the moment these are over: lost time is not made up by reading faster.
+- **Late silence is left out.** While two frames or more wait unread and neither they nor the frame before them
+  hold a mic packet with speech (the level of `silence`), the oldest of them is not read. A whole frame still
+  waits, so no step is late for it; the frames beside speech are always read. Input that came late is so read
+  less than a frame time late again once the user pauses, and the pause is that much shorter for the engine. The
+  packets and the tokens of the agent count the frames stepped, so its audio has no gap.
+- **Bounded buffer.** Unread input waits in a ring of 1 s and one packet (24 480 samples). A browser that sends
+  faster than real time moves `origin` back, so its input is stale as soon as more than 1 s is unread.
 - **Where the clock is read.** In a deployment the conversation is paced in the worker ("Worker link"), and
   `arrival` is the arrival there. The time of the way from the gateway to the worker delays every packet alike, so
   it is not counted: a session over a slow way runs late by the way there and back and is not stale. What varies
@@ -396,8 +402,9 @@ One WebSocket connection is one conversation.
 - **Log.** Neither end logs or keeps a frame. Each writes one line when a conversation ends, of numbers and the
   reason only. The worker: the seconds, the mic packets, the largest gap between two of them and when, how much
   later than the earliest a packet came at most (on the clock of `stale`, which ends a session once that and the
-  up to 0.06 s of packets short of a frame reach 0.4 s: about 340 ms is the limit), and the frames stepped. The
-  gateway: the seconds, the messages of the browser and of the worker with the largest gap between two of each,
+  up to 0.06 s of packets short of a frame reach 1 s: about 940 ms is the limit), the frames stepped and the late
+  frames of silence left out. The
+  gateway: the seconds, the messages of the browser and of the worker with the largest gap between two of each and when,
   and the requests sent and answered. Besides that the gateway logs the class of an error of the connection.
 
 ## Ledger
@@ -576,7 +583,7 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 - **Checks.** From outside: `scripts/smoke_deploy.py worker <address>` and `scripts/smoke_deploy.py visit <address>`
   (`docs/reports/M1b-05-deploy.md`). Without a deployment: `modal run scripts/check_stack.py` serves the worker
   and the gateway on the loopback interface of one container, on the real store, and is four visitors there (two
-  of them with a microphone that sends in bursts, inside and beyond the 0.4 s of "Pacing"); its app has one plain
+  of them with a microphone that sends in bursts, inside and beyond the 1 s of "Pacing"); its app has one plain
   function and nothing that is reached from outside.
 
 ## Limits (defaults, all configurable)

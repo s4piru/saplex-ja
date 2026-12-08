@@ -108,8 +108,8 @@ and four visits of `smoke_deploy.py visit`:
 |---|---|
 | 40 s, the worker reached straight | `end`; at least 2 requests of the gateway reached the worker during the conversation (one at its start, one after 30 s): the traffic that keeps the worker |
 | 40 s, 150 ms on each way to the worker | `end` |
-| 40 s, the microphone in bursts of 0.24 s | `end`: inside the 0.4 s of slack |
-| the microphone in bursts of 0.5 s | `stale`: the slack is what spec 07 says |
+| 40 s, the microphone in bursts of 0.5 s | `end`: inside the 1 s of slack |
+| the microphone in bursts of 1.2 s | `stale`: the slack is what spec 07 says |
 
 Between them a request without `X-Forwarded-For` must get 200. After each conversation the check prints the line
 that the worker logs (mic packets, largest gap, how late a packet came at most, frames) and the one of the gateway
@@ -118,10 +118,9 @@ books a cent, and the day of the fake engine has 6 here: the check needs a day t
 fails with `budget`), and its four leases stay, so start the test store again (the statement of step 8) before
 the check on a day that holds more, and after it before the visits of step 8, whose count of visitors must be 2.
 
-Input waits as long as its burst and what is short of a frame: bursts of 0.3 s leave 0.04 s of the slack on a
-steady clock (one burst 0.06 s late is `stale`), bursts of 0.24 s (three frames) leave 0.16 s; so the check holds
-0.24 s. On the test clock bursts of 0.3 s (15 packets) end with `end` and 25 packets at once
-are `stale` (`tests/serve/test_relay.py`): a burst and what is short of a frame must stay under 0.4 s.
+Input waits as long as its burst and what is short of a frame: bursts of 0.5 s leave 0.44 s of the slack. On the
+test clock bursts of 0.5 s (25 packets) end with `end` and 60 packets at once are `stale`
+(`tests/serve/test_relay.py`): a burst and what is short of a frame must stay under 1 s.
 
 In the workspace `s4piru-demo` (2026-12-07 17:20Z, commit c73e3e5): every line `ok`. The container ran in
 eu-west (Azure; at 15:36Z eu-west on GCP, in the owner's run us-east), the store is in us-east-1.
@@ -309,7 +308,7 @@ modal app logs saplex-demo | grep -E "region:|conversation:|forwarded:|ping"    
   `conversation: end after 16x s; 8000 mic packets, the largest gap ... ms at ... s, a packet at most ... ms later
   than the earliest; about 2000 frames` from the worker; `forwarded: end ...; 6 pings, 6 answered` from the
   gateway; and no line `a ping of the worker failed`. Copy the two `region:` lines and the two lines of the visit
-  into "Results": `stale` ends a session once that lateness and up to 60 ms short of a frame reach 400 ms: about 340 ms is the limit.
+  into "Results": `stale` ends a session once that lateness and up to 60 ms short of a frame reach 1 s: about 940 ms is the limit.
 
 `worker` wants a worker without a container: run it first, or 4 minutes after anything else touched the worker.
 Every line must begin with `ok`. Copy the lines into "Results". After the refusals and the cold start, `worker`
@@ -479,14 +478,27 @@ the two failures are what this branch changes since (decision 0062):
 |---|---|---|---|---|---|---|---|
 | | | | | | | | |
 
+The third session (2026-12-07, the fake engine at 4fb39a1 with the page of pull request #37; the worker in us-west
+of GCP, the gateway in us-east of AWS; from the owner's comment on issue #19):
+
+| Visitor | End | A packet at most late |
+|---|---|---|
+| A browser with a synthetic microphone (-22 dBFS) | `deadline` at 180 s, 6 pings answered: both servers stayed | 222 ms |
+| Chrome, a real microphone, a normal voice | `silence` after 50.8 s: no packet above -30 dBFS after 5.8 s, though the owner spoke | 135 ms |
+| Chrome, a real microphone | `stale` after 8.0 s: a gap of 249 ms from the browser, of 361 ms at the worker | over 340 ms |
+| Chrome, a real microphone, a loud voice | ended by the owner at 90.9 s | 247 ms |
+
+What followed (decision 0064): 1 s of slack with late silence left out, speech from about -42 dBFS. Nothing of
+the gateway holds its event loop during a conversation (the ping, the ledger and admission run in threads); the
+line `forwarded:` now says when its largest gaps were.
+
 The next session, step 8:
 
 | Line of the log | Seen |
 |---|---|
 | `region:` of the worker / of the gateway | |
-| `conversation:` of the visit | |
-| `forwarded:` of the visit | |
-| the worker listed 2 minutes after the visit | |
+| `conversation:` of a visit in Chrome with a quiet, normal voice | |
+| `forwarded:` of that visit | |
 
 Cold start of the baseline (step 10):
 
@@ -509,13 +521,13 @@ a packet of 480 samples and posts it to the main thread, which sends it at once 
 starts at `ready` and nothing is kept from before. The relay counts lateness from the earliest packet, so what
 matters is how unevenly packets leave:
 
-| What | Can it use up the 0.4 s? |
+| What | Can it use up the slack (0.4 s then, 1 s since decision 0064)? |
 |---|---|
 | The numbering from `ready` | no: no packet from before `ready` is sent, so none arrives as a burst of old audio |
-| The main thread is busy (layout, the first decode and playback of audio, garbage collection) | yes: the messages of the worklet wait and leave together; a pause of more than about 0.3 s is `stale` [Inferred] |
+| The main thread is busy (layout, the first decode and playback of audio, garbage collection) | yes: the messages of the worklet wait and leave together; a pause of more than about 0.3 s was `stale` with 0.4 s [Inferred] |
 | A hidden or throttled tab | yes: the audio thread runs on, the main thread is throttled to as little as once a second [Inferred] |
 | The start of capture: the first packets after `ready` | yes: if the earliest packets leave promptly and the path or the thread is slower afterwards, all later ones count as late [Inferred] |
-| A device at another rate (the page then resamples), or one whose clock is slower than the page's | drift, not bursts: 0.4 s are used up only after minutes, more than a session [Inferred] |
+| A device at another rate (the page then resamples), or one whose clock is slower than the page's | drift, not bursts: the slack is used up only after minutes, more than a session [Inferred] |
 | Echo cancellation and noise suppression of the browser | not seen to delay packets [Inferred] |
 
 The relay itself turns a burst of h seconds into input that waits h and up to 0.06 s more (what is short of a

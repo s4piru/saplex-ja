@@ -8,7 +8,7 @@ outside. Its container serves the worker (the fake engine) and the gateway on th
 on the real store of the ledger with admission open for an origin of its own, and is the visitor of
 `smoke_deploy.py visit` four times: for 40 s straight, with a count of the requests by which the gateway keeps the
 worker awake meanwhile; for 40 s with 150 ms on each way between the gateway and the worker; for 40 s with a
-microphone that sends in bursts of 0.24 s, inside the 0.4 s of slack of the relay; and with bursts of 0.5 s, which
+microphone that sends in bursts of 0.5 s, inside the 1 s of slack of the relay; and with bursts of 1.2 s, which
 the relay must end with `stale`. It also times the transactions of the ledger, sends a request as the probe of the
 provider does, and prints the line that the worker and the gateway log at the end of each conversation.
 
@@ -50,9 +50,9 @@ PASSES = "1x0000000000000000000000000000000AA"  # the public test key of Turnsti
 SECONDS = 40.0  # of each session: the second ping of the gateway is sent after 30 s
 DELAY_S = 0.15  # on each way between the gateway and the worker, in the second session
 # How long the microphone of the third and of the fourth session holds its packets back. Input waits as long as its
-# burst and what is short of a frame: 0.24 s are three frames and leave 0.16 s of the slack for a shared core
-# (0.3 s would leave 0.04 s), and 25 packets at once are more than the 0.4 s that the relay keeps.
-BURST_S, LONG_BURST_S = 0.24, 0.5
+# burst and what is short of a frame: 0.5 s leave 0.44 s of the slack for a shared core, and 60 packets at once
+# are more than the 1 s that the relay keeps.
+BURST_S, LONG_BURST_S = 0.5, 1.2
 WORKER, SLOW_WORKER, GATEWAY, SLOW_GATEWAY = 8001, 8002, 8003, 8004  # ports on the loopback interface
 COLD_S = 60  # what a lease gives the worker of the fake engine to start (`saplex.serve.cloud_app.ENGINES`)
 
