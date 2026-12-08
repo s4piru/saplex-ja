@@ -24,6 +24,8 @@ from saplex.text import mask
 NAME = "saplex-ja"  # of the engine and of every conversation: the authors' seeds come from it and the seed of `start`
 DRY = 25  # frames of the conversation that `open` runs before the engine is ready
 KINDS = {"pad": "none"}  # the kind of the authors' session that the engine interface names otherwise
+MOSHI = "llm-jp/llm-jp-moshi-v1"
+QWEN = ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "model-00001-of-00015.safetensors")  # the shard with the embedding table
 REPORT = ("frames", "cap_frames", "component_ms", "arm", "validate_violations", "talker_input_gate", "gate_error")
 
 
@@ -199,6 +201,14 @@ class PaperJaEngine:
         del self._engine
         gc.collect()
         torch.cuda.empty_cache()
+
+
+def served(profile):
+    """The engine of `profile` on the pinned models of the model volume, not yet open."""
+    from saplex.cloud import japanese, volume
+
+    base = {"moshi": volume.snapshot(MOSHI) / "model.safetensors", "qwen": volume.snapshot(QWEN[0]) / QWEN[1]}
+    return PaperJaEngine(profile, base, japanese.vocabulary())
 
 
 def pack(folder, thinker, talker, prefix, prompt, config, canon) -> dict:

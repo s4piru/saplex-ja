@@ -657,6 +657,17 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   ended by the provider. The container that a lease asks for when it takes the slot is then billed at most the
   lease, the idle time and the end, which is what the lease reserves. A second container that a later poll of the
   same lease asks for, after the first one failed, is not covered.
+- **Worker of the paper engine** (`SAPLEX_ENGINE=paper_ja`). The host is that of its evaluation: an H200, 8 cores,
+  128 GiB; a lease gives it 300 s to start. Its image is the one of `scripts/run_paper.py`, layer for layer (the
+  authors' checkout at the commit of the code lock and their environment), with `configs/serve`. The container
+  starts one process of the authors' Python, `python -m saplex.serve.paper_worker <profile> <port>`, with the
+  environment of the authors' processes (`saplex.cloud.upstream.environment`), and is ready when that process
+  listens; it has ended if the process ends first. The process builds the engine of the profile on the pinned
+  models (`saplex.serve.engines.paper_ja.served`), opens it, and serves the app of the worker with the server of
+  the authors' environment (uvicorn 0.49.0, websockets 16.0). The authors' loader checks every file of the profile
+  against its MD5; the pinned models are not hashed at a start (the 15 shards of Qwen3-Omni are about 66 GB). The
+  files of the profile are read from the volume of the runs, mounted read-only like the models. The revision that
+  a client is told is the run of `pack` that the profile names, as `<task>/<run id>`.
 - **Start of the gateway.** It asks the provider for the address of `Worker` by name, reads the price of the host
   of the worker from the `locks/prices.json` of its image, times the factor of the region of the worker, and
   connects to the store.
