@@ -112,7 +112,6 @@ async function checkMicrophone() {
     await context.audioWorklet.addModule("capture-worklet.js");
     await context.audioWorklet.addModule("playout-worklet.js");
     const capture = new AudioWorkletNode(context, "capture", { numberOfOutputs: 0 });
-    capture.port.onmessage = (event) => onPacket(event.data);
     const source = context.createMediaStreamSource(stream);
     source.connect(capture);
     playout = new AudioWorkletNode(context, "playout", {
@@ -128,6 +127,7 @@ async function checkMicrophone() {
       calibration = await calibrate(context, playout, stream.getTracks()[0], PEAKS);
       source.connect(playout); // from here on the worklet tells the level of the microphone of the session
     }
+    capture.port.onmessage = (event) => onPacket(event.data); // the check starts behind the bursts of a measurement
     $("mic").hidden = false;
     tell("speak");
   } catch (error) {

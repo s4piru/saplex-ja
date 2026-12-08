@@ -68,15 +68,42 @@ def test_leases_and_bill_meet_by_utc_day_and_the_ledger_covers_the_bill():
 
 def test_a_ledger_that_billed_less_than_the_provider_does_not_match():
     found = reconcile(SHORT, BILL, SHARE)
-    assert found["days"] == {"2026-12-08": [2, 52, 19, Decimal("0.2091"), Decimal("0.198")]}
-    assert found["other"] == Decimal("0.248")  # the second day has no lease now
+    # The second day has no lease now: its hours are the end of the sessions of the first.
+    assert found["days"] == {"2026-12-08": [2, 52, 19, Decimal("0.4121"), Decimal("0.418")]}
+    assert found["other"] == Decimal("0.045")
     assert (found["matches"], found["verdict"]) == (
         False,
-        "does NOT match: the provider billed 0.80 cents more for the worker than the ledger",
+        "does NOT match: the provider billed 22.80 cents more for the worker than the ledger",
+    )
+    first = [one for one in BILL if not one["interval_start"].startswith("2026-12-09")]
+    assert reconcile(SHORT, first, SHARE)["verdict"] == (
+        "does NOT match: the provider billed 0.80 cents more for the worker than the ledger"
     )
     bill = [row("2026-12-09T00:00:00", "A10G", "0.20"), row("2026-12-09T00:00:00", "CPU", "0.05")]  # mostly the gateway
     even = reconcile([("2026-12-09T00:30:00+00:00", 30, 22)], bill, SHARE)
     assert even["verdict"] == "matches: the ledger billed 0.00 cents more than the provider for the worker"
+
+
+def test_the_hours_behind_midnight_of_a_session_count_to_the_day_of_its_lease():
+    lease = [("2026-12-08T23:55:00.000000+00:00", 26, 14)]
+    bill = [row("2026-12-08T23:00:00", "A10G", "0.05"), row("2026-12-09T00:00:00", "A10G", "0.10")]
+    found = reconcile(lease, bill, SHARE)
+    assert found["days"] == {"2026-12-08": [1, 26, 14, Decimal("0.15"), Decimal("0.165")]} and found["other"] == 0
+    assert found["verdict"] == "does NOT match: the provider billed 2.50 cents more for the worker than the ledger"
+    # Two days later the row belongs to no lease, and so does one before `since`.
+    late = [row("2026-12-10T00:00:00", "A10G", "0.10")]
+    assert reconcile(lease, late, SHARE)["other"] == Decimal("0.10")
+    assert reconcile(lease, bill, SHARE, since="2026-12-09T01")["verdict"].startswith("nothing to compare")
+
+
+def test_what_leaves_the_network_is_no_gpu():
+    lease = [("2026-12-08T10:20:00.000000+00:00", 26, 14)]
+    egress = row("2026-12-08T10:00:00", "Network Egress", "0.00120000")
+    found = reconcile(lease, [row("2026-12-08T10:00:00", "A10G", "0.12"), egress], SHARE)
+    assert found["days"]["2026-12-08"][3:] == [Decimal("0.1212"), Decimal("0.132")]
+    assert found["verdict"] == "matches: the ledger billed 0.80 cents more than the provider for the worker"
+    without = reconcile(lease, [row("2026-12-08T10:00:00", "CPU", "0.02"), egress], SHARE)
+    assert without["verdict"].startswith("not yet: the report has no GPU of saplex-demo")
 
 
 def test_the_worker_of_the_baseline_costs_what_the_price_lock_says_for_each_usd_of_its_gpu():

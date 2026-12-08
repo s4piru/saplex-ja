@@ -127,7 +127,7 @@ async function visit(t, answers, microphone, app = SITE, search = "") {
     constructor(context, name, options) {
       Object.assign(this, { name, options });
       world.nodes[name] = this;
-      if (name === "capture") world.mic = (peak) => this.port.onmessage({ data: pcm(peak) });
+      if (name === "capture") world.mic = (peak) => this.port.onmessage?.({ data: pcm(peak) }); // as a port does
     }
     connect(to) {
       world.wired.push([this.name, to]);
@@ -318,6 +318,8 @@ test("with ?measure the page finds the delay of the device, then shows the laten
   assert.deepEqual([opened.length, opened[1].audio, world.sources[1].to], [2, raw, ["playout"]]);
   for (let burst = 0; burst < 5; burst += 1) {
     assert.deepEqual([world.played.length, world.played[burst].length, waits.length], [burst + 1, 2400, 1]);
+    voice(world); // a sound during the bursts is no part of the check: the page waits for the calibration
+    assert.deepEqual([told(world), $("start").disabled], [[], true]);
     const left = 24000 * burst + 1280;
     tells([left - 128, 0, 0], [left, 0, 0.5], [left + 1536, 0.1, 0.5], [left + 2400, 0.1, 0], [left + 4096, 0, 0]);
     const [ms, resume] = waits.shift();

@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 from collections import defaultdict
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -31,7 +32,7 @@ from saplex.serve import store
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = ("A10", 4, 16)  # the worker of the baseline: its GPU, physical cores and GiB (saplex.serve.cloud_app.ENGINES)
-OTHER = ("CPU", "Memory")  # the resources of the report that are no GPU
+OTHER = ("CPU", "Memory", "Network Egress")  # the resources of the report that are no GPU
 APP = "saplex-demo"  # the description of the rows of the app in the provider's report
 FIELDS = ("cost", "description", "interval_start", "resource")  # of a row, each a text; the times are UTC
 
@@ -51,7 +52,8 @@ def reconcile(leases, bill, share: Decimal, since: str = "") -> dict:
     `modal billing report --resolution h --show-resources --json` writes. Returns `days` (per UTC day of a lease:
     its leases, the cents they reserved, the cents they were billed, the USD of the provider for the app, and of
     them the worker's: the USD of the GPU times `share`), `resources` (the USD of the app by resource), `other`
-    (the USD of the app before `since` and on days without a lease), `matches` and the `verdict`.
+    (the USD of the app before `since` and on days without a lease), `matches` and the `verdict`. A row of the
+    day after the last lease belongs to that lease's day: a session runs on over midnight.
     """
     for row in bill if isinstance(bill, list) else [None]:
         if not isinstance(row, dict) or not all(isinstance(row.get(field), str) for field in FIELDS):
@@ -71,9 +73,11 @@ def reconcile(leases, bill, share: Decimal, since: str = "") -> dict:
     for row in bill:
         if row["description"] != APP:
             continue
-        cost = Decimal(row["cost"])
-        if row["interval_start"] >= since and row["interval_start"][:10] in days:
-            day = days[row["interval_start"][:10]]
+        cost, on = Decimal(row["cost"]), row["interval_start"][:10]
+        if on not in days and row["interval_start"] >= since:
+            on = (date.fromisoformat(on) - timedelta(days=1)).isoformat()
+        if row["interval_start"] >= since and on in days:
+            day = days[on]
             day[3] += cost
             day[4] += 0 if row["resource"] in OTHER else cost * share
             resources[row["resource"]] += cost
