@@ -123,6 +123,30 @@ def test_claim_makes_the_marker_durable_and_refuses_the_second_attempt(tmp_path)
     assert commits == [True]
 
 
+def test_drift_reads_the_files_of_one_directory_and_names_what_differs_from_the_lock(mount, tmp_path):
+    model, other = mount / "hub" / "model", mount / "hub" / "other"
+    for directory in (model, other):
+        directory.mkdir(parents=True)
+        (directory / "weights.bin").write_bytes(b"weights")
+    (model / "config.json").write_bytes(b"{}")
+    records = {
+        "hub/model/weights.bin": {"revision": "r", "size": 7, "sha256": digest(b"weights")},
+        "hub/model/config.json": {"revision": "r", "size": 2, "sha256": digest(b"{}")},
+        "hub/other/weights.bin": {"revision": "r", "size": 7, "sha256": "not the digest of the file"},
+    }
+    lock, subset = tmp_path / "models.json", tmp_path / "mine.json"
+    lock.write_text(json.dumps(records), encoding="utf-8")
+
+    assert volume.drift(lock, model, subset) == []  # the other directory differs and is not read
+    assert json.loads(subset.read_text(encoding="utf-8")) == {path: records[path] for path in list(records)[:2]}
+    (model / "weights.bin").write_bytes(b"changed")
+    assert volume.drift(lock, model, subset) == [
+        f"hub/model/weights.bin: sha256 is {digest(b'changed')}, the lock says {digest(b'weights')}"
+    ]
+    # A directory that the lock does not know is a problem, not a model that needs no check.
+    assert volume.drift(lock, mount / "hub", subset) == [f"{mount / 'hub'}: {lock} has no record of a file in it"]
+
+
 def test_license_lines_come_from_the_front_matter_of_the_card():
     assert volume.license_lines(CARD.decode()) == ["license: other", "license_name: apache-2.0"]
     undecided = 'license: other  # TBD: the license of the weights is not decided yet (see "License")'

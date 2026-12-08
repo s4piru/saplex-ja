@@ -87,6 +87,21 @@ def claim(marker, commit):
     commit()
 
 
+def drift(lock, directory, subset):
+    """What `saplex.locks.verify` finds in `directory` on the mounted volume: a line per file that is missing or
+    differs from the lock file `lock`, and one line if the lock has no record of a file there.
+
+    The records of the files that lie directly in `directory` are written to the lock file `subset`, and only those
+    files are read: a job that loads one model does not hash the whole volume.
+    """
+    records = json.loads(Path(lock).read_text(encoding="utf-8"))
+    mine = {path: record for path, record in records.items() if Path(MOUNT, path).parent == Path(directory)}
+    if not mine:
+        return [f"{directory}: {lock} has no record of a file in it"]
+    Path(subset).write_text(json.dumps(mine, indent=2), encoding="utf-8")
+    return locks.verify({subset: MOUNT})
+
+
 def license_lines(card):
     """The lines of a model card's front matter that state its license (`license`, `license_name`, `license_link`)."""
     front = card.split("\n---", 1)[0] if card.startswith("---") else ""

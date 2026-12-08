@@ -75,10 +75,7 @@ def measure(run_id: str, deadline: float, frames: int) -> dict:
     volume.check_deadline(deadline)
     engine = replay.ENGINES["llm_jp_moshi"]()
     # Only the records of the model that this job loads: 15.8 GB of the 110 GB on the volume.
-    lock = json.loads(Path("/root/locks/models.json").read_text(encoding="utf-8"))
-    mine = {path: record for path, record in lock.items() if Path(volume.MOUNT, path).parent == engine.root}
-    (out / "models.json").write_text(json.dumps(mine, indent=2), encoding="utf-8")
-    if problems := locks.verify({out / "models.json": volume.MOUNT}):
+    if problems := volume.drift("/root/locks/models.json", engine.root, out / "models.json"):
         raise RuntimeError("\n".join(problems))
     verified = time.time()
 
