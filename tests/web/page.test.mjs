@@ -69,6 +69,8 @@ test("the page takes for speech what the relay takes for speech (spec 07)", () =
   const [level] = all(SPEC_07, /^\| `silence` \|.* a sample beyond ±(\d+), which is 1\/128 of full scale/gm);
   assert.deepEqual(all(APP, /^const MIC_PEAK = (\d+);/gm), [level]);
   assert.equal(Number(level), 32768 / 128);
+  // The meters mark that level as the lower edge of a good one, in dB of full scale.
+  assert.deepEqual(all(PAGE, /<meter [^>]*low="(-?\d+)"/g).map(Number), Array(2).fill(Math.round(20 * Math.log10(1 / 128))));
 });
 
 test("every outcome of the microphone check has its text", () => {
