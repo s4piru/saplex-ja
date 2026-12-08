@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from saplex.serve.engines.base import StepOut
+from saplex.serve.relay import MIC_PEAK
 from saplex.text import mask
 
 NAME = "saplex-ja"  # of the engine and of every conversation: the authors' seeds come from it and the seed of `start`
@@ -29,6 +30,10 @@ QWEN = ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "model-00001-of-00015.safetensors") 
 # What `report` keeps of the authors' notes of a conversation; `floor` is the room tone under the user's channel.
 REPORT = ("frames", "cap_frames", "component_ms", "arm", "floor", "validate_violations", "talker_input_gate")
 REPORT += ("gate_error",)
+# What `PaperJaEngine.frames` has of a frame: the kind and the sampled token of the authors' session, whether the
+# agent was silent before the frame, and the logits of SS, SE and PAD and the best pause token with its logit, as
+# the thinker gave them. The first frame of a conversation, a forced SS, has no logits.
+FRAME = ("kind", "token", "silent", "ss", "se", "pad", "pause", "pause_logit")
 
 
 class Mask:
@@ -53,6 +58,8 @@ class Mask:
             self._rows[tail] = banned.to(device)
         self.reset()
 
+    on = True  # off for a comparison (`PaperJaEngine.tune`): then nothing is banned
+
     def reset(self):
         self._tail = b""
 
@@ -63,40 +70,99 @@ class Mask:
         self._tail = mask.split(self._tail + self._tokens[token])[1]
 
 
+class Ear:
+    """Whether the user has just ended a turn, by the level of the microphone alone: `loud` is set for every frame
+    of the user (`PaperJaEngine.step`), and `ended` is asked once a frame. A turn is HEARD loud frames or more
+    while the agent is silent; it has just ended from AFTER to UNTIL quiet frames behind its last loud one. What
+    the microphone hears while the agent speaks is no turn: it may be the agent's own voice."""
+
+    HEARD, AFTER, UNTIL = 6, 8, 25  # frames: about 0.5 s of speech, then 0.64 s to 2 s of quiet
+    bias = 4.0  # what the logit of SE gains then (docs/decisions/0072-a-nudge-to-take-the-floor.md); 0 is off
+    loud = False
+
+    def reset(self):
+        self._spoken = self._quiet = 0
+
+    def ended(self, silent) -> bool:
+        if not silent:
+            self._spoken = self._quiet = 0
+        elif self.loud:
+            self._spoken, self._quiet = self._spoken + 1, 0
+        else:
+            self._quiet += 1
+            if self._quiet > self.UNTIL:
+                self._spoken = 0
+        return self._spoken >= self.HEARD and self.AFTER <= self._quiet <= self.UNTIL
+
+
+def nudged(apply, ear):
+    """The state machine `apply` with the bias of `ear` on SE in the frames in which the user has just ended a
+    turn and the agent is silent: the thinker then needs less to take the floor (docs/reports/M6-06-turns.md)."""
+
+    def under(*, feeds, se_bias=None, **rest):
+        if ear.ended(feeds[0].silent) and ear.bias:
+            se_bias = [(se_bias[0] if se_bias else 0.0) + ear.bias]
+        return apply(feeds=feeds, se_bias=se_bias, **rest)
+
+    return under
+
+
 def masked(apply, content):
     """The authors' `apply_state_machine` under the content mask `content`, for one conversation: where the agent
     speaks and samples, the banned rows cannot be sampled, and a word piece that is sampled moves the mask on."""
 
     def under(*, content_logits, feeds, **rest):
         (feed,) = feeds
-        if feed.sampling_now() and not feed.silent:
+        if content.on and feed.sampling_now() and not feed.silent:
             content_logits = content_logits.masked_fill(content.banned(), float("-inf"))
         fed, kinds, sampled = apply(content_logits=content_logits, feeds=feeds, **rest)
-        if kinds[0] == "content":
+        if content.on and kinds[0] == "content":
             content.push(sampled[0])
         return fed, kinds, sampled
 
     return under
 
 
-def duplex(base, tokens):
+def watched(apply, seen, rows):
+    """The state machine `apply` with a note of every frame in the list `seen`, which holds the last frame alone:
+    whether the agent was silent before it, then the logits of SS, SE and PAD, the best pause token and its logit,
+    before any mask or bias. `rows` are SS, SE, PAD and the pause tokens, as a tensor beside the logits."""
+
+    def under(*, content_logits, feeds, **rest):
+        ss, se, pad, *pauses = content_logits[0, rows].tolist()
+        best = max(range(len(pauses)), key=pauses.__getitem__)
+        seen[:] = [feeds[0].silent, ss, se, pad, int(rows[3 + best]), pauses[best]]
+        return apply(content_logits=content_logits, feeds=feeds, **rest)
+
+    return under
+
+
+def duplex(base, tokens, seen=None):
     """The authors' `ThinkerRunner` (`base`) with their state machine under the content mask, as a class. `tokens`
     are the bytes of the vocabulary. From `load` on, the function `apply_state_machine` that their thinker engine
-    calls is ours; `unmasked` is theirs, which `PaperJaEngine.close` puts back.
+    calls is ours; `unmasked` is theirs, which `PaperJaEngine.close` puts back, and `content` is the mask. With a
+    list `seen` every frame is noted there (`watched`).
     """
     from duplexaudio.inference.thinker import engine
 
     class Duplex(base):
         def load(self, ckpt):
+            import torch
+
             loaded = super().load(ckpt)
             spec = loaded.spec
-            self._mask = Mask(tokens, spec.sil_start_id, spec.pause_ids, spec.vocab, self.dev)
-            self.unmasked = engine.apply_state_machine
-            engine.apply_state_machine = masked(self.unmasked, self._mask)
+            self.content = Mask(tokens, spec.sil_start_id, spec.pause_ids, spec.vocab, self.dev)
+            self.unmasked, self.ear = engine.apply_state_machine, Ear()
+            apply = nudged(masked(self.unmasked, self.content), self.ear)
+            if seen is not None:
+                rows = [spec.sil_start_id, spec.sil_end_id, spec.pad_id, *spec.pause_ids]
+                apply = watched(apply, seen, torch.tensor(rows, device=self.dev))
+            engine.apply_state_machine = apply
             return loaded
 
         def begin(self, name, seed):
-            self._mask.reset()
+            self.content.reset()
+            self.ear.reset()
             return super().begin(name, seed)
 
     return Duplex
@@ -110,27 +176,28 @@ class PaperJaEngine:
     user's channel, for the worker.
     `base` has the files that our talker is built from: "moshi", the checkpoint of LLM-jp-Moshi-v1, and "qwen", the
     shard of Qwen3-Omni with the embedding table. `tokens` are the bytes of the thinker's ordinary tokens by id.
+    With `watch`, `frames` has a row of FRAME for every step of the conversation.
     Nothing of a conversation is written anywhere.
     """
 
     name = NAME
     frame_samples = 1920
 
-    def __init__(self, profile, base, tokens, device="cuda"):
+    def __init__(self, profile, base, tokens, device="cuda", watch=False):
         self.profile, self.base, self.tokens, self._device = Path(profile), base, tokens, device
-        self._session = None
+        self._session, self._seen = None, [] if watch else None
 
     def open(self) -> None:
         from duplexaudio.inference.talker import load
         from duplexaudio.serving.realtime import engine, thinker
         from duplexaudio.serving.realtime.profile import load_profile
 
-        profile = load_profile(self.profile)
+        profile = self._loaded = load_profile(self.profile)
         self._engine = engine.RealtimeEngine(profile, device=self._device)
         theirs = (load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner)
         # Their loader asks for the file of its text table; our talker reads the table from the shard of Qwen.
         load.load_talker, engine.TALKER_TEXT_EMB = self._talker, profile.talker.ckpt
-        thinker.ThinkerRunner = duplex(thinker.ThinkerRunner, self.tokens)
+        thinker.ThinkerRunner = duplex(thinker.ThinkerRunner, self.tokens, self._seen)
         try:
             self._engine.run(self._engine.load)
         finally:
@@ -166,17 +233,36 @@ class PaperJaEngine:
         session, self._session = self._session, None
         return self._engine.run(session.finalize, reason) if session else None
 
+    def tune(self, floor=True, mask=True, nudge=Ear.bias, after=Ear.AFTER, **decode) -> None:
+        """For a comparison, from the next conversation on: the profile as it was loaded, without its room tone
+        (`floor` False), without the content mask (`mask` False), with another bias `nudge` on SE where the user
+        has just ended a turn, or `after` other quiet frames behind it (`Ear`), with other values of its decoding
+        (`se_bias=2.0`). The authors' engine reads these for every conversation, so one open engine measures them
+        all."""
+        from duplexaudio.serving.realtime.profile import with_overrides
+
+        changes = {"thinker.decode": self._loaded.thinker.decode | decode}
+        changes |= {} if floor else {"frontend.floor_bands": []}
+        self._engine.prof = with_overrides(self._loaded, **changes)
+        self._engine.thinker.p, self._engine.thinker.content.on = self._engine.prof.thinker, mask
+        self._engine.thinker.ear.bias, self._engine.thinker.ear.AFTER = nudge, after
+
     def start(self, seed: int) -> None:
         """A new conversation: the authors' engine prefills the prompt again and resets both models and the codec."""
         self._finish("start")
         self._session = self._engine.run(self._engine.new_session, NAME, seed, record=False)
-        self._open = b""
+        self._open, self.frames = b"", []
+        if self._seen is not None:
+            del self._seen[:]
 
     def step(self, pcm: np.ndarray) -> StepOut:
         n = self.frame_samples
         if pcm.shape != (n,):
             raise ValueError(f"expected a frame of {n} samples, got an array of shape {pcm.shape}")
+        self._engine.thinker.ear.loud = bool(np.abs(pcm).max() > MIC_PEAK)
         out = self._engine.run(self._session.tick, pcm)
+        if self._seen is not None:
+            self.frames.append([out.kind, out.sampled, *(self._seen or [True, None, None, None, None, None])])
         token = out.fed if out.kind == "content" else None
         return StepOut(pcm=out.pcm.astype(np.float32) / 32768, token=token, kind=KINDS.get(out.kind, out.kind))
 
@@ -207,12 +293,13 @@ class PaperJaEngine:
         torch.cuda.empty_cache()
 
 
-def served(profile):
-    """The engine of `profile` on the pinned models of the model volume, not yet open."""
+def served(profile, watch=False):
+    """The engine of `profile` on the pinned models of the model volume, not yet open, with its frame log if
+    `watch`."""
     from saplex.cloud import japanese, volume
 
     base = {"moshi": volume.snapshot(MOSHI) / "model.safetensors", "qwen": volume.snapshot(QWEN[0]) / QWEN[1]}
-    return PaperJaEngine(profile, base, japanese.vocabulary())
+    return PaperJaEngine(profile, base, japanese.vocabulary(), watch=watch)
 
 
 def pack(folder, thinker, talker, prefix, prompt, config, canon) -> dict:

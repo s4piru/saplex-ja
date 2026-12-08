@@ -73,6 +73,7 @@ def test_the_runner_puts_the_authors_state_machine_under_the_mask(monkeypatch, t
 
     ours = paper_ja.duplex(Theirs, TOKENS)()
     assert ours.load("model.pt").spec is ids and ours.unmasked is theirs and engine.apply_state_machine is not theirs
+    assert isinstance(ours.content, paper_ja.Mask) and ours.content.on
 
     def conversation(wishes):
         """What their engine feeds when the thinker wants `wishes`, each the rows it likes, the best first."""
@@ -108,6 +109,20 @@ def test_the_runner_puts_the_authors_state_machine_under_the_mask(monkeypatch, t
     conversation([[SE], [], [2]])  # a conversation that ends inside 痩
     ours.begin("name", 1)  # the next one starts between two characters
     assert conversation([[SE], [], [3, 0]])[-1] == (0, "content") and Theirs.begun == [("name", 0), ("name", 1)]
+    # With the nudge, a thinker that likes PAD a little better than SE takes the floor where the user has just
+    # ended a turn: 6 loud frames, then the eighth quiet one. Without the nudge, or without a turn, it listens on.
+    unsure, ear = [PAD, SE], ours.ear
+    for bias, spoke, kinds in (
+        (1.5, True, ["pad"] * 13 + ["se"]),
+        (0.0, True, ["pad"] * 14),
+        (1.5, False, ["pad"] * 14),
+    ):
+        ours.begin("name", 2)
+        ear.bias, heard = bias, []
+        for frame in range(14):
+            ear.loud = spoke and frame < 6
+            heard += [kind for _, kind in conversation([unsure])]
+        assert heard == kinds, (bias, spoke)
 
 
 def test_the_served_profile_lays_a_room_tone_of_its_band_under_the_microphone_and_the_other_none(torch):
@@ -135,7 +150,7 @@ class Session:
     def tick(self, pcm):
         self.frames += 1
         kind = "content" if self.frames == 3 else "pad"
-        return types.SimpleNamespace(pcm=np.full(FRAME, 16384, np.int16), fed=5, kind=kind)
+        return types.SimpleNamespace(pcm=np.full(FRAME, 16384, np.int16), fed=5, kind=kind, sampled=9)
 
     def finalize(self, reason):
         self.authors.calls.append(("finalize", self.seed, reason, self.frames))
@@ -158,7 +173,7 @@ def authors(monkeypatch, torch):
             return call(*args, **more)
 
         def load(self):  # what the authors' engine finds in the place of its loader, its table and its runner
-            self.thinker = types.SimpleNamespace(unmasked=machine.apply_state_machine)
+            self.thinker = types.SimpleNamespace(unmasked=machine.apply_state_machine, ear=paper_ja.Ear())
             self.calls.append(("load", load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner.__name__))
 
         def new_session(self, name, seed, record):
@@ -212,6 +227,122 @@ def test_a_conversation_is_reset_by_start(monkeypatch, torch):
     assert theirs.calls == [("new", "saplex-ja", 3, False), ("finalize", 3, "start", 3), ("new", "saplex-ja", 4, False)]
     with pytest.raises(ValueError, match="1920"):
         ours.step(np.zeros(FRAME + 1, np.float32))
+
+
+def test_a_watched_engine_keeps_a_row_for_every_frame_of_the_conversation(monkeypatch, torch):
+    authors(monkeypatch, torch)
+    ours = paper_ja.PaperJaEngine("profile_ja.yaml", {}, TOKENS, "cpu", watch=True)
+    ours.open()
+    ours.start(3)
+    ours.step(QUIET)
+    ours._seen[:] = [False, 1.0, 2.0, 3.0, 22, 0.5]  # what `watched` notes when the state machine runs
+    ours.step(QUIET)
+    # The first frame is the forced SS: the state machine did not run, and the agent is silent before it.
+    assert ours.frames == [["pad", 9, True, None, None, None, None, None], ["pad", 9, False, 1.0, 2.0, 3.0, 22, 0.5]]
+    assert all(len(row) == len(paper_ja.FRAME) for row in ours.frames)
+    ours.start(4)
+    assert ours.frames == [] and ours._seen == []
+    plain = paper_ja.PaperJaEngine("profile_ja.yaml", {}, TOKENS, "cpu")
+    plain.open()
+    plain.start(5)
+    plain.step(QUIET)
+    assert plain.frames == []
+
+
+def test_the_state_machine_is_watched_before_the_mask_and_runs_alone_without_it(monkeypatch, torch):
+    from duplexaudio.inference.thinker import engine
+    from duplexaudio.inference.thinker.state_machine import EventFeed
+
+    theirs = engine.apply_state_machine
+    monkeypatch.setattr(engine, "apply_state_machine", theirs)  # put back after the test
+    ids = engine.ThinkerSpec(PAD, EPAD, SS, SE, PAUSE, hidden=4, vocab=ROWS)
+    base = type("Theirs", (), {"dev": "cpu", "load": lambda self, ckpt: types.SimpleNamespace(spec=ids)})
+    base.begin = lambda self, name, seed: seed
+
+    def step(feed, **logits):
+        row = torch.zeros(1, ROWS)
+        for token, value in logits.items():
+            row[0, int(token[1:])] = value
+        decoding = {"in_user": [False], "temperature": 0.0, "se_bias": [0.0], "ss_bias": None, "rep_control": None}
+        fed, kinds, _ = engine.apply_state_machine(
+            content_logits=row, feeds=[feed], hist=[[]], spec=ids, generators=None, **decoding
+        )
+        return fed[0], kinds[0]
+
+    def feed(silent):
+        made = EventFeed(PAD, EPAD, {token: steps for steps, token in enumerate(PAUSE)}, SS, SE, events_in_input=True)
+        made.silent = silent
+        return made
+
+    seen = []
+    watched = paper_ja.duplex(base, TOKENS, seen=seen)()
+    watched.load("model.pt")
+    watched.begin("name", 0)
+    listening = feed(True)
+    assert step(listening, **{f"t{SE}": 2.0, f"t{PAD}": 3.0, f"t{SS}": 1.0, "t25": 0.5}) == (PAD, "pad")
+    assert seen == [True, 1.0, 2.0, 3.0, 25, 0.5]  # silent before the frame; SS, SE, PAD; the best pause token
+    assert step(listening, **{f"t{SE}": 4.0}) == (SE, "se") and seen[:3] == [True, 0.0, 4.0]
+    # In speech the mask bans the Latin letter, and the note has the logits as the thinker gave them.
+    assert step(feed(False), t4=9.0, t0=5.0) == (0, "content") and seen == [False, 0.0, 0.0, 0.0, 22, 0.0]
+    watched.content.on = False  # as `tune` leaves it for a comparison: their state machine decides alone
+    assert step(feed(False), t4=9.0, t0=5.0) == (4, "content")
+
+
+def test_the_ear_hears_a_turn_of_the_user_end_only_while_the_agent_is_silent():
+    ear = paper_ja.Ear()
+    ear.reset()
+
+    def frames(levels, silent=True):
+        out = []
+        for loud in levels:
+            ear.loud = bool(loud)
+            out.append(ear.ended(silent))
+        return out
+
+    # Six loud frames are a turn; it has just ended from the 8th to the 25th quiet frame behind it.
+    assert frames([1] * 6 + [0] * 27) == [False] * 13 + [True] * 18 + [False] * 2
+    assert frames([1] * 5 + [0] * 27) == [False] * 32  # a cough is no turn
+    assert frames([1] * 6 + [0] * 5 + [1] + [0] * 8) == [False] * 19 + [True]  # a pause: the quiet counts again
+    # What the microphone hears while the agent speaks, its own voice perhaps, is no turn; nor is what came before.
+    assert frames([1] * 20, silent=False) + frames([0] * 27) == [False] * 47
+    assert frames([1] * 6 + [0] * 7) + frames([0], silent=False) + frames([0] * 20) == [False] * 34
+
+
+def test_the_nudge_adds_its_bias_to_the_one_of_the_profile_where_a_turn_has_ended():
+    seen, ear = [], paper_ja.Ear()
+    ear.reset()
+    apply = paper_ja.nudged(lambda **given: seen.append(given["se_bias"]), ear)
+    feed = types.SimpleNamespace(silent=True)
+    for bias in (0.0, 4.0):
+        ear.reset()
+        ear.bias = bias
+        for frame in range(15):
+            ear.loud = frame < 6
+            apply(feeds=[feed], se_bias=[0.5] if frame % 2 else None, content_logits="logits")
+    assert seen[:15] == [None, [0.5]] * 7 + [None]  # off: what the profile says
+    assert seen[15:28] == [None, [0.5]] * 6 + [None] and seen[28:] == [[4.5], [4.0]]
+
+
+def test_tune_changes_the_floor_the_mask_and_the_decoding_of_the_loaded_profile(monkeypatch, torch):
+    made, _ = authors(monkeypatch, torch)
+    profile = sys.modules["duplexaudio.serving.realtime.profile"]
+    loaded = types.SimpleNamespace(talker=types.SimpleNamespace(ckpt="talker.st"))
+    loaded.thinker = types.SimpleNamespace(decode={"se_bias": 0.0, "speech_temperature": 0.2})
+    profile.load_profile = lambda path: loaded
+    profile.with_overrides = lambda prof, **dotted: types.SimpleNamespace(thinker=dotted, was=prof)
+    ours = paper_ja.PaperJaEngine("profile_ja_live.yaml", {}, TOKENS, "cpu")
+    ours.open()
+    (theirs,) = made
+    theirs.thinker.content = types.SimpleNamespace(on=True)
+    ours.tune(floor=False, mask=False, se_bias=2.0, nudge=0.0, after=6)
+    assert (theirs.thinker.ear.bias, theirs.thinker.ear.AFTER) == (0.0, 6)
+    wanted = {"thinker.decode": {"se_bias": 2.0, "speech_temperature": 0.2}, "frontend.floor_bands": []}
+    assert theirs.prof.was is loaded and theirs.prof.thinker == wanted and theirs.thinker.p == wanted
+    assert theirs.thinker.content.on is False
+    ours.tune()  # what was loaded
+    assert (theirs.thinker.ear.bias, theirs.thinker.ear.AFTER) == (4.0, 8)  # the nudge that is served
+    assert theirs.prof.thinker == {"thinker.decode": loaded.thinker.decode} and theirs.thinker.content.on is True
+    assert loaded.thinker.decode == {"se_bias": 0.0, "speech_temperature": 0.2}
 
 
 def test_report_and_close_end_the_conversation_and_put_the_state_machine_back(monkeypatch, torch):

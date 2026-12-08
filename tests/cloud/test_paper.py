@@ -180,13 +180,20 @@ def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, m
     monkeypatch.setattr(upstream, "run", run)
     assert paper.evaluate(tmp_path, ["M1-10/a"], 2, 1, 99.0) == {"E3": {"items": 2}}
     asked = {"folders": ["M1-10/a"], "count": 2, "paused": 1, "out": str(tmp_path), "barged": 0, "plain": ""}
-    asked |= {"backs": 0, "bank": "", "monologues": 0}
+    asked |= {"backs": 0, "bank": "", "monologues": 0, "chains": None}
     assert child == [asked]
     ran = []
     monkeypatch.setitem(replay.ENGINES, "paper_ja", lambda: "the engine")
     monkeypatch.setattr("saplex.eval.run.main", lambda engine, **args: ran.append((engine, args)))
     paper.main("evaluate", child[0])
-    assert ran == [("the engine", child[0])]
+    assert ran == [("the engine", asked)]  # of the profile of the evaluations
+    # The conversations of E11 run on the engine that is served, with its frame log.
+    how = [{}, {"gap": 6}, {"floor": False}]
+    paper.evaluate(tmp_path, ["M1-10/a"], 0, 0, 99.0, chains=[20, 5, how])
+    assert child[1]["chains"] == [20, 5, how]
+    monkeypatch.setattr("saplex.serve.engines.paper_ja.served", lambda profile, watch: (profile.name, watch))
+    paper.main("evaluate", child[1])
+    assert ran[1] == (("profile_ja_live.yaml", True), asked | {"count": 0, "paused": 0, "chains": [20, 5, how]})
 
 
 def test_live_starts_the_worker_visits_it_and_returns_its_lines_and_the_seconds_until_it_listened(monkeypatch):

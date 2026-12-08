@@ -134,6 +134,95 @@ def test_main_writes_the_traces_and_the_scores_of_e1_and_e3(tmp_path, monkeypatc
     assert traces[1]["loud"][12:32] == [1] * 20 and traces[1]["pause"] == [10, 22]
 
 
+def test_the_conversations_of_e11_are_the_clean_questions_of_one_voice_cut_to_where_they_sound(tmp_path, monkeypatch):
+    soundfile = pytest.importorskip("soundfile")
+    stored = {"a/shards/0.tar": [], "b/shards/0.tar": []}
+    asked = [("a", number, "dev", "u180") for number in (471, 472, 473, 474)]
+    asked += [
+        ("b", 478, "dev", "u180"),
+        ("b", 475, "train", "u001"),
+        ("b", 476, "dev", "u181"),
+        ("b", 477, "dev", "u181"),
+    ]
+    for folder, number, split, voice in asked:
+        fed = [SPEC.ss, SPEC.pad, SPEC.se, SPEC.epad, 5, SPEC.ss] + [SPEC.se, 5, SPEC.ss] * (number == 474)
+        meta = types.SimpleNamespace(id=f"d3b-{number:06d}", split=split, user_voice=voice)
+        stored[f"{folder}/shards/0.tar"].append({"meta": meta, "fed": np.array(fed)})
+        clip = np.zeros(4800, np.float32)
+        clip[1000:3000] = 0.01 * (number - 470)
+        file = tmp_path / folder / "line" / voice / f"{number:04d}-00.wav"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        soundfile.write(file, clip, 16000 if number == 477 else 24000, subtype="FLOAT")
+    (tmp_path / "a" / "line" / "u180" / "0472-00.wav").unlink()  # a record whose clip is of another run is left out
+    for name in stored:
+        (tmp_path / name).parent.mkdir()
+        (tmp_path / name).touch()
+    monkeypatch.setattr(volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(shards, "read_shard", lambda path: iter(stored[str(path.relative_to(tmp_path))]))
+    # Three of u180 (474 has two turns of each side); u181 has two, and no voice of `train` is asked.
+    (made,) = run.chain_items(["a", "b"], 5, 3)
+    assert made["ids"] == ["d3b-000471", "d3b-000473", "d3b-000478"]
+    assert [clip.size for clip in made["clips"]] == [2000] * 3 and made["clips"][2][0] == pytest.approx(0.08)
+    with pytest.raises(ValueError, match="d3b-000477: the clip has 16000 Hz"):
+        run.chain_items(["b"], 5, 2)
+
+
+def test_main_runs_the_conversations_of_e11_once_for_every_way_in_one_open_engine(tmp_path, monkeypatch):
+    spoken = np.full(10 * FRAME, 0.5, np.float32)
+    items = [{"ids": ["s-1", "s-2"], "clips": [spoken, spoken]}]
+    monkeypatch.setattr(run, "chain_items", lambda *asked: items if asked == (["a"], 1, 2) else None)
+    engine = Engine()
+    result = run.main(engine, ["a"], 0, 0, tmp_path / "out", chains=[1, 2, [{}, {"gap": 0.8}]])
+    assert engine.calls == ["open", ("start", 0), ("start", 0), "close"]  # an engine that is served is not tuned
+    turn = {"asked": 1, "answered": 1, "rate": 1.0, "early": 0}
+    turn |= {"delay_s": {"p50": pytest.approx(0.16), "p90": pytest.approx(0.16)}}
+    closed, fixed = result["E11"]
+    assert closed == {"how": {}, "conversations": 1, "all_answered": 1, "turns": [turn, turn]}
+    assert fixed["how"] == {"gap": 0.8} and fixed["conversations"] == 1
+    first, second = json.loads((tmp_path / "out" / "traces.json").read_text(encoding="utf-8"))
+    # The second question starts 1.5 s behind the last sound of the first answer, or 10 frames behind the question.
+    assert first["ids"] == ["s-1", "s-2"] and first["turns"] == [[13, 22], [64, 73]] and first["how"] == {}
+    assert first["said"] == ["", "あ" * 20, "あ" * 20] and second["turns"] == [[13, 22], [33, 42]]
+
+    tuned = Engine()
+    tuned.tune = lambda **how: tuned.calls.append(("tune", how))
+    how = [{"floor": False, "gap": 6, "lead": 8}, {"data": "/data/spoken", "gain": -6.0}, {"se_bias": 2.0, "count": 0}]
+    other = [{"ids": ["a.mp3"], "clips": [np.full(4 * FRAME, 0.25, np.float32)]}]
+    monkeypatch.setattr(run, "heard_items", lambda *asked: other if asked == ("/data/spoken", 1, 2) else None)
+    run.main(tuned, ["a"], 0, 0, tmp_path / "out", chains=[1, 2, how])
+    first, second = json.loads((tmp_path / "out" / "traces.json").read_text(encoding="utf-8"))  # none of the third
+    assert first["turns"] == [[100, 109], [185, 194]] and first["how"] == how[0] and first["peaks"] == [-6.0, -6.0]
+    # Other voices, 6 dB quieter: the engine of the test hears 0.125, which is speech to it.
+    assert second["ids"] == ["a.mp3"] and second["turns"] == [[13, 16]] and second["peaks"] == [-18.0]
+    assert [call for call in tuned.calls if call[0] == "tune"] == [
+        ("tune", {"floor": False}),
+        ("tune", {}),  # back to what is served
+        ("tune", {"se_bias": 2.0}),
+    ]
+
+
+def test_other_voices_are_the_audio_files_of_a_folder_read_by_ffmpeg_and_cut_to_where_they_sound(tmp_path, monkeypatch):
+    for name in ("b.mp3", "a.wav", "c.wav", "notes.txt", "d.wav", "e.wav"):
+        (tmp_path / name).touch()
+    read = []
+
+    def ffmpeg(command, check, capture_output):
+        read.append(command)
+        clip = np.zeros(4800, np.float32)
+        clip[1000:3000] = 0.1 * len(read)
+        return types.SimpleNamespace(stdout=clip.tobytes())
+
+    monkeypatch.setattr("subprocess.run", ffmpeg)
+    first, second = run.heard_items(tmp_path, 2, 2)  # two conversations of two: the fifth file is not read
+    assert first["ids"] == ["a.wav", "b.mp3"] and second["ids"] == ["c.wav", "d.wav"] and len(read) == 4
+    assert read[1] == ["ffmpeg", "-v", "error", "-i", str(tmp_path / "b.mp3"), "-f", "f32le", "-ac", "1"] + [
+        "-ar",
+        "24000",
+        "-",
+    ]
+    assert [clip.size for clip in first["clips"]] == [2000, 2000] and second["clips"][1][0] == pytest.approx(0.4)
+
+
 def test_the_judge_is_asked_blind_and_its_replies_become_the_scores_of_e7():
     traces = [
         {"id": "s-1", "reference": "三です。", "text": "三です。"},
