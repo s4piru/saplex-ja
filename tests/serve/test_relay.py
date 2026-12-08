@@ -10,6 +10,7 @@ import functools
 import inspect
 import json
 import logging
+import re
 import selectors
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -21,7 +22,7 @@ import pytest
 from saplex.serve.engines.base import StepOut
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, MIC, pack_audio, pack_control, unpack_audio
-from saplex.serve.relay import Grant, conversation, relay_app
+from saplex.serve.relay import MIC_PEAK, Grant, conversation, relay_app
 
 SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md"
 ORIGIN = "https://demo.example"
@@ -228,6 +229,14 @@ def test_spec_07_shows_the_interface_of_the_relay_as_the_code_declares_it():
     block = section.split("```python\n")[1].split("```")[0]
     assert block.startswith("@dataclass(frozen=True)\nclass Grant:") and "def relay_app(" in block
     assert block in Path(inspect.getsourcefile(relay_app)).read_text(encoding="utf-8")
+
+
+def test_spec_07_names_the_level_that_the_relay_takes_for_speech():
+    # The page reads the same row (`tests/web/page.test.mjs` of pull request #37): the two judge speech alike.
+    row = re.search(
+        r"^\| `silence` \|.* a sample beyond ±(\d+), which is 1/128 of full scale", SPEC_07.read_text("utf-8"), re.M
+    )
+    assert int(row[1]) / 32768 == MIC_PEAK == 1 / 128
 
 
 LOUD = (False, True, True, False, True, False, True, True)
