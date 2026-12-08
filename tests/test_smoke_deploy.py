@@ -323,6 +323,18 @@ def test_converse_says_hello_speaks_in_real_time_and_ends(clock):
     assert found["ready_s"] == 0.0 and found["late_ms"] == pytest.approx(25 * [-20.0])
 
 
+def test_a_session_speaks_the_voice_it_is_given_as_the_gateway_would_and_returns_the_tokens(monkeypatch, clock):
+    socket = RelaySocket(clock)
+    monkeypatch.setattr(smoke_deploy, "dial", lambda url, headers: {("ws://worker", "token"): socket}[url, headers])
+    voice = np.arange(48000, dtype=np.int16)
+    found, tokens = smoke_deploy.session("ws://worker", "token", 5, 2.0, lambda first, n: voice[first : first + n])
+    assert json.loads(socket.sent[0]) == {"epoch": 5, "seconds": 6.0}  # the seed, and time enough for the voice
+    assert socket.sent[-1] == "closed by the script" and json.loads(socket.sent[-2]) == {"type": "end"}
+    packets = [unpack_audio(message) for message in socket.sent[1:-2]]
+    assert np.array_equal(np.concatenate([pcm for *_, pcm in packets]), voice)
+    assert (found["seconds"], found["reason"], tokens) == (2.0, "end", [])
+
+
 def test_converse_notes_when_each_message_came(clock):
     socket = RelaySocket(clock, way=0.25)  # every answer takes 250 ms to come
     found = smoke_deploy.summary(smoke_deploy.converse(socket, hello("the-ticket"), 2))

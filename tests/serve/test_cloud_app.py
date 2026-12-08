@@ -229,7 +229,7 @@ def test_the_images_hold_the_package_the_locks_and_pinned_versions_that_pyprojec
 
 def test_the_image_of_the_paper_engine_is_the_authors_environment_with_the_profile_the_package_and_the_locks(deploy):
     servers = deploy(SAPLEX_ENGINE="paper_ja").modal.servers
-    base, system, uv, lock, commands, profile, package, locks_ = servers["Worker"]["image"].steps
+    base, system, uv, lock, commands, numpy, profile, package, locks_ = servers["Worker"]["image"].steps
     assert (base, system, uv) == (
         ("debian_slim", "3.12"),
         ("apt_install", "git", "ffmpeg"),
@@ -242,6 +242,9 @@ def test_the_image_of_the_paper_engine_is_the_authors_environment_with_the_profi
     assert commands[1] in measured and commands[3] in measured and "uv sync --locked" in commands[3]
     assert commands[2].startswith('git -C /opt/awaken checkout --detach "$(python -c "import json;')
     assert "['third_party/awaken']['revision']" in commands[2]
+    declared = [Requirement(line) for line in requires("saplex-ja")]
+    pin = Requirement(numpy[1])  # for the module of the app, which the container imports in its own Python
+    assert numpy[0] == "uv_pip_install" and any(pin.name == one.name == "numpy" for one in declared)
     assert profile == ("add_local_dir", ROOT / "configs" / "serve", "/configs/serve")
     assert (ROOT / "configs" / "serve" / "profile_ja.yaml").is_file()
     assert package == ("add_local_python_source", "saplex") and locks_ == (
@@ -271,7 +274,7 @@ def test_the_worker_of_the_paper_engine_is_a_process_of_the_authors_python_that_
             raise ConnectionRefusedError
         return types.SimpleNamespace(close=lambda: None)
 
-    monkeypatch.setattr(cloud.subprocess, "Popen", Child)
+    monkeypatch.setattr(cloud.subprocess, "Popen", lambda command, env, stdout, stderr: Child(command, env))
     monkeypatch.setattr(cloud.socket, "create_connection", connect)
     monkeypatch.setattr(cloud.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(cloud.upstream, "environment", lambda work: {"HF_HUB_OFFLINE": "1"})
@@ -286,6 +289,14 @@ def test_the_worker_of_the_paper_engine_is_a_process_of_the_authors_python_that_
     ]
     assert asked == [("127.0.0.1", 8000)] * 3 and sys.modules["uvicorn"].served == []  # the container serves nothing
     assert capsys.readouterr().out == "region: the worker runs in unknown of unknown\n"
+
+    # A job that measures the worker gets its process, and its lines in a file.
+    piped = []
+    monkeypatch.setattr(
+        cloud.subprocess, "Popen", lambda command, env, stdout, stderr: piped.append((stdout, stderr)) or Child([], {})
+    )
+    assert isinstance(cloud._paper("the log"), Child) and isinstance(cloud._paper(), Child)
+    assert piped == [("the log", cloud.subprocess.STDOUT), (None, None)]
 
     monkeypatch.setattr(Child, "poll", lambda self: 1)  # the process has ended: a file of the profile differs, say
     with pytest.raises(RuntimeError, match="the server ended before it listened"):

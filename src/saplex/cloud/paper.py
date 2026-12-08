@@ -3,7 +3,8 @@
 `pack_models` and `measure` run in the container of the job on the provider's Python. Torch, moshi and the authors'
 package are in the authors' environment alone, so both start the authors' Python on this module, and `main` is
 that child: `pack` writes the files that a profile names, `answer` lets the engine answer spoken questions,
-`evaluate` runs it over the items of JA-FDB-mini (`saplex.eval.run`).
+`evaluate` runs it over the items of JA-FDB-mini (`saplex.eval.run`). `live` starts the worker of a deployment on
+this host, and its child `visit` is the client of that worker, as the gateway is one (`scripts/measure_live.py`).
 """
 
 import io
@@ -11,6 +12,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from saplex.cloud import upstream, volume
@@ -18,6 +20,9 @@ from saplex.cloud import upstream, volume
 SOURCES = "/root"  # where the image of the job has `saplex` and `replay`
 MARK = "PACKED "  # before the line of JSON that `pack` prints
 SHOWN = 4000  # characters at the end of a failed child's output that the error shows
+LONG_S, SHORT_S = 176.0, 24.0  # of the long conversation of `visit` (2,200 frames) and of each of the three others
+QUESTIONS = 24  # of the split `dev` that `visit` speaks: with their answers each is 8 s or more
+LINES = ("cold start:", "steps:", "conversation:")  # of the worker, that `live` returns
 
 
 def call(action, args, deadline, sampled=False) -> tuple[str, list]:
@@ -135,6 +140,60 @@ def answer(folders, count, seconds, out):
     (out / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 
+def live(start, folders, port, deadline) -> dict:
+    """The worker of the paper engine on this host, started as a deployment starts it: `start(log)` returns its
+    process once it listens on `port`, with its lines in the file `log`. Then `visit` as its client. Returns what
+    `visit` found, `listening_s` (the seconds until the worker listened) and `worker`, its lines about the cold
+    start and about each conversation."""
+    work, began = Path(tempfile.mkdtemp()), time.monotonic()
+    with (work / "worker").open("w") as log:
+        child = start(log)
+        listening = time.monotonic() - began
+        try:
+            printed, _ = call("visit", {"folders": folders, "port": port}, deadline)
+        finally:
+            child.terminate()
+            child.wait()
+    found = json.loads(next(line for line in reversed(printed.splitlines()) if line.startswith(MARK))[len(MARK) :])
+    lines = [line for line in (work / "worker").read_text().splitlines() if line.startswith(LINES)]
+    return found | {"listening_s": listening, "worker": lines}
+
+
+def visit(folders, port):
+    """The child of `live`: conversations with the worker on this host at real-time pace, over the loopback
+    interface, in the voices of the questions of the split `dev` in `folders`. One of LONG_S seconds; then three
+    of SHORT_S seconds, the first and the last with the same seed and the same questions and another between
+    them: a worker that resets the engine for every conversation says the same tokens twice (`same`). Prints
+    for each conversation its numbers, the text of its tokens and how late the agent's packets came."""
+    import numpy as np
+    import smoke_deploy
+
+    from saplex.eval import run
+
+    heard = np.concatenate([item["pcm"] for item in run.dev_items(folders, QUESTIONS, 0)])
+    heard = np.clip(np.rint(heard * 32768), -32768, 32767).astype(np.int16)
+    rate, url = smoke_deploy.SAMPLE_RATE, f"ws://127.0.0.1:{port}"
+
+    def conversation(epoch, start, seconds):
+        voice = heard[int(start * rate) : int((start + seconds) * rate)]
+        if voice.size < int(seconds * rate):
+            raise ValueError(
+                f"the questions are {heard.size / rate:.0f} s long, and {start + seconds:.0f} s are needed"
+            )
+        found, tokens = smoke_deploy.session(url, {}, epoch, seconds, lambda first, n: voice[first : first + n])
+        late = sorted(found["late_ms"])
+        row = {name: found[name] for name in ("ready_s", "seconds", "tokens", "reason")}
+        row |= {"loud_s": 0.08 * found["loud"], "text": "".join(text for _, _, text in tokens)}  # a packet is a frame
+        row |= {"late_ms": [late[len(late) // 2], late[int(0.95 * len(late))], late[-1]] if late else None}
+        return row, [token[:2] for token in tokens]
+
+    rows = {"long": conversation(1, 0.0, LONG_S)[0]}
+    (rows["first"], first), (rows["between"], _), (rows["again"], again) = (
+        conversation(epoch, start, SHORT_S) for epoch, start in ((2, 0.0), (3, SHORT_S), (2, 0.0))
+    )
+    print(MARK + json.dumps(rows | {"same": first == again}, ensure_ascii=False), flush=True)
+
+
 def main(action, args):
     if action == "pack":
         from saplex.serve.engines.paper_ja import pack
@@ -148,6 +207,8 @@ def main(action, args):
         from saplex.eval import run
 
         run.main(replay.ENGINES["paper_ja"](), **args)
+    elif action == "visit":
+        visit(**args)
     else:
         answer(**args)
 

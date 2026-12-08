@@ -80,7 +80,8 @@ gateway_image = slim.uv_pip_install(*SERVER, NUMPY, "psycopg[binary]==3.3.9")
 checkout = Path(__file__).resolve().parents[3]  # of the command that deploys; a container reads LOCKS and PROFILE
 if ENGINE == "paper_ja":
     # The image of scripts/run_paper.py, layer for layer: the authors' checkout at the commit of the code lock and
-    # their environment, which has the server too. Then the profile, where `PROFILE` is in a container.
+    # their environment, which has the server too. Then numpy, which this module imports in the Python of the
+    # container, and the profile, where `PROFILE` is in a container.
     worker_image = (
         slim.apt_install("git", "ffmpeg")
         .pip_install("uv==0.13.12")
@@ -90,6 +91,7 @@ if ENGINE == "paper_ja":
             f'git -C /opt/awaken checkout --detach "$(python -c "{COMMIT}")"',
             "cd /opt/awaken && env -u UV_INDEX_URL UV_PYTHON_INSTALL_DIR=/opt/uv-python uv sync --locked",
         )
+        .uv_pip_install(NUMPY)
         .add_local_dir(checkout / "configs" / "serve", str(Path(PROFILE).parent))
     )
 worker_image, gateway_image = (
@@ -154,20 +156,20 @@ def _worker():
     return worker_app(engine, REVISION, token_text)
 
 
-def _paper() -> None:
-    """Start the process of the paper engine in the authors' Python and return once it listens. Its lines, which
-    are those of `_worker` and of the package, go to the log of the container."""
+def _paper(log=None) -> subprocess.Popen:
+    """Start the process of the paper engine in the authors' Python and return it once it listens. Its lines, which
+    are those of `_worker` and of the package, go to the log of the container, or to the open file `log`."""
     _where("worker")
     env = upstream.environment(Path(tempfile.mkdtemp())) | {"PYTHONPATH": SOURCES, "PYTHONUNBUFFERED": "1"}
     command = [upstream.BIN / "python", "-m", "saplex.serve.paper_worker", PROFILE, str(PORT)]
-    child = subprocess.Popen(command, env=env)
+    child = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT if log else None)
     while child.poll() is None:
         try:
             socket.create_connection(("127.0.0.1", PORT), 1).close()
         except OSError:
             time.sleep(0.5)
         else:
-            return
+            return child
     raise RuntimeError("the server ended before it listened")
 
 

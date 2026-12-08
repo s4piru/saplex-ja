@@ -140,12 +140,13 @@ def worker(url: str) -> list:
     return ok
 
 
-def converse(socket, first: str, seconds: float, hold: float = 0.0) -> list:
+def converse(socket, first: str, seconds: float, hold: float = 0.0, voice=tone) -> list:
     """Hold one session on the connection `socket` and return every message that came, each with the seconds
     since `first` was sent.
 
     Say `first` (the `hello` of a browser to the relay, or what the gateway says to the worker), wait for `ready`,
-    send a tone in packets of 20 ms, each at its time, for `seconds`, and say `end`. With `hold`, the packets of
+    send `voice` (a tone, or what gives the int16 samples from a sample of the stream on, as `tone` does) in
+    packets of 20 ms, each at its time, for `seconds`, and say `end`. With `hold`, the packets of
     that many seconds leave together, at the time of the last of them: a microphone that sends in bursts. The
     session is over when the other end says `closed` or closes the connection; a connection that closes without
     `closed` leaves its close code as the last entry (1006: it was cut off, as under a server that is stopped).
@@ -172,7 +173,7 @@ def converse(socket, first: str, seconds: float, hold: float = 0.0) -> list:
         for seq in range(round(seconds * SAMPLE_RATE / MIC_SAMPLES)):
             leaves = (seq // burst + 1) * burst - 1  # with the last packet of its burst
             time.sleep(max(0.0, began + leaves * MIC_SAMPLES / SAMPLE_RATE - time.monotonic()))
-            socket.send(pack_audio(MIC, seq, seq * MIC_SAMPLES, tone(seq * MIC_SAMPLES, MIC_SAMPLES)))
+            socket.send(pack_audio(MIC, seq, seq * MIC_SAMPLES, voice(seq * MIC_SAMPLES, MIC_SAMPLES)))
             if listen(0):
                 return heard
         socket.send(pack_control("end"))
@@ -185,6 +186,18 @@ def converse(socket, first: str, seconds: float, hold: float = 0.0) -> list:
         if not (heard and isinstance(heard[-1][1], str) and json.loads(heard[-1][1])["type"] == "closed"):
             heard.append((time.monotonic() - sent, error.rcvd.code if error.rcvd else 1006))
     return heard
+
+
+def session(url: str, headers: dict, epoch: int, seconds: float, voice=tone) -> tuple:
+    """One conversation with the worker at `url`, as the gateway holds one: `seconds` of `voice` with the seed
+    `epoch`. Returns its `summary` and the tokens that came, each as (frame, id, text)."""
+    socket = dial(url, headers)
+    try:
+        heard = converse(socket, json.dumps({"epoch": epoch, "seconds": seconds + 4.0}), seconds, voice=voice)
+    finally:
+        socket.close()
+    told = (json.loads(message) for _, message in heard if isinstance(message, str))
+    return summary(heard), [(said["frame"], said["id"], said["text"]) for said in told if said["type"] == "token"]
 
 
 def summary(heard: list) -> dict:
