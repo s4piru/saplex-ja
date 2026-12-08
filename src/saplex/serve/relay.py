@@ -121,10 +121,11 @@ def conversation(engine: Engine, revision: str, token_text: Callable[[int], str]
 
 
 async def _converse(engine, revision, token_text, grant, began, receive, send) -> str:
-    """Run the conversation of one grant and return why it ended. Its end is one line of the log, of numbers only:
-    how the mic packets came, which is what `stale` judges."""
+    """Run the conversation of one grant and return why it ended. Its end is two lines of the log, of numbers only:
+    how long the engine took for a step, and how the mic packets came, which is what `stale` judges."""
     loop = asyncio.get_running_loop()
     seen = {"packets": 0, "gap": 0.0, "gap_at": 0.0, "earliest": 0.0, "latest": 0.0, "frames": 0, "left out": 0}
+    steps = seen["steps"] = []  # the seconds that the engine took for each step
     reason = "cut off"  # from outside: the cap of the session, or the watchdog of the worker
     try:
         reason = await _paced(engine, revision, token_text, grant, began, receive, send, seen)
@@ -133,6 +134,19 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
         reason = "disconnect"
         raise
     finally:
+        if steps:
+            ordered, frame_s = sorted(steps), engine.frame_samples / SAMPLE_RATE
+            over = [taken - frame_s for taken in steps if taken > frame_s]
+            log.info(
+                "steps: %d, of %.1f ms at the median, %.1f at p90, %.1f at p95, %.1f at p99; the longest %.1f ms at"
+                " frame %d; %.0f ms beyond a frame time in %d steps",
+                len(steps),
+                *(1000 * ordered[math.ceil(share * len(steps)) - 1] for share in (0.5, 0.9, 0.95, 0.99)),
+                1000 * ordered[-1],
+                steps.index(ordered[-1]),
+                1000 * sum(over),
+                len(over),
+            )
         # Packets times 20 ms against the seconds says whether the microphone kept up with the clock; the largest
         # gap and the lateness say whether its packets came in bursts.
         log.info(
@@ -198,11 +212,13 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
         message = None if step and received - read >= keep else await _next(receive, wake - now)
         if message is None and step:
             stepped = seen["frames"]  # the packets of the agent count the steps: nothing of its audio is left out
+            at = loop.time()
             try:
                 out = engine.step(ring[np.arange(read, read + frame) % ring.size])
             except Exception:
                 log.exception("the engine failed")
                 return "engine"
+            seen["steps"].append(loop.time() - at)
             await send(
                 {
                     "type": "websocket.send",

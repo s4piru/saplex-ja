@@ -483,8 +483,10 @@ One WebSocket connection is one conversation.
   once and then every 30 s. A request that fails is a line of the log with the status or the class of the error,
   and ends nothing. The last one is sent before the conversation ends, so the worker still stops at most 180 s
   after a session: the requests add no GPU second that a lease does not reserve.
-- **Log.** Neither end logs or keeps a frame. Each writes one line when a conversation ends, of numbers and the
-  reason only. The worker: the seconds, the mic packets, the largest gap between two of them and when, how much
+- **Log.** Neither end logs or keeps a frame. Each writes when a conversation ends, numbers and the reason only.
+  The worker, in a line of its own: the steps, what the engine took for one at the median, at p90, p95 and p99
+  (nearest rank), the longest step and its frame, and the time beyond a frame time summed over the steps that
+  took longer. In its second line: the seconds, the mic packets, the largest gap between two of them and when, how much
   later than the earliest a packet came at most (on the clock of `stale`, which ends a session once that and the
   up to 0.06 s of packets short of a frame reach 1 s: about 940 ms is the limit), the frames stepped and the late
   frames of silence left out. The
