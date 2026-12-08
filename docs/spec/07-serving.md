@@ -382,6 +382,8 @@ check, and not before the visitor presses start (see "Bot check" below).
   between loudspeaker and microphone stands for the air between visitor and device. When no burst comes back
   (headphones), the sum of `baseLatency` and `outputLatency` of the context and `latency` of the microphone track
   is added. The ended page shows every latency in ms, with the median and the 90th percentile by the nearest rank.
+  The targets in the browser are those of E3 and E4 of spec 06, a median of at most 1.0 s for each, measured from
+  the owner's device (the owner, 2026-12-08; `docs/reports/M1b-07-latency.md`).
 - **No sample gallery yet.** The gallery that Components and the admission sequence give the static site is not on
   the page: no sample exists and no task builds one, so `closed` shows the reason and nothing else.
 
