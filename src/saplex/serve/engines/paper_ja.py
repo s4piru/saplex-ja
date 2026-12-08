@@ -22,6 +22,7 @@ import numpy as np
 
 from saplex.serve import recordings
 from saplex.serve.engines.base import StepOut
+from saplex.serve.relay import MIC_PEAK
 from saplex.text import mask
 
 NAME = "saplex-ja"  # of the engine and of every conversation: the authors' seeds come from it and the seed of `start`
@@ -72,6 +73,43 @@ class Mask:
         self._tail = mask.split(self._tail + self._tokens[token])[1]
 
 
+class Ear:
+    """Whether the user has just ended a turn, by the level of the microphone alone: `loud` is set for every frame
+    of the user (`PaperJaEngine.step`), and `ended` is asked once a frame. A turn is HEARD loud frames or more
+    while the agent is silent; it has just ended from AFTER to UNTIL quiet frames behind its last loud one. What
+    the microphone hears while the agent speaks is no turn: it may be the agent's own voice."""
+
+    HEARD, AFTER, UNTIL = 6, 8, 25  # frames: about 0.5 s of speech, then 0.64 s to 2 s of quiet
+    bias = 4.0  # what the logit of SE gains then (docs/decisions/0072-a-nudge-to-take-the-floor.md); 0 is off
+    loud = False
+
+    def reset(self):
+        self._spoken = self._quiet = 0
+
+    def ended(self, silent) -> bool:
+        if not silent:
+            self._spoken = self._quiet = 0
+        elif self.loud:
+            self._spoken, self._quiet = self._spoken + 1, 0
+        else:
+            self._quiet += 1
+            if self._quiet > self.UNTIL:
+                self._spoken = 0
+        return self._spoken >= self.HEARD and self.AFTER <= self._quiet <= self.UNTIL
+
+
+def nudged(apply, ear):
+    """The state machine `apply` with the bias of `ear` on SE in the frames in which the user has just ended a
+    turn and the agent is silent: the thinker then needs less to take the floor (docs/reports/M6-06-turns.md)."""
+
+    def under(*, feeds, se_bias=None, **rest):
+        if ear.ended(feeds[0].silent) and ear.bias:
+            se_bias = [(se_bias[0] if se_bias else 0.0) + ear.bias]
+        return apply(feeds=feeds, se_bias=se_bias, **rest)
+
+    return under
+
+
 def masked(apply, content):
     """The authors' `apply_state_machine` under the content mask `content`, for one conversation: where the agent
     speaks and samples, the banned rows cannot be sampled, and a word piece that is sampled moves the mask on."""
@@ -117,8 +155,8 @@ def duplex(base, tokens, seen=None):
             loaded = super().load(ckpt)
             spec = loaded.spec
             self.content = Mask(tokens, spec.sil_start_id, spec.pause_ids, spec.vocab, self.dev)
-            self.unmasked = engine.apply_state_machine
-            apply = masked(self.unmasked, self.content)
+            self.unmasked, self.ear = engine.apply_state_machine, Ear()
+            apply = nudged(masked(self.unmasked, self.content), self.ear)
             if seen is not None:
                 rows = [spec.sil_start_id, spec.sil_end_id, spec.pad_id, *spec.pause_ids]
                 apply = watched(apply, seen, torch.tensor(rows, device=self.dev))
@@ -127,6 +165,7 @@ def duplex(base, tokens, seen=None):
 
         def begin(self, name, seed):
             self.content.reset()
+            self.ear.reset()
             return super().begin(name, seed)
 
     return Duplex
@@ -218,16 +257,19 @@ class PaperJaEngine:
         self._finish("end")
         return {"floor": floor}
 
-    def tune(self, floor=True, mask=True, **decode) -> None:
+    def tune(self, floor=True, mask=True, nudge=Ear.bias, after=Ear.AFTER, **decode) -> None:
         """For a comparison, from the next conversation on: the profile as it was loaded, without its room tone
-        (`floor` False), without the content mask (`mask` False), with other values of its decoding (`se_bias=2.0`).
-        The authors' engine reads these for every conversation, so one open engine measures them all."""
+        (`floor` False), without the content mask (`mask` False), with another bias `nudge` on SE where the user
+        has just ended a turn, or `after` other quiet frames behind it (`Ear`), with other values of its decoding
+        (`se_bias=2.0`). The authors' engine reads these for every conversation, so one open engine measures them
+        all."""
         from duplexaudio.serving.realtime.profile import with_overrides
 
         changes = {"thinker.decode": self._loaded.thinker.decode | decode}
         changes |= {} if floor else {"frontend.floor_bands": []}
         self._engine.prof = with_overrides(self._loaded, **changes)
         self._engine.thinker.p, self._engine.thinker.content.on = self._engine.prof.thinker, mask
+        self._engine.thinker.ear.bias, self._engine.thinker.ear.AFTER = nudge, after
 
     def start(self, seed: int) -> None:
         """A new conversation: the authors' engine prefills the prompt again and resets both models and the codec."""
@@ -243,6 +285,7 @@ class PaperJaEngine:
         n = self.frame_samples
         if pcm.shape != (n,):
             raise ValueError(f"expected a frame of {n} samples, got an array of shape {pcm.shape}")
+        self._engine.thinker.ear.loud = bool(np.abs(pcm).max() > MIC_PEAK)
         out = self._engine.run(self._session.tick, pcm)
         if self._seen is not None:
             self.frames.append([out.kind, out.sampled, *(self._seen or [True, None, None, None, None, None])])
