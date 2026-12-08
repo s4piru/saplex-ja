@@ -7,8 +7,8 @@
 | Static site | CDN | explanation, consent, local microphone check, sample gallery; works with zero GPUs |
 | Admission | CPU | bot check, per-visitor quota, queue, the single slot, budget reservation, ticket |
 | Ledger | transactional store | reservations, leases, settlement, daily and monthly totals |
-| Relay | CPU | validates ticket, Origin and lease epoch; forwards audio both ways; enforces pacing and deadlines |
-| GPU worker | GPU, not public | one engine, one conversation at a time; requires a proxy auth token |
+| Relay | CPU, and the GPU worker for the conversation | validates ticket, Origin and lease epoch; forwards audio both ways; enforces pacing and deadlines |
+| GPU worker | GPU, not public | one engine, one conversation at a time, paced beside the engine ("Worker link"); requires a proxy auth token |
 
 ## Admission sequence
 
@@ -36,8 +36,10 @@ sequenceDiagram
 ```
 
 A request that never passed admission cannot start the GPU: the GPU endpoint rejects anything without the
-proxy token, and only the relay holds it. Whether proxy auth works with WebSockets on the chosen provider is
-verified first in M1b-05; the fallback is a sandbox created by admission and reached with a connect token.
+proxy token, and only the gateway (admission and the relay) holds it. The worker is a Modal Server, whose proxy
+refuses a request without the token before it reaches a container (`docs/decisions/0012-demo-on-modal-servers.md`).
+That a WebSocket passes with the token is the first check of the first deployment
+(`docs/reports/M1b-05-deploy.md`); the fallback is a sandbox created by admission and reached with a connect token.
 
 ## Admission API (browser <-> admission)
 
@@ -59,8 +61,8 @@ body is not the object above, `404` with `unknown` for a session or a route that
   carries a new one. A body has at most 4096 bytes.
 - **Session.** `{"id": "...", "state": "..."}` and what the state adds. The server draws `id` at random, and it is
   all that GET and DELETE ask for, so the browser keeps it to itself. It travels in the path of those requests: who
-  reads an access log while a session is `ready` could ask for its ticket, so M1b-05 keeps the paths out of the
-  logs of the server, or the logs as closed as the key.
+  reads an access log while a session is `ready` could ask for its ticket, so the gateway writes no access log
+  (see "Deployment").
 
   | `state` | The session | Added |
   |---|---|---|
@@ -133,21 +135,24 @@ class Admission:
     ) -> None:
 ```
 
-- What admission cannot work out itself comes in as an argument, and M1b-05 passes the real ones: the bot check of
-  the provider, the opening hours with their time zone and the kill switch behind `is_open`, the prices behind
-  `cost`, and the start of the GPU worker behind `warm`. The relay gets `redeem=admission.redeem`,
-  `slot_epoch=ledger.slot_epoch` and `ended=admission.ended`.
+- What admission cannot work out itself comes in as an argument, and the gateway passes the real ones (see
+  "Deployment"): the bot check of the provider, the opening hours with their time zone and the kill switch behind
+  `is_open`, the prices behind `cost`, and the start of the GPU worker behind `warm`. The relay gets
+  `redeem=admission.redeem`, `slot_epoch=ledger.slot_epoch`, and an `ended` that closes the connection to the
+  worker and then calls `admission.ended`.
 - **No engine before the commit.** `warm` is called in one place only, and a ticket is made there only: for a lease
   that a committed transaction of the ledger has returned as the holder of the slot. The relay starts the engine
   only after `redeem`, which needs such a lease too.
-- **Visitor hash.** HMAC-SHA256 under `salt` of the address in `scope["client"]`, which the server sets to the
-  address of the visitor (M1b-05 configures the proxy headers). The address itself is neither stored nor logged.
+- **Visitor hash.** HMAC-SHA256 under `salt` of the address in `scope["client"]`, which the gateway sets to the
+  address of the visitor as the proxy of the provider names it (see "Deployment"). The address itself is neither
+  stored nor logged.
 - **Billing.** A session that the relay ends is billed `cost(seconds)` for the seconds from the claim of the slot
   until `ended` is called, on the wall clock: the cold start and a wait for the browser cost as much as the
   conversation. A lease that held the slot and is over in any other way (cancelled, or reaped at its deadline
   because the notice of the relay was lost, the GPU died or the browser never came) is billed its whole reservation.
-- The callables are plain functions that run on the event loop of the server, as those of the relay do. Every
-  call of the ledger is a transaction that writes to the store, also the one of a GET.
+- The callables are plain functions that may wait. The gateway answers every request in a thread (see
+  "Deployment"), so their wait holds up no conversation; `redeem` and `ended` are called by the relay, on its
+  event loop. Every call of the ledger is a transaction that writes to the store, also the one of a GET.
 
 ### Ticket
 
@@ -214,8 +219,9 @@ that no first step is left for a served one; `start` re-arms the authors' sessio
   first_sample`, then mono PCM16LE at 24 kHz. Uplink packets carry 480 samples (20 ms).
 - JSON control: client `hello{v, ticket}`, `end`; server `ready{engine, revision, frame_samples, deadline}`,
   `token{frame, id, kind, text}`, `closed{reason}`.
-- The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 400 ms old,
-  at the deadline, after 45 s without user speech, and on any engine error. It never replays late input fast.
+- The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 1 s old,
+  at the deadline, after 45 s without user speech, and on any engine error. It never replays late input fast;
+  late silence it leaves out.
 - The End button stops local playback and capture immediately, without waiting for the model.
 
 ### Messages
@@ -264,27 +270,41 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 | `deadline` | the seconds of the session are over (the cap of 180 s) |
 | `silence` | 45 s have passed since the last mic packet with a sample beyond ±256, which is 1/128 of full scale or about -42 dBFS (since step 3 if there was none) |
 | `sequence` | a mic packet does not carry the next `seq` and the next `first_sample`: a gap or a duplicate |
-| `stale` | input is still unread 400 ms after it was due (see Pacing) |
+| `stale` | input is still unread 1 s after it was due (see Pacing) |
 | `protocol` | a message has no place: a first message other than `hello` of version 1, or later anything but a mic packet of 480 samples and `end` |
 | `ticket` | no message came within the 10 s of step 2, the ticket is unknown, expired or used, or its lease has lost the slot |
-| `engine` | `start` or `step` of the engine raised |
+| `engine` | `start` or `step` of the engine raised, or the worker was not reached or went without a reason ("Worker link") |
 
 ### Pacing
 
 The mic stream is the clock of the session: sample `n` is due at `origin + n / 24000`, where `origin` is the
 smallest `arrival - first_sample / 24000` over the packets received so far (the packet that travelled fastest
-sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pacing.md`.
+sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pacing.md` and, for the slack of 1 s
+and the silence that is left out, in `docs/decisions/0064-a-second-of-slack-and-quiet-speech.md`.
 
-- **Stale input.** The relay closes when the oldest sample that the engine has not read was due 400 ms ago. The
+- **Stale input.** The relay closes when the oldest sample that the engine has not read was due 1 s ago (0.4 s
+  until decision 0064: one lost packet between Japan and the gateway holds the stream back for about 0.25 s). The
   delay counts wherever it arises: in the network, in a queue of the server, in an engine slower than real time.
   Time that the browser itself loses counts too: a capture that stalls, or a clock that runs slow (0.1 % is
   180 ms in 180 s).
 - **No fast replay.** The engine reads one frame per frame time (80 ms for 1920 samples), never sooner. When it
   has to wait for input, the frame times count on from the arrival of that input, and when a step and its sends
-  take longer than a frame time, from the moment these are over: lost time is not made up, and input that came
-  late is read equally late until the session ends.
-- **Bounded buffer.** Unread input waits in a ring of 400 ms and one packet (10 080 samples). A browser that sends
-  faster than real time moves `origin` back, so its input is stale as soon as more than 400 ms are unread.
+  take longer than a frame time, from the moment these are over: lost time is not made up by reading faster.
+- **Late silence is left out.** While a frame and 0.3 s wait unread and neither they nor the frame before them
+  hold a mic packet with speech (the level of `silence`), the oldest frame of them is not read; the frames beside
+  speech are always read. Input that came up to 1 s late is so read about 0.3 s late again once the user pauses,
+  and the pause is that much shorter for the engine. The 0.3 s are kept on purpose: they carry the steps, and
+  with them the audio of the agent, over the next hiccup of that size; a longer one makes a step wait. A step
+  that is due first takes what has already arrived, so this also holds behind an engine whose steps take a frame
+  time or more. Input faster than real time is not late: once `origin` lies more than 1 s before the session,
+  nothing is left out and the input is stale as below. The packets and the tokens of the agent count the frames
+  stepped, so its audio has no gap.
+- **Bounded buffer.** Unread input waits in a ring of 1 s and one packet (24 480 samples). A browser that sends
+  faster than real time moves `origin` back, so its input is stale as soon as more than 1 s is unread.
+- **Where the clock is read.** In a deployment the conversation is paced in the worker ("Worker link"), and
+  `arrival` is the arrival there. The time of the way from the gateway to the worker delays every packet alike, so
+  it is not counted: a session over a slow way runs late by the way there and back and is not stale. What varies
+  on that way counts as what varies in the network of the browser does.
 
 ## Web client
 
@@ -346,9 +366,11 @@ check, and not before the visitor presses start (see "Bot check" below).
 
 ## Relay interface
 
-`saplex.serve.relay` is an ASGI app for WebSocket connections and needs no web framework. Admission and the ledger
-reach it only through the arguments below: the tests of the relay pass small fakes, and the real ones are
-`Admission.redeem`, `Ledger.slot_epoch` and `Admission.ended` (see "Admission interface").
+`saplex.serve.relay` is an ASGI app for WebSocket connections and needs no web framework. `relay_app` is the front
+of a session (steps 1 to 3 of "A connection", the cap of the session and the close) and takes the conversation
+(steps 4 and 5) as its first argument. Admission and the ledger reach it only through the other arguments: the
+tests of the relay pass small fakes, and the real ones are `Admission.redeem`, `Ledger.slot_epoch` and
+`Admission.ended` (see "Admission interface").
 
 ```python
 @dataclass(frozen=True)
@@ -361,19 +383,18 @@ class Grant:
 
 
 def relay_app(
-    engine: Engine,
+    converse: Callable[[Grant, float, Callable, Callable], Awaitable[str]],
     *,
-    revision: str,
-    token_text: Callable[[int], str],
     origins: Collection[str],
     redeem: Callable[[str], Grant | None],
     slot_epoch: Callable[[], int],
     ended: Callable[[str, str, float], None],
 ):
-    """Return the ASGI WebSocket app of the relay for `engine`, which the caller opens and closes.
+    """Return the ASGI WebSocket app of the relay: the front of every session, around its conversation.
 
-    revision    revision of the weights of the engine, shown on the page next to `engine.name`
-    token_text  the text of a token of the engine, for display
+    converse    holds the conversation of a grant: `await converse(grant, began, receive, send)` talks to the
+                browser through the ASGI callables of its connection from `ready` on, and returns why it ended
+                (a reason of `closed`, or `disconnect`). `began` is when the ticket was redeemed
     origins     the values of the Origin header that may connect
     redeem      takes a ticket out of use and returns its grant, or None if the ticket is unknown, expired or used
     slot_epoch  returns the epoch that the slot of the ledger has now
@@ -381,20 +402,73 @@ def relay_app(
     """
 ```
 
-- The relay calls, in this order: `redeem(ticket)`, `slot_epoch()`, `engine.start(grant.epoch)`, `engine.step`
-  once per frame, `ended(lease, reason, seconds)`. Only then does it tell the browser.
+- The relay calls, in this order: `redeem(ticket)`, `slot_epoch()`, `converse(grant, began, receive, send)`,
+  `ended(lease, reason, seconds)`. Only then does it tell the browser.
+- `conversation(engine, revision, token_text)` returns the `converse` of an engine of the same process, which the
+  caller opens and closes: `engine.start(grant.epoch)`, `ready`, `engine.step` once per frame, with the pacing
+  above. `revision` is the revision of the weights, shown on the page next to `engine.name`, and `token_text`
+  gives the text of a token for display. The worker of a deployment runs it, and the gateway passes
+  `saplex.serve.gateway.forward` to `relay_app` (see "Worker link").
 - `ended` is called exactly once for every grant whose epoch is the epoch of the slot, whatever ends the session.
   `reason` is a reason of `closed`, or `disconnect` (the browser went away) or `error` (the relay itself failed;
   the exception goes on to the server), and `seconds` counts from the redemption. A grant with another epoch
   starts nothing and `ended` does not hear of it: the ledger has given the slot to a later lease.
 - `Grant.seconds` is a duration, and every time of the relay is on the monotonic clock of the event loop: the
   relay never reads the wall clock, and a test runs it on a fake clock. Admission sets `seconds` to the cap of
-  180 s, or to what is left of the lease if that is less.
-- The callables and `engine.step` are plain functions that run on the event loop: while one of them runs, nothing
-  else in the process does, and a session cannot end before a step returns. The relay reads input and checks
-  `stale` and `silence` between its sends: while a send to the browser does not return (a browser that has
-  stopped reading), only the deadline ends the session. M1b-05 decides where the engine runs, mounts the app at
-  `/ws` and sets the limit of 1024 bytes per message in the server.
+  180 s, or to what is left of the lease if that is less. The relay ends `converse` when they are over, whatever
+  it is doing then.
+- `redeem`, `slot_epoch` and `ended` are plain functions, and each call runs in a thread of the event loop
+  (`asyncio.to_thread`): the loop goes on while the store of the ledger answers. `engine.step` of `conversation`
+  runs on the loop: while it runs, nothing else in that process does, and a conversation cannot end before a step
+  returns. The conversation reads input and checks `stale` and `silence` between its sends: while a send does not
+  return (a browser that has stopped reading), only the deadline ends the session. "Deployment" says where the
+  app is mounted and how the servers limit a message to 1024 bytes.
+
+## Worker link (gateway <-> GPU worker)
+
+The model runs in the worker and the front of the relay in the gateway, on a CPU
+(`docs/decisions/0012-demo-on-modal-servers.md`). The conversation runs in the worker, beside the engine
+(`docs/decisions/0061-relay-beside-the-engine.md`): a frame of 80 ms then pays no way through a network before the
+engine reads it. `saplex.serve.worker.worker_app(engine, revision, token_text)` is the ASGI app that the worker
+serves around its open engine, and `saplex.serve.gateway.forward(url, headers, ping)` is the `converse` of the
+gateway.
+One WebSocket connection is one conversation.
+
+| Direction | Message | Meaning |
+|---|---|---|
+| gateway to worker | text `{"epoch": n, "seconds": s}`, once, first | what the ticket grants: the seed of `engine.start`, and the seconds of the session that are left |
+| gateway to worker | every message of the browser, as it came | wire protocol v1: mic packets and `end` |
+| worker to gateway | every message for the browser | wire protocol v1: `ready`, agent packets, `token`, and `closed` last |
+
+- **Two pumps.** The gateway opens the connection when a ticket is redeemed, says what it grants, and then passes
+  messages on in both directions, each as it comes: no direction waits for the other, and nothing is awaited per
+  frame. The worker holds the conversation as `conversation` does, with every limit of "A connection" and
+  "Pacing". Its `ready` says the seconds that were left when the grant arrived, so `deadline` is late by the time
+  of the way to the worker and back.
+- **Reason.** The session ends with the reason of the `closed` of the worker, which the gateway tells the browser
+  once, after it has closed the connection to the worker and told `ended`. `engine` if the worker is not reached
+  within 5 s or its connection ends without `closed`; `disconnect` when the browser leaves, also when it leaves
+  after `end` and before the `closed` of the worker has come; `deadline` is the gateway's. In each case the
+  gateway closes the connection to the worker at once: an open connection would keep the worker from scaling to
+  zero. A close that has not ended after 1 s (the way to the worker takes no more, as behind a browser that has
+  stopped reading) is cut off, and `ended` is told then.
+- **One at a time.** The worker holds one conversation: a second connection waits until the first has ended. It
+  ends a connection that is 190 s old with `deadline`, whatever the gateway does, and waits 2 s at most for the
+  gateway to take that `closed`, so nothing holds the GPU longer than a session. A first message that grants nothing fails the connection.
+- **Ready.** The worker answers any HTTP request with 200. Its server listens only when the engine is open, so the
+  proxy of the provider answers for it until then, and `warm` reads 200 as ready.
+- **Kept awake.** The provider stops a server by its HTTP requests: an open WebSocket keeps none (seen on
+  2026-12-07). While the gateway holds a conversation it sends the worker the request of `warm`, from a thread, at
+  once and then every 30 s. A request that fails is a line of the log with the status or the class of the error,
+  and ends nothing. The last one is sent before the conversation ends, so the worker still stops at most 180 s
+  after a session: the requests add no GPU second that a lease does not reserve.
+- **Log.** Neither end logs or keeps a frame. Each writes one line when a conversation ends, of numbers and the
+  reason only. The worker: the seconds, the mic packets, the largest gap between two of them and when, how much
+  later than the earliest a packet came at most (on the clock of `stale`, which ends a session once that and the
+  up to 0.06 s of packets short of a frame reach 1 s: about 940 ms is the limit), the frames stepped and the late
+  frames of silence left out. The
+  gateway: the seconds, the messages of the browser and of the worker with the largest gap between two of each and when,
+  and the requests sent and answered. Besides that the gateway logs the class of an error of the connection.
 
 ## Ledger
 
@@ -472,14 +546,115 @@ class Limits:
 ```
 
 Reserved amount = `cost(lease_seconds)` = price per second x (cold start + ticket + conversation + idle + teardown),
-the worst case. Tests use SQLite; production uses a managed store with transactions and unique keys (M1b-05).
+the worst case. Tests use SQLite. A deployment uses PostgreSQL: `saplex.serve.store.connect(dsn)` returns a connection
+of psycopg (the extra `serve`) that takes the `?` marks of the ledger and that is opened again for the next
+transaction when the server or the network has ended it. Which provider holds the database is proposed in
+`docs/decisions/0003-ledger-store.md` and decided by the owner.
+
+## Deployment
+
+`saplex.serve.gateway.build(environ, db, worker, usd_per_second, cold_s)` returns the ASGI app of the gateway:
+admission, the front of the relay and the way to the worker, wired as "Admission interface", "Relay interface" and
+"Worker link" say. It imports nothing of the provider. What only the provider knows is passed in: the store, the
+address of the worker, the price of the host of the worker, and the seconds that the worker may take to start.
+
+A setting is read from the environment of the command that deploys and travels into the containers. A deployment
+that sets nothing runs the fake engine and admits nobody.
+
+| Setting | Unset | Meaning |
+|---|---|---|
+| `SAPLEX_ENGINE` | `fake` | the engine of the worker: `fake`, or `llm_jp_moshi` for the baseline |
+| `SAPLEX_GATEWAY_REGION` | `us-east` | the region of the container of the gateway: where the provider routes a server and where the store is. Empty pins none |
+| `SAPLEX_WORKER_REGION` | `us` | the region of the container of the worker; `us-east` puts it beside the gateway. Empty pins none |
+| `SAPLEX_OPEN` | `0` | the kill switch: admission is open only while this is `1` |
+| `SAPLEX_HOURS` | empty | the opening hours in Japan time, as `19:00-23:00` (from the first minute until just before the second, over midnight if the first is the later one); empty is the whole day |
+| `SAPLEX_ORIGINS` | empty | the origins of the page that may call the gateway, separated by commas; empty lets nobody in |
+| `SAPLEX_CLIENT_HEADER` | `x-forwarded-for` | the header in which the proxy of the provider names the address of the visitor |
+
+A secret is read by its name from the secret store of the provider (the Modal Secret `saplex-demo`), and its value
+is never logged or printed. The gateway does not start with a secret that is empty, with a proxy token that has
+white space in it, or with a connection string that the driver cannot open: the error names the secret or the
+class of the driver's error, never a value.
+
+| Secret | Use |
+|---|---|
+| `SAPLEX_TICKET_KEY` | key of the HMAC of the tickets |
+| `SAPLEX_VISITOR_SALT` | key of the HMAC that turns the address of a visitor into the visitor hash |
+| `SAPLEX_LEDGER_DSN` | connection string of the store of the ledger |
+| `SAPLEX_WORKER_KEY` | the proxy token that opens the worker: its ID |
+| `SAPLEX_WORKER_SECRET` | the secret of that token |
+| `SAPLEX_TURNSTILE_SECRET` | secret key of the bot check |
+
+- **Routing.** An HTTP request goes to admission, whatever its path; a WebSocket at `/ws` goes to the relay, and a
+  WebSocket anywhere else is refused with 403.
+- **Address of the visitor.** The last entry of the header `SAPLEX_CLIENT_HEADER`: the one that the proxy added. An
+  earlier entry is what the visitor sent. An HTTP request without the header is not a visitor's (the probe of the
+  provider sends one every 10 s): it is answered with 200 and an empty body, and reaches neither admission nor
+  the ledger.
+- **Cost.** `cost(seconds)` is the price of the host of the worker for those seconds, the 180 s of idle time and
+  20 s for the end of the container, rounded up to a cent. The price is `saplex.locks.usd_per_second` of
+  `locks/prices.json` times what the region of the worker costs ("Cost model"). A lease lasts the start of the
+  worker, 60 s and 180 s, and the cap of a day is an hour of the host. The baseline on its host (1.31 USD an hour
+  at the list price, 1.50 in the region `us`, 180 s for the start): a lease of 420 s reserves 26 cents, and a day
+  has 151.
+- **`warm`.** A GET to the worker with the proxy token, 2 s at most. 200 is ready. While the worker has no
+  container the proxy answers 503, and that request has asked for one.
+- **Bot check.** Turnstile: the token goes to its `siteverify` with the secret key, and nothing of the visitor
+  with it. Anything but its yes within 3 s is a no.
+- **Sweep.** While the server of the gateway runs, it calls `Ledger.reap` once a minute (the ASGI lifespan).
+- **Threads.** The event loop of the gateway passes the messages of a conversation on, and nothing may hold it
+  up. So the gateway reads the body of an HTTP request on the loop and lets admission answer it in a thread, the
+  sweep runs in one, and so does every call of the relay to the ledger: the bot check, `warm` and the transactions
+  of the ledger wait there. The ledger is one connection and takes one call at a time
+  (`docs/decisions/0012-demo-on-modal-servers.md`).
+
+`saplex.serve.cloud_app` is the Modal app `saplex-demo`, and the only module that imports the client of the
+provider. `modal deploy -m saplex.serve.cloud_app` deploys it into the workspace and the environment of the Modal
+profile of the command. It is two Modal Servers. Each is a container that serves its ASGI app with uvicorn on port
+8000, from the thread that built the app, so an engine is stepped by the thread that opened it.
+
+| Server | Reached by | Host | Containers | Serves |
+|---|---|---|---|---|
+| `Worker` | a request with the proxy token; the proxy answers any other with 401 and starts nothing for it | of its engine. `fake`: 1 core, 1 GiB. `llm_jp_moshi`: an A10, 4 cores, 16 GiB, the model volume read-only | at most 1, in `SAPLEX_WORKER_REGION`; it ends 180 s after its last HTTP request | `worker_app` around the engine, with the revision of its weights |
+| `Gateway` | anyone | 1 core, 1 GiB | at most 1, in `SAPLEX_GATEWAY_REGION`; it ends 300 s after its last HTTP request, with 210 s for what is in flight then | `gateway.build` |
+
+- **Stopping.** The provider counts HTTP requests, not open WebSockets. The last request of a visitor to the
+  gateway comes before the ticket (60 s) and the session (180 s), so the gateway stays 300 s
+  (`scaledown_window`), and has the time of a session and 30 s for what is in flight when it is stopped all the
+  same (`exit_grace_period`). The worker has no such period: whether an idle container waits it out is not known,
+  and no lease reserves those GPU seconds. Its 180 s are kept open by the requests of "Worker link".
+- **Regions.** A region is a name of the provider's table (`cloud_app.REGIONS`, with the factor that it puts on
+  every price: 1.15 for a broad region as `us`, 1.75 for a narrow one as `us-east`); a deployment with any other
+  name stops before it deploys. Each container prints the region and the cloud in which it runs when it starts.
+
+- **Start of the worker.** It verifies the files of its model against `locks/models.json`
+  (`saplex.cloud.volume.drift`), opens the engine, and listens only then: a 200 says that the engine is ready. It
+  prints the seconds of both steps. A lease gives the worker of the baseline 180 s to start (`cold_s`), and that of
+  the fake engine 60 s. A container that does not listen after the seconds of a lease (420 s for the baseline) is
+  ended by the provider. The container that a lease asks for when it takes the slot is then billed at most the
+  lease, the idle time and the end, which is what the lease reserves. A second container that a later poll of the
+  same lease asks for, after the first one failed, is not covered.
+- **Start of the gateway.** It asks the provider for the address of `Worker` by name, reads the price of the host
+  of the worker from the `locks/prices.json` of its image, times the factor of the region of the worker, and
+  connects to the store.
+- **Servers.** Both refuse a WebSocket message of more than 1024 bytes: the gateway of a client, and the worker
+  of the gateway, which passes on what a client sent. They write no access log: the path of a poll is the lease
+  ID of a visitor. The log of a container has the warnings of the package and the lines of "Worker link", and no
+  line that names a lease.
+- **Images.** Debian with Python 3.12, the package, the directory `locks`, and pinned versions of what
+  `pyproject.toml` declares: the extra `serve`, and for the worker of the baseline `moshi` and `torch`.
+- **Checks.** From outside: `scripts/smoke_deploy.py worker <address>` and `scripts/smoke_deploy.py visit <address>`
+  (`docs/reports/M1b-05-deploy.md`). Without a deployment: `modal run scripts/check_stack.py` serves the worker
+  and the gateway on the loopback interface of one container, on the real store, and is four visitors there (two
+  of them with a microphone that sends in bursts, inside and beyond the 1 s of "Pacing"); its app has one plain
+  function and nothing that is reached from outside.
 
 ## Limits (defaults, all configurable)
 
 | Layer | Mechanism | Default |
 |---|---|---|
 | 1 | Provider workspace budget, separate workspaces for demo and training | $120 a month for the demo |
-| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents) |
+| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents at the price of the region of the worker: 151 for the baseline in `us`) |
 | 3 | One GPU container; one conversation enforced by the slot and the engine | 1 |
 | 4 | Session | 180 s cap, 45 s without speech, GPU stops after 180 s idle |
 | 5 | Visitor | 2 sessions per visitor hash per day, bot check, Origin check, single-use ticket |
@@ -508,6 +683,24 @@ twice the daily cap.
 | Baseline on L4 (4 cores, 16 GiB): no margin against the frame | 1.06 | ~2 min | $0.14 | ~700 / ~1,900 |
 | Paper engine on H200 (8 cores, 128 GiB) | 6.39 | 3.5 min | $1.01 | ~99 / ~310 |
 
+The table is at list prices. A pinned region multiplies every price of its container (the provider's page
+"Region selection", read on 2026-12-07), and the ledger reserves and caps at the price of the region of the
+worker, so a day stays 60 GPU-minutes (`docs/decisions/0062-regions-and-servers-that-stay.md`):
+
+| Baseline worker (A10) in | Factor | P ($/h) | A lease of 420 s reserves | A day at most | Isolated visit |
+|---|---|---|---|---|---|
+| no region (`SAPLEX_WORKER_REGION=`) | 1.0 | 1.31 | 23 cents | 131 cents | $0.17 |
+| `us`, the default | 1.15 | 1.50 | 26 cents | 151 cents | $0.20 |
+| `us-east`, beside the gateway | 1.75 | 2.29 | 40 cents | 229 cents | $0.31 |
+
+The gateway (1 core, 1 GiB) is outside the ledger. It costs $0.0553 an hour at the list price and $0.0968 in
+`us-east` (its default; $0.0636 in `us`). Staying 300 s and not 60 s after its last request adds 240 s to each
+visit that no other follows: 0.37 cents at the list price, 0.65 in `us-east`. A gateway that is asked at least
+every 5 minutes never stops: at most $1.33 a day at the list price, $2.32 in `us-east` (about $70 a month: inside
+the $120 of layer 1, above the $42.50 that the workspace of the demo offered on 2026-12-07;
+`SAPLEX_GATEWAY_REGION=us` makes it $1.53 a day, empty $1.33, about $41 a month). The requests that keep the worker awake during
+a conversation change nothing: the worker stops at most 180 s after a session, as a lease reserves.
+
 The baseline was measured in M1b-02 (`docs/reports/M1b-02-baseline.md`). One step of the engine takes 48.1 ms on an
 A10 and 77.5 ms on an L4 (means over 303 frames; the slowest step took 49.0 and 80.2 ms), and a frame lasts 80 ms:
 the L4 leaves the relay 2.5 ms per frame. The baseline demo runs on the A10
@@ -516,7 +709,8 @@ of the 22.1 GiB of either GPU in use.
 The high-water mark of the host memory of the process (`ru_maxrss`, read at the end of the job) is 18.9 GiB, above
 the 16 GiB of the row; it is the same after 100 and after 303 frames, so it is probably reached while the model
 loads (the moment was not recorded). 4 GiB more are $0.03 an hour. The cold start of the baseline is still an
-assumption (the job loaded the model in 18 to 29 s); M1b-05 measures it.
+assumption (the job loaded the model in 18 to 29 s). The first deployment measures it, three times, with
+`scripts/smoke_deploy.py worker`; `docs/reports/M1b-05-deploy.md` has the table.
 
 The row of the H200 is measured with the authors' English demo (`docs/reports/M0-10-english-baseline.md`):
 

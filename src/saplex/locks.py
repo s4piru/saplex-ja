@@ -8,6 +8,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 
@@ -43,6 +44,18 @@ def verify(paths):
             elif found != record[key]:
                 problems.append(f"{name}: {key} is {found}, the lock says {record[key]}")
     return problems
+
+
+def usd_per_second(prices, gpu, cores, gib):
+    """The exact price of a host in USD per second at the unit prices of `prices`, the content of the price lock:
+    one GPU of the kind `gpu` (None for a host without one), `cores` physical cores and `gib` GiB of memory."""
+    unit = prices["usd_per_second"]
+
+    def exact(price):  # "4.99/3600" is 4.99 USD an hour
+        dollars, _, seconds = price.partition("/")
+        return Fraction(dollars) / int(seconds)
+
+    return (exact(unit["gpu"][gpu]) if gpu else 0) + cores * exact(unit["cpu_core"]) + gib * exact(unit["memory_gib"])
 
 
 if __name__ == "__main__":  # the checkout against its code lock; a text makes sys.exit print it and exit with 1

@@ -9,7 +9,11 @@ import asyncio
 import functools
 import inspect
 import json
+import logging
+import re
 import selectors
+import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +22,7 @@ import pytest
 from saplex.serve.engines.base import StepOut
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, MIC, pack_audio, pack_control, unpack_audio
-from saplex.serve.relay import Grant, relay_app
+from saplex.serve.relay import MIC_PEAK, Grant, conversation, relay_app
 
 SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md"
 ORIGIN = "https://demo.example"
@@ -44,6 +48,16 @@ class Clock(selectors.DefaultSelector):
         return super().select(0)
 
 
+class Joined(ThreadPoolExecutor):
+    """The threads of a loop on the fake clock: the loop waits for the work that it hands to one, so the clock
+    does not move meanwhile."""
+
+    def submit(self, *work):
+        future = super().submit(*work)
+        wait([future])
+        return future
+
+
 def fake_clock(test):
     """Run an async test on an event loop whose time is a fake clock that starts at 0."""
 
@@ -53,6 +67,7 @@ def fake_clock(test):
         loop = asyncio.SelectorEventLoop(clock)
         loop.clock = clock
         loop.time = lambda: clock.now
+        loop.set_default_executor(Joined(1))
         try:
             loop.run_until_complete(test(*args, **kwargs))
         finally:
@@ -123,9 +138,7 @@ class Scripted:
 
 def relay(engine, desk, token_text=str):
     return relay_app(
-        engine,
-        revision="r1",
-        token_text=token_text,
+        conversation(engine, "r1", token_text),
         origins={ORIGIN},
         redeem=desk.redeem,
         slot_epoch=lambda: desk.epoch,
@@ -184,7 +197,7 @@ class Browser:
 def mic(*loud, frame=FRAME, seed=0):
     """Seeded noise as int16 samples, a frame per argument: loud enough to count as speech, or too quiet."""
     rng = np.random.default_rng(seed)
-    return np.concatenate([rng.integers(-level, level, frame, dtype=np.int16) for level in np.where(loud, 20000, 1000)])
+    return np.concatenate([rng.integers(-level, level, frame, dtype=np.int16) for level in np.where(loud, 20000, 200)])
 
 
 def told(events):
@@ -216,6 +229,14 @@ def test_spec_07_shows_the_interface_of_the_relay_as_the_code_declares_it():
     block = section.split("```python\n")[1].split("```")[0]
     assert block.startswith("@dataclass(frozen=True)\nclass Grant:") and "def relay_app(" in block
     assert block in Path(inspect.getsourcefile(relay_app)).read_text(encoding="utf-8")
+
+
+def test_spec_07_names_the_level_that_the_relay_takes_for_speech():
+    # The page reads the same row (`tests/web/page.test.mjs` of pull request #37): the two judge speech alike.
+    row = re.search(
+        r"^\| `silence` \|.* a sample beyond ±(\d+), which is 1/128 of full scale", SPEC_07.read_text("utf-8"), re.M
+    )
+    assert int(row[1]) / 32768 == MIC_PEAK == 1 / 128
 
 
 LOUD = (False, True, True, False, True, False, True, True)
@@ -321,18 +342,18 @@ async def test_input_that_arrives_300_ms_late_is_read_300_ms_late_for_the_rest_o
 
 
 @fake_clock
-async def test_input_that_waits_400_ms_is_stale_and_closes_the_session():
+async def test_input_that_waits_a_second_is_stale_and_closes_the_session():
     engine, desk = Spy(), Desk()
     browser = Browser(relay(engine, desk))
     browser.hello()
     sent = mic(True, True, True)
     await browser.speak(sent[: 2 * PACKET])  # the first sample is due at 0
-    await asyncio.sleep(0.35)  # the stall: the fourth packet of the frame would arrive at 0.41
+    await asyncio.sleep(0.95)  # the stall: the fourth packet of the frame would arrive at 1.01
     await browser.speak(sent[2 * PACKET :])
     events = await browser.closed()
 
     assert kinds(events) == "aRCc" and told(events)[-1] == {"type": "closed", "reason": "stale"}
-    assert desk.ended == [("lease-1", "stale", pytest.approx(0.4))]
+    assert desk.ended == [("lease-1", "stale", pytest.approx(1.0))]
     assert engine.heard == []
 
 
@@ -355,6 +376,92 @@ async def test_late_input_is_never_replayed_fast():
     assert told(events)[-1] == {"type": "closed", "reason": "end"}
     assert engine.times == pytest.approx([0.06, 0.36, 0.44, 0.52, 0.60, 0.68, 0.76])
     assert np.array_equal(np.concatenate(engine.heard), sent[: 7 * FRAME] / 32768)
+
+
+async def late(browser, sent, stall, more=()):
+    """Send `sent` as a browser whose packets are held back once for `stall` seconds after the first frame, and
+    for each (packets, seconds) of `more` again after that many more packets; else in real time. Then end."""
+    at = 4 * PACKET
+    await browser.speak(sent[:at])
+    for packets, seconds in [(0, stall), *more]:
+        await browser.speak(sent[at : at + packets * PACKET])
+        at += packets * PACKET
+        await asyncio.sleep(seconds)  # the network stalls,
+        held = (round(seconds / 0.02) + 1) * PACKET
+        for chunk in sent[at : at + held].reshape(-1, PACKET):
+            browser.packet(chunk)  # then delivers at once the packets that were due meanwhile
+        at += held
+        await asyncio.sleep(0.02)
+    await browser.speak(sent[at:])
+    browser.text(pack_control("end"))
+    return await browser.closed()
+
+
+@fake_clock
+async def test_late_silence_is_left_out_down_to_what_is_kept(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    sent = mic(True, *[False] * 19)
+    events = await late(browser, sent, 0.60)  # silence that comes 600 ms late, at 0.68
+
+    # Frame 1 follows speech and is read. Frames 2 to 5 are left out: from then on less than 380 ms wait, a
+    # frame is read 200 ms after it was whole and not 600 ms, and no step waited for its input.
+    assert told(events)[-1] == {"type": "closed", "reason": "end"}
+    assert engine.times == pytest.approx([0.06, *(0.68 + 0.08 * k for k in range(12))])
+    frames = sent.reshape(-1, FRAME) / 32768
+    assert np.array_equal(np.array(engine.heard), frames[[0, 1, *range(6, 17)]])
+    # The packets of the agent count its steps: its audio has no gap.
+    assert [(seq, first) for _, seq, first, _ in audio(events)] == [(k, k * FRAME) for k in range(13)]
+    assert "13 frames, 4 late frames of silence left out" in caplog.text
+
+
+@fake_clock
+async def test_the_frames_beside_speech_are_read_however_late():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    sent = mic(True, False, False, False, True, *[False] * 15)
+    events = await late(browser, sent, 0.60)  # a pause, a word and silence come 600 ms late
+
+    # The pause before the word, the word (frame 4) and the frame after it are read; then frames 6 to 9 are
+    # left out.
+    assert told(events)[-1] == {"type": "closed", "reason": "end"}
+    frames = sent.reshape(-1, FRAME) / 32768
+    assert np.array_equal(np.array(engine.heard), frames[[*range(6), *range(10, 17)]])
+    assert engine.times == pytest.approx([0.06, *(0.68 + 0.08 * k for k in range(12))])
+
+
+@fake_clock
+async def test_what_is_kept_carries_the_steps_over_the_next_hiccup(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    sent = mic(True, *[False] * 24)
+    events = await late(browser, sent, 0.28, more=[(20, 0.20)])  # 280 ms late at 0.36, a gap of 220 ms from 0.76
+
+    # 280 ms are inside what is kept: nothing is left out, and the second gap makes no step late.
+    assert told(events)[-1] == {"type": "closed", "reason": "end"} and "0 late frames of silence" in caplog.text
+    assert engine.times == pytest.approx([0.06, *(0.36 + 0.08 * k for k in range(len(engine.times) - 1))])
+    assert np.array_equal(np.concatenate(engine.heard), sent[: len(engine.heard) * FRAME] / 32768)
+
+
+@fake_clock
+async def test_silence_behind_an_engine_slower_than_real_time_is_left_out(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    engine, desk = Spy(step_seconds=0.085), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(*[False] * 600))  # 48 s
+    events = await browser.closed()
+
+    # A step of 85 ms for a frame of 80 ms: what the engine falls behind waits in the connection, each step takes
+    # it from there, and the session ends for its silence, not as `stale` after 16 s.
+    assert told(events)[-1] == {"type": "closed", "reason": "silence"}
+    assert desk.ended == [("lease-1", "silence", pytest.approx(45.025))]
+    assert "529 frames, 30 late frames of silence left out" in caplog.text
 
 
 @fake_clock
@@ -388,10 +495,25 @@ async def test_input_faster_than_real_time_is_stale_before_the_buffer_is_full():
 
     assert kinds(events) == "aR.Cc" and told(events)[-1] == {"type": "closed", "reason": "stale"}
     assert desk.ended == [("lease-1", "stale", 0.0)]
-    # The engine read one frame, at once. The relay closed when 400 ms were unread: it took 25 packets of the 200
-    # (26 if the rounding of the times goes the other way).
+    # The engine read one frame, at once. The relay closed when 1 s was unread: it took 55 packets of the 200
+    # (56 if the rounding of the times goes the other way).
     assert len(engine.heard) == 1
-    assert 200 - browser.inbox.qsize() in (25, 26)
+    assert 200 - browser.inbox.qsize() in (55, 56)
+
+
+@fake_clock
+async def test_silence_faster_than_real_time_is_stale_too():
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    for chunk in mic(*[False] * 100).reshape(-1, PACKET):
+        browser.packet(chunk)  # 8 s of silence at once
+    events = await browser.closed()
+
+    # Input that comes before it can have been spoken is not late: after the first second of it nothing more is
+    # left out, and the next second is stale.
+    assert told(events)[-1] == {"type": "closed", "reason": "stale"} and desk.ended == [("lease-1", "stale", 0.0)]
+    assert len(engine.heard) == 1 and 400 - browser.inbox.qsize() in (87, 88)
 
 
 @fake_clock
@@ -456,14 +578,14 @@ async def test_an_engine_slower_than_real_time_leaves_input_unread_until_it_is_s
     engine, desk = Spy(step_seconds=0.11), Desk()
     browser = Browser(relay(engine, desk))
     browser.hello()
-    await browser.speak(mic(*[True] * 25))  # 2 s
+    await browser.speak(mic(*[True] * 50))  # 4 s
     events = await browser.closed()
 
     # A step of 110 ms for a frame of 80 ms: the engine reads every frame 30 ms later than the frame before it, and
-    # the first sample of the thirteenth frame, due at 0.96, is still unread at 1.36.
+    # the first sample of the 33rd frame, due at 2.56, is still unread at 3.56.
     assert told(events)[-1] == {"type": "closed", "reason": "stale"}
-    assert engine.times == pytest.approx([0.06 + 0.11 * k for k in range(12)])
-    assert desk.ended == [("lease-1", "stale", pytest.approx(1.38))]
+    assert engine.times == pytest.approx([0.06 + 0.11 * k for k in range(32)])
+    assert desk.ended == [("lease-1", "stale", pytest.approx(3.58))]
 
 
 @fake_clock
@@ -471,24 +593,24 @@ async def test_a_whole_frame_that_waits_in_the_buffer_is_not_read_once_it_is_sta
     engine, desk = Spy(), Desk()
     browser = Browser(relay(engine, desk))
     browser.hello()
-    sent = mic(*[True] * 4)
+    sent = mic(*[True] * 11)
     await browser.speak(sent[: 4 * PACKET])  # frame 0 is read at 0.06
     engine.step_seconds = 0.25  # from now on a step takes 250 ms
     for chunk in sent[4 * PACKET :].reshape(-1, PACKET):
-        browser.packet(chunk)  # three frames at once at 0.08: the first sample of frame 2 is due at -0.06
+        browser.packet(chunk)  # ten frames at once at 0.08: the first sample of frame 2 is due at -0.62
     events = await browser.closed()
 
     assert told(events)[-1] == {"type": "closed", "reason": "stale"}
-    assert engine.times == pytest.approx([0.06, 0.14])  # frame 2 waits whole and due at 0.39, stale since 0.34
+    assert engine.times == pytest.approx([0.06, 0.14])  # frame 2 waits whole and due at 0.39, stale since 0.38
     assert desk.ended == [("lease-1", "stale", pytest.approx(0.39))]
 
 
 @pytest.mark.parametrize(
     ("peak", "closes_at"),
-    [(None, 45.0), (1024, 45.0), (1025, 55.0), (-1025, 55.0), (-32768, 55.0)],
+    [(None, 45.0), (256, 45.0), (257, 55.0), (-257, 55.0), (-32768, 55.0)],
 )
 @fake_clock
-async def test_the_session_ends_45_s_after_the_last_packet_with_a_sample_above_one_32nd_of_full_scale(peak, closes_at):
+async def test_the_session_ends_45_s_after_the_last_packet_with_a_sample_above_one_128th_of_full_scale(peak, closes_at):
     engine, desk = Spy(start_seconds=0.25), Desk()  # the 45 s count from the ticket, not from `ready`
     browser = Browser(relay(engine, desk))
     browser.hello()
@@ -612,7 +734,8 @@ async def test_a_browser_that_leaves_ends_the_session():
 
 
 @fake_clock
-async def test_a_send_that_fails_because_the_browser_has_gone_ends_the_session():
+async def test_a_send_that_fails_because_the_browser_has_gone_ends_the_session(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
     engine, desk = Spy(), Desk()
     browser = Browser(relay(engine, desk))
     browser.hello()
@@ -623,6 +746,23 @@ async def test_a_send_that_fails_because_the_browser_has_gone_ends_the_session()
 
     assert kinds(events) == "aR." and len(engine.heard) == 2
     assert desk.ended == [("lease-1", "disconnect", pytest.approx(0.14))]
+    assert caplog.records[-1].getMessage().startswith("conversation: disconnect after ")  # as the ledger hears it
+
+
+@fake_clock
+async def test_the_line_of_a_stale_session_has_the_wait_that_ended_it(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    browser = Browser(relay(Spy(), Desk()))
+    browser.hello()
+    await browser.speak(mic(*[True] * 12))
+    await browser.speak(mic(True)[:PACKET])  # a packet short of a frame, and then nothing more comes
+    events = await browser.closed()
+
+    assert told(events)[-1] == {"type": "closed", "reason": "stale"}
+    assert caplog.records[-1].getMessage() == (
+        "conversation: stale after 2.0 s; 49 mic packets, the largest gap 1000 ms at 2.0 s, a packet at most 980 ms"
+        " later than the earliest; 12 frames, 0 late frames of silence left out"
+    )  # the packet that was due is 980 ms late, and the 20 ms that wait for a whole frame make the second of `stale`
 
 
 @fake_clock
@@ -675,22 +815,22 @@ def script(*steps):
 
 
 @fake_clock
-async def test_a_burst_of_390_ms_fills_the_buffer_and_is_read_whole():
+async def test_a_burst_of_990_ms_fills_the_buffer_and_is_read_whole():
     engine, desk = Scripted(script(*[(0.0, None, "none")] * 7)), Desk()
     browser = Browser(relay(engine, desk))
     browser.hello()
-    sent = mic(*[True] * 60, frame=PACKET)
+    sent = mic(*[True] * 92, frame=PACKET)
     await browser.speak(sent[: 2 * PACKET])
-    await asyncio.sleep(0.35)  # the network stalls until 0.39,
-    for chunk in sent[2 * PACKET : 20 * PACKET].reshape(-1, PACKET):
-        browser.packet(chunk)  # then delivers at once the 18 packets that were due meanwhile
+    await asyncio.sleep(0.95)  # the network stalls until 0.99,
+    for chunk in sent[2 * PACKET : 50 * PACKET].reshape(-1, PACKET):
+        browser.packet(chunk)  # then delivers at once the 48 packets that were due meanwhile
     await asyncio.sleep(0.01)
-    await browser.speak(sent[20 * PACKET :])  # and the browser goes on in real time until 1.20
+    await browser.speak(sent[50 * PACKET :])  # and the browser goes on in real time until 1.84
     browser.text(pack_control("end"))
     events = await browser.closed()
 
-    # The engine reads every frame 390 ms after it was due. When it reads the second one, 9760 samples wait in the
-    # ring: more than 400 ms, less than 400 ms and a packet.
+    # The engine reads every frame 990 ms after it was due. When it reads the second one, 24160 samples wait in the
+    # ring: more than 1 s, less than 1 s and a packet.
     assert kinds(events) == "aR.......Cc" and told(events)[-1] == {"type": "closed", "reason": "end"}
     assert np.array_equal(np.concatenate(engine.heard), sent[: 7 * 3200] / 32768)
 
@@ -783,3 +923,167 @@ async def test_the_ledger_hears_of_a_session_that_the_relay_itself_fails():
         await browser.closed()
 
     assert desk.ended == [("lease-1", "error", pytest.approx(0.12))]
+
+
+def front(converse, desk):
+    """The relay around a conversation of the test."""
+    return relay_app(
+        converse,
+        origins={ORIGIN},
+        redeem=desk.redeem,
+        slot_epoch=lambda: desk.epoch,
+        ended=lambda *told: desk.ended.append(told),
+    )
+
+
+@pytest.mark.parametrize(
+    ("ends", "reason", "seen"),
+    [
+        ("silence", "silence", "aTCc"),  # whatever the conversation returns is the reason
+        ("disconnect", "disconnect", "aT"),  # the browser has left: nobody is left to tell
+        (OSError("the browser has gone"), "disconnect", "aT"),
+        (KeyError("a bug"), "error", "aT"),
+    ],
+)
+@fake_clock
+async def test_the_front_hands_a_session_to_its_conversation_and_reports_how_it_ended(ends, reason, seen):
+    desk, held = Desk(seconds=5.0), []
+
+    async def converse(grant, began, receive, send):
+        held.append((grant, began))
+        await send({"type": "websocket.send", "text": pack_control("token", frame=0, id=1, kind="content", text="a")})
+        assert await receive() == {"type": "websocket.receive", "bytes": None, "text": "the next message"}
+        await asyncio.sleep(1.5)
+        if isinstance(ends, Exception):
+            raise ends
+        return ends
+
+    browser = Browser(front(converse, desk))
+    await asyncio.sleep(2)
+    browser.hello()
+    browser.text("the next message")  # the front reads `hello` and nothing after it
+    if reason == "error":
+        with pytest.raises(KeyError):
+            await browser.closed()
+    else:
+        await browser.closed()
+
+    assert held == [(Grant("lease-1", 7, 5.0), 2.0)]  # the session began when the ticket was redeemed
+    assert kinds(browser.events) == seen
+    assert told(browser.events)[1:] == ([{"type": "closed", "reason": reason}] if seen.endswith("Cc") else [])
+    assert desk.ended == [("lease-1", reason, 1.5)]
+
+
+@fake_clock
+async def test_the_front_ends_a_conversation_that_outlasts_the_seconds_of_its_grant():
+    desk, ended_at = Desk(seconds=5.0), []
+
+    async def converse(grant, began, receive, send):
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            ended_at.append(now())
+
+    browser = Browser(front(converse, desk))
+    browser.hello()
+    events = await browser.closed()
+
+    assert ended_at == [5.0] and kinds(events) == "aCc" and told(events) == [{"type": "closed", "reason": "deadline"}]
+    assert desk.ended == [("lease-1", "deadline", 5.0)]
+
+
+@fake_clock
+async def test_the_calls_of_the_ledger_run_in_a_thread_each_and_not_on_the_event_loop():
+    desk, threads = Desk(), []
+
+    def off_the_loop(call):
+        def run(*args):
+            threads.append(threading.get_ident())
+            return call(*args)
+
+        return run
+
+    app = relay_app(
+        conversation(Spy(), "r1", str),
+        origins={ORIGIN},
+        redeem=off_the_loop(desk.redeem),
+        slot_epoch=off_the_loop(lambda: desk.epoch),
+        ended=off_the_loop(lambda *told: desk.ended.append(told)),
+    )
+    browser = Browser(app)
+    browser.hello()
+    browser.text(pack_control("end"))
+    assert told(await browser.closed())[-1] == {"type": "closed", "reason": "end"}
+    assert len(threads) == 3 and threading.get_ident() not in threads and desk.ended == [("lease-1", "end", 0.0)]
+
+
+@fake_clock
+async def test_a_ledger_that_waits_for_its_store_does_not_hold_up_the_event_loop():
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))  # the loop goes on while a thread works
+    desk, answered = Desk(), threading.Event()
+
+    def redeem(ticket):
+        assert answered.wait(5)
+        return desk.redeem(ticket)
+
+    app = relay_app(
+        conversation(Spy(), "r1", str),
+        origins={ORIGIN},
+        redeem=redeem,
+        slot_epoch=lambda: desk.epoch,
+        ended=lambda *told: desk.ended.append(told),
+    )
+    waiting = Browser(app)
+    waiting.hello()
+    other = Browser(app)  # another connection is served meanwhile: its first message is not `hello`
+    other.text(pack_control("end"))
+    while not other.app.done():
+        await asyncio.sleep(0.001)
+    assert told(other.events) == [{"type": "closed", "reason": "protocol"}] and waiting.events == [ACCEPT]
+
+    answered.set()
+    waiting.text(pack_control("end"))
+    while not waiting.app.done():
+        await asyncio.sleep(0.001)
+    assert told(waiting.events)[-1] == {"type": "closed", "reason": "end"}
+
+
+@fake_clock
+async def test_the_end_of_a_conversation_is_one_line_of_numbers_about_its_input(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    desk = Desk()
+    browser = Browser(relay(Spy(), desk))
+    browser.hello()
+    await browser.speak(mic(*[True] * 12))
+    await asyncio.sleep(0.25)  # the microphone holds its packets back for a moment: all later ones are that late
+    await browser.speak(mic(*[True] * 13, seed=1))
+    browser.text(pack_control("end"))
+    await browser.closed()
+
+    assert [record.getMessage() for record in caplog.records] == [
+        "conversation: end after 2.2 s; 100 mic packets, the largest gap 270 ms at 1.2 s, a packet at most 250 ms"
+        " later than the earliest; 25 frames, 0 late frames of silence left out"
+    ]
+    assert caplog.records[0].levelno == logging.INFO and "lease" not in caplog.text and "ticket" not in caplog.text
+
+
+@pytest.mark.parametrize(("burst", "reason", "frames", "late"), [(25, "end", 68, 480), (60, "stale", 1, 1080)])
+@fake_clock
+async def test_a_microphone_that_sends_in_bursts_is_inside_the_slack_of_a_second_or_stale(
+    caplog, burst, reason, frames, late
+):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    engine = Spy()
+    browser = Browser(relay(engine, Desk()))
+    browser.hello()
+    for held in mic(*[True] * 75).reshape(-1, burst, PACKET):  # 6 s, in bursts of 0.5 s or of 1.2 s
+        await asyncio.sleep(0.02 * burst)
+        for chunk in held:
+            browser.packet(chunk)
+    browser.text(pack_control("end"))
+    events = await browser.closed()
+
+    # Held for 0.5 s, the oldest unread input is at most 0.56 s old: the burst and three packets short of a frame.
+    assert told(events)[-1] == {"type": "closed", "reason": reason} and len(engine.times) == frames
+    # The log says how late: the first packet of a burst against its last, also when the first burst is the end.
+    assert f"a packet at most {late} ms later than the earliest; {frames} frames," in caplog.text

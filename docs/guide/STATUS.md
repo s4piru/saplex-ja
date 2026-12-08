@@ -39,8 +39,8 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1b-02 | LLM-jp-Moshi engine and offline replay | M1b-01, M0-09 | done | #40 |
 | M1b-03 | Wire protocol and relay | M1b-01 | done | #33 |
 | M1b-04 | Admission and ledger | M1b-03 | done | #36 |
-| M1b-05 | Cloud deployment of the stack | M1b-02, M1b-04 | todo | |
-| M1b-06 | Web client | M1b-03 | waiting | #37 |
+| M1b-05 | Cloud deployment of the stack | M1b-02, M1b-04 | done | #47 |
+| M1b-06 | Web client | M1b-03 | done | #37 |
 | M1b-07 | Latency and billing measurement | M1b-05, M1b-06 | todo | |
 | M1b-08 | M1b gate review and optional soft launch | M1b-07 | todo | |
 | M2-01 | Thinker wrapper | M1-16 | done | #91 |
@@ -67,6 +67,6 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M5-03 | Improvement pass (optional) | M5-02 | todo | |
 | M5-04 | M5 gate review | M5-02 | todo | |
 | M6-01 | Paper engine in the live stack | M5-04, M1b-08 | todo | |
-| M6-02 | Cost reduction experiments | M6-01 | todo | |
+| M6-02 | Cost reduction experiments | M6-01 | done | decision 0066: none run |
 | M6-03 | Load, cap and device tests | M6-01 | todo | |
 | M6-04 | Release | M6-02, M6-03 | todo | |
