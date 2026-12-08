@@ -1,0 +1,156 @@
+"""Our thinker and talker in the authors' runtime, as a cloud job (`scripts/run_paper.py`).
+
+`pack_models` and `measure` run in the container of the job on the provider's Python. Torch, moshi and the authors'
+package are in the authors' environment alone, so both start the authors' Python on this module, and `main` is
+that child: `pack` writes the files that a profile names, `answer` lets the engine answer spoken questions,
+`evaluate` runs it over the items of JA-FDB-mini (`saplex.eval.run`).
+"""
+
+import io
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from saplex.cloud import upstream, volume
+
+SOURCES = "/root"  # where the image of the job has `saplex` and `replay`
+MARK = "PACKED "  # before the line of JSON that `pack` prints
+SHOWN = 4000  # characters at the end of a failed child's output that the error shows
+
+
+def call(action, args, deadline, sampled=False) -> tuple[str, list]:
+    """`main(action, args)` in the authors' Python, to its end. Returns what it printed and, with `sampled`, the
+    rows of `upstream.sampling` while it ran. RuntimeError with the end of its output if it fails."""
+    work = Path(tempfile.mkdtemp())
+    env = upstream.environment(work) | {"PYTHONPATH": SOURCES}
+    command = [upstream.BIN / "python", "-m", "saplex.cloud.paper", action, json.dumps(args)]
+    rows = []
+    with (work / "log").open("w") as log:
+        try:
+            if sampled:
+                with upstream.sampling(work / "inductor") as rows:
+                    upstream.run(command, env, log, deadline)
+            else:
+                upstream.run(command, env, log, deadline)
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError(f"{action} failed:\n{(work / 'log').read_text()[-SHOWN:]}") from error
+    return (work / "log").read_text(), rows
+
+
+def pack_models(out, thinker, talker, voices, persona, config, canon, deadline) -> dict:
+    """Write the files of a profile below `out` (`saplex.serve.engines.paper_ja.pack`) from runs on the volume of
+    the runs: the model of the thinker's run `thinker`, the checkpoints of the talker's run `talker` in the order
+    of its phases (a phase of no step has none), and the prefix of the one voice in the folder `voices`.
+    `persona`, `config` and `canon` are files of the repository. Returns the MD5 of every file."""
+    runs = Path(volume.RUNS_MOUNT)
+    phases = json.loads((runs / talker / "result.json").read_text(encoding="utf-8"))["reached"]
+    (prefix,) = json.loads((runs / voices / "prefixes.json").read_text(encoding="utf-8")).values()
+    args = {
+        "folder": str(out),
+        "thinker": str(runs / thinker / "model.pt"),
+        "talker": [str(runs / talker / phase / "checkpoint.pt") for phase, steps in phases.items() if steps],
+        "prefix": prefix,
+        "persona": Path(persona).read_text(encoding="utf-8").strip(),
+        "config": str(config),
+        "canon": str(canon),
+    }
+    printed, _ = call("pack", args, deadline)
+    return json.loads(next(line for line in reversed(printed.splitlines()) if line.startswith(MARK))[len(MARK) :])
+
+
+def measure(out, folders, count, seconds, deadline) -> dict:
+    """`answer` on the GPU for `count` questions of the single turns in `folders`, each a conversation of `seconds`
+    seconds at real-time pace. Returns its result with `device_mib`, the largest sample of the memory in use on
+    the device, and writes it to `out` as `result.json`."""
+    out = Path(out)
+    out.mkdir(parents=True)
+    args = {"folders": folders, "count": count, "seconds": seconds, "out": str(out)}
+    _, rows = call("answer", args, deadline, sampled=True)
+    result = json.loads((out / "result.json").read_text(encoding="utf-8")) | {"device_mib": max(row[1] for row in rows)}
+    (out / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    return result
+
+
+def evaluate(out, folders, count, paused, deadline, barged=0, plain="") -> dict:
+    """`saplex.eval.run.main` for the paper engine on the GPU: `count` items of the single turns in `folders`
+    and `paused` items with a thinking pause or, with `barged`, that many items of E4 from the traces in the
+    folder `plain`. Returns its result, the scores; `out` gets it and the traces."""
+    args = {"folders": folders, "count": count, "paused": paused, "out": str(out), "barged": barged, "plain": plain}
+    call("evaluate", args, deadline)
+    return json.loads((Path(out) / "result.json").read_text(encoding="utf-8"))
+
+
+def compare(rows, heard) -> dict:
+    """The answers `rows` of a `result.json` against the texts `heard` that a recognizer heard in their audio: for
+    each the kana of both, read by the dictionary with digits as the number they write, as `kana` (edit distance,
+    characters of the thinker's text); and the two sums over all of them."""
+    from saplex.text.cer import edit_distance, normalize
+    from saplex.text.kana import numerals, to_kana  # the dictionary, which the authors' environment has not
+
+    out = []
+    for row, text in zip(rows, heard, strict=True):
+        want, got = (normalize(to_kana(numerals(one))) for one in (row["text"], text))
+        out.append(
+            {"record": row["record"], "text": row["text"], "heard": text, "kana": [edit_distance(want, got), len(want)]}
+        )
+    return {"rows": out, "kana": [sum(row["kana"][k] for row in out) for k in (0, 1)]}
+
+
+def answer(folders, count, seconds, out):
+    """The child of `measure`: `count` questions of the split `dev`, spread over the single turns of `folders`,
+    replayed through the paper engine with `scripts/replay.py`. `out` gets the question and the answer of each as
+    files, and `result.json`: for each the record, the frame of its SE, the answer of the record and the numbers
+    of the replay."""
+    import numpy as np
+    import replay
+    import soundfile
+
+    from saplex.cloud import japanese
+    from saplex.datagen.shards import read_shard
+    from saplex.stream import Spec
+
+    spec, tokens, out = Spec.from_first_id(), japanese.vocabulary(), Path(out)
+    shards = [shard for folder in folders for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar"))]
+    records = (one for shard in shards for one in read_shard(shard))
+    single = [one for one in records if one["meta"].split == "dev" and one["fed"].tolist().count(spec.se) == 1]
+    rows, files = [], []
+    for number, record in enumerate(japanese.spread(single, count)):
+        both, rate = soundfile.read(io.BytesIO(record["audio"]), dtype="float32", always_2d=True)
+        if rate != replay.SAMPLE_RATE:
+            raise ValueError(f"{record['meta'].id}: the audio has {rate} Hz, expected {replay.SAMPLE_RATE}")
+        pcm = np.zeros(int(seconds * rate), np.float32)
+        user = both[: pcm.size, 0]  # the user's channel: the question, then silence
+        pcm[: user.size] = user
+        fed = record["fed"].tolist()
+        wanted = japanese.text(tokens, [token for token in fed if token < spec.pad])
+        rows.append({"record": record["meta"].id, "se": fed.index(spec.se), "wanted": wanted})
+        files += [str(out / f"question{number}.wav"), str(out / f"answer{number}.wav")]
+        replay.write_wav(files[-2], pcm)
+    replay.main(["--engine", "paper_ja", "--pace", "--numbers", str(out / "numbers.json"), *files])
+    numbers = json.loads((out / "numbers.json").read_text(encoding="utf-8"))
+    rows = [row | one for row, one in zip(rows, numbers["conversations"], strict=True)]
+    result = {"open_seconds": numbers["open_seconds"], "rows": rows}
+    (out / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+
+
+def main(action, args):
+    if action == "pack":
+        from saplex.serve.engines.paper_ja import pack
+        from saplex.train.thinker_data import PERSONA  # numpy, which the Python of the job has not
+
+        args["prompt"] = PERSONA.format(args.pop("persona"))  # the system turn alone: two channels
+        print(MARK + json.dumps(pack(**args)), flush=True)
+    elif action == "evaluate":
+        import replay
+
+        from saplex.eval import run
+
+        run.main(replay.ENGINES["paper_ja"](), **args)
+    else:
+        answer(**args)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], json.loads(sys.argv[2]))

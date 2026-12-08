@@ -1,0 +1,452 @@
+"""The trainer of the thinker on a tiny model (docs/spec/04-thinker-training.md, "Trainer"): stage 2 overfits,
+the checks hold and catch what they are for, a run that resumes is the run that never stopped."""
+
+import contextlib
+import itertools
+import json
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import tomllib
+
+torch = pytest.importorskip("torch")
+sys.path[:0] = [str(Path(__file__).parents[1] / folder) for folder in ("model", "cloud")]
+import test_thinker  # noqa: E402
+
+from saplex.model import thinker  # noqa: E402
+from saplex.stream import IGNORE, Spec  # noqa: E402
+from saplex.train import loop, thinker_data, thinker_train  # noqa: E402
+
+pytestmark = pytest.mark.torch
+ROOT = Path(__file__).parents[2]
+SPEC = Spec.from_first_id(40)
+HEAD, TAIL, END, PAD = [1, 2, 3], [4, 5], 9, 0
+SETTINGS = {"steps": 400, "batch": 8, "accumulate": 1, "rates": {"lora": 1e-2, "rows": 3e-2}}
+
+
+def turn(index):
+    """A record with one turn: after a word piece comes the pause that the piece decides, then its forced frames."""
+    rng = np.random.default_rng(index)
+    quiet = int(rng.integers(2, 5))
+    fed, label = [SPEC.pad] * quiet + [SPEC.se, SPEC.epad], [SPEC.pad] * quiet + [SPEC.se, SPEC.epad]
+    for piece in rng.integers(10, 16, size=rng.integers(3, 6)).tolist():
+        forced = piece % 3
+        fed += [piece, SPEC.pad] + [SPEC.pad] * forced
+        label += [piece, SPEC.pause[forced]] + [IGNORE] * forced
+    fed, label = fed + [SPEC.ss, SPEC.pad], label + [SPEC.ss, SPEC.pad]
+    codes = rng.integers(thinker.CARD, size=(len(fed), 8))
+    return {"meta": SimpleNamespace(id=f"t{index}", frames=len(fed)), "fed": fed, "label": label, "user_codes": codes}
+
+
+def example(index):
+    return thinker_data.single_turn(turn(index), HEAD, TAIL, SPEC, END)
+
+
+def model(seed=0):
+    torch.manual_seed(seed)
+    return thinker.Thinker(test_thinker.LM(), test_thinker.CONTROL)
+
+
+def run(folder, tiny, settings=SETTINGS, count=32, deadline=None, **more):
+    deadline = deadline or time.time() + 600
+    return thinker_train.run(folder, tiny, "2", settings, count, example, PAD, 0, "m", deadline, **more)
+
+
+def test_stage_2_overfits_32_examples_to_their_pauses_and_leaves_the_frozen_rows(tmp_path):
+    tiny = model()
+    start = {name: parameter.detach().clone() for name, parameter in tiny.named_parameters()}
+    whole = [thinker_data.batch([example(i) for i in range(k, k + 8)], PAD) for k in range(0, 32, 8)]
+    before = thinker_train.accuracies(tiny, whole, SPEC)
+    assert run(tmp_path, tiny) == 400
+    after = thinker_train.accuracies(tiny, whole, SPEC)
+    pauses = sum(SPEC.pause[0] <= target <= SPEC.pause[-1] for n in range(32) for target in example(n)["targets"])
+    pieces = sum(0 <= target < SPEC.pad for n in range(32) for target in example(n)["targets"])
+    assert before["pause"]["count"] == after["pause"]["count"] == pauses and after["piece"]["count"] == pieces
+    assert before["pause"]["exact"] < 0.2 * pauses and after["pause"]["exact"] > 0.95 * pauses
+    assert after["pause"]["exact"] <= after["pause"]["near"] <= pauses and after["piece"]["exact"] <= pieces
+    gold, got = after["written"][0]
+    assert len(after["written"]) == 32 and gold == [t for t in example(0)["targets"].tolist() if 0 <= t < SPEC.pad]
+    assert len(got) == len(gold) and tiny.training
+    assert len(after["steps"]) == pauses and {gold for gold, _ in after["steps"]} == {0, 1, 2}
+    assert sum(gold == got for gold, got in after["steps"]) == after["pause"]["exact"]
+    assert min(got for _, got in before["steps"]) == -1  # a model that is not trained gives other tokens
+    names = set(thinker.trainable_parameters(tiny, "2"))
+    for name, parameter in tiny.named_parameters():
+        assert torch.equal(parameter, start[name]) != (name in names), name
+    for rows in ("pin", "pout"):  # SS and SE
+        assert torch.equal(dict(tiny.named_parameters())[rows][15:], start[rows][15:])
+    saved = torch.load(tmp_path / "checkpoint.pt", weights_only=True)
+    assert saved["step"] == 400 and set(saved["named"]) == names
+
+
+def test_the_optimizer_has_a_group_for_each_group_of_the_stage_and_the_check_finds_what_is_not_frozen():
+    tiny = model()
+    named, adam = thinker_train.optimizer(tiny, "2", {"lora": 1e-4, "rows": 1e-3})
+    assert list(named) == thinker.trainable_parameters(tiny, "2")
+    assert [(group["lr"], len(group["params"])) for group in adam.param_groups] == [(1e-4, 16), (1e-3, 2)]
+    assert adam.defaults["betas"] == (0.9, 0.95) and adam.defaults["weight_decay"] == 0
+    with pytest.raises(ValueError, match="the rates are for"):
+        thinker_train.optimizer(tiny, "2", {"lora": 1e-4, "rows": 1e-3, "proj": 1e-4})
+    batch = thinker_data.batch([example(0), example(1)], PAD)
+    thinker_train.nll(tiny, batch).backward()
+    thinker_train.check_frozen(tiny, adam, "2")
+    tiny.trained_rows.fill_(1)  # the rows of SS and SE are no longer held
+    batch["ids"][0, 0] = SPEC.ss
+    thinker_train.nll(tiny, batch).backward()
+    with pytest.raises(RuntimeError, match="frozen row"):
+        thinker_train.check_frozen(tiny, adam, "2")
+    tiny.zero_grad()
+    tiny.trained_rows[15:] = 0
+    tiny.user_in_proj.weight.requires_grad_(True)
+    thinker_train.nll(tiny, batch).backward()
+    with pytest.raises(RuntimeError, match="user_in_proj.weight"):
+        thinker_train.check_frozen(tiny, adam, "2")
+    tiny.user_in_proj.weight.requires_grad_(False).grad = None
+    thinker_train.check_frozen(tiny, adam, "2")
+    adam.add_param_group({"params": [tiny.user_in_proj.bias]})
+    with pytest.raises(RuntimeError, match="user_in_proj.bias"):
+        thinker_train.check_frozen(tiny, adam, "2")
+
+
+def test_the_causality_check_passes_for_the_thinker_and_finds_attention_that_looks_ahead(tmp_path, monkeypatch):
+    tiny = model()
+    batch = thinker_data.batch([example(i) for i in range(4)], PAD)
+    for seed in range(5):
+        thinker_train.check_causal(tiny, batch, seed)
+    assert tiny.training  # the check leaves the mode as it was
+    both = torch.nn.functional.scaled_dot_product_attention
+    monkeypatch.setattr(torch.nn.functional, "scaled_dot_product_attention", lambda q, k, v, is_causal: both(q, k, v))
+    with pytest.raises(RuntimeError, match="not causal"):
+        thinker_train.check_causal(tiny, batch, 0)
+    with pytest.raises(RuntimeError, match="not causal"):  # the run checks before its first step
+        run(tmp_path, tiny)
+    assert not (tmp_path / "checkpoint.pt").exists()
+
+
+def test_a_run_that_resumes_is_the_run_that_never_stopped(tmp_path, monkeypatch):
+    settings = SETTINGS | {"steps": 30, "accumulate": 2, "batch": 4}
+
+    def trained(folder, clock):
+        monkeypatch.setattr(loop, "time", SimpleNamespace(time=lambda: float(next(clock))))
+        tiny = model()
+        reached = run(folder, tiny, settings, deadline=100.0)
+        return reached, thinker.trainable_state(tiny)
+
+    whole = trained(tmp_path / "a", itertools.repeat(0))
+    first = trained(tmp_path / "b", itertools.count(86))  # the deadline passes before step 15
+    second = trained(tmp_path / "b", itertools.repeat(0))  # a new model: all it has comes from the checkpoint
+    assert (whole[0], first[0], second[0]) == (30, 15, 30)
+    changed = [key for key in whole[1] if not torch.equal(whole[1][key], first[1][key])]
+    assert len(changed) == 18  # dropout is on, and the run that stopped is not yet the whole one
+    assert all(torch.equal(whole[1][key], second[1][key]) for key in whole[1])
+
+
+def test_write_gives_the_llm_what_the_thinker_reads_filled_up_at_the_left(monkeypatch):
+    tiny, asked = model(), {}
+
+    def generate(**arguments):
+        asked.update(arguments, training=tiny.training)
+        return torch.tensor([[7, 8, END], [7, END, PAD]])
+
+    tiny.lm.generate = generate
+    prompts = [thinker_data.spoken(HEAD, turn(n)["user_codes"][:frames], TAIL, [END]) for n, frames in ((0, 2), (1, 4))]
+    assert thinker_train.write(tiny, prompts, 5, END, PAD) == [[7, 8, END], [7, END, PAD]]
+    limits = {name: asked[name] for name in ("max_new_tokens", "do_sample", "eos_token_id", "pad_token_id")}
+    assert limits == {"max_new_tokens": 5, "do_sample": False, "eos_token_id": END, "pad_token_id": PAD}
+    assert asked["attention_mask"].tolist() == [[0, 0, 1, 1, 1, 1, 1, 1, 1], [1] * 9] and asked["training"] is False
+    read = asked["inputs_embeds"]
+    assert read.shape == (2, 9, test_thinker.HIDDEN) and not read[0, :2].any() and tiny.training
+    assert torch.equal(read[0, 2], tiny.lm.model.embed_tokens.weight[1])  # the first token of the head
+    assert torch.allclose(read[1, 3], tiny.hear(torch.as_tensor(turn(1)["user_codes"][0])), atol=1e-6)
+    assert torch.equal(read[1, -1], tiny.lm.model.embed_tokens.weight[5])  # the last token of the tail
+
+
+def test_the_picks_of_a_step_go_through_all_examples_once_in_a_pass():
+    steps = [thinker_train.picks(10, 4, 0, step) for step in range(5)]
+    flat = [index for step in steps for index in step]
+    assert sorted(flat[:10]) == sorted(flat[10:]) == list(range(10)) and flat[:10] != flat[10:]
+    assert steps[3] == thinker_train.picks(10, 4, 0, 3) != thinker_train.picks(10, 4, 1, 3)
+
+
+def test_the_loop_makes_no_update_without_a_loss_cuts_the_gradient_and_keeps_a_constant_rate(tmp_path):
+    weight = torch.nn.Parameter(torch.zeros(2))
+    sgd, rates = torch.optim.SGD([weight], lr=0.5), []
+
+    def learn(step):
+        rates.append(sgd.param_groups[0]["lr"])
+        if step == 1:
+            return None
+        weight.grad = torch.tensor([30.0, 40.0])  # of norm 50
+        return 1.0
+
+    reached = loop.train(
+        tmp_path, {"w": weight}, sgd, 3, lambda s: s, learn, 0, "m", time.time() + 60, warm=None, clip=1.0
+    )
+    assert reached == 3 and rates == [0.5, 0.5, 0.5]
+    assert torch.allclose(weight, -2 * 0.5 * torch.tensor([0.6, 0.8]))  # two updates of norm 1 times the rate
+    assert loop.factor(0, 100, None) == loop.factor(99, 100, None) == 1.0 and loop.factor(0, 100, 0.03) == 1 / 3
+
+
+def test_the_settings_of_the_stages_are_those_of_the_spec():
+    read = {
+        path.stem: tomllib.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "configs/stages").glob("*.toml")
+    }
+    assert {stage: (s["steps"], s["batch"], s["accumulate"], s["rates"]) for stage, s in read.items()} == {
+        "1a": (6000, 4, 4, {"adapter": 1e-4}),
+        "1b": (733, 8, 2, {"adapter": 1e-4}),
+        "2": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
+        "3a": (3375, 8, 1, {"lora": 1e-4, "rows": 1e-3}),  # the plan: 1,125 (decision 0049)
+        "3b": (1000, 2, 6, {"lora": 1e-5, "rows": 1e-4, "proj": 1e-4, "adapter": 5e-5}),  # 12 dialogues an update
+    }
+    # Eq. 9: beta, and the weights of no target, PAD, a word piece, a pause, SS and SE.
+    assert (read["3a"]["beta"], read["3a"]["weights"]) == (0.8, [0.0, 0.3, 1.5, 1.0, 1.5, 1.5])
+    assert (read["3b"]["beta"], read["3b"]["weights"]) == (0.4, [0.0, 0.3, 1.0, 1.0, 1.5, 1.5])
+    assert (read["3b"]["frames"], read["3b"]["warm"]) == (2048, 0.03)  # only 3b has a cosine
+    for stage, settings in read.items():
+        assert set(settings["rates"]) == set(thinker.STAGES[stage]) and ("warm" in settings) == (stage == "3b")
+
+
+def test_f1_meets_a_target_with_one_position_within_the_tolerance():
+    pairs = [([10, 20], [12, 15, 23]), ([5], []), ([], [7])]  # 12 meets 10; 15 is too many; 23 is too far from 20
+    assert thinker_train.f1(pairs) == {"gold": 3, "given": 4, "matched": 1, "f1": 2 / 7}
+    assert thinker_train.f1(pairs, 3)["matched"] == 2 and thinker_train.f1([([], [])])["f1"] is None
+    assert thinker_train.f1([([10, 13], [11])])["matched"] == 1  # a given position meets one target only
+    # A frame early with the record fed: the event is given again at its frame, and is one event at the first.
+    assert thinker_train.f1([([100], [99, 100])]) == {"gold": 1, "given": 1, "matched": 1, "f1": 1.0}
+    assert thinker_train.f1([([100], [96, 97, 98, 99, 100])])["matched"] == 0
+
+
+class Tok:
+    """In the place of the tokenizer: a text is its lines, a line with a number is that id."""
+
+    def __call__(self, text):
+        return SimpleNamespace(input_ids=[int(line) if line.isdecimal() else line for line in text.split("\n")])
+
+
+@pytest.fixture
+def script(monkeypatch):
+    script = pytest.importorskip("train_thinker")
+    monkeypatch.setattr(script, "SPEC", SPEC)
+    monkeypatch.setattr(script.japanese, "END", END)
+    monkeypatch.setattr(script.japanese, "PAD", PAD)
+    monkeypatch.setattr(script, "turn_parts", lambda tok, persona: (HEAD, TAIL))
+    monkeypatch.setattr(script, "EAR", ("1\n2\n3", "4\n5"))
+    return script
+
+
+def test_the_turns_of_the_user_are_clips_of_stage_1a_with_the_line_before_each_answer_kept(
+    script, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
+    (tmp_path / "M/audio").mkdir(parents=True)
+    (tmp_path / "M/text/scripts").mkdir(parents=True)
+    kept = {"kept": ["0007-01", "0007-03", "0012-01"]}  # the third exchange of 0007 was not kept
+    (tmp_path / "M/audio/records.json").write_text(json.dumps(kept), encoding="utf-8")
+    for number, lines in (("0007", "abcdef"), ("0012", "gh")):
+        rows = "".join(json.dumps({"display": line}) + "\n" for line in lines)
+        (tmp_path / f"M/text/scripts/text-{number}.jsonl").write_text(rows, encoding="utf-8")
+    codes = np.arange(80).reshape(10, 8)
+    events = [{"type": "user_turn", "start_f": 1, "end_f": 2}, {"type": "agent_turn"}]
+    events += [{"type": "user_turn", "start_f": 5, "end_f": 8}, {"type": "agent_turn"}]
+    records = [
+        {"meta": SimpleNamespace(id="d3b-000007", events=events), "user_codes": codes},
+        {"meta": SimpleNamespace(id="d3b-000012", events=events[:2]), "user_codes": codes + 1},
+    ]
+    monkeypatch.setattr(
+        script, "dialogues", lambda folders, split: records if (folders, split) == (["M/audio"], "train") else []
+    )
+    texts, clips = script.user_turns([("M/audio", "M/text")])
+    assert texts == ["a", "c", "g"] and [len(clip) for clip in clips] == [2, 4, 2]
+    assert np.array_equal(clips[1], codes[5:9]) and np.array_equal(clips[2], codes[1:3] + 1)
+    records[1]["meta"].events += events[2:]  # two turns of the user, one line kept
+    with pytest.raises(ValueError):
+        script.user_turns([("M/audio", "M/text")])
+
+
+def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_overfit(script, tmp_path, monkeypatch):
+    records, commits = [turn(index) for index in range(40)], []
+    settings, late = SETTINGS | {"steps": 5}, time.time() + 600
+    made = script.staged("2", records, None, Tok(), None, "persona")
+    assert made[0][:2] == ["t0 " + str(turn(0)["meta"].frames), "t1 " + str(turn(1)["meta"].frames)]
+    assert np.array_equal(made[1](3)["targets"], example(3)["targets"])
+    result = script.run(tmp_path / "a", model(), "2", settings, made, 32, 0, late, lambda: commits.append(1))
+    assert result["reached"] == 5 and result["examples"] == 32 and commits == [1]
+    assert result["pause"]["count"] > 0 and result["piece"]["count"] > 0 and "text" not in result
+    monkeypatch.setattr(script.japanese, "text", lambda tokens, ids: "".join(chr(0x3041 + token) for token in ids))
+    numbers = script.timed(model(), made[1], 8, 4, tokens={0: b""})
+    assert numbers["text"]["reference_chars"] == numbers["piece"]["count"] and 0 < numbers["text"]["cer"] <= 1
+    assert sum(row[0] for row in numbers["by_steps"].values()) == numbers["pause"]["count"]
+    assert sum(row[1] for row in numbers["by_steps"].values()) == numbers["pause"]["exact"]
+    assert sum(row[2] for row in numbers["by_steps"].values()) == numbers["pause"]["near"]
+    assert sum(count for _, count in numbers["given"]) == numbers["pause"]["count"]
+    assert result["log"]["step"] == 5 and result["log"]["loss"] > 0
+    result = script.run(tmp_path / "b", model(), "2", settings, made, 0, 0, late, lambda: None)
+    assert (result["reached"], result["examples"]) == (5, 40) and "pause" not in result
+    with pytest.raises(ValueError, match="is of the run"):  # other examples: another manifest
+        script.run(tmp_path / "b", model(), "2", settings, made, 32, 0, late, lambda: None)
+    with pytest.raises(ValueError, match="no examples for stage 4a"):
+        script.staged("4a", records, None, Tok(), None, "persona")
+
+
+def test_turn_parts_are_the_chat_turns_around_the_audio():
+    head, tail = pytest.importorskip("train_thinker").turn_parts(Tok(), "persona")
+    assert head == ["<|im_start|>system", "persona<|im_end|>", "<|im_start|>user", "<|audio_start|>"]
+    assert tail == ["<|audio_end|><|im_end|>", "<|im_start|>assistant", ""]
+
+
+def test_stage_1a_reads_the_windows_and_their_sentences(script, tmp_path):
+    codes = np.arange(8 * 9).reshape(9, 8)
+    np.savez(tmp_path / "train.npz", codes=codes, ends=np.array([4, 9]))
+    (tmp_path / "train.json").write_text(json.dumps(["6\n7", "8"]), encoding="utf-8")
+    texts, made, update = script.staged("1a", [], tmp_path, Tok(), None, "persona")
+    assert texts == ["6\n7", "8"]
+    assert update(model(), [thinker_data.batch([made(0), made(1)], PAD)]) > 0  # the NLL of the window
+    assert made(0)["ids"].tolist() == [1, 2, 3, 0, 0, 0, 0, 4, 5, 6, 7] and made(0)["targets"][-3:].tolist() == [
+        6,
+        7,
+        END,
+    ]
+    assert np.array_equal(made(1)["codes"][3:8], codes[4:]) and made(1)["targets"][-2:].tolist() == [8, END]
+    prompt = script.ear(tmp_path, "train", Tok())[1](1, written=False)
+    assert prompt["ids"].tolist() == [1, 2, 3, 0, 0, 0, 0, 0, 4, 5] and prompt["targets"][-1] == END
+    short, made, _ = script.staged("1a", [], tmp_path, Tok(), None, "persona", {"longest": 4})
+    assert short == ["6\n7"] and made(0)["targets"][-3:].tolist() == [6, 7, END]
+
+
+def test_stage_1b_distils_the_thinkers_own_ear_at_the_answer(script, tmp_path, monkeypatch):
+    def read(blob, dtype, always_2d):  # two channels at 24 kHz: the user's is its sample numbers
+        frames = int(blob.read().decode())
+        return np.stack(
+            [np.arange(frames * 1920, dtype=np.float32), np.zeros(frames * 1920, np.float32)], axis=1
+        ), 24000
+
+    monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(read=read))
+    monkeypatch.setitem(sys.modules, "soxr", SimpleNamespace(resample=lambda wave, rate, to: wave[:: rate // 8000]))
+    records = [turn(index) | {"audio": str(turn(index)["meta"].frames).encode()} for index in range(8)]
+    records = [one | {"fed": np.array(one["fed"]), "label": np.array(one["label"])} for one in records]
+    lines, made, update = script.staged("1b", records, None, Tok(), "extractor", "persona")
+    one, quiet = made(0), records[0]["fed"].tolist().index(SPEC.se)
+    pieces = [token for token in records[0]["fed"].tolist() if token < SPEC.pad]
+    assert one["targets"][one["targets"] != IGNORE].tolist() == [*pieces, END] and int(one["audio"].sum()) == quiet
+    assert one["wave"].tolist() == list(range(0, quiet * 1920, 3))  # the user's channel before the SE
+    prompt = script.question(records[0], HEAD, TAIL, answer=False)
+    assert prompt["ids"].tolist() == [*HEAD, *[0] * quiet, *TAIL]
+    assert script.own_prompts([prompt], [2]) == [[*HEAD, script.japanese.AUDIO, script.japanese.AUDIO, *TAIL]]
+
+    tiny, asked = model(), []
+
+    def teacher(lm, extractor, waves, head, tail, written):
+        asked.append((lm is tiny.lm, extractor, len(waves), head, tail, written))
+        return torch.zeros(sum(map(len, written)), test_thinker.VOCAB)  # a teacher without an opinion
+
+    monkeypatch.setattr(script.japanese, "heard_logits", teacher)
+    batch = thinker_data.batch([made(0), made(1)], PAD)
+    value = update(tiny, [batch])
+    wrote = [[*[t for t in one["fed"].tolist() if t < SPEC.pad], END] for one in records[:2]]
+    assert asked == [(True, "extractor", 2, HEAD, TAIL, wrote)] and value > 0
+    settings = {"steps": 3, "batch": 2, "accumulate": 2, "rates": {"adapter": 1e-2}}
+    result = script.run(tmp_path, tiny, "1b", settings, (lines, made, update), 0, 0, time.time() + 600, lambda: None)
+    assert result["reached"] == 3 and result["examples"] == 8 and len(asked) == 1 + 2 * 3
+
+
+def test_both_ears_write_the_same_clips_and_the_thinker_judges_the_answers(script, monkeypatch):
+    calls = []
+    monkeypatch.setattr(script.japanese, "transcribe", lambda lm, tok, extractor, waves: [[1]] * len(waves))
+    monkeypatch.setattr(script.japanese, "text", lambda tokens, ids: "".join(map(str, ids)))
+    monkeypatch.setattr(script.japanese, "features", lambda lm, extractor, waves: ([1] * len(waves), {"f": 1}))
+
+    def generate(lm, tok, prompts, audio=None, **settings):
+        calls.append((prompts, audio, settings))
+        return [[1, 2]] * len(prompts) if audio else [["yes"], ["No"], ["Yes."], ["no"]]
+
+    monkeypatch.setattr(script.japanese, "generate", generate)
+    monkeypatch.setattr(script, "cast", lambda model: contextlib.nullcontext())
+    written = iter([[[1], [3]], [[1, 2], [1, 3]], [[9], [1, 2]]])
+    write = lambda model, prompts, limit, end, pad: next(written)  # noqa: E731
+    monkeypatch.setattr(thinker_train, "write", write)
+    tiny = SimpleNamespace(lm="lm")
+    prompt = lambda index, written: {"index": index, "written": written}  # noqa: E731
+    assert script.heard_rows(tiny, "tok", "ex", {}, prompt, [(4, "a"), (7, "b")]) == [
+        {"own": "1", "new": "1"},
+        {"own": "1", "new": "3"},
+    ]
+    questions = [{"wave": "w", "ids": np.array([5, 0, 6]), "audio": np.array([False, True, False])}] * 2
+    rows = script.answered_rows(tiny, "tok", "ex", {}, questions, questions)
+    assert rows == [
+        {"own": "12", "new": "12", "other": "9", "same_new": True, "same_other": True},
+        {"own": "12", "new": "13", "other": "12", "same_new": False, "same_other": False},
+    ]
+    assert calls[0][:2] == ([[5, script.japanese.AUDIO, 6]] * 2, {"f": 1}) and calls[1][2] == {"max_new_tokens": 4}
+    assert (
+        calls[1][0][1].startswith("<|im_start|>user\nDo these two replies")
+        and "First: 12\nSecond: 13" in calls[1][0][1]
+    )
+    assert "Second: 9" in calls[1][0][2] and calls[1][0][3].endswith("Second: 12<|im_end|>\n<|im_start|>assistant\n")
+
+
+def test_the_parts_of_the_windows_come_back_by_the_number_of_their_window(script, tmp_path):
+    first = {7: np.arange(16).reshape(2, 8), 2: np.arange(24).reshape(3, 8) + 100}
+    script.keep_part(tmp_path, "train", "0-000000", first)
+    script.keep_part(tmp_path, "train", "1-000800", {5: np.zeros((1, 8), np.int16)})
+    script.keep_part(tmp_path, "test", "0-000000", {0: np.ones((4, 8), np.int16)})
+    kept = script.parts(tmp_path, "train")
+    assert sorted(kept) == [2, 5, 7] and all(np.array_equal(kept[index], first[index]) for index in first)
+    assert script.parts(tmp_path, "test")[0].shape == (4, 8) and script.parts(tmp_path, "other") == {}
+
+
+def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
+    script = pytest.importorskip("train_thinker")
+    from test_tts_bakeoff import Job
+
+    seconds = {"load": 200.0, "train": 400.0}
+    job = Job(
+        {
+            "reached": 300,
+            "examples": 32,
+            "pause": {"near": 9},
+            "piece": 1,
+            "seconds": seconds,
+            "log": None,
+            "allocated": 2**36,
+        }
+    )
+    monkeypatch.setattr(script, "train_job", job)
+    script.train.info.raw_f(stage="1a", data="w", scale=10.0, longest=150, minutes=5)
+    assert job.asked[1][3] == {"steps": 6000, "batch": 4, "accumulate": 4, "rates": {"adapter": 1e-3}, "longest": 150}
+    job.asked.clear()
+    capsys.readouterr()
+    script.train.info.raw_f(stage="2", data="M1-10/a,M1-10/b", start="M2-05/run", overfit=32, steps=300, minutes=30)
+    options, (run_id, deadline, stage, settings, data, start, persona, overfit, seed) = job.asked
+    assert options == {"gpu": "H200", "timeout": 2100} and time.time() + 1790 < deadline < time.time() + 1801
+    assert (stage, data, start, overfit, seed) == ("2", "M1-10/a,M1-10/b", "M2-05/run", 32, 0)
+    assert settings == {"steps": 300, "batch": 8, "accumulate": 1, "rates": {"lora": 1e-4, "rows": 1e-3}}
+    assert persona.startswith("あなたは") and not persona.endswith("\n")
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith(f"run {run_id} on H200: at most $") and out[1].startswith("300 of 300 steps in 600 s, $")
+    assert out[2].endswith("64.0 GiB of the GPU") and out[3] == "on the 32 examples: pauses {'near': 9}, word pieces 1"
+
+    job = Job({"windows": 3, "seconds": {"fetch": 60.0, "encode": 60.0}})
+    monkeypatch.setattr(script, "windows_job", job)
+    script.windows.info.raw_f(count=100, minutes=20)
+    assert job.asked[0] == {"timeout": 1200} and job.asked[1][2:] == (100, 12, 0)
+    job = Job({"seconds": 60.0, "new": {"cer": 0.2}})
+    monkeypatch.setattr(script, "hear_job", job)
+    script.hear.info.raw_f(start="M2-05/run", data="w")
+    assert job.asked[1][2:4] == ("M2-05/run", "w") and len(job.asked[1][4]) == 7  # the clips that are too short
+    job = Job({"seconds": 60.0, "same_new": 9})
+    monkeypatch.setattr(script, "answer_job", job)
+    script.answer.info.raw_f(start="M2-05/run", data="M1-10/a")
+    assert job.asked[1][2:4] == ("M2-05/run", "M1-10/a") and job.asked[1][5] == 8
+    assert "'same_new': 9" in capsys.readouterr().out
+    job = Job({"seconds": 60.0, "pause": {"near": 5}})
+    monkeypatch.setattr(script, "pauses_job", job)
+    script.pauses.info.raw_f(start="M2-06/run", data="M1-10/a")
+    assert (
+        job.asked[1][2:4] == ("M2-06/run", "M1-10/a")
+        and job.asked[1][5:] == (8, "2", False)  # one stream unless a stage is named
+        and "'near': 5" in capsys.readouterr().out
+    )

@@ -70,12 +70,33 @@ def snapshot() -> Path:
     return Path(volume.HF_HOME, "hub", "models--" + REPO.replace("/", "--"), "snapshots", volume.MODELS[REPO])
 
 
-def verify(lock, weights):
+def verify(lock, weights, repo=REPO):
     """Raise unless the files of the thinker on the model volume are the ones that the lock file `lock` pins
-    (spec 01, Locks): all of them with `weights`, without it all but the weights."""
-    prefix = str(snapshot().relative_to(volume.MOUNT))
+    (spec 01, Locks): all of them with `weights`, without it all but the weights. `repo` names another model."""
+    prefix = str(volume.snapshot(repo).relative_to(volume.MOUNT))
     files = {f"below {prefix}": lambda name: name.startswith(prefix) and (weights or not name.endswith(".safetensors"))}
     volume.verify(lock, files)
+
+
+def vocabulary() -> dict[int, bytes]:
+    """The bytes of the thinker's ordinary tokens by id, from its snapshot on the model volume. Raises unless
+    their counts are the ones that the content mask was worked out on."""
+    tokens = mask.token_bytes(json.loads((snapshot() / "vocab.json").read_text(encoding="utf-8")))
+    if (census := mask.census(tokens)) != mask.CENSUS:
+        raise RuntimeError(f"the vocabulary has {census}, expected {mask.CENSUS}")
+    return tokens
+
+
+def tokenizer():
+    """The tokenizer of the thinker from the cache on the model volume, checked against the ids of this module."""
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(REPO, revision=volume.MODELS[REPO])
+    tok.padding_side = "left"  # a reply follows its prompt at once; the processor of the model pads text this way
+    special = [tok.convert_tokens_to_ids(token) for token in ("<|im_end|>", "<|endoftext|>", "<|audio_pad|>")]
+    if not tok.is_fast or len(tok) != IDS or special != [END, PAD, AUDIO]:
+        raise RuntimeError(f"the tokenizer has {len(tok)} ids and {special} for the three special tokens")
+    return tok
 
 
 def load(stand_in):
@@ -86,18 +107,13 @@ def load(stand_in):
     code.
     """
     import torch
-    from transformers import AutoTokenizer, WhisperFeatureExtractor
+    from transformers import WhisperFeatureExtractor
     from transformers.models.qwen3_omni_moe.configuration_qwen3_omni_moe import Qwen3OmniMoeThinkerConfig
     from transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe import (
         Qwen3OmniMoeThinkerForConditionalGeneration as Thinker,
     )
 
-    revision = volume.MODELS[REPO]
-    tok = AutoTokenizer.from_pretrained(REPO, revision=revision)
-    tok.padding_side = "left"  # a reply follows its prompt at once; the processor of the model pads text this way
-    special = [tok.convert_tokens_to_ids(token) for token in ("<|im_end|>", "<|endoftext|>", "<|audio_pad|>")]
-    if not tok.is_fast or len(tok) != IDS or special != [END, PAD, AUDIO]:
-        raise RuntimeError(f"the tokenizer has {len(tok)} ids and {special} for the three special tokens")
+    revision, tok = volume.MODELS[REPO], tokenizer()
     extractor = WhisperFeatureExtractor.from_pretrained(REPO, revision=revision)
     if stand_in:
         torch.manual_seed(0)
@@ -141,14 +157,22 @@ def content_mask(tokens):
     return lambda written: rows(mask.split(mask.reply_bytes(tokens, written, END))[1])
 
 
-def generate(thinker, tok, prompts, audio=None, banned=None) -> list[list[int]]:
+def generate(thinker, tok, prompts, audio=None, banned=None, **settings) -> list[list[int]]:
     """The ids that the thinker writes after each of `prompts`: the most likely id each time, until END or for
     NEW_TOKENS ids. A row that has ended is filled with PAD.
 
-    `audio` holds the features of the clips whose placeholders the prompts have. `banned` is what `content_mask`
-    returned: with it no id is written that the mask does not allow.
+    `prompts` are texts, or lists of ids that are not tokenized again. `audio` holds the features of the clips
+    whose placeholders the prompts have. `banned` is what `content_mask` returned: with it no id is written that
+    the mask does not allow. `settings` replace those of `generate` below: sampling, the limit, or the ids that
+    end and fill a row of another model than the thinker.
     """
-    enc = tok(prompts, return_tensors="pt", padding=True).to(thinker.device)
+    text = isinstance(prompts[0], str)
+    enc = (
+        tok(prompts, return_tensors="pt", padding=True)
+        if text
+        else tok.pad({"input_ids": prompts}, return_tensors="pt")
+    )
+    enc = enc.to(thinker.device)
     width = enc["input_ids"].shape[1]  # the prompts are padded on the left, so every reply starts here
 
     def masked(ids, scores):  # the prompt with what was written so far, and the logits of the next id
@@ -157,18 +181,18 @@ def generate(thinker, tok, prompts, audio=None, banned=None) -> list[list[int]]:
         return scores
 
     # The checkpoint sets none of these for the thinker, and the default of the library is 20 new ids.
-    settings = {"max_new_tokens": NEW_TOKENS, "do_sample": False, "eos_token_id": END, "pad_token_id": PAD}
+    settings = {"max_new_tokens": NEW_TOKENS, "do_sample": False, "eos_token_id": END, "pad_token_id": PAD} | settings
     out = thinker.generate(**enc, **(audio or {}), **settings, logits_processor=[masked] if banned else None)
     return out[:, width:].tolist()
 
 
-def transcribe(thinker, tok, extractor, waves) -> list[list[int]]:
-    """The ids that the thinker writes for each of `waves` (mono, 16 kHz) when it is asked for the transcript."""
+def features(thinker, extractor, waves) -> tuple[list[int], dict]:
+    """What the thinker's own ear needs for `waves` (mono, 16 kHz): the placeholders of each clip, and the features
+    of all of them as the arguments of the model."""
     found = extractor(
         waves, sampling_rate=16000, padding=True, truncation=False, return_attention_mask=True, return_tensors="pt"
     )
     counts = [audio_tokens(frames) for frames in found["attention_mask"].sum(-1).tolist()]
-    prompts = [asr_prompt(count) for count in counts]
     audio = {
         "input_features": found["input_features"].to(thinker.device, thinker.dtype),
         "feature_attention_mask": found["attention_mask"].to(thinker.device),
@@ -176,14 +200,49 @@ def transcribe(thinker, tok, extractor, waves) -> list[list[int]]:
     # The model writes its audio vectors over the placeholders in their order and compares no count: with one
     # placeholder too few in a row, every later row would hear the audio of another clip.
     vectors = thinker.get_audio_features(**audio).last_hidden_state.shape[0]
-    if [tok(prompt)["input_ids"].count(AUDIO) for prompt in prompts] != counts or vectors != sum(counts):
+    if vectors != sum(counts):
         raise RuntimeError(f"the audio encoder gives {vectors} vectors for the placeholders {counts}")
+    return counts, audio
+
+
+def transcribe(thinker, tok, extractor, waves) -> list[list[int]]:
+    """The ids that the thinker writes for each of `waves` (mono, 16 kHz) when it is asked for the transcript."""
+    counts, audio = features(thinker, extractor, waves)
+    prompts = [asr_prompt(count) for count in counts]
+    if [tok(prompt)["input_ids"].count(AUDIO) for prompt in prompts] != counts:
+        raise RuntimeError(f"the prompts do not have the placeholders {counts}")
     return generate(thinker, tok, prompts, audio)
 
 
-def batched(rows, write, deadline) -> tuple[list, dict]:
+def heard(head, counts, tail) -> list[list[int]]:
+    """The ids of a prompt for each clip that the thinker hears through its own ear: `head`, as many placeholders
+    as `counts` says for the clip, `tail`."""
+    return [[*head, *[AUDIO] * count, *tail] for count in counts]
+
+
+def heard_logits(thinker, extractor, waves, head, tail, written):
+    """The logits [N, ROWS] of the thinker, through its own ear, for the N ids that it is made to write: for each of
+    `waves` it reads `head`, the clip, `tail` and its row of `written`, and the logits are those that give each id
+    of the rows, row after row."""
+    import torch
+
+    counts, audio = features(thinker, extractor, waves)
+    rows = [prompt + list(ids[:-1]) for prompt, ids in zip(heard(head, counts, tail), written, strict=True)]
+    width = max(map(len, rows))
+    ids = torch.tensor([row + [PAD] * (width - len(row)) for row in rows], device=thinker.device)
+    at = torch.zeros_like(ids, dtype=torch.bool)
+    for number, (row, wrote) in enumerate(zip(rows, written, strict=True)):
+        at[number, len(row) - len(wrote) : len(row)] = True
+    filled = torch.tensor([[1] * len(row) + [0] * (width - len(row)) for row in rows], device=thinker.device)
+    return thinker(input_ids=ids, attention_mask=filled, **audio).logits[at]
+
+
+def batched(rows, write, deadline, end=END, pad=PAD, most=MOST) -> tuple[list, dict]:
     """What `write` returns for `rows`, called with FIRST of them and then with batches whose size follows from the
-    GPU memory that the first batch needed, and the numbers of the step."""
+    GPU memory that the first batch needed (`most` rows at most), and the numbers of the step. `end` and `pad` are
+    the ids that end and fill a row: the thinker's, or those of another model. A batch that the GPU memory does
+    not hold is written again in two halves, and so are the batches after it: later rows of a step can be longer
+    than its first ones."""
     import torch
 
     cuda, started, held = torch.cuda.is_available(), time.time(), 0
@@ -193,17 +252,27 @@ def batched(rows, write, deadline) -> tuple[list, dict]:
     volume.check_deadline(deadline)
     ids = write(rows[:FIRST])
     peak, total = (torch.cuda.max_memory_allocated(), torch.cuda.mem_get_info()[1]) if cuda else (0, 0)
-    size = batch_size(total - held, peak - held, len(ids), MOST)
-    for start in range(FIRST, len(rows), size):
+    size = batch_size(total - held, peak - held, len(ids), most)
+    start, largest = FIRST, min(FIRST, len(rows))
+    while start < len(rows):
         volume.check_deadline(deadline)
-        ids += write(rows[start : start + size])
+        try:
+            part = write(rows[start : start + size])
+        except torch.OutOfMemoryError:
+            if size == 1:
+                raise
+            part, size = None, size // 2
+        if part is None:  # outside the handler, which holds the tensors of the failed call
+            torch.cuda.empty_cache()
+            continue
+        ids, start, largest = ids + part, start + size, max(largest, len(part))
     return ids, {
         "rows": len(rows),
         "seconds": time.time() - started,
-        "batch": max(min(FIRST, len(rows)), min(size, len(rows) - FIRST)),  # the largest one that was written
+        "batch": largest,  # the largest one that was written
         "peak": torch.cuda.max_memory_allocated() if cuda else 0,
-        "tokens": sum(len(row) - row.count(PAD) for row in ids),  # with the END of a row that ended
-        "cut": sum(END not in row for row in ids),
+        "tokens": sum(len(row) - row.count(pad) for row in ids),  # with the end of a row that ended
+        "cut": sum(end not in row for row in ids),
     }
 
 
@@ -292,9 +361,7 @@ def run(out, commit, deadline, lock, root, inputs, stand_in) -> dict:
     waves, formats = audio(root, inputs["clips"])  # first: a clip that cannot be read ends the job before the load
     references = json.loads(Path(root, "references.json").read_text(encoding="utf-8"))
     verify(lock, weights=not stand_in)
-    tokens = mask.token_bytes(json.loads((snapshot() / "vocab.json").read_text(encoding="utf-8")))
-    if (census := mask.census(tokens)) != mask.CENSUS:
-        raise RuntimeError(f"the vocabulary has {census}, expected {mask.CENSUS}")
+    tokens = vocabulary()
     verified = time.time()
     volume.check_deadline(deadline)  # the hash pass over the weights is the longest wait before the load
     thinker, tok, extractor = load(stand_in)

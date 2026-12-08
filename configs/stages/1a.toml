@@ -1,0 +1,9 @@
+# Stage 1a, read-out (docs/spec/04-thinker-training.md, "Stages"). The learning rate is constant. An update has 16
+# windows in four micro-batches: 16 windows of up to 60 s at once do not fit into the memory of an H200. 6,000
+# updates are one pass over 96,000 of the 110,000 clips (decision 0042); the plan had 2,000 over 18,000 windows.
+steps = 6000
+batch = 4
+accumulate = 4
+
+[rates]
+adapter = 1e-4

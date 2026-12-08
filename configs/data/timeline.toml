@@ -1,0 +1,31 @@
+# The timing rules of a composed dialogue (docs/spec/03-data-pipeline.md, "Timeline rules"). Starting values.
+lead_in_s = [0.5, 2.0]  # silence before the first utterance
+tail_s = 0.5  # silence behind the last one
+
+[se_offset]  # frames from the end of the user's speech to SE: lowest, median, highest
+clear = [0, 2, 6]
+trailing = [3, 6, 12]
+
+[user_gap_s]  # from the end of the agent's speech to the next user utterance
+usual = [0.3, 1.5]
+long = [2.0, 4.0]
+long_prob = 0.05
+
+[thinking_pause]  # inside a user utterance that has a place for one
+prob = 0.20
+dur_s = [0.6, 2.5]
+
+[room_tone_dbfs]
+stage3b = [-75.0, -45.0]
+stage4a = [-78.0, -63.0]
+stage4b = [-78.0, -63.0]
+
+[barge_in]  # stage 4a: the user speaks over an answer, and the agent yields
+overlap_s = [0.8, 1.3]  # from the start of the user's speech to the cut
+
+[backchannel]  # stage 4b: the agent's in a monologue of the user, the user's over an answer
+gap_s = [0.2, 0.7]  # silence between two clauses of a monologue
+share = [0.4, 0.6]  # of the clause ends of a monologue have one of the agent
+after_s = [0.1, 0.5]  # from the end of the clause to the SE; from a phrase boundary of an answer to the user's
+user_prob = 0.30  # an answer of user_min_s or more has one of the user
+user_min_s = 3.0

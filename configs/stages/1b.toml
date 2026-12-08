@@ -1,0 +1,7 @@
+# Stage 1b, distillation of the original ear (docs/spec/04-thinker-training.md, "Stages"). The learning rate is constant.
+steps = 733
+batch = 8
+accumulate = 2
+
+[rates]
+adapter = 1e-4

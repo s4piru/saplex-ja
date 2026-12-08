@@ -128,7 +128,16 @@ the first token of every group, or `(None, None, reason)`.
 - No solution: the reason is `empty`, `token lag` or `token too early`; the caller re-synthesizes slower or
   drops the utterance.
 
-Weights and limits are starting values [Ext], tuned in M1 on real TTS timings.
+Weights and limits are starting values [Ext]. On the real timings of 189 replies they give no late token, no
+rejection and a group at 99.5% of the bunsetsu starts, so M1-06 left them as they are
+(`docs/reports/M1-06-units.md`).
+
+`saplex.datagen.streams.build_stream(utterance, timing, spec, cfg)` makes the stream of one turn from a
+`TokenTiming`: `real[i] = round(onset_i / 0.08) - LEAD`, `cand` from `bunsetsu_starts` and `morph_starts`,
+`sil_before` from `pauses`. A token with the onset of the token before it (the rest of a split character, of a
+word whose reading cannot be divided) wants the frame after that token, so the two can head a group without
+a late token (decision 0032). It returns `(label, fed, cls, stats)` with the SE of the turn on frame 0 and its SS
+on the last frame, or a `Rejection` with the reason of the planner or `alignment confidence`.
 
 For reports, `planner_stats(real, starts, firsts)`, with `starts` and `firsts` as returned by `plan_groups`, returns
 `{"late": {frames late: number of tokens}, "advance": {"p50", "p90", "p99", "max"}}`: `advance` holds
@@ -190,4 +199,4 @@ authors' groups are English words (1.3 word pieces per group); ours are bunsetsu
 | I9 | Empty input and a turn that would start before frame 1 are rejected with a reason |
 | I10 | After a barge-in cut the sequence is legal; the SS it places is at or after `max(c_f, u0_f + 2)` and not on a forced frame (a cut inside an `SS ... SE` silence places none) |
 | I11 | `[SS, SE, word, SS]` (no EPAD) is rejected by `replay` |
-| I12 | With the same legal samples, `Feed` and the upstream `EventFeed` (set up as the released engine does: `events_in_input=True`, silent before frame 1) hold the same state and feed the same token on every frame, and built timelines have no violation in the upstream `validate_stream` (marker `upstream`) |
+| I12 | With the same legal samples, `Feed` and the upstream `EventFeed` (set up as the released engine does: `events_in_input=True`, silent before frame 1) hold the same state and feed the same token on every frame, and built timelines have no violation in the upstream `validate_stream` (marker `upstream`: not in `make check`; CI runs it in a step of its own in the job `check`) |

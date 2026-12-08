@@ -11,7 +11,7 @@ class Utterance:
     display: str  # text as written
     reading: str  # kana reading, fixed at script time for numbers, counters, dates, names
     token_ids: list[int] | None  # agent only: IDs saved when the frozen thinker generated the reply
-    kind: str  # question | statement | trailing | short | backchannel | stop_phrase
+    kind: str  # question | statement | trailing | short | backchannel | stop_phrase | monologue
     voice: str  # voice id (designed voices only)
 
 
@@ -20,13 +20,14 @@ class TokenTiming:  # agent utterances
     onset_s: list[float]  # audio onset per token (tokens that cannot be separated share an onset)
     bunsetsu_starts: list[int]  # token indices, tier 1 candidates
     morph_starts: list[int]  # token indices, tier 2 candidates
+    pauses: list[int]  # token indices with a silence of 0.6 s or more before them
     confidence: float
 
 
 @dataclass
 class DialogueMeta:  # meta.json of one shard record
     id: str
-    split: str
+    split: str  # train | dev | sealed
     stage: list[str]
     seed: int
     frames: int
@@ -35,8 +36,8 @@ class DialogueMeta:  # meta.json of one shard record
     user_voice: str
     noise_dbfs: float
     events: list[dict]  # user_turn, agent_turn, barge_in, user_aizuchi, agent_backchannel
-    heard_tokens: dict  # per cut agent turn: fed count, heard count
-    gen: dict  # model, TTS, aligner and code revisions
+    heard_tokens: dict[str, list[int]]  # per cut agent turn: fed count, heard count
+    gen: dict[str, str]  # model, TTS, aligner and code revisions
     rights_id: str
 ```
 
@@ -44,9 +45,43 @@ Arrays per record: `user_codes.npy` int16 [T, 8], `agent_codes.npy` int16 [T, 8]
 `label.npy` int32 [T], `cls.npy` uint8 [T] (0 ignore, 1 PAD, 2 word piece, 3 pause, 4 SS, 5 SE).
 Records are packed as WebDataset tar shards. Audio is kept for 5% of records and for all evaluation records.
 
+`saplex.datagen.encode.encode` gives the two channels of a timeline to Mimi as one stream of two, in calls of
+10 s, and returns the codes of each. `saplex.datagen.shards.write_shard(records, path, tone)` writes the files
+of a record as `<id>.meta.json`, `<id>.<array>.npy` and `<id>.audio.flac` (channel 0 the user, channel 1 the
+agent) and refuses an array that has not `meta.frames` rows or a value outside its type. The first sample of a
+shard, `_tone`, is the tone test: the codes of `encode.tone()`, a rising note on the user's channel and nothing
+on the agent's, made by the code that encodes the records. `read_shard(path)` gives the records back and raises
+if the shard does not start with a tone test whose silent channel (one code of the first codebook in half of
+the frames or more) is the agent's.
+
+The three classes are `saplex.datagen.schema`. A record holds text, token IDs, times, counts and ids; audio and
+arrays stay in the files beside it. `to_json()` gives one line of JSON (ASCII, the fields in their order) and
+`from_json(text)` gives the record back, so a file of records has one line per record. A record is checked when
+it is made and again when it is written (an attribute that is no field is refused then too), and `from_json`
+accepts only records that `to_json` can write: the same fields, types and rules. Anything else raises
+`ValueError` with the class and the field: an unknown field, a missing field, a value of another type, a broken
+rule of the list below. Types are exact: a bool is no int, an int is no float (`1.0`, not `1`), a float is
+finite, a list is no tuple, the keys of a dict are strings, and a NumPy number is none of them (convert it first).
+
+- `Utterance`: `role` and `kind` are one of the values named. `token_ids` is a list for the agent and null for
+  the user.
+- `TokenTiming`: `onset_s` has one time per token of `Utterance.token_ids`, in seconds from the start of the
+  audio of the utterance; the times start at 0 or later and never go back. `bunsetsu_starts` and `morph_starts`
+  are the tier 1 and the tier 2 of `saplex.text.segment.candidates` (`02-stream-format.md`, "Group planning"):
+  rising token indices from 1, and no index in both. `pauses` are the tokens before which the aligner leaves
+  0.6 s or more without a word (`sil_before` of the planner), rising indices from 1. `confidence` is 0 to 1.
+- `DialogueMeta`: `split` is `train`, `dev` or `sealed`, the three sets of `06-evaluation.md`. `frames` is T, the
+  length of the arrays. `noise_dbfs` is the level of the room tone in dBFS. Every event is an object whose `type`
+  is one of the five names; its other keys belong to the timeline composer (frames end in `_f`; `design-plan.md`
+  section 5.7 shows them). `heard_tokens` has one item per agent turn that was cut: the index of the turn's
+  `agent_turn` in `events`, written as a decimal string, gives `[fed, heard]` with `0 <= heard <= fed`. `gen`
+  maps a name (`tts`, `aligner`, `code_rev`, ...) to a revision. `rights_id` is the `id` of a row of the rights
+  register.
+
 ## Text generation
 
-- User side: Gemma 4 31B with topic, persona and style prompts; spoken Japanese, no ASCII, kanji numerals.
+- User side: Gemma 4 31B with topic, persona and style prompts; spoken Japanese, no ASCII, kanji numerals. The
+  second LLM that the plan names for 30% of the user side (`design-plan.md` section 5.2) is not chosen yet.
 - Agent side: the **frozen Qwen3-Omni thinker itself** in text mode with the Japanese persona
   (`configs/persona_ja.txt`). Save the generated token IDs; never re-tokenize the reply.
 - Filters: 1 to 2 sentences and at most 60 tokens; allowed characters only; no lists, brackets or stage
@@ -56,17 +91,107 @@ Records are packed as WebDataset tar shards. Audio is kept for 5% of records and
   reading where it takes it for a symbol (それは〇です); the reading of such a number (ひゃくとおばん) is fixed
   at script time like that of every number (`docs/decisions/0015-zero-in-charset.md`).
 
+`saplex.datagen.filters.accept_reply(text, token_ids, spec)` applies the filter to one reply and returns
+`(kept, reason)`. `spec` is a `ReplySpec`: the ordinary tokens of the thinker by ID
+(`saplex.text.mask.token_bytes`) and the replies kept so far. A reply is compared with the rules in this order,
+and `reason` names the first one it breaks (empty if it breaks none):
+
+| Reason | Rule |
+|---|---|
+| `special_token` | every ID is an ordinary token: the end of the turn is stripped before the reply is saved, and no other chat special token and no row of the LM head without a token is among the IDs |
+| `tokens` | at most 60 IDs |
+| `token_ids` | the bytes of the IDs are the UTF-8 of the text: nothing was tokenized again or normalized, and the last ID leaves no character open |
+| `list_or_bracket` | no line starts with a list marker (a bullet, or a number with a stop) and the text has no bracket; 「」 are quotation marks of the allowed set. A stage direction is caught here by its brackets or below by its characters |
+| `characters` | allowed characters only (`saplex.text.charset`), and kana wherever there is kanji: Chinese text can be written with allowed characters alone |
+| `sentences` | 1 or 2 sentences, counted as the parts between 。！？ that have more than punctuation |
+| `duplicate` | not the text of a kept reply, both as `saplex.text.cer.normalize` gives them |
+| `opening` | at most 3 kept replies start with the same 12 IDs. The plan gives the 12 and no count: 3 is a starting value |
+
+`accept_reply` counts nothing. `keep_reply(text, token_ids, spec)` counts a reply once it is kept, so a reply
+that is dropped after the filter (for its reading) does not count against the two rules on duplicates.
+
+### Scripts
+
+`saplex.datagen.textgen` writes the scripts; `scripts/generate_text.py` runs it on one GPU that holds both models
+(`docs/decisions/0028-text-generation-job.md`, measured in `docs/reports/M1-02-textgen.md`).
+
+- A script is one dialogue: 4 to 8 exchanges, the user first. Its role, its topic, its register and the kind of
+  each user utterance are drawn from the lists of `saplex.datagen.prompts` with the seed of the run and the number
+  of the script: question 45%, statement 25%, trailing 15%, short 15%, and no short reaction as the opening.
+  Every Japanese text that a model is shown is in `prompts`, and none shows a character that an utterance may
+  not have (a model copies the spelling it sees).
+- **Script family.** The id of a script family is `<run id>-<number of the script in its run, four digits>`, for
+  example `20261204T010203Z-0007`. The script as it was written is the family; a variant that is derived from
+  its text keeps the id (`check_splits` below compares it): a dialogue of stage 4a keeps the family of the
+  dialogue it was made from ("Barge-in on the data side").
+- **User.** `google/gemma-4-31B-it`, sampled as its model card says (temperature 1.0, top-p 0.95, top-k 64), with
+  thinking off and at most 96 new tokens. The system message gives the role, the topic and the register; the user
+  message gives the dialogue so far and the kind of the next utterance. An utterance is kept unless it did not
+  end within the limit (`cut`), is empty (`empty`) or has a character outside the allowed set (`characters`: a
+  letter, a digit, a bracket, a line break).
+- **Agent.** The frozen thinker under the persona, with the whole dialogue so far as its prompt. An earlier reply
+  enters the prompt as the IDs that were saved for it. Sampling: temperature 0.7, top-p 0.9, no top-k (the value
+  0, because the library would otherwise keep the 50 most likely IDs), the content mask on, at most 61 new tokens
+  (a reply that has not ended by then breaks the rule `tokens`). The saved IDs are the row before `<|im_end|>`;
+  the text is the bytes of these IDs, and the job stops if the tokenizer decodes them to anything else.
+- **Readings.** `saplex.datagen.readings.spans` finds, with the dictionary, the parts of an utterance that the
+  dictionary misreads: the runs of numerals with their counters (so also dates and times) and the proper names
+  with the nouns and suffixes that follow them. Gemma is asked, without sampling, how each is read in its
+  sentence, one line `<span>：<kana>` per span. The answer is used only if it has exactly these lines in their
+  order and every reading is kana with a plausible length (between half and twice plus two of the morae of the
+  dictionary's reading; the lower bound leaves out the two morae of レー that the dictionary gives each 〇, so
+  that 一〇〇〇円 may be センエン). `Utterance.reading` is the reading of the dictionary with these readings in their
+  places, in katakana, long vowels as the dictionary gives them. An utterance is not kept (`reading`) if the
+  answer cannot be used, if a 〇 stands outside every span, or if a word is left without kana. No program
+  checks that a reading is the right one: the job writes every span with the generator's reading and the
+  dictionary's to `readings.jsonl` for a reader.
+- An utterance that is not kept is written again, 5 times in all; a script that still has none ends unfinished
+  and is not written. A reply counts against the rules `duplicate` and `opening` over the whole run.
+- **Fields.** `Utterance.voice` is the empty string until the synthesis (M1-04) gives the utterance a voice.
+  `kind` of a user utterance is the kind that was drawn for it (what the simulator was asked for; nothing checks
+  that it wrote that). `kind` of a reply is `question` if it ends with ？ and `statement` otherwise.
+  `backchannel` is written by the timeline composer, not here; `stop_phrase` comes with the dialogues of
+  stage 4a and `monologue` with `--monologues` (stage 4b, "Backchannels").
+- **Seeds.** Every call of `generate` has its own seed, `1000000 * <seed of the run> + <number of the call>`,
+  recorded with its step and its rows. Rows of one batch influence each other's sampling, so a run is repeated
+  only as a whole, on the same GPU and versions.
+- **Files** on the volume of the runs, below `/runs/M1-02/<run id>/`: `attempt` (the marker),
+  `scripts/<family>.jsonl` (one `Utterance` a line, user and agent in turn), `readings.jsonl`, `result.json` (the
+  numbers of the report, the revisions of both models and of the code, the versions, the sampling) and
+  `record.json` (every script as drawn, every call with its seed, every utterance that was not kept with its
+  reason).
+
+## Voices and synthesis
+
+- **Engine** (decision 0029): Qwen3-TTS, `VoiceDesign` for the one reference clip of a voice, `Base` for every
+  other clip. The agent is cloned from its speaker embedding alone, a user voice continues its reference.
+- **Registry**: `configs/voices.jsonl`, one `Voice` a line (`saplex.datagen.voices`): `id` (`a` or `u` and three
+  digits), `description` (what `VoiceDesign` was asked for), `seed`, `text` and `clip` (the reference clip on the
+  volume `saplex-runs`). A preset speaker of the engine cannot be registered.
+- **Text given to the engine**: the display text with every span whose reading the script fixed written in
+  hiragana (`voices.spoken`). An utterance with a thinking pause is synthesized whole; the timeline cuts it.
+- **Backchannel bank**: `configs/backchannels.json`, `{role: {item: [clip, ...]}}` with the clips that the
+  recognizer heard as written: 20 items for the agent, 15 for the users.
+- `scripts/tts_bakeoff.py::bank` makes all of them in one run (`saplex.cloud.voice_bank`); nobody listened.
+
 ## Alignment and token onsets
 
 1. Word-level times from Qwen3-ForcedAligner (Japanese is segmented internally with nagisa; the caller
-   cannot choose units) [Code].
-2. Phone-level times from the Montreal Forced Aligner (`japanese_mfa`) for timing inside words.
+   cannot choose units; punctuation is left out; times lie on a grid of 80 ms) [Code]: `saplex.align.aligner`.
+2. Inside a word the time runs evenly over its morae. The Montreal Forced Aligner (`japanese_mfa`) of the plan
+   is not used: its terms are not confirmed (decision 0031).
 3. Keep the mapping spelling <-> reading <-> morphemes <-> tokens as many-to-many spans
-   (`一人` reads `ひとり`, `20日` reads `はつか`). A token's onset is the onset of the reading interval that
-   corresponds to its character span. Tokens that split one character, or that fall inside a word whose
-   reading cannot be divided, share one onset.
-4. Agreement of group onsets between the two aligners within +-1 frame must be >= 90%; low-confidence
-   utterances are rejected.
+   (`一人` reads `ひとり`, `20日` reads `はつか`): `saplex.align.mapping.token_onsets`. The text is cut into
+   pieces that have a place on the axis of the morae of the reading: each kana at the two ends of a morpheme
+   that its reading spells out, the rest of the morpheme as one piece, and a span with a fixed reading as one
+   piece. A token's onset is the time of the piece in which its first character lies. Tokens that split one
+   character, or that fall inside a piece, share one onset. A token without a spoken character starts where
+   the word before it ends.
+4. `confidence` is the share of the morae that lie in a word the aligner returned; low-confidence utterances
+   are rejected. The check of the timing is a second hearing by the same aligner, given the reading in
+   hiragana with a comma between two bunsetsu: the onsets of the group heads (first token, bunsetsu starts) of
+   the two hearings must agree within +-1 frame for >= 90% (`mapping.agreement`,
+   `docs/reports/M1-05-alignment.md`).
 
 ## Timeline rules (two channels, 24 kHz)
 
@@ -77,24 +202,77 @@ Records are packed as WebDataset tar shards. Audio is kept for 5% of records and
 | Next user turn | 0.3 to 1.5 s after the agent's audio ends; 5% long gaps of 2 to 4 s |
 | Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form; synthesize the whole utterance once, then cut and insert silence |
 | Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap |
-| Short stop phrase | 15% of barge-ins are under 1 s ("ちょっと待って") |
-| User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged |
-| Minimal pairs | 15% of 4a: same opening, different continuation ("うん" versus "うん、待って、...") |
-| Agent backchannel (4b) | on 20 to 40 s user monologues, 0.1 to 0.5 s after 40 to 60% of clause ends; SE, EPAD, 1 to 2 tokens, SS |
+| Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01) |
+| User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged (in the records of 4b) |
+| Minimal pairs | 15% of 4a: same opening, different continuation ("うん" versus "うん、待って、..."); not built as pairs (decision 0059) |
+| Agent backchannel (4b) | on 20 to 40 s user monologues, the SE 0.1 to 0.5 s after 40 to 60% of clause ends; SE, EPAD, 1 to 2 tokens, SS |
 | Room tone | 3b: -75 to -45 dBFS; 4a/4b: -78 to -63 dBFS, colored noise |
+
+`saplex.datagen.timeline.compose(dialogue, rng, cfg, spec, tone, bank)` lays the turns of a dialogue (user and agent
+in turn) on the two channels and the frames: the lead-in, a thinking pause where a user utterance has a place
+for one, SE `se_offset` frames behind the frame in which the user's speech ends, the agent's clip where the
+stream of its turn says (the turn moves as a whole), the next user utterance behind the end of the agent's
+speech, and the room tone of the stage `tone` on the user's channel. It returns a `Timeline`: the two channels
+(`frames` x 1,920 samples), `label`, `fed`, `cls`, the events, the level of the room tone and `heard`, the
+`heard_tokens` of the record. `cfg` is the table of `configs/data/timeline.toml` (TOML, read with the standard
+library; decision 0033). The barge-in of 4a and the backchannels of 4b (`bank`: their clips) have the next two
+sections.
 
 ## Barge-in on the data side
 
-1. Fix the audio facts first: user start `u0`, cut time `c`. Move `c` to a group boundary if one lies in range;
-   then the tokens fed equal the tokens heard.
-2. `rows, kept_tokens, ss_frame = cut_for_barge_in(rows, u0_f, c_f, spec)` with `c_f = round(c / 0.08) - LEAD`
-   (the three values are described in `02-stream-format.md`).
-3. Cut the agent's audio with a 30 ms fade at `(ss_frame + LEAD) x 0.08`. Tokens fed but not fully voiced are
-   recorded as not heard; drop examples with more than 2.
-4. Zero tokens kept: no agent audio in that turn. User starts before SE: not a barge-in, inject nothing.
-5. An LLM judges whether the next user utterance and later answers are consistent with the history **as
-   heard**. If not, regenerate from that point and re-synthesize only those turns.
-6. Controls (no cut) go through the same cut-and-fade processing so that artifacts do not reveal the label.
+As built (decision 0058): the text side plans, the audio side cuts, in `saplex.datagen.barge_in`.
+
+1. **Plan, in the text** (`textgen.dialogues` with a seed, `generate_text.py::generate --source <text run>`).
+   The dialogues of a text run are taken with all their turns. The user speaks over 35% of the answers that
+   have an utterance behind them: the user starts at 35 to 70% of the tokens of the answer and the agent says
+   5 tokens more (about 1 s); the count ends on a whole character and leaves at least 3 tokens unsaid, else
+   nobody speaks over that answer. `heard.json` of the run has `{family: {index of the reply: tokens heard}}`.
+2. **Judge.** 15% of these barge-ins are a stop phrase ("ちょっと待って", kind `stop_phrase`) and are written
+   again unjudged. For the others Gemma reads the dialogue as heard (the reply ends in "…" at its last token
+   heard) and what follows, and answers whether that fits. If it does, the turns stay. If not, the dialogue is
+   written again from the user's next utterance: the simulator is told that it speaks over the reply, and the
+   thinker answers the dialogue as heard, with the ids of the cut reply up to its last token heard. A reply is
+   saved whole: the audio is cut.
+3. **Audio facts** (`barge_in.place`). The whole dialogue is spoken as stage 4a (`records --stage 4a`). The
+   cut time `c` is the sound of the first token of the first group at or behind the planned tokens, so that
+   the tokens fed are the tokens heard; a group behind an `SS ... SE` silence is no place to yield. The user
+   starts at `u0 = c` minus 0.8 to 1.3 s (`barge_in.overlap_s` of the table).
+4. **Cut** (`barge_in.cut`). `rows, kept_tokens, ss_frame = cut_for_barge_in(rows, u0_f, c_f, spec)` with
+   `c_f = round(c / 0.08) - LEAD`; the agent's clip ends at `(ss_frame + LEAD) x 0.08` in a fade of 30 ms. A
+   token is heard if the sound behind it starts no later than the clip ends (half a frame is allowed for the
+   frame of the cut). More than 2 tokens fed and not heard, a user who starts before the SE, or a turn that
+   ends before the cut: no barge-in.
+5. **Events.** The `agent_turn` has `yielded: true` and the tokens fed; a `barge_in` event behind it has
+   `user_f` and `cut_f`; `heard_tokens` has `[fed, heard]`. The next SE is at least 2 frames behind the SS.
+   Where no barge-in can be made the answer is said to its end and the dialogue ends with it: what follows was
+   written for the answer as heard.
+6. Controls (no cut) go through the same `barge_in.cut`: every agent clip ends in the same fade, so that
+   artifacts do not reveal the label.
+
+## Backchannels
+
+As built (decision 0059), in `saplex.datagen.backchannel`; the clips are those of the backchannel bank.
+
+1. **Text** (`generate_text.py::generate --monologues N`). A script is one ordinary exchange, then an utterance
+   of the user of the kind `monologue` (110 to 240 characters in four sentences or more, 20 to 40 s said; else
+   the reason `length`) and the reply of the thinker; a reply to a monologue that opens the dialogue is too long
+   six times in seven. `result.json` has under `backchannels` the ids of the agent's items that the thinker
+   writes in one or two tokens.
+2. **Clips** (`records --stage 4b --variants 3`). `voice_bank.lines` gives a row for each sentence of a
+   monologue (ids `NNNN-TT.KK`): each is said, heard and gated as a clip of its own. `records.monologue` puts
+   their speech one after the other into one user turn with `ends`, the seconds at which they end.
+3. **Monologue** (`backchannel.spread`, `backchannel.lay`). The composer puts 0.2 to 0.7 s of silence behind
+   every sentence but the last; the `user_turn` event has `clauses`, the frames in which they end. 40 to 60% of
+   them have a backchannel of the agent: the SE 0.1 to 0.5 s behind the end, EPAD, the one or two tokens, SS,
+   and the clip from five frames behind the SE on (0.5 to 0.9 s behind the clause). One sounds no earlier than
+   1 s behind the end of the one before it and ends two frames before the frame in which the monologue ends,
+   never in the agent's own turn. Event `agent_backchannel`: `se_f`, `ss_f`, `item`.
+4. **Answer** (`backchannel.over`). With probability 0.30 the user says a backchannel in the user's own voice
+   over an answer of 3 s or more that nobody speaks over: 0.1 to 0.5 s behind the start of a group of the
+   answer, not in the first or the last second of its speech. The streams do not change. Event `user_aizuchi`:
+   `start_f`, `end_f`, `item`.
+5. **Variants.** A dialogue is composed `--variants` times with other seeds (silences, places, items, room
+   tone): `d4b-00NNNN` is the parent, `d4b-00NNNN-v1` and `-v2` are its variants, in its family and its split.
 
 ## Quality gates
 
@@ -102,14 +280,90 @@ Records are packed as WebDataset tar shards. Audio is kept for 5% of records and
 |---|---|---|
 | Grammar: `replay` on every record | 0 violations | drop, fix the cause |
 | Tokens more than 1 frame late | <= 1% over the dataset | revisit planner weights |
-| Agent kana CER (ASR round trip) | <= 0.10; also log the error from kana-direct recognition | re-synthesize, drop after 3 tries |
-| User kana CER | <= 0.20; not applied to items under 1 s (judge by length, level, allowed word) | same |
+| Agent kana CER (ASR round trip) | <= 0.10; digits of the transcript are read as the number they write. The error of a recognizer that writes kana is not logged: no confirmed one does (decision 0035) | re-synthesize with the next seed, drop after 3 tries |
+| User kana CER | <= 0.20; a clip under 1 s is judged by its word instead (heard as written, long vowels aside) and its level (-40 dBFS or more) | same |
+| Whole clip | the synthesis did not run to its cap; 0.1 s a mora or more; the last three kana heard | same |
+| Speech energy before the first word | under -45 dBFS up to 80 ms before the word | same |
 | Audio length versus frame count | within 2 frames | drop |
-| Speech energy before the first word | none | drop |
 | Split leakage (speaker, script family, parent dialogue) | 0 | regenerate |
 | Channel order and decoding | tone test passes; no U+FFFD | drop |
-| Rejection rate by kind and by voice | no kind or voice far above the rest; overall <= 5%, any slice <= 10% | fix before scaling |
+| Rejection rate by kind and by voice | no kind or voice far above the rest; overall <= 5%, any slice of 20 utterances or more <= 10% | fix before scaling |
 
-Filtering ASR and evaluation ASR are different systems. Splits are by group (speaker including synthetic
-voice id, script family, augmentation parent, session), enforced in CI on the manifest.
-A rights register has one row per asset: training, hosted inference, public playback, weight release.
+Filtering ASR and evaluation ASR are different systems.
+
+`saplex.datagen.quality` has the gates: `check_clip` for the numbers of a clip (the three CER rows, the whole
+clip, the energy), `check_record` for a record (grammar, length, and its tokens must spell UTF-8) and
+`check_set` for a set (late tokens, counted by `tokens` and `late` of every `agent_turn` event; leaks, by
+`manifest.check_splits`; rejection rates). Each returns its findings, none if the gate passes. The tone test is
+`shards.read_shard`. `scripts/quality_report.py` prints the tables of a run from its `records.json`; several
+runs are one set, whose gates it judges over all of them.
+
+## Sets of M1
+
+`scripts/tts_bakeoff.py::records` makes every set from a folder of scripts; a record is named `d<first stage>-<number
+of its script>` and lists the stages that train on it (`--stage`).
+
+| Set | Scripts | Records |
+|---|---|---|
+| Dialogues, `3b` | `generate_text.py::generate`: 4 to 8 exchanges | one user voice a dialogue |
+| Single turns, `1b,2,3a` | `generate --single`: one question and the thinker's answer | `--each 23`: 23 questions after one another for a user voice. Stage 1b takes the question's audio and the ids of the answer as the teacher's answer, stages 2 and 3a the whole record (`docs/decisions/0036-single-turn-set.md`) |
+| Coverage sentences, `talker` | `make_coverage.py::text`: 8 sentences a script, the agent alone | before every sentence a user's turn of 0.5 s in which nobody speaks; a sentence that fails its gates is left out and the rest of its script stays |
+
+The user voices take the dialogues in the order of the registry and begin again after the last one. The number of
+the user voice gives the split (`voices.split`): below `u180` train, `u180` to `u189` dev, `u190` and above sealed,
+which are 157, 10 and 33 of the 200 voices (`docs/decisions/0039-splits-as-built.md`). A record without a user's speech has the voice that its number gives it, for its split alone.
+
+## Manifest and rights register
+
+`saplex.datagen.manifest` has the two rows. Both are records like the three above: one line of JSON per row, the
+same checks, the same errors.
+
+```python
+@dataclass
+class Entry:  # one row of the manifest: one record of a shard
+    id: str  # DialogueMeta.id
+    split: str  # train | dev | sealed
+    speaker: str  # the user side: the id of a designed voice or the speaker of a recording
+    family: str  # script family
+    parent: str | None  # the id of the dialogue that this record is a variant of
+
+
+@dataclass
+class Rights:  # one row of the rights register: one asset
+    id: str  # what DialogueMeta.rights_id names
+    source: str  # where the asset comes from: a corpus and its release, or the models that generated it
+    license: str
+    terms: str  # what the distributor asks beyond the license; empty if nothing
+    training: bool
+    hosted_inference: bool
+    public_playback: bool
+    weight_release: bool
+```
+
+Splits are by group: no speaker, no script family and no parent has records in two splits.
+
+- **Speaker**: who is heard on the user channel, a designed voice (its voice id) or the speaker of a recording;
+  the id of a designed voice gives the split ("Sets of M1").
+  The voice of the agent is no group: it is the one voice of the product (two at most) and speaks in every split
+  (`docs/decisions/0026-split-groups.md`).
+- **Script family**: the scripts that share written text: a script, the minimal pairs with its opening, the
+  continuations regenerated after a barge-in, the single-turn items cut from it. The text generation gives every
+  script its family id.
+- **Parent**: the dialogue that a record is a variant of (the same dialogue with other noise, with a barge-in,
+  with a backchannel, or a window cut from it). It is always the dialogue that is no variant itself, and that
+  dialogue has `null`.
+- A recording session becomes the fourth group when the first recordings enter a manifest; generated data has
+  none.
+
+`check_splits(manifest)` takes the entries and returns one line per problem, an empty list if there is none
+(as `saplex.locks.verify`). A leak names the group, the splits and the first record of the group in each:
+`speaker u001: in dev (d3b-000007), train (d3b-000001)`. A parent that is a variant itself is a problem too
+(`parent d4a-000001: is a variant itself, named by d4b-000007`), because its own parent would not be compared.
+The rule is enforced in CI on the manifest: a manifest that the repository holds is checked with `check_splits`
+by a test, and the task that commits the first one adds that test; until then CI tests the function. The job
+that writes a manifest calls it too and stops on a line (the gate "Split leakage").
+
+The rights register has one row per asset. A row says yes or no to each of the four uses: training, hosted
+inference, public playback, weight release. An asset without an answer to one of them has no row, and no record
+can name it. The answers come from the terms of `08-costs-licenses-risks.md`; the register gets its first row
+with the first generated asset.

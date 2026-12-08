@@ -18,23 +18,23 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M0-11 | Format diagnosis on the released model | M0-10, M0-05 | done | #53 |
 | M0-12 | Japanese behavior of the frozen model | M0-09, M0-06 | done | #42 |
 | M0-13 | Talker weight transplant audit | M0-09 | done | #38 |
-| M0-14 | M0 gate review | M0-05, M0-07, M0-11, M0-12, M0-13 | todo | |
-| M1-01 | Data schemas and manifest | M0-14 | todo | |
-| M1-02 | Text generation with saved token IDs | M1-01 | todo | |
-| M1-03 | TTS bake-off | M1-01 | todo | |
-| M1-04 | TTS synthesis and voice bank | M1-03 | todo | |
-| M1-05 | Alignment and token onsets | M1-04, M0-06 | todo | |
-| M1-06 | Stream building on real timings | M1-05, M0-04 | todo | |
-| M1-07 | Timeline composer | M1-06 | todo | |
-| M1-08 | Mimi encoding, shards and reader | M1-07 | todo | |
-| M1-09 | Quality gates | M1-08 | todo | |
-| M1-10 | Single-turn sets and coverage sentences | M1-09 | todo | |
-| M1-11 | Pilot dialogues | M1-09 | todo | |
+| M0-14 | M0 gate review | M0-05, M0-07, M0-11, M0-12, M0-13 | done | #54 |
+| M1-01 | Data schemas and manifest | M0-14 | done | #58 |
+| M1-02 | Text generation with saved token IDs | M1-01 | done | #60 |
+| M1-03 | TTS bake-off | M1-01 | done | #61 |
+| M1-04 | TTS synthesis and voice bank | M1-03 | done | #63 |
+| M1-05 | Alignment and token onsets | M1-04, M0-06 | done | #66 |
+| M1-06 | Stream building on real timings | M1-05, M0-04 | done | #68 |
+| M1-07 | Timeline composer | M1-06 | done | #70 |
+| M1-08 | Mimi encoding, shards and reader | M1-07 | done | #72 |
+| M1-09 | Quality gates | M1-08 | done | #79 |
+| M1-10 | Single-turn sets and coverage sentences | M1-09 | done | #83 |
+| M1-11 | Pilot dialogues | M1-09 | done | #84 |
 | M1-12 | Talker model | M0-13 | done | #44 |
-| M1-13 | Talker training loop | M1-12, M1-08 | todo | |
-| M1-14 | Talker v0 runs | M1-13, M1-10, M1-11 | todo | |
-| M1-15 | Listening viewer | M1-08 | todo | |
-| M1-16 | M1 gate review | M1-14 | todo | |
+| M1-13 | Talker training loop | M1-12, M1-08 | done | #78 |
+| M1-14 | Talker v0 runs | M1-13, M1-10, M1-11 | done | #87 |
+| M1-15 | Listening viewer | M1-08 | done | #76 |
+| M1-16 | M1 gate review | M1-14 | done | #89 |
 | M1b-01 | Engine interface and fake engine | M0-01 | done | #25 |
 | M1b-02 | LLM-jp-Moshi engine and offline replay | M1b-01, M0-09 | done | #40 |
 | M1b-03 | Wire protocol and relay | M1b-01 | done | #33 |
@@ -43,24 +43,24 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1b-06 | Web client | M1b-03 | waiting | #37 |
 | M1b-07 | Latency and billing measurement | M1b-05, M1b-06 | todo | |
 | M1b-08 | M1b gate review and optional soft launch | M1b-07 | todo | |
-| M2-01 | Thinker wrapper | M1-16 | todo | |
-| M2-02 | Stage 1-2 datasets and losses | M2-01 | todo | |
-| M2-03 | Thinker trainer and checks | M2-02, M1-13 | todo | |
-| M2-04 | Production data generation | M1-16 | todo | |
-| M2-05 | Stage 1a and 1b runs | M2-03, M1-10 | todo | |
-| M2-06 | Stage 2 run | M2-05 | todo | |
-| M2-07 | Paper engine adapter (offline) | M2-06, M1-14, M1b-01 | todo | |
-| M2-08 | M2 gate review | M2-07 | todo | |
-| M3-01 | Two-channel collator and Eq. 9 loss | M2-08 | todo | |
-| M3-02 | Stage 3a run | M3-01 | todo | |
-| M3-03 | Stage 3b run | M3-02, M2-04 | todo | |
-| M3-04 | Evaluator part 1 (E1, E3, E7) | M2-07 | todo | |
-| M3-05 | M3 gate review | M3-03, M3-04 | todo | |
-| M4-01 | Barge-in injection with heard-history consistency | M3-05 | todo | |
-| M4-02 | Backchannel data | M4-01 | todo | |
+| M2-01 | Thinker wrapper | M1-16 | done | #91 |
+| M2-02 | Stage 1-2 datasets and losses | M2-01 | done | #93 |
+| M2-03 | Thinker trainer and checks | M2-02, M1-13 | done | #95 |
+| M2-04 | Production data generation | M1-16 | done | #96 |
+| M2-05 | Stage 1a and 1b runs | M2-03, M1-10 | done | #98 |
+| M2-06 | Stage 2 run | M2-05 | done | #100 |
+| M2-07 | Paper engine adapter (offline) | M2-06, M1-14, M1b-01 | done | #102 |
+| M2-08 | M2 gate review | M2-07 | done | #104 |
+| M3-01 | Two-channel collator and Eq. 9 loss | M2-08 | done | #106 |
+| M3-02 | Stage 3a run | M3-01 | done | #108 |
+| M3-03 | Stage 3b run | M3-02, M2-04 | done | #113 |
+| M3-04 | Evaluator part 1 (E1, E3, E7) | M2-07 | done | #110 |
+| M3-05 | M3 gate review | M3-03, M3-04 | done | #117 |
+| M4-01 | Barge-in injection with heard-history consistency | M3-05 | done | #120 |
+| M4-02 | Backchannel data | M4-01 | done | #121 |
 | M4-03 | Stage 4a and 4b runs | M4-02 | todo | |
-| M4-04 | Evaluator part 2 (E2, E4, E5) | M3-04 | todo | |
-| M4-05 | Talker v1 | M2-04, M1-14 | todo | |
+| M4-04 | Evaluator part 2 (E2, E4, E5) | M3-04 | done | #112 |
+| M4-05 | Talker v1 | M2-04, M1-14 | done | #123 |
 | M4-06 | M4 gate review | M4-03, M4-04, M4-05 | todo | |
 | M5-01 | Evaluation sets and registry | M4-06 | todo | |
 | M5-02 | Full evaluation and baselines | M5-01 | todo | |

@@ -432,3 +432,27 @@ def test_download_keeps_no_clip_when_the_deadline_passes_during_the_fetch(job, m
         commonvoice.download("run-1", 100.0, KEY, lambda: None)
     assert len(job.requests) == 2
     assert not (tmp_path / "data" / "common-voice-27.0-ja" / "clips").exists()
+
+
+def test_windows_take_each_free_clip_once_and_none_of_a_held_out_speaker():
+    validated = [
+        {"client_id": f"s{n % 7}", "path": f"common_voice_ja_{n}.mp3", "sentence": f"文{n}。"} for n in range(70)
+    ] + [{"client_id": "s1", "path": "other.mp3", "sentence": "x"}]
+    durations = {row["path"]: 4000 + 100 * n for n, row in enumerate(validated)} | {"common_voice_ja_3.mp3": 12_001}
+    del durations["common_voice_ja_10.mp3"]  # a clip without a duration is left out
+    held = [{"client_id": "s0"}, {"client_id": "s6"}]
+    made = commonvoice.windows(validated, held, durations, 100, 4, "seed")
+    paths = [clip["path"] for window in made for clip in window]
+    free = {f"common_voice_ja_{n}.mp3" for n in range(70) if n % 7 not in (0, 6)} - {
+        "common_voice_ja_3.mp3",
+        "common_voice_ja_10.mp3",
+    }
+    assert set(paths) == free and len(paths) == len(free)
+    assert {len(window) for window in made} == {1, 2, 3, 4} and all(
+        set(clip) == {"path", "sentence"} for clip in made[0]
+    )
+    assert made == commonvoice.windows(validated, held, durations, 100, 4, "seed")
+    assert made != commonvoice.windows(validated, held, durations, 100, 4, "other")
+    assert commonvoice.windows(validated, held, durations, 5, 4, "seed") == made[:5]
+    long = commonvoice.windows(validated, [], dict.fromkeys(durations, 11_000), 100, 12, "seed")
+    assert max(map(len, long)) == 5  # 60 s at most

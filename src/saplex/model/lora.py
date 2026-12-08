@@ -1,0 +1,44 @@
+"""LoRA on the attention projections of the frozen thinker (docs/spec/04-thinker-training.md, "Components").
+
+The module tree is the authors': a wrapped projection keeps the frozen layer as `base` and adds `A` and `B`, so the
+names of the trained weights are the ones their checkpoint has.
+
+Needs torch.
+"""
+
+import math
+
+from torch import nn
+
+RANK, ALPHA, DROPOUT = 16, 32, 0.05
+TARGETS = ("q_proj", "k_proj", "v_proj", "o_proj")
+
+
+class LoRALinear(nn.Module):
+    """The frozen linear layer `base` plus `ALPHA / RANK * B(A(x))`, with dropout before `A` in training. `B`
+    starts at zero, so a new module computes what `base` does."""
+
+    def __init__(self, base):
+        super().__init__()
+        self.base = base.requires_grad_(False)
+        self.A = nn.Linear(base.in_features, RANK, bias=False, device=base.weight.device)
+        self.B = nn.Linear(RANK, base.out_features, bias=False, device=base.weight.device)
+        nn.init.kaiming_uniform_(self.A.weight, a=math.sqrt(5))
+        nn.init.zeros_(self.B.weight)
+        self.drop = nn.Dropout(DROPOUT)
+
+    def forward(self, x):
+        return self.base(x) + ALPHA / RANK * self.B(self.drop(self.A(x)))
+
+
+def inject(root) -> int:
+    """Wrap every linear layer below `root` whose name is one of TARGETS, and return how many there were."""
+    found = [
+        (module, name)
+        for module in list(root.modules())
+        for name, child in module.named_children()
+        if name in TARGETS and isinstance(child, nn.Linear)
+    ]
+    for module, name in found:
+        setattr(module, name, LoRALinear(getattr(module, name)))
+    return len(found)

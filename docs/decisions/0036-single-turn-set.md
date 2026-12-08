@@ -1,0 +1,7 @@
+# 0036 One single-turn set for stages 1b, 2 and 3a; splits by the number of the user voice (M1-10)
+
+Decided by the coding agent as the owner would (CLAUDE.md, standing delegation). No human listened.
+
+- **Choice:** one set of single-turn records (a spoken question, the agent's spoken answer) serves stage 1b (all of it; the teacher's answer is the answer that the frozen thinker wrote to the text of the question, with its ids) and stages 2 and 3a (the first 3,000 records of the train split). `scripts/make_single_turn.py` is not added: `generate_text.py::generate --single` and `tts_bakeoff.py::records --each 23 --stage 1b,2,3a` make the set. User voices `u180` to `u189` are dev and `u190` to `u199` sealed in every set (`saplex.datagen.voices.split`).
+- **Reason:** the loss of 1b compares teacher and student at the positions of an answer, and both read that answer as given; an answer written to the text needs no second run of the thinker over the audio and passes the same filters as every reply. One set halves the synthesis of the questions (plan: 4,000 and 3,000 apart). The split has to be fixed before the first record that is not train, and 20 voices give dev and sealed 5% each.
+- **Undo:** have the thinker answer the audio through its own ear in M2-05 and replace `fed`/`label` of the records (the agreement check of that task compares the two ears on 200 questions anyway); change `DEV` and `SEALED` in `voices.py` before any other set is made, or the sets leak.

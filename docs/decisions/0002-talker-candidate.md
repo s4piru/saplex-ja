@@ -1,0 +1,8 @@
+# 0002 Talker v0 is candidate D after 500 + 6,000 steps (M1-14)
+
+Decided by the coding agent as the owner would (CLAUDE.md, standing delegation). No human listened.
+
+- **Choice:** candidate D (all 32 layers frozen, LoRA of rank 16, the two projections, the control rows), trained for 500 warm-up and 6,000 main steps on the train split of the pilot dialogues, the single turns and the coverage sentences (53.1 hours); run `M1-14/20261205T163435Z` on the volume of the runs. A is the second choice and the fallback of risk R15.
+- **Reason:** on the held-out pilot dialogues the kana CER of what Qwen3-ASR hears is 11.2% for D (gate of M1: 15%; 24.3% after 1,000 steps, so the curve still falls) and 25.5% for A after the same steps; B and C are above 94% after 1,000 steps, where A has 72.2%. No turn is silent and a turn starts 3 frames after its first token for every candidate (`docs/reports/M1-14-talker-v0.md`). The kana-direct error was not measured (decision 0035), and the recognizer and the dictionary read both sides, so a misreading that is written with the right kanji is not counted.
+- **What D costs:** a step of 14.5 ms and 17.9 GB, against 7.2 ms and 7.1 GB for A. D misses the frame budget of the gate of M6 (2.3 to 8.0 ms) as M0-13 said it would; M2-07 measures the pair with the thinker (decisions 0018 and 0019).
+- **Undo:** train A on the production data of M2-04 in M4-05 (`train_talker.py::train --candidate A`), where it has the data that it lacks here, and choose again on the same dev set with `::evaluate`; every engine reads the candidate from the `result.json` of its run.

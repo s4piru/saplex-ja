@@ -21,8 +21,8 @@ HF_HOME = f"{MOUNT}/huggingface"  # a job that loads a model sets HF_HOME to thi
 RUNS = "saplex-runs"
 RUNS_MOUNT = "/runs"
 
-# Model repository -> pinned commit, read from the Hugging Face API on 2026-12-02. The owner confirmed the terms of
-# every one of them; nothing else is downloaded.
+# Model repository -> pinned commit, read from the Hugging Face API on 2026-12-02 (Gemma: on 2026-12-03). The owner
+# confirmed the terms of every one of them; nothing else is downloaded.
 MODELS = {
     "Qwen/Qwen3-Omni-30B-A3B-Instruct": "26291f793822fb6be9555850f06dfe95f2d7e695",
     "kyutai/moshiko-pytorch-bf16": "2bfc9ae6e89079a5cc7ed2a68436010d91a3d289",
@@ -34,6 +34,8 @@ MODELS = {
     # The authors' English release. Its license is undecided: private verification only, never an initialization,
     # never redistributed.
     "openmartdev/AwakenFullDuplex-Qwen3Omni": "d4f5f5295fe483e6437148a3663b86b51fcc96fc",
+    # The user simulator of the text generation (task M1-02). Apache-2.0, not gated.
+    "google/gemma-4-31B-it": "842da3794eaa0b77d5f08bae87a17459d91ff475",
 }
 # The only files taken from a repository; one that is not named here is taken whole. The Moshiko repository gives the
 # Mimi codec; the owner did not confirm its language model.

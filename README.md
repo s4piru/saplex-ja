@@ -33,7 +33,9 @@ python -m pip install -e ".[moshi]"      # torch and moshi 0.2.13, for the next 
 pytest -m moshi                          # the talker candidates and the baseline engine, with stand-ins for the weights
 ```
 
-`make setup` and `make check` need neither the submodule nor torch, and CI runs only these two.
+`make setup` and `make check` need neither the submodule nor torch. CI runs these two and then, in the same job
+`check`, fetches the submodule, installs the extra `upstream` with the CPU wheel of torch and runs
+`pytest -m upstream` (`docs/decisions/0024-upstream-check-in-ci.md`).
 
 ## License
 
