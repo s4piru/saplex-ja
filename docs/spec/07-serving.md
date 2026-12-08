@@ -716,7 +716,9 @@ worker, so a day stays 60 GPU-minutes (`docs/decisions/0062-regions-and-servers-
 
 `scripts/reconcile_billing.py` sets the leases of the store beside the provider's report, per UTC day. The ledger
 matches the bill when every lease is settled and the leases were billed at least what the provider billed for the
-whole app on the days of the leases. The ledger may bill more, up to what the leases reserved ("Billing"). The
+worker on the days of the leases: the bill of the GPU times what the whole worker costs for each USD of its GPU
+(1.32 for the baseline on the A10), because the report does not tell the worker's cores and memory from the
+gateway's (`docs/decisions/0065-the-bill-of-the-worker.md`). The ledger may bill more, up to what the leases reserved ("Billing"). The
 provider bills by the hour and a worker that is started with the proxy token has no lease, so `--since` names the
 UTC hour from which on the app did nothing but sessions.
 

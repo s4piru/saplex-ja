@@ -11,7 +11,7 @@ No human listened, and no browser has run the measurement mode yet.
 Definitions (spec 07, "Measurement mode" and "Cost model"):
 
 - **Latency.** One clock, the frames of the AudioContext, in steps of 128. A turn is the take-over of spec 06: speech of 1.04 s or more, where quiet up to 0.48 s ends nothing (visitor: microphone beyond ±256; agent: what the playout worklet plays beyond ±1024). Response: end of a visitor's turn to the start of the agent's next. Stop: start of a visitor's turn inside the agent's to the end of that turn. Fake engine: path delay, start to start and end to end. The median loopback delay (5 bursts, a microphone stream without echo cancellation) is added to each.
-- **Bill.** It matches when every lease is settled and the leases were billed at least what the provider billed for the whole app from `--since` on. The ledger may bill more, up to what the leases reserved; the surplus is printed, not judged.
+- **Bill.** It matches when every lease is settled and the leases were billed at least what the provider billed for the worker from `--since` on (the GPU's bill times 1.32; the gateway is outside the ledger: decision 0065). The ledger may bill more, up to what the leases reserved; the surplus is printed, not judged.
 
 ## Targets
 
@@ -54,9 +54,9 @@ Turns of step 7: spoken ___, `turns: visitor` ___ (more than spoken: the echo of
 
 Billed versus ledger: the output of step 9.
 
-| Day (UTC) | Leases | Reserved (cents) | Billed (cents) | Provider (USD) | Ledger - provider (cents) |
-|---|---|---|---|---|---|
-| | | | | | |
+| Day (UTC) | Leases | Reserved (cents) | Billed (cents) | App (USD) | Worker (USD) | Ledger - worker |
+|---|---|---|---|---|---|---|
+| | | | | | | |
 
 ## What stays unknown
 
@@ -64,4 +64,4 @@ Billed versus ledger: the output of step 9.
 - [Inferred] The stream of the session is as late as the raw one: if echo cancellation adds delay, every latency is short by it. Without a burst heard, the added delay is the browser's own estimate.
 - [Inferred] The fake engine answers frames beyond -30 dBFS and the page takes -42 dBFS for speech: a soft voice gives no tone, and the path delay is long at the start and short at the end by the rise and fall of the voice.
 - [Inferred] The report of the demo workspace has the rows of the main one (texts `cost`, `description`, `interval_start` in UTC, `resource`; read in saved reports of M0-09 and M1b-02). Any other shape stops the script by name.
-- [Inferred] The gateway is in the bill and in no lease (spec 07: 0.0968 USD an hour in `us-east`, 1 to 2 cents for a visit with a cold start), and a lease pays 20 s more than the worker's idle time, under 1 cent with the rounding: step 9 may say `does NOT match` by about a cent. Then the gate needs a decision: the gateway into `cost()`, or the gate on the worker alone.
+- [Inferred] The worker's bill is the GPU's bill times 1.32 (the price lock: 4 cores and 16 GiB beside the A10). The provider bills the cores a container uses beyond those it reserved: an engine that uses more than 4 would make the worker's bill larger than this (decision 0065). The fake engine has no GPU: step 9 judges the baseline's leases, which is why `SINCE` starts after the fake engine.
