@@ -17,6 +17,7 @@ from importlib.metadata import requires
 from pathlib import Path
 
 import pytest
+import reconcile_billing
 from packaging.requirements import Requirement
 from test_gateway import ENV, WORKER, Stack
 from test_relay import Browser, fake_clock, kinds, mic, told
@@ -229,6 +230,11 @@ def test_the_images_hold_the_package_the_locks_and_pinned_versions_that_pyprojec
     packages = {name: {Requirement(pin).name for pin in servers[name]["image"].steps[1][1:]} for name in servers}
     assert packages["Gateway"] == {"numpy", "uvicorn", "websockets", "psycopg"}
     assert packages["Worker"] == {"uvicorn", "websockets"} | ({"numpy"} if engine == "fake" else {"moshi", "torch"})
+
+
+def test_the_reconciliation_of_the_bill_knows_the_hosts_of_the_engines_on_a_gpu(deploy):
+    hosts = {name: host[2:5] for name, host in deploy().ENGINES.items() if host[2]}
+    assert hosts == reconcile_billing.HOSTS
 
 
 def test_the_image_of_the_paper_engine_is_the_authors_environment_with_the_profile_the_package_and_the_locks(deploy):

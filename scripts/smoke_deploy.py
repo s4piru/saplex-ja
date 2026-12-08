@@ -203,19 +203,28 @@ def session(url: str, headers: dict, epoch: int, seconds: float, voice=tone) -> 
 
 def lost(packets: list) -> float:
     """The seconds of the agent's audio that the page would not play as they were sent, for `packets` as (the time
-    it came, its seconds of audio): the playout starts MIN_S after a packet finds nothing waiting, so a packet that
-    comes later than that is a gap until MIN_S after it; and when more than MAX_S wait, the oldest audio is dropped
-    until the newest packet is MIN_S away."""
-    ends, gone = None, 0.0  # when what waits will have been played
+    it came, its seconds of audio). It is the queue of web/site/playout-worklet.js: a packet that finds it empty
+    puts MIN_S of silence before itself, and when more than MAX_S wait, the oldest is dropped until the newest
+    packet is MIN_S away. Lost are the time the queue was empty, the silence played behind it, and the audio
+    dropped; the silence before the first packet of a session is none."""
+    quiet = audio = gone = 0.0  # the silence and the audio that wait, and what is lost
+    gap, last = False, None  # whether `quiet` is heard as a gap, and when the last packet came
     for at, seconds in packets:
-        if ends is None or at >= ends:
-            gone += 0.0 if ends is None else at + MIN_S - ends
-            ends = at + MIN_S + seconds
-        else:
-            ends += seconds
-            if ends - at > MAX_S:
-                gone += ends - at - MIN_S - seconds
-                ends = at + MIN_S + seconds
+        spent = 0.0 if last is None else at - last
+        played = min(spent, quiet)
+        quiet, spent = quiet - played, spent - played
+        played = min(spent, audio)
+        audio, spent = audio - played, spent - played
+        if quiet + audio < 1e-9:
+            gap, quiet = last is not None, MIN_S
+            gone += (spent + MIN_S) * gap
+        audio += seconds
+        if quiet + audio > MAX_S + 1e-9:
+            dropped = quiet + audio - MIN_S - seconds
+            silence = min(dropped, quiet)  # dropped before it was played: no gap after all
+            quiet, audio = quiet - silence, audio - (dropped - silence)
+            gone += dropped - silence - silence * gap
+        last = at
     return gone
 
 
@@ -355,11 +364,16 @@ def visit(
 
 def refused(url: str, origin: str, bot: str, reason: str) -> list:
     """Ask for a session that admission must refuse with `reason` (`budget` at a cap), and see that the refusal
-    starts no container."""
+    starts no container. The gateway alone must run before it: a worker that still runs would hide one that
+    is asked for."""
+    ask("GET", url, {})  # the gateway runs from here on
     before = containers()
+    ok = [check(len(before) == 1, f"{len(before)} container(s) of {APP} run before the request (1: the gateway alone)")]
     headers = {"Origin": origin, "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.250"}
     status, answer = ask("POST", url + "/api/session", headers, {"key": secrets.token_urlsafe(16), "bot": bot})
-    ok = [check((status, answer) == (403, {"reason": reason}), f"POST /api/session is answered with {status} {answer}")]
+    ok.append(
+        check((status, answer) == (403, {"reason": reason}), f"POST /api/session is answered with {status} {answer}")
+    )
     time.sleep(QUIET_S)
     started = len(containers() - before)
     ok.append(check(not started, f"{started} container(s) of {APP} started in the {QUIET_S} s after the refusal"))

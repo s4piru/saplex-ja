@@ -106,8 +106,10 @@ def test_what_leaves_the_network_is_no_gpu():
     assert without["verdict"].startswith("not yet: the report has no GPU of saplex-demo")
 
 
-def test_the_worker_of_the_baseline_costs_what_the_price_lock_says_for_each_usd_of_its_gpu():
-    assert round(share(), 6) == round(Decimal("1.3072") / Decimal("0.99"), 6)  # 0.99 + 4 x 0.0473 + 16 x 0.008
+def test_the_worker_of_an_engine_costs_what_the_price_lock_says_for_each_usd_of_its_gpu():
+    # 0.99 + 4 x 0.0473 + 16 x 0.008 for the baseline; 4.99 + 8 x 0.0473 + 128 x 0.008 for the paper engine
+    assert round(share("llm_jp_moshi"), 6) == round(Decimal("1.3072") / Decimal("0.99"), 6)
+    assert round(share("paper_ja"), 6) == round(Decimal("6.3924") / Decimal("4.99"), 6)
 
 
 def test_nothing_is_judged_before_every_lease_is_settled_and_the_bill_has_the_app():
@@ -172,13 +174,14 @@ def test_the_command_reads_the_store_prints_the_table_and_never_the_connection_s
 
     opened = []
     monkeypatch.setattr(reconcile_billing.store, "connect", lambda dsn: opened.append(dsn) or Store())
-    monkeypatch.setattr(reconcile_billing, "share", lambda: SHARE)
+    monkeypatch.setattr(reconcile_billing, "share", lambda engine: {"paper_ja": SHARE}[engine])
     monkeypatch.setenv("SAPLEX_LEDGER_DSN", "postgresql://owner:hunter2@db.example/ledger")
     path = tmp_path / "bill.json"
     path.write_text(json.dumps(BILL))
     for leases, status, verdict in [(LEASES, 0, "Gate: matches"), (SHORT, 1, "Gate: does NOT match")]:
         Store.leases = leases
-        monkeypatch.setattr("sys.argv", ["reconcile_billing.py", str(path), "--since", "2026-12-08"])
+        argv = ["reconcile_billing.py", str(path), "--engine", "paper_ja", "--since", "2026-12-08"]
+        monkeypatch.setattr("sys.argv", argv)
         assert reconcile_billing.main() == status
         out = capsys.readouterr().out
         assert out.splitlines()[-1].startswith(verdict)

@@ -556,14 +556,19 @@ def test_visit_stops_with_the_reason_of_a_refusal(monkeypatch, clock, tmp_path):
 
 
 def test_lost_is_the_audio_that_the_playout_of_the_page_does_not_play_as_it_was_sent():
-    steady = [(0.08 * n, 0.08) for n in range(50)]
+    steady = [(0.08 * n, 0.08) for n in range(50)]  # the last one comes at 3.92 s
     assert smoke_deploy.lost(steady) == 0.0 and smoke_deploy.lost([]) == 0.0
-    # Up to 60 ms late nothing is heard; 100 ms late the playout ran empty for 40 ms and waits 60 ms again.
-    assert smoke_deploy.lost([*steady, (4.0 + 0.06, 0.08)]) == pytest.approx(0.0)
+    # Less than 60 ms late nothing is heard; 100 ms late the queue was empty for 40 ms and waits 60 ms again.
+    assert smoke_deploy.lost([*steady, (4.0 + 0.05, 0.08)]) == pytest.approx(0.0)
     assert smoke_deploy.lost([*steady, (4.0 + 0.10, 0.08)]) == pytest.approx(0.10)
-    # Five frames at once behind a steady stream: 460 ms wait, and all but the newest frame and 60 ms are dropped.
-    burst = [(4.0, 0.08)] * 5
-    assert smoke_deploy.lost([*steady, *burst]) == pytest.approx(0.24 + 0.08)
+    # The numbers of the worklet itself, run on these packets (128 samples a call, 24 kHz). Five frames at once
+    # behind a steady stream: twice 160 ms of audio are dropped.
+    assert smoke_deploy.lost([*steady, *[(4.0, 0.08)] * 5]) == pytest.approx(0.32)
+    # A stall, then its packets at once: the queue was empty for 180 ms (340 ms), and the silence it put before
+    # the first of them is dropped unplayed with 100 ms (260 ms) of audio.
+    assert smoke_deploy.lost([*steady, *[(4.24, 0.08)] * 4]) == pytest.approx(0.28)
+    assert smoke_deploy.lost([*steady, *[(4.40, 0.08)] * 6]) == pytest.approx(0.60)
+    assert smoke_deploy.lost([(0.0, 0.08)] * 3) == pytest.approx(0.10)  # the first packets of a session at once
 
 
 def test_visit_fails_a_session_that_loses_more_of_the_agents_audio_than_it_may(monkeypatch, clock, tmp_path, capsys):
@@ -578,18 +583,21 @@ def test_visit_fails_a_session_that_loses_more_of_the_agents_audio_than_it_may(m
 
 
 def test_refused_asks_for_a_session_and_sees_that_the_refusal_starts_no_container(monkeypatch, clock, capsys):
-    asked, listed = [], [{"ta-1"}, {"ta-1"}, {"ta-1"}, {"ta-1", "ta-2"}]
+    asked, listed = [], [{"ta-1"}, {"ta-1"}, {"ta-1", "ta-2"}, {"ta-1", "ta-2", "ta-3"}]
 
-    def ask(method, url, headers, body):
-        asked.append((method, url, headers["Origin"], sorted(body)))
-        return 403, {"reason": "budget"}
+    def ask(method, url, headers, body=None):
+        asked.append((method, url, headers.get("Origin"), sorted(body or ())))
+        return (403, {"reason": "budget"}) if method == "POST" else (200, None)
 
     monkeypatch.setattr(smoke_deploy, "ask", ask)
     monkeypatch.setattr(smoke_deploy, "containers", lambda: listed.pop(0))
-    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "budget") == [True, True]
-    assert asked == [("POST", GATEWAY + "/api/session", ORIGIN, ["bot", "key"])]
-    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "quota") == [False, False]
-    assert lines(capsys)[-2:] == [
+    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "budget") == [True, True, True]
+    # The gateway is asked first, so that it runs when the containers are counted.
+    assert asked == [("GET", GATEWAY, None, []), ("POST", GATEWAY + "/api/session", ORIGIN, ["bot", "key"])]
+    # A worker that still runs beside the gateway, another reason, and a container that the request started.
+    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "quota") == [False, False, False]
+    assert lines(capsys)[-3:] == [
+        "FAIL  2 container(s) of saplex-demo run before the request (1: the gateway alone)",
         "FAIL  POST /api/session is answered with 403 {'reason': 'budget'}",
         "FAIL  1 container(s) of saplex-demo started in the 20 s after the refusal",
     ]
