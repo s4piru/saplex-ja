@@ -334,13 +334,13 @@ def test_tune_changes_the_floor_the_mask_and_the_decoding_of_the_loaded_profile(
     ours.open()
     (theirs,) = made
     theirs.thinker.content = types.SimpleNamespace(on=True)
-    ours.tune(floor=False, mask=False, se_bias=2.0, nudge=4.0, after=6)
-    assert (theirs.thinker.ear.bias, theirs.thinker.ear.AFTER) == (4.0, 6)
+    ours.tune(floor=False, mask=False, se_bias=2.0, nudge=0.0, after=6)
+    assert (theirs.thinker.ear.bias, theirs.thinker.ear.AFTER) == (0.0, 6)
     wanted = {"thinker.decode": {"se_bias": 2.0, "speech_temperature": 0.2}, "frontend.floor_bands": []}
     assert theirs.prof.was is loaded and theirs.prof.thinker == wanted and theirs.thinker.p == wanted
     assert theirs.thinker.content.on is False
     ours.tune()  # what was loaded
-    assert (theirs.thinker.ear.bias, theirs.thinker.ear.AFTER) == (0.0, 8)
+    assert (theirs.thinker.ear.bias, theirs.thinker.ear.AFTER) == (4.0, 8)  # the nudge that is served
     assert theirs.prof.thinker == {"thinker.decode": loaded.thinker.decode} and theirs.thinker.content.on is True
     assert loaded.thinker.decode == {"se_bias": 0.0, "speech_temperature": 0.2}
 

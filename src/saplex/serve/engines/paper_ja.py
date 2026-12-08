@@ -77,7 +77,7 @@ class Ear:
     the microphone hears while the agent speaks is no turn: it may be the agent's own voice."""
 
     HEARD, AFTER, UNTIL = 6, 8, 25  # frames: about 0.5 s of speech, then 0.64 s to 2 s of quiet
-    bias = 0.0  # what the logit of SE gains then; 0 is off (`PaperJaEngine.tune`)
+    bias = 4.0  # what the logit of SE gains then (docs/decisions/0072-a-nudge-to-take-the-floor.md); 0 is off
     loud = False
 
     def reset(self):
@@ -233,10 +233,10 @@ class PaperJaEngine:
         session, self._session = self._session, None
         return self._engine.run(session.finalize, reason) if session else None
 
-    def tune(self, floor=True, mask=True, nudge=0.0, after=Ear.AFTER, **decode) -> None:
+    def tune(self, floor=True, mask=True, nudge=Ear.bias, after=Ear.AFTER, **decode) -> None:
         """For a comparison, from the next conversation on: the profile as it was loaded, without its room tone
-        (`floor` False), without the content mask (`mask` False), with the bias `nudge` on SE where the user has
-        just ended a turn, `after` quiet frames behind it (`Ear`), with other values of its decoding
+        (`floor` False), without the content mask (`mask` False), with another bias `nudge` on SE where the user
+        has just ended a turn, or `after` other quiet frames behind it (`Ear`), with other values of its decoding
         (`se_bias=2.0`). The authors' engine reads these for every conversation, so one open engine measures them
         all."""
         from duplexaudio.serving.realtime.profile import with_overrides

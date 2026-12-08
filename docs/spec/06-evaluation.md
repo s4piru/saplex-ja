@@ -68,7 +68,11 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
   them). The next question starts 1.5 s behind the last audible frame of the agent since the question began, 7 s
   behind a question without one, 20 s behind it at the latest (the closed loop). A question is answered if a
   take-over starts behind its last frame and before the next question; the delay is that of E3. The traces keep
-  a log of every frame (`saplex.serve.engines.paper_ja.FRAME`). `run_paper.py::evaluate --chains` runs it.
+  a log of every frame (`saplex.serve.engines.paper_ja.FRAME`). `run_paper.py::evaluate --chains` runs it. It is
+  run twice: in the `dev` voices, and in a voice that the model has not heard, the audio files of a folder
+  (`--how '[{"data": "<folder>"}]'`; for M6 the 40 questions in Open JTalk of `M6-06/inputs/ojt` on the runs
+  volume, which are not in the repository). The dev voices alone do not show a thinker that is silent to other
+  voices (`docs/reports/M6-06-turns.md`). Target of the release: 0.9 at every turn, delay p50 at most 1.0 s.
 
 Sets: recordings, scripts and voice families are assigned from the start to training, development or the
 sealed final set. Development gates and release gates are separate. The sealed set is opened only after
