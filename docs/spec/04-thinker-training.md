@@ -40,7 +40,7 @@ authors' code does, so a LoRA weight is saved as `lora.model.layers.<n>.self_att
 
 | Run | Input format | Trains | Data | LR | Batch / steps | Loss |
 |---|---|---|---|---|---|---|
-| 1a read-out | transcription prompt + audio + transcript | audio adapter, LoRA (decision 0063; the plan: the adapter) | 858,463 windows, one an example: 266,594 clips of Common Voice, 22,469 turns of the user in our records, 569,400 utterances of ReazonSpeech `medium` (decision 0063; the plan: 18,000 windows) | 1e-4 | 16 in 4 micro-batches / 6,000, then 8,000, then 15,109, each run on more of the data | transcript NLL |
+| 1a read-out | transcription prompt + audio + transcript | audio adapter, LoRA (decision 0063; the plan: the adapter) | 858,463 windows, one an example: 266,508 clips of Common Voice, 22,469 turns of the user in our records, 569,486 utterances of ReazonSpeech `medium` (decision 0063; the plan: 18,000 windows) | 1e-4 | 16 in 4 micro-batches / 6,000, then 8,000, then 15,109, each run on more of the data | transcript NLL |
 | 1b distill | spoken utterance -> Japanese answer; the teacher reads the utterance as text, without the LoRA, the student hears it (decision 0063; the plan: the teacher hears it through its own ear) | audio adapter, LoRA | 16,000 utterances with the teacher's answer (`teach`), each with a window of 1a for the read-out | 1e-4 | 16 in 4 micro-batches / 1,000 | tau^2 KL(teacher, student), tau 1.5, teacher answer positions; plus the transcript NLL of 1a |
 | 2 pauses | single stream: system + user audio + assistant (fed in, label out) | LoRA, 15 rows | 3,000 single turns | LoRA 1e-4, rows 1e-3 | 8 / 1,125 | CE |
 | 3a transfer | two channels; the user's channel as the records have it, with their room tone (decision 0048; the plan: digital silence outside the question) | LoRA, 17 rows; `proj` frozen at [I, I] | same 3,000 | same | 8 / 3,375 (decision 0049; the plan: 1,125) | Eq. 9, beta 0.8, ref = stage 2 |
@@ -60,7 +60,7 @@ adapter and a token through `embed`, with no `proj`. A position predicts its tar
 | Stage | Sequence (`spoken`, `single_turn`) | Targets |
 |---|---|---|
 | 1a | head, the frames of the window, tail, the transcript | the transcript and the token that ends it |
-| 1b, student | head, the frames of the question, tail, the teacher's answer | the answer and its end; the teacher reads the same tokens with the placeholders of its own ear in the place of the frames |
+| 1b, student | head, the frames of the utterance, tail, the teacher's answer | the answer and its end; the teacher reads the sentence of the utterance as text in the chat prompt, then the same answer |
 | 2 | head (the system turn and the start of the user's), every frame before the SE, tail (the end of the user's turn and the start of the assistant's), the fed stream from the frame after the SE to the frame before the SS | the label stream of the same frames, shifted by one, then the token that ends a turn in the place of SS; SE and SS are no targets (their rows train from 3a on) |
 
 The head and the tail are token ids that the job makes with the thinker's tokenizer. `thinker_loss`: `nll` and
@@ -119,11 +119,12 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   `<|im_end|>`. It trains on single clips (`--most 1`, run `20261205T215042Z`): on windows of several clips the
   adapter does not start to hear (decision 0042). `turns` writes the user's turns of the records of audio runs in
   the same format, the line of the script as the sentence; `--data <task>/<run id>` reads them (decision 0055).
-- 1b and 2 read the records with one turn of the split `train`. Their stream is `<|im_start|>system`, the
-  persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE, `<|audio_end|>`,
-  `<|im_start|>assistant`, then for 1b the answer of the record and `<|im_end|>`, for 2 the turn with
-  `<|im_end|>` in the place of SS [Inferred]. The teacher of 1b is the same LLM through its own ear on the same
-  audio at 16 kHz (`saplex.cloud.japanese.heard_logits`), computed at every step.
+- 2 reads the records with one turn of the split `train`, 1b the utterances of `teach`. Their stream is
+  `<|im_start|>system`, the persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE (1b: of the
+  utterance), `<|audio_end|>`, `<|im_start|>assistant`, then for 1b the answer that the teacher wrote and
+  `<|im_end|>`, for 2 the turn with `<|im_end|>` in the place of SS [Inferred]. The teacher of 1b is the same LLM
+  without the LoRA, reading the sentence as text (`saplex.cloud.japanese.written_logits` on `chat_prompt`),
+  computed at every step.
 - `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches. In
   `answer` the thinker itself says whether two answers say the same thing, and the audio of the next question
   is the negative control.

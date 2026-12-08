@@ -14,7 +14,7 @@ through the engine stays where M3 left it (4 of 28). **No human listened** (issu
 | C `161906Z`: all of Common Voice | 289,063; 8,000 | 23, 54.6% | 9, 60.0% | 6 |
 | **D `005124Z`**: ReazonSpeech `medium` added | 858,463; 15,109 of 16,000 (left at its deadline, `keep`) | 23, 68.6% | **10, 50.9%** | **8** |
 
-The thinker's own ear in the same probe: 19 to 21 of 28 after stage 2; its CER with the LoRA of D 24.1%. The gate
+The thinker's own ear in the same probe: 19 to 23 of 28 after stage 2; its CER with the LoRA of D 24.1%. The gate
 "CER at most 5 points above the own ear" is 22 points away. Five recipes of 1b were tried on L before (V1 to V5).
 
 ## The chain (H200, one run each, below `M4-03/`)
@@ -26,7 +26,7 @@ The thinker's own ear in the same probe: 19 to 21 of 28 after stage 2; its CER w
 | 3a | `20261208T071528Z` | the same | 3,375 | 2,598 | $4.43 |
 | 3b | `20261208T075910Z` | 5,077 dialogues | 1,500 | 5,424 | $9.25 |
 | 4a | `20261208T093012Z` | the dialogues of 3b once, the 675 records of M4-01 (757 barge-ins) eight times | 1,000 | 3,582 | $6.11 |
-| 4b | `20261208T103018Z` | the data of 4a and the 2,679 records of M4-02 | 1,000 | 3,476 | $5.92 |
+| 4b | `20261208T103018Z` | the data of 4a and the 2,133 `train` records of M4-02 | 1,000 | 3,476 | $5.92 |
 
 ## `dev`, the engine offline with talker v1 (`run_paper.py::evaluate`; M3 and the baseline from `M3-gate.md`, `M4-04-overlap.md`)
 
