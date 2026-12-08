@@ -494,13 +494,18 @@ What followed (decision 0064): 1 s of slack with late silence left out down to 0
 the gateway holds its event loop during a conversation (the ping, the ledger and admission run in threads); the
 line `forwarded:` now says when its largest gaps were.
 
-The next session, step 8:
+The fourth session (2026-12-08, the fake engine, #47 at 4353b39 with the page of #37 at 2ffde4f, workspace
+`s4piru-demo`; as the owner read it from the logs and reported it; the app is stopped): every step passed.
 
-| Line of the log | Seen |
+| Step | Seen |
 |---|---|
-| `region:` of the worker / of the gateway | |
-| `conversation:` of a visit in Chrome with a quiet, normal voice | |
-| `forwarded:` of that visit | |
+| `check_stack.py` at 4353b39 | every line `ok`: bursts of 0.5 s end with `end`, bursts of 1.2 s with `stale` |
+| `smoke_deploy.py worker` and `visit` | ok; the visit ended with `end` after 160 s: both servers stayed (U14) |
+| A browser with a synthetic quiet voice (-34 dBFS, 1.5 s on, 1 s off, a pause of 6 s every 25 s) | the microphone check passed; `deadline` after 180 s; at most 107 ms late; 0 frames left out; no tone (the fake engine answers above -30 dBFS) |
+| Chrome, a real microphone, a normal voice, with pauses | the microphone check passed; `deadline` after 180 s; at most 144 ms late (the largest gap of the browser 137 ms); 0 frames left out; 6 pings answered |
+
+Not seen in a deployment so far: a frame of silence left out (no session was more than 0.3 s late), a second
+visitor (U4), the baseline engine (steps 9 to 12).
 
 Cold start of the baseline (step 10):
 
