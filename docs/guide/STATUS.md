@@ -67,6 +67,6 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M5-03 | Improvement pass (optional) | M5-02 | todo | |
 | M5-04 | M5 gate review | M5-02 | todo | |
 | M6-01 | Paper engine in the live stack | M5-04, M1b-08 | todo | |
-| M6-02 | Cost reduction experiments | M6-01 | todo | |
+| M6-02 | Cost reduction experiments | M6-01 | done | decision 0066: none run |
 | M6-03 | Load, cap and device tests | M6-01 | todo | |
 | M6-04 | Release | M6-02, M6-03 | todo | |
