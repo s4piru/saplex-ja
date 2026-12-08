@@ -201,10 +201,14 @@ text of a token for display. The model never reads the audio of the first step o
 that step: every `step` returns a frame, and the model hears the user from the first frame on
 (`docs/decisions/0011-baseline-first-frame.md`).
 
-`paper_ja` is `PaperJaEngine(profile, base, tokens)`: `profile` is `configs/serve/profile_ja.yaml` in the authors'
-format, with the paths and MD5 of the files that `scripts/run_paper.py::pack` writes; `base` the file of
-`llm-jp/llm-jp-moshi-v1` and the file of Qwen3-Omni with the embedding table, for our talker; `tokens` the bytes
-of the ordinary tokens. It runs in the authors' environment (their package, Python 3.10) on a GPU. The authors'
+`paper_ja` is `PaperJaEngine(profile, base, tokens)`: `profile` is in the authors' format, with the paths and MD5
+of the files that `scripts/run_paper.py::pack` writes. The worker loads `configs/serve/profile_ja_live.yaml`: the
+profile of the offline evaluations, `configs/serve/profile_ja.yaml`, with the authors' room tone of -78 to
+-63 dBFS laid under the user's channel in the engine (`frontend.floor_bands`), as in the training of stage 4. A
+browser's noise suppression leaves digital silence between two utterances; the records of the evaluations carry
+their own room tone and get none (`docs/decisions/0071-room-tone-under-the-served-microphone.md`). `base` is the
+file of `llm-jp/llm-jp-moshi-v1` and the file of Qwen3-Omni with the embedding table, for our talker; `tokens`
+are the bytes of the ordinary tokens. It runs in the authors' environment (their package, Python 3.10) on a GPU. The authors'
 session, codec and stepping of the talker are theirs; ours are the talker (candidate D with its trained parts,
 behind the prefix of its training as the voice prompt) and the content mask, under which their state machine
 samples. Since M3-04 the thinker is full-duplex (stage 3a or later): their runner reads the user's frame and the
