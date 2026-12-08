@@ -485,8 +485,10 @@ One WebSocket connection is one conversation.
   once and then every 30 s. A request that fails is a line of the log with the status or the class of the error,
   and ends nothing. The last one is sent before the conversation ends, so the worker still stops at most 180 s
   after a session: the requests add no GPU second that a lease does not reserve.
-- **Log.** Neither end logs or keeps a frame. Each writes one line when a conversation ends, of numbers and the
-  reason only. The worker: the seconds, the mic packets, the largest gap between two of them and when, how much
+- **Log.** Neither end logs or keeps a frame. Each writes when a conversation ends, numbers and the reason only.
+  The worker, in a line of its own: the steps, what the engine took for one at the median, at p90, p95 and p99
+  (nearest rank), the longest step and its frame, and the time beyond a frame time summed over the steps that
+  took longer. In its second line: the seconds, the mic packets, the largest gap between two of them and when, how much
   later than the earliest a packet came at most (on the clock of `stale`, which ends a session once that and the
   up to 0.06 s of packets short of a frame reach 1 s: about 940 ms is the limit), the frames stepped and the late
   frames of silence left out. The
@@ -593,6 +595,9 @@ that sets nothing runs the fake engine and admits nobody.
 | `SAPLEX_HOURS` | empty | the opening hours in Japan time, as `19:00-23:00` (from the first minute until just before the second, over midnight if the first is the later one); empty is the whole day |
 | `SAPLEX_ORIGINS` | empty | the origins of the page that may call the gateway, separated by commas; empty lets nobody in |
 | `SAPLEX_CLIENT_HEADER` | `x-forwarded-for` | the header in which the proxy of the provider names the address of the visitor |
+| `SAPLEX_DAY_CENTS` | empty | for a test of the caps: the cap of a day in cents; empty is the price of 60 GPU-minutes of the worker's host |
+| `SAPLEX_MONTH_CENTS` | empty | for a test of the caps: the cap of a month in cents; empty is 10000 |
+| `SAPLEX_VISITOR_SESSIONS` | empty | for a load test: the sessions of one visitor a day; empty is 2 |
 
 A secret is read by its name from the secret store of the provider (the Modal Secret `saplex-demo`), and its value
 is never logged or printed. The gateway does not start with a secret that is empty, with a proxy token that has
@@ -657,6 +662,19 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   ended by the provider. The container that a lease asks for when it takes the slot is then billed at most the
   lease, the idle time and the end, which is what the lease reserves. A second container that a later poll of the
   same lease asks for, after the first one failed, is not covered.
+- **Worker of the paper engine** (`SAPLEX_ENGINE=paper_ja`). The host is that of its evaluation: an H200, 8 cores,
+  128 GiB; a lease gives it 300 s to start. Its image is the one of `scripts/run_paper.py`, layer for layer (the
+  authors' checkout at the commit of the code lock and their environment), with `configs/serve`. The container
+  starts one process of the authors' Python, `python -m saplex.serve.paper_worker <profile> <port>`, with the
+  environment of the authors' processes (`saplex.cloud.upstream.environment`), and is ready when that process
+  listens; it has ended if the process ends first, and it ends with the process if that ends later. The process builds the engine of the profile on the pinned
+  models (`saplex.serve.engines.paper_ja.served`), opens it, and serves the app of the worker with the server of
+  the authors' environment (uvicorn 0.49.0, websockets 16.0). The authors' loader checks every file of the profile
+  against its MD5; the pinned models are not hashed at a start (the files of Qwen3-Omni are about 70 GB). The
+  files of the profile are read from the volume of the runs, mounted read-only like the models. The revision that
+  a client is told is the run of `pack` that the profile names, as `<task>/<run id>`.
+  `scripts/measure_live.py` runs this worker in one container with a client on the loopback interface, without a
+  deployment (`docs/reports/M6-01-live.md`).
 - **Start of the gateway.** It asks the provider for the address of `Worker` by name, reads the price of the host
   of the worker from the `locks/prices.json` of its image, times the factor of the region of the worker, and
   connects to the store.
@@ -719,7 +737,7 @@ worker, so a day stays 60 GPU-minutes (`docs/decisions/0062-regions-and-servers-
 `scripts/reconcile_billing.py` sets the leases of the store beside the provider's report, per UTC day. The ledger
 matches the bill when every lease is settled and the leases were billed at least what the provider billed for the
 worker on the days of the leases: the bill of the GPU times what the whole worker costs for each USD of its GPU
-(1.32 for the baseline on the A10), because the report does not tell the worker's cores and memory from the
+(`--engine`: 1.32 for the baseline on the A10, 1.28 for the paper engine on the H200), because the report does not tell the worker's cores and memory from the
 gateway's (`docs/decisions/0065-the-bill-of-the-worker.md`). The ledger may bill more, up to what the leases reserved ("Billing"). The
 provider bills by the hour and a worker that is started with the proxy token has no lease, so `--since` names the
 UTC hour from which on the app did nothing but sessions.

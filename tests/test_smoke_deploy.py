@@ -323,6 +323,18 @@ def test_converse_says_hello_speaks_in_real_time_and_ends(clock):
     assert found["ready_s"] == 0.0 and found["late_ms"] == pytest.approx(25 * [-20.0])
 
 
+def test_a_session_speaks_the_voice_it_is_given_as_the_gateway_would_and_returns_the_tokens(monkeypatch, clock):
+    socket = RelaySocket(clock)
+    monkeypatch.setattr(smoke_deploy, "dial", lambda url, headers: {("ws://worker", "token"): socket}[url, headers])
+    voice = np.arange(48000, dtype=np.int16)
+    found, tokens = smoke_deploy.session("ws://worker", "token", 5, 2.0, lambda first, n: voice[first : first + n])
+    assert json.loads(socket.sent[0]) == {"epoch": 5, "seconds": 6.0}  # the seed, and time enough for the voice
+    assert socket.sent[-1] == "closed by the script" and json.loads(socket.sent[-2]) == {"type": "end"}
+    packets = [unpack_audio(message) for message in socket.sent[1:-2]]
+    assert np.array_equal(np.concatenate([pcm for *_, pcm in packets]), voice)
+    assert (found["seconds"], found["reason"], tokens) == (2.0, "end", [])
+
+
 def test_converse_notes_when_each_message_came(clock):
     socket = RelaySocket(clock, way=0.25)  # every answer takes 250 ms to come
     found = smoke_deploy.summary(smoke_deploy.converse(socket, hello("the-ticket"), 2))
@@ -374,6 +386,7 @@ def test_summary_counts_what_the_relay_sent():
     ]
     found = smoke_deploy.summary(heard)
     assert found.pop("late_ms") == pytest.approx([20.0, 90.0, 20.0])  # the frames end 80, 160 and 240 ms after `ready`
+    assert found.pop("lost") == pytest.approx(0.07)  # the second packet came 10 ms after the first was played
     assert found == {
         "ready": json.loads(heard[0][1]),
         "ready_s": 1.5,
@@ -388,7 +401,7 @@ def test_summary_counts_what_the_relay_sent():
         "a packet came 20 ms after its frame (median), the latest 90 ms"
     )
     nothing = {"ready": None, "ready_s": 0.0, "seconds": 0.0, "loud": 0, "tokens": 0, "late_ms": [], "reason": None}
-    nothing["code"] = None
+    nothing |= {"code": None, "lost": 0.0}
     assert smoke_deploy.ending(nothing) == "the reason None" and smoke_deploy.ending({"reason": "end"}) == (
         "the reason end"
     )
@@ -542,10 +555,59 @@ def test_visit_stops_with_the_reason_of_a_refusal(monkeypatch, clock, tmp_path):
     assert deployed.dialled == []
 
 
+def test_lost_is_the_audio_that_the_playout_of_the_page_does_not_play_as_it_was_sent():
+    steady = [(0.08 * n, 0.08) for n in range(50)]  # the last one comes at 3.92 s
+    assert smoke_deploy.lost(steady) == 0.0 and smoke_deploy.lost([]) == 0.0
+    # Less than 60 ms late nothing is heard; 100 ms late the queue was empty for 40 ms and waits 60 ms again.
+    assert smoke_deploy.lost([*steady, (4.0 + 0.05, 0.08)]) == pytest.approx(0.0)
+    assert smoke_deploy.lost([*steady, (4.0 + 0.10, 0.08)]) == pytest.approx(0.10)
+    # The numbers of the worklet itself, run on these packets (128 samples a call, 24 kHz). Five frames at once
+    # behind a steady stream: twice 160 ms of audio are dropped.
+    assert smoke_deploy.lost([*steady, *[(4.0, 0.08)] * 5]) == pytest.approx(0.32)
+    # A stall, then its packets at once: the queue was empty for 180 ms (340 ms), and the silence it put before
+    # the first of them is dropped unplayed with 100 ms (260 ms) of audio.
+    assert smoke_deploy.lost([*steady, *[(4.24, 0.08)] * 4]) == pytest.approx(0.28)
+    assert smoke_deploy.lost([*steady, *[(4.40, 0.08)] * 6]) == pytest.approx(0.60)
+    assert smoke_deploy.lost([(0.0, 0.08)] * 3) == pytest.approx(0.10)  # the first packets of a session at once
+
+
+def test_visit_fails_a_session_that_loses_more_of_the_agents_audio_than_it_may(monkeypatch, clock, tmp_path, capsys):
+    Gateway(monkeypatch, clock, tmp_path)
+    monkeypatch.setattr(smoke_deploy, "lost", lambda packets: 0.05)
+    assert smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2, dropouts=0.02)[3] is False
+    assert "FAIL  50 ms of the agent's audio are lost at the loudspeaker: 2.50% (at most 2%)" in lines(capsys)
+    (tmp_path / "again").mkdir()
+    Gateway(monkeypatch, clock, tmp_path / "again")
+    monkeypatch.setattr(smoke_deploy, "lost", lambda packets: 0.04)
+    assert smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2, dropouts=0.02) == 6 * [True]
+
+
+def test_refused_asks_for_a_session_and_sees_that_the_refusal_starts_no_container(monkeypatch, clock, capsys):
+    asked, listed = [], [{"ta-1"}, {"ta-1"}, {"ta-1", "ta-2"}, {"ta-1", "ta-2", "ta-3"}]
+
+    def ask(method, url, headers, body=None):
+        asked.append((method, url, headers.get("Origin"), sorted(body or ())))
+        return (403, {"reason": "budget"}) if method == "POST" else (200, None)
+
+    monkeypatch.setattr(smoke_deploy, "ask", ask)
+    monkeypatch.setattr(smoke_deploy, "containers", lambda: listed.pop(0))
+    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "budget") == [True, True, True]
+    # The gateway is asked first, so that it runs when the containers are counted.
+    assert asked == [("GET", GATEWAY, None, []), ("POST", GATEWAY + "/api/session", ORIGIN, ["bot", "key"])]
+    # A worker that still runs beside the gateway, another reason, and a container that the request started.
+    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "quota") == [False, False, False]
+    assert lines(capsys)[-3:] == [
+        "FAIL  2 container(s) of saplex-demo run before the request (1: the gateway alone)",
+        "FAIL  POST /api/session is answered with 403 {'reason': 'budget'}",
+        "FAIL  1 container(s) of saplex-demo started in the 20 s after the refusal",
+    ]
+
+
 def test_main_passes_the_arguments_on_and_its_status_says_whether_every_check_passed(monkeypatch):
     called = []
     monkeypatch.setattr(smoke_deploy, "worker", lambda *args: called.append(args) or [True, True])
-    monkeypatch.setattr(smoke_deploy, "visit", lambda *args: called.append(args) or [True, False])
+    monkeypatch.setattr(smoke_deploy, "visit", lambda *args, dropouts: called.append(args) or [True, False])
+    monkeypatch.setattr(smoke_deploy, "refused", lambda *args: called.append(args) or [True])
     assert smoke_deploy.main(["worker", WORKER + "/"]) == 0
     assert smoke_deploy.main(["visit", GATEWAY + "/", "--origin", ORIGIN]) == 1
     assert smoke_deploy.main(["visit", GATEWAY, "--origin", ORIGIN, "--bot", "a-token", "--seconds", "30"]) == 1
@@ -554,6 +616,13 @@ def test_main_passes_the_arguments_on_and_its_status_says_whether_every_check_pa
         (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 160),
         (GATEWAY, ORIGIN, "a-token", 30.0),
     ]
+    monkeypatch.setattr(smoke_deploy, "visit", lambda *args, dropouts: called.append((*args, dropouts)) or [True])
+    several = ["visit", GATEWAY, "--origin", ORIGIN, "--seconds", "60", "--count", "3", "--dropouts", "0.02"]
+    assert smoke_deploy.main(several) == 0 and called[3:] == 3 * [
+        (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 60.0, 0.02)
+    ]
+    assert smoke_deploy.main(["refused", GATEWAY, "--origin", ORIGIN, "--reason", "budget"]) == 0
+    assert called[-1] == (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", "budget")
 
 
 def test_visit_stops_when_a_poll_is_not_answered_with_a_session(monkeypatch, clock, tmp_path):

@@ -465,6 +465,27 @@ async def test_silence_behind_an_engine_slower_than_real_time_is_left_out(caplog
 
 
 @fake_clock
+async def test_the_log_tells_how_long_the_steps_of_the_engine_took(caplog):
+    class Uneven(Spy):
+        def step(self, pcm):
+            self.step_seconds = {2: 0.2, 6: 0.1}.get(len(self.heard), 0.01)
+            return super().step(pcm)
+
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    browser = Browser(relay(Uneven(), Desk()))
+    browser.hello()
+    await browser.speak(mic(*[True] * 20))
+    browser.text(pack_control("end"))
+    await browser.closed()
+
+    # `end` comes while the engine is 0.14 s behind: 18 of the 20 frames were stepped, 16 of them in 10 ms
+    assert caplog.records[-2].getMessage() == (
+        "steps: 18, of 10.0 ms at the median, 100.0 at p90, 200.0 at p95, 200.0 at p99; the longest 200.0 ms at"
+        " frame 2; 140 ms beyond a frame time in 2 steps"
+    )
+
+
+@fake_clock
 async def test_the_time_of_a_step_longer_than_a_frame_time_is_never_made_up():
     class Hiccups(Spy):
         def step(self, pcm):
@@ -1049,7 +1070,7 @@ async def test_a_ledger_that_waits_for_its_store_does_not_hold_up_the_event_loop
 
 
 @fake_clock
-async def test_the_end_of_a_conversation_is_one_line_of_numbers_about_its_input(caplog):
+async def test_the_end_of_a_conversation_is_two_lines_of_numbers_about_its_steps_and_its_input(caplog):
     caplog.set_level(logging.INFO, logger="saplex.serve.relay")
     desk = Desk()
     browser = Browser(relay(Spy(), desk))
@@ -1061,8 +1082,10 @@ async def test_the_end_of_a_conversation_is_one_line_of_numbers_about_its_input(
     await browser.closed()
 
     assert [record.getMessage() for record in caplog.records] == [
+        "steps: 25, of 0.0 ms at the median, 0.0 at p90, 0.0 at p95, 0.0 at p99; the longest 0.0 ms at frame 0;"
+        " 0 ms beyond a frame time in 0 steps",
         "conversation: end after 2.2 s; 100 mic packets, the largest gap 270 ms at 1.2 s, a packet at most 250 ms"
-        " later than the earliest; 25 frames, 0 late frames of silence left out"
+        " later than the earliest; 25 frames, 0 late frames of silence left out",
     ]
     assert caplog.records[0].levelno == logging.INFO and "lease" not in caplog.text and "ticket" not in caplog.text
 

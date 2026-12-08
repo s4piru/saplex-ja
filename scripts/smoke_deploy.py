@@ -39,6 +39,7 @@ APP = "saplex-demo"
 WORKER_S = 4.0  # the conversation with the worker
 QUIET_S = 20  # between the refused requests and the second look at the containers
 START_S = 600  # a worker or a session that is not ready by then has failed
+MIN_S, MAX_S = 0.06, 0.24  # what waits in the playout of the page before it is played (web/site/playout-worklet.js)
 DUMMY = "XXXX.DUMMY.TOKEN.XXXX"  # the token that the test keys of Turnstile accept and a real key refuses
 
 
@@ -140,12 +141,13 @@ def worker(url: str) -> list:
     return ok
 
 
-def converse(socket, first: str, seconds: float, hold: float = 0.0) -> list:
+def converse(socket, first: str, seconds: float, hold: float = 0.0, voice=tone) -> list:
     """Hold one session on the connection `socket` and return every message that came, each with the seconds
     since `first` was sent.
 
     Say `first` (the `hello` of a browser to the relay, or what the gateway says to the worker), wait for `ready`,
-    send a tone in packets of 20 ms, each at its time, for `seconds`, and say `end`. With `hold`, the packets of
+    send `voice` (a tone, or what gives the int16 samples from a sample of the stream on, as `tone` does) in
+    packets of 20 ms, each at its time, for `seconds`, and say `end`. With `hold`, the packets of
     that many seconds leave together, at the time of the last of them: a microphone that sends in bursts. The
     session is over when the other end says `closed` or closes the connection; a connection that closes without
     `closed` leaves its close code as the last entry (1006: it was cut off, as under a server that is stopped).
@@ -172,7 +174,7 @@ def converse(socket, first: str, seconds: float, hold: float = 0.0) -> list:
         for seq in range(round(seconds * SAMPLE_RATE / MIC_SAMPLES)):
             leaves = (seq // burst + 1) * burst - 1  # with the last packet of its burst
             time.sleep(max(0.0, began + leaves * MIC_SAMPLES / SAMPLE_RATE - time.monotonic()))
-            socket.send(pack_audio(MIC, seq, seq * MIC_SAMPLES, tone(seq * MIC_SAMPLES, MIC_SAMPLES)))
+            socket.send(pack_audio(MIC, seq, seq * MIC_SAMPLES, voice(seq * MIC_SAMPLES, MIC_SAMPLES)))
             if listen(0):
                 return heard
         socket.send(pack_control("end"))
@@ -187,11 +189,51 @@ def converse(socket, first: str, seconds: float, hold: float = 0.0) -> list:
     return heard
 
 
+def session(url: str, headers: dict, epoch: int, seconds: float, voice=tone) -> tuple:
+    """One conversation with the worker at `url`, as the gateway holds one: `seconds` of `voice` with the seed
+    `epoch`. Returns its `summary` and the tokens that came, each as (frame, id, text)."""
+    socket = dial(url, headers)
+    try:
+        heard = converse(socket, json.dumps({"epoch": epoch, "seconds": seconds + 4.0}), seconds, voice=voice)
+    finally:
+        socket.close()
+    told = (json.loads(message) for _, message in heard if isinstance(message, str))
+    return summary(heard), [(said["frame"], said["id"], said["text"]) for said in told if said["type"] == "token"]
+
+
+def lost(packets: list) -> float:
+    """The seconds of the agent's audio that the page would not play as they were sent, for `packets` as (the time
+    it came, its seconds of audio). It is the queue of web/site/playout-worklet.js: a packet that finds it empty
+    puts MIN_S of silence before itself, and when more than MAX_S wait, the oldest is dropped until the newest
+    packet is MIN_S away. Lost are the time the queue was empty, the silence played behind it, and the audio
+    dropped; the silence before the first packet of a session is none."""
+    quiet = audio = gone = 0.0  # the silence and the audio that wait, and what is lost
+    gap, last = False, None  # whether `quiet` is heard as a gap, and when the last packet came
+    for at, seconds in packets:
+        spent = 0.0 if last is None else at - last
+        played = min(spent, quiet)
+        quiet, spent = quiet - played, spent - played
+        played = min(spent, audio)
+        audio, spent = audio - played, spent - played
+        if quiet + audio < 1e-9:
+            gap, quiet = last is not None, MIN_S
+            gone += (spent + MIN_S) * gap
+        audio += seconds
+        if quiet + audio > MAX_S + 1e-9:
+            dropped = quiet + audio - MIN_S - seconds
+            silence = min(dropped, quiet)  # dropped before it was played: no gap after all
+            quiet, audio = quiet - silence, audio - (dropped - silence)
+            gone += dropped - silence - silence * gap
+        last = at
+    return gone
+
+
 def summary(heard: list) -> dict:
     """What came in a session that `converse` held: its `ready` and the seconds until it, the audio, the tokens,
-    the reason of its `closed`, the close code of a connection that ended without one, and `late_ms`: for each
+    the reason of its `closed`, the close code of a connection that ended without one, `late_ms`: for each
     agent packet, how long after the end of its frame of the tone it came (the tone starts with `ready`, and the
-    last packet of a frame is sent 20 ms before the frame ends).
+    last packet of a frame is sent 20 ms before the frame ends), and `lost`: the seconds of the audio that the
+    playout of the page would not play as sent.
     """
     packets = [(at, *unpack_audio(message)[2:]) for at, message in heard if isinstance(message, bytes)]
     told = [(at, json.loads(message)) for at, message in heard if isinstance(message, str)]
@@ -203,6 +245,7 @@ def summary(heard: list) -> dict:
         "loud": sum(int(np.abs(pcm.astype(np.int32)).max()) > 1024 for _, _, pcm in packets),
         "tokens": sum(message["type"] == "token" for _, message in told),
         "late_ms": [1000 * (at - ready_s - (first + len(pcm)) / SAMPLE_RATE) for at, first, pcm in packets],
+        "lost": lost([(at, len(pcm) / SAMPLE_RATE) for at, _, pcm in packets]),
         "reason": told[-1][1]["reason"] if told and told[-1][1]["type"] == "closed" else None,
         "code": next((message for _, message in heard if isinstance(message, int)), None),
     }
@@ -242,10 +285,18 @@ def hold_up(url: str, headers: dict) -> float:
 
 
 def visit(
-    url: str, origin: str, bot: str, seconds: float, address: str = "203.0.113.1", hold: float = 0.0, ends: str = "end"
+    url: str,
+    origin: str,
+    bot: str,
+    seconds: float,
+    address: str = "203.0.113.1",
+    hold: float = 0.0,
+    ends: str = "end",
+    dropouts: float | None = None,
 ) -> list:
     """Be one visitor, and return what each check found. With `hold` the microphone sends in bursts of that many
-    seconds (`converse`), and `ends` is the reason that the session must then end with."""
+    seconds (`converse`), and `ends` is the reason that the session must then end with. With `dropouts`, at most
+    that share of the agent's audio may be lost at the loudspeaker (`lost`)."""
     db = store.connect(os.environ["SAPLEX_LEDGER_DSN"])
     # The entry of X-Forwarded-For is made up: a proxy that lets the entry of a visitor win gives every network of
     # this script one visitor hash, and the ledger shows it. Without a proxy, `address` is the visitor.
@@ -289,6 +340,10 @@ def visit(
         else:  # the relay is to end the session before the tone does
             ok.append(check(found["seconds"] < seconds - 1, f"a tone went up until the relay closed; {heard(found)}"))
         ok.append(check(found["reason"] == ends, f"the relay closed the session with {ending(found)}"))
+        if dropouts is not None:
+            share = found["lost"] / found["seconds"] if found["seconds"] else 1.0
+            text = f"{1000 * found['lost']:.0f} ms of the agent's audio are lost at the loudspeaker: {share:.2%}"
+            ok.append(check(share <= dropouts, f"{text} (at most {dropouts:.0%})"))
 
         status, session = ask("GET", poll, headers)
         state = session["state"] if status == 200 else f"unknown: the poll is answered with {status}"
@@ -307,6 +362,24 @@ def visit(
         ask("DELETE", poll, headers)
 
 
+def refused(url: str, origin: str, bot: str, reason: str) -> list:
+    """Ask for a session that admission must refuse with `reason` (`budget` at a cap), and see that the refusal
+    starts no container. The gateway alone must run before it: a worker that still runs would hide one that
+    is asked for."""
+    ask("GET", url, {})  # the gateway runs from here on
+    before = containers()
+    ok = [check(len(before) == 1, f"{len(before)} container(s) of {APP} run before the request (1: the gateway alone)")]
+    headers = {"Origin": origin, "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.250"}
+    status, answer = ask("POST", url + "/api/session", headers, {"key": secrets.token_urlsafe(16), "bot": bot})
+    ok.append(
+        check((status, answer) == (403, {"reason": reason}), f"POST /api/session is answered with {status} {answer}")
+    )
+    time.sleep(QUIET_S)
+    started = len(containers() - before)
+    ok.append(check(not started, f"{started} container(s) of {APP} started in the {QUIET_S} s after the refusal"))
+    return ok
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Check a deployment of the demo from outside.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -317,9 +390,24 @@ def main(argv=None) -> int:
     command.add_argument("--origin", required=True, help="an origin that the gateway allows")
     command.add_argument("--bot", default=DUMMY, help="the token of the bot check (default: Turnstile's test token)")
     command.add_argument("--seconds", type=float, default=160, help="how long to speak (default: 160)")
+    command.add_argument("--count", type=int, default=1, help="sessions, one behind the other (default: 1)")
+    command.add_argument("--dropouts", type=float, help="the share of the agent's audio that a session may lose")
+    command = commands.add_parser("refused", help="a request that admission must refuse, and no container for it")
+    command.add_argument("url", help="the address of the gateway")
+    command.add_argument("--origin", required=True, help="an origin that the gateway allows")
+    command.add_argument("--bot", default=DUMMY, help="the token of the bot check (default: Turnstile's test token)")
+    command.add_argument("--reason", default="budget", help="the reason of the refusal (default: budget)")
     args = parser.parse_args(argv)
     url = args.url.rstrip("/")
-    ok = worker(url) if args.command == "worker" else visit(url, args.origin, args.bot, args.seconds)
+    if args.command == "worker":
+        ok = worker(url)
+    elif args.command == "refused":
+        ok = refused(url, args.origin, args.bot, args.reason)
+    else:
+        ok = []
+        for number in range(args.count):
+            print(f"session {number + 1} of {args.count}")
+            ok += visit(url, args.origin, args.bot, args.seconds, dropouts=args.dropouts)
     return 0 if all(ok) else 1
 
 

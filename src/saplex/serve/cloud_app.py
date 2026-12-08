@@ -12,6 +12,8 @@ containers. This is the only module of the package that imports the client of th
 
 import json
 import os
+import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -22,7 +24,7 @@ from pathlib import Path
 import modal
 
 from saplex import locks
-from saplex.cloud import volume
+from saplex.cloud import upstream, volume
 from saplex.serve import gateway, store
 from saplex.serve.admission import SESSION_S, TICKET_S
 from saplex.serve.engines.fake import FakeEngine
@@ -34,15 +36,23 @@ APP = "saplex-demo"
 SECRET = "saplex-demo"  # the Modal Secret with the keys `saplex.serve.gateway.SECRETS`
 MODEL = "llm-jp/llm-jp-moshi-v1"
 LOCKS = "/root/locks"  # where the images hold the directory `locks` of the repository
+SOURCES = "/root"  # where the images hold the package
+COMMIT = "import json; print(json.load(open('/locks/code.json'))['third_party/awaken']['revision'])"
 PORT = 8000
 # Engine -> its class, the revision of its weights, and the host of its worker: the GPU, the physical cores, the GiB
 # of memory (what the cost model of spec 07 prices) and `cold_s`, the seconds that a lease gives the worker to start.
+PROFILE = "/configs/serve/profile_ja.yaml"  # of the paper engine, in the image of its worker
+# The paper engine has no class here: it runs in the authors' Python, in a process of its own
+# (`saplex.serve.paper_worker`, which reads the revision in the profile), on the host that its evaluation ran on.
 ENGINES = {
     "fake": (FakeEngine, "none", None, 1, 1, 60),
     "llm_jp_moshi": (LlmJpMoshiEngine, volume.MODELS[MODEL], "A10", 4, 16, 180),
+    "paper_ja": (None, None, "H200", 8, 128, 300),
 }
 ENGINE = os.environ.get("SAPLEX_ENGINE", "fake")
 KIND, REVISION, GPU, CORES, GIB, COLD_S = ENGINES[ENGINE]
+# What the worker reads: the pinned models for an engine on a GPU, and the files of the profile for the paper engine
+VOLUMES = ((volume.MOUNT, volume.NAME), (volume.RUNS_MOUNT, volume.RUNS))[: bool(GPU) + (ENGINE == "paper_ja")]
 # Region of the containers of a server -> what pinning them there multiplies every price by
 # (modal.com/docs/guide/region-selection, read on 2026-12-07: a broad region 1.15, a narrow one 1.75). Empty pins
 # nothing. The gateway is by default in the narrow region through which the provider routes a server and where the
@@ -67,7 +77,23 @@ NUMPY = "numpy==2.5.5"
 slim = modal.Image.debian_slim(python_version="3.12")
 worker_image = slim.uv_pip_install(*SERVER, *(("moshi==0.2.13", "torch==2.8.0") if GPU else (NUMPY,)))
 gateway_image = slim.uv_pip_install(*SERVER, NUMPY, "psycopg[binary]==3.3.9")
-checkout = Path(__file__).resolve().parents[3]  # of the command that deploys; a container reads LOCKS
+checkout = Path(__file__).resolve().parents[3]  # of the command that deploys; a container reads LOCKS and PROFILE
+if ENGINE == "paper_ja":
+    # The image of scripts/run_paper.py, layer for layer: the authors' checkout at the commit of the code lock and
+    # their environment, which has the server too. Then numpy, which this module imports in the Python of the
+    # container, and the profile, where `PROFILE` is in a container.
+    worker_image = (
+        slim.apt_install("git", "ffmpeg")
+        .pip_install("uv==0.13.12")
+        .add_local_file(checkout / "locks" / "code.json", "/locks/code.json", copy=True)
+        .run_commands(
+            "git clone https://github.com/avera-labs/AwakenFullDuplex-Qwen3Omni /opt/awaken",
+            f'git -C /opt/awaken checkout --detach "$(python -c "{COMMIT}")"',
+            "cd /opt/awaken && env -u UV_INDEX_URL UV_PYTHON_INSTALL_DIR=/opt/uv-python uv sync --locked",
+        )
+        .uv_pip_install(NUMPY)
+        .add_local_dir(checkout / "configs" / "serve", str(Path(PROFILE).parent))
+    )
 worker_image, gateway_image = (
     image.add_local_python_source("saplex").add_local_dir(checkout / "locks", LOCKS)
     for image in (worker_image, gateway_image)
@@ -75,19 +101,24 @@ worker_image, gateway_image = (
 app = modal.App(APP)
 
 
+def _where(server: str) -> None:
+    """Say in the log where the container runs: nothing else tells whether a server is far from the other or from
+    the store."""
+    region, cloud = os.environ.get("MODAL_REGION", "unknown"), os.environ.get("MODAL_CLOUD_PROVIDER", "unknown")
+    print(f"region: the {server} runs in {region} of {cloud}", flush=True)
+
+
 def _serve(make, **how) -> None:
     """Serve the ASGI app that `make` returns on PORT, and return once the server listens.
 
     `make` and the server run in one thread, so an engine is stepped by the thread that opened it. The log of the
     container gets the lines of the package (the end of a conversation is one: uvicorn sets up only its own), and
-    first a line that says where the container runs: nothing else tells whether a server is far from the other or
-    from the store.
+    first the line that says where the container runs.
     """
     import uvicorn
 
     gateway.log_to(sys.stdout)
-    region, cloud = os.environ.get("MODAL_REGION", "unknown"), os.environ.get("MODAL_CLOUD_PROVIDER", "unknown")
-    print(f"region: the {make.__name__.strip('_')} runs in {region} of {cloud}")
+    _where(make.__name__.strip("_"))
     servers, errors = [], []
 
     def run() -> None:
@@ -125,6 +156,23 @@ def _worker():
     return worker_app(engine, REVISION, token_text)
 
 
+def _paper(log=None) -> subprocess.Popen:
+    """Start the process of the paper engine in the authors' Python and return it once it listens. Its lines, which
+    are those of `_worker` and of the package, go to the log of the container, or to the open file `log`."""
+    _where("worker")
+    env = upstream.environment(Path(tempfile.mkdtemp())) | {"PYTHONPATH": SOURCES, "PYTHONUNBUFFERED": "1"}
+    command = [upstream.BIN / "python", "-m", "saplex.serve.paper_worker", PROFILE, str(PORT)]
+    child = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT if log else None)
+    while child.poll() is None:
+        try:
+            socket.create_connection(("127.0.0.1", PORT), 1).close()
+        except OSError:
+            time.sleep(0.5)
+        else:
+            return child
+    raise RuntimeError("the server ended before it listened")
+
+
 def _gateway():
     """Return the app of the gateway: the ledger in the store of the secret, and the worker at its address."""
     worker = modal.Server.from_name(APP, "Worker").get_url()
@@ -144,7 +192,7 @@ def _gateway():
     gpu=GPU,
     cpu=CORES,
     memory=1024 * GIB,
-    volumes={volume.MOUNT: modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)} if GPU else {},
+    volumes={mount: modal.Volume.from_name(name).with_mount_options(read_only=True) for mount, name in VOLUMES},
     max_containers=1,
     # No grace period here: whether an idle container waits it out is not known, and no lease reserves those GPU
     # seconds. The gateway asks the worker every 30 s while a conversation runs, which keeps this window open.
@@ -158,8 +206,13 @@ def _gateway():
 class Worker:
     @modal.enter()
     def start(self) -> None:
-        # Limit: the gateway passes on what a client sent, and no message of a client is longer than 1024 bytes.
-        _serve(_worker, lifespan="off", ws_max_size=MAX_CONTROL_BYTES)
+        if ENGINE == "paper_ja":
+            # A container whose engine has ended serves nothing: it ends too, and the next request starts another.
+            child = _paper()
+            threading.Thread(target=lambda: os._exit(child.wait() or 1), daemon=True).start()
+        else:
+            # Limit: the gateway passes on what a client sent, and no message of a client is longer than 1024 bytes.
+            _serve(_worker, lifespan="off", ws_max_size=MAX_CONTROL_BYTES)
 
 
 # The only public address. It writes no access log: the path of a poll is the lease ID of a visitor.

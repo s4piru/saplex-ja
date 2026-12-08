@@ -17,6 +17,7 @@ from importlib.metadata import requires
 from pathlib import Path
 
 import pytest
+import reconcile_billing
 from packaging.requirements import Requirement
 from test_gateway import ENV, WORKER, Stack
 from test_relay import Browser, fake_clock, kinds, mic, told
@@ -61,7 +62,7 @@ def stand_in_for_modal():
     modal.enter = lambda: lambda method: method
     modal.Secret = types.SimpleNamespace(from_name=lambda name, required_keys: (name, required_keys))
     mounted = types.SimpleNamespace(with_mount_options=lambda read_only: ("read-only", read_only))
-    modal.Volume = types.SimpleNamespace(from_name=lambda name: {volume.NAME: mounted}[name])
+    modal.Volume = types.SimpleNamespace(from_name=lambda name: {volume.NAME: mounted, volume.RUNS: mounted}[name])
     address = types.SimpleNamespace(get_url=lambda: modal.worker)
     modal.Server = types.SimpleNamespace(from_name=lambda app, name: {("saplex-demo", "Worker"): address}[app, name])
     modal.worker = WORKER
@@ -130,6 +131,17 @@ def test_the_worker_opens_to_a_proxy_token_only_and_the_gateway_is_the_one_publi
                 "startup_timeout": 420,
             },
         ),
+        (
+            "paper_ja",
+            # the host of its evaluation, with the files of the profile beside the models; 300 s, 60 s and 180 s
+            {
+                "gpu": "H200",
+                "cpu": 8,
+                "memory": 131072,
+                "volumes": {"/models": ("read-only", True), "/runs": ("read-only", True)},
+                "startup_timeout": 540,
+            },
+        ),
     ],
 )
 def test_the_worker_is_one_container_on_the_host_of_its_engine_that_ends_180_s_after_its_last_request(
@@ -180,7 +192,8 @@ def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy
     servers = deploy().modal.servers
     closed = {"SAPLEX_ENGINE": "fake", "SAPLEX_OPEN": "0", "SAPLEX_HOURS": "", "SAPLEX_ORIGINS": ""}
     regions = {"SAPLEX_GATEWAY_REGION": "us-east", "SAPLEX_WORKER_REGION": "us"}
-    assert servers["Gateway"]["env"] == {**closed, "SAPLEX_CLIENT_HEADER": "x-forwarded-for", **regions}
+    limits = dict.fromkeys(("SAPLEX_DAY_CENTS", "SAPLEX_MONTH_CENTS", "SAPLEX_VISITOR_SESSIONS"), "")
+    assert servers["Gateway"]["env"] == {**closed, "SAPLEX_CLIENT_HEADER": "x-forwarded-for", **limits, **regions}
     assert servers["Gateway"]["env"].items() <= servers["Worker"]["env"].items()
 
 
@@ -191,6 +204,9 @@ def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(dep
         "SAPLEX_HOURS": "19:00-23:00",
         "SAPLEX_ORIGINS": "https://demo.example",
         "SAPLEX_CLIENT_HEADER": "x-real-ip",
+        "SAPLEX_DAY_CENTS": "200",
+        "SAPLEX_MONTH_CENTS": "300",
+        "SAPLEX_VISITOR_SESSIONS": "20",
         "SAPLEX_GATEWAY_REGION": "eu-west",
         "SAPLEX_WORKER_REGION": "eu",
     }
@@ -214,6 +230,102 @@ def test_the_images_hold_the_package_the_locks_and_pinned_versions_that_pyprojec
     packages = {name: {Requirement(pin).name for pin in servers[name]["image"].steps[1][1:]} for name in servers}
     assert packages["Gateway"] == {"numpy", "uvicorn", "websockets", "psycopg"}
     assert packages["Worker"] == {"uvicorn", "websockets"} | ({"numpy"} if engine == "fake" else {"moshi", "torch"})
+
+
+def test_the_reconciliation_of_the_bill_knows_the_hosts_of_the_engines_on_a_gpu(deploy):
+    hosts = {name: host[2:5] for name, host in deploy().ENGINES.items() if host[2]}
+    assert hosts == reconcile_billing.HOSTS
+
+
+def test_the_image_of_the_paper_engine_is_the_authors_environment_with_the_profile_the_package_and_the_locks(deploy):
+    servers = deploy(SAPLEX_ENGINE="paper_ja").modal.servers
+    base, system, uv, lock, commands, numpy, profile, package, locks_ = servers["Worker"]["image"].steps
+    assert (base, system, uv) == (
+        ("debian_slim", "3.12"),
+        ("apt_install", "git", "ffmpeg"),
+        ("pip_install", "uv==0.13.12"),
+    )
+    assert lock == ("add_local_file", ROOT / "locks" / "code.json", "/locks/code.json", True)
+    # Layer for layer the image that the engine was measured in: the provider builds it once for both.
+    measured = (ROOT / "scripts" / "run_paper.py").read_text(encoding="utf-8")
+    assert commands[0] == "run_commands" and len(commands) == 4
+    assert commands[1] in measured and commands[3] in measured and "uv sync --locked" in commands[3]
+    assert commands[2].startswith('git -C /opt/awaken checkout --detach "$(python -c "import json;')
+    assert "['third_party/awaken']['revision']" in commands[2]
+    declared = [Requirement(line) for line in requires("saplex-ja")]
+    pin = Requirement(numpy[1])  # for the module of the app, which the container imports in its own Python
+    assert numpy[0] == "uv_pip_install" and any(pin.name == one.name == "numpy" for one in declared)
+    assert profile == ("add_local_dir", ROOT / "configs" / "serve", "/configs/serve")
+    assert (ROOT / "configs" / "serve" / "profile_ja.yaml").is_file()
+    assert package == ("add_local_python_source", "saplex") and locks_ == (
+        "add_local_dir",
+        ROOT / "locks",
+        "/root/locks",
+    )
+    assert len(servers["Gateway"]["image"].steps) == 4  # as for every engine
+
+
+class Thread:
+    start = staticmethod(lambda: None)
+
+
+def test_the_worker_of_the_paper_engine_is_a_process_of_the_authors_python_that_the_container_waits_for(
+    deploy, monkeypatch, capsys
+):
+    cloud = deploy(SAPLEX_ENGINE="paper_ja")
+    started, asked, ended, left = [], [], [0, 3], []
+
+    class Child:
+        def __init__(self, command, env):
+            started.append((command, env))
+
+        def poll(self):
+            return None  # it runs
+
+        def wait(self):
+            return ended.pop(0)
+
+    def connect(address, timeout):
+        asked.append(address)
+        if len(asked) < 3:
+            raise ConnectionRefusedError
+        return types.SimpleNamespace(close=lambda: None)
+
+    monkeypatch.setattr(cloud.subprocess, "Popen", lambda command, env, stdout, stderr: Child(command, env))
+    monkeypatch.setattr(cloud.socket, "create_connection", connect)
+    monkeypatch.setattr(cloud.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(cloud.upstream, "environment", lambda work: {"HF_HUB_OFFLINE": "1"})
+    watchers = []
+    monkeypatch.setattr(cloud.threading, "Thread", lambda target, daemon: watchers.append((target, daemon)) or Thread)
+    monkeypatch.setattr(cloud.os, "_exit", left.append)
+    cloud.Worker().start()
+    # Beside the engine a thread waits for its end, and ends the container with it: the next request starts another.
+    assert [daemon for _, daemon in watchers] == [True] and left == []
+    watchers[0][0]()
+    watchers[0][0]()
+    assert left == [1, 3]  # an engine that ended without an error has ended the container too
+
+    python = cloud.upstream.BIN / "python"
+    assert started == [
+        (
+            [python, "-m", "saplex.serve.paper_worker", "/configs/serve/profile_ja.yaml", "8000"],
+            {"HF_HUB_OFFLINE": "1", "PYTHONPATH": "/root", "PYTHONUNBUFFERED": "1"},
+        )
+    ]
+    assert asked == [("127.0.0.1", 8000)] * 3 and sys.modules["uvicorn"].served == []  # the container serves nothing
+    assert capsys.readouterr().out == "region: the worker runs in unknown of unknown\n"
+
+    # A job that measures the worker gets its process, and its lines in a file.
+    piped = []
+    monkeypatch.setattr(
+        cloud.subprocess, "Popen", lambda command, env, stdout, stderr: piped.append((stdout, stderr)) or Child([], {})
+    )
+    assert isinstance(cloud._paper("the log"), Child) and isinstance(cloud._paper(), Child)
+    assert piped == [("the log", cloud.subprocess.STDOUT), (None, None)]
+
+    monkeypatch.setattr(Child, "poll", lambda self: 1)  # the process has ended: a file of the profile differs, say
+    with pytest.raises(RuntimeError, match="the server ended before it listened"):
+        cloud.Worker().start()
 
 
 def start(cloud, monkeypatch, store):

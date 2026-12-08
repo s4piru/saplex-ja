@@ -187,3 +187,89 @@ def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, m
     monkeypatch.setattr("saplex.eval.run.main", lambda engine, **args: ran.append((engine, args)))
     paper.main("evaluate", child[0])
     assert ran == [("the engine", child[0])]
+
+
+def test_live_starts_the_worker_visits_it_and_returns_its_lines_and_the_seconds_until_it_listened(monkeypatch):
+    events = []
+
+    class Worker:
+        def terminate(self):
+            events.append("terminate")
+
+        def wait(self):
+            events.append("wait")
+
+    def start(log):
+        log.write("warning of a library\ncold start: the engine is open at 190.0 s\n")
+        log.write("steps: 2200, of 50.0 ms at the median\nconversation: end after 176.0 s\n")
+        log.flush()
+        return Worker()
+
+    def call(action, args, deadline):
+        events.append((action, args, deadline))
+        return 'a line\nPACKED {"same": true, "long": {"tokens": 3}}\n', []
+
+    monkeypatch.setattr(paper, "call", call)
+    found = paper.live(start, ["M3-03/dev"], 8000, 9.0)
+    assert events == [("visit", {"folders": ["M3-03/dev"], "port": 8000}, 9.0), "terminate", "wait"]
+    assert found.pop("listening_s") >= 0.0
+    assert found == {
+        "same": True,
+        "long": {"tokens": 3},
+        "worker": [
+            "cold start: the engine is open at 190.0 s",
+            "steps: 2200, of 50.0 ms at the median",
+            "conversation: end after 176.0 s",
+        ],
+    }
+
+    monkeypatch.setattr(paper, "call", lambda *args: (_ for _ in ()).throw(RuntimeError("visit failed")))
+    with pytest.raises(RuntimeError, match="visit failed"):
+        paper.live(start, ["M3-03/dev"], 8000, 9.0)
+    assert events[-2:] == ["terminate", "wait"]  # the worker never outlives the job
+
+
+def test_visit_holds_a_long_conversation_and_three_short_ones_of_which_two_are_the_same(monkeypatch, capsys):
+    import numpy as np
+
+    from saplex.eval import run
+
+    rate, sessions = 24000, []
+    # 24 questions of 9 s: the first sample of each is its number, so that a voice says where it was cut from.
+    items = [{"pcm": np.full(9 * rate, (number + 1) / 32768, np.float32)} for number in range(24)]
+
+    def session(url, headers, epoch, seconds, voice):
+        spoken = voice(0, int(seconds * rate))
+        sessions.append((url, headers, epoch, seconds, int(spoken[0]), int(spoken[-1]), spoken.dtype.name))
+        said = [(4, 100 + epoch, "は"), (5, 200 + int(spoken[0]), "い")]
+        found = {"ready_s": 1.0, "seconds": seconds, "tokens": 2, "reason": "end", "loud": 25}
+        return found | {"late_ms": [30.0, 10.0, 20.0, 50.0]}, said
+
+    smoke = type(sys)("smoke_deploy")
+    smoke.SAMPLE_RATE, smoke.session = rate, session
+    monkeypatch.setitem(sys.modules, "smoke_deploy", smoke)
+    monkeypatch.setattr(
+        run, "dev_items", lambda folders, count, paused: items[: {("M3-03/dev", 24, 0): 24}[(*folders, count, paused)]]
+    )
+    paper.visit(["M3-03/dev"], 8000)
+
+    url = "ws://127.0.0.1:8000"
+    assert sessions == [
+        (url, {}, 1, 176.0, 1, 20, "int16"),  # the long one: from the first question into the twentieth
+        (url, {}, 2, 24.0, 3, 6, "int16"),
+        (url, {}, 3, 24.0, 1, 3, "int16"),  # another seed and other questions
+        (url, {}, 2, 24.0, 3, 6, "int16"),
+    ]
+    found = json.loads(capsys.readouterr().out.removeprefix("PACKED "))
+    row = {"ready_s": 1.0, "tokens": 2, "reason": "end", "loud_s": 2.0, "text": "はい", "late_ms": [30.0, 50.0, 50.0]}
+    assert found == {
+        "long": row | {"seconds": 176.0},
+        "first": row | {"seconds": 24.0},
+        "between": row | {"seconds": 24.0},
+        "again": row | {"seconds": 24.0},
+        "same": True,
+    }
+
+    monkeypatch.setattr(run, "dev_items", lambda folders, count, paused: items[:5])
+    with pytest.raises(ValueError, match="the questions are 45 s long, and 176 s are needed"):
+        paper.visit(["M3-03/dev"], 8000)

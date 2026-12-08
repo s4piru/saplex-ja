@@ -1,7 +1,7 @@
 """Compare what the ledger of the demo billed with the bill of the provider (task M1b-07).
 
     MODAL_PROFILE=saplex-demo modal billing report --for today --resolution h --show-resources --json > bill.json
-    python scripts/reconcile_billing.py bill.json --since 2026-12-08T12
+    python scripts/reconcile_billing.py bill.json --engine paper_ja --since 2026-12-08T12
 
 It needs the connection string of the ledger in SAPLEX_LEDGER_DSN, which is never printed, and the packages of the
 extra `serve`. It prints one row per UTC day on which the store has a lease, and the line of the gate "the billed
@@ -31,17 +31,18 @@ from saplex import locks
 from saplex.serve import store
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST = ("A10", 4, 16)  # the worker of the baseline: its GPU, physical cores and GiB (saplex.serve.cloud_app.ENGINES)
+# The worker of an engine: its GPU, physical cores and GiB (saplex.serve.cloud_app.ENGINES)
+HOSTS = {"llm_jp_moshi": ("A10", 4, 16), "paper_ja": ("H200", 8, 128)}
 OTHER = ("CPU", "Memory", "Network Egress")  # the resources of the report that are no GPU
 APP = "saplex-demo"  # the description of the rows of the app in the provider's report
 FIELDS = ("cost", "description", "interval_start", "resource")  # of a row, each a text; the times are UTC
 
 
-def share() -> Decimal:
-    """What the worker of the baseline costs for each USD of its GPU: its cores and its memory run as long as the
+def share(engine: str) -> Decimal:
+    """What the worker of `engine` costs for each USD of its GPU: its cores and its memory run as long as the
     GPU does, and a region multiplies all three alike."""
     prices = json.loads(Path(ROOT, "locks", "prices.json").read_text(encoding="utf-8"))
-    ratio = locks.usd_per_second(prices, *HOST) / locks.usd_per_second(prices, HOST[0], 0, 0)
+    ratio = locks.usd_per_second(prices, *HOSTS[engine]) / locks.usd_per_second(prices, HOSTS[engine][0], 0, 0)
     return Decimal(ratio.numerator) / ratio.denominator
 
 
@@ -130,13 +131,14 @@ def table(found: dict) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("bill", type=Path, help="what `modal billing report ... --show-resources --json` wrote")
+    parser.add_argument("--engine", required=True, choices=HOSTS, help="the engine of the worker of these sessions")
     parser.add_argument("--since", default="", help="compare from this UTC hour on, as 2026-12-08T12")
     args = parser.parse_args()
     bill = json.loads(args.bill.read_text())
     db = store.connect(os.environ["SAPLEX_LEDGER_DSN"])
     cur = db.cursor()
     cur.execute("SELECT created_at, reserved_cents, billed_cents FROM lease")
-    found = reconcile(cur.fetchall(), bill, share(), args.since)
+    found = reconcile(cur.fetchall(), bill, share(args.engine), args.since)
     db.rollback()
     print(table(found))
     return 0 if found["matches"] else 1

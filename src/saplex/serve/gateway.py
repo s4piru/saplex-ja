@@ -30,6 +30,10 @@ SETTINGS = {
     "SAPLEX_HOURS": "",  # the opening hours in Japan time, as "19:00-23:00"; empty is the whole day
     "SAPLEX_ORIGINS": "",  # the origins of the page that may call the gateway, separated by commas
     "SAPLEX_CLIENT_HEADER": "x-forwarded-for",  # where the proxy of the provider names the address of the visitor
+    # Limits of the ledger for a test of the caps (docs/reports/M6-03-tests.md); empty is the limit of spec 07.
+    "SAPLEX_DAY_CENTS": "",  # the cap of a day in cents; empty: the price of 60 GPU-minutes of the worker's host
+    "SAPLEX_MONTH_CENTS": "",  # the cap of a month in cents; empty: 10000
+    "SAPLEX_VISITOR_SESSIONS": "",  # the sessions of one visitor a day; empty: 2
 }
 # The secrets of a deployment, in the secret store of the provider.
 SECRETS = (
@@ -98,8 +102,15 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
             log.warning("the worker answered %s", failed)
         return not failed
 
-    # Limit: 60 GPU-minutes a day, as cents at the price of the host of the worker.
-    limits = Limits(day_cents=math.ceil(360_000 * usd_per_second), lease_seconds=cold_s + TICKET_S + SESSION_S)
+    # Limit: 60 GPU-minutes a day, as cents at the price of the host of the worker; $100 a month and two sessions
+    # of a visitor a day are the defaults of `Limits`. A deployment that tests the caps names others.
+    named = {"day_cents": "SAPLEX_DAY_CENTS", "month_cents": "SAPLEX_MONTH_CENTS"}
+    named = {field: int(environ[name]) for field, name in named.items() if environ[name]}
+    if environ["SAPLEX_VISITOR_SESSIONS"]:
+        named["visitor_sessions"] = int(environ["SAPLEX_VISITOR_SESSIONS"])
+    limits = Limits(
+        **{"day_cents": math.ceil(360_000 * usd_per_second), **named}, lease_seconds=cold_s + TICKET_S + SESSION_S
+    )
     ledger = _Serial(Ledger(db, limits))
     admission = Admission(
         ledger,

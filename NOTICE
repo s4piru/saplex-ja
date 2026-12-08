@@ -5,3 +5,21 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 Third-party code, models, datasets and voices keep their own terms. Their notices are added to this file
 when the component enters the repository or a release (see docs/spec/08-costs-licenses-risks.md).
+
+The release of the model saplex-ja (MODEL_CARD.md) uses:
+
+- AwakenFullDuplex-Qwen3Omni, the inference code of the authors of arXiv:2611.14774 (Apache-2.0), as the git
+  submodule third_party/awaken at commit a83ed751d316e8d94302dd6e8b4362f341399e91, with the patches of this
+  repository. Their English weights and voice prompt are not used and not distributed.
+- Qwen3-Omni-30B-A3B-Instruct, the Qwen team (Apache-2.0): the frozen base of the thinker.
+- Mimi, Kyutai (weights CC-BY 4.0): the audio codec.
+- LLM-jp-Moshi-v1, LLM-jp (Apache-2.0): the starting point of the talker, and the baseline engine.
+- Qwen3-TTS, Qwen3-ASR and Qwen3-ForcedAligner, the Qwen team (Apache-2.0), and Gemma 4, Google (Apache-2.0):
+  generation and checks of the training data.
+- Common Voice Japanese 27.0, Mozilla (CC0): real speech for the thinker's ear. No speaker is identified and no
+  clip is re-hosted.
+- ReazonSpeech, Reazon Human Interaction Laboratory (CDLA-Sharing-1.0, to be used solely for the purpose of
+  Article 30-4 of the Japanese Copyright Act): real speech for the thinker's ear. No audio is re-hosted.
+  Yin, Mori and Fujimoto, "ReazonSpeech: A Free and Massive Corpus for Japanese ASR" (2023).
+
+No weights are distributed with this repository.

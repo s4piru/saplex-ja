@@ -24,25 +24,19 @@ import numpy as np
 from saplex.cloud import volume
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.engines.llm_jp_moshi import LlmJpMoshiEngine
+from saplex.serve.engines.paper_ja import served
 from saplex.serve.protocol import SAMPLE_RATE
 from saplex.serve.relay import SPEECH_PEAK
 from saplex.text.charset import ALLOWED
 
 SEED = 0  # of every replay
 MOSHI = "llm-jp/llm-jp-moshi-v1"
-QWEN = ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "model-00001-of-00015.safetensors")  # the shard with the embedding table
 PROFILE = Path(__file__).resolve().parents[1] / "configs" / "serve" / "profile_ja.yaml"
-
-
-def paper_ja():
-    from saplex.cloud import japanese
-    from saplex.serve.engines.paper_ja import PaperJaEngine
-
-    base = {"moshi": volume.snapshot(MOSHI) / "model.safetensors", "qwen": volume.snapshot(QWEN[0]) / QWEN[1]}
-    return PaperJaEngine(PROFILE, base, japanese.vocabulary())
-
-
-ENGINES = {"fake": FakeEngine, "llm_jp_moshi": lambda: LlmJpMoshiEngine(volume.snapshot(MOSHI)), "paper_ja": paper_ja}
+ENGINES = {
+    "fake": FakeEngine,
+    "llm_jp_moshi": lambda: LlmJpMoshiEngine(volume.snapshot(MOSHI)),
+    "paper_ja": lambda: served(PROFILE),
+}
 
 
 def read_wav(path):
