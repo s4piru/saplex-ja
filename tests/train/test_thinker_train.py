@@ -196,7 +196,7 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         path.stem: tomllib.loads(path.read_text(encoding="utf-8")) for path in (ROOT / "configs/stages").glob("*.toml")
     }
     assert {stage: (s["steps"], s["batch"], s["accumulate"], s["rates"]) for stage, s in read.items()} == {
-        "1a": (6000, 2, 8, {"adapter": 1e-4, "lora": 1e-4}),  # the plan: the adapter alone (decision 0063)
+        "1a": (6000, 4, 4, {"adapter": 1e-4, "lora": 1e-4}),  # the plan: the adapter alone (decision 0063)
         "1b": (1000, 4, 4, {"adapter": 1e-4, "lora": 1e-4}),  # the plan: 733 of 8 x 2 on 4,000 questions
         "2": (1125, 8, 1, {"lora": 1e-4, "rows": 1e-3}),
         "3a": (3375, 8, 1, {"lora": 1e-4, "rows": 1e-3}),  # the plan: 1,125 (decision 0049)
@@ -325,6 +325,10 @@ def test_stage_1a_reads_the_windows_and_their_sentences(script, tmp_path):
     assert short == ["6\n7"] and made(0)["targets"][-3:].tolist() == [6, 7, END]
     both, made = script.ear([tmp_path, tmp_path], "train", Tok())  # two folders, one after the other
     assert both == texts * 2 and np.array_equal(made(3)["codes"][3:8], codes[4:]) and len(made(2)["codes"]) == 11
+    # A sentence of more than 1.5 characters per frame is not what its window says: training leaves it out.
+    (tmp_path / "train.json").write_text(json.dumps(["6\n7", "8 8 8 8 8"]), encoding="utf-8")
+    assert script.staged("1a", [], [tmp_path], Tok(), "persona")[0] == ["6\n7"]
+    assert script.ear([tmp_path], "train", Tok())[0] == ["6\n7", "8 8 8 8 8"]  # as `hear` reads its clips: all
 
 
 def test_a_question_is_the_user_before_the_se_for_both_ears(script, monkeypatch):
@@ -448,8 +452,8 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
     script.train.info.raw_f(stage="1a", data="w", scale=10.0, longest=150, minutes=5)
     assert job.asked[1][3] == {
         "steps": 6000,
-        "batch": 2,
-        "accumulate": 8,
+        "batch": 4,
+        "accumulate": 4,
         "rates": {"adapter": 1e-3, "lora": 1e-3},
         "longest": 150,
     }

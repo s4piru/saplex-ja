@@ -84,6 +84,9 @@ DIALOGUES = ("3b", "4a", "4b")  # the stages that train on whole dialogues in tw
 WHOLE = {"frames": 10**9, "weights": None, "beta": None}  # of stage 3b where nothing is trained: no dialogue is cut
 BATCH = 16  # windows in one call of the codec, and clips in one batch of `hear`
 TEACH = 48  # the longest answer, in tokens, that the teacher of `teach` writes to an utterance
+# Characters of a sentence per frame of its window (19 a second) beyond which training leaves the window out: nobody
+# speaks so fast, the sentence is not what the clip says. Common Voice has clips of 10 s with a page as reference.
+DENSE = 1.5
 # Of a pause target and what the model gives for it (-1: no pause token): any, the same, at most one step away.
 CHECKS = (lambda gold, got: True, lambda gold, got: got == gold, lambda gold, got: got >= 0 and abs(got - gold) <= 1)
 PART, TRIES = 50, 3  # calls of the codec between two saves of `windows`, and the starts that a run of it may have
@@ -128,15 +131,21 @@ def turn_parts(tok, persona) -> tuple[list[int], list[int]]:
     return tok(thinker_data.HEAD.format(persona)).input_ids, tok(thinker_data.TAIL).input_ids
 
 
-def ear(folders, name, tok, longest=0):
+def ear(folders, name, tok, longest=0, dense=0.0):
     """The windows `name` of the folders `folders`, one after the other, as examples of stage 1a: their sentences,
     and a function from the number of a window to its example; without `written`, to the prompt that its
-    transcript follows. With `longest`, only the windows of at most so many frames."""
+    transcript follows. With `longest`, only the windows of at most so many frames; with `dense`, only those whose
+    sentence has at most so many characters per frame."""
     from saplex.train import thinker_data
 
     texts, codes, starts, ends = stored(folders, name)
     head, tail = tok(EAR[0]).input_ids, tok(EAR[1]).input_ids
-    kept = [at for at in range(len(texts)) if not longest or ends[at] - starts[at] <= longest]
+    sizes = [end - start for start, end in zip(starts, ends, strict=True)]
+    kept = [
+        at
+        for at, size in enumerate(sizes)
+        if (not longest or size <= longest) and (not dense or len(texts[at]) <= dense * size)
+    ]
 
     def example(index, written=True):
         at = kept[index]
@@ -268,13 +277,13 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
 
     settings = settings or {}
     if stage == "1a":
-        return *ear(windows, "train", tok, settings.get("longest", 0)), thinker_train.one_stream()
+        return *ear(windows, "train", tok, settings.get("longest", 0), DENSE), thinker_train.one_stream()
     head, tail = turn_parts(tok, persona)
     lines = [f"{one['meta'].id} {one['meta'].frames}" for one in records]
     if stage == "1b":
         base = {key: value * (".B." not in key) for key, value in (state or {}).items()}  # LoRA: B is zero
         lines, ask = uttered(taught, tok, head, tail, persona)
-        texts, heard = ear(windows, "train", tok)  # utterance i goes with a window, spread over all of them
+        texts, heard = ear(windows, "train", tok, dense=DENSE)  # utterance i goes with a window, spread over all
         update = thinker_train.one_stream(lambda m, b: distilled(m, b, base))
         return lines, lambda i: ask(i) | {"heard": heard(i * len(texts) // len(lines))}, update
     if stage == "2":
