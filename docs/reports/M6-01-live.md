@@ -7,7 +7,7 @@ measurement on the model of M4, and the owner's session on the deployed stack (b
 
 | Part | What it does |
 |---|---|
-| `SAPLEX_ENGINE=paper_ja` in `saplex.serve.cloud_app` | the worker on an H200 (8 cores, 128 GiB) with the image of `scripts/run_paper.py`; a lease gives it 300 s to start (540 s reserved: $1.10 in `us`) |
+| `SAPLEX_ENGINE=paper_ja` in `saplex.serve.cloud_app` | the worker on an H200 (8 cores, 128 GiB) with the image of `scripts/run_paper.py`; a lease gives it 300 s to start and reserves $1.52 in `us` (540 s, the idle 180 s and the end) |
 | `saplex.serve.paper_worker` | the process of the authors' Python that opens the engine and serves the worker's app (their uvicorn 0.49.0 and websockets 16.0) |
 | The relay's line `steps:` | for every conversation: the engine's step time at p50, p90, p95, p99, the longest step and its frame, the time beyond 80 ms |
 | `scripts/measure_live.py` | one container with the worker of a deployment and a client on the loopback interface: 176 s at real-time pace in the voices of dev questions, then the reset check |
@@ -60,8 +60,8 @@ In the demo workspace (`MODAL_PROFILE=saplex-demo`), with the settings of `docs/
 3. Closed: `SAPLEX_ENGINE=paper_ja modal deploy --strategy recreate -m saplex.serve.cloud_app`, the two checks of
    step 9, then step 10 three times (`smoke_deploy.py worker "$WORKER"`; the cold start as a visitor has it).
 4. One visit of 3 minutes from the page (`SAPLEX_OPEN=1`, the origin of the page), then closed again and step 13.
-   From the log: the lines `steps:`, `conversation:` and `forwarded:`. About $1.10 a cold visit; the workspace's
-   limit of $42.50 holds about 35.
+   From the log: the lines `steps:`, `conversation:` and `forwarded:`. About $1.10 a visit with its cold start
+   and its idle time; the workspace's limit of $42.50 holds about 35.
 
 ## Cost
 
