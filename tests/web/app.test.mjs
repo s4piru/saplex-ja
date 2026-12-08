@@ -197,10 +197,15 @@ function shown(world) {
 /** What the microphone check tells the visitor. */
 const told = (world) => world.told.filter((p) => !p.hidden).map((p) => p.dataset.mic);
 
+/** The microphone hears `packets` mic packets with the peak `peak`: 25 are the 0.5 s of speech of the check. */
+function voice(world, packets = 25, peak = 3000) {
+  for (let k = 0; k < packets; k += 1) world.mic(peak);
+}
+
 /** The microphone check hears a voice and the visitor presses start. Resolves when admission needs no more asking. */
 async function start(world) {
   await world.$("check").onclick();
-  world.mic(3000);
+  voice(world);
   await world.$("start").onclick();
 }
 
@@ -234,14 +239,16 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   }
   await $("check").onclick();
   assert.deepEqual([told(world), $("mic").hidden], [["speak"], false]);
-  const microphone = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } };
+  const microphone = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
   assert.deepEqual([world.constraints, world.contexts], [microphone, [{ sampleRate: 24000 }]]);
   world.mic(4); // below the meters
   assert.deepEqual(world.meters.map((meter) => meter.value), [-60, -60]);
-  world.mic(1024); // not beyond the level that the relay takes for speech
-  assert.deepEqual(world.meters.map((meter) => Math.round(meter.value)), [-30, -30]); // dB of full scale
+  voice(world, 30, 256); // not beyond the level that the relay takes for speech
+  assert.deepEqual(world.meters.map((meter) => Math.round(meter.value)), [-42, -42]); // dB of full scale
   assert.equal($("start").disabled, true);
-  world.mic(-1025);
+  voice(world, 24, -257); // a quiet voice, but not yet for half a second
+  assert.deepEqual([told(world), $("start").disabled], [["speak"], true]);
+  world.mic(257);
   assert.deepEqual([told(world), $("start").disabled], [["heard"], false]);
   assert.deepEqual([world.requests, world.sockets], [[], []]);
 
@@ -318,6 +325,24 @@ test("an AudioContext that stops before `ready` ends the session: no connection,
   assert.deepEqual([world.micStopped, world.contextClosed, shown(world)], [true, true, ["ended", "suspended"]]);
   assert.deepEqual(world.requests.at(-1), ["DELETE", `${API}/s3`, undefined]);
   assert.deepEqual([world.sockets[0].readyState, world.sockets[0].sent], [WebSocket.CLOSED, []]);
+});
+
+test("the check wants half a second of speech within two, and gives a hint after five seconds without it", async (t) => {
+  const world = await visit(t, []);
+  const { $ } = world;
+  await $("check").onclick();
+  voice(world, 24); // a click, a cough: 0.48 s
+  voice(world, 76, 100);
+  voice(world, 1); // the first 24 are more than 2 s ago by now
+  assert.deepEqual([told(world), $("start").disabled], [["speak"], true]);
+  voice(world, 148, 100);
+  assert.deepEqual(told(world), ["speak"]); // 249 packets
+  world.mic(100);
+  assert.deepEqual([told(world), $("start").disabled], [["quiet"], true]); // the meter has stayed low for 5 s
+  voice(world, 24);
+  assert.deepEqual([told(world), $("start").disabled], [["quiet"], true]);
+  world.mic(3000);
+  assert.deepEqual([told(world), $("start").disabled], [["heard"], false]);
 });
 
 test("a browser that gives no AudioContext at 24 kHz gets one at the rate of the device", async (t) => {
@@ -510,7 +535,7 @@ test("with a site key the widget of the bot check comes at the start button; eve
   $("consent").checked = true;
   $("consent").onchange();
   await $("check").onclick();
-  world.mic(3000);
+  voice(world);
   assert.deepEqual([world.scripts, world.head, world.requests, $("bot").hidden], [[], [], [], true]);
 
   const started = $("start").onclick();

@@ -41,7 +41,10 @@ const relay = () => new WebSocket(`${SERVER.replace(/^http/, "ws")}/ws`);
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, POLL_MS));
 
-const SPEECH_PEAK = 1024; // the relay takes a mic packet with a sample beyond this for speech (spec 07)
+const MIC_PEAK = 256; // the relay takes a mic packet with a sample beyond this for speech (spec 07)
+const AGENT_PEAK = 1024; // the page shows that the agent speaks for a packet of its audio with a sample beyond this
+const VOICE = { packets: 25, of: 100 }; // the check has heard a voice when 0.5 s of the last 2 s were speech
+const QUIET = 250; // mic packets without a voice heard after which the check gives its hint: 5 s
 const WARN_S = 20; // the page warns when this much of the session is left
 const OVERRUN_MS = 3000; // the page ends a session that the relay has not closed this long after its deadline
 
@@ -54,6 +57,8 @@ let stream; // the microphone, from its check on
 let context; // the AudioContext of the two worklets
 let playout; // the worklet that plays the agent
 let heard = false; // the microphone check has heard the visitor
+let spoken = []; // until then: whether each of the last mic packets was speech, and how many packets have come
+let checked = 0;
 let widget; // id of the widget of the bot check, once it is on the page
 let token; // the token of the bot check that the page waits for: the widget resolves or rejects it
 let lease; // id of the session at admission, until the relay says that it has begun
@@ -89,7 +94,7 @@ async function checkMicrophone() {
   tell();
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
     stream.getTracks()[0].onended = () => leave("suspended"); // the microphone was unplugged
     try {
@@ -130,10 +135,16 @@ function closeAudio() {
 function onPacket(pcm) {
   const peak = pcm.reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
   for (const meter of meters) meter.value = Math.max(meter.min, 20 * Math.log10(peak / 32768)); // dB of full scale
-  if (!heard && peak > SPEECH_PEAK) {
-    heard = true;
-    tell("heard");
-    $("start").disabled = false;
+  if (!heard) {
+    spoken = [...spoken.slice(1 - VOICE.of), peak > MIC_PEAK];
+    checked += 1;
+    if (spoken.filter(Boolean).length >= VOICE.packets) {
+      heard = true;
+      tell("heard");
+      $("start").disabled = false;
+    } else if (checked === QUIET) {
+      tell("quiet"); // the meter has stayed low
+    }
   }
   if (seq === null) return;
   if (performance.now() - ends > OVERRUN_MS) return leave("connection");
@@ -243,7 +254,7 @@ function receive(data) {
   if (data instanceof ArrayBuffer) {
     const { kind, pcm } = unpackAudio(data);
     if (kind !== AGENT) throw new RangeError("a mic packet from the relay");
-    const speaks = pcm.some((sample) => Math.abs(sample) > SPEECH_PEAK);
+    const speaks = pcm.some((sample) => Math.abs(sample) > AGENT_PEAK);
     $("speaking").hidden = !speaks;
     $("listening").hidden = speaks;
     playout.port.postMessage(pcm, [pcm.buffer]);

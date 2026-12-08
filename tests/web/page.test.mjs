@@ -65,11 +65,17 @@ test("the reasons for which admission refuses a visitor have their texts, and an
   assert.deepEqual(texts, ["budget", "closed", "quota", "full", "bot", "other"]);
 });
 
+test("the page takes for speech what the relay takes for speech (spec 07)", () => {
+  const [level] = all(SPEC_07, /^\| `silence` \|.* a sample beyond ±(\d+), which is 1\/128 of full scale/gm);
+  assert.deepEqual(all(APP, /^const MIC_PEAK = (\d+);/gm), [level]);
+  assert.equal(Number(level), 32768 / 128);
+});
+
 test("every outcome of the microphone check has its text", () => {
   const told = all(APP, /\btell\("([^"]+)"\)/g);
   const failed = [...all(APP, /Error: "([^"]+)"/g), ...all(APP, /\btell\(outcomes\[error\.name\] \?\? "([^"]+)"\)/g)];
   const outcomes = [...told, ...failed].sort();
-  assert.deepEqual(outcomes, ["denied", "failed", "heard", "missing", "speak", "unsupported"]);
+  assert.deepEqual(outcomes, ["denied", "failed", "heard", "missing", "quiet", "speak", "unsupported"]);
   assert.deepEqual(all(PAGE, /data-mic="([^"]+)"/g).sort(), outcomes);
 });
 

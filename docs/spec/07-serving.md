@@ -250,7 +250,7 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 |---|---|
 | `end` | the browser sent `end` |
 | `deadline` | the seconds of the session are over (the cap of 180 s) |
-| `silence` | 45 s have passed since the last mic packet with a sample beyond ±1024, which is 1/32 of full scale or about -30 dBFS (since step 3 if there was none) |
+| `silence` | 45 s have passed since the last mic packet with a sample beyond ±256, which is 1/128 of full scale or about -42 dBFS (since step 3 if there was none) |
 | `sequence` | a mic packet does not carry the next `seq` and the next `first_sample`: a gap or a duplicate |
 | `stale` | input is still unread 400 ms after it was due (see Pacing) |
 | `protocol` | a message has no place: a first message other than `hello` of version 1, or later anything but a mic packet of 480 samples and `end` |
@@ -285,7 +285,7 @@ check, and not before the visitor presses start (see "Bot check" below).
 
 | State | The page |
 |---|---|
-| `available` | explains, asks for consent, then checks the microphone on the device: a level meter, and the start button once a mic packet has a sample beyond ±1024, the level that the relay takes for speech. Nothing has left the device so far, and nothing but the files of the site has been loaded |
+| `available` | explains, asks for consent, then checks the microphone on the device: a level meter, and the start button once 0.5 s of the last 2 s of mic packets had a sample beyond ±256, the level that the relay takes for speech; after 5 s without that, a hint to come closer or to raise the input level. Nothing has left the device so far, and nothing but the files of the site has been loaded |
 | `queued` | has a session that waits for the slot: it shows the position and asks admission every 2 s |
 | `starting` | has a session that holds the slot: the engine starts, then the page connects to the relay and says `hello`. Also while its POST has no answer yet (see "A POST without an answer") |
 | `conversation` | from `ready` on: it sends every mic packet as it is captured and plays the agent packets. It shows the engine and its revision, the time left (with a warning for the last 20 s), whether the agent speaks, the text of the agent and the strip of its tokens |
@@ -296,8 +296,9 @@ check, and not before the visitor presses start (see "Bot check" below).
   a windowed sinc that keeps its state across calls and counts samples exactly: one minute in is one minute out. The
   capture worklet cuts the mic packets by the sample count, never by a timer. The playout worklet keeps 60 to 240 ms:
   playback starts 60 ms after a packet finds the queue empty, and when more than 240 ms wait, the oldest audio is
-  dropped until the newest packet is 60 ms away again. The microphone is opened with echo cancellation and noise
-  suppression on and automatic gain off.
+  dropped until the newest packet is 60 ms away again. The microphone is opened with echo cancellation, noise
+  suppression and automatic gain on: without the gain a normal voice stayed under the level of speech on the
+  owner's microphone (issue #19, 2026-12-07; the plan had it off, as the authors' client has).
 - **The end.** The End button, the cancel button of a wait, leaving the page, an `AudioContext` that stops running
   and a microphone that goes away end the session at once: the page stops the microphone and closes the
   `AudioContext`, sends `end` if it is connected to the relay, and sends admission a DELETE if the relay has not said
