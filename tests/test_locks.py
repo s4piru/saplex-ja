@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from saplex.locks import verify
+from saplex.locks import usd_per_second, verify
 
 ROOT = Path(__file__).resolve().parents[1]
 ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"  # SHA-256 of b"abc"
@@ -158,6 +158,14 @@ def test_unit_prices_give_the_hourly_prices_of_spec_08(gpu, cores, gib, hourly):
     unit = PRICES["usd_per_second"]
     second = exact(unit["gpu"][gpu]) + cores * exact(unit["cpu_core"]) + gib * exact(unit["memory_gib"])
     assert round(3600 * second, 2) == Fraction(hourly)
+
+
+@pytest.mark.parametrize(("gpu", "cores", "gib", "hourly"), [*HOURLY, (None, 1, 1, "0.06"), (None, 4, 16, "0.32")])
+def test_usd_per_second_is_the_exact_price_of_a_host(gpu, cores, gib, hourly):
+    unit = PRICES["usd_per_second"]
+    second = (exact(unit["gpu"][gpu]) if gpu else 0) + cores * exact(unit["cpu_core"]) + gib * exact(unit["memory_gib"])
+    price = usd_per_second(PRICES, gpu, cores, gib)
+    assert isinstance(price, Fraction) and price == second and round(3600 * price, 2) == Fraction(hourly)
 
 
 def test_prices_carry_the_date_and_the_source_of_the_price_list():
