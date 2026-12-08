@@ -26,7 +26,9 @@ DRY = 25  # frames of the conversation that `open` runs before the engine is rea
 KINDS = {"pad": "none"}  # the kind of the authors' session that the engine interface names otherwise
 MOSHI = "llm-jp/llm-jp-moshi-v1"
 QWEN = ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "model-00001-of-00015.safetensors")  # the shard with the embedding table
-REPORT = ("frames", "cap_frames", "component_ms", "arm", "validate_violations", "talker_input_gate", "gate_error")
+# What `report` keeps of the authors' notes of a conversation; `floor` is the room tone under the user's channel.
+REPORT = ("frames", "cap_frames", "component_ms", "arm", "floor", "validate_violations", "talker_input_gate")
+REPORT += ("gate_error",)
 
 
 class Mask:
@@ -103,7 +105,9 @@ def duplex(base, tokens):
 class PaperJaEngine:
     """Our full-duplex thinker and our talker in the authors' session.
 
-    `profile` is a profile of the authors' engine (`configs/serve/profile_ja.yaml`) that names the files of `pack`.
+    `profile` is a profile of the authors' engine that names the files of `pack`: `configs/serve/profile_ja.yaml`
+    for the offline evaluations, `profile_ja_live.yaml`, with the room tone that their front end lays under the
+    user's channel, for the worker.
     `base` has the files that our talker is built from: "moshi", the checkpoint of LLM-jp-Moshi-v1, and "qwen", the
     shard of Qwen3-Omni with the embedding table. `tokens` are the bytes of the thinker's ordinary tokens by id.
     Nothing of a conversation is written anywhere.

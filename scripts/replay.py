@@ -31,11 +31,14 @@ from saplex.text.charset import ALLOWED
 
 SEED = 0  # of every replay
 MOSHI = "llm-jp/llm-jp-moshi-v1"
-PROFILE = Path(__file__).resolve().parents[1] / "configs" / "serve" / "profile_ja.yaml"
+SERVE = Path(__file__).resolve().parents[1] / "configs" / "serve"
+PROFILE = SERVE / "profile_ja.yaml"  # of the offline evaluations: their records have their own room tone
+LIVE = SERVE / "profile_ja_live.yaml"  # what the worker serves: with the room tone under the user's channel
 ENGINES = {
     "fake": FakeEngine,
     "llm_jp_moshi": lambda: LlmJpMoshiEngine(volume.snapshot(MOSHI)),
     "paper_ja": lambda: served(PROFILE),
+    "paper_ja_live": lambda: served(LIVE),
 }
 
 

@@ -88,11 +88,17 @@ def test_the_command_wants_one_of_the_engines(arguments, capsys):
 
 
 def test_the_baseline_engine_is_given_its_files_on_the_model_volume():
-    assert sorted(replay.ENGINES) == ["fake", "llm_jp_moshi", "paper_ja"]
+    assert sorted(replay.ENGINES) == ["fake", "llm_jp_moshi", "paper_ja", "paper_ja_live"]
     root = replay.ENGINES["llm_jp_moshi"]().root
     lock = json.loads((ROOT / "locks" / "models.json").read_text(encoding="utf-8"))
     for name in ("model.safetensors", "tokenizer-e351c8d8-checkpoint125.safetensors", "tokenizer_spm_32k_3.model"):
         assert str((root / name).relative_to("/models")) in lock
+
+
+def test_the_paper_engine_is_measured_on_the_profile_of_the_evaluations_and_served_on_the_other(monkeypatch):
+    monkeypatch.setattr(replay, "served", lambda profile: profile.name)
+    assert replay.ENGINES["paper_ja"]() == "profile_ja.yaml"  # no room tone is added to a record of an evaluation
+    assert replay.ENGINES["paper_ja_live"]() == "profile_ja_live.yaml"
 
 
 @pytest.mark.parametrize(("channels", "width", "rate"), [(2, 2, 24000), (1, 1, 24000), (1, 2, 16000)])

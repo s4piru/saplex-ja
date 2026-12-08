@@ -2131,6 +2131,134 @@
     "Human approves; the page shows the model name and revision"
    ],
    "branch": "docs/M6-04-release"
+  },
+  {
+   "id": "M6-05",
+   "milestone": "M6",
+   "title": "Room tone under the served microphone",
+   "size": "S",
+   "gpu": true,
+   "budget_usd": 4,
+   "human": true,
+   "depends": [
+    "M6-01"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "The served engine hears what it was trained on between two utterances: the room tone of stage 4, not the digital silence of a browser's noise suppression.",
+   "files": [
+    "configs/serve/profile_ja_live.yaml",
+    "src/saplex/serve/cloud_app.py",
+    "docs/reports/M6-05-floor.md",
+    "docs/decisions/0071-room-tone-under-the-served-microphone.md"
+   ],
+   "steps": [
+    "Confirm offline, with the engine as it is served: 50 questions of `dev` voices as clean clips, with digital silence around them and no floor; the same with the floor of -78 to -63 dBFS; the records of E3 with their own room tone and no floor. Stop and report if the floor does not explain the difference.",
+    "A served profile, the profile of the evaluations with `frontend.floor_bands: [[-78.0, -63.0, 1.0]]`; the worker loads it, the offline evaluations keep theirs. The page's microphone constraints stay."
+   ],
+   "tests": [
+    "The served profile differs from the profile of the evaluations in the floor and the description only; the worker loads the served one; its floor lies in the band and below the relay's speech threshold; the evaluations keep their profile."
+   ],
+   "done": [
+    "Turns taken and latency of the three ways in the report; decision record; spec 07 and the model card say where the floor is laid; the owner deploys"
+   ],
+   "branch": "fix/M6-05-room-tone-floor-in-serving"
+  },
+  {
+   "id": "M6-06",
+   "milestone": "M6",
+   "title": "Conversations of several turns: cause and check",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 8,
+   "human": false,
+   "depends": [
+    "M6-05"
+   ],
+   "spec": [
+    "06-evaluation.md"
+   ],
+   "goal": "Find why the served engine stays silent after its first answer, and make the evaluations report it.",
+   "files": [
+    "src/saplex/eval/chain.py",
+    "docs/reports/M6-06-turns.md"
+   ],
+   "steps": [
+    "Offline, with the engine as it is served: conversations of 5 questions of one `dev` voice, at least 20, with the next question 1.5 s after the agent's audio stops, 6 s and 12 s after the question. A log of every frame: the state of the state machine, the kind, the token, and the logits of SS, SE, PAD and the best pause token.",
+    "Answer from the logs whether the agent yields after its answer and why it does not take the floor again; compare with the content mask off (the decoding is the authors' default). Propose a fix of the decoding with its numbers on these conversations and on E1, E3, E4 and E5, or a plan for training with its cost; start no training.",
+    "The check as an evaluation of `saplex.eval` (E11) that `scripts/run_paper.py::evaluate` runs."
+   ],
+   "tests": [
+    "The rule for the next question, the scores by turn and the frame log, on a stand-in engine."
+   ],
+   "done": [
+    "Response rate by turn, latency and the frame logs of two failures in the report; the owner is told before M6-08 spends on the live levels"
+   ],
+   "branch": "exp/M6-06-conversations-of-several-turns"
+  },
+  {
+   "id": "M6-07",
+   "milestone": "M6",
+   "title": "Debug recording and the numbers of a conversation",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": null,
+   "human": false,
+   "depends": [
+    "M6-06"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "The owner can hear what the engine heard in her own sessions, and every conversation leaves its numbers in the log.",
+   "files": [
+    "src/saplex/serve/engines/paper_ja.py",
+    "src/saplex/serve/relay.py",
+    "src/saplex/serve/cloud_app.py",
+    "scripts/fetch_recording.py"
+   ],
+   "steps": [
+    "With `SAPLEX_RECORD=1` the worker keeps of each conversation the user's channel as the engine heard it and the agent's audio as one stereo WAV, and the frame log of M6-06, in a private volume; a deployment with `SAPLEX_OPEN=1` and recording does not start; recordings are deleted after 14 days; a script fetches one conversation.",
+    "For every conversation the log gets numbers only: the turns answered by turn, the response latency, the counts of SS and SE, the level of the floor."
+   ],
+   "tests": [
+    "Recording with an open admission is refused at the deployment and by the worker; a recording older than 14 days is deleted; the numbers of a conversation on a fake clock; nothing is written without the switch."
+   ],
+   "done": [
+    "Spec 07 says what is kept, where and for how long; the page's notice stays true for visitors"
+   ],
+   "branch": "feat/M6-07-debug-recording"
+  },
+  {
+   "id": "M6-08",
+   "milestone": "M6",
+   "title": "Conversation checks, end to end",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 8,
+   "human": false,
+   "depends": [
+    "M6-07"
+   ],
+   "spec": [],
+   "goal": "Show that a conversation of several turns works through the served stack before the fixes are called done.",
+   "files": [
+    "scripts/converse_live.py",
+    "docs/reports/M6-08-conversations.md"
+   ],
+   "steps": [
+    "Level 2: a headless client speaks the page's protocol in real time to the worker and its relay, with the floor: at least 10 conversations of 5 unseen questions of `dev` voices, the next one 1.5 s after the agent's audio stops or 7 s after the question; some with digital silence between the questions.",
+    "Level 3: the page in headless Chrome with a fake microphone that plays a script of questions 6 s apart, with the page's constraints, and once without noise suppression; the recording of M6-07 shows what the engine heard.",
+    "Both on a temporary server in the runs workspace, never on the demo."
+   ],
+   "tests": [
+    "The client's rule for the next question and its scores, on a stand-in worker."
+   ],
+   "done": [
+    "For each level: answers by turn, latency p50 and p90, the agent's text and whether it is on topic; the target is 0.9 answered at every turn and a median latency of 1.0 s at most"
+   ],
+   "branch": "test/M6-08-conversation-checks"
   }
  ]
 }
