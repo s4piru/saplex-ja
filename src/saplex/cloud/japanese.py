@@ -214,27 +214,19 @@ def transcribe(thinker, tok, extractor, waves) -> list[list[int]]:
     return generate(thinker, tok, prompts, audio)
 
 
-def heard(head, counts, tail) -> list[list[int]]:
-    """The ids of a prompt for each clip that the thinker hears through its own ear: `head`, as many placeholders
-    as `counts` says for the clip, `tail`."""
-    return [[*head, *[AUDIO] * count, *tail] for count in counts]
-
-
-def heard_logits(thinker, extractor, waves, head, tail, written):
-    """The logits [N, ROWS] of the thinker, through its own ear, for the N ids that it is made to write: for each of
-    `waves` it reads `head`, the clip, `tail` and its row of `written`, and the logits are those that give each id
-    of the rows, row after row."""
+def written_logits(thinker, prompts, written):
+    """The logits [N, ROWS] of the thinker for the N ids that it is made to write: it reads each of `prompts`
+    (ids) and its row of `written`, and the logits are those that give each id of the rows, row after row."""
     import torch
 
-    counts, audio = features(thinker, extractor, waves)
-    rows = [prompt + list(ids[:-1]) for prompt, ids in zip(heard(head, counts, tail), written, strict=True)]
+    rows = [list(prompt) + list(ids[:-1]) for prompt, ids in zip(prompts, written, strict=True)]
     width = max(map(len, rows))
     ids = torch.tensor([row + [PAD] * (width - len(row)) for row in rows], device=thinker.device)
     at = torch.zeros_like(ids, dtype=torch.bool)
     for number, (row, wrote) in enumerate(zip(rows, written, strict=True)):
         at[number, len(row) - len(wrote) : len(row)] = True
     filled = torch.tensor([[1] * len(row) + [0] * (width - len(row)) for row in rows], device=thinker.device)
-    return thinker(input_ids=ids, attention_mask=filled, **audio).logits[at]
+    return thinker(input_ids=ids, attention_mask=filled).logits[at]
 
 
 def batched(rows, write, deadline, end=END, pad=PAD, most=MOST) -> tuple[list, dict]:

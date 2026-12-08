@@ -65,23 +65,66 @@ def dev_items(folders, count, paused) -> list[dict]:
     return out
 
 
-def barged_items(folders, plain, count) -> tuple[list[dict], int]:
+def barged_items(folders, plain, count, clips=None) -> tuple[list[dict], int]:
     """The items of E4 for `count` of the traces `plain` of items without a pause, spread over them, and how many
     these are. An item is made where the answer of the trace can be interrupted (`overlap.interruptible`): the
     user speaks the question of the next item of the same voice into the answer, and `until` is the frame
-    behind that answer in the trace."""
+    behind that answer in the trace. With `clips`, pairs of a name and samples, the items of E5: the user says
+    one of them into the answer, each item the next one, where the answer lasts a take-over's length behind it."""
     from saplex.cloud import japanese
 
     items = dev_items(folders, 10**9, 0)
     place = {item["id"]: at for at, item in enumerate(items)}
     wanted = japanese.spread([trace for trace in plain if not trace["pause"]], count)
     made = []
-    for trace in filter(overlap.interruptible, wanted):
+    for trace in wanted:
         item = items[place[trace["id"]]]
+        if clips:
+            name, clip = clips[len(made) % len(clips)]
+            if overlap.interruptible(trace, clip.size // tasks.FRAME + scoring.LEAST):
+                made.append(tasks.overlapped(item, clip, name))
+            continue
+        if not overlap.interruptible(trace):
+            continue
         later = items[place[trace["id"]] + 1 :] + items[: place[trace["id"]]]
         other = next(other for other in later if other["voice"] == item["voice"])
         made.append(tasks.barged(item, other) | {"until": overlap.answer(trace)[1]})
     return made, len(wanted)
+
+
+def backchannel_clips(bank) -> list[tuple[str, np.ndarray]]:
+    """The user's backchannels of the bank `bank` (`configs/backchannels.json`) for E5, the first clip of each that
+    has one: its file and the samples in which it sounds (`saplex.datagen.backchannel.sound`). The bank has voices
+    of `train` alone, so the clip of an item is not in the voice of its question."""
+    import soundfile
+
+    from saplex.cloud import volume
+    from saplex.datagen import backchannel
+
+    made = []
+    for files in filter(None, json.loads(Path(bank).read_text(encoding="utf-8"))["u"].values()):
+        pcm, rate = soundfile.read(Path(volume.RUNS_MOUNT, files[0]), dtype="float32")
+        if rate != 24000:
+            raise ValueError(f"{files[0]} has {rate} Hz, expected 24000")
+        start, stop = backchannel.sound(pcm)
+        made.append((files[0], pcm[start:stop]))
+    return made
+
+
+def monologue_items(folders, count) -> list[dict]:
+    """`count` items of E2, spread over the records with a monologue in the split `dev` of the shards of `folders`
+    (stage 4b; the variants of a dialogue have other silences between its sentences)."""
+    import soundfile
+
+    from saplex.cloud import japanese, volume
+    from saplex.datagen.shards import read_shard
+
+    shards = [shard for folder in folders for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar"))]
+    made = []
+    for record in (one for shard in shards for one in read_shard(shard) if one["meta"].split == "dev"):
+        both, _ = soundfile.read(io.BytesIO(record["audio"]), dtype="float32", always_2d=True)
+        made.append(tasks.monologue(record, both[:, 0]))
+    return japanese.spread([item for item in made if item], count)
 
 
 def judged(traces, own, ask) -> dict:
@@ -96,14 +139,18 @@ def judged(traces, own, ask) -> dict:
     return {"E7": scoring.e7(items, key, verdicts), "rows": rows}
 
 
-def main(engine, folders, count, paused, out, barged=0, plain="") -> dict:
+def main(engine, folders, count, paused, out, barged=0, plain="", backs=0, bank="", monologues=0) -> dict:
     """The traces of `engine` over `dev_items`, written to `out` as `traces.json`, and their scores on E1 and E3,
     returned and written as `result.json`. With `barged`, the traces of that many items of E4 instead, and the
-    score on E4: `plain` is the folder of a run of this engine over the items without a pause."""
+    score on E4: `plain` is the folder of a run of this engine over the items without a pause. With `backs`, as
+    many items of E5 from `plain`, with the user's backchannels of the bank `bank`; with `monologues`, as many
+    items of E2 from the records of stage 4b in `folders`."""
     out, candidates = Path(out), 0
-    if barged:
+    if barged or backs:
         before = json.loads((Path(plain) / "traces.json").read_text(encoding="utf-8"))
-        items, candidates = barged_items(folders, before, barged)
+        items, candidates = barged_items(folders, before, barged or backs, backchannel_clips(bank) if backs else None)
+    elif monologues:
+        items = monologue_items(folders, monologues)
     else:
         items = dev_items(folders, count, paused)
     out.mkdir(parents=True, exist_ok=True)
@@ -111,7 +158,14 @@ def main(engine, folders, count, paused, out, barged=0, plain="") -> dict:
     traces = [trace(engine, item) for item in items]
     engine.close()
     result = {"engine": engine.name}
-    result |= {"E4": overlap.e4(traces, candidates)} if barged else {"E1": scoring.e1(traces), "E3": scoring.e3(traces)}
+    if barged:
+        result |= {"E4": overlap.e4(traces, candidates)}
+    elif backs:
+        result |= {"E5": overlap.e5(traces, candidates)}
+    elif monologues:
+        result |= {"E2": overlap.e2(traces)}
+    else:
+        result |= {"E1": scoring.e1(traces), "E3": scoring.e3(traces)}
     (out / "traces.json").write_text(json.dumps(traces, ensure_ascii=False), encoding="utf-8")
     (out / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
     return result

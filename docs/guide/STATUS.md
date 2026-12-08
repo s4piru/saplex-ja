@@ -42,7 +42,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M1b-05 | Cloud deployment of the stack | M1b-02, M1b-04 | done | #47 |
 | M1b-06 | Web client | M1b-03 | done | #37 |
 | M1b-07 | Latency and billing measurement | M1b-05, M1b-06 | skipped | #130: the code; decision 0067: its checks run in M6-01 and M6-03 |
-| M1b-08 | M1b gate review and optional soft launch | M1b-07 | todo | |
+| M1b-08 | M1b gate review and optional soft launch | M1b-07 | done | decision 0068: approved, no soft launch; two conditions checked in M6 |
 | M2-01 | Thinker wrapper | M1-16 | done | #91 |
 | M2-02 | Stage 1-2 datasets and losses | M2-01 | done | #93 |
 | M2-03 | Thinker trainer and checks | M2-02, M1-13 | done | #95 |
@@ -58,10 +58,10 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M3-05 | M3 gate review | M3-03, M3-04 | done | #117 |
 | M4-01 | Barge-in injection with heard-history consistency | M3-05 | done | #120 |
 | M4-02 | Backchannel data | M4-01 | done | #121 |
-| M4-03 | Stage 4a and 4b runs | M4-02 | todo | |
+| M4-03 | Stage 4a and 4b runs | M4-02 | done | #122: E4 stopped 0.73 at 1.44 s, E5 0.62; decision 0063 |
 | M4-04 | Evaluator part 2 (E2, E4, E5) | M3-04 | done | #112 |
 | M4-05 | Talker v1 | M2-04, M1-14 | done | #123 |
-| M4-06 | M4 gate review | M4-03, M4-04, M4-05 | todo | |
+| M4-06 | M4 gate review | M4-03, M4-04, M4-05 | done | decision 0069: approved, E4 not met (0.73 at 1.44 s) |
 | M5-01 | Evaluation sets and registry | M4-06 | todo | |
 | M5-02 | Full evaluation and baselines | M5-01 | todo | |
 | M5-03 | Improvement pass (optional) | M5-02 | todo | |
