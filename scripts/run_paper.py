@@ -20,9 +20,10 @@ items of E2, the monologues of the records of stage 4b in `--data`. `--chains` r
 with the engine as it is served (`configs/serve/profile_ja_live.yaml`): `--turns` questions of one voice of `dev`,
 the next one 1.5 s after the agent's audio stops; the traces have a log of every frame. `--how` is a list in JSON
 that runs them once for each of its entries in the same container, for comparisons: `{"gap": 6}` asks 6 s after
-the question, `{"lead": 10}` waits 10 s before the first one, `{"floor": false}` leaves the room tone out,
-`{"mask": false}` the content mask, `{"se_bias": 2}` changes the decoding
-(`saplex.serve.engines.paper_ja.PaperJaEngine.tune`).
+the question, `{"lead": 10}` waits 10 s before the first one, `{"gain": -12}` makes the user 12 dB quieter,
+`{"data": "/data/common-voice-27.0-ja/clips"}` asks the audio files of a folder on a volume in the place of the
+questions of `dev`, `{"floor": false}` leaves the room tone out, `{"mask": false}` the content mask,
+`{"se_bias": 2}` changes the decoding (`saplex.serve.engines.paper_ja.PaperJaEngine.tune`).
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
 """
 
@@ -33,7 +34,7 @@ from pathlib import Path
 
 import modal
 
-from saplex.cloud import paper, upstream, volume
+from saplex.cloud import commonvoice, paper, upstream, volume
 
 ROOT = Path(__file__).resolve().parents[1]
 TASK = os.environ.get("SAPLEX_TASK", "M2-07")
@@ -44,6 +45,7 @@ REVISION = "import json; print(json.load(open('/locks/code.json'))['third_party/
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
 runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
+voices = modal.Volume.from_name(commonvoice.NAME).with_mount_options(read_only=True)  # recorded speech, for E11
 # The image of scripts/run_upstream.py, layer for layer, with what our engine reads. `scripts/replay.py` looks for
 # the profile two folders above itself, which is the root of the image.
 image = (
@@ -72,7 +74,8 @@ ears = (
     .add_local_file(ROOT / "locks" / "models.json", "/root/locks/models.json")
 )
 app = modal.App("saplex-run-paper", image=image, tags={"task": TASK})
-host = {"retries": 0, "timeout": 600, "volumes": {volume.MOUNT: models, volume.RUNS_MOUNT: runs}}
+host = {"retries": 0, "timeout": 600}
+host["volumes"] = {volume.MOUNT: models, volume.RUNS_MOUNT: runs, commonvoice.MOUNT: voices}
 machine = {"gpu": GPU, "cpu": CORES, "memory": tuple(1024 * gib for gib in GIB), "max_containers": 1}
 
 

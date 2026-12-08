@@ -186,15 +186,41 @@ def test_main_runs_the_conversations_of_e11_once_for_every_way_in_one_open_engin
 
     tuned = Engine()
     tuned.tune = lambda **how: tuned.calls.append(("tune", how))
-    how = [{"floor": False, "gap": 6, "lead": 8}, {}, {"se_bias": 2.0}]
+    how = [{"floor": False, "gap": 6, "lead": 8}, {"data": "/data/spoken", "gain": -6.0}, {"se_bias": 2.0}]
+    other = [{"ids": ["a.mp3"], "clips": [np.full(4 * FRAME, 0.25, np.float32)]}]
+    monkeypatch.setattr(run, "heard_items", lambda *asked: other if asked == ("/data/spoken", 1, 2) else None)
     run.main(tuned, ["a"], 0, 0, tmp_path / "out", chains=[1, 2, how])
-    first = json.loads((tmp_path / "out" / "traces.json").read_text(encoding="utf-8"))[0]
-    assert first["turns"] == [[100, 109], [185, 194]] and first["how"] == how[0]
+    first, second, _ = json.loads((tmp_path / "out" / "traces.json").read_text(encoding="utf-8"))
+    assert first["turns"] == [[100, 109], [185, 194]] and first["how"] == how[0] and first["peaks"] == [-6.0, -6.0]
+    # Other voices, 6 dB quieter: the engine of the test hears 0.125, which is speech to it.
+    assert second["ids"] == ["a.mp3"] and second["turns"] == [[13, 16]] and second["peaks"] == [-18.0]
     assert [call for call in tuned.calls if call[0] == "tune"] == [
         ("tune", {"floor": False}),
         ("tune", {}),  # back to what is served
         ("tune", {"se_bias": 2.0}),
     ]
+
+
+def test_other_voices_are_the_audio_files_of_a_folder_read_by_ffmpeg_and_cut_to_where_they_sound(tmp_path, monkeypatch):
+    for name in ("b.mp3", "a.wav", "c.wav", "notes.txt", "d.wav", "e.wav"):
+        (tmp_path / name).touch()
+    read = []
+
+    def ffmpeg(command, check, capture_output):
+        read.append(command)
+        clip = np.zeros(4800, np.float32)
+        clip[1000:3000] = 0.1 * len(read)
+        return types.SimpleNamespace(stdout=clip.tobytes())
+
+    monkeypatch.setattr("subprocess.run", ffmpeg)
+    first, second = run.heard_items(tmp_path, 2, 2)  # two conversations of two: the fifth file is not read
+    assert first["ids"] == ["a.wav", "b.mp3"] and second["ids"] == ["c.wav", "d.wav"] and len(read) == 4
+    assert read[1] == ["ffmpeg", "-v", "error", "-i", str(tmp_path / "b.mp3"), "-f", "f32le", "-ac", "1"] + [
+        "-ar",
+        "24000",
+        "-",
+    ]
+    assert [clip.size for clip in first["clips"]] == [2000, 2000] and second["clips"][1][0] == pytest.approx(0.4)
 
 
 def test_the_judge_is_asked_blind_and_its_replies_become_the_scores_of_e7():
