@@ -361,6 +361,27 @@ check, and not before the visitor presses start (see "Bot check" below).
   answer that is not JSON ends the visit as `connection`. A visitor who cancels meanwhile sends nothing more. If
   one of the POSTs did reach admission, the page has no `id` to give up, and that session ends as one whose browser
   has gone: after 30 s in the queue, or at the deadline of its lease.
+- **Measurement mode.** With `?measure` in its address the page measures what a visitor waits for (`measure.js`);
+  without it none of this happens. The one clock is the sample frame of the `AudioContext`: the playout worklet gets
+  the microphone as an input that it does not play, and tells the page one line per call (128 frames): the frame at
+  which the call begins, the peak of the microphone, and the peak of what it plays, behind its queue. A line holds no
+  audio, the lines stay in the page, and no time of the server or clock of the page is used. A side speaks in a call
+  with a sample beyond its level (the visitor ±256, the agent ±1024, of 32768). A **turn** is speech of at least
+  1.04 s in which quiet of at most 0.48 s ends nothing: the take-over of spec 06, for both sides. **Response
+  latency** runs from the end of a turn of the visitor that ends in quiet to the start of the next turn of the
+  agent, if that comes before the visitor's next turn. **Stop latency** runs from the start of a turn of the visitor
+  that begins inside a turn of the agent to the end of that turn, if it ends before the visitor's does; the other
+  cases are counted as not stopped. An engine that echoes the visitor, as the fake engine does, gives neither;
+  there the **path delay** runs from the start (the end) of a turn of the visitor to the start (the end) of the
+  agent's. **Calibration:** before the microphone check the page plays five bursts (0.1 s of 1 kHz, 1 s apart) and
+  listens on a second stream of the microphone without echo cancellation, noise suppression and automatic gain,
+  because echo cancellation takes the sound of the page out of the stream of the session. The loopback delay of a
+  burst runs from the call in which it leaves the worklet to the first call in which the microphone, quiet until
+  then, is beyond its level, at most 0.5 s later. The median is added to every latency, which moves it from the
+  worklets to the mouth and the ear of the visitor: it is the delay of the output and of the input, and the air
+  between loudspeaker and microphone stands for the air between visitor and device. When no burst comes back
+  (headphones), the sum of `baseLatency` and `outputLatency` of the context and `latency` of the microphone track
+  is added. The ended page shows every latency in ms, with the median and the 90th percentile by the nearest rank.
 - **No sample gallery yet.** The gallery that Components and the admission sequence give the static site is not on
   the page: no sample exists and no task builds one, so `closed` shows the reason and nothing else.
 

@@ -54,8 +54,9 @@ const marked = (html, name) =>
 /** A browser that has loaded the page `app`. `answers` are those of admission, in order: NONE for a request without
  * an answer, a SyntaxError for an answer that is not JSON, a promise for an answer that comes when the test says.
  * `microphone` is getUserMedia. A test that sets `world.deviceRateOnly` has a browser without a context at 24 kHz. */
-async function visit(t, answers, microphone, app = SITE) {
-  const world = { now: 0, requests: [], sockets: [], micStopped: false, contextClosed: false };
+async function visit(t, answers, microphone, app = SITE, search = "") {
+  globalThis.location = { search }; // of the address of the page
+  const world = { now: 0, requests: [], sockets: [], micStopped: false, contextClosed: false, nodes: {}, sources: [] };
   Object.assign(world, { contexts: [], meters: [element({}, { min: -60 }), element({}, { min: -60 })] });
   Object.assign(world, { wired: [], played: [] }); // worklets connected to something, audio handed to the playout
   Object.assign(world, { listeners: {}, kept: [] }); // of events of the window; `keepalive` of every request
@@ -103,21 +104,29 @@ async function visit(t, answers, microphone, app = SITE) {
   globalThis.AudioContext = class {
     state = "running";
     destination = "loudspeaker";
+    sampleRate = 24000;
+    baseLatency = 0.005; // seconds, as a browser reports them
+    outputLatency = 0.024;
     audioWorklet = { addModule: async () => {} };
     constructor(options) {
       world.contexts.push(options);
       if (options && world.deviceRateOnly) throw new DOMException("no such rate", "NotSupportedError");
       world.context = this;
     }
-    createMediaStreamSource = () => ({ connect() {} });
+    createMediaStreamSource = (stream) => {
+      const source = { stream, to: [], connect: (node) => source.to.push(node.name), disconnect: () => (source.to = []) };
+      world.sources.push(source);
+      return source;
+    };
     close() {
       world.contextClosed = true;
     }
   };
   globalThis.AudioWorkletNode = class {
     port = { postMessage: (message) => world.played.push(message) };
-    constructor(context, name) {
-      this.name = name;
+    constructor(context, name, options) {
+      Object.assign(this, { name, options });
+      world.nodes[name] = this;
       if (name === "capture") world.mic = (peak) => this.port.onmessage({ data: pcm(peak) });
     }
     connect(to) {
@@ -282,6 +291,66 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   assert.equal(socket.sent.length, 5);
   assert.equal(world.requests.length, 1); // the session had begun: admission is not told
   assert.deepEqual([world.scripts, world.head], [[], []]); // without a site key the page loads no widget
+  // No measurement mode: the playout worklet hears no microphone and tells nothing, and the page shows no numbers.
+  const options = { numberOfInputs: 0, outputChannelCount: [1], processorOptions: { measure: false } };
+  assert.deepEqual([world.nodes.playout.options, world.sources.map((source) => source.to)], [options, [["capture"]]]);
+  assert.deepEqual([world.nodes.playout.port.onmessage, $("measured").hidden], [undefined, true]);
+});
+
+test("with ?measure the page finds the delay of the device, then shows the latencies of the session; it sends none", async (t) => {
+  const waits = timers(t);
+  const opened = []; // every microphone that the page has asked for: what it asked for, and the track
+  const microphone = async ({ audio }) => {
+    const track = { stop: () => (track.stopped = true), getSettings: () => ({ latency: 0.01 }) };
+    opened.push({ audio, track });
+    return { getTracks: () => [track] };
+  };
+  const world = await visit(t, [{ id: "s20", state: "ready", ticket: "T" }], microphone, SITE, "?measure");
+  const { $ } = world;
+  const checked = $("check").onclick();
+  await settle();
+  const { playout } = world.nodes;
+  const tells = (...lines) => lines.forEach((line) => playout.port.onmessage?.({ data: line })); // as a port does
+  assert.deepEqual(playout.options, { numberOfInputs: 1, outputChannelCount: [1], processorOptions: { measure: true } });
+  // The calibration: five bursts a second apart, heard by a microphone without echo cancellation. Each one leaves
+  // the worklet 1280 frames after it was handed over and is back 1536 frames (64 ms) later.
+  const raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  assert.deepEqual([opened.length, opened[1].audio, world.sources[1].to], [2, raw, ["playout"]]);
+  for (let burst = 0; burst < 5; burst += 1) {
+    assert.deepEqual([world.played.length, world.played[burst].length, waits.length], [burst + 1, 2400, 1]);
+    const left = 24000 * burst + 1280;
+    tells([left - 128, 0, 0], [left, 0, 0.5], [left + 1536, 0.1, 0.5], [left + 2400, 0.1, 0], [left + 4096, 0, 0]);
+    const [ms, resume] = waits.shift();
+    assert.equal(ms, 1000);
+    resume();
+    await settle();
+  }
+  await checked;
+  assert.deepEqual([opened[1].track.stopped, opened[0].track.stopped, told(world)], [true, undefined, ["speak"]]);
+  assert.deepEqual(world.sources.map((source) => source.to), [["capture", "playout"], []]);
+  tells([200000, 0.5, 0.5]); // before `ready`: no part of the session
+  voice(world);
+  await $("start").onclick();
+  const socket = open(world, READY);
+  // A visitor's turn of 2 s, answered 1 s later; then the visitor speaks into the answer, which stops 1 s later,
+  // and the agent answers 0.5 s after the visitor has ended.
+  tells([0, 0, 0], [24000, 0.1, 0], [72000, 0, 0], [96000, 0, 0.5], [144000, 0.1, 0.5], [168000, 0.1, 0]);
+  tells([216000, 0, 0], [228000, 0, 0.5], [290000, 0, 0]);
+  assert.equal($("measured").hidden, true);
+  world.buttons.find((button) => button.dataset.leave === "end").onclick();
+  assert.deepEqual([shown(world), $("measured").hidden], [["ended", "end"], false]);
+  assert.deepEqual($("measured").textContent.split("\n"), [
+    "measurement mode: frames of the AudioContext at 24000 Hz, given in ms",
+    "loopback: 5 of 5 bursts heard: 64 64 64 64 64",
+    "the browser reports (base, output, microphone): 5 24 10",
+    "added to every latency below: 64 (the median loopback)",
+    "turns: visitor 2, agent 2; the agent did not stop for 0",
+    "response latency (the visitor's turn ends -> the agent's begins): n 2, median 564, p90 1064: 1064 564",
+    "stop latency (the visitor begins in the agent's turn -> that turn ends): n 1, median 1064, p90 1064: 1064",
+    "path delay at the start (an engine that echoes: the visitor begins -> the agent begins): n 0",
+    "path delay at the end (an engine that echoes: the visitor ends -> the agent ends): n 0",
+  ]);
+  assert.deepEqual([socket.sent, world.requests.length], [[hello("T"), END], 1]); // nothing of it has left the device
 });
 
 test("the last 20 s show the warning; the relay's `closed` shows its reason and stops the audio", async (t) => {

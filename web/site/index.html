@@ -34,6 +34,9 @@
       dt {
         font-weight: bold;
       }
+      pre {
+        white-space: pre-wrap;
+      }
       #strip {
         display: flex;
         flex-wrap: wrap;
@@ -191,6 +194,8 @@
         <p data-reason="connection">
           サーバーとの接続が切れたため、終了しました。通信の状態を確認してから、もう一度お試しください。
         </p>
+        <!-- Measurement mode (measure.js): the latencies of the session that has ended, for whoever runs the demo. -->
+        <pre id="measured" hidden></pre>
         <p><a href="">最初に戻る</a></p>
       </section>
 

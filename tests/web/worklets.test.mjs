@@ -23,10 +23,10 @@ globalThis.AudioWorkletProcessor = class {
 await import("../../web/site/capture-worklet.js");
 await import("../../web/site/playout-worklet.js");
 
-/** A worklet as a browser with an AudioContext of `rate` Hz creates it. */
-function worklet(name, rate) {
+/** A worklet as a browser with an AudioContext of `rate` Hz creates it, with the options that the page gives. */
+function worklet(name, rate, measure = false) {
   globalThis.sampleRate = rate;
-  return new processors[name]();
+  return new processors[name]({ processorOptions: { measure } });
 }
 
 /** Let the capture worklet hear `samples`, 128 per call. */
@@ -200,4 +200,32 @@ test("playout: after a gap, playback starts 60 ms after the next packet again", 
   play(processor, 90);
   assert.deepEqual(played(processor, 60).subarray(0, 1440), new Float32Array(1440));
   assert.deepEqual(played(processor, 60).subarray(1440, 1440 + FRAME), sound(FRAME, FRAME));
+});
+
+test("playout in measurement mode: one line per call, the frame and the peaks of the microphone and of the agent", () => {
+  const processor = worklet("playout", WIRE, true);
+  const mic = new Float32Array(QUANTUM);
+  mic[5] = -0.25;
+  const call = (frame, inputs) => {
+    globalThis.currentFrame = frame;
+    const output = new Float32Array(QUANTUM);
+    processor.process(inputs, [[output]]);
+    return output;
+  };
+  call(0, [[]]); // no microphone is connected yet
+  processor.port.onmessage({ data: Int16Array.from({ length: PACKET }, () => -16384) });
+  for (let k = 1; k <= 11; k++) assert.deepEqual(call(k * QUANTUM, [[mic]]), new Float32Array(QUANTUM));
+  const first = call(12 * QUANTUM, [[mic]]); // the head start of 60 ms ends 32 samples into this call
+  assert.deepEqual([...first.subarray(0, 34)], [...Array(32).fill(0), -0.5, -0.5]); // the microphone is not played
+  call(13 * QUANTUM, [[mic]]);
+  assert.deepEqual(processor.posted[0], [0, 0, 0]);
+  assert.deepEqual(processor.posted.slice(1, 12), Array.from({ length: 11 }, (_, k) => [(k + 1) * QUANTUM, 0.25, 0]));
+  assert.deepEqual(processor.posted.slice(12), [[12 * QUANTUM, 0.25, 0.5], [13 * QUANTUM, 0.25, 0.5]]);
+});
+
+test("playout outside measurement mode tells the page nothing", () => {
+  const processor = worklet("playout", WIRE);
+  processor.port.onmessage({ data: packet(0) });
+  play(processor, 40);
+  assert.deepEqual(processor.posted, []);
 });
