@@ -110,6 +110,24 @@ def test_the_runner_puts_the_authors_state_machine_under_the_mask(monkeypatch, t
     assert conversation([[SE], [], [3, 0]])[-1] == (0, "content") and Theirs.begun == [("name", 0), ("name", 1)]
 
 
+def test_the_served_profile_lays_a_room_tone_of_its_band_under_the_microphone_and_the_other_none(torch):
+    pytest.importorskip("yaml")
+    from duplexaudio.serving.realtime.frontend import RoomToneFloor, floor_seed
+    from duplexaudio.serving.realtime.profile import load_profile
+
+    from saplex.serve.relay import MIC_PEAK
+
+    serve = Path(__file__).parents[2] / "configs" / "serve"
+    bands = load_profile(serve / "profile_ja_live.yaml").frontend.floor_bands
+    for seed in range(8):  # the seed of a conversation is the epoch of its slot
+        floor = RoomToneFloor(bands, floor_seed(paper_ja.NAME, seed))
+        tone = floor.take(10 * FRAME)
+        assert -78.5 <= floor.level_db <= -62.5 and floor.describe()["band"] == (-78.0, -63.0)
+        assert 0 < np.abs(tone).max() < MIC_PEAK  # far below what the relay counts as speech of the user
+    off = RoomToneFloor(load_profile(serve / "profile_ja.yaml").frontend.floor_bands, 0)
+    assert off.off and not off.take(FRAME).any()
+
+
 class Session:
     def __init__(self, authors, seed):
         self.authors, self.seed, self.frames = authors, seed, 0

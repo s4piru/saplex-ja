@@ -256,7 +256,7 @@ def test_the_image_of_the_paper_engine_is_the_authors_environment_with_the_profi
     pin = Requirement(numpy[1])  # for the module of the app, which the container imports in its own Python
     assert numpy[0] == "uv_pip_install" and any(pin.name == one.name == "numpy" for one in declared)
     assert profile == ("add_local_dir", ROOT / "configs" / "serve", "/configs/serve")
-    assert (ROOT / "configs" / "serve" / "profile_ja.yaml").is_file()
+    assert (ROOT / "configs" / "serve" / "profile_ja_live.yaml").is_file()
     assert package == ("add_local_python_source", "saplex") and locks_ == (
         "add_local_dir",
         ROOT / "locks",
@@ -308,7 +308,7 @@ def test_the_worker_of_the_paper_engine_is_a_process_of_the_authors_python_that_
     python = cloud.upstream.BIN / "python"
     assert started == [
         (
-            [python, "-m", "saplex.serve.paper_worker", "/configs/serve/profile_ja.yaml", "8000"],
+            [python, "-m", "saplex.serve.paper_worker", "/configs/serve/profile_ja_live.yaml", "8000"],
             {"HF_HUB_OFFLINE": "1", "PYTHONPATH": "/root", "PYTHONUNBUFFERED": "1"},
         )
     ]

@@ -5,7 +5,8 @@ description: >-
   Thinker: the decoding of the authors' default profile, under the content mask. Talker: text lead 3 frames, the
   prefix of its training as the voice prompt, the canonicalizer of M4-05, moshi's sampler at temperature 0.8 and
   top-k 250.
-  The engine adds no room tone under the user's channel: the records it is measured on have their own.
+  The profile of the offline evaluations (`scripts/run_paper.py`): the engine adds no room tone under the user's
+  channel, because the records it is measured on have their own. The worker serves `profile_ja_live.yaml`.
 thinker:
   ckpt: /runs/M4-03/20261208T112843Z/checkpoints/thinker/model.pt
   ckpt_md5: 12f46da6b9ffc70a9839d5e67a58e92e

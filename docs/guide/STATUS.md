@@ -70,3 +70,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M6-02 | Cost reduction experiments | M6-01 | done | decision 0066: none run |
 | M6-03 | Load, cap and device tests | M6-01 | waiting | #135, PR #136: the owner's session |
 | M6-04 | Release | M6-02, M6-03 | waiting | #140: prepared on `docs/M6-04-release`, which holds M6-01 and M6-03; the owner approves and deploys |
+| M6-05 | Room tone under the served microphone | M6-01 | doing | #143 |
+| M6-06 | Conversations of several turns: cause and check | M6-05 | todo | #144 |
+| M6-07 | Debug recording and the numbers of a conversation | M6-06 | todo | #145 |
+| M6-08 | Conversation checks, end to end | M6-07 | todo | #146 |

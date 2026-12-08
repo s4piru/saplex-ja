@@ -7,6 +7,9 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+import tomllib
+
 from saplex.serve import paper_worker
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,8 +55,22 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
     assert capsys.readouterr().out.startswith("cold start: the engine is open at ")
 
 
-def test_the_profile_of_the_repository_names_a_run_of_the_pack():
-    text = (ROOT / "configs" / "serve" / "profile_ja.yaml").read_text(encoding="utf-8")
+@pytest.mark.parametrize("name", ["profile_ja.yaml", "profile_ja_live.yaml"])
+def test_the_profiles_of_the_repository_name_a_run_of_the_pack(name):
+    text = (ROOT / "configs" / "serve" / name).read_text(encoding="utf-8")
     found = re.search(paper_worker.PACK, text)
     assert re.fullmatch(r"M\d\w*-\d+/\d{8}T\d{6}Z", found.group(1))
     assert text.count(f"/runs/{found.group(1)}/") == text.count("/runs/")  # every file of the profile is of that run
+
+
+def test_the_served_profile_is_that_of_the_evaluations_with_the_room_tone_of_stage_4():
+    yaml = pytest.importorskip("yaml")
+    measured, served = (
+        yaml.safe_load((ROOT / "configs" / "serve" / name).read_text(encoding="utf-8"))
+        for name in ("profile_ja.yaml", "profile_ja_live.yaml")
+    )
+    assert measured.pop("description") != served.pop("description")
+    assert measured["frontend"].pop("floor_bands") == []  # the records of an evaluation have their own room tone
+    timeline = tomllib.loads((ROOT / "configs" / "data" / "timeline.toml").read_text(encoding="utf-8"))
+    assert served["frontend"].pop("floor_bands") == [[*timeline["room_tone_dbfs"]["stage4b"], 1.0]]
+    assert measured == served

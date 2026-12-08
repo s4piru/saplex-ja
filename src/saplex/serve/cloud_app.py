@@ -41,7 +41,9 @@ COMMIT = "import json; print(json.load(open('/locks/code.json'))['third_party/aw
 PORT = 8000
 # Engine -> its class, the revision of its weights, and the host of its worker: the GPU, the physical cores, the GiB
 # of memory (what the cost model of spec 07 prices) and `cold_s`, the seconds that a lease gives the worker to start.
-PROFILE = "/configs/serve/profile_ja.yaml"  # of the paper engine, in the image of its worker
+# Of the paper engine, in the image of its worker: the profile of the evaluations with the room tone of stage 4
+# under the user's channel (decision 0071).
+PROFILE = "/configs/serve/profile_ja_live.yaml"
 # The paper engine has no class here: it runs in the authors' Python, in a process of its own
 # (`saplex.serve.paper_worker`, which reads the revision in the profile), on the host that its evaluation ran on.
 ENGINES = {
