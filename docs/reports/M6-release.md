@@ -15,6 +15,7 @@ M6-01 (#132) and M6-03 (#136): deploy from a checkout of it, and merging its pul
 | Page text | the page names the model and its revision as the worker reports them; the start now says "3 分ほど" (the paper engine starts in 2.7 to 3.5 minutes); **the owner approves the text** | `web/site/index.html` |
 | Host of the page | **the owner's choice**: any static host; its origin goes to `SAPLEX_ORIGINS`, the gateway's address to `SERVER` and the site key of a Turnstile widget for that host name to `SITE_KEY` in `app.js`, the widget's secret key to the Modal Secret (steps 4 and 5 of `M1b-05-deploy.md`) | `M1b-05-deploy.md` |
 | Frame time | p95 65.6 to 71.8 ms in three containers, accepted (decision 0070) | `M6-01-live.md` |
+| Conversations of several turns (E11, offline) | dev voices 25 of 30 answered, 4 turns inside the question; a voice the model has not heard 38 of 40, delay p50 1.04 s; the target (0.9 at every turn, 1.0 s) needs training | `M6-06-turns.md` |
 | A 3-minute conversation, latency in the browser, cold start | **open: the owner's session** | `M6-01-live.md` |
 | Caps, 20 visits, devices, the ledger against the bill | **open: the owner's session** | `M6-03-tests.md` |
 | Rollback to the baseline | the same deployment with `SAPLEX_ENGINE=llm_jp_moshi`; both engines pass the tests of `tests/serve/test_cloud_app.py`; **open: once on the deployed stack**, after step 7 of the M6-03 session has read the bill: step 9 and step 10 of `M1b-05-deploy.md` with that engine, then step 13 (about $0.10) | |

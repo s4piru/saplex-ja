@@ -51,5 +51,10 @@ it reads them. ReazonSpeech: Yin, Mori and Fujimoto, "ReazonSpeech: A Free and M
 - Measured on synthetic speech of the generator it was trained on: no sealed test set, no recorded
   conversations, no listening test, no E7 (content) for this revision. Real microphones, rooms and accents are
   untested.
+- The demo lays a room tone of -78 to -63 dBFS under the microphone before the model hears it, as in its
+  training. Offline the model answers as often without it (`docs/reports/M6-05-floor.md`).
+- It knows the voices of its generator. For another voice the demo helps it to take the floor 0.64 s behind
+  the user's turn; it then answers 38 of 40 questions of a synthetic voice, and takes the floor in one of four
+  thinking pauses (`docs/reports/M6-06-turns.md`).
 - Japanese only, conversations of 3 minutes. Not for advice of any kind, and not a product.
 - The demo records and stores no audio.
