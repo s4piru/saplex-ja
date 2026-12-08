@@ -259,11 +259,15 @@ def test_the_image_of_the_paper_engine_is_the_authors_environment_with_the_profi
     assert len(servers["Gateway"]["image"].steps) == 4  # as for every engine
 
 
+class Thread:
+    start = staticmethod(lambda: None)
+
+
 def test_the_worker_of_the_paper_engine_is_a_process_of_the_authors_python_that_the_container_waits_for(
     deploy, monkeypatch, capsys
 ):
     cloud = deploy(SAPLEX_ENGINE="paper_ja")
-    started, asked = [], []
+    started, asked, ended, left = [], [], [0, 3], []
 
     class Child:
         def __init__(self, command, env):
@@ -271,6 +275,9 @@ def test_the_worker_of_the_paper_engine_is_a_process_of_the_authors_python_that_
 
         def poll(self):
             return None  # it runs
+
+        def wait(self):
+            return ended.pop(0)
 
     def connect(address, timeout):
         asked.append(address)
@@ -282,7 +289,15 @@ def test_the_worker_of_the_paper_engine_is_a_process_of_the_authors_python_that_
     monkeypatch.setattr(cloud.socket, "create_connection", connect)
     monkeypatch.setattr(cloud.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(cloud.upstream, "environment", lambda work: {"HF_HUB_OFFLINE": "1"})
+    watchers = []
+    monkeypatch.setattr(cloud.threading, "Thread", lambda target, daemon: watchers.append((target, daemon)) or Thread)
+    monkeypatch.setattr(cloud.os, "_exit", left.append)
     cloud.Worker().start()
+    # Beside the engine a thread waits for its end, and ends the container with it: the next request starts another.
+    assert [daemon for _, daemon in watchers] == [True] and left == []
+    watchers[0][0]()
+    watchers[0][0]()
+    assert left == [1, 3]  # an engine that ended without an error has ended the container too
 
     python = cloud.upstream.BIN / "python"
     assert started == [
