@@ -13,3 +13,4 @@ data/*
 !configs/data/
 checkpoints/
 outputs/
+.DS_Store
