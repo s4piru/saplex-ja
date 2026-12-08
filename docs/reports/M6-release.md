@@ -26,7 +26,7 @@ M6-01 (#132) and M6-03 (#136): deploy from a checkout of it, and merging its pul
 |---|---|
 | A conversation | at most 3 minutes; ends after 45 s without the user's voice |
 | A visitor | 2 sessions a day |
-| Cap of a day, of a month (ledger) | $7.36 (60 minutes of the H200), $100 |
+| Cap of a day, of a month (ledger) | $7.36 (60 minutes of the H200), $40 (`SAPLEX_MONTH_CENTS=4000`; the ledger's own default is $100) |
 | Usage limit of the demo workspace | $42.50 a month, set by the owner |
 | To stop it | `MODAL_PROFILE=saplex-demo modal app stop saplex-demo -y`; or deploy with `--strategy recreate` and without `SAPLEX_OPEN=1`, which refuses every new visitor (step 9 of `M1b-05-deploy.md`) |
 
@@ -36,19 +36,19 @@ The H200 with 8 cores and 128 GiB in `us` costs $7.35 an hour. A worker stops 18
 
 | Mode | A visit | A day | A month |
 |---|---|---|---|
-| Cold start per visit (as built): 155 s start, 180 s conversation, 180 s idle, 20 s end | $1.09 alone; $0.40 when the next visitor comes within 180 s; the first waits about 3 minutes | $0 without visitors; the cap admits about 6 visits alone ($6.55) | at most $100: about 91 visits |
+| Cold start per visit (as built): 155 s start, 180 s conversation, 180 s idle, 20 s end | $1.09 alone; $0.40 when the next visitor comes within 180 s; the first waits about 3 minutes | $0 without visitors; the cap admits about 6 visits alone ($6.55) | at most $40: about 36 visits |
 | Open hours, 1 hour a day: one worker kept warm, visitors one after another | $2.57 with 3 visits, $1.10 with 7, $0.43 with 18 (the hour is full) | $7.71, visitors or not | $231 at 30 days |
 | Open hours, 2 hours a day | $5.02 with 3 visits, $2.15 with 7, $0.42 with 36 | $15.06 | $452 |
 
 Open hours are cheaper per visit from about 7 visits an hour on, and no visitor waits. They need code that keeps
-a worker warm and a higher cap of the day; a month of them is above the ledger's $100 after 13 days (1 hour) or
-7 days (2 hours), and above the workspace's $42.50 after 6 or 3 days.
+a worker warm and a higher cap of the day; a month of them is above the ledger's $40 and above the workspace's
+$42.50 after 6 days (1 hour) or 3 days (2 hours).
 
 ## The owner's steps
 
 1. The sessions of `M6-01-live.md` and `M6-03-tests.md`, then the rollback; fill their tables.
 2. Read `MODEL_CARD.md`, `NOTICE` and the page; approve or change them.
 3. Merge this pull request. Make the Turnstile widget for the host name of the page, put the page on its host,
-   then the public deployment: `SAPLEX_OPEN=1
+   then the public deployment: `SAPLEX_OPEN=1 SAPLEX_MONTH_CENTS=4000
    SAPLEX_ORIGINS=<origin of the page> SAPLEX_ENGINE=paper_ja modal deploy --strategy recreate -m
    saplex.serve.cloud_app` in the demo workspace.
