@@ -15,6 +15,7 @@ code is used until its terms are confirmed.
 | E8 | Talker | 150 dialogues | kana CER, kana-direct error rate, quality score, listening |
 | E9 | Japanese integrity | outputs of E3 and E7 | disallowed characters with the mask on and off, invalid byte sequences, names or numbers that could not be produced, Chinese text |
 | E10 | System | 20 sessions | frame time p50/p90/p99, real-time factor, dropouts, cold start, peak memory |
+| E11 | Conversation of several turns: 5 questions of one voice, one after the other | 20 conversations | share of the questions answered, by turn (first to fifth); audible response latency |
 
 Scoring rules:
 
@@ -61,6 +62,13 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
   channel from the end of the agent's turn before it, at most 12 frames before the monologue; the three variants
   of a dialogue are three items with other silences. `run_paper.py::evaluate --backs` and `--monologues` run
   them. The relevance of E4 is not judged yet.
+- E11 (`saplex.eval.chain`, since M6-06): a conversation is 5 questions of one voice of `dev`, the clean clips of
+  records with one turn of each side, with digital silence around them, which is what a browser behind a noise
+  suppression sends. The engine is the one that is served (`profile_ja_live.yaml`: it lays its room tone under
+  them). The next question starts 1.5 s behind the last audible frame of the agent since the question began, 7 s
+  behind a question without one, 20 s behind it at the latest (the closed loop). A question is answered if a
+  take-over starts behind its last frame and before the next question; the delay is that of E3. The traces keep
+  a log of every frame (`saplex.serve.engines.paper_ja.FRAME`). `run_paper.py::evaluate --chains` runs it.
 
 Sets: recordings, scripts and voice families are assigned from the start to training, development or the
 sealed final set. Development gates and release gates are separate. The sealed set is opened only after

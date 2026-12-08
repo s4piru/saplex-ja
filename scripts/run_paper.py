@@ -16,7 +16,12 @@ adds `heard.json`: what Qwen3-ASR hears in every answer, and the kana of that ag
 on E1 and E3 (`saplex.eval.run`). With `--barged` it runs that many items of E4 instead, where the user speaks
 into the answer; `--plain <task>/<run id>` names the run over the items as they are. `--backs` runs that many items
 of E5, a backchannel of the user's bank spoken into the answer (with `--plain` too), and `--monologues` that many
-items of E2, the monologues of the records of stage 4b in `--data`.
+items of E2, the monologues of the records of stage 4b in `--data`. `--chains` runs that many conversations of E11
+with the engine as it is served (`configs/serve/profile_ja_live.yaml`): `--turns` questions of one voice of `dev`,
+the next one 1.5 s after the agent's audio stops; the traces have a log of every frame. `--how` is a list in JSON
+that runs them once for each of its entries in the same container, for comparisons: `{"gap": 6}` asks 6 s after
+the question, `{"floor": false}` leaves the room tone out, `{"mask": false}` the content mask, `{"se_bias": 2}`
+changes the decoding (`saplex.serve.engines.paper_ja.PaperJaEngine.tune`).
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
 """
 
@@ -90,11 +95,20 @@ def answer_job(run_id: str, deadline: float, folders: list, count: int, seconds:
 
 @app.function(**host, **machine)
 def evaluate_job(
-    run_id: str, deadline: float, folders: list, count: int, paused: int, barged: int, plain: str, backs: int, mono: int
+    run_id: str,
+    deadline: float,
+    folders: list,
+    count: int,
+    paused: int,
+    barged: int,
+    plain: str,
+    backs: int,
+    mono: int,
+    chains: list | None = None,
 ) -> dict:
     began = time.time()
     out, plain = Path(volume.RUNS_MOUNT, TASK, run_id), str(Path(volume.RUNS_MOUNT, plain))
-    result = paper.evaluate(out, folders, count, paused, deadline, barged, plain, backs, BANK, mono)
+    result = paper.evaluate(out, folders, count, paused, deadline, barged, plain, backs, BANK, mono, chains)
     runs.commit()
     return result | {"seconds": time.time() - began}
 
@@ -160,12 +174,16 @@ def evaluate(
     minutes: int = 120,
     backs: int = 0,
     monologues: int = 0,
+    chains: int = 0,
+    turns: int = 5,
+    how: str = "[{}]",
 ):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id}: at most ${usd(60 * minutes, CORES[1], GIB[1]):.2f} at list price")
     job = evaluate_job.with_options(timeout=60 * minutes + 300)
     late = time.time() + 60 * minutes
-    result = job.spawn(run_id, late, data.split(","), count, paused, barged, plain, backs, monologues).get()
+    args = [run_id, late, data.split(","), count, paused, barged, plain, backs, monologues]
+    result = job.spawn(*args, [chains, turns, json.loads(how)] if chains else None).get()
     print(json.dumps(result, ensure_ascii=False, indent=1))
     print(f"${usd(result['seconds'], CORES[0], GIB[0]):.2f}")
 
