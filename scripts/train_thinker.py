@@ -176,7 +176,7 @@ def stored(folders, name, keep=None) -> tuple:
     for folder in folders:
         found = np.load(Path(folder, f"{name}.npz"))
         words, codes, ends = json.loads(Path(folder, f"{name}.json").read_text("utf-8")), found["codes"], found["ends"]
-        window = [(a, b) for a, b in zip([0, *ends[:-1].tolist()], ends.tolist(), strict=True)]
+        window = list(zip([0, *ends.tolist()], ends.tolist(), strict=False))  # a part may have no window
         chosen = [at for at, (a, b) in enumerate(window) if keep is None or keep(words[at], b - a)]
         texts += [words[at] for at in chosen]
         pieces += [codes[window[at][0] : window[at][1]] for at in chosen]
@@ -749,7 +749,7 @@ def hear_sets_job(run_id: str, deadline: float, start: str, names: list) -> dict
             ]
         every[name] = rows
         found[name] = {"clips": len(rows)} | {
-            who: cer([(row["reference"], row[who]) for row in rows]) for who in ("own", "new")
+            who: cer([(row["reference"], row[who]) for row in rows])["cer"] for who in ("own", "new")
         }
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     out.mkdir(parents=True, exist_ok=True)

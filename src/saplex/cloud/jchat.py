@@ -266,7 +266,7 @@ def parts(root, names=None) -> list[Path]:
 
 def dev_set(root, count, resample) -> tuple[dict, dict]:
     """The index and the clips (by file, mono floats at 24 kHz) of the stored set `cer-jchat-dev`: `count`
-    windows spread evenly over the held-out parts of the split dev below `root`, each with the words of the
+    windows with a text, spread evenly over the held-out parts of the split dev below `root`, each with the words of the
     recognizer of the corpus as its text. `resample(wave)` takes a wave from RATE to 24 kHz. The text is
     recognizer output and no reference: a number against it is relative."""
     import soundfile
@@ -276,9 +276,8 @@ def dev_set(root, count, resample) -> tuple[dict, dict]:
     for meta in folders:
         texts = json.loads((meta.parent / "train.json").read_text(encoding="utf-8"))
         ends = np.load(meta.parent / "train.npz")["ends"] * FRAME
-        rows += [
-            (meta.parent, text, first, last) for text, first, last in zip(texts, [0, *ends[:-1]], ends, strict=True)
-        ]
+        found = zip(texts, [0, *ends[:-1]], ends, strict=True)
+        rows += [(meta.parent, text, first, last) for text, first, last in found if text.strip()]
     chosen = [rows[int(at)] for at in np.linspace(0, len(rows) - 1, min(count, len(rows)))]
     items, clips = [], {}
     for number, (folder, text, first, last) in enumerate(chosen):

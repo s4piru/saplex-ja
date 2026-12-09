@@ -231,7 +231,7 @@ def test_a_window_without_a_word_of_the_recognizer_is_dropped(tmp_path):
 
 def test_the_dev_set_spreads_windows_over_the_held_out_parts_with_the_texts_of_the_corpus(tmp_path):
     soundfile = pytest.importorskip("soundfile")
-    for name, texts in (("podcast-00018", ["あ", "い", "う"]), ("youtube-00341", ["え", "お"])):
+    for name, texts in (("podcast-00018", ["あ", " ", "い", "う"]), ("youtube-00341", ["え", "お"])):
         folder = tmp_path / "heldout/dev" / name
         folder.mkdir(parents=True)
         frames = np.arange(1, len(texts) + 1)  # a window of one, two, ... frames
@@ -248,7 +248,7 @@ def test_the_dev_set_spreads_windows_over_the_held_out_parts_with_the_texts_of_t
     assert [item["clips"][0]["text"] for item in index["items"]] == ["あ", "う", "お"] and "relative" in index["note"]
     assert [len(clips[f"clips/jc-00{n}-0.wav"]) for n in range(3)] == [
         jchat.FRAME // 2,
-        3 * jchat.FRAME // 2,
+        2 * jchat.FRAME,
         jchat.FRAME,
     ]
     assert jchat.dev_set(tmp_path, 100, lambda wave: wave)[0]["items"][-1]["clips"][0]["text"] == "お"

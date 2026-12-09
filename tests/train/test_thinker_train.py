@@ -559,6 +559,8 @@ def test_stage_1a_drops_windows_that_are_too_long_or_have_no_sentence_and_mixes_
     stored = script.stored([first, second], "train", lambda text, size: size <= 10 and text)
     assert stored[0] == ["6", "8", "9", "5"] and stored[2:] == ([0, 4, 9, 11], [4, 9, 11, 17])
     assert len(stored[1]) == 17 and stored[1][4:9].tolist() == np.arange(8 * 47, 8 * 52).reshape(-1, 8).tolist()
+    empty = windows_folder(tmp_path / "empty", [], [])  # an archive of held-out shows only leaves an empty part
+    assert script.stored([empty, second], "train")[0] == ["9", "5"]
     settings = {"longest": 10, "shares": {"a": 0.75}}
     texts, made, _ = script.staged("1a", [], {"a": [first], "b": [second]}, Tok(), "persona", settings)
     assert texts == ["6", "8", "9", "5"] and settings["pools"] == [[0, 2, 750], [2, 2, 250]]
