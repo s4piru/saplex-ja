@@ -116,6 +116,24 @@ def test_the_leak_checks_of_the_fresh_questions_raise_before_the_first_update(sc
         script.checked([tmp_path / "fine"])
 
 
+def test_the_dev_questions_are_of_the_split_dev_and_share_nothing_with_the_training_questions(script):
+    pair = {"id": "p000001", "role": "a", "changed": 0}
+    seen = [row("十七箱を送ります。", [BOX], pair), row("はい、そうです。", kind="real", voice="rs-0a1b2c3d4e")]
+    fine = [
+        row("十七箱です。", [BOX], pair | {"id": "p000002"}, split="dev"),  # a designed voice speaks in both splits
+        row("いいえ。", kind="real", voice="rs-ffffffffff", split="dev"),
+    ]
+    script.apart(fine, seen)
+    for wrong, message in (
+        (row("四杯です。"), "1 utterances of the dev folders are not of the split dev"),
+        (row("十七箱を送ります。", split="dev"), "1 texts, pairs or recordings of the dev folders"),
+        (row("四杯を送ります。", [CUP], pair | {"role": "b"}, split="dev"), "1 texts, pairs or recordings"),
+        (row("はい。", kind="real", voice="rs-0a1b2c3d4e", split="dev"), "1 texts, pairs or recordings"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            script.apart([*fine, wrong], seen)
+
+
 def facts_set(count):
     """A stored set of kind facts: item n has n + 1 clips and its check behind the last."""
     rng = np.random.default_rng(0)
@@ -311,7 +329,7 @@ def test_stage_1b_measures_its_packs_and_hears_the_kept_one_with_and_without_the
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "tiny")
 
     def run(folder, model, stage, settings, made, overfit, seed, deadline, commit, watch):
-        folder.mkdir(parents=True)
+        folder.mkdir(parents=True, exist_ok=True)
         return {"reached": 750, "stopped": watch(), "seconds": {}}
 
     def sets(model, tok, tokens, names, folder, deadline, more, against):
@@ -321,9 +339,13 @@ def test_stage_1b_measures_its_packs_and_hears_the_kept_one_with_and_without_the
 
     monkeypatch.setattr(script, "run", run)
     monkeypatch.setattr(script, "heard_sets", sets)
-    settings = {"steps": 2000, "batch": 2, "student": {"details": 2.5, "worst": [(0, 0)], "streams": 60}}
-    asked = ("run", 9.0, "1b", settings, "M7-B4/b/train-000", "M7-B11/a/model-000750.pt", "p", 0, 0, "jchat")
-    result = script.train_job.local(*asked, "M7-B11/a/hear/clip", "M7-B4/b/dev-000")
+
+    def asked(details=2.5):
+        settings = {"steps": 2000, "batch": 2, "student": {"details": details, "worst": [(0, 0)], "streams": 60}}
+        asked = ["run", 9.0, "1b", settings, "M7-B4/b/train-000", "M7-B11/a/model-000750.pt", "p", 0, 0, "jchat"]
+        return [*asked, "M7-B11/a/hear/clip", "M7-B4/b/dev-000"]
+
+    result = script.train_job.local(*asked())
     assert result["stopped"] and result["kept"] == 250 and result["questions"] == {"plain": 1, "real": 1, "paired": 1}
     assert list(result["dev"]) == [0, 250, 500, 750] and result["dev"][250]["facts"] == {"designed": [8, 9]}
     assert result["dev"][250]["worse"] == [] and result["worst"] == 2**30 and "model.pt" not in str(calls)
@@ -342,6 +364,25 @@ def test_stage_1b_measures_its_packs_and_hears_the_kept_one_with_and_without_the
     ]
     kept = json.loads((out / "result.json").read_text(encoding="utf-8"))
     assert kept["kept"] == 250 and kept["heard"] == {"on": {"rows": "model-000250"}, "off": {"rows": "off"}}
+    # Taken up with another argument that the run or a kept measure depends on, the job stops before it reads.
+    count = len(calls)
+    for at, other in (
+        (4, "M7-B4/b/train-001"),
+        (5, "M7-B11/a/model-000500.pt"),
+        (9, "jchat,read:reazonspeech"),
+        (10, "M7-B11/a/hear/other"),
+        (11, "M7-B4/c/dev-000"),
+    ):
+        with pytest.raises(ValueError, match="was started as"):
+            script.train_job.local(*asked()[:at], other, *asked()[at + 1 :])
+    with pytest.raises(ValueError, match="was started as"):
+        script.train_job.local(*asked(details=3.0))
+    assert len(calls) == count
+    # The dev folders are checked against the training questions before an example is made.
+    dev[1]["split"] = "train"
+    with pytest.raises(ValueError, match="1 utterances of the dev folders are not of the split dev"):
+        script.train_job.local(*asked())
+    assert calls[count:] == [("parts", "jchat")]
     # The dev measure is of stage 1b of the streaming ear, with the rows that its hearing is paired with.
     for stage, against, dev in (
         ("1b", "", "M7-B4/b/dev-000"),

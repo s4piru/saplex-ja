@@ -374,6 +374,36 @@ def checked(folders) -> list[dict]:
     return rows
 
 
+def apart(rows, seen) -> None:
+    """The leak checks of the dev questions with the meta `rows`, against the training questions with the meta
+    `seen`: ValueError for one of another split than `dev`, and for one that shares its text, its minimal pair or
+    its recording (the voice of a recorded turn names the clip) with a training question."""
+    if strange := sum(row["split"] != "dev" for row in rows):
+        raise ValueError(f"{strange} utterances of the dev folders are not of the split dev")
+
+    def marks(found):
+        texts = {("text", row["text"]) for row in found}
+        pairs = {("pair", row["pair"]["id"]) for row in found if row["pair"]}
+        return texts | pairs | {("clip", row["voice"]) for row in found if row["kind"] == "real"}
+
+    if shared := len(marks(rows) & marks(seen)):
+        raise ValueError(f"{shared} texts, pairs or recordings of the dev folders are in the training folders")
+
+
+def recalled(out, call) -> None:
+    """ValueError unless `call`, the arguments of the job that the run in `out` and its kept dev measures depend
+    on, are those of the first start of the run, which keeps them as `call.json`: the key of a checkpoint
+    (`loop.train`) has the questions, the shares and the streams alone, and it is read after the measures of a
+    start (`run`); a kept dev measure (`watched`) has no key."""
+    file = Path(out, "call.json")
+    if not file.exists():
+        Path(out).mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(call), encoding="utf-8")
+        runs.commit()
+    if (first := json.loads(file.read_text(encoding="utf-8"))) != call:
+        raise ValueError(f"the run in {out} was started as {first}, not as {call}")
+
+
 def window_groups(named, recorded=None) -> dict[str, list[Path]]:
     """The folders of windows named `named`, by the name that each source has in it. A name with a `/` is a folder
     on the volume of the runs; `jchat` is every finished part of J-CHAT, `jchat:<part>+<part>` the named parts
@@ -1227,6 +1257,9 @@ def train_job(
     if against and not (student and stage == ("1b" if dev else "1a")) or dev and not against:
         raise ValueError("--against is for stage 1a of a pack of the streaming ear, and with --dev for its stage 1b")
     settings |= own if student else {}  # the table of the stage file for a pack of the streaming ear
+    if dev:
+        call = {"start": start, "data": where, "dev": dev, "against": against, "heard": heard}
+        recalled(out, call | {"details": settings.get("details")})
     plain = stage in ("1a", "1b")  # their data are folders: windows, or the utterances of `teach`
     records = [] if plain else (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "train")
     state = {key: value.detach().clone() for key, value in trainable_state(model).items()}  # the reference of 3a, 3b
@@ -1238,6 +1271,10 @@ def train_job(
     taught = window_folders(where) if stage == "1b" else None
     fresh_ones = stage == "1b" and (dev or settings.get("details"))  # the fresh questions: the leak checks
     asked = checked(taught) if fresh_ones else []
+    if dev:
+        unseen = window_folders(dev)
+        rows = metas(unseen)
+        apart(rows, asked)
     if student and records:  # the longest micro-batch of the records first (`fits`)
         settings["worst"] = longest(stage, records)[: settings["batch"]]
     made = staged(stage, records, windows, tok, persona, settings, state, taught, student)
@@ -1250,8 +1287,6 @@ def train_job(
     if dev:  # stage 1b: the dev measure of every pack, and the early stopping
         tokens, first = japanese.vocabulary(), Path(volume.RUNS_MOUNT, start)
         first = first if first.suffix == ".pt" else first / "model.pt"
-        unseen = window_folders(dev)
-        rows = metas(unseen)
 
         def measures():
             now = time.time()

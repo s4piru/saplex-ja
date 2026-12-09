@@ -286,6 +286,11 @@ Stage 1b of a pack of the streaming ear trains on the fresh questions (spec 03, 
 - **Leak checks** before the first update (`checked`): an utterance of another split than `train`, a designed
   voice that is held out, or a text that shares a name, a number set or a template with fact test v2 or a sentence
   with a stored set of real speech raises (`fresh.guard`, as the build); so does a volume without such a set.
+  So does a dev question of another split than `dev`, or one that shares its text, its minimal pair or its
+  recording with a training question (`apart`).
+- **One run, one call.** The first start keeps `--start`, `--data`, `--dev`, `--against`, `--heard` and `details`
+  as `call.json` in the run; a start of the run with another of them raises before anything is read or measured
+  (`recalled`): the key of a checkpoint has the questions and `streams` alone, a kept dev measure none.
 - **Weights.** An id of the teacher's answer that copies a detail of the question counts `details` times (2.5) in
   the distillation: `fresh.copied` marks, for each detail, every shortest run of ids that says it as the answer
   check reads it (`fresh.says`); the loss is still divided by the plain count of the ids.
