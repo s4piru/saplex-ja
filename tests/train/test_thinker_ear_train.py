@@ -146,7 +146,8 @@ def test_the_settings_of_the_streaming_ear_are_those_of_the_plan():
     read = {
         name: tomllib.loads((stages / f"{name}.toml").read_text(encoding="utf-8"))["student"] for name in ("1a", "1b")
     }
-    assert read["1a"] == {"steps": 1000, "every": 250, "rates": {"adapter": 5e-5}}
+    # 1a with stream batches of at most 60 s: a stream row of step 0 was worse (docs/reports/M7-B11-1a-student.md).
+    assert read["1a"] == {"steps": 1000, "every": 250, "streams": 60, "rates": {"adapter": 5e-5}}
     assert read["1b"] == {"steps": 3000, "rates": {"adapter": 2e-5, "lora": 1e-4}}
     for stage, settings in read.items():
         assert set(settings["rates"]) == set(thinker.STUDENT[stage])
