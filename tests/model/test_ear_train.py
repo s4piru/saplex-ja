@@ -1,0 +1,183 @@
+"""Training the streaming ear on a tiny random encoder (docs/spec/04-thinker-training.md, "Streaming ear")."""
+
+import copy
+import time
+from types import SimpleNamespace
+
+import pytest
+
+torch = pytest.importorskip("torch")
+from test_ear import OUT, Encoder, mel_frames  # noqa: E402
+
+from saplex.cloud.japanese import audio_tokens  # noqa: E402
+from saplex.model import ear, lora  # noqa: E402
+from saplex.train import ear_train  # noqa: E402
+
+pytestmark = pytest.mark.torch
+LATER = time.time() + 3600
+
+
+def made():
+    torch.manual_seed(0)
+    return Encoder()
+
+
+def teacher(seed=5):
+    """In the place of the offline encoder: fixed random vectors, as many as it gives for each clip."""
+
+    def call(flat, feature_lens):
+        count = sum(audio_tokens(length) for length in feature_lens.tolist())
+        assert flat.shape[1] == feature_lens.sum()
+        return SimpleNamespace(last_hidden_state=torch.randn(count, OUT, generator=torch.Generator().manual_seed(seed)))
+
+    return call
+
+
+def batch(step):
+    return step, mel_frames(30, batch=2, seed=step % 3), [240, 96]
+
+
+def test_the_groups_of_the_trained_parameters():
+    encoder = made()
+    before = ear.hear(encoder, mel_frames(6)).detach()
+    named = ear_train.student(encoder)
+    groups = {name: ear_train.kind(name) for name, _ in encoder.named_parameters()}
+    assert groups["conv2d2.bias"] == groups["conv_out.weight"] == "front"
+    assert groups["layers.1.self_attn.out_proj.bias"] == groups["layers.0.self_attn.q_proj.weight"] == "attention"
+    assert groups["layers.0.fc1.A.weight"] == groups["proj2.B.weight"] == "lora"
+    assert groups["layers.0.fc1.base.weight"] is None and groups["ln_post.weight"] is None
+    assert groups["layers.0.self_attn_layer_norm.weight"] is None and groups["proj1.base.bias"] is None
+    assert set(named) == {name for name, group in groups.items() if group}
+    assert {name for name, p in encoder.named_parameters() if p.requires_grad} == set(named)
+    assert isinstance(encoder.layers[0].fc2, lora.LoRALinear) and encoder.proj1.A.weight.shape[0] == ear_train.RANK
+    assert torch.allclose(ear.hear(encoder.eval(), mel_frames(6)), before, atol=1e-6)  # a new student is the teacher
+
+
+def test_the_distance_is_that_of_d2():
+    heard = torch.tensor([[1.0, 0.0], [0.0, 2.0]])
+    assert ear_train.distance(heard, heard).item() == pytest.approx(0.3133, abs=1e-4)  # -log sigmoid(1)
+    wanted = torch.tensor([[0.0, 1.0], [0.0, -2.0]])  # cosines 0 and -1; differences 1, 1, 0, 4
+    assert ear_train.distance(heard, wanted).item() == pytest.approx(1.5 + (0.6931 + 1.3133) / 2, abs=1e-4)
+
+
+def test_every_frame_is_compared_with_its_position_of_the_teacher():
+    encoder, lengths = made().eval(), [240, 96]  # 30 frames against 31 positions, 12 against 12
+    mel = mel_frames(30, batch=2)
+    wanted = teacher()(torch.zeros(1, 336), torch.tensor(lengths)).last_hidden_state
+    heard = ear.hear(encoder, mel)
+    rows = [*range(25), 26, 27, 28, 29, 30, *range(31, 43)]  # the second second of the first clip loses a position
+    frames = torch.cat((heard[0], heard[1, :12]))
+    expected = ear_train.distance(frames, wanted[rows])
+    assert ear_train.compare(encoder, teacher(), mel, lengths).item() == pytest.approx(expected.item(), abs=1e-6)
+
+
+def test_a_run_learns_and_goes_on_from_its_checkpoint_with_the_optimizer(tmp_path):
+    def trained(folder, stop=None):
+        encoder = made()
+        ear_train.student(encoder)
+        encoder.eval()  # without the dropout of the LoRA, a step is a function of the step alone
+
+        def stopping(step):
+            if step == stop:
+                raise KeyboardInterrupt
+            return batch(step)
+
+        reached = ear_train.run(folder, encoder, teacher(), stopping, 6, 0, "data", LATER, 2)
+        return encoder, reached
+
+    start = ear_train.compare(made().eval(), teacher(), *batch(0)[1:]).item()
+    whole, reached = trained(tmp_path / "whole")
+    assert reached == 6 and ear_train.compare(whole, teacher(), *batch(0)[1:]).item() < start
+    with pytest.raises(KeyboardInterrupt):
+        trained(tmp_path / "parts", stop=5)  # the checkpoint of step 4 is there
+    again, reached = trained(tmp_path / "parts")
+    assert reached == 6 and (tmp_path / "parts" / "model.pt").exists()
+    for (name, one), (_, other) in zip(whole.named_parameters(), again.named_parameters(), strict=True):
+        assert torch.equal(one, other), name
+    fresh = made()
+    ear_train.load(fresh, tmp_path / "parts" / "model.pt")
+    assert torch.equal(ear.hear(fresh.eval(), mel_frames(6)), ear.hear(whole, mel_frames(6)))
+    with pytest.raises(ValueError, match="parameters"):
+        torch.save({"conv2d1.weight": torch.zeros(1)}, tmp_path / "other.pt")
+        ear_train.load(made(), tmp_path / "other.pt")
+
+
+def test_a_batch_that_the_memory_does_not_hold_is_left_out_and_noted(tmp_path):
+    encoder = made()
+    ear_train.student(encoder)
+    calls = []
+
+    def short(flat, feature_lens):
+        calls.append(len(calls))
+        if calls[-1] == 1:
+            raise torch.OutOfMemoryError("out of memory")
+        return teacher()(flat, feature_lens)
+
+    before = copy.deepcopy(encoder.state_dict())
+    assert ear_train.run(tmp_path, encoder, short, batch, 3, 0, "data", LATER, 10) == 3
+    assert (tmp_path / "skipped.txt").read_text() == "1\n" and len(calls) == 3
+    assert not torch.equal(encoder.state_dict()["conv2d1.weight"], before["conv2d1.weight"])
+
+
+def test_the_measure_is_the_mean_distance_and_leaves_the_student_training():
+    encoder = made()
+    ear_train.student(encoder)
+    encoder.train()
+    batches = [batch(0)[1:], batch(1)[1:]]
+    found = ear_train.measure(encoder, teacher(), batches)
+    assert encoder.training
+    encoder.eval()
+    each = [ear_train.compare(encoder, teacher(), *one).item() for one in batches]
+    assert found == pytest.approx(sum(each) / 2, abs=1e-6)
+
+
+def test_the_thinker_hears_through_an_ear_inside_the_block_only(tmp_path):
+    from torch import nn
+
+    from saplex.cloud import ear as jobs
+
+    thinker = nn.Module()
+    thinker.audio_tower = made()
+    student = made()
+    ear_train.student(student)
+    ear_train.save(student, tmp_path / "model.pt")
+    found = jobs.ears(thinker, tmp_path / "model.pt")
+    assert list(found) == ["offline", "before", "after"] and found["offline"] is None
+    assert found["before"].encoder is not thinker.audio_tower and not found["after"].encoder.training
+    assert isinstance(found["after"].encoder.proj1, lora.LoRALinear) and list(jobs.ears(thinker)) == [
+        "offline",
+        "before",
+    ]
+    own, wave = thinker.audio_tower, torch.ones(100).numpy()
+    with jobs.through(thinker, None) as prepare:
+        assert thinker.audio_tower is own and prepare(wave) is wave
+    with pytest.raises(KeyError), jobs.through(thinker, found["before"]) as prepare:
+        assert thinker.audio_tower is found["before"] and len(prepare(wave)) == ear.STEP
+        raise KeyError
+    assert thinker.audio_tower is own
+
+
+def test_the_mel_frames_of_a_batch_are_those_of_the_clips_as_the_student_hears_them():
+    from saplex.cloud import ear as jobs
+    from saplex.cloud import japanese
+
+    def extractor(waves, **settings):
+        assert settings["device"] == "cpu" and settings["padding"] is True and settings["sampling_rate"] == 16000
+        frames = [len(wave) // 160 for wave in waves]
+        mask = torch.tensor([[1] * count + [0] * (max(frames) - count) for count in frames])
+        return {"input_features": torch.zeros(len(waves), 16, max(frames)), "attention_mask": mask}
+
+    waves = [torch.ones(16640).numpy(), torch.ones(1000).numpy()]
+    mel, lengths = jobs.mels(extractor, waves, "cpu")
+    assert mel.shape == (2, 16, 112) and lengths == [112, 8]  # 14 frames of the stream and one
+    thinker = SimpleNamespace(audio_tower=ear.Tower(made()), device="cpu", dtype=torch.float32)
+    thinker.get_audio_features = lambda **audio: SimpleNamespace(last_hidden_state=torch.zeros(15, OUT))
+    streamed = [ear.stream(wave) for wave in waves]
+
+    def features(waves, **settings):
+        return extractor(waves, device="cpu", **settings)
+
+    assert japanese.features(thinker, features, streamed)[0] == [14, 1]  # the vectors of the student
+    thinker.audio_tower = made()  # the offline encoder gives 15 for the first clip
+    with pytest.raises(RuntimeError, match=r"15 vectors for the placeholders \[15, 1\]"):
+        japanese.features(thinker, features, streamed)

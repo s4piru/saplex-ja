@@ -1,0 +1,129 @@
+"""Train and measure the streaming ear, a student of the thinker's own audio encoder (task M7-B5;
+docs/spec/04-thinker-training.md, "Streaming ear").
+
+    SAPLEX_TASK=M7-B5 modal run --detach scripts/streaming_ear.py::train --parts podcast-00000+podcast-00001
+    SAPLEX_TASK=M7-B5 modal run --detach scripts/streaming_ear.py::train --parts ... --run <run id>     go on
+    SAPLEX_TASK=M7-B5 modal run --detach scripts/streaming_ear.py::measure --model M7-B5/<run id>/model.pt
+
+`train` teaches the student for `--steps` updates of 4 windows on `--hours` hours of the J-CHAT training parts
+`--parts` (a held-out part or show ends the job), on one L40S: the teacher is the offline encoder on the same
+audio. It writes below `<task>/<run id>/` on the volume of the runs `checkpoint.pt` and `log.jsonl` every `--every`
+updates, `dev.jsonl` (the distance on training windows and on windows of the held-out parts of `dev`, and the peak
+of the GPU's memory), `model-<step>.pt` every `--keep` updates and `model.pt` at the end. The job ends at its
+deadline, `--minutes` after the command, with a checkpoint; the same command with `--run` goes on from the last
+checkpoint, and so does a start that the provider repeats. The longest windows are the first batch.
+
+`measure` loads the frozen thinker once on one H200 and hears, through each ear in the thinker's place (`offline`:
+its own encoder, `before`: the student with the teacher's weights, `after`: the trained student of `--model`), the
+stored sets `--sets` with the runners of the native mode (kind `cer` or `facts`, the first `--count` items of
+each), and answers the fact probe (the records `--probe` of the split `dev`, as `train_thinker.py::answer` asks
+them of the thinker's own ear). Every ear and set is kept as `<task>/<run id>/<ear>/<set>.json` when it is done;
+the same command with `--run` leaves out what is there.
+"""
+
+import json
+import os
+import time
+from pathlib import Path
+
+import modal
+import train_thinker as base
+
+from saplex.cloud import ear, japanese, volume
+from saplex.eval import scoring, tasks
+
+TASK = os.environ.get("SAPLEX_TASK", "M7-B5")
+SETS = "cer-common-voice-dev,cer-jchat-dev,facts-common-voice-dev"
+PROBE = "M3-03/20261206T150254Z"  # the records of the fact probe in the voices of `dev` (configs/eval/facts.json)
+GPU, CORES, GIB = "L40S", 8, 32  # of `train`: the cheapest GPU that holds teacher and student with a wide margin
+SIZE = 8  # conversations and questions in one batch of `measure`, as `native_facts.py` and `answer` have
+
+image = base.image.add_local_python_source("train_thinker").add_local_file(
+    base.ROOT / "configs" / "eval" / "facts.json", "/root/facts.json"
+)
+app = modal.App("saplex-streaming-ear", image=image, tags={"task": TASK})
+
+
+@app.function(gpu=GPU, **base.HOST | {"cpu": CORES, "memory": 1024 * GIB, "retries": 2})
+def train_job(run_id: str, deadline: float, parts: list, hours: float, steps: int, every: int, keep: int) -> dict:
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    out.mkdir(parents=True, exist_ok=True)
+    return ear.train(out, base.runs.commit, deadline, parts, hours, steps, 0, every, keep)
+
+
+@app.function(gpu="H200", **base.HOST)
+def measure_job(run_id: str, deadline: float, model: str, sets: list, probe: str, persona: str, count: int) -> dict:
+    began, out = time.time(), Path(volume.RUNS_MOUNT, TASK, run_id)
+    japanese.verify("/root/locks/models.json", weights=False)
+    thinker, tok, extractor = japanese.load(False)  # the frozen thinker: no LoRA is in it
+    tokens, records = japanese.vocabulary(), base.single_turns([probe], "dev")
+    result = {"run": run_id, "model": model, "same": ear.same(thinker), "ears": {}}
+    head, tail = base.turn_parts(tok, persona)
+    asked = [base.question(record, head, tail, answer=False) for record in records]
+    names = [record["meta"].id for record in records]
+    facts = json.loads(Path("/root/facts.json").read_text(encoding="utf-8"))
+
+    def kept(file, make):
+        if not file.exists():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps(make(), ensure_ascii=False, indent=1), encoding="utf-8")
+            base.runs.commit()
+        return json.loads(file.read_text(encoding="utf-8"))
+
+    def answers(prepare):
+        texts = []
+        for at in range(0, len(asked), SIZE):
+            volume.check_deadline(deadline)
+            part = asked[at : at + SIZE]
+            counts, audio = japanese.features(thinker, extractor, [prepare(one["wave"]) for one in part])
+            written = japanese.generate(thinker, tok, base.own_prompts(part, counts), audio)
+            texts += [japanese.text(tokens, ids) for ids in written]
+        traces = [{"id": name, "text": text} for name, text in zip(names, texts, strict=True)]
+        return scoring.facts(traces, facts, tasks.FACT) | {"rows": traces}
+
+    for name, tower in ear.ears(thinker, model and str(Path(volume.RUNS_MOUNT, model))).items():
+        with ear.through(thinker, tower) as prepare:
+            found = {}
+            for one in sets:
+                folder = str(base.set_folder(one))
+                found[one] = kept(
+                    out / name / f"{one}.json",
+                    lambda folder=folder, prepare=prepare: ear.alone(
+                        thinker, tok, extractor, tokens, folder, persona, SIZE, count, prepare, deadline
+                    ),
+                )
+            found["probe"] = kept(out / name / "probe.json", lambda prepare=prepare: answers(prepare))
+        result["ears"][name] = {
+            one: {key: value for key, value in numbers.items() if key != "rows"} for one, numbers in found.items()
+        }
+    result["seconds"] = time.time() - began
+    (out / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    base.runs.commit()
+    return result
+
+
+@app.local_entrypoint()
+def train(
+    parts: str,
+    hours: float = 400.0,
+    steps: int = 30000,
+    minutes: int = 240,
+    run: str = "",
+    every: int = 500,
+    keep: int = 5000,
+):
+    run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    print(f"run {run_id} on {GPU}: at most ${60 * minutes * base.usd(GPU, CORES, GIB):.2f} at list price")
+    job = train_job.with_options(timeout=60 * minutes + 600)
+    result = job.spawn(run_id, time.time() + 60 * minutes, parts.split("+"), hours, steps, every, keep).get()
+    print(f"{result}, ${result['seconds'] * base.usd(GPU, CORES, GIB):.2f}")
+
+
+@app.local_entrypoint()
+def measure(model: str = "", sets: str = SETS, probe: str = PROBE, count: int = 0, minutes: int = 45, run: str = ""):
+    run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    print(f"run {run_id} on H200: at most ${60 * minutes * base.usd('H200'):.2f} at list price")
+    job = measure_job.with_options(timeout=60 * minutes)
+    result = job.spawn(run_id, time.time() + 60 * minutes, model, sets.split(","), probe, base.persona(), count).get()
+    print(json.dumps(result, ensure_ascii=False))
+    print(f"${result['seconds'] * base.usd('H200'):.2f}")

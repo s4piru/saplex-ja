@@ -9,7 +9,11 @@ variant to variant.
 A variant is a dictionary: `name`; `mimi`, whether Mimi runs under CUDA graphs (else as the profile says);
 `ours`, the parts of the step that are ours (`saplex.serve.engines.paper_ja.PARTS`; else all); `collect`, whether
 the garbage collector runs during a conversation (else as the engine leaves it); `modes`, how its conversations
-are held (MODES; else PACE[:2]); and `paced`, how many of the conversations the paced modes hold (else all).
+are held (MODES; else PACE[:2]); `paced`, how many of the conversations the paced modes hold (else all); and
+`ear` (task M7-B5): with "both" the streaming ear (`saplex.model.ear`) hears every frame beside Mimi, with "alone"
+it hears in the place of Mimi's encoder, which does not run for a frame that an earlier variant heard. The vector of
+the ear is not read, so the conversations stay those of the engine, and the result has `ear`: the time of the ear's
+step alone, and the frames whose codes Mimi made (`mimi`) and those whose codes were `kept`.
 """
 
 import gc
@@ -220,15 +224,84 @@ def converse(engine, pcm, seed, variant, wait=None, probe=None, deltas=None):
     return left, {"step": steps, "tick": record.tick_ms} | record.comp_ms, noted
 
 
-def prepare(engine, variant):
+def hearing(device):
+    """The streaming ear as a part of the engine's step: a function of the samples of a frame (24 kHz, on the
+    GPU) that gives the vector that the thinker would read, as one CUDA graph: the frame at 16 kHz, the log-mel of
+    its 8 mel frames as Whisper's extractor computes it, and `saplex.model.ear.step` on the ear's state. Two parts
+    stand in for what a served ear needs and cost as much: linear interpolation for a streaming resampler, and no
+    floor under the largest value, which the extractor takes over a whole clip. The weights are the offline
+    encoder's: the time of a step does not depend on them."""
+    import torch
+    from moshi.utils.compile import CUDAGraphed
+    from transformers import WhisperFeatureExtractor
+
+    from saplex.cloud import ear as cloud
+    from saplex.cloud import japanese
+    from saplex.model import ear
+
+    extractor = WhisperFeatureExtractor.from_pretrained(str(japanese.snapshot()))
+    filters = torch.from_numpy(extractor.mel_filters).to(device, torch.float32)
+    window = torch.hann_window(extractor.n_fft, device=device)
+    encoder = cloud.tower().to(device, torch.bfloat16)
+    state = ear.empty(encoder)
+    tail = torch.zeros(extractor.n_fft - extractor.hop_length, device=device)  # the samples before the frame
+
+    def hear(frame):
+        wave = torch.nn.functional.interpolate(frame.view(1, 1, -1), size=ear.STEP, mode="linear").view(-1)
+        samples = torch.cat((tail, wave))
+        tail.copy_(samples[-tail.numel() :])
+        power = torch.fft.rfft(samples.unfold(0, extractor.n_fft, extractor.hop_length) * window).abs() ** 2
+        mel = ((power @ filters).clamp(min=1e-10).log10() + 4) / 4
+        return ear.step(encoder, mel.T[None].to(torch.bfloat16), state)
+
+    return CUDAGraphed(hear)
+
+
+def heard(core, alone, known, calls):
+    """In the place of `encode` of the Mimi encoder of the engine `core`, for a variant with `ear`: the ear of
+    `hearing` hears the frame, and the codes are Mimi's; with `alone`, those that `known` has for the same frame.
+    `calls` counts the frames of each kind. Returns the function, and the times of 500 steps of the ear alone."""
+    import torch
+
+    hear, mimi = hearing(core.device), core.encoder.encode
+
+    def alone_ms():
+        frame, times = torch.zeros(FRAME, device=core.device), []
+        for _ in range(520):
+            torch.cuda.synchronize()
+            began = time.perf_counter()
+            hear(frame)
+            torch.cuda.synchronize()
+            times.append(1000 * (time.perf_counter() - began))
+        return times[20:]  # behind the steps in which the graph is made
+
+    def encode(frame):
+        hear(torch.from_numpy(frame).to(core.device))
+        key = frame.tobytes()
+        if alone and key in known:
+            calls["kept"] += 1
+            return known[key]
+        calls["mimi"] += 1
+        known[key] = mimi(frame).clone()
+        return known[key]
+
+    return encode, core.run(alone_ms)
+
+
+def prepare(engine, variant, known=None, calls=None):
     """Make the open `engine` the one of `variant`, and hold a dry conversation: what a variant captures or
-    compiles at its first steps is done before it is timed."""
+    compiles at its first steps is done before it is timed. For a variant with `ear` (see `heard`: `known` and
+    `calls` are its) the times of the ear's step alone are returned."""
     from saplex.serve.engines import paper_ja
 
-    core = engine._engine
+    core, alone = engine._engine, None
+    vars(core.encoder).pop("encode", None)  # of the variant before
     core.encoder.graphed = core.decoder.graphed = variant.get("mimi", core.prof.frontend.mimi_cuda_graph)
+    if variant.get("ear"):
+        core.encoder.encode, alone = heard(core, variant["ear"] == "alone", known, calls)
     engine.tune(ours=tuple(variant.get("ours", paper_ja.PARTS)))
     converse(engine, np.zeros(paper_ja.DRY * FRAME, np.float32), 0, variant)
+    return alone
 
 
 def measure(engine, heard, variant, mode, wait):
@@ -304,10 +377,14 @@ def main(out, variants, folder, conversations, seconds, swap):
     began = time.perf_counter()
     engine.open()
     result = {"open_s": round(time.perf_counter() - began, 1), "frames": heard[0].size // FRAME, "variants": []}
-    paced, wanted, steps = waits(engine), None, {}
+    paced, wanted, steps, known = waits(engine), None, {}, {}
     for variant in variants:
-        prepare(engine, variant)
+        calls = Counter()
+        alone = prepare(engine, variant, known, calls)
         row = {"name": variant["name"], "modes": {}}
+        if alone:
+            row["ear"] = calls  # filled as the conversations go
+            row["ear"]["step"] = spread(alone)
         result["variants"].append(row)
         for mode in variant.get("modes", PACE[:2]):
             left, numbers, steps[f"{variant['name']}/{mode}"] = measure(engine, heard, variant, mode, paced.get(mode))

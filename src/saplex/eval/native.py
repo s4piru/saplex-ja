@@ -104,6 +104,17 @@ def heard(hear, items, clips) -> dict:
     return cer(pairs) | {"rows": rows}
 
 
+def held(folder, kind, items, reply, hear, size, prepare=lambda wave: wave) -> dict:
+    """The numbers and the rows of the `items` of the stored set in `folder`, of the kind `kind`: `facts` with
+    `reply`, or `heard` with `hear`. `prepare` is applied to every clip (mono, 16 kHz) before it is heard."""
+    last = [item["checks"][0]["turn"] if kind == "facts" else 0 for item in items]
+    clips = [
+        [prepare(japanese.decode(Path(folder, clip["file"]).read_bytes())[0]) for clip in item["clips"][: turn + 1]]
+        for item, turn in zip(items, last, strict=True)
+    ]
+    return facts(reply, items, clips, size) if kind == "facts" else heard(hear, items, clips)
+
+
 def run(out, commit, deadline, lock, folders, gate, persona, size) -> dict:
     """Every stored set of `folders` through the thinker, which is loaded once: the numbers and the rows of each
     set, kept in `out`/result.json after each set (`commit` makes them durable). The weights are not hashed here:
@@ -126,15 +137,11 @@ def run(out, commit, deadline, lock, folders, gate, persona, size) -> dict:
         return [japanese.text(tokens, ids) for ids in japanese.transcribe(thinker, tok, extractor, clips)]
 
     for folder, index in asked:
-        began, items = time.time(), index["items"]
-        last = [item["checks"][0]["turn"] if index["kind"] == "facts" else 0 for item in items]
-        clips = [
-            [japanese.decode(Path(folder, clip["file"]).read_bytes())[0] for clip in item["clips"][: turn + 1]]
-            for item, turn in zip(items, last, strict=True)
-        ]
-        found = facts(reply, items, clips, size) if index["kind"] == "facts" else heard(hear, items, clips)
+        began = time.time()
+        found = held(folder, index["kind"], index["items"], reply, hear, size)
         head = {key: index[key] for key in ("name", "kind", "group", "split", "variant")}
-        result["sets"].append(head | {"folder": folder, "items": len(items), "seconds": time.time() - began} | found)
+        items = len(index["items"])
+        result["sets"].append(head | {"folder": folder, "items": items, "seconds": time.time() - began} | found)
         result["seconds"]["job"] = time.time() - started
         Path(out, "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
         commit()
