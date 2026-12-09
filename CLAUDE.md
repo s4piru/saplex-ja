@@ -73,6 +73,12 @@ Money: keep GPU spend within each task's planned amount and the month's total (`
 $840. Before a GPU job that could cross it, stop GPU work and continue with tasks that need no GPU. A spending
 tranche opens by itself when the previous gate is approved; this cap is the only limit.
 
+Plan v2 (`docs/plans/plan-v2.md`, milestone M7; set by the owner on 2026-12-09): its GPU spend counts against its
+own $800 only, whatever the month, and not against the $840; the monthly cap still applies to any work outside
+plan v2. `docs/reports/costs.md` keeps the plan's own line (spent so far and left of the $800). Before a job that
+could pass the $800, stop and ask; if the Modal workspace cap blocks a job, tell the owner how much is needed and
+carry on with the rest.
+
 Still the owner's: deploying or opening anything to the internet (pull requests #37 and #47 wait for the owner;
 never merge them); raising a provider budget or the cap above; licenses or terms of models and data not listed
 above; recordings of real people; repository settings; this section.

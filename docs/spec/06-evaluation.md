@@ -122,6 +122,14 @@ back in one container, on the engine that is served (`profile_ja_live.yaml`), wh
   matches the rows of two runs by item and turn and prints, for every outcome, both values, their difference
   with a 95% interval from a paired bootstrap (2,000 draws of whole items) and, for a rate, the exact test of
   McNemar; over all rows, by turn, by type and by distance. An interval that holds 0 is a tie.
+Native mode (`saplex.eval.native`, `scripts/native_facts.py::main`, since M7-A7; gate 1 of plan v2): the frozen
+thinker with its own audio encoder and no LoRA holds a stored set of kind `facts` turn by turn. The served persona
+is the system message, every clip (resampled to 16 kHz) is a user turn of audio, and the greedy reply of at most
+128 tokens is the assistant turn behind it, up to the clip that the check names. The reply to that clip is right
+if it contains one accepted spelling, both folded by `saplex.text.canon.fold`. A set of kind `cer` is transcribed
+with the prompt of the model card and scored by `saplex.text.cer`. One container loads the model once for all
+sets given; `/runs/M7-A7/<run id>/result.json` has one row per item under the id of the item, which pairs it with
+the engine's row. A set of split `sealed` is refused unless `--gate 3` or `--gate 4` is given.
 
 Sets: recordings, scripts and voice families are assigned from the start to training, development or the
 sealed final set. Development gates and release gates are separate. The sealed set is opened only after

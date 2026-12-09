@@ -1,0 +1,24 @@
+[
+ {"name": "pilot-set", "kind": "facts", "group": "open-jtalk", "split": "dev", "variant": "plain", "items": [
+   {"id": "pilot-n1", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-n1-0.wav", "text": "りんごを七個買いました。りんごは何個買いましたか。", "role": "question"}], "checks": [{"turn": 0, "type": "number", "answer": ["七個", "7個", "七つ", "7つ"], "distance": "same"}]},
+   {"id": "pilot-n2", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-n2-0.wav", "text": "この部屋には椅子が十二脚あります。椅子は何脚ありますか。", "role": "question"}], "checks": [{"turn": 0, "type": "number", "answer": ["十二", "12"], "distance": "same"}]},
+   {"id": "pilot-n3", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-n3-0.wav", "text": "来週の旅行には五人で行きます。", "role": "fact"}, {"file": "clips/pilot-n3-1.wav", "text": "旅行には何人で行きますか。", "role": "question"}], "checks": [{"turn": 1, "type": "number", "answer": ["五人", "5人"], "distance": "next"}]},
+   {"id": "pilot-n4", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-n4-0.wav", "text": "本を三十冊注文しました。", "role": "fact"}, {"file": "clips/pilot-n4-1.wav", "text": "本を何冊注文しましたか。", "role": "question"}], "checks": [{"turn": 1, "type": "number", "answer": ["三十", "30"], "distance": "next"}]},
+   {"id": "pilot-t1", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-t1-0.wav", "text": "会議は三時半に始まります。会議は何時に始まりますか。", "role": "question"}], "checks": [{"turn": 0, "type": "time", "answer": ["三時半", "3時半", "三時三十分", "3時30分"], "distance": "same"}]},
+   {"id": "pilot-t2", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-t2-0.wav", "text": "電車は八時十五分に出ます。電車は何時に出ますか。", "role": "question"}], "checks": [{"turn": 0, "type": "time", "answer": ["八時十五分", "8時15分"], "distance": "same"}]},
+   {"id": "pilot-t3", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-t3-0.wav", "text": "歯医者の予約は四時です。", "role": "fact"}, {"file": "clips/pilot-t3-1.wav", "text": "歯医者の予約は何時でしたか。", "role": "question"}], "checks": [{"turn": 1, "type": "time", "answer": ["四時", "4時"], "distance": "next"}]},
+   {"id": "pilot-t4", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-t4-0.wav", "text": "映画は七時四十分に始まります。", "role": "fact"}, {"file": "clips/pilot-t4-1.wav", "text": "映画は何時に始まりますか。", "role": "question"}], "checks": [{"turn": 1, "type": "time", "answer": ["七時四十分", "7時40分"], "distance": "next"}]},
+   {"id": "pilot-p1", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-p1-0.wav", "text": "うちの犬の名前はコタロウです。うちの犬の名前は何ですか。", "role": "question"}], "checks": [{"turn": 0, "type": "name", "answer": ["コタロウ", "こたろう", "コタロー", "小太郎", "虎太郎"], "distance": "same"}]},
+   {"id": "pilot-p2", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-p2-0.wav", "text": "新しい担当は山田さんです。新しい担当は誰ですか。", "role": "question"}], "checks": [{"turn": 0, "type": "name", "answer": ["山田", "やまだ", "ヤマダ"], "distance": "same"}]},
+   {"id": "pilot-p3", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-p3-0.wav", "text": "妹は札幌に住んでいます。", "role": "fact"}, {"file": "clips/pilot-p3-1.wav", "text": "妹はどこに住んでいますか。", "role": "question"}], "checks": [{"turn": 1, "type": "name", "answer": ["札幌", "さっぽろ", "サッポロ"], "distance": "next"}]},
+   {"id": "pilot-p4", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-p4-0.wav", "text": "猫の名前はミルクです。", "role": "fact"}, {"file": "clips/pilot-p4-1.wav", "text": "猫の名前は何でしたか。", "role": "question"}], "checks": [{"turn": 1, "type": "name", "answer": ["ミルク", "みるく"], "distance": "next"}]}
+ ]},
+ {"name": "pilot-cer", "kind": "cer", "group": "open-jtalk", "split": "dev", "variant": "plain", "items": [
+   {"id": "pilot-c1", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-c1-0.wav", "text": "きょうは朝から雨が降っています。", "role": "statement"}], "checks": []},
+   {"id": "pilot-c2", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-c2-0.wav", "text": "駅前の本屋で新しい雑誌を買いました。", "role": "statement"}], "checks": []},
+   {"id": "pilot-c3", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-c3-0.wav", "text": "来月の三日に友達と京都へ行きます。", "role": "statement"}], "checks": []},
+   {"id": "pilot-c4", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-c4-0.wav", "text": "この店のコーヒーはとてもおいしいです。", "role": "statement"}], "checks": []},
+   {"id": "pilot-c5", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-c5-0.wav", "text": "電車が十分ほど遅れているそうです。", "role": "statement"}], "checks": []},
+   {"id": "pilot-c6", "voice": "open-jtalk", "clips": [{"file": "clips/pilot-c6-0.wav", "text": "週末は家でゆっくり映画を見るつもりです。", "role": "statement"}], "checks": []}
+ ]}
+]
