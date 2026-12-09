@@ -201,6 +201,7 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     last = None  # when the last mic packet came
     due = began  # the engine reads its next frame no earlier
     woke = began  # the time that the last wait which ran out was to end at
+    rest = getattr(engine, "rest", None)
     try:
         engine.start(grant.epoch)
     except Exception:
@@ -259,6 +260,8 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
             read += frame
             seen["frames"] += 1
             due += max(frame / SAMPLE_RATE, loop.time() - now)  # a slow step or send moves the frame times too
+            if rest is not None:  # the time until then is the engine's: the head of the paper engine works in it
+                rest(due - loop.time())
             continue
         if message is None:
             woke = wake

@@ -410,7 +410,7 @@ def test_stage_1b_distils_the_thinker_that_reads_an_utterance_and_keeps_the_read
 def test_both_ears_write_the_same_clips_and_the_thinker_judges_the_answers(script, monkeypatch):
     calls = []
     layer = lora.LoRALinear(torch.nn.Linear(2, 2))
-    tiny, plain = SimpleNamespace(lm=torch.nn.Sequential(layer)), []
+    tiny, plain = SimpleNamespace(lm=torch.nn.Sequential(layer), ear=None), []
 
     def transcribe(lm, tok, extractor, waves):
         plain.append(layer.off)  # the thinker's own ear reads without the LoRA
@@ -435,6 +435,10 @@ def test_both_ears_write_the_same_clips_and_the_thinker_judges_the_answers(scrip
         {"own": "1", "new": "3"},
     ]
     assert plain == [True] and not layer.off  # and it is back on for the new ear
+    # The streaming ear hears the waves with the prompt of the model card, as `hear --sets` does.
+    monkeypatch.setattr(script, "listen", lambda model, tok, tokens, clips: [f"{wave}!" for wave, lead in clips])
+    rows = script.heard_rows(SimpleNamespace(lm=tiny.lm, ear=1), "tok", "ex", {}, None, [(4, "a"), (7, "b")])
+    assert rows == [{"own": "1", "new": "a!"}, {"own": "1", "new": "b!"}]
     questions = [{"wave": "w", "ids": np.array([5, 0, 6]), "audio": np.array([False, True, False])}] * 2
     rows = script.answered_rows(tiny, "tok", "ex", {}, questions, questions)
     assert rows == [

@@ -203,12 +203,6 @@ def test_the_keys_of_the_pack_say_which_ear_the_thinker_is_built_with(script, tm
         thinker.save_trainable(model, tmp_path / "M" / name / "model.pt")
     thinker.save_trainable(heard, tmp_path / "M/student/model-000250.pt")
     assert script.loaded(True, "M/mimi")[0].ear is None and script.loaded(True, "M/mimi", student=True)[0].ear is None
-    # A job that reads Mimi codes refuses a pack of the streaming ear before the LLM is loaded.
-    assert script.loaded(True, "M/mimi", codes=True)[0].ear is None
-    monkeypatch.setattr(script.japanese, "load", None)
-    with pytest.raises(ValueError, match="reads Mimi codes"):
-        script.loaded(True, "M/student", codes=True)
-    monkeypatch.setattr(script.japanese, "load", load)
     for start in ("M/student", "M/student/model-000250.pt"):
         again = script.loaded(True, start)[0]
         assert again.ear is not None and again.pin.eq(3).all() and set(again.heard) == set(heard.heard)
@@ -364,19 +358,18 @@ def test_hear_keeps_every_row_of_a_set_and_pairs_the_streams_with_the_clips_alon
         script.heard_sets("model", "tok", {}, ["facts-a"], out, later)
 
 
-def test_the_jobs_that_read_codes_ask_for_a_pack_of_the_audio_adapter(script, monkeypatch):
+def test_every_job_builds_the_thinker_that_its_pack_is_of(script, monkeypatch):
     asked = []
     monkeypatch.setattr(script, "loaded", lambda *given, **named: asked.append((given, named)) or 1 / 0)
     for job, given in (
         (script.hear_job, ("run", 0.0, "M/s", "w", [])),
         (script.pauses_job, ("run", 0.0, "M/s", "w", "p", 8, "2", False)),
-        (script.train_job, ("run", 0.0, "2", {}, "w", "M/s", "p", 0, 0, "")),
-        (script.train_job, ("run", 0.0, "1a", {}, "w", "M/s", "p", 0, 0, "")),
-        (script.answer_job, ("run", 0.0, "M/s", "w", "p", 8, "dev")),  # its questions have their wave
+        (script.train_job, ("run", 0.0, "3b", {}, "w", "M/s", "p", 0, 0, "")),
+        (script.answer_job, ("run", 0.0, "M/s", "w", "p", 8, "dev")),
     ):
         with pytest.raises(ZeroDivisionError):
             job.local(*given)
-    assert [named.get("codes", False) for _, named in asked] == [True, True, True, False, False]
+    assert asked == [((False, "M/s"), {})] * 4  # no job refuses a pack of the streaming ear
 
 
 def test_the_rows_of_a_run_of_hear_are_those_of_one_pack(script, tmp_path, monkeypatch):

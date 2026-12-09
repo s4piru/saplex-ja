@@ -262,7 +262,7 @@ def test_quiet_outside_keeps_the_question_and_takes_the_silence_of_the_agents_ch
     events = [{"type": "user_turn", "start_f": 1, "end_f": se - 1}, {"type": "agent_turn", "se_f": se}]
     one["meta"].events = events
     one["agent_codes"] = np.arange(frames * 8).reshape(frames, 8) + 5000  # no code of the user's channel
-    codes = duplex_data.quiet_outside(one)
+    codes = duplex_data.quiet_outside(one)["user_codes"]
     assert (codes[1 : se - 1] == one["user_codes"][1 : se - 1]).all() and (codes[:1] == one["agent_codes"][:1]).all()
     after = codes[se - 1 :]
     assert (after == np.resize(one["agent_codes"][:se], (len(after), 8))).all() and len(after) > se  # used again

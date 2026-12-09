@@ -15,3 +15,9 @@ lora = 1e-5
 rows = 1e-4
 proj = 1e-4
 adapter = 5e-5
+
+# A pack of the streaming ear (decision 0099): the ear is frozen from stage 2 on.
+[student.rates]
+lora = 1e-5
+rows = 1e-4
+proj = 1e-4

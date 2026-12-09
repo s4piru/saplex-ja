@@ -50,7 +50,8 @@ def single_turn(record, head, tail, spec, end) -> dict:
     """The example of stage 2 for a record with one turn of the agent (`saplex.datagen.shards`): the tokens
     `head`, the user's audio of every frame before the SE of the turn, the tokens `tail`, then the turn: the fed
     stream as what is read and the label stream as the targets, from the frame after the SE on. SE and SS are no
-    targets, their rows are not trained yet: the token `end` stands in the place of the SS.
+    targets, their rows are not trained yet: the token `end` stands in the place of the SS. A record with `wave`
+    (`duplex_data.user_wave`) gives the example the samples of the frames before the SE.
     """
     fed, label = (np.asarray(record[name]).tolist() for name in ("fed", "label"))
     if fed.count(spec.se) != 1 or spec.ss not in label[fed.index(spec.se) :]:
@@ -58,9 +59,10 @@ def single_turn(record, head, tail, spec, end) -> dict:
     start = fed.index(spec.se)
     stop = label.index(spec.ss, start)
     # The layout of `spoken`, but a position reads the fed token where it predicts the label.
-    return spoken(head, record["user_codes"][:start], tail, [*label[start + 1 : stop], end]) | {
+    made = spoken(head, record["user_codes"][:start], tail, [*label[start + 1 : stop], end]) | {
         "ids": np.array([*head, *[0] * start, *tail, *fed[start + 1 : stop]], np.int64)
     }
+    return made | ({"wave": record["wave"][: STEP * start]} if "wave" in record else {})
 
 
 def batch(examples, pad) -> dict:

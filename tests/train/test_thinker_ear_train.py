@@ -152,3 +152,7 @@ def test_the_settings_of_the_streaming_ear_are_those_of_the_plan():
     for stage, settings in read.items():
         assert set(settings["rates"]) == set(thinker.STUDENT[stage])
     assert thinker.STUDENT["2"] == thinker.STAGES["2"] and "adapter" not in thinker.STUDENT["4b"]
+    for stage in ("3b", "4a", "4b"):  # the rates of the Mimi ear but the ear's, which is frozen from stage 2 on
+        whole = tomllib.loads((stages / f"{stage}.toml").read_text(encoding="utf-8"))
+        assert whole["student"] == {"rates": {k: v for k, v in whole["rates"].items() if k != "adapter"}}
+        assert set(whole["student"]["rates"]) == set(thinker.STUDENT[stage])
