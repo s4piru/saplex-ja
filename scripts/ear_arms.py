@@ -190,6 +190,7 @@ def measure_job(deadline: float, models: list, sets: list, persona: str) -> dict
     records = T.single_turns([PROBE], "dev")
     asked = [T.question(one, head, tail, answer=False) for one in records]
     clips = {name: T.ear([T.set_codes(name)], "test", tok) for name in sets}
+    ids = {name: clip_ids(T.eval_sets.read(T.set_folder(name))) for name in sets}
 
     def write(prompts, size):
         ids = []
@@ -210,11 +211,18 @@ def measure_job(deadline: float, models: list, sets: list, persona: str) -> dict
         }
         answers = [{"id": one["meta"].id, "text": text} for one, text in zip(records, write(asked, 8), strict=True)]
         T.result_file(file, "measure.json").write_text(
-            json.dumps({"model": file, "rows": rows, "answers": answers}, ensure_ascii=False), encoding="utf-8"
+            json.dumps({"model": file, "ids": ids, "rows": rows, "answers": answers}, ensure_ascii=False),
+            encoding="utf-8",
         )
         T.runs.commit()
         found[file] = time.time() - began
     return found
+
+
+def clip_ids(index) -> list:
+    """The ids of the clips of the set index `index`, in the order of the rows of `measure_job` (that of
+    `set_codes_job`): with them the rows of two models pair clip by clip."""
+    return [Path(clip["file"]).stem for item in index["items"] for clip in item["clips"]]
 
 
 def compared(measured, pairs, probe) -> dict:

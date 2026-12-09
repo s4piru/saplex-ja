@@ -35,6 +35,11 @@ def test_the_table_has_the_cer_of_each_set_the_facts_and_each_pair_with_its_inte
     assert pair["cv"]["low"] == pair["cv"]["high"] == pytest.approx(-0.2)  # every clip differs alike
 
 
+def test_the_rows_of_a_measurement_are_named_by_the_clips_of_the_set_in_its_order():
+    items = [{"clips": [{"file": "clips/jc-001-0.wav"}]}, {"clips": [{"file": "clips/jc-000-0.wav"}]}]
+    assert script.clip_ids({"items": items}) == ["jc-001-0", "jc-000-0"]
+
+
 @pytest.mark.torch
 def test_a_run_notes_a_hash_of_its_first_examples_before_it_trains(monkeypatch):
     np = pytest.importorskip("numpy")
