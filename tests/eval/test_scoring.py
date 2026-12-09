@@ -150,6 +150,8 @@ def test_a_fact_is_right_if_the_answer_writes_it_in_one_of_its_ways():
     ]
     assert scoring.facts(traces, probe, 471) == {"items": 3, "right": 2, "ids": ["d3b-000471", "d3b-000473"]}
     assert scoring.facts(traces[1:2], probe, 471) == {"items": 1, "right": 0, "ids": []}
+    kana = [{"id": "d3b-000473", "text": "あしたはきょうとでしごとです"}]
+    assert scoring.facts(kana, probe, 471) == {"items": 1, "right": 1, "ids": ["d3b-000473"]}
 
 
 def test_e7_is_scored_blind_to_the_path():
