@@ -1,5 +1,5 @@
 /** The microphone of the page: an AudioWorklet that cuts what the browser captures into the mic packets of wire
- * protocol v1 (docs/spec/07-serving.md), 480 samples of PCM16 at 24 kHz, and hands each one to the page as soon as
+ * protocol v2 (docs/spec/07-serving.md), 480 samples of PCM16 at 24 kHz, and hands each one to the page as soon as
  * it is full. Whether a packet leaves the device is for the page to decide. */
 
 import { MIC_SAMPLES, SAMPLE_RATE } from "./protocol.js";

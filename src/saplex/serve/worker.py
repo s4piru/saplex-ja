@@ -4,7 +4,8 @@ The front of the relay runs in the gateway, on a CPU, and the model on a GPU tha
 conversation is paced here, where a frame of 80 ms pays no way through a network before the engine reads it. One
 WebSocket connection is one conversation:
 
-    gateway to worker   text   {"epoch": n, "seconds": s}        what the ticket grants: the seed, the seconds left
+    gateway to worker   text   {"epoch": n, "seconds": s, "head": h}  what the ticket grants: the seed, the seconds
+                                                                       left, the visitor's choice of the head
     gateway to worker          every message of the browser      mic packets and `end`, as they came
     worker to gateway          every message for the browser     `ready`, agent packets, `token`, and `closed` last
 
@@ -37,7 +38,8 @@ def worker_app(engine, revision: str, token_text):
         if message["type"] != "websocket.receive":
             return "disconnect"
         granted = json.loads(message["text"])
-        grant = Grant("", granted["epoch"], granted["seconds"])  # the worker is not told the lease
+        # The worker is not told the lease. A grant without `head` (a tool that talks to the worker) is head off.
+        grant = Grant("", granted["epoch"], granted["seconds"], granted.get("head", False))
         return await converse(grant, asyncio.get_running_loop().time(), receive, send)
 
     async def app(scope, receive, send) -> None:

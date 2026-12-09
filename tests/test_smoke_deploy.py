@@ -304,13 +304,13 @@ def test_worker_fails_a_conversation_that_the_worker_closes_itself(monkeypatch, 
 
 
 def hello(ticket):
-    return pack_control("hello", v=1, ticket=ticket)
+    return pack_control("hello", v=2, ticket=ticket, head=False)
 
 
 def test_converse_says_hello_speaks_in_real_time_and_ends(clock):
     socket = RelaySocket(clock)
     heard = smoke_deploy.converse(socket, hello("the-ticket"), 2)
-    assert json.loads(socket.sent[0]) == {"type": "hello", "v": 1, "ticket": "the-ticket"}
+    assert json.loads(socket.sent[0]) == {"type": "hello", "v": 2, "ticket": "the-ticket", "head": False}
     assert json.loads(socket.sent[-1]) == {"type": "end"} and len(socket.sent) == 102
     packets = [unpack_audio(message) for message in socket.sent[1:-1]]
     assert [(seq, first, len(pcm)) for _, seq, first, pcm in packets] == [(n, 480 * n, 480) for n in range(100)]

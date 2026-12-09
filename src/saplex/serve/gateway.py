@@ -35,6 +35,7 @@ SETTINGS = {
     "SAPLEX_MONTH_CENTS": "",  # the cap of a month in cents; empty: 10000
     "SAPLEX_VISITOR_SESSIONS": "",  # the sessions of one visitor a day; empty: 2
     "SAPLEX_RECORD": "0",  # "1": the worker of the paper engine keeps its conversations (`recording`)
+    "SAPLEX_HEAD": "",  # the head pack of the paper engine, which the visitor may choose; empty offers no choice
 }
 # The secrets of a deployment, in the secret store of the provider.
 SECRETS = (
@@ -189,7 +190,8 @@ def forward(url: str, headers: dict, ping):
         left = began + grant.seconds - loop.time()
         came, went = _Flow(loop.time), _Flow(loop.time)  # from the browser, from the worker
         pings = [0, 0]  # sent, answered
-        up = asyncio.ensure_future(_up(worker, json.dumps({"epoch": grant.epoch, "seconds": left}), receive, came))
+        granted = json.dumps({"epoch": grant.epoch, "seconds": left, "head": grant.head})
+        up = asyncio.ensure_future(_up(worker, granted, receive, came))
         down = asyncio.ensure_future(_down(worker, send, went))
         kept = asyncio.ensure_future(_keep(ping, pings))
         reason = "cut off"  # from outside: the cap of the session

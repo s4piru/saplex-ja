@@ -21,7 +21,7 @@ import pytest
 
 from saplex.serve.engines.base import StepOut
 from saplex.serve.engines.fake import FakeEngine
-from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, MIC, pack_audio, pack_control, unpack_audio
+from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, MIC, VERSION, pack_audio, pack_control, unpack_audio
 from saplex.serve.relay import MIC_PEAK, Grant, conversation, relay_app
 
 SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md"
@@ -173,8 +173,8 @@ class Browser:
     def binary(self, data):
         self.inbox.put_nowait({"type": "websocket.receive", "bytes": data})
 
-    def hello(self, ticket="ticket-1"):
-        self.text(pack_control("hello", v=1, ticket=ticket))
+    def hello(self, ticket="ticket-1", head=False):
+        self.text(pack_control("hello", v=VERSION, ticket=ticket, head=head))
 
     def packet(self, pcm):
         """Send the next mic packet now."""
@@ -705,13 +705,14 @@ async def test_a_ticket_opens_one_session_only():
 @pytest.mark.parametrize(
     ("first", "reason", "asked"),
     [
-        ({"text": '{"type": "hello", "v": 1}'}, "protocol", []),
-        ({"text": '{"type": "hello", "v": 1, "ticket": null}'}, "protocol", []),
-        ({"text": '{"type": "hello", "v": 2, "ticket": "ticket-1"}'}, "protocol", []),
+        ({"text": '{"type": "hello", "v": 2, "head": false}'}, "protocol", []),
+        ({"text": '{"type": "hello", "v": 2, "ticket": null, "head": false}'}, "protocol", []),
+        ({"text": '{"type": "hello", "v": 1, "ticket": "ticket-1"}'}, "protocol", []),  # an old client
+        ({"text": '{"type": "hello", "v": 2, "ticket": "ticket-1"}'}, "protocol", []),  # no choice of the head
         ({"text": '{"type": "end"}'}, "protocol", []),
         ({"bytes": pack_audio(MIC, 0, 0, np.zeros(PACKET, np.int16))}, "protocol", []),
-        ({"text": '{"type": "hello", "v": 1, "ticket": ""}'}, "ticket", [""]),
-        ({"text": '{"type": "hello", "v": 1, "ticket": "ticket-2"}'}, "ticket", ["ticket-2"]),
+        ({"text": '{"type": "hello", "v": 2, "ticket": "", "head": false}'}, "ticket", [""]),
+        ({"text": '{"type": "hello", "v": 2, "ticket": "ticket-2", "head": true}'}, "ticket", ["ticket-2"]),
     ],
 )
 @fake_clock
@@ -801,8 +802,8 @@ async def test_the_line_of_a_stale_session_has_the_wait_that_ended_it(caplog):
 
     assert told(events)[-1] == {"type": "closed", "reason": "stale"}
     assert caplog.records[-1].getMessage() == (
-        "conversation: stale after 2.0 s; 49 mic packets, the largest gap 1000 ms at 2.0 s, a packet at most 980 ms"
-        " later than the earliest; 12 frames, 0 late frames of silence left out"
+        "conversation: stale after 2.0 s, the head off; 49 mic packets, the largest gap 1000 ms at 2.0 s, a packet"
+        " at most 980 ms later than the earliest; 12 frames, 0 late frames of silence left out"
     )  # the packet that was due is 980 ms late, and the 20 ms that wait for a whole frame make the second of `stale`
 
 
@@ -823,12 +824,13 @@ async def test_a_browser_that_leaves_before_hello_starts_nothing():
         {"bytes": pack_audio(MIC, 4, 4 * PACKET, np.zeros(PACKET + 1, np.int16))},
         {"bytes": pack_audio(MIC, 4, 4 * PACKET, np.zeros(FRAME, np.int16))},
         {"bytes": pack_audio(AGENT, 4, 4 * PACKET, np.zeros(PACKET, np.int16))},
-        {"bytes": b"\x02" + pack_audio(MIC, 4, 4 * PACKET, np.zeros(PACKET, np.int16))[1:]},  # version 2
+        {"bytes": b"\x01" + pack_audio(MIC, 4, 4 * PACKET, np.zeros(PACKET, np.int16))[1:]},  # version 1
         {"bytes": pack_audio(MIC, 4, 4 * PACKET, np.zeros(PACKET, np.int16))[:-1]},
         {"bytes": b""},
         {"text": ""},
         {"text": "end"},
         {"text": pack_control("hello", v=1, ticket="ticket-1")},
+        {"text": pack_control("hello", v=VERSION, ticket="ticket-1", head=True)},  # no switch in mid-conversation
         {"text": pack_control("closed", reason="end")},
         {"text": pack_control("end") + " " * MAX_CONTROL_BYTES},
         {},
@@ -1106,10 +1108,49 @@ async def test_the_end_of_a_conversation_is_three_lines_of_numbers_about_its_ste
         " 0 ms beyond a frame time in 0 steps",
         # The fake engine speaks while the user does: it takes no turn behind the one of the user.
         "turns: 1 of the user, answered 0; 0 SS, 0 SE; room tone None dBFS",
-        "conversation: end after 2.2 s; 100 mic packets, the largest gap 270 ms at 1.2 s, a packet at most 250 ms"
-        " later than the earliest; 25 frames, 0 late frames of silence left out",
+        "conversation: end after 2.2 s, the head off; 100 mic packets, the largest gap 270 ms at 1.2 s, a packet"
+        " at most 250 ms later than the earliest; 25 frames, 0 late frames of silence left out",
     ]
     assert caplog.records[0].levelno == logging.INFO and "lease" not in caplog.text and "ticket" not in caplog.text
+
+
+class Headed(Spy):
+    """The spy with a head pack: it offers the visitor its head, and notes the choice of every start."""
+
+    head_pack = "head.pt"
+
+    def __init__(self):
+        super().__init__()
+        self.chosen = []
+
+    def start(self, seed, head):
+        self.chosen.append(head)
+        super().start(seed)
+
+
+@pytest.mark.parametrize(
+    ("engine", "head", "chosen", "ran"),
+    [
+        (Headed, True, [True], "on"),
+        (Headed, False, [False], "off"),
+        (Spy, True, [], "off"),  # an engine without a head pack offers no choice: it starts as ever, without one
+    ],
+)
+@fake_clock
+async def test_the_head_is_chosen_in_hello_and_the_line_of_the_conversation_says_whether_it_ran(
+    caplog, engine, head, chosen, ran
+):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    engine, desk = engine(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello(head=head)
+    await browser.speak(mic(True))
+    browser.text(pack_control("hello", v=VERSION, ticket="ticket-1", head=not head))  # a switch: refused
+    events = await browser.closed()
+
+    assert told(events)[-1] == {"type": "closed", "reason": "protocol"} and engine.seeds == [7]
+    assert getattr(engine, "chosen", []) == chosen
+    assert caplog.records[-1].getMessage().startswith(f"conversation: protocol after 0.1 s, the head {ran}; ")
 
 
 @fake_clock

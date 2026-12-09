@@ -931,6 +931,28 @@ def test_a_conversation_without_the_head_leaves_what_an_engine_without_one_leave
     assert held(ours, deltas=paper_ja.BARE, head=False) != plain and held(ours, head=False) == plain  # behind a swap
 
 
+def test_with_a_head_pack_the_head_off_is_the_start_pack_alone_and_on_the_head_lora_with_the_head(tiny, monkeypatch):
+    make, (start, pack) = tiny
+    heard = types.SimpleNamespace(start=lambda room: None, jobs=[], turn=types.SimpleNamespace(asked=False))
+    heard.hear = lambda pcm, loud: None
+    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+
+    def headed(ckpt):
+        ours = make(watch=True, head="話し相手です。", ckpt=ckpt)
+        ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
+        return ours
+
+    # An engine that is opened puts its state machine in place for all: the one under test is opened last.
+    lora = held(headed(pack), head=True)  # the head LoRA as the profile's thinker, with the head
+    mouth = held(make(watch=True))  # the start pack alone, in an engine without a head
+    ours = headed(start)
+    ours.head_pack = str(pack)
+    assert held(ours, head=False) == mouth and not ours._engine.thinker.content.asks  # the delegate is banned
+    on = held(ours, head=True)
+    assert on == lora and on != mouth and ours._engine.thinker.content.asks
+    assert held(ours, head=False) == mouth  # behind the head LoRA: the start pack is back
+
+
 def test_a_thinker_with_the_audio_adapter_hears_through_the_authors_encoder_as_before(tiny, torch):
     from duplexaudio.serving.realtime import codec
 

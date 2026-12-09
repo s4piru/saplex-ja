@@ -1,4 +1,4 @@
-"""Tests of wire protocol v1 (docs/spec/07-serving.md). The vectors are shared with the web client."""
+"""Tests of wire protocol v2 (docs/spec/07-serving.md). The vectors are shared with the web client."""
 
 import json
 from pathlib import Path
@@ -18,7 +18,7 @@ from saplex.serve.protocol import (
 )
 
 VECTORS = json.loads((Path(__file__).parent / "protocol_vectors.json").read_text(encoding="utf-8"))
-HELLO = {"type": "hello", "v": 1, "ticket": "t"}
+HELLO = {"type": "hello", "v": 2, "ticket": "t", "head": False}
 
 
 def test_the_kinds_are_those_of_spec_07():
@@ -75,24 +75,32 @@ def test_a_control_message_of_a_client_is_unpacked(message):
         '["hello"]',
         "{}",
         '{"type": "hello"}',
-        '{"type": "hello", "v": 1}',
-        '{"type": "hello", "ticket": "t"}',
-        '{"v": 1, "ticket": "t"}',
-        '{"type": "hello", "v": 1, "ticket": "t", "more": 0}',
-        '{"type": "hello", "v": 0, "ticket": "t"}',
-        '{"type": "hello", "v": 2, "ticket": "t"}',
-        '{"type": "hello", "v": true, "ticket": "t"}',
-        '{"type": "hello", "v": 1.0, "ticket": "t"}',
-        '{"type": "hello", "v": "1", "ticket": "t"}',
-        '{"type": "hello", "v": 1, "ticket": null}',
-        '{"type": "hello", "v": 1, "ticket": 7}',
-        '{"type": "hello", "v": 1, "ticket": ["t"]}',
-        '{"type": "end", "v": 1}',
+        '{"type": "hello", "v": 2, "head": false}',
+        '{"type": "hello", "ticket": "t", "head": false}',
+        '{"v": 2, "ticket": "t", "head": false}',
+        '{"type": "hello", "v": 2, "ticket": "t"}',  # no choice of the head
+        '{"type": "hello", "v": 1, "ticket": "t"}',  # the hello of an old client, of version 1
+        '{"type": "hello", "v": 1, "ticket": "t", "head": false}',
+        '{"type": "hello", "v": 2, "ticket": "t", "head": false, "more": 0}',
+        '{"type": "hello", "v": 0, "ticket": "t", "head": false}',
+        '{"type": "hello", "v": 3, "ticket": "t", "head": false}',
+        '{"type": "hello", "v": true, "ticket": "t", "head": false}',
+        '{"type": "hello", "v": 2.0, "ticket": "t", "head": false}',
+        '{"type": "hello", "v": "2", "ticket": "t", "head": false}',
+        '{"type": "hello", "v": 2, "ticket": null, "head": false}',
+        '{"type": "hello", "v": 2, "ticket": 7, "head": false}',
+        '{"type": "hello", "v": 2, "ticket": ["t"], "head": false}',
+        '{"type": "hello", "v": 2, "ticket": "t", "head": null}',
+        '{"type": "hello", "v": 2, "ticket": "t", "head": 1}',
+        '{"type": "hello", "v": 2, "ticket": "t", "head": 0}',
+        '{"type": "hello", "v": 2, "ticket": "t", "head": "on"}',
+        '{"type": "end", "v": 2}',
+        '{"type": "end", "head": true}',
         '{"type": "end", "ticket": "t"}',
         '{"type": "closed", "reason": "end"}',
         '{"type": "ready"}',
         '{"type": "End"}',
-        '{"type": "hello", "v": 1, "ticket": "t"',
+        '{"type": "hello", "v": 2, "ticket": "t", "head": false',
         "[" * MAX_CONTROL_BYTES,
     ],
 )
@@ -126,7 +134,7 @@ def test_a_text_nested_deeper_than_the_interpreter_follows_is_refused(monkeypatc
 
 
 def test_an_error_never_quotes_the_message_because_it_may_hold_a_ticket():
-    for text in ('{"type": "hello", "v": 2, "ticket": "SECRET"}', '{"type": "hello", "v": 1, "ticket": "SECRET"'):
+    for text in ('{"type": "hello", "v": 1, "ticket": "SECRET"}', '{"type": "hello", "v": 2, "ticket": "SECRET"'):
         with pytest.raises(ValueError) as caught:
             unpack_control(text)
         assert "SECRET" not in str(caught.value)

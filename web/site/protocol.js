@@ -1,8 +1,8 @@
-/** Wire protocol v1 between the browser and the relay (docs/spec/07-serving.md, section "Wire protocol v1"): the
+/** Wire protocol v2 between the browser and the relay (docs/spec/07-serving.md, section "Wire protocol v2"): the
  * side of the browser. `saplex.serve.protocol` is the side of the relay, and both are tested against
  * tests/serve/protocol_vectors.json. */
 
-export const VERSION = 1;
+export const VERSION = 2; // 2: `hello` carries the visitor's choice of the head
 export const MIC = 1; // kind of an audio packet: uplink
 export const AGENT = 2; // kind of an audio packet: downlink
 export const SAMPLE_RATE = 24000; // Hz, mono
@@ -38,8 +38,9 @@ export function unpackAudio(data) {
   return { kind, seq: view.getUint32(4, true), firstSample: Number(view.getBigUint64(8, true)), pcm };
 }
 
-/** Return the text message `hello`: the first message of a connection, which hands the ticket to the relay. */
-export const hello = (ticket) => JSON.stringify({ type: "hello", v: VERSION, ticket });
+/** Return the text message `hello`: the first message of a connection, which hands the ticket to the relay and
+ * says whether the visitor chose the head, for the whole conversation. */
+export const hello = (ticket, head = false) => JSON.stringify({ type: "hello", v: VERSION, ticket, head });
 
 /** The text message `end`: the visitor ends the session. */
 export const END = JSON.stringify({ type: "end" });
