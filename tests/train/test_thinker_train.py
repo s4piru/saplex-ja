@@ -541,6 +541,8 @@ def test_pools_give_each_source_its_share_in_a_pass_over_its_own_examples():
             thinker_train.pools(names, [5] * len(names), shares)
     with pytest.raises(ValueError, match="no example in b"):
         thinker_train.pools(["a", "b"], [5, 0], {"a": 0.5})
+    with pytest.raises(ValueError, match="too small for b"):
+        thinker_train.pools(["a", "b", "c"], [5, 700, 200000], {"a": 0.75})
     assert thinker_train.pools(["a", "b"], [5, 5], {"a": 0.4, "b": 0.6}) == [[0, 5, 400], [5, 5, 600]]
 
 

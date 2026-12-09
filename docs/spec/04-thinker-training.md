@@ -136,7 +136,8 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   `<|im_end|>`, for 2 the turn with `<|im_end|>` in the place of SS [Inferred]. The teacher of 1b is the same LLM
   without the LoRA, reading the sentence as text (`saplex.cloud.japanese.written_logits` on `chat_prompt`),
   computed at every step.
-- `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches. In
+- `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches; the thinker's own ear is read with the LoRA switched
+  off (`lora.without`), so it is the frozen thinker whatever `--start` is. In
   `answer` the thinker itself says whether two answers say the same thing, and the audio of the next question
   is the negative control.
 - 3a reads the same records as two channels: `<|im_start|>system`, the persona, `<|im_end|>`, then every frame

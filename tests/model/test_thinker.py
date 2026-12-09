@@ -198,3 +198,21 @@ def test_training_mode_reaches_the_dropout_of_lora_and_nothing_else_of_the_llm(m
     assert not model.lm.training and not model.lm.model.layers[0]["self_attn"].training
     assert not model.eval().training and not any(drop.training for drop in own)
     assert model.train().training and all(drop.training for drop in own) and not model.lm.lm_head.training
+
+
+def test_without_lora_the_lm_is_the_frozen_one_even_with_a_trained_adapter(model):
+    plain = LM()
+    plain.load_state_dict(
+        {k.replace(".base.", "."): v for k, v in model.lm.state_dict().items() if ".A." not in k and ".B." not in k}
+    )
+    ids = torch.tensor([[1, 2, 3, 4]])
+    for name, p in model.lm.named_parameters():
+        if name.endswith(".B.weight"):
+            nn.init.normal_(p)
+    model.lm.eval()
+    x = plain.model.embed_tokens(ids)
+    with lora.without(model.lm):
+        inside = model.lm.model(x).last_hidden_state
+    outside = model.lm.model(x).last_hidden_state
+    assert torch.allclose(inside, plain.model(x).last_hidden_state, atol=1e-6)
+    assert not torch.allclose(outside, inside, atol=1e-3)

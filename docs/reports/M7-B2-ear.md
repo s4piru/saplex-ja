@@ -40,7 +40,7 @@ CER of the sets (%, 200 and 270 clips), one job per model (`hear --sets cer-comm
 | ear D after 1a | 66.0 | 86.6 |
 | after 20 updates (step 20) | 59.3 | 71.7 |
 
-The native numbers differ between the two jobs (batching in bf16). 20 updates show that the pipeline learns on
+Native numbers of this table were wrong: `hear` read the thinker's own ear through the LoRA of `--start` with dropout on (fixed, see below). 20 updates show that the pipeline learns on
 J-CHAT, not what a real run reaches.
 
 ## Not done

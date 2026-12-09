@@ -99,6 +99,8 @@ def pools(names, counts, shares) -> list[list[int]]:
     share = [given.get(name, 0) for name in names]
     for at in free:
         share[at] = rest * counts[at] // left
+    if starved := [names[at] for at in free if not share[at]]:
+        raise ValueError(f"the rest of the shares is too small for {', '.join(starved)}: name its share")
     if free:
         share[max(free, key=lambda at: counts[at])] += rest - sum(share[at] for at in free)
     return [[sum(counts[:at]), counts[at], share[at]] for at in range(len(names))]

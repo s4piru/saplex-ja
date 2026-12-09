@@ -440,9 +440,10 @@ def timed(model, example, count, size, tokens=None, read=None) -> dict:
 def heard_rows(model, tok, extractor, tokens, example, clips) -> list[dict]:
     """What both ears write for the clips `clips` (number of the test window, mono wave at 16 kHz), which are one
     batch: the thinker's own ear with the prompt of the model card, the new ear with the prompt of stage 1a."""
+    from saplex.model import lora
     from saplex.train import thinker_train
 
-    with cast(model):
+    with cast(model), lora.without(model.lm):
         own = japanese.transcribe(model.lm, tok, extractor, [wave for _, wave in clips])
     prompts = [example(index, written=False) for index, _ in clips]
     new = thinker_train.write(model, prompts, japanese.NEW_TOKENS, japanese.END, japanese.PAD)
@@ -453,9 +454,10 @@ def answered_rows(model, tok, extractor, tokens, questions, others) -> list[dict
     """The answers to the prompts `questions` (see `question`), which are one batch: through the thinker's own
     ear, through the new ear, and through the new ear with the audio of `others`, the prompts of other questions.
     `same_new` and `same_other`: whether the thinker says that the answer says what the first one says."""
+    from saplex.model import lora
     from saplex.train import thinker_train
 
-    with cast(model):
+    with cast(model), lora.without(model.lm):
         counts, audio = japanese.features(model.lm, extractor, [one["wave"] for one in questions])
         own = japanese.generate(model.lm, tok, own_prompts(questions, counts), audio)
     limits = (japanese.NEW_TOKENS, japanese.END, japanese.PAD)
@@ -466,7 +468,7 @@ def answered_rows(model, tok, extractor, tokens, questions, others) -> list[dict
         for answers in texts[1:]
         for first, second in zip(texts[0], answers, strict=True)
     ]
-    with cast(model):
+    with cast(model), lora.without(model.lm):
         said = [japanese.text(tokens, ids) for ids in japanese.generate(model.lm, tok, asked, max_new_tokens=4)]
     yes = [text.strip().lower().startswith("yes") for text in said]
     return [

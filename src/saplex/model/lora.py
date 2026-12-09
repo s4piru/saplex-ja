@@ -6,6 +6,7 @@ names of the trained weights are the ones their checkpoint has.
 Needs torch.
 """
 
+import contextlib
 import math
 
 from torch import nn
@@ -27,7 +28,11 @@ class LoRALinear(nn.Module):
         nn.init.zeros_(self.B.weight)
         self.drop = nn.Dropout(DROPOUT)
 
+    off = False
+
     def forward(self, x):
+        if self.off:
+            return self.base(x)
         return self.base(x) + ALPHA / RANK * self.B(self.drop(self.A(x)))
 
 
@@ -42,3 +47,16 @@ def inject(root) -> int:
     for module, name in found:
         setattr(module, name, LoRALinear(getattr(module, name)))
     return len(found)
+
+
+@contextlib.contextmanager
+def without(root):
+    """Inside the block every wrapped layer below `root` computes what `base` does: the frozen thinker."""
+    layers = [m for m in root.modules() if isinstance(m, LoRALinear)]
+    for layer in layers:
+        layer.off = True
+    try:
+        yield
+    finally:
+        for layer in layers:
+            layer.off = False
