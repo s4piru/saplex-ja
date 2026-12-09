@@ -1,0 +1,197 @@
+"""The user side of the training data beyond one generator (task M7-A3; docs/spec/03-data-pipeline.md, "User
+side"): synthetic records whose user channel is processed, and records whose user is a recorded clip.
+
+`processed` takes the records of a shard, puts the user's channel through a chain of `saplex.datagen.augment`
+and encodes it again; labels, the agent's codes and the split stay. For real speech, `speakers` and `utterances`
+choose clips of Common Voice and of ReazonSpeech, `gather` keeps those that the recognizer hears as their
+sentence, cut to the speech and at one level, and `real` makes records of them: the frozen thinker answered the
+sentence (`saplex.datagen.textgen.given`), and its reply is spoken, timed and laid as in every other record.
+
+The terms of both corpora forbid identifying a speaker. The speaker field of Common Voice is read in memory for
+the choice; what is written is a label that says nothing about it. Audio of the clips stays on the private data
+volume. No clip of a speaker or an archive that the evaluation holds out is taken (`saplex.datagen.user_side.refuse`).
+"""
+
+import hashlib
+import random
+import zlib
+from collections import ChainMap, Counter
+
+from saplex.cloud import commonvoice
+from saplex.cloud import records as real_records
+from saplex.datagen import augment
+from saplex.datagen.quality import check_record
+from saplex.datagen.timeline import RATE
+from saplex.datagen.user_side import refuse, reworked, spans
+from saplex.text import charset
+from saplex.text.cer import cer, normalize
+from saplex.text.kana import numerals, to_kana
+
+ROOT = f"{commonvoice.MOUNT}/user-side"  # on the private data volume: `<run id>/clips/<number>.wav`, `clips.json`
+# The row of `configs/rights.jsonl` for the clips of each source. A third source (J-CHAT, plan v2 B1) plugs in
+# here and in `scripts/user_side.py::fetch_job`, which gives `gather` its candidates like those of these two.
+RIGHTS = {"common-voice": "common-voice-27.0-ja", "reazonspeech": "reazonspeech-v2-medium"}
+# ReazonSpeech has no speaker field: the evaluation holds out whole archives. Track RS of plan v2 names them in
+# `saplex.cloud.reazon`; until then none is named here, and clips come from ARCHIVE, which stage 1a has read.
+ARCHIVE, HELD_ARCHIVES = 0, ()
+LENGTH = (8, 60)  # characters of a sentence that is a user's turn
+SECONDS = (1.5, 12.0)  # of its speech
+GATE = 0.20  # kana CER of the recognizer against the sentence above which a clip is not used (as for a TTS user)
+EDGE = 0.15  # s of a clip that stay before its first and behind its last word
+LEVEL = -23.0  # dBFS of the speech of a stored clip; the chain of a record draws its level
+BATCH = 8  # channels that the codec takes in one call
+SIZES = (3, 6)  # exchanges of a dialogue of one recorded speaker
+
+
+def order(seed, name) -> str:
+    return hashlib.sha256(f"{seed}:{name}".encode()).hexdigest()
+
+
+def fits(sentence) -> bool:
+    """Whether `sentence` can be a user's turn: of LENGTH characters, all of the set that the scripts allow."""
+    return LENGTH[0] <= len(sentence) <= LENGTH[1] and charset.is_allowed_text(sentence)
+
+
+def speakers(validated, held, durations, count, each, seed) -> tuple[list[dict], dict]:
+    """`each` clips of each of `count` speakers of Common Voice: `path`, `sentence` and `voice`, the label of the
+    speaker. No speaker of the rows `held` (the test and the development set) is taken, no clip outside SECONDS
+    and no sentence that does not fit. The speakers stand in the order of sha256(seed:speaker); the label is
+    `cv-` and the place in that order, which says nothing about the speaker field: that is read here and is not
+    in what is returned. Also returns counts: the speakers outside `held`, those with `each` usable clips, and
+    their usable clips."""
+    out, free = {row["client_id"] for row in held}, {}
+    for row in validated:
+        seconds = durations.get(row["path"], 0) / 1000
+        usable = commonvoice.CLIP_NAME.fullmatch(row["path"]) and SECONDS[0] <= seconds <= SECONDS[1]
+        if row["client_id"] not in out:
+            free.setdefault(row["client_id"], []).extend([row] if usable and fits(row["sentence"]) else [])
+    ranked = enumerate(sorted(free, key=lambda name: order(seed, name)))
+    enough = [(rank, name) for rank, name in ranked if len(free[name]) >= each]
+    refuse([name for _, name in enough[:count]], out, "speakers")
+    rows = [
+        {"path": row["path"], "sentence": row["sentence"], "voice": f"cv-{rank:05d}"}
+        for rank, name in enough[:count]
+        for row in sorted(free[name], key=lambda row: order(seed, row["path"]))[:each]
+    ]
+    counts = {"speakers": len(free), "enough": len(enough), "clips": sum(len(free[name]) for _, name in enough)}
+    return rows, counts
+
+
+def utterances(texts, count, seed, archive=ARCHIVE) -> dict[str, str]:
+    """`count` clips of the archive `archive` of ReazonSpeech whose sentence fits, in the order of
+    sha256(seed:name): the label of each by its name in `texts` (`reazon.sentences`). The corpus names no
+    speaker, so every clip has a label of its own, `rs-` and a hash of its name."""
+    refuse([archive], HELD_ARCHIVES, "archives")
+    names = [name for name in texts if int(name[:3], 16) == archive and fits(texts[name])]
+    names.sort(key=lambda name: order(seed, name))
+    return {name: "rs-" + hashlib.sha256(name.encode()).hexdigest()[:10] for name in names[:count]}
+
+
+def gather(candidates, heard, write) -> tuple[list[dict], dict]:
+    """The clips that can be user turns among `candidates`, `(source, voice, sentence, wave)` with the wave at
+    24 kHz, as the rows of `clips.json`, and how many of each source were kept or why not. `heard` are the rows
+    of `saplex.cloud.tts_bakeoff.recognize` for them, in their order: the transcript, and the words of the
+    sentence with their times. A clip is kept if the recognizer hears its sentence (kana CER up to GATE) and its
+    speech lasts SECONDS; `write(file, samples)` gets it cut to its speech with EDGE around it and with the
+    speech at LEVEL. A row has `file`, `source`, `voice`, `text` and `speech`, the seconds of the speech in the
+    file."""
+    rows, counts = [], Counter()
+    for (source, voice, sentence, wave), found in zip(candidates, heard, strict=True):
+        want, got = (normalize(to_kana(numerals(text))) for text in (sentence, found["heard"]))
+        start, end = (found["words"][0][1], found["words"][-1][2]) if found["words"] else (0.0, 0.0)
+        if not SECONDS[0] <= end - start <= SECONDS[1]:
+            counts[source, "length"] += 1
+        elif not want or cer([(want, got)])["distance"] > GATE * len(want):
+            counts[source, "not heard"] += 1
+        else:
+            first = max(0, round((start - EDGE) * RATE))
+            clip = augment.levelled(wave[first : round((end + EDGE) * RATE)], LEVEL)
+            file, begins = f"clips/{len(rows):06d}.wav", start - first / RATE
+            write(file, clip)
+            rows.append({"file": file, "source": source, "voice": voice, "text": sentence})
+            rows[-1]["speech"] = [round(begins, 3), round(begins + end - start, 3)]
+            counts[source, "kept"] += 1
+    return rows, {f"{source}, {reason}": count for (source, reason), count in sorted(counts.items())}
+
+
+def number_of(seed, *names) -> int:
+    """A seed for numpy from `seed` and what a record is named by."""
+    return zlib.crc32(":".join(map(str, (seed, *names))).encode())
+
+
+def processed(records, source, seed, cfg, unpack, pack, codes):
+    """The training records `records` of the run `source` with the user's channel after a chain of the table
+    `cfg` (`[processed]` of `configs/data/user_side.toml`), one after the other, each with the first utterance
+    of the user before and after (two clips, for a recognizer to compare).
+
+    `unpack(audio)` gives the two channels of `audio.flac`, `pack(user, agent)` its bytes, `codes(waves)` the
+    codes of some channels. The chain of a record is drawn with `seed`, the run and the id of the record; its
+    user codes and its audio are new, its meta says so in `gen` (`saplex.datagen.user_side.reworked`), and
+    everything else is as it was. A record that is not for training, or of a held-out voice, is refused."""
+    part = []
+
+    def flush():
+        made = codes([wave for _, wave, *_ in part])
+        for (one, wave, agent, meta, clips), user in zip(part, made, strict=True):
+            yield one | {"meta": meta, "user_codes": user, "audio": pack(wave, agent)}, clips
+        part.clear()
+
+    for one in records:
+        user, agent = unpack(one["audio"])
+        said = spans(one["meta"].events)
+        wave, chain = augment.process(user, said, number_of(seed, source, one["meta"].id), cfg)
+        first = slice(*said[0]) if said else slice(0)
+        part.append((one, wave, agent, reworked(one["meta"], chain, source), (user[first], wave[first])))
+        if len(part) == BATCH:
+            yield from flush()
+    yield from flush()
+
+
+def real(groups, scripts, clips, agent, found, heard, seen, read, cfg, table, spec, stream, pack, gen, tokens, stage):
+    """Records whose user is a recorded clip: one for each of `groups`, the exchanges of a dialogue (one for a
+    single turn) by their numbers. Returns the records, what `check_record` finds in those it drops by their id,
+    and the ids of the replies in the records.
+
+    `scripts` maps the number of an exchange to its two rows (`voice_bank.lines` of a run of `textgen.given`),
+    `clips` to its row of `clips.json`; `read(file)` gives a clip, also a file of `clips`. `found`, `heard` and
+    `seen` are those of `saplex.cloud.records.turns` for the replies, `agent` the agent's voice, and `cfg`,
+    `spec`, `stream`, `pack`, `gen`, `tokens`, `stage` as for `saplex.cloud.records.build`. `table` is `[real]`
+    of `configs/data/user_side.toml`: `speed` of the clips are said `speed_rate` times as fast before the
+    timeline is composed, and the user's channel of the record goes through a chain of the table. Every record
+    is of the split `train`, has the label of its speaker as the user's voice and the rights row of its source.
+    """
+    records, dropped, kept = [], {}, []
+    for index, group in enumerate(groups):
+        number = int(group[0]) if len(group) == 1 else index
+        name, source = f"d{stage[0]}-{number:06d}", clips[group[0]]["source"]
+        rng = random.Random(f"{number}:{name}")
+        rates = [round(rng.uniform(*table["speed_rate"]), 3) if rng.random() < table["speed"] else 1.0 for _ in group]
+        mine = {f"{n}-00": {"passes": True, "file": clips[n]["file"]} for n in group}
+        by_file = {clips[n]["file"]: rate for n, rate in zip(group, rates, strict=True)}
+        speech = {
+            clips[n]["file"]: [["", *(at / by_file[clips[n]["file"]] for at in clips[n]["speech"])]] for n in group
+        }
+
+        def hear(file, by_file=by_file):
+            rate = by_file.get(file, 1.0)
+            return read(file) if rate == 1.0 else augment.speed(read(file), rate)
+
+        def line(wave, events, rates=rates, number=number, name=name):
+            wave, chain = augment.process(wave, spans(events), number_of(number, name), table)
+            return wave, [{"step": "speed", "rates": rates}] * (set(rates) != {1.0}) + chain
+
+        rows = [row for n in group for row in scripts[n]]
+        said = real_records.turns(rows, ChainMap(mine, found), ChainMap(speech, heard), seen, hear, spec)
+        if not said:
+            continue
+        voices, recorded = (agent, clips[group[0]]["voice"]), ("train", RIGHTS[source])
+        with stream() as step:
+            one = real_records.record(
+                name, said, number, voices, cfg, spec, step, pack, gen, stage, recorded=recorded, line=line
+            )
+        if problems := check_record(one, spec, tokens):
+            dropped[name] = problems
+        else:
+            records.append(one)
+            kept += [turn.row for turn in said if turn.role == "agent"]
+    return records, dropped, kept
