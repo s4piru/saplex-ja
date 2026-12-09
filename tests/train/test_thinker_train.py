@@ -2,6 +2,7 @@
 the checks hold and catch what they are for, a run that resumes is the run that never stopped."""
 
 import contextlib
+import hashlib
 import itertools
 import json
 import sys
@@ -17,6 +18,7 @@ torch = pytest.importorskip("torch")
 sys.path[:0] = [str(Path(__file__).parents[1] / folder) for folder in ("model", "cloud")]
 import test_thinker  # noqa: E402
 
+from saplex.cloud import japanese  # noqa: E402
 from saplex.model import thinker  # noqa: E402
 from saplex.stream import IGNORE, Spec  # noqa: E402
 from saplex.train import loop, thinker_data, thinker_loss, thinker_train  # noqa: E402
@@ -422,7 +424,7 @@ def test_both_ears_write_the_same_clips_and_the_thinker_judges_the_answers(scrip
     written = iter([[[1], [3]], [[1, 2], [1, 3]], [[9], [1, 2]]])
     write = lambda model, prompts, limit, end, pad: next(written)  # noqa: E731
     monkeypatch.setattr(thinker_train, "write", write)
-    tiny = SimpleNamespace(lm="lm")
+    tiny = SimpleNamespace(lm=torch.nn.Identity())  # no LoRA to turn off for the own ear
     prompt = lambda index, written: {"index": index, "written": written}  # noqa: E731
     assert script.heard_rows(tiny, "tok", "ex", {}, prompt, [(4, "a"), (7, "b")]) == [
         {"own": "1", "new": "1"},
@@ -654,3 +656,149 @@ def test_shares_are_for_stage_1a_and_not_with_an_overfit(monkeypatch):
         script.train.info.raw_f(stage="2", data="a", shares="a=0.5")
     with pytest.raises(ValueError, match="--overfit"):
         script.train.info.raw_f(stage="1a", data="a,b", shares="a=0.5", overfit=8)
+
+
+def test_a_run_of_a_constant_rate_goes_on_to_more_steps_and_one_with_a_schedule_does_not(tmp_path):
+    weight = torch.nn.Parameter(torch.zeros(1))
+    sgd, late = torch.optim.SGD([weight], lr=0.5), time.time() + 60
+
+    def learn(step):
+        weight.grad = torch.ones(1)
+        return 1.0
+
+    def train(steps, seed=0, warm=None):
+        return loop.train(tmp_path, {"w": weight}, sgd, steps, lambda s: s, learn, seed, "m", late, warm=warm)
+
+    assert train(2) == 2 and train(5) == 5 and weight.item() == -2.5  # three more updates, not five
+    for other in ({"steps": 6, "warm": 0.1}, {"steps": 6, "seed": 1}):
+        with pytest.raises(ValueError, match="is of the run"):
+            train(**other)
+
+
+def test_a_frame_goes_with_the_vector_of_the_own_ear_that_is_centred_at_or_before_its_start():
+    places = thinker_loss.own_places(51).tolist()
+    assert places[:25] == list(range(25))  # 13 vectors in the first second, 12 of the 13 of the second one
+    assert places[25:27] == [26, 27] and places[50] == 52  # 25 frames take 26 vectors: one has no frame
+    for count in range(1, 400):  # every frame of a window has its vector
+        assert thinker_loss.own_places(count)[-1] < japanese.audio_tokens(8 * count)
+
+
+def test_the_frame_loss_is_the_cosine_and_a_tenth_of_the_relative_distance_and_reaches_the_student_alone():
+    torch.manual_seed(0)
+    teacher = (torch.randn(50, 16) + 3).requires_grad_()
+    assert thinker_loss.frames(teacher.detach().clone(), teacher).item() == pytest.approx(0, abs=1e-6)
+    student = (3 * teacher.detach()).requires_grad_()  # the same direction, three times as long
+    loss = thinker_loss.frames(student, teacher)
+    loss.backward()
+    assert loss.item() == pytest.approx(0.1 * 4, abs=1e-5) and teacher.grad is None and student.grad.any()
+    assert thinker_loss.frames(-teacher.detach(), teacher).item() == pytest.approx(2 + 0.1 * 4, abs=1e-5)  # mirrored
+    assert thinker_loss.frames(torch.zeros(50, 16), teacher).item() == pytest.approx(1 + 0.1, abs=1e-5)  # silent
+
+
+def test_stage_1a_without_the_new_options_is_the_trainer_as_it_was(script, tmp_path):
+    folder = windows_folder(tmp_path / "a", ["6", "7\n7", "8"], [4, 6, 5])
+    texts, made, update = script.staged("1a", [], [folder], Tok(), "persona", {"distill": 0.0, "layers": 0})
+    assert set(made(0)) == {"ids", "codes", "audio", "targets"}  # no audio is read
+    tiny, late = model(), time.time() + 600
+    window = [thinker_data.batch([made(0), made(1)], PAD), thinker_data.batch([made(2)], PAD)]
+    torch.manual_seed(0)
+    value = update(tiny, window)
+    bias = tiny.user_in_proj.bias.grad.clone()
+    tiny.zero_grad()
+    torch.manual_seed(0)
+    assert value == thinker_loss.window(window, lambda one: thinker_train.nll(tiny, one))  # the transcript loss
+    assert torch.equal(tiny.user_in_proj.bias.grad, bias)
+    settings = {"steps": 2, "batch": 2, "accumulate": 1, "rates": {"adapter": 1e-2, "lora": 1e-2}, "distill": 0.0}
+    script.run(tmp_path / "run", tiny, "1a", settings | {"layers": 0}, (texts, made, update), 0, 0, late, print)
+    saved = torch.load(tmp_path / "run" / "checkpoint.pt", weights_only=True)
+    assert saved["run"]["manifest"] == hashlib.sha256("\n".join(texts).encode()).hexdigest()  # as without them
+    assert not (tmp_path / "run" / "frames.jsonl").exists()
+    for other in ({"distill": 0.5}, {"layers": 1}):  # another arm is another run
+        with pytest.raises(ValueError, match="is of the run"):
+            script.run(tmp_path / "run", model(), "1a", settings | other, (texts, made, update), 0, 0, late, print)
+
+
+def test_the_frame_distillation_pairs_the_frames_of_a_window_with_the_vectors_of_the_own_ear(
+    script, tmp_path, monkeypatch
+):
+    soundfile = pytest.importorskip("soundfile")
+    first = windows_folder(tmp_path / "a", ["6", "7\n7", "8"], [30, 4, 26])
+    wave = (np.arange(60 * 1280) % 2000 / 32768).astype(np.float32)
+    soundfile.write(first / "audio.flac", wave, 16000)  # as a part of J-CHAT keeps the audio of its windows
+    second = windows_folder(tmp_path / "b", ["9"], [5])  # a folder that keeps none
+    texts, made, update = script.staged("1a", [], [first, second], Tok(), "persona", {"distill": 0.5}, extractor="x")
+    assert made(3)["wave"] is None and np.allclose(made(2)["wave"], wave[34 * 1280 :], atol=1e-4)
+    short = script.staged("1a", [], [first, second], Tok(), "persona", {"distill": 0.5, "longest": 28})
+    assert short[0] == ["7\n7", "8", "9"] and np.allclose(short[1](1)["wave"], wave[34 * 1280 :], atol=1e-4)
+    tiny, heard, compared = model(), [], []
+
+    def own(lm, extractor, waves):  # the vector at the place k of the clip c is k + 100 c
+        heard.append((lm is tiny.lm, extractor, [len(one) for one in waves]))
+        counts = [japanese.audio_tokens(len(one) // 160) for one in waves]
+        rows = [torch.arange(count) + 100.0 * at for at, count in enumerate(counts)]
+        return counts, {}, [row[:, None].expand(-1, test_thinker.HIDDEN) for row in rows]
+
+    def frames(student, teacher):
+        compared.append((student, teacher))
+        return student.pow(2).mean()
+
+    monkeypatch.setattr(script.japanese, "own_ear", own)
+    monkeypatch.setattr(thinker_loss, "frames", frames)
+    window = [thinker_data.batch([made(0), made(3), made(2)], PAD), thinker_data.batch([made(3)], PAD)]
+    torch.manual_seed(0)
+    value = update(tiny, window)
+    bias = tiny.user_in_proj.bias.grad.clone()
+    assert heard == [(True, "x", [30 * 1280, 26 * 1280])] and len(compared) == 1  # the windows with audio alone
+    student, teacher = compared[0]
+    paired = [*range(25), *range(26, 31), *range(100, 125), 126]  # frame 25 goes with the vector 26
+    assert teacher[:, 0].tolist() == paired and teacher.shape == (56, test_thinker.HIDDEN)
+    with torch.no_grad():
+        read = thinker_loss.inputs(tiny, window[0])
+    assert torch.equal(student, read[[0, 2]][torch.as_tensor(window[0]["audio"][[0, 2]])])  # what the ear gives
+    tiny.zero_grad()
+    torch.manual_seed(0)
+    assert value == pytest.approx(thinker_loss.window(window, lambda one: thinker_train.nll(tiny, one)))  # the NLL
+    assert not torch.allclose(tiny.user_in_proj.bias.grad, bias)  # the frame loss was back-propagated with it
+    targets = [int((one["targets"] != IGNORE).sum()) for one in window]
+    assert update.seen == [pytest.approx(student.pow(2).mean().item() * targets[0] / sum(targets))]
+    update.seen.clear()
+    settings = {"steps": 2, "batch": 2, "accumulate": 2, "rates": {"adapter": 1e-3, "lora": 1e-3}}
+    late, folder = time.time() + 600, tmp_path / "run"
+    result = script.run(
+        folder, tiny, "1a", settings | {"distill": 0.5, "every": 1}, (texts, made, update), 0, 0, late, print
+    )
+    lines = [json.loads(line) for line in (folder / "frames.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert result["reached"] == 2 and [line["step"] for line in lines] == [1, 2] and lines[0]["frame"] > 0
+    with pytest.raises(ValueError, match="is of the run"):  # another weight is another run
+        script.run(folder, tiny, "1a", settings | {"distill": 1.0}, (texts, made, update), 0, 0, late, print)
+
+
+def test_the_new_options_of_stage_1a_go_into_the_settings_with_the_rate_of_the_layers(monkeypatch):
+    script = pytest.importorskip("train_thinker")
+    from test_tts_bakeoff import Job
+
+    plain = tomllib.loads((ROOT / "configs" / "stages" / "1a.toml").read_text(encoding="utf-8"))
+    assert script.chosen("1a") == plain and script.chosen("1a", steps=7, every=3) == plain | {"steps": 7, "every": 3}
+    made = script.chosen("1a", scale=2.0, distill=0.5, layers=4)
+    assert made["distill"] == 0.5 and made["layers"] == 4
+    assert made["rates"] == {"adapter": 2e-4, "lora": 2e-4, "layers": 2e-4}
+    with pytest.raises(ValueError, match="stage 1a only"):
+        script.chosen("2", layers=4)
+    train = Job({"reached": 1, "seconds": {"load": 1.0, "train": 1.0}, "log": None, "allocated": 2**30})
+    monkeypatch.setattr(script, "train_job", train)
+    script.train.info.raw_f(stage="1a", data="a", distill=0.5, layers=4, minutes=5)
+    assert train.asked[1][3]["distill"] == 0.5 and train.asked[1][3]["rates"]["layers"] == 1e-4
+
+
+def test_a_run_of_stage_1a_trains_the_new_layers_of_the_ear_and_saves_them_with_the_model(script, tmp_path):
+    folder = windows_folder(tmp_path / "a", ["6", "7\n7", "8"], [4, 6, 5])
+    made, tiny, late = script.staged("1a", [], [folder], Tok(), "persona"), model(), time.time() + 600
+    tiny.thicken(1)
+    rates = {"adapter": 1e-2, "lora": 1e-2, "layers": 1e-2}
+    settings = {"steps": 2, "batch": 2, "accumulate": 1, "every": 2, "layers": 1, "rates": rates}
+    assert script.run(tmp_path / "run", tiny, "1a", settings, made, 0, 0, late, print)["reached"] == 2
+    other, codes = model(1), torch.randint(thinker.CARD, (1, 9, 8))
+    thinker.load_trainable(other, tmp_path / "run" / "model-000002.pt")  # as `hear` and `answer` load a model
+    assert other.user_layers.leave.weight.any() and torch.equal(other.hear(codes), tiny.hear(codes))
+    with pytest.raises(ValueError, match="is of the run"):  # other layers: another run
+        script.run(tmp_path / "run", tiny, "1a", settings | {"layers": 2}, made, 0, 0, late, print)

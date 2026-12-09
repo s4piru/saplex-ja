@@ -189,6 +189,12 @@ def generate(thinker, tok, prompts, audio=None, banned=None, **settings) -> list
 def features(thinker, extractor, waves) -> tuple[list[int], dict]:
     """What the thinker's own ear needs for `waves` (mono, 16 kHz): the placeholders of each clip, and the features
     of all of them as the arguments of the model."""
+    return own_ear(thinker, extractor, waves)[:2]
+
+
+def own_ear(thinker, extractor, waves) -> tuple[list[int], dict, list]:
+    """`features`, and what the thinker's own ear gives the LLM for each clip: the vectors [placeholders, hidden]
+    that are written over its placeholders, the audio encoder with its projection."""
     found = extractor(
         waves, sampling_rate=16000, padding=True, truncation=False, return_attention_mask=True, return_tensors="pt"
     )
@@ -199,10 +205,10 @@ def features(thinker, extractor, waves) -> tuple[list[int], dict]:
     }
     # The model writes its audio vectors over the placeholders in their order and compares no count: with one
     # placeholder too few in a row, every later row would hear the audio of another clip.
-    vectors = thinker.get_audio_features(**audio).last_hidden_state.shape[0]
-    if vectors != sum(counts):
-        raise RuntimeError(f"the audio encoder gives {vectors} vectors for the placeholders {counts}")
-    return counts, audio
+    vectors = thinker.get_audio_features(**audio).last_hidden_state
+    if len(vectors) != sum(counts):
+        raise RuntimeError(f"the audio encoder gives {len(vectors)} vectors for the placeholders {counts}")
+    return counts, audio, list(vectors.split(counts))
 
 
 def transcribe(thinker, tok, extractor, waves) -> list[list[int]]:

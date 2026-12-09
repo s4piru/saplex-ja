@@ -45,7 +45,10 @@ With `--overfit N` only the first N examples are used (for the stages from 2 on,
 `pauses` on them): the first run of a stage, before its pilot (`--steps`) and its production run. `--scale`
 multiplies the learning rates of the stage, and `--longest` keeps the windows of stage 1a of at most so many
 frames. `--quiet` gives the two channels of stage 3a digital silence outside the question, in `train` and in
-`pauses`.
+`pauses`. For stage 1a, `--distill W` adds W times the frame distillation (the ear against the vectors of the
+thinker's own ear for the same 80 ms, over the windows whose folder keeps their audio: the parts of J-CHAT; the
+log has the transcript loss, `frames.jsonl` the frame loss), and `--layers N` gives the ear N new layers
+(`saplex.model.ear`), which are trained and saved with the adapter. A run of stage 1a goes on to a larger `--steps`.
 
 `hear` writes the test clips through the new ear and through the thinker's own, in the same batches, and `answer`
 answers the questions of the split `dev` (`--split` names another) through both ears and through the new ear with the
@@ -97,6 +100,7 @@ DENSE = 1.5
 CHECKS = (lambda gold, got: True, lambda gold, got: got == gold, lambda gold, got: got >= 0 and abs(got - gold) <= 1)
 SETS = ("/runs/M7-A1/sets", f"{commonvoice.MOUNT}/sets")  # where a stored set is, on the volumes that the jobs mount
 PART, TRIES = 50, 3  # calls of the codec between two saves of `windows`, and the starts that a run of it may have
+LAYERS = 1e-4  # the learning rate of the new layers of the ear, that of the adapter in stage 1a
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
 runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
@@ -142,11 +146,12 @@ def turn_parts(tok, persona) -> tuple[list[int], list[int]]:
     return tok(thinker_data.HEAD.format(persona)).input_ids, tok(thinker_data.TAIL).input_ids
 
 
-def ear(folders, name, tok, longest=0, dense=0.0, filled=False):
+def ear(folders, name, tok, longest=0, dense=0.0, filled=False, sound=False):
     """The windows `name` of the folders `folders`, one after the other, as examples of stage 1a: their sentences,
     and a function from the number of a window to its example; without `written`, to the prompt that its
     transcript follows. With `longest`, only the windows of at most so many frames; with `dense`, only those whose
-    sentence has at most so many characters per frame; with `filled`, only those that have a sentence."""
+    sentence has at most so many characters per frame; with `filled`, only those that have a sentence. With
+    `sound`, an example has `wave`, the audio of its window (`window_wave`)."""
     from saplex.train import thinker_data
 
     def keep(text, size):
@@ -156,20 +161,34 @@ def ear(folders, name, tok, longest=0, dense=0.0, filled=False):
             and (text.strip() or not filled)
         )
 
-    texts, codes, starts, ends = stored(folders, name, keep)
+    places = []
+    texts, codes, starts, ends = stored(folders, name, keep, places)
     head, tail = tok(EAR[0]).input_ids, tok(EAR[1]).input_ids
 
     def example(index, written=True):
         ids = tok(texts[index]).input_ids if written else []
-        return thinker_data.spoken(head, codes[starts[index] : ends[index]], tail, [*ids, japanese.END])
+        made = thinker_data.spoken(head, codes[starts[index] : ends[index]], tail, [*ids, japanese.END])
+        return made | {"wave": window_wave(*places[index], ends[index] - starts[index])} if sound else made
 
     return texts, example
 
 
-def stored(folders, name, keep=None) -> tuple:
+def window_wave(folder, first, frames):
+    """The audio of the window of `frames` frames that starts at the frame `first` of the folder `folder`: mono
+    at 16 kHz, as a part of J-CHAT keeps it (`jchat.part`); None for a folder that keeps no audio."""
+    import soundfile
+
+    file = Path(folder, "audio.flac")
+    if not file.exists():
+        return None
+    return soundfile.read(file, frames=frames * jchat.FRAME, start=first * jchat.FRAME, dtype="float32")[0]
+
+
+def stored(folders, name, keep=None, places=None) -> tuple:
     """The windows `name` of the folders `folders`, one after the other: their sentences, their codes [T, 8] in
     one array, and the frames in it at which each window starts and ends. With `keep(sentence, frames)`, only the
-    windows for which it is true; one folder at a time is in memory beside what is kept."""
+    windows for which it is true; one folder at a time is in memory beside what is kept. The list `places` gets
+    the folder of each window and the frame of the folder at which it starts."""
     import numpy as np
 
     texts, pieces, sizes = [], [], []
@@ -181,6 +200,8 @@ def stored(folders, name, keep=None) -> tuple:
         texts += [words[at] for at in chosen]
         pieces += [codes[window[at][0] : window[at][1]] for at in chosen]
         sizes += [window[at][1] - window[at][0] for at in chosen]
+        if places is not None:
+            places += [(folder, window[at][0]) for at in chosen]
     ends = np.cumsum(sizes).tolist()
     return texts, np.concatenate(pieces or [np.zeros((0, 8), np.int16)]), [0, *ends[:-1]], ends
 
@@ -315,12 +336,59 @@ def distilled(model, batch, base):
         return thinker_loss.distill(student, teacher) + thinker_loss.nll(logits, targets) * len(teacher) / len(targets)
 
 
-def staged(stage, records, windows, tok, persona, settings=None, state=None, taught=None):
+def heard_frames(model, batch, extractor) -> tuple:
+    """For a micro-batch of stage 1a whose examples have `wave`: the summed NLL of its transcripts, the number of
+    their targets, and the frame distillation (`thinker_loss.frames`) of the ear against the thinker's own ear
+    over the frames of the windows that have audio, 0 without one. The own ear hears the whole window, what
+    follows a frame too; a frame goes with the vector of `thinker_loss.own_places`, lag 0."""
+    import torch
+
+    from saplex.train import thinker_loss
+
+    rows = [row for row, wave in enumerate(batch["wave"]) if wave is not None]
+    with cast(model):
+        read = thinker_loss.inputs(model, batch)
+        logits, targets = thinker_loss.target_logits(model, batch, lambda *_: read)
+        loss = thinker_loss.nll(logits, targets)
+        if not rows:
+            return loss, len(targets), loss.new_zeros(())
+        with torch.no_grad():
+            own = japanese.own_ear(model.lm, extractor, [batch["wave"][row] for row in rows])[2]
+    frames = torch.as_tensor(batch["audio"][rows], device=read.device)
+    wanted = [
+        vectors[torch.as_tensor(thinker_loss.own_places(int(size)), device=read.device)]
+        for vectors, size in zip(own, frames.sum(-1), strict=True)
+    ]
+    return loss, len(targets), thinker_loss.frames(read[rows][frames], torch.cat(wanted))
+
+
+def framed(extractor, weight):
+    """The update of stage 1a with the frame distillation (`thinker_train.run`): the mean NLL of the accumulation
+    window plus `weight` times the frame loss of each micro-batch, at the share of its targets. It returns the NLL
+    alone, so the log of the run has what a run without the distillation has; the frame part of each update goes
+    to the list `seen` of the update, which `run` writes."""
+
+    def update(model, window):
+        count = sum(int((one["targets"] != IGNORE).sum()) for one in window)
+        value = frame = 0.0
+        for one in window:
+            loss, targets, part = heard_frames(model, one, extractor)
+            ((loss + weight * targets * part) / count).backward()
+            value, frame = value + loss.item() / count, frame + part.item() * targets / count
+        update.seen.append(frame)
+        return value
+
+    update.seen = []
+    return update
+
+
+def staged(stage, records, windows, tok, persona, settings=None, state=None, taught=None, extractor=None):
     """The examples of stage `stage`: a line for each (the manifest), the function that makes one, and the update
     of an accumulation window (`thinker_train.run`). `records` are single turns, `windows` the folders of the
     windows (for stage 1a also a dict of the folders of each source, to which the `shares` of `settings` apply and
     for which `settings` gets `pools`), of which stage 1a takes those of at most `longest` frames of `settings` if
-    that is not 0 and that have a sentence. Stage 1b
+    that is not 0 and that have a sentence; with `distill` in `settings` its update is `framed` at that weight,
+    with the feature extractor `extractor` of the thinker's own ear. Stage 1b
     takes the utterances of the folders `taught` (`teach`), each with one of the windows for the read-out. The stages
     3a and 3b take their class weights and their beta from `settings`; `state` are the trained parts of their
     reference model. With `quiet` in `settings` the two channels of 3a have digital silence outside the question
@@ -331,7 +399,9 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
     settings = settings or {}
     if stage == "1a":
         groups = windows if isinstance(windows, dict) else {"": windows}
-        made = [ear(folders, "train", tok, settings.get("longest", 0), DENSE, True) for folders in groups.values()]
+        weight = settings.get("distill", 0)
+        longest = settings.get("longest", 0)
+        made = [ear(folders, "train", tok, longest, DENSE, True, bool(weight)) for folders in groups.values()]
         counts = [len(texts) for texts, _ in made]
         bounds = list(itertools.accumulate(counts))
         if shares := settings.get("shares"):
@@ -341,7 +411,8 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
             at = bisect.bisect_right(bounds, index)
             return made[at][1](index - sum(counts[:at]), written)
 
-        return [text for texts, _ in made for text in texts], example, thinker_train.one_stream()
+        update = framed(extractor, weight) if weight else thinker_train.one_stream()
+        return [text for texts, _ in made for text in texts], example, update
     head, tail = turn_parts(tok, persona)
     lines = [f"{one['meta'].id} {one['meta'].frames}" for one in records]
     if stage == "1b":
@@ -386,21 +457,30 @@ def reader(stage):
 def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> dict:
     """Train `model` in stage `stage` on the examples `made` (see `staged`), the first `overfit` of them if that
     is not 0, in the folder `out`; `commit` is called at every checkpoint, and with `every` in `settings` the trained
-    parts are also saved as `model-<step>.pt` (six digits) in `out`, so that each can be evaluated. Returns the
+    parts are also saved as `model-<step>.pt` (six digits) in `out`, so that each can be evaluated; the mean frame
+    loss of the updates since the checkpoint before goes to `frames.jsonl` (`framed`). A run with another weight of
+    the distillation or other new layers of the ear is another run. Returns the
     step that was reached, the number of examples, the last line of the log and, for an overfit of the stages from
     2 on, the numbers of `timed`."""
     from saplex.model.thinker import save_trainable
     from saplex.train import thinker_train
 
     lines, example, update = made
+    seen = getattr(update, "seen", None)
 
     def snapshot(step):
         if settings.get("every"):
             save_trainable(model, Path(out) / f"model-{step:06d}.pt")
+        if seen:
+            with (Path(out) / "frames.jsonl").open("a", encoding="utf-8") as log:
+                log.write(json.dumps({"step": step, "frame": sum(seen) / len(seen)}) + "\n")
+            seen.clear()
         commit()
 
     count = min(overfit or len(lines), len(lines))
     pooled = f"\n{settings['pools']}" if settings.get("pools") else ""  # a run with other shares is another run
+    arm = {key: settings[key] for key in ("distill", "layers") if settings.get(key)}
+    pooled += f"\n{arm}" if arm else ""
     manifest = hashlib.sha256(("\n".join(lines[:count]) + pooled).encode()).hexdigest()
     reached = thinker_train.run(
         out,
@@ -561,13 +641,25 @@ def train_job(
     seed: int,
     heard: str,
 ) -> dict:
+    began = time.time()
+    asked = (run_id, deadline, stage, settings, where, start, persona, overfit, seed, heard)
+    return trained(*loaded(False, start), began, *asked)
+
+
+def trained(
+    model, tok, extractor, began, run_id, deadline, stage, settings, where, start, persona, overfit, seed, heard
+):
+    """A run of `train` on the loaded thinker `model`, which holds the trained parts of `start`: with `layers` in
+    `settings` an ear without new layers gets so many, drawn with the seed."""
     import torch
 
     from saplex.model.thinker import save_trainable, trainable_state
 
-    began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    model, tok, _ = loaded(False, start)
+    if settings.get("layers") and model.user_layers is None:
+        torch.manual_seed(seed)
+        model.thicken(settings["layers"])
+    torch.cuda.reset_peak_memory_stats()
     plain = stage in ("1a", "1b")  # their data are folders: windows, or the utterances of `teach`
     records = [] if plain else (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "train")
     state = {key: value.detach().clone() for key, value in trainable_state(model).items()}  # the reference of 3a, 3b
@@ -576,13 +668,13 @@ def train_job(
     if stage == "1a" and not settings.get("shares"):
         windows = [folder for found in windows.values() for folder in found]
     taught = window_folders(where) if stage == "1b" else None
-    made = staged(stage, records, windows, tok, persona, settings, state, taught)
+    made = staged(stage, records, windows, tok, persona, settings, state, taught, extractor)
     loaded_at = time.time()
     result = run(out, model, stage, settings, made, overfit, seed, deadline, runs.commit)
     if result["reached"] == settings["steps"]:
         save_trainable(model, out / "model.pt")
     result |= {"run": run_id, "stage": stage, "steps": settings["steps"], "start": start, "data": where}
-    result |= {key: settings[key] for key in ("shares", "every", "pools") if key in settings}
+    result |= {key: settings[key] for key in ("shares", "every", "pools", "distill", "layers") if key in settings}
     if parts:
         names = sorted(name for found in parts.values() for name in found)
         result["parts"] = {"count": len(names), "sha256": hashlib.sha256("\n".join(names).encode()).hexdigest()}
@@ -1107,8 +1199,24 @@ def train(
     heard: str = "",
     shares: str = "",
     every: int = 0,
+    distill: float = 0.0,
+    layers: int = 0,
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    settings = chosen(stage, steps, scale, longest, quiet, shares, every, overfit, distill, layers)
+    print(f"run {run_id} on {gpu}: at most ${60 * minutes * usd(gpu):.2f} at list price")
+    job = train_job.with_options(gpu=gpu, timeout=60 * minutes + 300)  # the deadline ends the job, not the timeout
+    asked = (stage, settings, data, start, persona(), overfit, seed, heard)
+    result = job.spawn(run_id, time.time() + 60 * minutes, *asked).get()
+    seconds = sum(result["seconds"].values())
+    print(f"{result['reached']} of {settings['steps']} steps in {seconds:.0f} s, ${seconds * usd(gpu):.2f}")
+    print(f"last line of the log: {result['log']}; {result['allocated'] / 2**30:.1f} GiB of the GPU")
+    if "pause" in result:
+        print(f"on the {result['examples']} examples: pauses {result['pause']}, word pieces {result['piece']}")
+
+
+def chosen(stage, steps=0, scale=1.0, longest=0, quiet=False, shares="", every=0, overfit=0, distill=0.0, layers=0):
+    """The settings of a run of stage `stage`: those of its file, with what the command `train` asks for."""
     settings = tomllib.loads((ROOT / "configs" / "stages" / f"{stage}.toml").read_text(encoding="utf-8"))
     settings["steps"] = steps or settings["steps"]
     settings["rates"] = {group: scale * rate for group, rate in settings["rates"].items()}
@@ -1126,15 +1234,13 @@ def train(
         }
     if every:
         settings["every"] = every
-    print(f"run {run_id} on {gpu}: at most ${60 * minutes * usd(gpu):.2f} at list price")
-    job = train_job.with_options(gpu=gpu, timeout=60 * minutes + 300)  # the deadline ends the job, not the timeout
-    asked = (stage, settings, data, start, persona(), overfit, seed, heard)
-    result = job.spawn(run_id, time.time() + 60 * minutes, *asked).get()
-    seconds = sum(result["seconds"].values())
-    print(f"{result['reached']} of {settings['steps']} steps in {seconds:.0f} s, ${seconds * usd(gpu):.2f}")
-    print(f"last line of the log: {result['log']}; {result['allocated'] / 2**30:.1f} GiB of the GPU")
-    if "pause" in result:
-        print(f"on the {result['examples']} examples: pauses {result['pause']}, word pieces {result['piece']}")
+    if (distill or layers) and stage != "1a":
+        raise ValueError(f"--distill and --layers are for stage 1a only, not {stage}")
+    if distill:
+        settings["distill"] = distill
+    if layers:
+        settings["layers"], settings["rates"]["layers"] = layers, scale * LAYERS
+    return settings
 
 
 @app.function(**HOST)

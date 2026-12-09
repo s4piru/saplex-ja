@@ -39,7 +39,8 @@ def train(
     and at the deadline, and `hook(step)` is called after each of the first two (the samples for listening);
     `folder/log.jsonl` gets one line for each checkpoint: the step, and of the steps since the one before the mean
     loss and the mean seconds from the start of a step to the start of the next. A checkpoint in `folder` is taken
-    up, unless it was made with another `seed`, `manifest` (the hash of the data) or `steps`: ValueError.
+    up, unless it was made with another `seed`, `manifest` (the hash of the data) or `steps`: ValueError. With a
+    constant rate (`warm` None) another `steps` is no other run: the run is made longer.
     """
     folder, step, losses, began = Path(folder), 0, [], []
     folder.mkdir(parents=True, exist_ok=True)
@@ -48,7 +49,7 @@ def train(
         group.setdefault("initial_lr", group["lr"])
     if (folder / "checkpoint.pt").exists():
         saved = torch.load(folder / "checkpoint.pt", weights_only=True)
-        if saved["run"] != run:
+        if saved["run"] != run | ({"steps": saved["run"]["steps"]} if warm is None else {}):
             raise ValueError(f"the checkpoint of {folder} is of the run {saved['run']}, not of {run}")
         with torch.no_grad():
             for name, parameter in named.items():

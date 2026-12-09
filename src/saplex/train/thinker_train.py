@@ -19,15 +19,15 @@ CLOSE = 1e-3  # of the largest hidden value: what a position may differ by when 
 
 def optimizer(model, stage, rates):
     """The parameters that stage `stage` trains, by name, and AdamW over exactly these: one group for each group
-    of the stage (`thinker.STAGES`) at its learning rate in `rates`. ValueError unless `rates` names these groups
+    of the stage (`thinker.groups`) at its learning rate in `rates`. ValueError unless `rates` names these groups
     and no other."""
-    if set(rates) != set(thinker.STAGES[stage]):
-        raise ValueError(f"stage {stage} trains {sorted(thinker.STAGES[stage])}, the rates are for {sorted(rates)}")
+    trained = thinker.groups(model, stage)
+    if set(rates) != set(trained):
+        raise ValueError(f"stage {stage} trains {sorted(trained)}, the rates are for {sorted(rates)}")
     named = thinker.set_stage(model, stage)
-    groups = {group: [] for group in thinker.STAGES[stage]}
+    groups = {group: [] for group in trained}
     for name, parameter in named.items():
-        group = "lora" if thinker.is_lora(name) else next(g for g, names in thinker.GROUPS.items() if name in names)
-        groups[group].append(parameter)
+        groups[thinker.group(name)].append(parameter)
     groups = [{"params": parameters, "lr": rates[group]} for group, parameters in groups.items()]
     adam = torch.optim.AdamW(groups, betas=BETAS, weight_decay=0)
     return named, adam

@@ -7,6 +7,7 @@
 | Backbone | Qwen3-Omni-30B-A3B-Instruct thinker text decoder, 48 layers, hidden 2048 | never | public weights |
 | Token embedding, LM head | 152,064 x 2048 | never | public weights |
 | Audio adapter (`user_codebook_emb`, `user_in_proj`) | 8 x 2049 rows x 4096, summed; Linear 4096 -> 2048 with bias | stages 1, 3b+ | N(0, 0.02); default Linear [Inferred] |
+| New layers of the ear (`user_layers`, only if a run adds them: plan v2, amendment 1) | N causal layers of width 1024, 8 heads, rotary positions, attention over the last 125 frames, between the sum and `user_in_proj`; their output, in units of 0.03, is added to the sum; 58.78M for N = 4 | with the adapter | last projection zero: the ear hears what it did |
 | Fusion `proj` | Linear 4096 -> 2048, **no bias**, fp32 | 3b+ | `[I, I]` (equals user + previous token) [Paper] |
 | `pin` | 17 x 2048 input rows, fp32 | 2+ | PAD row zero [Paper]; others mean of embeddings [Inferred] |
 | `pout` | 17 x 2048 output rows, fp32 | 2+ | mean of LM head rows [Inferred] |
@@ -14,7 +15,9 @@
 
 Parameter check: 8 x 2049 x 4096 + (4096 x 2048 + 2048) = 75.53M; 4096 x 2048 = 8.39M; LoRA 13.37M.
 Checkpoint keys match the authors' format so their inference engine loads our weights:
-`pin, pout, proj.weight, user_codebook_emb.weight, user_in_proj.{weight,bias}, lora.*`.
+`pin, pout, proj.weight, user_codebook_emb.weight, user_in_proj.{weight,bias}, lora.*`; a model with new layers
+of the ear also has `user_layers.*`, and a file without them loads as before (`saplex.model.ear`: a stream feeds
+them frame by frame with a cache of the last 124 frames of each layer).
 
 Input layout [Code]: `<|im_start|>system\n{persona}<|im_end|>\n` prefilled as token embeddings, then one position
 per frame (the authors' engine prefills the persona file as it is; the framing is in the file, `design-plan.md`
@@ -129,7 +132,14 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   shares is refused (`--shares` is for stage 1a only and does not go with `--overfit`: ValueError). The run
   records the J-CHAT parts it reads in `parts.json` of its folder, a resume reads exactly those (a part added by the
   build since is not read), and `result.json` has their `count` and `sha256`. `--every N` (all stages) saves `model-<step>.pt` every N updates in the run folder, and the loop's
-  checkpoint with it; `--start <task>/<run>/model-<step>.pt` starts from one. `hear`, `answer` and `pauses` write their result in the run folder, for a file `model-<step>.pt` as `hear-<step>.json`;
+  checkpoint with it; `--start <task>/<run>/model-<step>.pt` starts from one. For stage 1a (plan v2, amendment 1):
+  `--distill W` adds W times the frame distillation, the ear's output at a frame against the vector that the
+  thinker's own ear gives the LLM for the same 80 ms (`thinker_loss.frames`: one less the cosine plus 0.1 of the
+  squared distance over the teacher's squared length; pairing at lag 0 by `thinker_loss.own_places`), computed while
+  training from the 16 kHz audio of the window, so only over windows whose folder keeps it (J-CHAT parts);
+  `log.jsonl` keeps the transcript loss and `frames.jsonl` gets the frame loss. `--layers N` gives the ear N new
+  layers, trained at 1e-4 and saved with the adapter. Both are part of the manifest, and a run of a constant rate
+  goes on to a larger `--steps`. `hear`, `answer` and `pauses` write their result in the run folder, for a file `model-<step>.pt` as `hear-<step>.json`;
   `hear --start <run or file> --sets a,b`
   prints the CER of both ears on stored sets of kind cer (decision 0087); `cer-jchat-dev` (`scripts/jchat.py::devset`)
   has the corpus transcript as reference, so its numbers are relative.

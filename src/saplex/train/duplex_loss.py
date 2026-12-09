@@ -21,7 +21,7 @@ def inputs(model, batch):
     device = model.pin.device
     ids, codes, audio = (torch.as_tensor(batch[name], device=device) for name in ("ids", "codes", "audio"))
     tokens = model.embed(ids).float()
-    return torch.where(audio[..., None], model.fuse(model.hear(codes).float(), tokens), tokens)
+    return torch.where(audio[..., None], model.fuse(model.hear(codes, audio).float(), tokens), tokens)
 
 
 def kept(model):

@@ -154,7 +154,7 @@ gradient. It writes `checkpoint.pt` (the step, the trained parameters by name, t
 optimizer) every 250 steps, at the end and at the deadline, where it stops and returns the step it reached; called
 again, it goes on from the checkpoint and makes the batch that it would have made, because a batch is a function of
 the seed and the step. It refuses the checkpoint of another seed, number of steps or `manifest` (the hash of the
-data). A hook is called at every checkpoint, and `log.jsonl` gets the mean loss and the mean seconds of a step since the
+data); with a constant rate another number of steps is the same run, made longer. A hook is called at every checkpoint, and `log.jsonl` gets the mean loss and the mean seconds of a step since the
 one before. A step that
 fails is not tried again.
 

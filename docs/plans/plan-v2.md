@@ -352,3 +352,35 @@ API key. Write the final report: what each change bought, with paired comparison
 | Basis Japanese is small (42.7 h) | at most 10-20% of 4b batches |
 | Network jitter in the demo | same region, review `STALE_S`, load test again |
 | Spend | reallocate within $800; stop and ask only before passing it |
+
+## Amendment 1 (2026-12-09): two changes to the ear
+
+Plan v2 amendment: test two changes to the ear and adopt what works (track it under M7-B2, issue #162).
+
+Why. Ear D reads real speech badly: CER 66.0% on cer-common-voice-dev and 86.6% on cer-jchat-dev, against 12.9% and 30.1% for the native ear with the LoRA off (M7-B2 report). Twenty updates on J-CHAT moved it to 59.3%, so it is undertrained. Its input is also thin: summed code tables and one projection, with no layer of its own before the LLM. Two changes:
+- (2) Frame distillation. The native ear (the AuT encoder plus the thinker's audio projection) gives the thinker one input embedding per 80 ms, the same rate as Mimi frames. Add a loss that pulls the ear's output at frame t toward the native ear's embedding of the same 80 ms, next to the transcript loss of decision 0086. The frozen LLM already reads that space. This is the teacher's representation that plan B names and that 0086 left for gate 2.
+- (3) A thicker ear. Put a small causal Transformer between the summed code embeddings and `user_in_proj`, with its residual added to the summed embedding. Start near 4 layers, width 1024, attention over at most the last 10 s, with a streaming cache. Zero-initialize its residual output so that at step 0 the ear equals ear D exactly, and add a test for that.
+
+Step 1: the comparison (cap: $40 at list price).
+- Four arms, identical except for the change: A = current ear with the transcript loss (control); B = A + frame distillation; C = A + thicker ear; D = both.
+- Use the same start for all arms (ear D after 1a, `M4-03/20261208T005124Z`). Keep the data, shares (J-CHAT 0.75 as in 0086), seed, order, batch (4 x 4, windows of at most 30 s) and number of updates the same. Pick the number of updates from the smoke so that A moves clearly (about 500-1,000). New parameters may have their own learning rate.
+- Teacher: compute it on the fly or store it once, whichever costs less. Record how AuT frames align with Mimi frames (offsets, padding) and the teacher's attention window. The teacher hears ahead and the student does not; use lag 0.
+- Measure each arm at half and at the end: CER on cer-common-voice-dev and cer-jchat-dev (with the arm's own LoRA on), and the 28-item facts probe in dev voices from M4-03. Compare every arm with A by a paired bootstrap over clips and report the 95% intervals.
+- If C or D is still improving clearly faster than A at the end, extend those arms once to twice the updates before deciding, within the cap.
+
+Step 2: the decision. It is yours. Record it as a new decision that supersedes 0086 where it changes it.
+- A change counts as effective if it lowers CER on cer-common-voice-dev by at least 5 points against A with the interval above zero, does not raise cer-jchat-dev, and does not lower the facts probe by more than 2 items.
+- Adopt distillation (2) if B or D is effective.
+- Adopt the thicker ear (3) only if D beats B by at least 3 points with the interval above zero, or C is effective on its own. It costs serving work, so it has to earn its place. If both earn it, adopt both.
+- If neither is effective, keep the current recipe and say so in the gate 2 report.
+
+Step 3: if anything is adopted (cap: $60 at list price beyond step 1).
+- Train 1a with the adopted ear. Start from the best checkpoint of the current ear available at that point (the running B2 run when it ends), with new layers zero-initialized. Let the running B2 run finish unless the comparison shows it is wasted money; that is your call, recorded.
+- Gate 2 (B3), 1b (B4) and stage C use the adopted ear. Stage C must not start on the old ear once a new one is adopted.
+- If (3) is adopted, the served engine must run the new layers per 80 ms step with a cache. Add tests that:
+  - streaming steps equal the full-sequence forward within tolerance;
+  - packs without the new layers still load and run unchanged.
+  Frame time p99 must stay within 5 ms of the M7-A5 result (59 ms) and well under 80 ms, inside the CUDA graph. If the repository's rules forbid editing the vendored submodule, wrap it instead.
+- Update `docs/plans/plan-v2.md` (the B2 recipe, the gate 2 criteria, the budget table, and that stage C depends on this), `docs/guide/STATUS.md`, the M7-B2 report and the decision.
+
+Money and limits. The plan v2 budget rules still hold. The Modal workspace is at $735 of its $1,000 usage limit, and the owner is raising it. Before each launch, check the headroom. Never launch a job that would cross the limit mid-run; if headroom is short, pause and report. Do not stop or delay other running tasks for this.

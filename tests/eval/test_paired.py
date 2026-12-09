@@ -127,3 +127,17 @@ def test_the_command_prints_the_table_of_every_pair_of_runs(tmp_path, capsys):
     (tmp_path / "other.json").write_text(json.dumps(result(("e11-ojt", {}, off))))
     paired.main([str(tmp_path / "result.json"), str(tmp_path / "other.json"), "--runs", "1,0"])
     assert capsys.readouterr().out.splitlines()[2].startswith("answered all 2 1.000 0.500 -0.500")
+
+
+def test_the_cer_of_two_transcripts_differs_with_an_interval_over_clips_that_are_drawn_whole():
+    same = [("あいうえお", "あいうえお")] * 20
+    worse = [("あいうえお", "あいうえ")] * 20  # one error in five characters, in every clip
+    found = paired.cer_shift(same, worse)
+    assert found == {"first": 0.0, "second": 0.2, "diff": 0.2, "low": pytest.approx(0.2), "high": pytest.approx(0.2)}
+    assert paired.cer_shift(worse, same)["diff"] == -0.2 and paired.cer_shift(worse, worse)["low"] == 0.0
+    # One long clip holds all the errors: a draw without it has none, a draw with it twice has many.
+    long = [("あ" * 100, "い" * 100)] + [("あいうえお", "あいうえお")] * 19
+    found = paired.cer_shift([("あ" * 100, "あ" * 100)] + same[1:], long)
+    assert found["diff"] == pytest.approx(100 / 195) and found["low"] == 0.0 and found["high"] > 0.65
+    with pytest.raises(ValueError):
+        paired.cer_shift(same, worse[1:])
