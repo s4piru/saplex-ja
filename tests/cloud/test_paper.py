@@ -245,8 +245,8 @@ def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, m
     assert ran[1] == (("profile_ja_live.yaml", True), asked | {"count": 0, "paused": 0, "chains": [20, 5, how]})
     # A plan runs on the engine that is served too; the gate goes with it.
     plan = [{"set": "e11-ojt-m6", "how": {"nudge": 0}}, {"mode": "E3", "count": 5}]
-    paper.evaluate(tmp_path, ["M1-10/a"], 0, 0, 99.0, plan=plan, gate=3)
-    assert child[2] == asked | {"count": 0, "paused": 0, "plan": plan, "gate": 3}
+    paper.evaluate(tmp_path, ["M1-10/a"], 0, 0, 99.0, plan=plan, gate=4)
+    assert child[2] == asked | {"count": 0, "paused": 0, "plan": plan, "gate": 4}
     paper.main("evaluate", child[2])
     assert ran[2] == (("profile_ja_live.yaml", True), child[2])
 

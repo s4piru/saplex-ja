@@ -14,12 +14,12 @@ def test_main_starts_one_job_for_all_sets_and_prints_their_numbers_without_the_r
     one = {"name": "a", "kind": "facts", "right": 7, "type": {"name": [3, 4]}, "rows": [{"id": "x", "reply": "はい。"}]}
     job = Job({"sets": [one, one | {"name": "b"}], "seconds": {"load": 60.0, "job": 360.0}})
     monkeypatch.setattr(native_facts, "facts_job", job)
-    native_facts.main.info.raw_f(sets="/runs/M7-A1/sets/a,/data/sets/b", gate=3, size=4, minutes=30)
+    native_facts.main.info.raw_f(sets="/runs/M7-A1/sets/a,/data/sets/b", gate=4, size=4, minutes=30)
     head, first, second, last = capsys.readouterr().out.splitlines()
     ((run_id, deadline, folders, gate, persona, size),) = job.spawned
     # at most 30 minutes of an H200 with 8 cores and 96 GiB
     assert head == f"run {run_id} on H200: at most $3.07 at list price" and job.timeout == 1800
-    assert (folders, gate, size) == (["/runs/M7-A1/sets/a", "/data/sets/b"], 3, 4)
+    assert (folders, gate, size) == (["/runs/M7-A1/sets/a", "/data/sets/b"], 4, 4)
     assert persona.startswith("あなたは音声で会話する") and persona == persona.strip()  # the persona that is served
     assert time.time() + 1790 < deadline <= time.time() + 1800
     assert json.loads(first) == {"name": "a", "kind": "facts", "right": 7, "type": {"name": [3, 4]}}

@@ -27,7 +27,7 @@ questions of `dev`, `{"floor": false}` leaves the room tone out, `{"mask": false
 `--plan <file>` runs the plan of a JSON file in one container on the engine as it is served (`saplex.eval.plan`):
 a list of runs, each a stored set, `{"set": "<name or folder>", "how": {"nudge": 0}, "count": 5}`, or a mode over
 the records of `dev` in `--data` or in its own `data`, `{"mode": "E3", "how": {}, "count": 40}`. `result.json` has
-the scores and the outcome of every item of each run; `--gate 3` or `4` lets the plan read a sealed set.
+the scores and the outcome of every item of each run; `--gate 4` lets the plan read a sealed set.
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
 """
 

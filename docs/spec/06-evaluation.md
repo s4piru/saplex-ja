@@ -94,7 +94,7 @@ or, with audio of real people, on the private data volume below `sets/<name>/` (
   `facts`: 1 to 5 clips and one check. `e4`: a question that draws a long answer, then the barge-in. `e2`: one
   monologue. `cer`: one clip with its text.
 - `sets.check` rejects any other index, and `sets.load` reads the clips. A set of the split `sealed` is read only
-  when the caller names gate 3 or 4; every such use adds a line (set, gate, time, run) to one file on the runs
+  when the caller names gate 4, the release gate (M7-D5; the evaluation of stage C reads no sealed set); every such use adds a line (set, gate, time, run) to one file on the runs
   volume, `/runs/M7-A1/used.jsonl` (`sets.USED`), whichever volume holds the set, so that no job mounts the data
   volume to write. `native.read` reads by the same function.
 
@@ -134,7 +134,7 @@ is the system message, every clip (resampled to 16 kHz) is a user turn of audio,
 if it contains one accepted spelling, as `sets.right` spells them (`saplex.text.canon.fold`, kanji numerals as digits, digits with 千 or 万 and thousands commas as one number, no numeral matched inside a longer number, katakana as hiragana). A set of kind `cer` is transcribed
 with the prompt of the model card and scored by `saplex.text.cer`. One container loads the model once for all
 sets given; `/runs/M7-A7/<run id>/result.json` has one row per item under the id of the item, which pairs it with
-the engine's row. A set of split `sealed` is refused unless `--gate 3` or `--gate 4` is given.
+the engine's row. A set of split `sealed` is refused unless `--gate 4` is given.
 
 Sets: recordings, scripts and voice families are assigned from the start to training, development or the
 sealed final set. Development gates and release gates are separate. The sealed set is opened only after

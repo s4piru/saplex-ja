@@ -91,8 +91,7 @@
    "gate": [
     "Gate 1 (A7): the native-mode thinker beats the mouth on numbers, times and names in real speech, or stage D is held",
     "Gate 2 (B3): 1,000 h of J-CHAT lower the Common Voice CER by 5 points without hurting synthetic voices, or ear D stays",
-    "Gate 3 (C6): release 1, the mouth alone, on the targets of section 2 of the plan; the owner decides the release",
-    "Gate 4 (D5): release 2, the head behind a switch; the owner decides the release, the GPU layout and the page text"
+    "The release gate (D5): one release after stage D, the head behind a switch; the owner decides the release, the GPU layout and the page text; if stage D misses its bar the candidate is the stage-C mouth with the head off"
    ]
   }
  },
@@ -3014,7 +3013,7 @@
    "spec": [
     "04-thinker-training.md"
    ],
-   "goal": "Train the model of release 1 on the new ear and 1b with the settings of M4-03 and the changes of the plan.",
+   "goal": "Train the mouth of stage C on the new ear and 1b with the settings of M4-03 and the changes of the plan.",
    "files": [
     "configs/stages/",
     "scripts/train_thinker.py",
@@ -3065,7 +3064,7 @@
   {
    "id": "M7-C4",
    "milestone": "M7",
-   "title": "Evaluation and the nudge",
+   "title": "Evaluation of the stage-C mouth, and the nudge",
    "size": "M",
    "gpu": true,
    "budget_usd": 45,
@@ -3078,83 +3077,22 @@
     "06-evaluation.md",
     "07-serving.md"
    ],
-   "goal": "Evaluate the new model as in A2 with the nudge on and off, and drop the nudge if the targets hold without it.",
+   "goal": "Evaluate the new model as in A2 with the nudge on and off, drop the nudge if the targets hold without it, and decide whether this mouth is good enough to build stage D on (no release, no owner).",
    "files": [
     "docs/reports/M7-C4-evaluation.md",
     "docs/decisions/"
    ],
    "steps": [
-    "All sets of A1 and E1 to E5, paired against the baselines of A2."
+    "All sets of A1 that are not sealed and E1 to E5, paired against the baselines of A2.",
+    "The mouth's conditions of the release gate (D5) on those sets; if taking the floor or timing misses badly, fix it within C before D3 starts; keep the C2 pack as the fallback."
    ],
    "tests": [
     "None new."
    ],
    "done": [
-    "The table of section 2 of the plan for the new model; the nudge decided"
+    "The table of section 2 of the plan for the new model; the nudge decided; the decision whether stage D builds on this mouth, recorded"
    ],
    "branch": "exp/M7-C4-evaluation"
-  },
-  {
-   "id": "M7-C5",
-   "milestone": "M7",
-   "title": "Release preparation",
-   "size": "M",
-   "gpu": true,
-   "budget_usd": 15,
-   "human": false,
-   "depends": [
-    "M7-C2"
-   ],
-   "spec": [
-    "07-serving.md"
-   ],
-   "goal": "Prepare release 1 without deploying it.",
-   "files": [
-    "src/saplex/serve/",
-    "docs/reports/M7-C5-release.md"
-   ],
-   "steps": [
-    "Gateway and worker in one region; review `STALE_S` against the two failed sessions of M6-03; the load test of 20 sessions and levels 2 and 3 on the new model, in a temporary app of the runs workspace.",
-    "Move the release script to the new commit; prepare the checks for iPhone and Android."
-   ],
-   "tests": [
-    "The region settings and the stale rule."
-   ],
-   "done": [
-    "Load test and levels 2 and 3 reported; nothing deployed"
-   ],
-   "branch": "feat/M7-C5-release-preparation"
-  },
-  {
-   "id": "M7-C6",
-   "milestone": "M7",
-   "title": "Gate 3: release 1",
-   "size": "S",
-   "gpu": false,
-   "budget_usd": 0,
-   "human": true,
-   "depends": [
-    "M7-C4",
-    "M7-C5"
-   ],
-   "spec": [
-    "06-evaluation.md"
-   ],
-   "goal": "Judge the mouth alone on the sealed sets and report; the owner decides the release.",
-   "files": [
-    "docs/reports/M7-gate-3.md"
-   ],
-   "steps": [
-    "The sealed voices are used here once; every condition of gate 3 of the plan with its number.",
-    "Report to the owner and go on to stage D without waiting."
-   ],
-   "tests": [
-    "None."
-   ],
-   "done": [
-    "The gate report is merged and the owner has it"
-   ],
-   "branch": "docs/M7-C6-gate-3"
   },
   {
    "id": "M7-D1",
@@ -3230,7 +3168,8 @@
    "depends": [
     "M7-D1",
     "M7-D2",
-    "M7-C2"
+    "M7-C2",
+    "M7-C4"
    ],
    "spec": [
     "04-thinker-training.md"
@@ -3283,25 +3222,58 @@
    "branch": "feat/M7-D4-page-switch"
   },
   {
+   "id": "M7-C5",
+   "milestone": "M7",
+   "title": "Release preparation",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 15,
+   "human": false,
+   "depends": [
+    "M7-D4"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "Prepare the one release without deploying it, once, on the final engine (the mouth with the head), after D4.",
+   "files": [
+    "src/saplex/serve/",
+    "docs/reports/M7-C5-release.md"
+   ],
+   "steps": [
+    "Gateway and worker in one region; review `STALE_S` against the two failed sessions of M6-03; the load test of 20 sessions and levels 2 and 3 with the head on and off, in a temporary app of the runs workspace.",
+    "Move the release script to the new commit; prepare the checks for iPhone and Android."
+   ],
+   "tests": [
+    "The region settings and the stale rule."
+   ],
+   "done": [
+    "Load test and levels 2 and 3 reported on the final engine; nothing deployed"
+   ],
+   "branch": "feat/M7-C5-release-preparation"
+  },
+  {
    "id": "M7-D5",
    "milestone": "M7",
-   "title": "Gate 4: release 2",
+   "title": "The release gate",
    "size": "S",
    "gpu": true,
    "budget_usd": 25,
    "human": true,
    "depends": [
-    "M7-D4"
+    "M7-D4",
+    "M7-C5"
    ],
    "spec": [
     "06-evaluation.md"
    ],
-   "goal": "Judge the head behind its switch and report; the owner decides the release, the GPU layout and the page text.",
+   "goal": "Judge the one release (the mouth, and the head behind its switch) and report; the owner decides the release, the GPU layout and the page text.",
    "files": [
-    "docs/reports/M7-gate-4.md"
+    "docs/reports/M7-release-gate.md"
    ],
    "steps": [
-    "Every condition of gate 4 of the plan with its number, on the sealed sets."
+    "Every condition of the release gate of the plan with its number, head off and head on; the sealed voices are used here once.",
+    "If stage D misses its bar, the release candidate is the stage-C mouth with the head off: give both rows."
    ],
    "tests": [
     "None."
@@ -3309,7 +3281,7 @@
    "done": [
     "The gate report is merged and the owner has it"
    ],
-   "branch": "docs/M7-D5-gate-4"
+   "branch": "docs/M7-D5-release-gate"
   },
   {
    "id": "M7-E1",

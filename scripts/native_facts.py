@@ -4,8 +4,8 @@
     modal run --detach scripts/native_facts.py::main --sets /runs/M7-A7/pilot-set,/runs/M7-A7/pilot-cer
     modal run --detach scripts/native_facts.py::main --sets /data/sets/<name>,/runs/M7-A1/sets/<name> --minutes 30
 
-`main` loads the frozen thinker once and runs every set given (kind `facts` or `cer`; a sealed set needs `--gate 3`
-or `--gate 4`); the rows are in `/runs/<task>/<run id>/result.json`, one per item, by the id of the item. `speak`
+`main` loads the frozen thinker once and runs every set given (kind `facts` or `cer`; a sealed set needs
+`--gate 4`); the rows are in `/runs/<task>/<run id>/result.json`, one per item, by the id of the item. `speak`
 writes the sets of `configs/eval/native_pilot.json` in the voice of Open JTalk. A job ends at its deadline,
 `--minutes` after the command started, and is attempted once per run. Before a run, hash the weights on a CPU:
 `modal run scripts/fetch_models.py::verify` (decision 0009).

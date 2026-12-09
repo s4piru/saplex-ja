@@ -88,5 +88,5 @@ def test_evaluate_runs_the_plan_of_a_file_and_prints_its_scores_without_the_rows
     assert printed["runs"] == [{"name": "e11-ojt-m6", "kind": "e11", "E11": {"conversations": 5}}] and last == "$0.64"
     sealed = Job({"engine": "saplex-ja", "runs": [], "seconds": 360.0})
     monkeypatch.setattr(run_paper, "evaluate_job", sealed)
-    run_paper.evaluate.info.raw_f(data="", plan=str(tmp_path / "plan.json"), gate=3)  # a sealed set, at gate 3
-    assert sealed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, 3)
+    run_paper.evaluate.info.raw_f(data="", plan=str(tmp_path / "plan.json"), gate=4)  # a sealed set, at gate 4
+    assert sealed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, 4)

@@ -48,9 +48,9 @@ def test_a_variant_has_the_items_and_lengths_of_its_set_and_passes_the_check(tmp
     made_up(tmp_path / "facts-x", split)
     made = variants.write(tmp_path / "facts-x")
     assert made == {"facts-x-opus16": 2, "facts-x-ns": 2}
-    plain = sets.load(tmp_path / "facts-x", gate=3)
+    plain = sets.load(tmp_path / "facts-x", gate=4)
     for name in made:
-        found = sets.load(tmp_path / name, gate=3)
+        found = sets.load(tmp_path / name, gate=4)
         assert found["variant"] == name.rpartition("-")[2] and found["name"] == name
         assert [bare(item) for item in found["items"]] == [bare(item) for item in plain["items"]]
         for one, other in zip(found["items"], plain["items"], strict=True):

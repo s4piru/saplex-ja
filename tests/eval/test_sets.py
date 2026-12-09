@@ -109,17 +109,13 @@ def test_a_set_with_a_wrong_index_or_a_clip_of_another_format_is_not_read(tmp_pa
 
 def test_a_sealed_set_is_read_at_a_gate_alone_and_every_use_is_on_record(tmp_path, used):
     folder = written(tmp_path, made("e11", "sealed"))
-    for gate in (None, 2, 5):
-        with pytest.raises(PermissionError, match=r"set 'e11-made' is sealed: it is read at the gates \(3, 4\) alone"):
+    for gate in (None, 2, 3, 5):  # 3 was the gate of release 1, dropped: the evaluation of stage C reads no sealed set
+        with pytest.raises(PermissionError, match=r"set 'e11-made' is sealed: it is read at the gate 4 alone"):
             sets.load(folder, gate)
     assert not used.exists()
-    assert sets.load(folder, 3, "M7-C4/20261220T000000Z")["split"] == "sealed"
-    sets.load(folder, 4, "M7-D5/20261230T000000Z")
+    assert sets.load(folder, 4, "M7-D5/20261230T000000Z")["split"] == "sealed"
     used_rows = [json.loads(line) for line in used.read_text(encoding="utf-8").splitlines()]
-    assert [(one["set"], one["gate"], one["run"]) for one in used_rows] == [
-        ("e11-made", 3, "M7-C4/20261220T000000Z"),
-        ("e11-made", 4, "M7-D5/20261230T000000Z"),
-    ]
+    assert [(one["set"], one["gate"], one["run"]) for one in used_rows] == [("e11-made", 4, "M7-D5/20261230T000000Z")]
     assert all(one["at"].startswith("20") and one["at"].endswith("Z") for one in used_rows)
 
 
