@@ -17,7 +17,7 @@ torch = pytest.importorskip("torch")
 sys.path[:0] = [str(Path(__file__).parents[1] / folder) for folder in ("model", "cloud")]
 import test_thinker  # noqa: E402
 
-from saplex.model import thinker  # noqa: E402
+from saplex.model import lora, thinker  # noqa: E402
 from saplex.stream import IGNORE, Spec  # noqa: E402
 from saplex.train import loop, thinker_data, thinker_loss, thinker_train  # noqa: E402
 
@@ -409,7 +409,14 @@ def test_stage_1b_distils_the_thinker_that_reads_an_utterance_and_keeps_the_read
 
 def test_both_ears_write_the_same_clips_and_the_thinker_judges_the_answers(script, monkeypatch):
     calls = []
-    monkeypatch.setattr(script.japanese, "transcribe", lambda lm, tok, extractor, waves: [[1]] * len(waves))
+    layer = lora.LoRALinear(torch.nn.Linear(2, 2))
+    tiny, plain = SimpleNamespace(lm=torch.nn.Sequential(layer)), []
+
+    def transcribe(lm, tok, extractor, waves):
+        plain.append(layer.off)  # the thinker's own ear reads without the LoRA
+        return [[1]] * len(waves)
+
+    monkeypatch.setattr(script.japanese, "transcribe", transcribe)
     monkeypatch.setattr(script.japanese, "text", lambda tokens, ids: "".join(map(str, ids)))
     monkeypatch.setattr(script.japanese, "features", lambda lm, extractor, waves: ([1] * len(waves), {"f": 1}))
 
@@ -422,12 +429,12 @@ def test_both_ears_write_the_same_clips_and_the_thinker_judges_the_answers(scrip
     written = iter([[[1], [3]], [[1, 2], [1, 3]], [[9], [1, 2]]])
     write = lambda model, prompts, limit, end, pad: next(written)  # noqa: E731
     monkeypatch.setattr(thinker_train, "write", write)
-    tiny = SimpleNamespace(lm="lm")
     prompt = lambda index, written: {"index": index, "written": written}  # noqa: E731
     assert script.heard_rows(tiny, "tok", "ex", {}, prompt, [(4, "a"), (7, "b")]) == [
         {"own": "1", "new": "1"},
         {"own": "1", "new": "3"},
     ]
+    assert plain == [True] and not layer.off  # and it is back on for the new ear
     questions = [{"wave": "w", "ids": np.array([5, 0, 6]), "audio": np.array([False, True, False])}] * 2
     rows = script.answered_rows(tiny, "tok", "ex", {}, questions, questions)
     assert rows == [

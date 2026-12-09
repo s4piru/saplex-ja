@@ -256,6 +256,10 @@ def main(action, args):
         from saplex.cloud import profile_step
 
         profile_step.main(**args)
+    elif action == "colocate":
+        from saplex.cloud import colocate
+
+        colocate.main(**args)
     else:
         answer(**args)
 
