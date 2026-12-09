@@ -712,7 +712,7 @@ that sets nothing runs the fake engine and admits nobody.
 
 | Setting | Unset | Meaning |
 |---|---|---|
-| `SAPLEX_APP` | `saplex-demo` | the name of the app: a test deploys under one of its own, and its gateway asks for the worker of that app |
+| `SAPLEX_APP` | `saplex-demo` | the name of the app: a test deploys under one of its own, and its gateway asks for the worker of that app; `scripts/smoke_deploy.py` counts the containers of the app it names |
 | `SAPLEX_ENGINE` | `fake` | the engine of the worker: `fake`, or `llm_jp_moshi` for the baseline |
 | `SAPLEX_GATEWAY_REGION` | `us-east` | the region of the container of the gateway: where the provider routes a server and where the store is. Empty pins none |
 | `SAPLEX_WORKER_REGION` | that of the gateway | the region of the container of the worker: beside the gateway unless set; `us` lets it be anywhere in the US. Empty pins none. A pinned region of which neither it nor that of the gateway lies within the other deploys nothing |
