@@ -211,7 +211,9 @@ def heard_job(run_id: str, deadline: float) -> dict:
     ],
     **(bake.HOST | {"volumes": {volume.MOUNT: bake.models, commonvoice.MOUNT: data}}),
 )
-def fetch_job(run_id: str, deadline: float, speakers: int, each: int, utterances: int, seed: int) -> dict:
+def fetch_job(
+    run_id: str, deadline: float, speakers: int, each: int, utterances: int, seed: int, detail: bool = False
+) -> dict:
     import numpy as np
 
     began = time.time()
@@ -221,6 +223,7 @@ def fetch_job(run_id: str, deadline: float, speakers: int, each: int, utterances
     tts_bakeoff.verify(LOCK, (tts_bakeoff.ASR, tts_bakeoff.ALIGNER))
     asr, aligner, where = tts_bakeoff.load_ears()  # before the download: a job that cannot hear spends none
     folder, candidates, counts = Path(tempfile.mkdtemp()), [], {}
+    keep = builds.detailed if detail else builds.fits  # stage 1b wants a detail in the sentence
 
     def wave(blob):
         """The clip `blob` at 24 kHz; nothing of one that does not decode (ReazonSpeech has some)."""
@@ -237,7 +240,7 @@ def fetch_job(run_id: str, deadline: float, speakers: int, each: int, utterances
         tables = {name: commonvoice.rows(blob) for name, blob in commonvoice.read_members(archive, names).items()}
         durations = {row["clip"]: int(row["duration[ms]"]) for row in tables["clip_durations.tsv"]}
         held = tables["test.tsv"] + tables["dev.tsv"]
-        rows, counts = builds.speakers(tables["validated.tsv"], held, durations, speakers, each, seed)
+        rows, counts = builds.speakers(tables["validated.tsv"], held, durations, speakers, each, seed, keep)
         clips = commonvoice.read_members(archive, {row["path"] for row in rows})
         archive.unlink()
         rows = [row for row in rows if row["path"] in clips]
@@ -246,8 +249,13 @@ def fetch_job(run_id: str, deadline: float, speakers: int, each: int, utterances
     if utterances:
         reazon.fetch(reazon.TABLE, folder / "table.tsv", os.environ["HF_TOKEN"])
         with (folder / "table.tsv").open(encoding="utf-8") as lines:
-            texts = reazon.sentences(lines, builds.ARCHIVE, 1)
-        labels = builds.utterances(texts, utterances, seed)
+            listed = list(lines)
+        texts = reazon.sentences(listed, builds.ARCHIVE, 1)
+        labels = builds.utterances(texts, utterances, seed, keep=keep)
+        if detail:  # the sentences of the whole table, 0 to 115
+            every = reazon.sentences(listed, 0, reazon.SHARDS)
+            counts["reazonspeech detail sentences"] = sum(map(builds.detailed, every.values()))
+            counts["reazonspeech sentences"] = len(every)
         reazon.fetch(reazon.shard(builds.ARCHIVE), folder / "shard.tar", os.environ["HF_TOKEN"])
         found = reazon.clips(folder / "shard.tar", labels)
         candidates += [("reazonspeech", labels[name], texts[name], wave(blob)) for name, blob in found]
@@ -408,12 +416,20 @@ def process(data: str, count: int = 0, seed: int = 0, sample: int = 40, gpu: str
 
 
 @app.local_entrypoint()
-def fetch(speakers: int = 15, each: int = 5, utterances: int = 30, seed: int = 0, gpu: str = "L4", minutes: int = 60):
+def fetch(
+    speakers: int = 15,
+    each: int = 5,
+    utterances: int = 30,
+    seed: int = 0,
+    gpu: str = "L4",
+    minutes: int = 60,
+    detail: bool = False,
+):
     run = begin()
     options, usd = bake.host(gpu, 60 * minutes)
     print(f"run {run}: at most ${60 * minutes * usd:.2f} at list price")
     job = fetch_job.with_options(**options)
-    result = job.spawn(run, time.time() + 60 * minutes, speakers, each, utterances, seed).get()
+    result = job.spawn(run, time.time() + 60 * minutes, speakers, each, utterances, seed, detail).get()
     print(json.dumps(result | {"usd": round(result["seconds"]["job"] * usd, 2)}, indent=1))
 
 

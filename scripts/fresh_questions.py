@@ -1,0 +1,371 @@
+"""The data of stage 1b on the new ear (task M7-B4; docs/spec/03-data-pipeline.md, "Fresh questions for stage 1b").
+
+    SAPLEX_TASK=M7-B4 modal run scripts/fresh_questions.py::texts --count 40000  statistics of the texts
+    SAPLEX_TASK=M7-B4 modal run --detach scripts/fresh_questions.py::build --count 400  the pilot
+    SAPLEX_TASK=M7-B4 modal run --detach scripts/fresh_questions.py::build --count 40000 --voices-count 157 --parts 3
+    SAPLEX_TASK=M7-B4 modal run --detach scripts/fresh_questions.py::build --run <run id>  go on with a run
+
+`build` makes `count` utterances, a share `real` of them recorded turns: questions with one to three details
+(`saplex.datagen.details`) that no text of the evaluation shares a name, a number set or a template with
+(`saplex.datagen.fresh.guard`, which stops the build); the frozen thinker's answer to each text, kept if it repeats
+every detail; the questions spoken by designed voices of the training split (Qwen3-TTS, up to `quality.TRIES`
+tries, the recognizer must hear every detail) and the recorded sentences of Common Voice and ReazonSpeech with a
+detail (`scripts/user_side.py::fetch_job` with `detail`, which gates them as for every user side); then plain or
+through a chain of `saplex.datagen.augment`, encoded by Mimi and written as folders `train-NNN` and `dev-NNN` below
+`M7-B4/<run id>/` with the files that `train_thinker.py::uttered` reads and `meta.json`. The state of a stage is
+kept in `state.json` and `--run` skips what is done.
+"""
+
+import json
+import math
+import os
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import modal
+import replay
+import tomllib
+import tts_bakeoff as bake
+import user_side as side
+
+from saplex.cloud import japanese, real_sets, tts_bakeoff, voice_bank, volume
+from saplex.cloud import user_side as builds
+from saplex.datagen import details, encode, fresh, heldout, quality, voices
+from saplex.eval import factsets
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIGS = ROOT / "configs"
+TASK = os.environ.get("SAPLEX_TASK", "M7-B4")
+TEACH = 48  # the longest answer, in tokens, that the teacher writes (as `teach` of train_thinker.py)
+SHARD = 2000  # utterances of a folder
+BATCH = 16
+CV, EXTRA = 0.9, 1.3  # the share of the recorded turns from Common Voice, and the candidates asked for per turn
+
+app = modal.App("saplex-fresh-questions", tags={"task": TASK})
+app.include(side.app)
+runs, data = side.runs, side.data
+
+
+@app.function(image=side.thinker, **(side.PRIVATE | {"gpu": "H200", "cpu": (8, 8), "memory": (1024 * 128, 1024 * 128)}))
+def answer_job(run_id: str, deadline: float, persona: str) -> dict:
+    """The frozen thinker's greedy answer (at most TEACH tokens) to each text of `todo.json`, as `teach` writes it."""
+    began = time.time()
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    rows = json.loads((out / "todo.json").read_text(encoding="utf-8"))
+    tokens = japanese.vocabulary()
+    japanese.verify(side.LOCK, weights=True)
+    thinker, tok, _ = japanese.load(False)
+    loaded = time.time()
+
+    def write(prompts):
+        return japanese.generate(thinker, tok, prompts, max_new_tokens=TEACH)
+
+    prompts = [japanese.chat_prompt(persona, row["text"]) for row in rows]
+    ids, numbers = japanese.batched(prompts, write, deadline, most=8 * japanese.MOST)
+    ids = [row[: row.index(japanese.END) + 1] if japanese.END in row else row for row in ids]
+    found = {row["id"]: {"ids": one, "text": japanese.text(tokens, one)} for row, one in zip(rows, ids, strict=True)}
+    (out / "answers.json").write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
+    runs.commit()
+    seconds = {"load": loaded - began, "job": time.time() - began}
+    return {"answers": len(found), "seconds": seconds} | {name: numbers[name] for name in ("tokens", "cut", "batch")}
+
+
+@app.function(image=side.codec, **side.PRIVATE)
+def pack_job(run_id: str, deadline: float, folder: str, rows: list, answers: list) -> dict:
+    """The folder `folder` of the utterances `rows` (`fresh.utterance` of each) with their codes and `answers`."""
+    from moshi.models import loaders
+
+    began = time.time()
+    where = side.device()
+    heldout.check([row["voice"] for row in rows if row["kind"] != "real"])
+    mimi = loaders.get_mimi(str(volume.snapshot(encode.REPO) / encode.FILE), device=where)
+    mimi.set_num_codebooks(encode.CODEBOOKS)
+    cfg = {name: side.table("user_side")[name] for name in ("processed", "real")}
+    waves, made = [], []
+    for row in rows:
+        clip = replay.read_wav(Path(row["root"], row["file"]))
+        wave, steps = fresh.utterance(*sample(row, clip), row["kind"], row["seed"], cfg)
+        waves.append(wave)
+        made.append(row | {"chain": steps})
+    codes = [None] * len(waves)
+    order = sorted(range(len(waves)), key=lambda at: -len(waves[at]))
+    for start in range(0, len(order), BATCH):
+        volume.check_deadline(deadline)
+        part = order[start : start + BATCH]
+        for at, one in zip(part, encode.encode_many(mimi, [waves[at] for at in part], where), strict=True):
+            codes[at] = one
+    out = Path(volume.RUNS_MOUNT, TASK, run_id, folder)
+    fresh.write_folder(out, codes, made, answers)
+    runs.commit()
+    frames = sum(len(one) for one in codes)
+    return {"folder": folder, "utterances": len(rows), "hours": frames * 0.08 / 3600, "seconds": time.time() - began}
+
+
+def sample(row, clip):
+    """The clip of a row as `fresh.utterance` takes it: a synthetic clip cut to its sound and all speech, a
+    recorded one as `gather` stored it with the seconds of its speech."""
+    if row["kind"] == "real":
+        return clip, row["speech"]
+    clip = factsets.trimmed(clip)
+    return clip, [0.0, len(clip) / encode.RATE]
+
+
+def left(run) -> dict:
+    try:
+        return json.loads(b"".join(runs.read_file(f"{TASK}/{run}/state.json")))
+    except FileNotFoundError:
+        return {}
+
+
+def save(run, name, value):
+    """A file of the run on the volume, below `{TASK}/{run}/`."""
+    import io
+
+    with runs.batch_upload(force=True) as batch:
+        text = json.dumps(value, ensure_ascii=False)
+        batch.put_file(io.BytesIO(text.encode()), f"{TASK}/{run}/{name}")
+
+
+def load(run, name):
+    return json.loads(b"".join(runs.read_file(f"{TASK}/{run}/{name}")))
+
+
+def evaluation() -> dict:
+    """What a question may not share with the evaluation: fact test v2 and the stored sets of real speech on the
+    private volume. A build that finds no stored set of real speech stops: its check could not be complete."""
+    facts = json.loads((CONFIGS / "eval" / "facts_v2.json").read_text(encoding="utf-8"))
+    indexes = (json.loads(b"".join(data.read_file(f"{entry.path}/index.json"))) for entry in data.listdir("sets"))
+    real = [index for index in indexes if index["group"] in ("common-voice", "reazonspeech", "jchat")]
+    if not real:
+        sys.exit("no stored set of real speech on the data volume: the overlap check would be incomplete")
+    return fresh.marks(facts, real, fresh.question_texts(facts))
+
+
+def statistics(rows) -> dict:
+    frames = Counter(row["frame"] for row in rows)
+    clauses = Counter(clause for row in rows for clause in row["frame"].split("。"))
+    return {
+        "texts": len(rows),
+        "unique frames": len(frames),
+        "commonest frame": round(frames.most_common(1)[0][1] / len(rows), 5),
+        "commonest sentence": round(clauses.most_common(1)[0][1] / len(rows), 5),
+        "pairs": round(sum(row["pair"] is not None for row in rows) / len(rows), 3),
+        "details": dict(sorted(Counter(len(row["details"]) for row in rows).items())),
+        "types": dict(Counter(one["type"] for row in rows for one in row["details"])),
+    }
+
+
+@app.local_entrypoint()
+def texts(count: int = 40000, seed: int = 0, check: bool = True):
+    """The statistics of `count` questions, and with `check` their overlap with the evaluation."""
+    found = evaluation() if check else {"keys": [], "frames": []}
+    rows, numbers = details.questions(count, seed, lambda text: bool(fresh.overlaps(text, found)))
+    fresh.guard([row["text"] for row in rows], found)
+    print(json.dumps(statistics(rows) | {"redrawn": numbers}, ensure_ascii=False))
+
+
+def price(gpu) -> float:
+    prices = json.loads(bake.PRICES.read_text(encoding="utf-8"))
+    return japanese.price(prices, 8, 128, gpu) if gpu == "H200" else bake.host(gpu, 60)[1]
+
+
+def synthesize(run, names, uses, rows_by_use, seed, parts, minutes, spent) -> dict:
+    """The clips of `uses` that pass: designed voices speak, the recognizer hears, up to `quality.TRIES` tries for
+    a use that fails. Returns `{use id: {run, file}}`; adds the seconds of L4 jobs to `spent`."""
+    registry = voices.load(CONFIGS / "voices.jsonl")
+    options, _ = bake.host("L4", 60 * minutes)
+    passed = {}
+    for attempt in range(1, quality.TRIES + 1):
+        todo = [use for use in uses if use["id"] not in passed]
+        if not todo:
+            break
+        cells, people = [], {}
+        for name in dict.fromkeys(use["voice"] for use in todo):
+            people[name] = voice_bank.voice("u", registry[name].seed, registry[name].description)
+            mine = [rows_by_use[use["id"]] for use in todo if use["voice"] == name]
+            cells.append(voice_bank.cell("line", people[name], attempt + seed, mine))
+        groups = factsets.shares(cells, parts)
+        ids = [f"{run}-t{attempt}p{k}" for k in range(len(groups))]
+        deadline = time.time() + 60 * minutes
+        calls = [
+            bake.synthesize_job.with_options(**options).spawn(
+                ids[k], deadline, [people[cell["voice"]] for cell in part], part, BATCH
+            )
+            for k, part in enumerate(groups)
+        ]
+        made = [call.get() for call in calls]
+        wanted = list(rows_by_use.values())
+        listened = [
+            bake.recognize_job.with_options(**options).spawn(
+                ids[k], f"a{attempt}", deadline, tts_bakeoff.asked(wanted, one["clips"]), BATCH
+            )
+            for k, one in enumerate(made)
+        ]
+        for k, (one, call) in enumerate(zip(made, listened, strict=True)):
+            heard = call.get()
+            spent["L4"] += one["seconds"]["job"] + heard["seconds"]["job"]
+            said = {row["file"]: row["heard"] for row in heard["rows"]}
+            by_id = {use["id"]: use for use in todo}
+            for clip in (
+                c for c in tts_bakeoff.tabulate(wanted, one["clips"], heard["rows"]) if c["cell"] != "reference"
+            ):
+                use = by_id[clip["row"]]
+                found = rows_by_use[use["id"]]["details"]
+                ok = not clip["problems"] and all(
+                    factsets.carries(said.get(clip["file"], ""), d["forms"]) for d in found
+                )
+                if ok:
+                    passed[use["id"]] = {"run": ids[k], "file": clip["file"]}
+        print(f"try {attempt}: {len(passed)} of {len(uses)} clips pass", flush=True)
+    return passed
+
+
+@app.local_entrypoint()
+def build(
+    count: int = 400,
+    voices_count: int = 24,
+    times: int = 1,
+    dev: float = 0.02,
+    real: float = -1.0,
+    each: int = 4,
+    seed: int = 0,
+    parts: int = 3,
+    minutes: int = 120,
+    run: str = "",
+):
+    run = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    state, spent = left(run), {"L4": 0.0, "H200": 0.0, "fetch": 0.0}
+    spent |= state.get("spent", {})
+    shares = tomllib.loads((CONFIGS / "data" / "user_side.toml").read_text(encoding="utf-8"))["mix"]
+    wanted_real = round(count * (shares["real"] if real < 0 else real))
+    yields = state.get("yields", {})
+    print(f"run {run}: {count} utterances, {wanted_real} recorded", flush=True)
+
+    if "rows" not in state:  # texts and their overlap check
+        marks = evaluation()
+        rows, redrawn = details.questions(count - wanted_real, seed, lambda text: bool(fresh.overlaps(text, marks)))
+        fresh.guard([row["text"] for row in rows], marks)
+        for row in rows:
+            row["source"] = "synthetic"
+        yields |= {"questions drawn": len(rows) + redrawn.get("overlap", 0), "questions after overlap": len(rows)}
+        yields["statistics"] = statistics(rows)
+        if wanted_real:
+            names = [("common-voice", CV), ("reazonspeech", 1 - CV)]
+            asked = {name: math.ceil(wanted_real * share * EXTRA) for name, share in names}
+            options, _ = bake.host("L4", 60 * minutes)
+            job = side.fetch_job.with_options(**options)
+            fetched = job.spawn(
+                run,
+                time.time() + 60 * minutes,
+                math.ceil(asked["common-voice"] / each),
+                each,
+                asked["reazonspeech"],
+                seed,
+                True,
+            ).get()
+            spent["fetch"] += fetched["seconds"]["job"]
+            clips = json.loads(b"".join(data.read_file(f"user-side/{run}/clips.json")))
+            yields |= {"recorded clips gated": len(clips), "supply": fetched["common_voice"], "kept": fetched["kept"]}
+            clips = [clip for clip in clips if not fresh.overlaps(clip["text"], marks)]
+            fresh.guard([clip["text"] for clip in clips], marks)
+            yields["recorded after overlap"] = len(clips)
+            for number, clip in enumerate(clips[:wanted_real]):
+                found = [
+                    {"type": d["type"], "surface": d["answer"][0], "forms": d["answer"]}
+                    for d in real_sets.details(clip["text"])
+                ]
+                rows.append(clip | {"id": f"r{number:06d}", "text": clip["text"], "details": found, "pair": None})
+                rows[-1] |= {"source": clip["source"], "frame": None, "topic": None}
+        state["rows"] = True
+        save(run, "rows.json", rows)
+        save(run, "todo.json", [{"id": row["id"], "text": row["text"]} for row in rows])
+        state["yields"] = yields
+        save(run, "state.json", state | {"spent": spent})
+    rows = load(run, "rows.json")
+
+    if "answers" not in state:  # the teacher
+        persona = (CONFIGS / "persona_ja.txt").read_text(encoding="utf-8")
+        deadline = time.time() + 60 * minutes
+        done = answer_job.with_options(timeout=60 * minutes).spawn(run, deadline, persona).get()
+        spent["H200"] += done["seconds"]["job"]
+        state["answers"] = {"seconds": done["seconds"], "tokens": done["tokens"]}
+        save(run, "state.json", state | {"spent": spent})
+    answers = load(run, "answers.json")
+    kept = [row for row in rows if fresh.covers(answers[row["id"]]["text"], row["details"])]
+    by_source = Counter(row["source"] for row in rows), Counter(row["source"] for row in kept)
+    yields["answers repeat every detail"] = {name: [by_source[1][name], by_source[0][name]] for name in by_source[0]}
+    print(f"answers: {len(kept)} of {len(rows)} repeat every detail", flush=True)
+
+    registry_names = fresh.train_voices(CONFIGS / "voices.jsonl", voices_count, seed)
+    synthetic = [row for row in kept if row["source"] == "synthetic"]
+    uses = fresh.plan(synthetic, registry_names, shares, times, seed, dev)
+    for row in (r for r in kept if r["source"] != "synthetic"):
+        for use in range(times):
+            uses.append(
+                {"id": f"{row['id']}-{use}", "row": row["id"], "use": use, "kind": "real", "voice": row["voice"]}
+                | {"split": fresh.split_of(row["id"], seed, dev), "seed": fresh.number_of(seed, row["id"], use)}
+            )
+    by_row = {row["id"]: row for row in rows}
+    rows_by_use = {
+        use["id"]: {"id": use["id"], "voice": use["voice"], "kind": "question", "display": by_row[use["row"]]["text"]}
+        | {
+            "text": by_row[use["row"]]["text"],
+            "reading": "",
+            "target": "",
+            "yomi": "",
+            "details": by_row[use["row"]]["details"],
+        }
+        for use in uses
+        if use["kind"] != "real"
+    }
+    if "speech" not in state:  # the voices and the recognizer's gate
+        said = synthesize(
+            run, registry_names, [u for u in uses if u["kind"] != "real"], rows_by_use, seed, parts, minutes, spent
+        )
+        save(run, "speech.json", said)
+        state["speech"] = len(said)
+        save(run, "state.json", state | {"spent": spent})
+    said = load(run, "speech.json")
+    uses = [use for use in uses if use["kind"] == "real" or use["id"] in said]
+    yields["clips pass the recognizer"] = [len(said), len(rows_by_use)]
+    pairs = Counter((by_row[use["row"]]["pair"] or {}).get("id") for use in uses if use["kind"] != "real")
+    final = []
+    for use in uses:
+        row = by_row[use["row"]]
+        where = {"root": f"{builds.ROOT}/{run}", "file": row.get("file")} if use["kind"] == "real" else {}
+        if use["kind"] != "real":
+            where = {"root": f"{volume.RUNS_MOUNT}/{TASK}/{said[use['id']]['run']}", "file": said[use["id"]]["file"]}
+        pair = row["pair"] if row["pair"] and pairs[row["pair"]["id"]] == 2 * times else None
+        final.append(
+            use
+            | where
+            | {k: row.get(k) for k in ("text", "source", "details", "frame", "topic", "speech")}
+            | {"pair": pair}
+        )
+    save(run, "uses.json", final)
+    if "packed" not in state:
+        packs, plans = [], []
+        for split in ("train", "dev"):
+            mine = [use for use in final if use["split"] == split]
+            plans += [(f"{split}-{k // SHARD:03d}", mine[k : k + SHARD]) for k in range(0, len(mine), SHARD)]
+        options, _ = bake.host("L4", 60 * minutes)
+        for start in range(0, len(plans), parts):  # at most `parts` GPU containers at a time
+            calls = [
+                pack_job.with_options(**options).spawn(
+                    run, time.time() + 60 * minutes, name, part, [answers[u["row"]]["ids"] for u in part]
+                )
+                for name, part in plans[start : start + parts]
+            ]
+            packs += [call.get() for call in calls]
+        spent["L4"] += sum(one["seconds"] for one in packs)
+        state["packed"] = packs
+        save(run, "state.json", state | {"spent": spent})
+    packs = state["packed"]
+    usd = {"L4": price("L4"), "H200": price("H200"), "fetch": price("L4")}
+    cost = {name: round(seconds * usd[name], 2) for name, seconds in spent.items()}
+    summary = {"run": run, "yields": yields, "packed": packs, "seconds": spent, "usd": cost}
+    summary |= {"utterances": len(final), "hours": round(sum(one["hours"] for one in packs), 3)}
+    save(run, "summary.json", summary)
+    print(json.dumps(summary, ensure_ascii=False, indent=1))

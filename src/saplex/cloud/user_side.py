@@ -17,7 +17,7 @@ import random
 import zlib
 from collections import ChainMap, Counter
 
-from saplex.cloud import commonvoice, reazon
+from saplex.cloud import commonvoice, real_sets, reazon
 from saplex.cloud import records as real_records
 from saplex.datagen import augment
 from saplex.datagen.quality import check_record
@@ -51,19 +51,26 @@ def fits(sentence) -> bool:
     return LENGTH[0] <= len(sentence) <= LENGTH[1] and charset.is_allowed_text(sentence)
 
 
-def speakers(validated, held, durations, count, each, seed) -> tuple[list[dict], dict]:
+def detailed(sentence) -> bool:
+    """Whether `sentence` fits and has one to three details that a listener can be asked back (a number with its
+    counter, a time, a proper name: `saplex.cloud.real_sets.details`), as stage 1b wants its real turns."""
+    return fits(sentence) and 1 <= len(real_sets.details(sentence)) <= 3
+
+
+def speakers(validated, held, durations, count, each, seed, keep=fits) -> tuple[list[dict], dict]:
     """`each` clips of each of `count` speakers of Common Voice: `path`, `sentence` and `voice`, the label of the
     speaker. No speaker of the rows `held` (the test and the development set) is taken, no clip outside SECONDS
     and no sentence that does not fit. The speakers stand in the order of sha256(seed:speaker); the label is
     `cv-` and the place in that order, which says nothing about the speaker field: that is read here and is not
-    in what is returned. Also returns counts: the speakers outside `held`, those with `each` usable clips, and
-    their usable clips."""
+    in what is returned. `keep(sentence)` says which sentences fit (`fits`, or `detailed`).
+    Also returns counts: the speakers outside `held`, those with `each` usable clips, their usable clips, and
+    the usable clips of all speakers outside `held`."""
     out, free = {row["client_id"] for row in held}, {}
     for row in validated:
         seconds = durations.get(row["path"], 0) / 1000
         usable = commonvoice.CLIP_NAME.fullmatch(row["path"]) and SECONDS[0] <= seconds <= SECONDS[1]
         if row["client_id"] not in out:
-            free.setdefault(row["client_id"], []).extend([row] if usable and fits(row["sentence"]) else [])
+            free.setdefault(row["client_id"], []).extend([row] if usable and keep(row["sentence"]) else [])
     ranked = enumerate(sorted(free, key=lambda name: order(seed, name)))
     enough = [(rank, name) for rank, name in ranked if len(free[name]) >= each]
     refuse([name for _, name in enough[:count]], out, "speakers")
@@ -73,15 +80,16 @@ def speakers(validated, held, durations, count, each, seed) -> tuple[list[dict],
         for row in sorted(free[name], key=lambda row: order(seed, row["path"]))[:each]
     ]
     counts = {"speakers": len(free), "enough": len(enough), "clips": sum(len(free[name]) for _, name in enough)}
+    counts["usable"] = sum(map(len, free.values()))
     return rows, counts
 
 
-def utterances(texts, count, seed, archive=ARCHIVE) -> dict[str, str]:
+def utterances(texts, count, seed, archive=ARCHIVE, keep=fits) -> dict[str, str]:
     """`count` clips of the archive `archive` of ReazonSpeech whose sentence fits, in the order of
-    sha256(seed:name): the label of each by its name in `texts` (`reazon.sentences`). The corpus names no
-    speaker, so every clip has a label of its own, `rs-` and a hash of its name."""
+    sha256(seed:name): the label of each by its name in `texts` (`reazon.sentences`), `keep` as in `speakers`. The
+    corpus names no speaker, so every clip has a label of its own, `rs-` and a hash of its name."""
     refuse([archive], reazon.HELD, "archives")
-    names = [name for name in texts if int(name[:3], 16) == archive and fits(texts[name])]
+    names = [name for name in texts if int(name[:3], 16) == archive and keep(texts[name])]
     names.sort(key=lambda name: order(seed, name))
     return {name: "rs-" + hashlib.sha256(name.encode()).hexdigest()[:10] for name in names[:count]}
 
