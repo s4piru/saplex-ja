@@ -365,6 +365,29 @@ numbers of training records, into the list for `--data` of `scripts/train_thinke
 an order drawn with the seed, a folder again when its pool is short for its share (`scripts/user_side.py::mix`
 prints it).
 
+## J-CHAT windows (plan v2, B1)
+
+`saplex.cloud.jchat`, run by `scripts/jchat.py` (app `saplex-jchat`, one L4 call per archive, three at a time).
+The corpus is gated on Hugging Face: the owner accepts the terms on `sarulab-speech/J-CHAT` with the account of the
+secret `huggingface`, and the job reads files of the pinned revision inside Modal only. Per archive (a lhotse Shar
+named by `transcribed_jchat/<subset>_train.json`: `cuts.<n>.jsonl.gz` and `recording.<n>.tar`; this layout is read
+from the dataset card, not yet seen) the job cuts every dialogue into windows and keeps, under
+`/data/jchat/windows/<subset>-<n>/` of the private volume `saplex-data`, the files of the windows of stage 1a
+(`train.npz` with Mimi `codes` of 8 codebooks and `ends`, `train.json` with empty sentences), `audio.flac` (16 kHz
+mono, the windows one after the other in the order of `train.npz`) and `meta.json` (show, dialogue and start of every
+window, the counts of what each filter dropped, the revision); `meta.json` is written last, so a part without it is
+cut again after a preemption and a part with it never is.
+
+| Rule | Value |
+|---|---|
+| Window | 5 to 30 s in whole frames of 80 ms, cut at the widest pause of 0.2 s or more (30 dB under the loud steps or within 6 dB of the quiet ones), 0.1 s of the pause kept at each end |
+| Filter `noise` | dB between the loud and the quiet moments under 20 (noise fills the pauses) |
+| Filter `music` | change of the spectral shape between loud moments 0.19 s apart under 0.25 (held notes) |
+| Filter `voices` | under 30% of the loud moments hold one clear period of a voice (overlap, noise, bursts) |
+| Hold-out | `held(show)`: SHA-256 of the show id mod 100; 0 is "dev", 1 is "sealed", the rest train; the show is the recording id of the dialogue; windows of a held-out show go to `/data/jchat/heldout/<split>/<part>/` and `store` raises when a show is in a folder of another split |
+
+The thresholds are first values, tested on made-up audio only; the pilot settles them (`docs/reports/M7-B1-jchat.md`).
+
 ## Manifest and rights register
 
 `saplex.datagen.manifest` has the two rows. Both are records like the three above: one line of JSON per row, the

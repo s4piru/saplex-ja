@@ -1,0 +1,190 @@
+import gzip
+import io
+import json
+import tarfile
+
+import numpy as np
+import pytest
+
+from saplex.cloud import jchat
+
+R = jchat.RATE
+ROOM = np.random.default_rng(0)
+
+
+def word(seconds=1.0, f0=120, seed=0):
+    """A made-up word: a voice whose pitch and vowel move."""
+    n = int(seconds * R)
+    t = np.arange(n) / R
+    f = f0 * (1 + 0.04 * np.sin(2 * np.pi * 2 * t + seed))
+    phase = 2 * np.pi * np.cumsum(f) / R
+    centre = 800 + 700 * np.sin(2 * np.pi * (3 + seed % 3) * t + seed * 1.7)
+    x = sum(np.sin(k * phase) * (np.exp(-(((k * f - centre) / 350) ** 2)) + 0.03 / k) for k in range(1, 30))
+    return 0.1 * x / np.abs(x).max() * np.hanning(n) ** 0.3
+
+
+def speech(words=6, pause=0.5, seed=0):
+    parts = [part for i in range(words) for part in (word(1.0, 120, seed + i), np.zeros(int(pause * R)))]
+    x = np.concatenate(parts)
+    return (x + ROOM.normal(0, 1e-4, len(x))).astype(np.float32)
+
+
+def shows(split, count=1):
+    found = [name for name in map(str, range(10**5)) if jchat.held(name) == split]
+    return found[:count]
+
+
+def test_a_hash_holds_out_one_show_in_a_hundred_for_each_split():
+    names = [f"video-{n}" for n in range(20000)]
+    kept = [jchat.held(name) for name in names]
+    assert all(kept[n] == jchat.held(names[n]) for n in range(50))  # the same answer every time
+    for split in jchat.SPLITS:
+        assert 0.007 < kept.count(split) / len(names) < 0.013
+    assert set(kept) == {None, *jchat.SPLITS}
+
+
+def test_windows_are_whole_frames_of_5_to_30_seconds_that_start_and_end_in_pauses():
+    wave = np.concatenate([speech(seed=n) for n in range(0, 60, 6)])  # 90 s of words, each 1.5 s
+    found = jchat.windows(wave)
+    assert len(found) >= 3
+    for (start, stop), (after, _) in zip(found, [*found[1:], (len(wave), 0)], strict=True):
+        assert jchat.SHORT * R <= stop - start <= jchat.LONG * R and (stop - start) % jchat.FRAME == 0
+        assert stop <= after
+    assert all(np.abs(wave[start : start + 800]).max() < 0.01 for start, _ in found[1:])  # a pause, then the word
+    assert sum(stop - start for start, stop in found) > 0.8 * len(wave)
+
+
+def test_windows_leave_out_what_has_no_pause_and_what_is_too_short():
+    assert jchat.windows(np.concatenate([word(2.0), np.zeros(R)]).astype(np.float32)) == []  # 3 s
+    assert jchat.windows(np.zeros(0, np.float32)) == []
+    run = word(40.0).astype(np.float32)  # 40 s, no pause at all
+    assert jchat.windows(run) == []
+
+
+def test_each_filter_drops_what_it_is_for_and_none_drops_speech():
+    wave = speech()
+    noisy = wave + ROOM.normal(0, 0.05, len(wave)).astype(np.float32)
+    notes = [
+        part
+        for n in range(6)
+        for part in (
+            sum(
+                a * np.sin(2 * np.pi * (220, 277, 330, 440)[n % 4] * m * np.arange(R) / R)
+                for m, a in ((1, 0.1), (1.5, 0.05))
+            ),
+            np.zeros(R // 2),
+        )
+    ]
+    music = (np.concatenate(notes) + ROOM.normal(0, 1e-4, 9 * R)).astype(np.float32)
+    bursts = (ROOM.normal(0, 0.05, len(wave)) * np.convolve(np.abs(wave) > 0.002, np.ones(400) / 400, "same")).astype(
+        np.float32
+    )
+    assert [jchat.dropped(x) for x in (wave, noisy, music, bursts)] == [None, "noise", "music", "voices"]
+
+
+def test_the_archive_gives_each_dialogue_with_its_audio_in_order(tmp_path):
+    cuts = [{"id": name, "recording": {"id": f"show-{name}"}} for name in ("a", "b", "c")]
+    with gzip.open(tmp_path / "cuts.jsonl.gz", "wt", encoding="utf-8") as out:
+        out.writelines(json.dumps(cut) + "\n" for cut in cuts)
+    with tarfile.open(tmp_path / "recording.tar", "w") as tar:
+        for name, kind, content in (
+            ("a", "flac", b"1"),
+            ("a", "json", b"{}"),
+            ("b", "nodata", b""),
+            ("c", "flac", b"3"),
+        ):
+            member = tarfile.TarInfo(f"./{name}.{kind}")
+            member.size = len(content)
+            tar.addfile(member, io.BytesIO(content))
+    found = [(cut["id"], blob) for cut, blob in jchat.dialogues(tmp_path / "cuts.jsonl.gz", tmp_path / "recording.tar")]
+    assert found == [("a", b"1"), ("c", b"3")] and jchat.show(cuts[0]) == "show-a"
+    with tarfile.open(tmp_path / "wrong.tar", "w") as tar:
+        member = tarfile.TarInfo("z.flac")
+        member.size = 1
+        tar.addfile(member, io.BytesIO(b"1"))
+    with pytest.raises(ValueError, match="z where its list has a"):
+        list(jchat.dialogues(tmp_path / "cuts.jsonl.gz", tmp_path / "wrong.tar"))
+
+
+def test_the_listing_names_the_pinned_files_of_every_archive():
+    fields = {"cuts": ["shar/cuts.000000.jsonl.gz"], "recording": ["shar/recording.000000.tar"]}
+    assert jchat.shards(fields) == [
+        (jchat.BASE + "shar/cuts.000000.jsonl.gz", jchat.BASE + "shar/recording.000000.tar")
+    ]
+    assert jchat.REVISION in jchat.BASE and jchat.listing("podcast") == "transcribed_jchat/podcast_train.json"
+
+
+class Sink:
+    """The audio file of a part, as a list of the samples written."""
+
+    def __init__(self, written, path):
+        written[str(path)] = self.samples = []
+
+    def write(self, wave):
+        self.samples.append(len(wave))
+
+    def close(self):
+        pass
+
+
+def cut_part(root, found, written):
+    def encode(waves):
+        return [np.full((len(wave) // jchat.FRAME, 8), len(wave) // jchat.FRAME, np.int16) for wave in waves]
+
+    return jchat.part(root, "podcast-00000", found, encode, lambda path: Sink(written, path), batch=2)
+
+
+def test_a_held_out_show_goes_to_its_own_folder_and_never_into_the_training_windows(tmp_path):
+    dev, sealed, train = shows("dev")[0], shows("sealed")[0], shows(None, 2)
+    wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])  # 72 s, 2 to 4 windows
+    written = {}
+    stats = cut_part(
+        tmp_path,
+        lambda: iter([(train[0], "d1", wave), (dev, "d2", wave), (train[1], "d3", wave), (sealed, "d4", wave)]),
+        written,
+    )
+    assert set(stats["windows"]) == {"train", "dev", "sealed"} and stats["seconds"]["heard"] == 4 * len(wave) / R
+    for folder, expected in (
+        (tmp_path / "windows", set(train)),
+        (tmp_path / "heldout/dev", {dev}),
+        (tmp_path / "heldout/sealed", {sealed}),
+    ):
+        meta = json.loads((folder / "podcast-00000/meta.json").read_text(encoding="utf-8"))
+        assert set(meta["shows"]) == expected and meta["revision"] == jchat.REVISION
+        codes = np.load(folder / "podcast-00000/train.npz")
+        assert codes["codes"].shape == (codes["ends"][-1], 8) and len(meta["shows"]) == len(codes["ends"])
+        assert len(json.loads((folder / "podcast-00000/train.json").read_text(encoding="utf-8"))) == len(codes["ends"])
+        assert sum(written[str(folder / "podcast-00000/audio.flac")]) == codes["ends"][-1] * jchat.FRAME
+
+
+def test_a_finished_part_is_not_cut_again_and_a_started_one_is_cut_from_its_start(tmp_path):
+    wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])
+    train = shows(None)[0]
+    started = tmp_path / "windows/podcast-00000"
+    started.mkdir(parents=True)
+    (started / "audio.flac").write_bytes(b"half")  # of a start that the provider took away: no `meta.json` yet
+    first = cut_part(tmp_path, lambda: iter([(train, "d1", wave)]), {})
+
+    def never():
+        raise AssertionError("the archive was read again")
+
+    assert cut_part(tmp_path, never, {}) == first and first["windows"]["train"] >= 2
+
+
+def test_storing_a_show_in_the_wrong_split_fails(tmp_path):
+    codes = [np.zeros((4, 8), np.int16)]
+    with pytest.raises(ValueError, match="belong to another split"):
+        jchat.store(tmp_path, None, codes, shows("dev"), ["d"], [0.0])
+    with pytest.raises(ValueError, match="belong to another split"):
+        jchat.store(tmp_path, "dev", codes, shows(None), ["d"], [0.0])
+
+
+def test_the_token_goes_to_hugging_face_only(monkeypatch):
+    asked = []
+    monkeypatch.setattr(jchat.reazon, "download", lambda url, dest, token: asked.append((url, token)))
+    jchat.fetch("https://huggingface.co/datasets/x/resolve/r/a.tar", "a", "secret")
+    jchat.fetch("https://cdn.example.org/a.tar", "a", "secret")
+    assert asked == [
+        ("https://huggingface.co/datasets/x/resolve/r/a.tar", "secret"),
+        ("https://cdn.example.org/a.tar", None),
+    ]
