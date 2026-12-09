@@ -416,6 +416,8 @@ and `ends`; `train.json` with the words of the recognizer in each window as its 
 windows one after the other) and `meta.json` (shard, dialogue and start of every window, the counts, the revision,
 `sentences_rule` 2 and `codes_rule` 2; a part without these keys has sentences by the middle of each word and codes
 made through 16 kHz); `meta.json` is written last, so a part without it is cut again after a preemption.
+Parts stored before `sentences_rule` 2 are given its sentences by `jchat.retext` (`scripts/jchat.py::retext`, CPU,
+from the manifests read again; dry unless `--no-dry`), which keeps their old sentences beside them as `train.v1.json`.
 
 | Rule | Value |
 |---|---|

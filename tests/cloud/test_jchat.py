@@ -304,3 +304,23 @@ def test_the_dev_set_spreads_windows_over_the_held_out_parts_with_the_texts_of_t
     soundfile.write(folder / "audio.flac", np.zeros(jchat.FRAME, np.float32), R, format="FLAC", subtype="PCM_24")
     with pytest.raises(ValueError, match="youtube-00999"):
         jchat.dev_set(tmp_path, 100, lambda wave: wave)
+
+
+def test_retext_gives_a_stored_part_the_sentences_by_the_start_of_each_word_and_keeps_the_old_ones(tmp_path):
+    frames = [100, 125]  # windows of 8 s and 10 s, 2 s apart
+    np.savez(tmp_path / "train.npz", codes=np.zeros((sum(frames), 8), np.int16), ends=np.cumsum(frames))
+    old = ["あ", "いうえ"]  # by the middle: the last word of the first window lasts through the pause
+    (tmp_path / "train.json").write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+    meta = {"shows": ["s", "s"], "cuts": ["d1", "d1"], "starts": [1.0, 11.0], "stats": None}
+    (tmp_path / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    said = [(2.0, 0.5, "あ"), (8.0, 6.5, "い"), (10.9, 0.5, "う"), (12.0, 0.5, "え")]  # う: 0.1 s before
+    cut = {"supervisions": [{"start": a, "duration": d, "text": t} for a, d, t in said] + [{"speaker": "x"}]}
+
+    assert jchat.retext(tmp_path, {"d1": cut}, write=False) == (2, ["あい", "うえ"])
+    assert json.loads((tmp_path / "train.json").read_text(encoding="utf-8")) == old  # a dry call writes nothing
+    assert not (tmp_path / "train.v1.json").exists()
+    assert jchat.retext(tmp_path, {"d1": cut}) == (2, ["あい", "うえ"])
+    assert json.loads((tmp_path / "train.json").read_text(encoding="utf-8")) == ["あい", "うえ"]
+    assert json.loads((tmp_path / "train.v1.json").read_text(encoding="utf-8")) == old
+    assert json.loads((tmp_path / "meta.json").read_text(encoding="utf-8")) == meta | {"sentences_rule": 2}
+    assert jchat.retext(tmp_path, {}) == (0, ["あい", "うえ"])
