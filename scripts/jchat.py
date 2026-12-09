@@ -122,3 +122,64 @@ def main(subsets: str = "podcast,youtube", first: int = 0, count: int = 1, minut
             total.update({f"{kind}:{what}": value for what, value in result[kind].items()})
         print(f"{result['archive']}: {result['seconds']:.0f} s, ${result['seconds'] * rate:.2f}")
     print(json.dumps(dict(sorted(total.items()))), f"${spent:.2f}")
+
+
+@app.function(secrets=[secret], timeout=120, retries=0)
+def status_job(urls: list[str]) -> list[int]:
+    """The status of a HEAD request of each of `urls` with the token."""
+    codes = []
+    for url in urls:
+        request = urllib.request.Request(
+            url, method="HEAD", headers={"Authorization": f"Bearer {os.environ['HF_TOKEN']}"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                codes.append(response.status)
+        except urllib.error.HTTPError as error:
+            codes.append(error.code)
+    return codes
+
+
+@app.local_entrypoint()
+def status():
+    from saplex.cloud import jchat
+
+    hub = "https://huggingface.co/datasets/"
+    print(
+        status_job.remote(
+            [
+                jchat.BASE + "filelists/podcast_train.txt",
+                jchat.BASE + "transcribed_jchat/podcast_train.json",
+                hub + "basis-ai/basis-conversations-1500/resolve/main/README.md",
+                "https://huggingface.co/api/datasets/basis-ai/basis-conversations-1500/tree/main",
+            ]
+        )
+    )
+
+
+@app.function(secrets=[secret], timeout=300, retries=0)
+def lists_job() -> dict:
+    """Counts and one sample address of every list of the repository (nothing of the audio is read)."""
+    from saplex.cloud import jchat
+
+    token, found = os.environ["HF_TOKEN"], {}
+    for subset in jchat.SUBSETS:
+        for kind, path in (
+            ("fields", f"transcribed_jchat/{subset}_train.json"),
+            ("urls", f"filelists/{subset}_train.txt"),
+        ):
+            request = urllib.request.Request(jchat.BASE + path, headers={"Authorization": f"Bearer {token}"})
+            with urllib.request.urlopen(request, timeout=120) as response:
+                text = response.read().decode()
+            if kind == "fields":
+                fields = json.loads(text)
+                found[subset + " fields"] = {name: [len(urls), urls[0], urls[-1]] for name, urls in fields.items()}
+            else:
+                urls = text.split()
+                found[subset + " urls"] = [len(urls), urls[0], urls[-1]]
+    return found
+
+
+@app.local_entrypoint()
+def lists():
+    print(json.dumps(lists_job.remote(), indent=1))

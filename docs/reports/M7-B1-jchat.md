@@ -1,7 +1,21 @@
 # M7-B1 J-CHAT: fetching and cutting into windows (first part)
 
-**Status: blocked on the owner. The token of the secret `huggingface` is not on the access list of the dataset, so no
-audio was read and no pilot was run.** Code and tests are done against made-up archives.
+**Status: the gate is accepted and the lists are readable (200). The repository holds only lists of URLs, no audio; the
+pilot is stopped there for a decision (see below).** Code and tests are done against made-up archives.
+
+## Found after the gate (2026-12-08, inside Modal)
+
+| Item | Found |
+|---|---|
+| Lists | `filelists/<subset>_<split>.txt`: addresses of webdataset shards, e.g. `https://s3ds.mdx.jp/jchat/wds/podcast/train/data-00-000000.tar.gz`; podcast train 1,432 shards, youtube train 396 |
+| Shar | `transcribed_jchat/<subset>_train.json` has `cuts`, `features`, `recording`: 4,226 (podcast) and 1,281 (youtube) addresses each, like `https://s3ds.mdx.jp/jchat-transcribed/podcast_train/00000-of-01432/recording.000000.tar` |
+| Where the audio is | not on Hugging Face; on the authors' own storage `s3ds.mdx.jp` (mdx). Nothing was requested from it, and nothing from YouTube or podcast hosts |
+| Basis `basis-ai/basis-conversations-1500` | readable |
+| Still unknown | audio format, rate, manifest fields, show id, archive sizes: they are in the archives on mdx |
+
+Decision for the lead: the code fetches `cuts`/`recording` from mdx with no token (it sends the token to
+huggingface.co only). If the lead allows reading the dataset's own storage, `main` runs the pilot unchanged apart
+from fixing `jchat.show` to the real manifest field.
 
 ## What the owner must do
 
