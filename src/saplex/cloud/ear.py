@@ -55,8 +55,7 @@ def windows(names, hours, seed) -> list[tuple[str, int, int]]:
     raises (`saplex.cloud.jchat.parts`, `configs/eval/heldout.json`)."""
     found = []
     for folder in jchat.parts(jchat.ROOT, names):
-        ends = (np.load(folder / "train.npz")["ends"] * jchat.FRAME).tolist()
-        found += [(str(folder / "audio.flac"), first, last) for first, last in zip([0, *ends[:-1]], ends, strict=True)]
+        found += [(str(folder / "audio.flac"), *one) for one in jchat.stored(folder)]
     kept, left = [], hours * 3600 * jchat.RATE
     for at in np.random.default_rng(seed).permutation(len(found)):
         if left <= 0:
@@ -71,8 +70,7 @@ def watched(root=jchat.ROOT) -> list[tuple[str, int, int]]:
     every checkpoint."""
     found = []
     for file in sorted(Path(root, "heldout", "dev").glob("*/train.npz")):
-        ends = (np.load(file)["ends"] * jchat.FRAME).tolist()
-        found += [(str(file.parent / "audio.flac"), a, b) for a, b in zip([0, *ends[:-1]], ends, strict=True)]
+        found += [(str(file.parent / "audio.flac"), *one) for one in jchat.stored(file.parent)]
     return [found[int(at)] for at in np.linspace(0, len(found) - 1, WATCHED)]
 
 

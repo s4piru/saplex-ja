@@ -65,14 +65,14 @@ def distance(heard, wanted):
     return (heard - wanted).abs().mean() - F.logsigmoid(F.cosine_similarity(heard, wanted, dim=-1)).mean()
 
 
-def compare(encoder, teacher, mel, lengths, k=1):
+def compare(encoder, teacher, mel, lengths):
     """The distance of the student `encoder` from `teacher`, the offline encoder as the thinker calls it, on the
     clips `mel` [B, bins, frames]; `lengths` are the mel frames of each clip, whole chunks."""
     with torch.autocast(mel.device.type, dtype=torch.bfloat16, enabled=mel.is_cuda):
         with torch.no_grad():
             flat = torch.cat([clip[:, :length] for clip, length in zip(mel, lengths, strict=True)], 1)
             wanted = teacher(flat, feature_lens=torch.tensor(lengths, device=mel.device)).last_hidden_state
-        heard = ear.hear(encoder, mel, k)
+        heard = ear.hear(encoder, mel)
     first, rows, frames = 0, [], []
     for row, length in zip(heard, lengths, strict=True):
         rows.append(first + ear.target(length // ear.MEL))
