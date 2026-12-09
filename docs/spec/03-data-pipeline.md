@@ -437,15 +437,20 @@ The 1b of M4-03 learned its 8,952 questions by heart. Its data now is built by `
   such as 日本, are not held. A drawn question that overlaps is drawn again. Voices are those of the training split (`heldout.check`); recorded turns
   come from training speakers only (`saplex.cloud.user_side.speakers`).
 - **Answers.** The frozen thinker's greedy answer (at most 48 tokens) to the text, as `teach` writes it, kept only if it
-  repeats every detail (`fresh.covers`).
-- **Audio.** Questions: designed voices of the training split (Qwen3-TTS, the recognizer must hear every detail),
+  repeats every detail (`fresh.covers`): a number or a time must stand as that number with its counter, in kanji or
+  in digits (17箱 is not in 77箱 or 117箱, 3時 not in 13時 or 3時半; the bare numeral does not count; 4,200円 is
+  4200円).
+- **Audio.** Questions: designed voices of the training split (Qwen3-TTS, the recognizer must hear every detail:
+  `fresh.heard`, a number or a time as in the answers, a name also by its kana reading; `regate --run <run>` gates the
+  clips of a stored run again and the next `build --run` with the options of its first call packs them anew),
   plain or through a chain of `[processed]`, per the shares of `[mix]` (real 0.45, processed 0.30, plain 0.25 of the
   utterances; the build aims at `--real 0.30`). Recorded turns: Common Voice (speakers take up to the smallest cap of
   `user_side.CAPS` that gives the clips wanted) and ReazonSpeech (`--archives`, in turn) sentences with a detail
   (`real_sets.details`; `fetch --detail`), the answer to the transcript, a chain of `[real]`. The fetched clips stay
   on the private volume (`user-side/<run>`): `--clips <run>` builds from them without a download. 0.3 s of silence stand
   before and behind each utterance. A text used again (`--times`) has another voice and another chain every time.
-- **Folders.** `train-NNN` and `dev-NNN` (2% of the units, same voices) of at most 2,000 utterances below
+- **Folders.** `train-NNN` and `dev-NNN` (2% of the units, same voices; a recorded turn's split is drawn from its text, so a sentence read by several
+  speakers lands in one split) of at most 2,000 utterances below
   `M7-B4/<run>/`: `train.npz`, `train.json`, `answers.json` as `teach` writes them, and `meta.json` (id, text, source,
   kind, voice, chain, details, pair, frame, topic, split, use). Stage 1b names the folders in `--data`.
 
