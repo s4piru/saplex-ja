@@ -236,7 +236,9 @@ without its LoRA, behind the thinker's own offline ear, writing an answer to a u
 its own: `twin` is the thinker's tree again with the frozen layers in the place of the LoRA wrappers, and `Head`
 keeps a cache (2,048 tokens, the persona read once) and a compiled token step on it. `Head.answer(wave)` is a
 generator that names each slice before doing it: `mel` (the features, on the host), `hear` (one 8 s window of the
-ear), `read` (12 layers over the turn), `step` (one token); closing it stops the answer. `fill(job, kind, due,
+ear), `read` (12 layers over the turn), `step` (one token); closing it stops the answer. An answer is cut to what
+the 2,048 slots hold behind the persona and the turn (about 13 tokens a second of turn), and a turn that does not
+fit (from about 150 s) gets none. `fill(job, kind, due,
 costs)` runs slices on the mouth's GPU thread between two steps and starts one only if its budget ends before the
 next step is due (`budgets`: 1.25 times the 99th percentile measured). The mouth's outputs do not change, its step
 p99 stays under 56 ms, and the head writes 12 to 24 tokens/s (`docs/reports/M7-A6-co-location.md`,

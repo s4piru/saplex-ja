@@ -173,6 +173,7 @@ class Head:
         host (`mel`), the ear (`hear`), the turn into the cache (`read`), then a token a slice (`step`; without
         the graph, a token is slices `part`), the most likely one each time, until the end of the turn or for
         `most` tokens. The ids are in `written` as they come. Closing the generator ends the answer where it is.
+        The answer is cut to what the SLOTS of the cache hold behind the turn; a turn that does not fit gets none.
 
         No slice leaves the thread without gradients: each switches them off for its own work alone."""
         import torch
@@ -188,6 +189,9 @@ class Head:
         audio = "<|audio_start|>" + "<|audio_pad|>" * len(heard) + "<|audio_end|>"
         turn = japanese.chat_prompt("", audio).partition("<|im_end|>\n")[2]
         ids = torch.tensor([self.tok(turn)["input_ids"]], device=self.device)
+        most = min(most, SLOTS - self.prefix - ids.shape[1])
+        if most < 1:
+            return
         with torch.no_grad():
             vectors = text.embed_tokens(ids)
             vectors[ids == japanese.AUDIO] = heard.to(vectors.dtype)  # raises unless the counts agree

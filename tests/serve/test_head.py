@@ -221,3 +221,17 @@ def test_an_answer_between_steps_or_after_a_stopped_one_is_the_answer_alone(thin
     while kind is not None:  # a slice of 10 ms a frame: a second one would end after the 25 ms
         kind, frames = head.fill(job, kind, clock() + 0.025, dict.fromkeys(head.KINDS, 0.01), clock), frames + 1
     assert one.written == alone and frames == 26
+
+
+@pytest.mark.torch
+def test_an_answer_is_cut_to_the_slots_of_the_cache_and_a_turn_that_does_not_fit_gets_none(thinker):
+    _, _, one = thinker
+    wave = turn(5.0, 2)
+    list(one.answer(wave, 12))
+    alone = list(one.written)
+    assert list(one.answer(turn(165.0, 4), 12)) == ["mel"] + ["hear"] * 21  # 2,166 tokens behind the 17 of the persona
+    assert one.written == [] and one.cache.get_seq_length() == one.prefix
+    list(one.answer(turn(154.0, 4), 12))  # 2,023 tokens: 8 slots are left
+    assert len(one.written) == 8 and one.cache.get_seq_length() == head.SLOTS - 1
+    list(one.answer(wave, 12))
+    assert one.written == alone
