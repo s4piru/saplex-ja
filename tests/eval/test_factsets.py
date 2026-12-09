@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 
 from saplex.datagen import tts
-from saplex.eval import sets
+from saplex.eval import factsets as sets
+from saplex.eval.native import right
 from saplex.text.canon import fold
 from saplex.text.kana import count_morae, to_kana
 
@@ -59,9 +60,9 @@ def test_a_fact_is_stated_once_and_asked_for_at_its_distance(split):
         # The clip that states the fact has its key, the key has the first way of the answer, and nothing after
         # the fact gives the answer away.
         assert fact["key"] in texts[0] and fact["answer"][0] in fact["key"], fact
-        assert sets.right(texts[0], fact["answer"]) and sets.carries(texts[0], fact["answer"])
-        assert not any(sets.right(text, fact["answer"]) for text in texts[1:]), fact
-        assert not sets.right(texts[0].partition("。")[2], fact["answer"]), fact
+        assert right(texts[0], fact["answer"]) and sets.carries(texts[0], fact["answer"])
+        assert not any(right(text, fact["answer"]) for text in texts[1:]), fact
+        assert not right(texts[0].partition("。")[2], fact["answer"]), fact
 
 
 def test_no_text_no_name_and_no_number_is_in_both_splits_or_twice_in_the_fact_test():
@@ -111,8 +112,8 @@ def test_overlap_names_what_a_training_text_shares_with_the_fact_test():
 
 def test_right_and_carries_find_a_fact_in_the_ways_it_is_written():
     answer = ["二十三", "23", "にじゅうさん"]
-    assert sets.right("参加者は２３人でしたね。", answer) and sets.right("にじゅうさん人です。", answer)
-    assert not sets.right("参加者は二十人でしたね。", answer)
+    assert right("参加者は２３人でしたね。", answer) and right("にじゅうさん人です。", answer)
+    assert not right("参加者は二十人でしたね。", answer)
     assert sets.carries("来週の発表会の参加者は23人になりました。", answer)
     assert not sets.carries("来週の発表会の参加者は二十人になりました。", answer)
     assert sets.carries("新しい上司は山元さんという人です。", ["山本", "やまもと"])  # the recognizer's kanji

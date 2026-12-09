@@ -6,8 +6,7 @@ interrupts it) and `monologues.json` (E2: monologues, clause by clause), each wi
 `plan` turns them into the sets that `scripts/build_sets.py` has spoken, `rows` names the clips of a set,
 `problems` is the gate of a clip (`carries`: a clip that states a fact must be heard to state it), and `store`
 writes a set in the stored format. `marks` and `overlap` say
-what a training text shares with fact test v2 (stage B4 checks every question of a data build), and `right` is
-how an answer to a fact is scored.
+what a training text shares with fact test v2 (stage B4 checks every question of a data build).
 """
 
 import json
@@ -132,13 +131,6 @@ def shares(cells, count) -> list[list]:
     for cell in sorted(cells, key=lambda cell: -sum(row["morae"] for row in cell["rows"])):
         min(parts, key=lambda part: sum(row["morae"] for one in part for row in one["rows"])).append(cell)
     return parts
-
-
-def right(said, answer) -> bool:
-    """Whether the agent's text `said` answers a check of fact test v2: it has one of the ways `answer` in which
-    the fact is written, both in the spelling of `saplex.text.canon.fold`."""
-    said = fold(said)
-    return any(fold(way) in said for way in answer)
 
 
 def trimmed(pcm) -> np.ndarray:

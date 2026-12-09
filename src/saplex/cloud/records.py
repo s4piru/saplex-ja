@@ -10,6 +10,8 @@ user one after the other, are one turn of the user; a record of stage 4b has bac
 (`saplex.datagen.backchannel`) and is composed `variants` times.
 """
 
+import json
+
 import numpy as np
 
 from saplex.align.mapping import token_onsets
@@ -109,18 +111,28 @@ def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
     return kept
 
 
-def record(name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",), bank=None) -> dict:
+def record(
+    name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",), bank=None, recorded=None, line=None
+) -> dict:
     """The record `name` of a dialogue with the turns `said`, as `saplex.datagen.shards` takes it. `voices` are
     the ids of the agent's and of the user's voice, whose number gives the split; `step` is a new stream of the
     codec, `pack(user, agent)` the bytes of `audio.flac`, `gen` the revisions for `DialogueMeta.gen`, `stage` the
     stages that train on the record: a record of stage 4a or 4b has the room tone of that stage. `bank` are the
     backchannels that `compose` may lay. A record of the split `train` in a held-out voice raises
-    (`saplex.datagen.heldout`)."""
-    part = split(voices[1])
-    if part == "train":
+    (`saplex.datagen.heldout`).
+
+    A user who is a recorded speaker has a label and no designed voice: `recorded` is then the split of the
+    record and the row of the rights register for the recording. `line(wave, events)` gives the user's channel
+    as the codec and `audio.flac` get it, and what was done to it, which `gen` keeps under `user_side`
+    (`saplex.datagen.augment`)."""
+    part = recorded[0] if recorded else split(voices[1])
+    if part == "train" and not recorded:
         heldout.check([voices[1]])
     tone = f"stage{stage[0]}" if f"stage{stage[0]}" in cfg["room_tone_dbfs"] else "stage3b"
-    line = compose(said, np.random.default_rng(seed), cfg, spec, tone, bank)
+    line, change = compose(said, np.random.default_rng(seed), cfg, spec, tone, bank), line
+    if change:
+        line.user, chain = change(line.user, line.events)
+        gen = gen | {"user_side": json.dumps(chain)}
     user, agent = encode(step, line.user, line.agent)
     meta = DialogueMeta(
         id=name,
@@ -135,7 +147,7 @@ def record(name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",), 
         events=line.events,
         heard_tokens=line.heard,
         gen=gen,
-        rights_id=RIGHTS,
+        rights_id=recorded[1] if recorded else RIGHTS,
     )
     arrays = {"user_codes": user, "agent_codes": agent, "fed": line.fed, "label": line.label, "cls": line.cls}
     return {"meta": meta, "audio": pack(line.user, line.agent)} | arrays

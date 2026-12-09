@@ -48,6 +48,9 @@ moshi = ["torch>=2.7,<2.9", "moshi==0.2.13", "safetensors>=0.4,<0.8"]
 serve = ["uvicorn>=0.38,<1", "websockets>=15,<17", "psycopg[binary]>=3.2,<4"]
 # What scripts/check_live.py imports to drive the page in headless Chromium (task M6-08). Not in `make setup`.
 browser = ["playwright>=1.65,<2"]
+# What the pilot job of scripts/native_facts.py installs to speak made-up items in the voice of Open JTalk (task
+# M7-A7); built from its source, so the image adds build-essential and cmake. Not in `make setup`.
+openjtalk = ["pyopenjtalk==0.4.1", "soxr==1.2.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

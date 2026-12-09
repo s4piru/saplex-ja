@@ -78,6 +78,15 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
   the page of `web/site` runs in headless Chromium with a fake microphone, through a gateway on the loopback
   interface. Both are scored from the debug recording of the worker, which has what the engine heard.
 
+Native mode (`saplex.eval.native`, `scripts/native_facts.py::main`, since M7-A7; gate 1 of plan v2): the frozen
+thinker with its own audio encoder and no LoRA holds a stored set of kind `facts` turn by turn. The served persona
+is the system message, every clip (resampled to 16 kHz) is a user turn of audio, and the greedy reply of at most
+128 tokens is the assistant turn behind it, up to the clip that the check names. The reply to that clip is right
+if it contains one accepted spelling, both folded by `saplex.text.canon.fold`. A set of kind `cer` is transcribed
+with the prompt of the model card and scored by `saplex.text.cer`. One container loads the model once for all
+sets given; `/runs/M7-A7/<run id>/result.json` has one row per item under the id of the item, which pairs it with
+the engine's row. A set of split `sealed` is refused unless `--gate 3` or `--gate 4` is given.
+
 Sets: recordings, scripts and voice families are assigned from the start to training, development or the
 sealed final set. Development gates and release gates are separate. The sealed set is opened only after
 thresholds, the candidate revision and the order of comparisons are fixed; items exposed by a change move to

@@ -313,6 +313,58 @@ The user voices take the dialogues in the order of the registry and begin again 
 the user voice gives the split (`voices.split`): below `u180` train, `u180` to `u189` dev, `u190` and above sealed,
 which are 157, 10 and 33 of the 200 voices (`docs/decisions/0039-splits-as-built.md`). A record without a user's speech has the voice that its number gives it, for its split alone.
 
+## User side (plan v2, A3)
+
+Every user voice of the sets above is one generator on a clean line. A build of stages 1b to 4b (and the head
+data) reads three pools, at the shares of `[mix]` in `configs/data/user_side.toml` (real 0.45, processed 0.30,
+plain 0.25; starting values, settled in C1):
+
+| Pool | What it is | Made by |
+|---|---|---|
+| plain | a synthetic record as the sets above make it | `scripts/tts_bakeoff.py::records` |
+| processed | a synthetic training record whose user channel went through a drawn chain and was encoded again; labels, agent codes, events and split are those of the record | `scripts/user_side.py::process` |
+| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT plugs in at `saplex.cloud.user_side.RIGHTS`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch`, `::reply`, `::real` |
+
+`saplex.datagen.augment` has the steps. Each keeps the length of the channel and the place of every sound (tests:
+within 12 ms), so the frames keep their labels. A chain has them in this order, each with the probability and
+the range of its table (`[processed]`, `[real]`):
+
+| Step | What it does | Range |
+|---|---|---|
+| `voice` | pitch and vocal tract (formants), each without the other and without a change of duration: phase vocoder, resampling, cepstral envelope | -2 to +2 semitones, 0.92 to 1.08 (synthetic voices only) |
+| `level` | the speech (frames within 30 dB of the loudest) at a drawn level; peaks above full scale clip | -35 to -10 dBFS, in every chain |
+| `silence` | digital silence outside the user's speech (0.1 s around it stay) | - |
+| `tone` | a room tone more (`timeline.room_tone`) | -75 to -55 dBFS |
+| `gate` | what a noise suppressor leaves: a spectral gate on the noise floor of every frequency | at most 12 to 30 dB down |
+| `band` | band limit without a shift in time | telephone 300 to 3,400 Hz, 4, 7 or 8 kHz |
+| `opus` | a round trip through Opus (ffmpeg, libopus, `voip`) | 12 to 32 kbit/s |
+
+`augment.process(wave, spans, seed, table)` draws the chain (`draw`) and applies it (`apply`); the chain is kept as
+JSON in `meta.gen["user_side"]`, and a processed record names its source run in `meta.gen["source"]`.
+`meta.noise_dbfs` stays the level of the tone as composed. `augment.speed` changes the length of a clip: it is
+applied to a recorded clip before its timeline is composed (`[real]`: 30% of the clips, 0.9 to 1.1), never to a
+record; its rates stand first in the chain.
+
+Real speech. `fetch` keeps a clip if its sentence is 8 to 60 characters of the scripts' character set, its
+speech lasts 1.5 to 12 s by the forced aligner, and Qwen3-ASR hears the sentence (kana CER <= 0.20). The clip is
+stored cut to its speech (0.15 s around it) at -23 dBFS on the private data volume, `user-side/<run id>/clips/`,
+with `clips.json` (`file`, `source`, `voice`, `text`, `speech`). `voice` is an opaque label: `cv-` and the place of
+the speaker in an order drawn with the seed, or `rs-` and a hash of the clip's name (ReazonSpeech names no
+speaker: a clip is a voice of its own and enters single turns only). `reply` has the frozen thinker answer
+every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<run id>`, single turns for stages
+1b, 2 and 3a, and `<run id>-3b`, dialogues of one speaker each out of 3 to 6 of those exchanges, with the gaps of
+"Timeline rules" and no new synthesis (`saplex.datagen.user_side.dialogues`). Every record is `train`, has the
+label as `user_voice` and the row of its source as `rights_id`.
+
+The leak rule (`saplex.datagen.user_side.refuse`) fails a build that would take anything of an evaluation voice:
+a processed record must be `train` and of a voice below `u180`; no Common Voice speaker of `test.tsv` or
+`dev.tsv` is chosen; no ReazonSpeech archive of `saplex.cloud.user_side.HELD_ARCHIVES` is read.
+
+`saplex.datagen.user_side.mix(pools, shares, seed, size)` turns the folders of the three pools, with their
+numbers of training records, into the list for `--data` of `scripts/train_thinker.py::train`: whole folders in
+an order drawn with the seed, a folder again when its pool is short for its share (`scripts/user_side.py::mix`
+prints it).
+
 ## Manifest and rights register
 
 `saplex.datagen.manifest` has the two rows. Both are records like the three above: one line of JSON per row, the

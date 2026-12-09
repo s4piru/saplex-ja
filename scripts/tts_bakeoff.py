@@ -97,7 +97,8 @@ def image(*packages):
         .env(
             {"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK}
         )  # no job asks the hub for anything
-        .add_local_python_source("saplex", "replay")
+        # This file too: scripts/user_side.py includes the app, and its jobs then import it by name.
+        .add_local_python_source("saplex", "replay", "tts_bakeoff")
         .add_local_file(LOCK, "/root/locks/models.json")
         .add_local_file(CONFIGS / "data" / "timeline.toml", "/root/timeline.toml")
         .add_local_file(CONFIGS / "eval" / "heldout.json", "/configs/eval/heldout.json")  # the leak check

@@ -388,6 +388,22 @@ def test_run_seeds_every_call_and_samples_the_thinker_as_the_plan_says(tmp_path,
     }
     third = (tmp_path / "run2" / "scripts" / "run2-0000.jsonl").read_text(encoding="utf-8").splitlines()[2]
     assert json.loads(third)["kind"] == "monologue"
+    # A run for recorded clips: the user's sentences are given, and the simulator writes none.
+    generated.clear()
+    (tmp_path / "run3").mkdir()
+    run = (tmp_path / "run3", lambda: None, time.time() + 60, "lock", PERSONA, "abc1234", 0, 5, False)
+    result = textgen.run(*run, said=["きのうは雨でした。", "あしたは晴れますか？"])
+    assert {step for step, _, _ in generated} == {"agent"}
+    assert result["counts"] == {"user": {}, "agent": {"kept": 2}} and result["dialogues"]["finished"] == 2
+    first, second = (
+        [json.loads(line) for line in (tmp_path / "run3" / "scripts" / f"run3-000{n}.jsonl").read_text().splitlines()]
+        for n in (0, 1)
+    )
+    assert [(turn["role"], turn["kind"], turn["reading"]) for turn in first] == [
+        ("user", "statement", ""),
+        ("agent", "statement", first[1]["reading"]),
+    ]
+    assert first[0]["display"] == "きのうは雨でした。" and first[1]["token_ids"] and second[0]["kind"] == "question"
 
 
 def test_save_writes_the_finished_scripts_one_utterance_a_line(tmp_path):
