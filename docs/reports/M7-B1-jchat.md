@@ -46,33 +46,9 @@ An L4 container reads, cuts and encodes 2 h in 55 to 95 s, with 15 to 25 s of st
 Per hour of audio read: $0.011. For 1,000 h: about $11 and 11 L4 container-hours; at 3 containers 4 h of wall time
 (1,000 h are 90 archives of 11 h, read in full). Codes are 0.7 MB per hour; the FLAC size was not measured.
 
-## cer-jchat-dev under sentence rule 2 (2026-12-09)
-
-`scripts/jchat.py::devtexts` (a CPU job, under $0.01) gave `/data/sets/cer-jchat-dev/index.json` the rule-2 texts of its
-270 windows; the old index is `index.v1.json` beside it, no clip changed. 117 texts changed; 2 windows have no character
-now (`unscored`): 268 are scored (18,313 characters), in 122 dialogues (77 of one window, the longest of 19). Kept
-transcripts scored again, no GPU; second less first in points with the 95% interval:
-
-| Pair | Old texts, clips alone | Rule 2, clips alone | Rule 2, dialogues together |
-|---|---|---|---|
-| 1a pack 250 less step 0 | +2.94 [+0.07, +6.39] | +2.87 [-0.03, +6.07] | +2.87 [-0.03, +6.66] |
-| 1a pack 500 less step 0 | +3.66 [+0.28, +7.73] | +3.59 [+0.25, +7.45] | +3.59 [+0.16, +8.31] |
-| 1a pack 750 less step 0 | +1.68 [-0.66, +4.28] | +1.77 [-0.55, +4.23] | +1.77 [-0.29, +4.19] |
-| 1a pack 1,000 less step 0 | +3.67 [+0.65, +7.44] | +3.76 [+0.69, +7.17] | +3.76 [+0.91, +7.83] |
-| student after less Mimi arm at 12,000 | -27.76 [-31.70, -23.93] | -28.57 [-32.68, -24.82] | -28.57 [-32.70, -24.52] |
-| student after less Mimi arm at 16,000 | -29.63 [-34.18, -25.65] | -29.90 [-34.23, -26.24] | -29.90 [-34.42, -25.69] |
-| student after less offline | -0.43 [-2.65, +1.50] | -0.46 [-2.47, +1.48] | -0.46 [-3.05, +1.53] |
-
-- Rows: step 0 `M7-B6/20261209T164212Z/clip`, packs `M7-B11/20261209T181846Z/hear/model-<step>/clip`, the student
-  `M7-B5/20261209T151016Z/{after,offline}`, arms `M7-B2/20261209T083402Z/measure-<step>.json`. Column 1: as reported.
-- CER under rule 2 (%): step 0 28.48; packs 31.35, 32.08, 30.25, 32.24; student after 28.52; offline 28.98; arms 57.09,
-  58.42. Dialogues drawn together make the intervals 0.94 to 1.16 times as wide, not the 1.2 to 1.4 estimated before.
-- The third column, for any two runs: `modal run scripts/streaming_ear.py::shift --rows
-  M7-B11/20261209T181846Z/hear/model-000750/clip --against M7-B6/20261209T164212Z/clip --sets cer-jchat-dev`.
-- The 90 windows of podcast-00018, whose `audio.flac` is longer than its codes, match their texts (offline encoder 17.7%
-  on them, 37.6% on the 178 of youtube-00341). Its re-cut is still open and needs `devset` again.
-
 ## Not done
 
 A listening or recognizer check of the windows; shows (the corpus has none: a show may cross two shards, and the
 held-out unit is a shard of about 3,000 dialogues); the speaker overlap of the diarizer turns as a filter.
+
+The stored set `cer-jchat-dev` under sentence rule 2 and what is scored against it: `M7-B1-jchat-dev.md`.
