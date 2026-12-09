@@ -41,7 +41,7 @@ talker:
 frontend:
   floor_bands: [[-78.0, -63.0, 1.0]]
   mimi_ring_capacity: 250
-  mimi_cuda_graph: false
+  mimi_cuda_graph: true
 session:
   cap_frames: 2250
   seed: 0

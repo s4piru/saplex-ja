@@ -2,13 +2,16 @@
 
 `open` needs the authors' package `duplexaudio` (third_party/awaken, in its own environment), a GPU and the files
 that the profile names. Their package, torch and moshi are imported inside the functions, so that the serving stack
-imports without them. Their code is not changed: `open` puts two things of ours in the place of theirs.
+imports without them. Their code is not changed: `open` puts things of ours in the place of theirs.
 
 - The talker: our candidate with the trained parts of the profile's `talker.ckpt`, in the place of their loader.
   Their `StreamingTalker` steps it behind the voice prompt of the profile, the prefix it was trained behind.
 - The state machine of the thinker: theirs under the content mask (`Mask`, design-plan 4.4), for as long as the
-  engine is open. Their runner and their thinker engine run as they are: the thinker is full-duplex (stage 3a or
-  later), reads the user's frame and its own token at every frame and takes the floor by itself.
+  engine is open. The thinker is full-duplex (stage 3a or later): it reads the user's frame and its own token at
+  every frame and takes the floor by itself.
+- The step: the tick of their session, the step of their runner and the state machine are ours, with the same
+  outputs for less work of the host (`saplex.serve.engines.paper_step`); their codec and their talker step as
+  they are.
 """
 
 import gc
@@ -21,12 +24,15 @@ from pathlib import Path
 import numpy as np
 
 from saplex.serve import recordings
+from saplex.serve.engines import paper_step
 from saplex.serve.engines.base import StepOut
 from saplex.serve.relay import MIC_PEAK
 from saplex.text import mask
 
 NAME = "saplex-ja"  # of the engine and of every conversation: the authors' seeds come from it and the seed of `start`
 DRY = 25  # frames of the conversation that `open` runs before the engine is ready
+PARTS = ("tick", "machine", "step")  # of a step, those of `saplex.serve.engines.paper_step`: ours unless `tune` says
+BARE = "bare"  # for `start`: the trained parts of the profile's thinker without their LoRA
 KINDS = {"pad": "none"}  # the kind of the authors' session that the engine interface names otherwise
 MOSHI = "llm-jp/llm-jp-moshi-v1"
 QWEN = ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "model-00001-of-00015.safetensors")  # the shard with the embedding table
@@ -144,14 +150,17 @@ def watched(apply, seen, rows):
 
 
 def duplex(base, tokens, seen=None):
-    """The authors' `ThinkerRunner` (`base`) with their state machine under the content mask, as a class. `tokens`
+    """The authors' `ThinkerRunner` (`base`) with the state machine under the content mask, as a class. `tokens`
     are the bytes of the vocabulary. From `load` on, the function `apply_state_machine` that their thinker engine
     calls is ours; `unmasked` is theirs, which `PaperJaEngine.close` puts back, and `content` is the mask. With a
-    list `seen` every frame is noted there (`watched`).
+    list `seen` every frame is noted there (`watched`). `ours` are the parts of PARTS that are ours: without
+    "machine" the state machine is theirs under `masked` and `nudged`, without "step" the step is theirs.
     """
     from duplexaudio.inference.thinker import engine
 
     class Duplex(base):
+        ours = PARTS
+
         def load(self, ckpt):
             import torch
 
@@ -159,12 +168,16 @@ def duplex(base, tokens, seen=None):
             spec = loaded.spec
             self.content = Mask(tokens, spec.sil_start_id, spec.pause_ids, spec.vocab, self.dev)
             self.unmasked, self.ear = engine.apply_state_machine, Ear()
-            apply = nudged(masked(self.unmasked, self.content), self.ear)
+            machines = [nudged(masked(self.unmasked, self.content), self.ear)]
+            machines.append(paper_step.machine(self.content, self.ear, spec, self.dev))
             if seen is not None:
-                rows = [spec.sil_start_id, spec.sil_end_id, spec.pad_id, *spec.pause_ids]
-                apply = watched(apply, seen, torch.tensor(rows, device=self.dev))
-            engine.apply_state_machine = apply
+                rows = torch.tensor([spec.sil_start_id, spec.sil_end_id, spec.pad_id, *spec.pause_ids], device=self.dev)
+                machines = [watched(apply, seen, rows) for apply in machines]
+            engine.apply_state_machine = lambda **given: machines["machine" in self.ours](**given)
             return loaded
+
+        def step(self, codes):
+            return paper_step.think(self, codes) if "step" in self.ours and self.eng._ct else super().step(codes)
 
         def begin(self, name, seed):
             self.content.reset()
@@ -198,6 +211,7 @@ class PaperJaEngine:
         self.record = None  # set behind the conversation of `open`, which is not kept
         self._record = record
         self._session, self._seen = None, [] if watch else None
+        self._deltas, self._sets = None, {}  # the trained parts of the thinker that are in place; those read so far
 
     def open(self) -> None:
         from duplexaudio.inference.talker import load
@@ -244,6 +258,7 @@ class PaperJaEngine:
     def _finish(self, reason):
         """End the conversation, if there is one; returns what the authors' session noted of it. A session that
         records writes its files here, and the frame log goes beside them."""
+        gc.enable()
         session, self._session = self._session, None
         if session is None:
             return None
@@ -260,12 +275,12 @@ class PaperJaEngine:
         self._finish("end")
         return {"floor": floor}
 
-    def tune(self, floor=True, mask=True, nudge=Ear.bias, after=Ear.AFTER, **decode) -> None:
+    def tune(self, floor=True, mask=True, nudge=Ear.bias, after=Ear.AFTER, ours=PARTS, **decode) -> None:
         """For a comparison, from the next conversation on: the profile as it was loaded, without its room tone
         (`floor` False), without the content mask (`mask` False), with another bias `nudge` on SE where the user
-        has just ended a turn, or `after` other quiet frames behind it (`Ear`), with other values of its decoding
-        (`se_bias=2.0`). The authors' engine reads these for every conversation, so one open engine measures them
-        all."""
+        has just ended a turn, or `after` other quiet frames behind it (`Ear`), with the authors' code for the
+        parts of the step that `ours` leaves out (PARTS), with other values of its decoding (`se_bias=2.0`). The
+        authors' engine reads these for every conversation, so one open engine measures them all."""
         from duplexaudio.serving.realtime.profile import with_overrides
 
         changes = {"thinker.decode": self._loaded.thinker.decode | decode}
@@ -273,24 +288,50 @@ class PaperJaEngine:
         self._engine.prof = with_overrides(self._loaded, **changes)
         self._engine.thinker.p, self._engine.thinker.content.on = self._engine.prof.thinker, mask
         self._engine.thinker.ear.bias, self._engine.thinker.ear.AFTER = nudge, after
+        self._engine.thinker.ours = ours
 
-    def start(self, seed: int) -> None:
-        """A new conversation: the authors' engine prefills the prompt again and resets both models and the codec."""
+    def _swap(self, deltas):
+        """Copy the trained parts `deltas` of a thinker over those in place (`start`), on the thread of the GPU.
+        A set is read once and stays on the device; the one of the profile is read with the first other one."""
+        import torch
+
+        for name in (None, deltas):
+            if name not in self._sets and name != BARE:
+                file = self._loaded.thinker.ckpt if name is None else name
+                self._sets[name] = torch.load(file, map_location=self._engine.device)
+        if deltas == BARE and BARE not in self._sets:
+            parts = self._sets[None].items()
+            self._sets[BARE] = {key: torch.zeros_like(part) if key.startswith("lora.") else part for key, part in parts}
+        self._engine.thinker.eng.swap_deltas(self._sets[deltas])
+        self._deltas = deltas
+
+    def start(self, seed: int, deltas=None) -> None:
+        """A new conversation: the authors' engine prefills the prompt again and resets both models and the codec.
+
+        `deltas` are the trained parts of the thinker that it runs on: None, those of the profile; BARE, those
+        without their LoRA, the attention of the base model; or the file of another checkpoint of the trainer, with
+        a LoRA of the same modules and of no higher rank. Others than those of the conversation before are copied
+        in place first (the authors' `swap_deltas`): the base weights and the compiled graph stay as they are.
+        The garbage collector rests until the conversation ends."""
         self._finish("start")
+        if deltas != self._deltas:
+            self._engine.run(self._swap, deltas)
         kept = Path(self.record, recordings.folder(time.time(), seed)) if self.record else None
         new = self._engine.new_session
         self._session = self._engine.run(new, NAME, seed, record=kept is not None, rec_dir=kept)
         self._open, self.frames = b"", []
         if self._seen is not None:
             del self._seen[:]
+        gc.disable()
 
     def step(self, pcm: np.ndarray) -> StepOut:
         n = self.frame_samples
         if pcm.shape != (n,):
             raise ValueError(f"expected a frame of {n} samples, got an array of shape {pcm.shape}")
-        ear = self._engine.thinker.ear
+        session, thinker = self._session, self._engine.thinker
+        ear = thinker.ear
         ear.loud, ear.due = bool(np.abs(pcm).max() > MIC_PEAK), False
-        out = self._engine.run(self._session.tick, pcm)
+        out = self._engine.run(*(paper_step.tick, session) if "tick" in thinker.ours else (session.tick,), pcm)
         if self._seen is not None:
             seen = self._seen or [True, None, None, None, None, None]
             self.frames.append([out.kind, out.sampled, *seen, int(ear.due)])

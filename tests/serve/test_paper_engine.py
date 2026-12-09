@@ -161,6 +161,15 @@ class Session:
         return {"frames": self.frames, "arm": {"prompt_len": 3}, "sid": "left out"}
 
 
+def place(monkeypatch, **modules):
+    """Put `modules` in the place of those of the authors' package `duplexaudio.serving.realtime`, for a test."""
+    import duplexaudio.serving.realtime as package
+
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, f"{package.__name__}.{name}", module)
+        monkeypatch.setattr(package, name, module, raising=False)  # where a module that was imported before is found
+
+
 def authors(monkeypatch, torch):
     """Stand-ins for the modules of the authors' runtime that `open` imports; returns the engine it will build."""
     from duplexaudio.inference.thinker import engine as machine
@@ -177,7 +186,7 @@ def authors(monkeypatch, torch):
             return call(*args, **more)
 
         def load(self):  # what the authors' engine finds in the place of its loader, its table and its runner
-            self.thinker = types.SimpleNamespace(unmasked=machine.apply_state_machine, ear=paper_ja.Ear())
+            self.thinker = types.SimpleNamespace(unmasked=machine.apply_state_machine, ear=paper_ja.Ear(), ours=())
             self.calls.append(("load", load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner.__name__))
 
         def new_session(self, name, seed, record, rec_dir):
@@ -194,8 +203,7 @@ def authors(monkeypatch, torch):
     profile.load_profile = lambda path: types.SimpleNamespace(path=path, talker=types.SimpleNamespace(ckpt="talker.st"))
     for name, module in {"inference.talker.load": load, "serving.realtime.profile": profile}.items():
         monkeypatch.setitem(sys.modules, f"duplexaudio.{name}", module)
-    for name, module in {"engine": engine, "thinker": thinker}.items():
-        monkeypatch.setitem(sys.modules, f"duplexaudio.serving.realtime.{name}", module)
+    place(monkeypatch, engine=engine, thinker=thinker)
     return made, (load, engine, thinker)
 
 
@@ -432,3 +440,253 @@ def test_pack_writes_the_files_that_a_profile_names(tmp_path, torch):
     assert persona == "<|im_start|>system\nサプです。<|im_end|>\n"
     assert np.load(out / names[5]).shape == (3, 8) and np.load(out / names[6]).tolist() == [7, 8, 9]
     assert json.loads((out / names[3]).read_text()) == table
+
+
+# The authors' own runner, thinker engine, checkpoint loader, session and state machine around a thinker of two
+# layers, for our step and for the swap of the trained parts. The trained rows are the last of its table, as theirs.
+HIDDEN, CODES = 8, 2048
+DECODING = {"temperature": 0.0, "silence_temperature": 0.0, "speech_temperature": 0.2, "ss_bias": 0.0, "se_bias": 0.0}
+DECODING |= {"rep_control": {"no_repeat_ngram": 3, "rep_penalty": 1.2, "rep_window": 24}}  # of the served profile
+WARM = {"temperature": 0.0, "silence_temperature": 0.6, "speech_temperature": 0.9, "ss_bias": 0.5, "se_bias": 0.3}
+WARM |= {"rep_control": {"no_repeat_ngram": 2, "rep_penalty": 1.5, "rep_window": 4}}
+
+
+def trained(torch, seed, rank=2):
+    """The trained parts of a thinker as its trainer saves them, drawn with `seed`."""
+    from duplexaudio.inference.thinker.trainer_line_loader import NROWS
+    from duplexaudio.models.thinker import frontend
+
+    chance = torch.Generator().manual_seed(seed)
+    shapes = {"pin": (NROWS, HIDDEN), "pout": (NROWS, HIDDEN), "proj.weight": (HIDDEN, 2 * HIDDEN)}
+    shapes |= {"user_codebook_emb.weight": (frontend.N_CB * frontend.CARD, frontend.TBL_DIM)}
+    shapes |= {"user_in_proj.weight": (HIDDEN, frontend.TBL_DIM), "user_in_proj.bias": (HIDDEN,)}
+    for name in ("q_proj", "k_proj", "v_proj", "o_proj"):
+        shapes |= {
+            f"lora.model.layer.{name}.A.weight": (rank, HIDDEN),
+            f"lora.model.layer.{name}.B.weight": (HIDDEN, rank),
+        }
+    parts = {key: torch.randn(shape, generator=chance) for key, shape in shapes.items()}
+    parts["pout"][2:-2] *= 0.4  # the pauses: rarer than a word piece
+    parts["pout"][-2] *= 1.8  # SS: the agent ends its turns
+    return parts
+
+
+@pytest.fixture
+def tiny(monkeypatch, tmp_path, torch):
+    """`make(watch, decoding)` gives an open `PaperJaEngine` whose authors' engine is a small one: their runner,
+    thinker engine, loader, session and feeder as they are, a thinker of one layer in the place of Qwen3-Omni
+    and its compiled cache, and stand-ins for the codec and the talker. `files` are two checkpoints for it."""
+    from duplexaudio.inference.thinker import engine as machine
+    from duplexaudio.inference.thinker import trainer_line_loader as loader
+    from duplexaudio.models.thinker import frontend
+    from duplexaudio.models.thinker.lora import inject_lora
+    from duplexaudio.serving.realtime import canon, session, thinker
+    from duplexaudio.serving.realtime.frontend import RoomToneFloor
+
+    nn = torch.nn
+    monkeypatch.setattr(machine, "apply_state_machine", machine.apply_state_machine)  # put back after the test
+    monkeypatch.setattr(frontend, "TBL_DIM", 4)
+    rows = loader.ROW0 + loader.NROWS
+    pad, epad, *pauses, ss, se = range(loader.ROW0, rows)
+    ids = types.SimpleNamespace(pad_id=pad, epad_id=epad, pause_ids=pauses, sil_start_id=ss, sil_end_id=se)
+    files = [tmp_path / "model.pt", tmp_path / "other.pt"]
+    for seed, file in enumerate(files):
+        torch.save(trained(torch, seed), file)
+
+    class Cache:  # in the place of the compiled backbone with its cache: a state that every frame moves
+        def __init__(self, layer):
+            self.layer, self.state = layer, torch.zeros(1, HIDDEN)
+
+        def step(self, read):
+            read, layer = read[:, 0] + self.state, self.layer
+            self.state = torch.tanh(layer.o_proj(layer.v_proj(read)) + layer.q_proj(read) * layer.k_proj(read))
+            return self.state
+
+    class Runner(thinker.ThinkerRunner):
+        def load(self, ckpt):
+            torch.manual_seed(0)
+            lm = nn.Module()
+            lm.model, lm.lm_head = nn.Module(), nn.Linear(HIDDEN, rows, bias=False)
+            lm.model.embed_tokens, lm.model.layer = nn.Embedding(rows, HIDDEN), nn.Module()
+            lm.lm_head.weight.data[: len(TOKENS)] = 2 * torch.randn(len(TOKENS), HIDDEN)  # likelier than a pause
+            lm.model.config = types.SimpleNamespace(hidden_size=HIDDEN)
+            for name in ("q_proj", "k_proj", "v_proj", "o_proj"):
+                setattr(lm.model.layer, name, nn.Linear(HIDDEN, HIDDEN))
+            inject_lora(lm.model, {"q_proj", "k_proj", "v_proj", "o_proj"}, 2, 4, 0.05, torch.float32, "cpu")
+            parts = (torch.zeros(loader.NROWS, HIDDEN), torch.zeros(loader.NROWS, HIDDEN))
+            parts += (nn.Linear(2 * HIDDEN, HIDDEN, bias=False), torch.float32)
+            model = loader._TrainerLineModel(lm, frontend.FrontEnd(HIDDEN), *parts, lora_rank=2)
+            loader.load_trainer_line_into(model, str(ckpt))
+            tok = types.SimpleNamespace(decode=lambda tokens: "?")
+            self.eng = machine.OmniThinkerEngine(model, tok, ids, device="cpu")
+            return self.eng
+
+        def arm(self, persona):  # their `prime` without a prompt: a new cache, a new state machine
+            self.eng._ct, self.eng.compiled, self.eng.B = Cache(self.eng.model.backbone.layer), True, 1
+            self.eng._init_state_machine(**thinker.PRIME_KW)
+            self.prompt_len = 0
+
+    class Codec:  # the encoder, the talker and the decoder: codes of the level, of the token and chance, a sound
+        forced_ch0 = ()
+
+        def encode(self, heard):
+            return (torch.arange(8) * 37 + int(1000 * float(np.abs(heard).max()))) % CODES
+
+        def start(self, seed):
+            self.chance, self.steps = torch.Generator().manual_seed(seed), 0
+
+        def step(self, ch0):
+            self.steps += 1
+            return self.steps - 2, (torch.randint(0, CODES, (8,), generator=self.chance) + ch0) % CODES
+
+        def decode(self, codes):
+            return np.full(FRAME, int(codes.sum()) % 30000, np.int16)
+
+        def end(self):
+            pass
+
+    class Core:  # in the place of their `RealtimeEngine`
+        def __init__(self, profile, device):
+            self.prof, self.device, self._active = profile, torch.device(device), None
+            self.gpu, self.silence_codes = types.SimpleNamespace(shutdown=lambda: None), [0] * 8
+
+        spec = property(lambda self: self.thinker.spec)
+
+        def run(self, call, *args, **more):
+            return call(*args, **more)
+
+        def load(self):
+            self.thinker = thinker.ThinkerRunner(self.prof.thinker, device=self.device)  # ours, while `open` loads
+            self.thinker.load(self.prof.thinker.ckpt)
+            self.encoder = self.talker = self.decoder = Codec()
+            self.feeder = canon.Ch0Feeder(self.spec)
+
+        def new_session(self, name, seed, record, rec_dir):
+            self.thinker.arm(None)
+            self.thinker.begin(name, seed)
+            self.talker.start(seed)
+            floor = RoomToneFloor([[-78.0, -63.0, 1.0]], seed=seed)
+            self._active = session.DuplexSession(self, name=name, seeds={}, floor=floor, rec_dir=None, cap_frames=900)
+            return self._active
+
+    def make(watch=False, decoding=DECODING):
+        loaded = types.SimpleNamespace(talker=types.SimpleNamespace(ckpt="talker.st"))
+        loaded.thinker = types.SimpleNamespace(ckpt=str(files[0]), decode=decoding)
+        profile = types.SimpleNamespace(load_profile=lambda path: loaded, with_overrides=lambda prof, **dotted: prof)
+        engine = types.SimpleNamespace(RealtimeEngine=Core, TALKER_TEXT_EMB="")
+        monkeypatch.setitem(sys.modules, "duplexaudio.inference.talker.load", types.SimpleNamespace(load_talker=None))
+        monkeypatch.setattr(thinker, "ThinkerRunner", Runner)
+        place(monkeypatch, engine=engine, thinker=thinker, profile=profile)
+        ours = paper_ja.PaperJaEngine("profile_ja_live.yaml", {}, TOKENS, "cpu", watch=watch)
+        ours.open()
+        return ours
+
+    return make, files
+
+
+@pytest.mark.parametrize("decoding", [DECODING, WARM])
+@pytest.mark.parametrize("mask", [True, False])
+def test_our_state_machine_samples_what_the_authors_does_under_the_mask_and_the_nudge(torch, decoding, mask):
+    from duplexaudio.inference.thinker import engine
+    from duplexaudio.inference.thinker.state_machine import EventFeed
+
+    from saplex.serve.engines import paper_step
+
+    ids = engine.ThinkerSpec(PAD, EPAD, SS, SE, PAUSE, hidden=4, vocab=ROWS)
+    given = {key: [value] if key.endswith("bias") else value for key, value in decoding.items()} | {"in_user": [False]}
+    whole = {0: "あ".encode(), 1: "い".encode(), 5: "。".encode(), 6: "う".encode()}  # no character of two tokens
+    runs = []
+    for ours in (False, True):
+        content, ear = paper_ja.Mask(whole, SS, PAUSE, ROWS, "cpu"), paper_ja.Ear()
+        content.on = mask
+        ear.reset()
+        theirs = paper_ja.nudged(paper_ja.masked(engine.apply_state_machine, content), ear)
+        apply = paper_step.machine(content, ear, ids, "cpu") if ours else theirs
+        for _ in range(2):  # a second conversation starts with no history
+            feed = EventFeed(PAD, EPAD, {token: n for n, token in enumerate(PAUSE)}, SS, SE, events_in_input=True)
+            feed.silent, hist = True, [[]]
+            wishes, chance = torch.Generator().manual_seed(1), torch.Generator().manual_seed(2)
+            for frame in range(600):
+                ear.loud = frame % 50 < 8
+                logits = 3 * torch.randn(1, ROWS, generator=wishes)
+                logits[0, [SS, *PAUSE]] -= 3.0  # long turns: the n-grams of four word pieces come again
+                before = logits.clone()
+                given |= {"content_logits": logits, "feeds": [feed], "hist": hist, "generators": [chance]}
+                runs.append(apply(spec=ids, **given))
+                assert torch.equal(logits, before)  # the logits are the caller's
+            runs.append(hist)
+    assert runs[: len(runs) // 2] == runs[len(runs) // 2 :]
+    kinds = [one[1][0] for one in runs[:1201] if len(one) == 3]
+    assert kinds.count("content") > 20 and {"ss", "se", "pend", "pause", "pad"} <= set(kinds), set(kinds)
+
+
+def held(ours, frames=260, seed=3, deltas=None):
+    """A conversation of the engine `ours` with a user who speaks for 10 frames in every 40; returns what its steps
+    gave and what the authors' session recorded of it."""
+    ours.start(seed, deltas)
+    record = ours._session.rec
+    outs = [ours.step(LOUD if frame % 40 < 10 else QUIET) for frame in range(frames)]
+    given = [(out.kind, out.token, out.pcm.tobytes()) for out in outs]
+    kept = [record.fed, record.kinds, record.sampled, record.ch0, record.user_codes, record.agent_codes, ours.frames]
+    return given, kept + [{frame: pcm.tolist() for frame, pcm in record.agent_pcm.items()}, len(record.tick_ms)]
+
+
+@pytest.mark.parametrize("decoding", [DECODING, WARM])
+def test_our_step_feeds_samples_and_sounds_what_the_authors_step_does(tiny, decoding):
+    make, _ = tiny
+    ours = make(watch=True, decoding=decoding)
+    for mask in (True, False):
+        ours.tune(mask=mask, ours=())
+        theirs = held(ours)
+        kinds = {"ss", "se", "pend", "content", "pause", "pad"} if mask else {"ss", "se", "pend", "content"}
+        assert kinds <= set(theirs[1][1])  # the agent takes the floor, speaks, pauses and listens again
+        for parts in (("machine",), ("step",), ("tick",), ("tick", "step"), paper_ja.PARTS):
+            ours.tune(mask=mask, ours=parts)
+            assert held(ours) == theirs, (mask, parts)
+    assert held(ours, seed=4) != theirs  # another seed is another conversation
+
+
+def test_the_collector_rests_during_a_conversation(tiny):
+    import gc
+
+    make, _ = tiny
+    ours = make()
+    assert gc.isenabled()  # behind the dry conversation of `open`
+    ours.start(1)
+    ours.step(QUIET)
+    assert not gc.isenabled()
+    ours.end()
+    assert gc.isenabled()
+
+
+def test_a_swap_of_the_trained_parts_and_a_swap_back_reproduce_the_tokens(tiny, torch):
+    make, (_, other) = tiny
+    ours = make()
+    model = ours._engine.thinker.eng.model
+    was = {name: part.clone() for name, part in model._lm.named_parameters()}
+    lora = [name for name in was if ".A." in name or ".B." in name]
+    assert len(lora) == 8 and len(was) == 18  # two factors for each of q, k, v and o; the base of the model
+    first = held(ours)
+    bare = held(ours, deltas=paper_ja.BARE)
+    now = dict(model._lm.named_parameters())
+    assert all(not now[name].any() for name in lora)  # no LoRA is left
+    assert all(torch.equal(now[name], part) for name, part in was.items() if name not in lora)  # the base is
+    another = held(ours, deltas=str(other))
+    assert first != bare and first != another and bare != another
+    assert held(ours) == first and held(ours, deltas=paper_ja.BARE) == bare and held(ours, deltas=str(other)) == another
+    assert held(ours, deltas=None) == first
+    assert all(torch.equal(now[name], part) for name, part in was.items())  # the LoRA is back, the base never moved
+    wide = other.with_name("wide.pt")
+    torch.save(trained(torch, 5, rank=3), wide)
+    with pytest.raises(ValueError, match="rank 3 > allocated rank 2"):
+        ours.start(3, str(wide))
+    assert held(ours) == first  # a refused set changes nothing
+
+
+def test_both_served_profiles_run_mimi_under_cuda_graphs(torch):
+    pytest.importorskip("yaml")
+    from duplexaudio.serving.realtime.profile import load_profile
+
+    serve = Path(__file__).parents[2] / "configs" / "serve"
+    for name in ("profile_ja_live.yaml", "profile_ja.yaml"):
+        assert load_profile(serve / name).frontend.mimi_cuda_graph
