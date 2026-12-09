@@ -76,12 +76,12 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M6-08 | Conversation checks, end to end | M6-07 | done | #146, PR #151: levels 2 and 3 pass with the nudge; a real microphone is still untested |
 | M7-00 | Plan v2 in the repository | M6-08 | done | #152, PR #177 |
 | M7-A1 | Evaluation sets | M7-00 | doing | #153, PRs #185 and #186: 16 synthetic sets and the Common Voice sets; missing items, new real fact items and browser-path variants are being built |
-| M7-A2 | Baselines | M7-A1 | doing | #154, PR #181: the harness (plans, per-item rows, paired statistics) and a pilot; the baselines are still to run |
+| M7-A2 | Baselines | M7-A1 | done | #154, PR #181 and the baselines' pull request: harness, and the baselines of the served model on the dev sets (`docs/reports/M7-A2-baseline-results.md`) |
 | M7-A3 | A voice-diverse user side | M7-00 | doing | #155, PR #180: processing, recorded clips as user turns, the mix, a pilot; J-CHAT as a source is still to come |
 | M7-A4 | Barge-in data | M7-00 | done | #156, PR #182: 675 records with an overlap of 0.40 to 0.80 s (median 0.56 s), no new synthesis |
 | M7-A5 | Mouth speed-up | M7-00 | done | #157, PR #187: step p99 86 to 59 ms with equal outputs (Mimi under CUDA graphs, own tick), trained parts swapped per session |
 | M7-A6 | Co-location of the head | M7-A5 | todo | |
-| M7-A7 | Gate 1: is the head worth it? | M7-A1 | doing | #159, PR #179: the native-mode runner and a pilot; the gate waits for the real-speech sets |
+| M7-A7 | Gate 1: is the head worth it? | M7-A1 | done | #159, PR #179 and the gate's pull request: native mode 42/60 against the mouth's 0/60 on real speech; gate 1 passes (decision 0082) |
 | M7-A9 | Real conversations for timing and backchannels | M7-00 | doing | #160, PR #188: the converter, the hold-out and the talker bar; the dataset's authors have not yet approved the access request |
 | M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | doing | #161, PR #184: windows with the corpus transcripts, pilot 6.4 h; the build of about 1,000 h is running |
 | M7-B2 | Distill the ear from ear D | M7-B1 | doing | #162: stage 1a on J-CHAT windows (decision 0086) |
