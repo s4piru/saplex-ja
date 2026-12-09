@@ -114,9 +114,11 @@ class Hearing:
     in its weights, `filters` are the mel filters of Whisper's extractor on its device, `mimi` is the Mimi of the
     authors' encoder, which their warm-up asks for.
 
-    `kept` is all that a conversation leaves here, of fixed sizes however long it is: the last `ear.KEEP` samples
+    `kept` is what a conversation leaves here, of fixed sizes however long it is: the last `ear.KEEP` samples
     at 24 kHz and 240 at 16 kHz, the last 8 mel frames, the largest log-mel value, and of every layer the keys
-    and values of the last 103 frames (8.3 s). `reset` empties it in place; it is written nowhere."""
+    and values of the last 103 frames (8.3 s); a CUDA graph holds its own copy of the last frame beside it, and
+    what the step made of it. `reset` empties both in place; they are written nowhere. What the thinker itself
+    has read of a conversation is not here: the authors' engine clears it when the next one starts."""
 
     def __init__(self, encoder, filters, mimi):
         import torch
@@ -155,8 +157,16 @@ class Hearing:
             return self._step(torch.from_numpy(frame).to(self._filters.device)[None])
 
     def reset(self):
-        for name, part in self.kept.items():
-            part.fill_(float("-inf")) if name == "peak" else part.zero_()
+        """Empty `kept`, step once on silence, which writes over what a CUDA graph holds of the last frame (its
+        copy of the frame, the vector, and what is between them), and empty `kept` again."""
+        import torch
+
+        for silence in (True, False):
+            for name, part in self.kept.items():
+                part.fill_(float("-inf")) if name == "peak" else part.zero_()
+            if silence:
+                with torch.no_grad():
+                    self._step(self._filters.new_zeros(1, 1920))  # a frame, as `encode` takes one
 
 
 def think(runner, heard):

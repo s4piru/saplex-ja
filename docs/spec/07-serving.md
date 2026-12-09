@@ -255,7 +255,10 @@ with `user_in_proj.*` hears through the authors' Mimi encoder, and for it nothin
   24 kHz and 240 at 16 kHz, 8 mel frames, the largest log-mel value, and the keys and values of every layer for
   the last 103 frames (8.3 s). The thinker's offline encoder stays beside the ear, for the head.
 - **Reset.** The authors' `new_session` resets it when a conversation starts, and the engine empties it when one
-  ends (`end`, `report`, the next `start`), on the GPU thread. It is written nowhere: not to a file, not to a log.
+  ends (`end`, `report`, the next `start`), on the GPU thread. A reset empties `kept`, steps once on silence and
+  empties `kept` again: the step writes over what the CUDA graph holds of the last frame (its own copy of the
+  1,920 samples, the vector, and what is between them). It is written nowhere: not to a file, not to a log. What
+  the thinker itself read of a conversation stays in the authors' engine until the next `start`, as with Mimi.
 
 Measured (`docs/reports/M7-B10-engine-student.md`): the ear is 3.2 ms of a step of 49 to 51 ms (p99 51 to 58 by
 the container, 53 with the head in slices); its vectors are 1.0% of the mean value from training's on dev audio,

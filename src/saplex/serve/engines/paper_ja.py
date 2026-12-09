@@ -323,7 +323,7 @@ class PaperJaEngine:
         if session is None:
             return None
         if self.hearing is not None:
-            self._engine.run(self.hearing.reset)  # nothing of the user's audio is kept behind a conversation
+            self._engine.run(self.hearing.reset)  # the ear keeps nothing of the user's audio behind a conversation
         meta = self._engine.run(session.finalize, reason)
         if session.rec_dir is not None:
             log = {"columns": FRAME, "frames": self.frames}

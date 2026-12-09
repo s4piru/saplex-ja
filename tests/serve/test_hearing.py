@@ -100,6 +100,21 @@ def test_a_reset_leaves_nothing_of_the_conversation_before(monkeypatch):
     assert torch.allclose(stream(heard, channel), wanted, atol=CLOSE)
 
 
+def test_a_reset_steps_once_on_silence_for_what_a_graph_holds_of_the_last_frame(monkeypatch):
+    heard = served(trained())
+    given, step = [], heard._step  # a CUDA graph keeps its own copy of the frame it was called with
+    heard._step = lambda frame: given.append(frame.clone()) or step(frame)
+    empty = {name: part.clone() for name, part in heard.kept.items()}
+    stream(heard, record(monkeypatch, 2, 40)[1])
+    assert len(given) == 40 and given[-1].abs().max() > 0.1
+    heard.reset()
+    assert len(given) == 41 and given[-1].shape == (1, FRAME) and not given[-1].any()
+    assert all(torch.equal(heard.kept[name], part) for name, part in empty.items())  # and the step left nothing
+    fresh = served(trained())
+    fresh.reset()  # the same for an ear that has heard nothing
+    assert all(torch.equal(fresh.kept[name], part) for name, part in empty.items())
+
+
 def test_the_ear_keeps_as_much_after_ten_minutes_as_after_nine_seconds(monkeypatch):
     model = trained()
     heard = served(model)
