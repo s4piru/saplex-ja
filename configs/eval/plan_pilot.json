@@ -1,0 +1,14 @@
+[
+ {"set": "e11-ojt-m6", "how": {"nudge": 0}, "count": 5},
+ {"set": "e11-ojt-m6", "how": {}, "count": 5},
+ {"mode": "E3", "how": {"floor": false}, "count": 5},
+ {"mode": "E3", "how": {"floor": false, "nudge": 0}, "count": 5},
+ {"mode": "E4", "how": {"floor": false}, "count": 5},
+ {"mode": "E4", "how": {"floor": false, "nudge": 0}, "count": 5},
+ {"mode": "E5", "how": {"floor": false}, "count": 5},
+ {"mode": "E5", "how": {"floor": false, "nudge": 0}, "count": 5},
+ {"mode": "E1", "how": {"floor": false}, "count": 5},
+ {"mode": "E1", "how": {"floor": false, "nudge": 0}, "count": 5},
+ {"mode": "E2", "how": {"floor": false}, "count": 3, "data": ["M4-02/20261207T073633Z", "M4-02/20261207T073713Z", "M4-02/20261207T073753Z", "M4-02/20261207T073833Z"]},
+ {"mode": "E2", "how": {"floor": false, "nudge": 0}, "count": 3, "data": ["M4-02/20261207T073633Z", "M4-02/20261207T073713Z", "M4-02/20261207T073753Z", "M4-02/20261207T073833Z"]}
+]

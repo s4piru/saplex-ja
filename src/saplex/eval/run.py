@@ -65,15 +65,16 @@ def dev_items(folders, count, paused) -> list[dict]:
     return out
 
 
-def barged_items(folders, plain, count, clips=None) -> tuple[list[dict], int]:
+def barged_items(folders, plain, count, clips=None, items=None) -> tuple[list[dict], int]:
     """The items of E4 for `count` of the traces `plain` of items without a pause, spread over them, and how many
     these are. An item is made where the answer of the trace can be interrupted (`overlap.interruptible`): the
     user speaks the question of the next item of the same voice into the answer, and `until` is the frame
     behind that answer in the trace. With `clips`, pairs of a name and samples, the items of E5: the user says
-    one of them into the answer, each item the next one, where the answer lasts a take-over's length behind it."""
+    one of them into the answer, each item the next one, where the answer lasts a take-over's length behind it.
+    `items` are the items without a pause of `folders`, where they are read already."""
     from saplex.cloud import japanese
 
-    items = dev_items(folders, 10**9, 0)
+    items = items or dev_items(folders, 10**9, 0)
     place = {item["id"]: at for at, item in enumerate(items)}
     wanted = japanese.spread([trace for trace in plain if not trace["pause"]], count)
     made = []
@@ -190,7 +191,21 @@ def judged(traces, own, ask) -> dict:
     return {"E7": scoring.e7(items, key, verdicts), "rows": rows}
 
 
-def main(engine, folders, count, paused, out, barged=0, plain="", backs=0, bank="", monologues=0, chains=None) -> dict:
+def main(
+    engine,
+    folders,
+    count,
+    paused,
+    out,
+    barged=0,
+    plain="",
+    backs=0,
+    bank="",
+    monologues=0,
+    chains=None,
+    plan=None,
+    gate=None,
+) -> dict:
     """The traces of `engine` over `dev_items`, written to `out` as `traces.json`, and their scores on E1 and E3,
     returned and written as `result.json`. With `barged`, the traces of that many items of E4 instead, and the
     score on E4: `plain` is the folder of a run of this engine over the items without a pause. With `backs`, as
@@ -201,7 +216,12 @@ def main(engine, folders, count, paused, out, barged=0, plain="", backs=0, bank=
     in the place of the closed loop, `lead`, the seconds of silence before the first one, `data`, a folder of
     audio files to ask in the place of the questions of `dev` (`heard_items`), `gain`, the dB by which the user is
     louder, `count`, its conversations where they are fewer, and what `PaperJaEngine.tune` takes. A trace has
-    `peaks`, the peak of every question in dBFS."""
+    `peaks`, the peak of every question in dBFS. With `plan`, the runs of that plan instead, stored sets and
+    these modes in one open engine (`saplex.eval.plan.main`); `gate` names the gate that reads a sealed set."""
+    if plan:
+        from saplex.eval import plan as planned  # it reads the items with the functions above
+
+        return planned.main(engine, folders, plan, out, bank, gate)
     out, candidates = Path(out), 0
     if chains:  # every question is read before the engine is opened
         own = chain_items(folders, *chains[:2]) if not all("data" in how for how in chains[2]) else []

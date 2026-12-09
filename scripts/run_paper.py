@@ -24,6 +24,10 @@ the question, `{"lead": 10}` waits 10 s before the first one, `{"gain": -12}` ma
 `{"data": "/voices/common-voice-27.0-ja/clips"}` asks the audio files of a folder on a volume in the place of the
 questions of `dev`, `{"floor": false}` leaves the room tone out, `{"mask": false}` the content mask,
 `{"se_bias": 2}` changes the decoding (`saplex.serve.engines.paper_ja.PaperJaEngine.tune`).
+`--plan <file>` runs the plan of a JSON file in one container on the engine as it is served (`saplex.eval.plan`):
+a list of runs, each a stored set, `{"set": "<name or folder>", "how": {"nudge": 0}, "count": 5}`, or a mode over
+the records of `dev` in `--data` or in its own `data`, `{"mode": "E3", "how": {}, "count": 40}`. `result.json` has
+the scores and the outcome of every item of each run; `--gate 3` or `4` lets the plan read a sealed set.
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
 """
 
@@ -109,10 +113,12 @@ def evaluate_job(
     backs: int,
     mono: int,
     chains: list | None = None,
+    plan: list | None = None,
+    gate: int | None = None,
 ) -> dict:
     began = time.time()
     out, plain = Path(volume.RUNS_MOUNT, TASK, run_id), str(Path(volume.RUNS_MOUNT, plain))
-    result = paper.evaluate(out, folders, count, paused, deadline, barged, plain, backs, BANK, mono, chains)
+    result = paper.evaluate(out, folders, count, paused, deadline, barged, plain, backs, BANK, mono, chains, plan, gate)
     runs.commit()
     return result | {"seconds": time.time() - began}
 
@@ -181,13 +187,19 @@ def evaluate(
     chains: int = 0,
     turns: int = 5,
     how: str = "[{}]",
+    plan: str = "",
+    gate: int = 0,
 ):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id}: at most ${usd(60 * minutes, CORES[1], GIB[1]):.2f} at list price")
     job = evaluate_job.with_options(timeout=60 * minutes + 300)
     late = time.time() + 60 * minutes
     args = [run_id, late, data.split(","), count, paused, barged, plain, backs, monologues]
-    result = job.spawn(*args, [chains, turns, json.loads(how)] if chains else None).get()
+    chained = [chains, turns, json.loads(how)] if chains else None
+    more = [None, json.loads(Path(plan).read_text(encoding="utf-8")), gate or None] if plan else [chained]
+    result = job.spawn(*args, *more).get()
+    for one in result.get("runs", []):
+        del one["rows"]  # the outcome of every item is in `result.json`
     print(json.dumps(result, ensure_ascii=False, indent=1))
     print(f"${usd(result['seconds'], CORES[0], GIB[0]):.2f}")
 

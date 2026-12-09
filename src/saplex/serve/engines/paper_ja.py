@@ -35,8 +35,9 @@ REPORT = ("frames", "cap_frames", "component_ms", "arm", "floor", "validate_viol
 REPORT += ("gate_error",)
 # What `PaperJaEngine.frames` has of a frame: the kind and the sampled token of the authors' session, whether the
 # agent was silent before the frame, and the logits of SS, SE and PAD and the best pause token with its logit, as
-# the thinker gave them. The first frame of a conversation, a forced SS, has no logits.
-FRAME = ("kind", "token", "silent", "ss", "se", "pad", "pause", "pause_logit")
+# the thinker gave them. The first frame of a conversation, a forced SS, has no logits. `ended` is 1 where the ear
+# heard a turn of the user end (`Ear.due`): where the nudge acts, or would act if its bias were not 0.
+FRAME = ("kind", "token", "silent", "ss", "se", "pad", "pause", "pause_logit", "ended")
 
 
 class Mask:
@@ -77,11 +78,12 @@ class Ear:
     """Whether the user has just ended a turn, by the level of the microphone alone: `loud` is set for every frame
     of the user (`PaperJaEngine.step`), and `ended` is asked once a frame. A turn is HEARD loud frames or more
     while the agent is silent; it has just ended from AFTER to UNTIL quiet frames behind its last loud one. What
-    the microphone hears while the agent speaks is no turn: it may be the agent's own voice."""
+    the microphone hears while the agent speaks is no turn: it may be the agent's own voice. `due` is what `ended`
+    said in the frame that is stepped (`nudged`), whatever the bias."""
 
     HEARD, AFTER, UNTIL = 6, 8, 25  # frames: about 0.5 s of speech, then 0.64 s to 2 s of quiet
     bias = 4.0  # what the logit of SE gains then (docs/decisions/0072-a-nudge-to-take-the-floor.md); 0 is off
-    loud = False
+    loud = due = False
 
     def reset(self):
         self._spoken = self._quiet = 0
@@ -103,7 +105,8 @@ def nudged(apply, ear):
     turn and the agent is silent: the thinker then needs less to take the floor (docs/reports/M6-06-turns.md)."""
 
     def under(*, feeds, se_bias=None, **rest):
-        if ear.ended(feeds[0].silent) and ear.bias:
+        ear.due = ear.ended(feeds[0].silent)
+        if ear.due and ear.bias:
             se_bias = [(se_bias[0] if se_bias else 0.0) + ear.bias]
         return apply(feeds=feeds, se_bias=se_bias, **rest)
 
@@ -285,10 +288,12 @@ class PaperJaEngine:
         n = self.frame_samples
         if pcm.shape != (n,):
             raise ValueError(f"expected a frame of {n} samples, got an array of shape {pcm.shape}")
-        self._engine.thinker.ear.loud = bool(np.abs(pcm).max() > MIC_PEAK)
+        ear = self._engine.thinker.ear
+        ear.loud, ear.due = bool(np.abs(pcm).max() > MIC_PEAK), False
         out = self._engine.run(self._session.tick, pcm)
         if self._seen is not None:
-            self.frames.append([out.kind, out.sampled, *(self._seen or [True, None, None, None, None, None])])
+            seen = self._seen or [True, None, None, None, None, None]
+            self.frames.append([out.kind, out.sampled, *seen, int(ear.due)])
         token = out.fed if out.kind == "content" else None
         return StepOut(pcm=out.pcm.astype(np.float32) / 32768, token=token, kind=KINDS.get(out.kind, out.kind))
 

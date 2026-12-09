@@ -78,14 +78,31 @@ def measure(out, folders, count, seconds, deadline) -> dict:
     return result
 
 
-def evaluate(out, folders, count, paused, deadline, barged=0, plain="", backs=0, bank="", monologues=0, chains=None):
+def evaluate(
+    out,
+    folders,
+    count,
+    paused,
+    deadline,
+    barged=0,
+    plain="",
+    backs=0,
+    bank="",
+    monologues=0,
+    chains=None,
+    plan=None,
+    gate=None,
+):
     """`saplex.eval.run.main` for the paper engine on the GPU: `count` items of the single turns in `folders`
     and `paused` items with a thinking pause or, with `barged`, that many items of E4 from the traces in the
     folder `plain`; with `backs`, of E5, with the backchannels of the bank `bank`; with `monologues`, of E2; with
     `chains`, `[conversations, turns, how]`, of E11 (`saplex.eval.run.main`), by the engine that is served, with
-    its frame log. Returns its result, the scores; `out` gets it and the traces."""
+    its frame log; with `plan`, the runs of that plan by the engine that is served (`saplex.eval.plan.main`),
+    and `gate` names the gate that reads a sealed set. Returns its result, the scores; `out` gets it and the
+    traces."""
     args = {"folders": folders, "count": count, "paused": paused, "out": str(out), "barged": barged, "plain": plain}
     args |= {"backs": backs, "bank": bank, "monologues": monologues, "chains": chains}
+    args |= {"plan": plan, "gate": gate} if plan else {}
     call("evaluate", args, deadline)
     return json.loads((Path(out) / "result.json").read_text(encoding="utf-8"))
 
@@ -228,8 +245,9 @@ def main(action, args):
         from saplex.eval import run
         from saplex.serve.engines.paper_ja import served
 
-        # E11 is measured on the engine that is served, the others on the profile of the evaluations.
-        run.main(served(replay.LIVE, watch=True) if args["chains"] else replay.ENGINES["paper_ja"](), **args)
+        # E11 and a plan are measured on the engine that is served, the others on the profile of the evaluations.
+        live = args["chains"] or args.get("plan")
+        run.main(served(replay.LIVE, watch=True) if live else replay.ENGINES["paper_ja"](), **args)
     elif action == "visit":
         visit(**args)
     elif action == "questions":
