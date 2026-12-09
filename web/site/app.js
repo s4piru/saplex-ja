@@ -25,8 +25,8 @@ const SITE_KEY = "";
 // show the choice, on or off at first as HEAD_ON says (decided at M7-D5); else every `hello` says no head.
 const HEAD = false;
 const HEAD_ON = false;
-// BLOG is the address of the owner's blog post about the demo; the text of its link is in index.html. While it is
-// empty the page shows no link.
+// BLOG is the address of the owner's blog post about the demo; the text of its link is in index.html. While either
+// is empty the page shows no link.
 const BLOG = "";
 const TURNSTILE = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 const POLL_MS = 2000; // between two requests to admission
@@ -342,7 +342,7 @@ function giveUp() {
 $("choice").hidden = !HEAD;
 $("head").checked = HEAD_ON;
 $("blog").href = BLOG;
-$("blog").hidden = !BLOG;
+$("blog").hidden = !BLOG || !$("blog").textContent.trim();
 $("consent").onchange = () => {
   $("check").disabled = !$("consent").checked;
 };

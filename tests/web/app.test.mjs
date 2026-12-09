@@ -70,8 +70,9 @@ const marked = (html, name) =>
 
 /** A browser that has loaded the page `app`. `answers` are those of admission, in order: NONE for a request without
  * an answer, a SyntaxError for an answer that is not JSON, a promise for an answer that comes when the test says.
- * `microphone` is getUserMedia. A test that sets `world.deviceRateOnly` has a browser without a context at 24 kHz. */
-async function visit(t, answers, microphone, app = SITE, search = "") {
+ * `microphone` is getUserMedia. A test that sets `world.deviceRateOnly` has a browser without a context at 24 kHz.
+ * `texts` are the texts that the page has in its elements, by id. */
+async function visit(t, answers, microphone, app = SITE, search = "", texts = {}) {
   globalThis.location = { search }; // of the address of the page
   const world = { now: 0, requests: [], sockets: [], micStopped: false, contextClosed: false, nodes: {}, sources: [] };
   Object.assign(world, { contexts: [], meters: [element({}, { min: -60 }), element({}, { min: -60 })] });
@@ -82,7 +83,8 @@ async function visit(t, answers, microphone, app = SITE, search = "") {
   t.mock.method(performance, "now", () => world.now);
   const ids = {};
   const has = (id, attribute) => PAGE.includes(`id="${id}" ${attribute}`);
-  world.$ = (id) => (ids[id] ??= element({}, { hidden: has(id, "hidden"), disabled: has(id, "disabled") }));
+  const first = (id) => ({ hidden: has(id, "hidden"), disabled: has(id, "disabled"), textContent: texts[id] ?? "" });
+  world.$ = (id) => (ids[id] ??= element({}, first(id)));
   world.sections = PAGE.split("<section ")
     .slice(1)
     .map((html) => {
@@ -343,10 +345,15 @@ test("the switch starts as HEAD_ON says, off in the repository, and the visitor 
   assert.equal(world.$("head").checked, false); // HEAD_ON of app.js as it is
 });
 
-test("the link to the blog post shows only once BLOG has an address, which it then has", async (t) => {
-  const plain = await visit(t, [], undefined, SITE);
+test("the link to the blog post shows only once it has both an address and a text", async (t) => {
+  const named = { blog: "the post" }; // a stand-in for the text that the owner writes in index.html
+  const plain = await visit(t, [], undefined, SITE, "", named);
   assert.equal(plain.$("blog").hidden, true); // app.js as it is has no address: nothing is shown
-  const blogged = await visit(t, [], undefined, BLOGGED);
+  for (const texts of [{}, { blog: " \n " }]) {
+    const nameless = await visit(t, [], undefined, BLOGGED, "", texts);
+    assert.equal(nameless.$("blog").hidden, true, JSON.stringify(texts)); // no link that has nothing to read
+  }
+  const blogged = await visit(t, [], undefined, BLOGGED, "", named);
   assert.deepEqual([blogged.$("blog").hidden, blogged.$("blog").href], [false, BLOG]);
 });
 

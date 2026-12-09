@@ -26,12 +26,12 @@ Code only: nothing was served or deployed, no GPU. Decision: `docs/decisions/011
 | Title and heading: saplex-ja 音声対話デモ | kept |
 | AI と日本語で話せる、研究用の実験的なデモです。聞くことと話すことを同時に行う音声対話モデルと、最長 3 分間会話できます。パソコンの Chrome または Edge でご利用ください。 | removed |
 | AI の声をマイクが拾わないように、ヘッドホンかイヤホンのご利用をおすすめします。 → ヘッドホンをお使いください（スピーカーだと自分の声を拾って止まることがあります） | replaced, now above every state |
-| Link to the blog post (address `BLOG` of `app.js`, text in `index.html`) | added, not shown while empty |
+| Link to the blog post (address `BLOG` of `app.js`, text in `index.html`) | added, not shown until it has both |
 | ヘッド（答えを考える AI）を使う and its description → じっくり答えるモード（試験中） | replaced: the label alone |
 | 自由に話しかけてください。 / AI は聞きながら話します。AI が話している途中で話しかけてもかまいません。 | kept / removed |
 | Token legend: 文字 話す内容, SE 話し始める, SS 話し終える, pause 間をおく, PAD 無音 | removed |
 | Controls: 上の内容を読み、同意します。, マイクを確認する, マイクの音量, 会話を始める, 取り消す, 会話を終了する, 最初に戻る; headings: ご利用の前に, マイクの確認, 順番を待っています, AI を起動しています, 会話中です, 終了しました, ただいまご利用いただけません | kept |
-| Status: あなたは N 番目です…, 起動には 3 分ほど…, 残り時間, まもなく終了します。, 聞いています / 話しています, モデル（リビジョン）, AI の発話, AI が出したトークン; the 7 messages of the microphone check, the 11 reasons of `ended`, the 6 of `closed`, the `noscript` line; the notices below | kept |
+| Status: あなたは N 番目です…, 起動には 3 分ほど…, 残り時間, まもなく終了します。, AI の状態: 聞いています / 話しています, モデル（リビジョン）, AI の発話, AI が出したトークン; the 7 messages of the microphone check, the 11 reasons of `ended`, the 6 of `closed`, the `noscript` line; the notices below | kept |
 
 ## Waits for the owner
 
