@@ -190,3 +190,18 @@ def test_the_cer_of_two_transcripts_differs_with_an_interval_over_clips_that_are
     assert found["diff"] == pytest.approx(100 / 195) and found["low"] == 0.0 and found["high"] > 0.65
     with pytest.raises(ValueError):
         paired.cer_shift(same, worse[1:])
+
+
+def test_the_clips_of_one_group_are_drawn_together_which_widens_the_interval_of_clips_that_agree():
+    # Ten dialogues of four windows: in half of them every window gains an error, in the others none does.
+    first = [("あいうえお", "あいうえお")] * 40
+    second = [("あいうえお", "あいうえ" if at % 8 < 4 else "あいうえお") for at in range(40)]
+    alone = paired.cer_shift(first, second)
+    assert paired.cer_shift(first, second, list(range(40))) == alone  # a group for each clip: the same draws
+    assert paired.cer_shift(first, second, [f"clip {at}" for at in range(40)]) == alone
+    grouped = paired.cer_shift(first, second, [at // 4 for at in range(40)])
+    assert (grouped["first"], grouped["second"], grouped["diff"]) == (alone["first"], alone["second"], alone["diff"])
+    assert grouped["low"] < alone["low"] < 0.1 < alone["high"] < grouped["high"]
+    assert grouped["high"] - grouped["low"] > 1.5 * (alone["high"] - alone["low"])
+    with pytest.raises(ValueError):
+        paired.cer_shift(first, second, [0] * 39)

@@ -294,7 +294,12 @@ padding of `ear.causal`: the same mel frames.
   trained one, with the runners of the native mode (`saplex.eval.native`). `scripts/streaming_ear.py::table --run
   <run id> --arm <measure file of measure_ear.py>` (a CPU) pairs the kept rows clip by clip (`saplex.cloud.ear.gap`,
   `paired.cer_shift`): every student less the offline encoder and less the arm of the Mimi ear, refused unless the
-  clips are the same in the same order. `scripts/profile_step.py` times the engine's step with the student in it
+  clips are the same in the same order. The reference of a clip is its text in the index of the set as it is now,
+  the bootstrap draws the clips of one `dialogue` of the index together (`cer-jchat-dev`; a clip without one is
+  drawn alone), and what was heard of a window that the index lists as `unscored` is left out. `::shift --rows
+  <task>/<run id>/<row> --against <such a folder, or a measure file of an arm>` (a CPU) scores the kept transcripts
+  of any two runs again in this way; `train_thinker.py::hear --against` pairs through the same `gap`.
+  `scripts/profile_step.py` times the engine's step with the student in it
   (variants with `ear`): the offline encoder's weights in bf16, which is a student with its LoRA folded into the
   weights (the folding is not written).
 - Tests (CPU, a tiny random encoder): the steps give what all steps at once give; one chunk over the whole input

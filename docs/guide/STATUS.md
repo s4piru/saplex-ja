@@ -83,7 +83,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-A6 | Co-location of the head | M7-A5 | done | #158, PR #211: head and mouth fit one H200 inside 80 ms, the head in slices between the mouth's steps (decision 0100) |
 | M7-A7 | Gate 1: is the head worth it? | M7-A1 | done | #159: native mode 39/51 against the mouth's 0/51 on real speech after the recheck; gate 1 passes (decision 0082) |
 | M7-A9 | Real conversations for timing and backchannels | M7-00 | doing | #160, PR #188: the converter, the hold-out and the talker bar; the dataset's authors have not yet approved the access request |
-| M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | done | #161, PRs #184, #194, #201: 981.7 h of training windows; their sentences rewritten by `retext` on 2026-12-09 (96,046 of 194,349 changed); cer-jchat-dev is rebuilt later |
+| M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | done | #161, PRs #184, #194, #201: 981.7 h of training windows; their sentences rewritten by `retext` on 2026-12-09 (96,046 of 194,349 changed); cer-jchat-dev has the rule-2 texts of the same 270 windows (268 scored, 122 dialogues; old index kept as `index.v1.json`); the re-cut of the two mixed held-out parts (podcast-00018, podcast-00736) is still open |
 | M7-B2 | Distill the ear from ear D | M7-B1 | done | #162, PRs #190, #209, #212: closed by decision 0098 (the ear comparison adopts nothing); the run of 16,000 updates is the Mimi-ear reference |
 | M7-B5 | A streaming version of the native ear | M7-A7, M7-A5 | done | #202, PRs #204, #205, #206, #210: adopted, the ear is the student (decision 0099) |
 | M7-B12 | The causal 24 to 16 kHz filter of the ear | M7-B5 | done | #213, PR #220 |
