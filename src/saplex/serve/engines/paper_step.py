@@ -6,6 +6,10 @@ our wrappers, `think` in the place of the step of their runner, `tick` in the pl
 Each feeds, samples and sounds what theirs does, to the bit: every value goes through the same operations
 (docs/reports/M7-A5-step.md; `saplex.serve.engines.paper_ja.PaperJaEngine.tune` puts theirs back for a comparison).
 They read private state of the authors' classes, at the commit of the submodule `third_party/awaken`.
+
+`Hearing` stands in the place of their encoder of the user's audio for a thinker with the streaming ear
+(docs/decisions/0099-the-ear-is-a-streaming-student.md): `think` and `tick` then get the ear's vector of the frame
+where they get Mimi's codes, and theirs cannot run.
 """
 
 import time
@@ -99,10 +103,77 @@ def machine(content, ear, spec, device):
     return apply
 
 
-def think(runner, codes):
+class Hearing:
+    """The streaming ear of the engine, one step a frame: `encode` gives the vector [1, 1, hidden] that the thinker
+    reads for a frame of the user's audio (24 kHz), where the authors' encoder gives Mimi's codes.
+
+    A frame goes through what training hears through, the same functions in the same order: `ear.down` to 16 kHz
+    (`duplex_data.user_wave`), then behind the FFT - HOP samples before it `ear.mel` with the floor under the
+    largest value so far, and the student under the autocast of training (`thinker_loss.user`; `ear.step` is
+    `ear.hear` frame by frame). On a GPU the three are one CUDA graph. `encoder` is the student with every LoRA
+    in its weights, `filters` are the mel filters of Whisper's extractor on its device, `mimi` is the Mimi of the
+    authors' encoder, which their warm-up asks for.
+
+    `kept` is what a conversation leaves here, of fixed sizes however long it is: the last `ear.KEEP` samples
+    at 24 kHz and 240 at 16 kHz, the last 8 mel frames, the largest log-mel value, and of every layer the keys
+    and values of the last 103 frames (8.3 s); a CUDA graph holds its own copy of the last frame beside it, and
+    what the step made of it. `reset` empties both in place; they are written nowhere. What the thinker itself
+    has read of a conversation is not here: the authors' engine clears it when the next one starts."""
+
+    def __init__(self, encoder, filters, mimi):
+        import torch
+
+        from saplex.model import ear
+
+        self.encoder, self.mimi, self._filters = encoder, mimi, filters
+        self.kept = ear.empty(encoder) | {
+            "history": filters.new_zeros(1, ear.KEEP),
+            "tail": filters.new_zeros(1, ear.FFT - ear.HOP),
+            "peak": filters.new_full((1,), -torch.inf),
+        }
+        self._step = self._hear
+        if filters.is_cuda:
+            from moshi.utils.compile import CUDAGraphed
+
+            self._step = CUDAGraphed(self._hear)
+
+    def _hear(self, frame):
+        import torch
+
+        from saplex.model import ear
+
+        kept = self.kept
+        samples = torch.cat((kept["tail"], ear.down(frame, kept["history"])), 1)
+        kept["tail"].copy_(samples[:, -kept["tail"].shape[1] :])
+        mel = ear.mel(self._filters, samples, kept["peak"])  # in float32, as training has it
+        with torch.autocast(mel.device.type, torch.bfloat16, enabled=mel.is_cuda):  # and the student as there
+            return ear.step(self.encoder, mel.to(kept["mel"].dtype), kept)
+
+    def encode(self, frame):
+        """The vector of the frame `frame`, float32 [1920]: good until the next call, which writes over it."""
+        import torch
+
+        with torch.no_grad():
+            return self._step(torch.from_numpy(frame).to(self._filters.device)[None])
+
+    def reset(self):
+        """Empty `kept`, step once on silence, which writes over what a CUDA graph holds of the last frame (its
+        copy of the frame, the vector, and what is between them), and empty `kept` again."""
+        import torch
+
+        for silence in (True, False):
+            for name, part in self.kept.items():
+                part.fill_(float("-inf")) if name == "peak" else part.zero_()
+            if silence:
+                with torch.no_grad():
+                    self._step(self._filters.new_zeros(1, 1920))  # a frame, as `encode` takes one
+
+
+def think(runner, heard):
     """One frame of the authors' runner `runner` (`ThinkerRunner.step` and the `step_masked` of their engine): the
-    user's codes `codes`, a tensor of 8, give the token that is fed, its kind and the sampled token. What the
-    thinker reads is built from the token of the last frame as the host knows it, without a question to the GPU."""
+    user's frame `heard`, Mimi's codes (a tensor of 8) or the vector of the streaming ear (`Hearing`), gives the
+    token that is fed, its kind and the sampled token. What the thinker reads is built from the token of the last
+    frame as the host knows it, without a question to the GPU."""
     import torch
     from duplexaudio.inference.thinker import engine as theirs
     from duplexaudio.inference.thinker.trainer_line_loader import NROWS, ROW0
@@ -111,7 +182,7 @@ def think(runner, codes):
         raise RuntimeError("begin() before step()")
     engine = runner.eng
     model, (last,) = engine.model, engine._fed
-    user = model.codes_to_uemb(codes.view(1, 8)).view(1, 1, -1)
+    user = heard if heard.is_floating_point() else model.codes_to_uemb(heard.view(1, 8)).view(1, 1, -1)
     if ROW0 <= last < ROW0 + NROWS:  # a control token: its trained row
         own = model._pin[last - ROW0].to(user.dtype).view(1, 1, -1)
     else:
@@ -139,7 +210,8 @@ def think(runner, codes):
 def tick(session, frame):
     """One frame of the authors' session `session` (`DuplexSession.tick`), of the user's audio `frame`. The codes
     of both sides are read for the record once, behind the agent's audio, when the GPU has nothing left to do; the
-    text of the token is left to `PaperJaEngine.token_text`."""
+    text of the token is left to `PaperJaEngine.token_text`. The streaming ear gives no codes of the user: the
+    record has eight zeros a frame."""
     import torch
     from duplexaudio.serving.realtime import session as theirs
 
@@ -167,7 +239,10 @@ def tick(session, frame):
         session.state = theirs.FAILED
         raise
     ms = 1000 * (time.perf_counter() - began)
-    user, voice = torch.stack((codes, agent)).tolist()
+    if codes.is_floating_point():  # the vector of the streaming ear
+        user, voice = [0] * 8, agent.tolist()
+    else:
+        user, voice = torch.stack((codes, agent)).tolist()
     for kept, value in ((record.user, heard), (record.user_codes, user), (record.fed, fed), (record.kinds, kind)):
         kept.append(value)
     for kept, value in ((record.sampled, sampled), (record.ch0, ch0), (record.tick_ms, ms)):

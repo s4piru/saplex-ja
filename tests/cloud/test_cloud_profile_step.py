@@ -85,6 +85,8 @@ class Engine:
 
     frame_samples = FRAME
 
+    hearing = None  # the audio adapter
+
     def __init__(self):
         frontend = types.SimpleNamespace(mimi_cuda_graph=False)
         self._engine = types.SimpleNamespace(prof=types.SimpleNamespace(frontend=frontend))
@@ -208,50 +210,6 @@ def test_a_variant_is_prepared_by_its_switches_and_a_dry_conversation():
     )
 
 
-class Codes:  # in the place of a tensor of codes
-    def __init__(self, frame):
-        self.frame = frame
-
-    def clone(self):
-        return ("codes", *self.frame)
-
-
-def test_a_variant_with_the_ear_hears_every_frame_and_keeps_the_codes_of_mimi(monkeypatch, gpu):
-    heard, encoded = [], []
-    torch = sys.modules["torch"]
-    torch.zeros = lambda size, device: ("silence", size, device)
-    torch.from_numpy = lambda frame: types.SimpleNamespace(to=lambda device: (float(frame[0]), device))
-    monkeypatch.setattr(profile_step, "hearing", lambda device: heard.append)
-    engine = Engine()
-    core = engine._engine
-    core.device, core.run = "cuda", lambda call: call()
-
-    class Mimi:  # the encoder of the engine: `encode` is of its class
-        def encode(self, frame):
-            encoded.append(float(frame[0]))
-            return Codes((float(frame[0]), len(encoded) - 1))
-
-    core.encoder = Mimi()
-    known, calls = {}, profile_step.Counter()
-    alone = profile_step.prepare(engine, {"name": "both", "ear": "both"}, known, calls)
-    assert len(alone) == 500 and heard == [("silence", FRAME, "cuda")] * 520 and len(gpu) == 1040
-    one, two = np.full(FRAME, 1, np.float32), np.full(FRAME, 2, np.float32)
-    first = [core.encoder.encode(frame) for frame in (one, two, one)]
-    assert first == [("codes", 1.0, 0), ("codes", 2.0, 1), ("codes", 1.0, 2)]  # by the frames before, as Mimi's are
-    assert heard[520:] == [(1.0, "cuda"), (2.0, "cuda"), (1.0, "cuda")] and calls == {"mimi": 3}
-    calls = profile_step.Counter()
-    profile_step.prepare(engine, {"name": "student", "ear": "alone"}, known, calls)
-    assert [core.encoder.encode(frame) for frame in (one, two, one)] == first  # the same frames in the same order
-    assert len(encoded) == 3 and calls == {"kept": 3} and len(heard) == 2 * 520 + 6
-    with pytest.raises(ValueError, match="the frame 3 is not the one that Mimi heard"):
-        core.encoder.encode(one)
-    calls = profile_step.Counter()
-    profile_step.prepare(engine, {"name": "student", "ear": "alone"}, known, calls)
-    with pytest.raises(ValueError, match="the frame 0 is not the one that Mimi heard"):
-        core.encoder.encode(two)
-    assert profile_step.prepare(engine, {"name": "ours"}) is None and "encode" not in vars(core.encoder)
-
-
 def test_swaps_time_every_start_and_compare_the_tokens(gpu):
     engine = Engine()
     found = profile_step.swaps(engine, np.zeros(profile_step.SWAPPED * FRAME, np.float32))
@@ -281,20 +239,12 @@ def test_main_holds_the_conversations_of_every_variant_and_writes_what_they_left
     monkeypatch.setattr(profile_step, "watching", readings)
     monkeypatch.setattr(profile_step, "waits", lambda engine: {"sleep": lambda due: None})
     variants = [{"name": "theirs", "ours": [], "paced": 1}, {"name": "ours", "modes": ["unpaced"]}]
-    variants.append({"name": "student", "ear": "alone", "modes": []})
-
-    def heard(core, alone, known, calls):
-        calls["kept"] = 5
-        return "encode", [4.0, 6.0]
-
-    monkeypatch.setattr(profile_step, "heard", heard)
     profile_step.main(tmp_path, variants, "/runs/M6-06/inputs/ojt", 2, 3.0, True)
     (engine,) = made
     assert engine.calls[0] == ("open", "profile_ja_live.yaml") and engine.calls[-1] == "close"
     result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
-    assert result["frames"] == 37 and [row["name"] for row in result["variants"]] == ["theirs", "ours", "student"]
-    student = result["variants"].pop()
-    assert student["ear"]["kept"] == 5 and student["ear"]["step"]["p50"] == 5.0 and "ear" not in result["variants"][0]
+    assert result["frames"] == 37 and [row["name"] for row in result["variants"]] == ["theirs", "ours"]
+    assert "equal" not in result and "long" not in result  # of the streaming ear alone
     theirs, ours = (row["modes"] for row in result["variants"])
     assert list(theirs) == ["unpaced", "sleep"] and theirs["unpaced"]["differs"] == theirs["sleep"]["differs"] == []
     # The stand-in sounds otherwise with other parts: the sound of both conversations differs, and nothing else.
@@ -304,3 +254,59 @@ def test_main_holds_the_conversations_of_every_variant_and_writes_what_they_left
     assert len(outputs) == 2 and len(outputs[0]["fed"]) == 37  # of the first mode of the first variant
     steps = json.loads((tmp_path / "steps.json").read_text(encoding="utf-8"))
     assert list(steps) == ["theirs/unpaced", "theirs/sleep", "ours/unpaced"] and len(steps["theirs/sleep"]["tick"]) == 1
+    # A run that ended early goes on in its folder: what it measured is kept, the rest is measured.
+    del result["variants"][1], result["swaps"]
+    result["variants"][0]["modes"].pop("sleep")
+    result["variants"][0]["modes"]["unpaced"]["step"] = "kept"
+    (tmp_path / "result.json").write_text(json.dumps(result), encoding="utf-8")
+    profile_step.main(tmp_path, variants, "/runs/M6-06/inputs/ojt", 2, 3.0, True)
+    again = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    theirs, ours = (row["modes"] for row in again["variants"])
+    assert theirs["unpaced"]["step"] == "kept" and list(theirs) == ["unpaced", "sleep"] and "swaps" in again
+    assert ours["unpaced"]["differs"] == [{"conversation": k, "field": "pcm", "frame": None} for k in (0, 1)]
+    started = [call for call in made[1].calls if call[0] == "start"]
+    assert len(started) == (1 + 1) + (1 + 2) + 6  # a dry one and the paced one; a dry one and two; the swaps
+    assert json.loads((tmp_path / "outputs.json").read_text(encoding="utf-8")) == outputs
+
+
+def test_main_serves_a_pack_and_holds_its_streaming_ear_against_training_first(tmp_path, monkeypatch, gpu):
+    made, rows = [], []
+
+    def served(profile):
+        made.append(Engine())
+        made[-1].open, made[-1].hearing = lambda: made[-1].calls.append(("open", profile)), "the ear"
+        made[-1]._engine.cap_frames = lambda: 50
+        return made[-1]
+
+    def row(name):
+        def measured(engine, pcm, file):
+            rows.append((name, pcm.size / profile_step.RATE, float(pcm.max()), file, len(engine.calls)))
+            return {"row": name}
+
+        return measured
+
+    clips = [np.full(100, 0.5, np.float32)] * 5
+    items = [{"clips": [{"pcm": np.full(50, 0.25 * (k + 1), np.float32)}]} for k in range(2)]
+    monkeypatch.setitem(sys.modules, "replay", types.SimpleNamespace(LIVE="profile_ja_live.yaml"))
+    monkeypatch.setattr(paper_ja, "served", served)
+    monkeypatch.setattr(profile_step.paper, "profile", lambda pack, out: f"the profile of {pack} in {out.name}")
+    monkeypatch.setattr("saplex.eval.run.heard_items", lambda folder, count, turns: [{"clips": clips}] * count)
+    monkeypatch.setattr("saplex.eval.sets.find", lambda name: f"/voices/sets/{name}")
+    monkeypatch.setattr("saplex.eval.sets.load", lambda folder: {"items": items, "folder": folder})
+    monkeypatch.setattr(profile_step, "watching", readings)
+    monkeypatch.setattr(profile_step, "waits", lambda engine: {})
+    monkeypatch.setattr(profile_step, "equal", row("equal"))
+    monkeypatch.setattr(profile_step, "long", row("long"))
+    given = (tmp_path, [{"name": "student", "modes": ["unpaced"]}], "/runs/M6-06/inputs/ojt", 1, 3.0, False)
+    more = {"pack": "/runs/M7-B10/pack", "trained": "/runs/M7-B6/run/model.pt", "spoken": "e11-common-voice-dev"}
+    profile_step.main(*given, **more)
+    assert made[0].calls[0] == ("open", f"the profile of /runs/M7-B10/pack in {tmp_path.name}")
+    # Before any variant: a conversation as long as the engine holds one (50 frames: one clip fits), then the long one.
+    assert rows == [("equal", 4.0, 0.25, more["trained"], 1), ("long", profile_step.LONG_S, 0.5, more["trained"], 1)]
+    result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert result["equal"] == {"row": "equal"} and result["long"] == {"row": "long"}
+    assert list(result["variants"][0]["modes"]) == ["unpaced"]
+    del result["long"]
+    (tmp_path / "result.json").write_text(json.dumps(result), encoding="utf-8")
+    profile_step.main(*given, **more)  # the row that is there is not measured again
+    assert [name for name, *_ in rows] == ["equal", "long", "long"]
