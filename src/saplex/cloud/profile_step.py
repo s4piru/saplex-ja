@@ -11,9 +11,10 @@ A variant is a dictionary: `name`; `mimi`, whether Mimi runs under CUDA graphs (
 the garbage collector runs during a conversation (else as the engine leaves it); `modes`, how its conversations
 are held (MODES; else PACE[:2]); `paced`, how many of the conversations the paced modes hold (else all); and
 `ear` (task M7-B5): with "both" the streaming ear (`saplex.model.ear`) hears every frame beside Mimi, with "alone"
-it hears in the place of Mimi's encoder, which does not run for a frame that an earlier variant heard. The vector of
-the ear is not read, so the conversations stay those of the engine, and the result has `ear`: the time of the ear's
-step alone, and the frames whose codes Mimi made (`mimi`) and those whose codes were `kept`.
+it hears in the place of Mimi's encoder, which does not run: the codes are those that the last variant with "both"
+got for the same frames, so that variant comes first and holds the same conversations. The vector of the ear is
+not read, so the conversations stay those of the engine, and the result has `ear`: the time of the ear's step
+alone, and the frames whose codes Mimi made (`mimi`) and those whose codes were `kept`.
 """
 
 import gc
@@ -259,8 +260,10 @@ def hearing(device):
 
 def heard(core, alone, known, calls):
     """In the place of `encode` of the Mimi encoder of the engine `core`, for a variant with `ear`: the ear of
-    `hearing` hears the frame, and the codes are Mimi's; with `alone`, those that `known` has for the same frame.
-    `calls` counts the frames of each kind. Returns the function, and the times of 500 steps of the ear alone."""
+    `hearing` hears the frame, and the codes are Mimi's, kept in `known` in the order of the frames; with `alone`
+    they are those of `known` (Mimi's depend on the frames before, so the frames must be the same in the same
+    order: ValueError else). `calls` counts the frames of each kind. Returns the function, and the times of 500
+    steps of the ear alone."""
     import torch
 
     hear, mimi = hearing(core.device), core.encoder.encode
@@ -277,13 +280,15 @@ def heard(core, alone, known, calls):
 
     def encode(frame):
         hear(torch.from_numpy(frame).to(core.device))
-        key = frame.tobytes()
-        if alone and key in known:
+        at, key = calls["kept"] + calls["mimi"], hash(frame.tobytes())
+        if not alone:
+            calls["mimi"] += 1
+            known[at] = key, mimi(frame).clone()
+        elif known.get(at, [None])[0] != key:
+            raise ValueError(f"the frame {at} is not the one that Mimi heard")
+        else:
             calls["kept"] += 1
-            return known[key]
-        calls["mimi"] += 1
-        known[key] = mimi(frame).clone()
-        return known[key]
+        return known[at][1]
 
     return encode, core.run(alone_ms)
 

@@ -213,7 +213,7 @@ class Codes:  # in the place of a tensor of codes
         self.frame = frame
 
     def clone(self):
-        return ("codes", self.frame)
+        return ("codes", *self.frame)
 
 
 def test_a_variant_with_the_ear_hears_every_frame_and_keeps_the_codes_of_mimi(monkeypatch, gpu):
@@ -229,23 +229,26 @@ def test_a_variant_with_the_ear_hears_every_frame_and_keeps_the_codes_of_mimi(mo
     class Mimi:  # the encoder of the engine: `encode` is of its class
         def encode(self, frame):
             encoded.append(float(frame[0]))
-            return Codes(float(frame[0]))
+            return Codes((float(frame[0]), len(encoded) - 1))
 
     core.encoder = Mimi()
     known, calls = {}, profile_step.Counter()
     alone = profile_step.prepare(engine, {"name": "both", "ear": "both"}, known, calls)
     assert len(alone) == 500 and heard == [("silence", FRAME, "cuda")] * 520 and len(gpu) == 1040
     one, two = np.full(FRAME, 1, np.float32), np.full(FRAME, 2, np.float32)
-    assert [core.encoder.encode(frame) for frame in (one, two, one)] == [("codes", 1.0), ("codes", 2.0), ("codes", 1.0)]
-    assert heard[520:] == [(1.0, "cuda"), (2.0, "cuda"), (1.0, "cuda")] and encoded == [1.0, 2.0, 1.0]
-    assert calls == {"mimi": 3}
+    first = [core.encoder.encode(frame) for frame in (one, two, one)]
+    assert first == [("codes", 1.0, 0), ("codes", 2.0, 1), ("codes", 1.0, 2)]  # by the frames before, as Mimi's are
+    assert heard[520:] == [(1.0, "cuda"), (2.0, "cuda"), (1.0, "cuda")] and calls == {"mimi": 3}
     calls = profile_step.Counter()
     profile_step.prepare(engine, {"name": "student", "ear": "alone"}, known, calls)
-    assert [core.encoder.encode(frame) for frame in (two, np.full(FRAME, 3, np.float32))] == [
-        ("codes", 2.0),
-        ("codes", 3.0),
-    ]
-    assert encoded == [1.0, 2.0, 1.0, 3.0] and calls == {"kept": 1, "mimi": 1} and len(heard) == 2 * 520 + 5
+    assert [core.encoder.encode(frame) for frame in (one, two, one)] == first  # the same frames in the same order
+    assert len(encoded) == 3 and calls == {"kept": 3} and len(heard) == 2 * 520 + 6
+    with pytest.raises(ValueError, match="the frame 3 is not the one that Mimi heard"):
+        core.encoder.encode(one)
+    calls = profile_step.Counter()
+    profile_step.prepare(engine, {"name": "student", "ear": "alone"}, known, calls)
+    with pytest.raises(ValueError, match="the frame 0 is not the one that Mimi heard"):
+        core.encoder.encode(two)
     assert profile_step.prepare(engine, {"name": "ours"}) is None and "encode" not in vars(core.encoder)
 
 
