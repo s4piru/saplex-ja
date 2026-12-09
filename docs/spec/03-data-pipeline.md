@@ -173,6 +173,9 @@ that is dropped after the filter (for its reading) does not count against the tw
 - **Backchannel bank**: `configs/backchannels.json`, `{role: {item: [clip, ...]}}` with the clips that the
   recognizer heard as written: 20 items for the agent, 15 for the users.
 - `scripts/tts_bakeoff.py::bank` makes all of them in one run (`saplex.cloud.voice_bank`); nobody listened.
+- **GPU memory** (`tts_bakeoff.synthesize`, `recognize`): the largest batch runs first; a TTS batch whose clips times
+  frame limit pass `FRAMES` (6,000), or any batch that runs out of GPU memory, is made in halves, each with the seed of
+  its own first row. A synthesis or recognition job started again goes on from what it saved and pays nothing twice.
 
 ## Alignment and token onsets
 

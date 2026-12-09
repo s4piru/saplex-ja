@@ -27,6 +27,11 @@ from saplex.datagen.voices import AGENT, REFERENCE
 from saplex.text.cer import cer, normalize
 from saplex.text.kana import count_morae, numerals, to_kana
 
+# The most clips times frame limit in one call of the TTS. Peak memory on an L4 with both checkpoints loaded and
+# clips of 310 frames: 10.75 GiB for 6, 13.66 for 12, 19.47 for 24, out of memory for 32: 7.84 GiB + 1.6 MiB a clip
+# and frame (M7-B4 report). 6,000 caps the worst batch (a clip that runs to the limit) at about 17.2 of the 22 GiB
+# and leaves a batch of 24 whole up to 72 morae (B4 questions: median 64).
+FRAMES = 6000
 DESIGN, BASE = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
 ASR, ALIGNER = "Qwen/Qwen3-ASR-1.7B", "Qwen/Qwen3-ForcedAligner-0.6B"
 # The candidate voices: an id and the description that VoiceDesign gets. `a` is a voice for the agent, `u` one for
@@ -107,15 +112,19 @@ def verify(lock, repos):
     volume.verify(lock, {f"of {repo}": lambda name, f=folder: name.startswith(f) for repo, folder in folders.items()})
 
 
-def synthesize(out, deadline, design, base, voices, cells, batch, write, save) -> dict:
+def synthesize(out, deadline, design, base, voices, cells, batch, write, save, earlier=None) -> dict:
     """The clips of `plan` as files below `out`, written with `write(path, samples)`: `<recipe>/<voice>/<row>.wav`,
     and `reference/<voice>/reference.wav` for the clip that VoiceDesign makes of a voice and Base clones.
 
     `design` and `base` are the two checkpoints. The seed of a reference is the seed of its voice, the seed of a
-    batch 1000 times the seed of its cell plus the index of its first row. At the deadline the job stops between
-    two batches and keeps what it has, and after every batch it calls `save` with what it would return then, so
-    that neither a slow run nor a job that the provider takes away loses the clips that were paid for. A run that
-    came to its end makes its first batch once more and says whether the samples are the same (`repeat`).
+    batch 1000 times the seed of its cell plus the index of its first row. A batch that runs out of GPU memory is
+    made in two halves (and so on, down to one clip), and so is one whose clips times its frame limit pass FRAMES:
+    each half is a batch of its own, with the seed and the frame limit of its own rows, and `rows` of a clip is the
+    size of the piece that made it. The batches run the largest first; a batch whose clips are all in `earlier`
+    (what an earlier start of the job saved) is taken from there. At the deadline the job stops between two batches
+    and keeps what it has, and after every batch it calls `save` with what it would return then, so that neither a
+    slow run nor a job that the provider takes away loses the clips that were paid for. A run that came to its end
+    makes the first batch it made once more and says whether the samples are the same (`repeat`).
 
     Returns `clips` (per clip: `file`, `cell`, `voice`, `row`, `seed`, `samples`, `capped`, `similarity` to the
     reference of its voice, `rows` of its batch and `seconds`, its share of the seconds of the batch), `batches`
@@ -132,8 +141,8 @@ def synthesize(out, deadline, design, base, voices, cells, batch, write, save) -
         clip = {"file": name, "cell": cell, "voice": voice, "row": row, "seed": seed, "samples": len(wav)}
         clips.append(clip | {"capped": tts.capped(wav, frames), "similarity": close, "rows": rows, "seconds": seconds})
 
-    def batch_of(cell, start):
-        part = cell["rows"][start : start + batch]
+    def piece(cell, start, size):  # one call of the TTS: [(part, frames, seed, wavs, seconds)]
+        part = cell["rows"][start : start + size]
         frames, seed = tts.frame_limit(max(row["morae"] for row in part)), 1000 * cell["seed"] + start
         if (cell["voice"], cell["icl"]) not in prompts:
             wav, text = kept[cell["voice"]][0], REFERENCE[cell["voice"][0]]
@@ -141,7 +150,18 @@ def synthesize(out, deadline, design, base, voices, cells, batch, write, save) -
         tts.seed(seed)
         before = time.time()
         wavs = tts.clone(base, prompts[cell["voice"], cell["icl"]], [row["text"] for row in part], frames)
-        return part, frames, seed, wavs, (time.time() - before) / len(part)
+        return [(part, frames, seed, wavs, (time.time() - before) / len(part))]
+
+    def batch_of(cell, start, size=batch):  # the pieces of a batch: halves while it is over FRAMES
+        part = cell["rows"][start : start + size]
+        if len(part) > 1 and len(part) * tts.frame_limit(max(row["morae"] for row in part)) > FRAMES:
+            half = (len(part) + 1) // 2
+            return batch_of(cell, start, half) + batch_of(cell, start + half, len(part) - half)
+        return halving(lambda first, count: piece(cell, first, count), start, len(part))
+
+    def load(cell, start):  # the worst first: a batch that does not fit shows in the first minutes
+        part = cell["rows"][start : start + batch]
+        return -len(part) * tts.frame_limit(max(row["morae"] for row in part))
 
     for voice in voices:
         volume.check_deadline(deadline)
@@ -151,21 +171,46 @@ def synthesize(out, deadline, design, base, voices, cells, batch, write, save) -
         wav = tts.design(design, voice["text"], voice["description"], frames)
         kept[voice["id"]] = (wav, tts.embedding(base, wav))
         keep("reference", voice["id"], "reference", voice["seed"], wav, frames, time.time() - before, 1)
-    batches = [(cell, start) for cell in cells for start in range(0, len(cell["rows"]), batch)]
+    batches = sorted(
+        ((cell, start) for cell in cells for start in range(0, len(cell["rows"]), batch)), key=lambda b: load(*b)
+    )
     result, first = {"clips": clips, "batches": [0, len(batches)], "repeat": None}, None
+    made = {(c["cell"], c["voice"], c["row"]): c for c in (earlier or {}).get("clips", []) if c["cell"] != "reference"}
     for cell, start in batches:
         if time.time() >= deadline:
             break
-        part, frames, seed, wavs, seconds = batch_of(cell, start)
-        for row, wav in zip(part, wavs, strict=True):
-            keep(cell["name"], cell["voice"], row["id"], seed, wav, frames, seconds, len(part))
-        first = first or wavs
+        names = [(cell["name"], cell["voice"], row["id"]) for row in cell["rows"][start : start + batch]]
+        if all(name in made for name in names):  # made by an earlier start of this job
+            clips += [made[name] for name in names]
+        else:
+            pieces = batch_of(cell, start)
+            for part, frames, seed, wavs, seconds in pieces:
+                for row, wav in zip(part, wavs, strict=True):
+                    keep(cell["name"], cell["voice"], row["id"], seed, wav, frames, seconds, len(part))
+            first = first or ((cell, start), [wav for one in pieces for wav in one[3]])
         result["batches"][0] += 1
         save(result)
-    if batches and result["batches"][0] == len(batches):
-        again = batch_of(*batches[0])[3]
-        result["repeat"] = all(np.array_equal(one, two) for one, two in zip(first, again, strict=True))
+    if first and result["batches"][0] == len(batches):
+        again = [wav for one in batch_of(*first[0]) for wav in one[3]]
+        result["repeat"] = all(np.array_equal(one, two) for one, two in zip(first[1], again, strict=True))
     return result
+
+
+def halving(make, start, count) -> list:
+    """`make(start, count)`, a list for the items `start` to `start + count`; when the GPU runs out of memory, the
+    lists of the two halves (and so on, down to one item, which fails as it did), after the cache is freed."""
+    try:
+        return make(start, count)
+    except Exception as error:
+        import torch
+
+        if not isinstance(error, torch.OutOfMemoryError) or count == 1:
+            raise
+    import torch
+
+    torch.cuda.empty_cache()
+    half = (count + 1) // 2
+    return halving(make, start, half) + halving(make, start + half, count - half)
 
 
 def load_ears():
@@ -183,10 +228,11 @@ def load_ears():
 
 
 def asked(rows, clips) -> list[dict]:
-    """What the second job is given of `clips`: `file` and `text`, the text that the TTS was given, the shortest
-    clip first. A clip under half a second is left out: the recognizer's package does not take one."""
+    """What the second job is given of `clips`: `file` and `text`, the text that the TTS was given, the longest
+    clip first (a batch that does not fit shows at once). A clip under half a second is left out: the recognizer's
+    package does not take one."""
     by_id = {row["id"]: row for row in rows}
-    long = sorted((clip for clip in clips if clip["samples"] >= tts.RATE // 2), key=lambda clip: clip["samples"])
+    long = sorted((clip for clip in clips if clip["samples"] >= tts.RATE // 2), key=lambda clip: -clip["samples"])
     return [{"file": clip["file"], "text": spoken(sentence(by_id, clip), clip["cell"])} for clip in long]
 
 
@@ -195,16 +241,22 @@ def recognize(out, deadline, asr, aligner, clips, batch, read) -> list[dict]:
     Qwen3-ASR, and `words`, `[word, start, end]` in seconds for the words into which the aligner cuts `text`. The
     aligner times the words it is given whether or not the clip says them. `level` and `before` are the levels
     of the clip and of its part before the first word (`saplex.datagen.quality.levels`)."""
-    rows = []
-    for start in range(0, len(clips), batch):
-        volume.check_deadline(deadline)
-        part = clips[start : start + batch]
+
+    def hear(start, count):
+        part = clips[start : start + count]
         audio = [(read(Path(out, clip["file"])), tts.RATE) for clip in part]
         heard = asr.transcribe(audio=audio, language=tts.LANGUAGE)
         timed = align(aligner, audio, [clip["text"] for clip in part])
-        for clip, one, words in zip(part, heard, timed, strict=True):
-            rows.append({"file": clip["file"], "heard": one.text, "words": [list(word) for word in words]})
-            rows[-1] |= levels(audio[len(rows) - 1 - start][0], words, tts.RATE)
+        return [
+            {"file": clip["file"], "heard": one.text, "words": [list(word) for word in words]}
+            | levels(wave, words, tts.RATE)
+            for clip, one, words, (wave, _) in zip(part, heard, timed, audio, strict=True)
+        ]
+
+    rows = []
+    for start in range(0, len(clips), batch):
+        volume.check_deadline(deadline)
+        rows += halving(hear, start, min(batch, len(clips) - start))  # a batch out of GPU memory: its halves
     return rows
 
 
