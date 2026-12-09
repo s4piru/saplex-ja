@@ -36,5 +36,15 @@ def test_a_pair_measured_on_other_clips_or_in_another_order_is_refused():
 
 
 def test_the_rows_of_a_measurement_are_named_by_the_clips_of_the_set_in_its_order():
-    items = [{"clips": [{"file": "clips/jc-001-0.wav"}]}, {"clips": [{"file": "clips/jc-000-0.wav"}]}]
-    assert script.clip_ids({"items": items}) == ["jc-001-0", "jc-000-0"]
+    items = [
+        {"clips": [{"file": "clips/jc-001-0.wav", "text": "b"}]},
+        {"clips": [{"file": "clips/jc-000-0.wav", "text": "a"}]},
+    ]
+    assert script.clip_ids({"name": "cer-a", "items": items}, ["b", "a"]) == ["jc-001-0", "jc-000-0"]
+
+
+def test_codes_kept_of_a_set_as_it_was_before_end_a_measurement():
+    index = {"name": "cer-a", "items": [{"clips": [{"file": "clips/jc-001-0.wav", "text": "b"}]}]}
+    for kept in (["b", "a"], ["b."], []):  # of a clip that is no item any more, of another text, of no clip
+        with pytest.raises(ValueError, match="codes kept of the set cer-a"):
+            script.clip_ids(index, kept)
