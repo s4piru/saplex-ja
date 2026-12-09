@@ -359,7 +359,7 @@ class PaperJaEngine:
         """Copy the trained parts `deltas` of a thinker over those in place (`start`), on the thread of the GPU.
         A set is read once and stays on the device; the one of the profile is read with the first other one.
         With the streaming ear a set has the weights `ear.*` of the whole ear (`folded`), copied in place too.
-        ValueError, and nothing is copied, for a set of the other ear or of another one."""
+        ValueError, and nothing is copied or kept, for a set of the other ear or of another one."""
         import torch
 
         for name in (None, deltas):
@@ -371,9 +371,13 @@ class PaperJaEngine:
             self._sets[BARE] = {key: torch.zeros_like(part) if key.startswith("lora.") else part for key, part in parts}
         ears = {key[len(EAR) :]: part for key, part in self._sets[deltas].items() if key.startswith(EAR)}
         own = self.hearing.encoder.state_dict() if self.hearing else {}
-        if {key: part.shape for key, part in ears.items()} != {key: part.shape for key, part in own.items()}:
-            raise ValueError(f"{deltas or 'the profile'}: not the trained parts of a thinker with this ear")
-        self._engine.thinker.eng.swap_deltas(self._sets[deltas])
+        try:
+            if {key: part.shape for key, part in ears.items()} != {key: part.shape for key, part in own.items()}:
+                raise ValueError(f"{deltas or 'the profile'}: not the trained parts of a thinker with this ear")
+            self._engine.thinker.eng.swap_deltas(self._sets[deltas])
+        except ValueError:
+            del self._sets[deltas]  # a refused set does not stay on the device
+            raise
         if ears:
             self.hearing.encoder.load_state_dict(ears)
         self._deltas = deltas

@@ -243,7 +243,7 @@ with `user_in_proj.*` hears through the authors' Mimi encoder, and for it nothin
   every LoRA of the ear in the weights of its layer (`lora.merge`), and the three keys of the audio adapter as
   zeros of one byte (the authors' loader asks for them). The trainer's checkpoint itself is not a file of the
   engine: `start(seed, deltas)` takes the `model.pt` of another pack of the same ear, and copies its ear in place
-  too. A set of the other ear raises ValueError and changes nothing.
+  too. A set of the other ear raises ValueError, changes nothing and does not stay on the device.
 - **The step.** `paper_step.Hearing` stands in the place of the authors' encoder and gives the thinker a vector a
   frame where Mimi gives codes: `ear.down` to 16 kHz, `ear.mel` behind the 240 samples before the frame with the
   floor under the largest value so far, `ear.step` under the autocast of training, as one CUDA graph. These are

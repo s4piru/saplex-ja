@@ -907,6 +907,7 @@ def test_a_swap_of_the_trained_parts_and_a_swap_back_reproduce_the_tokens(tiny, 
     torch.save(trained(torch, 5, rank=3), wide)
     with pytest.raises(ValueError, match="rank 3 > allocated rank 2"):
         ours.start(3, str(wide))
+    assert str(wide) not in ours._sets and str(other) in ours._sets  # a refused set does not stay on the device
     assert held(ours) == first  # a refused set changes nothing
 
 
@@ -942,7 +943,8 @@ def test_a_thinker_with_the_audio_adapter_hears_through_the_authors_encoder_as_b
     assert theirs.encoded == encoded + 260 and any(first[1][4][5])  # Mimi's codes, every frame
     with pytest.raises(ValueError, match="student.pt: not the trained parts of a thinker with this ear"):
         ours.start(3, str(make.students[0]))
-    assert held(ours) == first  # a refused set changes nothing
+    assert list(ours._sets) == [None]  # a refused set does not stay on the device
+    assert held(ours) == first  # and changes nothing
 
 
 def test_a_thinker_with_the_streaming_ear_reads_at_every_step_what_training_hears(tiny, torch, monkeypatch):
@@ -1023,5 +1025,6 @@ def test_the_streaming_ear_runs_on_our_step_alone_and_swaps_with_the_trained_par
     for adapter in files:  # of a thinker with the audio adapter
         with pytest.raises(ValueError, match="not the trained parts of a thinker with this ear"):
             ours.start(3, str(adapter))
+        assert str(adapter) not in ours._sets
     assert held(ours, deltas=other) == another and held(ours) == first
     assert all(torch.equal(part, was[key]) for key, part in weights.items())
