@@ -414,7 +414,8 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
     With `student` the examples of 1a and 1b are for the streaming ear (`audible`, `listened`), and for 1a
     `settings` gets `worst`: the windows of its longest micro-batch (`fits`), those with the most frames and
     characters of the sentence, which stand in for its tokens. From stage 2 on a record has with `student` its
-    `wave` (`duplex_data.user_wave`), cut and made quiet as its codes are; a record without audio raises first."""
+    `wave` (`duplex_data.user_wave`), cut and made quiet as its codes are; a record without the audio of its
+    frames (`duplex_data.audio_checked`) raises before any example is made."""
     from saplex.train import duplex_data, duplex_loss, thinker_data, thinker_loss, thinker_train
 
     settings = settings or {}
@@ -444,8 +445,9 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
         return [text for texts, _ in made for text in texts], example, thinker_train.one_stream()
     head, tail = turn_parts(tok, persona)
     lines = [f"{one['meta'].id} {one['meta'].frames}" for one in records]
-    if student and (missing := [one["meta"].id for one in records if one.get("audio") is None]):
-        raise ValueError(f"{len(missing)} records have no audio for the streaming ear, the first {missing[0]}")
+    if student:
+        for one in records:
+            duplex_data.audio_checked(one)
 
     def user(i):  # record i, with the user's wave for the streaming ear
         return records[i] | {"wave": duplex_data.user_wave(records[i])} if student else records[i]
@@ -1087,15 +1089,19 @@ def hear_sets_job(run_id: str, deadline: float, start: str, names: list, more: l
 
 @app.function(gpu="H200", **HOST)
 def answer_job(run_id: str, deadline: float, start: str, where: str, persona: str, size: int, split: str) -> dict:
+    from saplex.train import duplex_data
+
     began = time.time()
     model, tok, extractor = loaded(False, start)
     tokens, records = japanese.vocabulary(), single_turns(where.split(","), split)
     head, tail = turn_parts(tok, persona)
-    rows = []
+    student, rows = model.ear is not None, []
+    if student:  # before the first batch, as `staged` does
+        for one in records:
+            duplex_data.audio_checked(one)
     for at in range(0, len(records), size):
         volume.check_deadline(deadline)
         part = range(at, min(at + size, len(records)))
-        student = model.ear is not None
         questions = [question(records[index], head, tail, False, student) for index in part]
         others = [question(records[(index + 1) % len(records)], head, tail, False, student) for index in part]
         found = answered_rows(model, tok, extractor, tokens, questions, others)

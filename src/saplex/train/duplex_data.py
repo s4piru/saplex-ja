@@ -61,32 +61,36 @@ def quiet_outside(record) -> dict:
     return {"user_codes": codes, "wave": wave}
 
 
+def audio_checked(record) -> None:
+    """ValueError, with the id of the record, unless the record has audio at 24 kHz for every frame of its
+    `user_codes`: never silence in the place of the user. Only the header of the audio is read. Needs soundfile.
+    """
+    import soundfile
+
+    frames, name = len(record["user_codes"]), record["meta"].id
+    if record.get("audio") is None:
+        raise ValueError(f"{name}: the record has no audio for the streaming ear")
+    found = soundfile.info(io.BytesIO(record["audio"]))
+    if found.samplerate != encode.RATE:
+        raise ValueError(f"{name}: audio at {found.samplerate} Hz, not at 24 kHz")
+    if found.frames < encode.SAMPLES * frames:
+        raise ValueError(f"{name}: {found.frames} samples at 24 kHz for {frames} frames")
+
+
 def user_wave(record) -> np.ndarray:
-    """The user's audio of a record as the streaming ear hears it: channel 0 of its `audio.flac`, mono, 16 kHz,
-    `thinker_data.STEP` samples for each frame of `user_codes`. Audio at 24 kHz (the records) goes through
-    `saplex.model.ear.down`, as the engine's stream does; audio at 16 kHz is taken as it is. ValueError, with the
-    id of the record, for a record without audio or with less audio than its frames: never silence in its place.
-    Needs torch and soundfile.
+    """The user's audio of a record as the streaming ear hears it: channel 0 of its `audio.flac` (24 kHz) through
+    `saplex.model.ear.down`, as the engine's stream does: mono, 16 kHz, `thinker_data.STEP` samples for each frame
+    of `user_codes`. ValueError of `audio_checked` for a record without that audio. Needs torch and soundfile.
     """
     import soundfile
     import torch
 
     from saplex.model import ear
 
-    frames, name = len(record["user_codes"]), record["meta"].id
-    if record.get("audio") is None:
-        raise ValueError(f"{name}: the record has no audio for the streaming ear")
-    both, rate = soundfile.read(io.BytesIO(record["audio"]), dtype="float32", always_2d=True)
-    if rate == encode.RATE:
-        samples = torch.from_numpy(np.ascontiguousarray(both[: encode.SAMPLES * frames, 0]))[None]
-        wave = ear.down(samples, samples.new_zeros(1, ear.KEEP))[0].numpy()
-    elif rate == 16000:
-        wave = both[:, 0]
-    else:
-        raise ValueError(f"{name}: audio at {rate} Hz, not at 24 or 16 kHz")
-    if len(wave) < thinker_data.STEP * frames:
-        raise ValueError(f"{name}: {len(wave)} samples at 16 kHz for {frames} frames")
-    return wave[: thinker_data.STEP * frames]
+    audio_checked(record)
+    both, _ = soundfile.read(io.BytesIO(record["audio"]), dtype="float32", always_2d=True)
+    samples = torch.from_numpy(np.ascontiguousarray(both[: encode.SAMPLES * len(record["user_codes"]), 0]))[None]
+    return ear.down(samples, samples.new_zeros(1, ear.KEEP))[0].numpy()
 
 
 def one_stream(record, head, tail, spec, end) -> dict:

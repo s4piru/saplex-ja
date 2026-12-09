@@ -184,9 +184,10 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   `--start` in the file `start`, and another pack under the same run id is refused before the load), and a row
   that fails on the GPU is noted and the others go on. `scripts/measure_ear.py` is for the audio adapter.
 - The records of the stages 2 to 4b, `pauses` and `answer` on a pack of the streaming ear: a record has `wave`,
-  the user's audio as the ear hears it (`duplex_data.user_wave`): channel 0 of its `audio.flac`, through
-  `ear.down` at 24 kHz (as it is at 16 kHz), 1,280 samples for each frame of its codes; a record without audio,
-  or with less, stops the stage before its first example. The wave is cut and made quiet where the codes are:
+  the user's audio as the ear hears it (`duplex_data.user_wave`): channel 0 of its `audio.flac` (24 kHz) through
+  `ear.down`, 1,280 samples for each frame of its codes; a record without audio, with less than its frames or at
+  another rate stops the stage before its first example (`duplex_data.audio_checked` reads the header of every
+  record). The wave is cut and made quiet where the codes are:
   stage 2 and its reference hear it up to the SE frame, `cropped` keeps the samples of the frames kept,
   `quiet_outside` puts zeros outside the question; `duplex_loss.inputs` reads it through `thinker_loss.user`.
   The ear is frozen from stage 2 on (the table `[student.rates]` of 3b, 4a and 4b leaves it out), and `train`

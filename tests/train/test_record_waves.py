@@ -26,18 +26,19 @@ FLAC = {}  # the audio of a record by its bytes: (samples [n, channels], rate)
 
 @pytest.fixture
 def sounds(monkeypatch):
-    """soundfile reads the audio of a record from FLAC."""
+    """soundfile reads the audio of a record from FLAC, and its rate and length from the header."""
     read = lambda blob, dtype, always_2d: FLAC[blob.getvalue()]  # noqa: E731
-    monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(read=read))
+    info = lambda blob: SimpleNamespace(samplerate=FLAC[blob.getvalue()][1], frames=len(FLAC[blob.getvalue()][0]))  # noqa: E731
+    monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(read=read, info=info))
 
 
-def voiced(index, rate=24000):
+def voiced(index):
     """A record of `record` with two channels of noise as its audio, and a turn of the user and of the agent."""
     one = record(index)
     frames, se = len(one["fed"]), one["fed"].index(SPEC.se)
-    noise = np.random.default_rng(index).standard_normal(((1920 if rate == 24000 else STEP) * frames, 2))
-    one["audio"] = f"{index}-{rate}".encode()
-    FLAC[one["audio"]] = (noise.astype(np.float32), rate)
+    noise = np.random.default_rng(index).standard_normal((1920 * frames, 2))
+    one["audio"] = f"{index}".encode()
+    FLAC[one["audio"]] = (noise.astype(np.float32), 24000)
     one["meta"].events = [{"type": "user_turn", "start_f": 1, "end_f": se - 1}, {"type": "agent_turn", "se_f": se}]
     one["agent_codes"] = np.zeros_like(one["user_codes"])
     return one
@@ -49,14 +50,17 @@ def test_the_wave_of_a_record_is_its_channel_0_at_16_khz_with_1280_samples_a_fra
     samples = torch.from_numpy(FLAC[one["audio"]][0][:, 0].copy())[None]
     assert len(wave) == STEP * frames and wave.dtype == np.float32
     assert np.array_equal(wave, ear.down(samples, samples.new_zeros(1, ear.KEEP))[0].numpy())
-    low = voiced(3, 16000)  # audio at 16 kHz is taken as it is
-    assert np.array_equal(duplex_data.user_wave(low), FLAC[low["audio"]][0][:, 0])
     FLAC[b"long"] = (np.ones((1920 * frames + 960, 2), np.float32), 24000)
     assert len(duplex_data.user_wave(one | {"audio": b"long"})) == STEP * frames
-    FLAC[b"short"], FLAC[b"48"] = (np.ones((1920 * frames - 3, 2), np.float32), 24000), (np.ones((9, 2)), 48000)
-    for audio, said in ((None, "no audio"), (b"short", "samples at 16 kHz for"), (b"48", "48000 Hz")):
+    FLAC[b"short"], FLAC[b"less"] = ((np.ones((1920 * frames - cut, 2), np.float32), 24000) for cut in (3, 1))
+    FLAC[b"48"], FLAC[b"16"] = ((np.ones((2 * rate, 2), np.float32), rate) for rate in (48000, 16000))
+    refused = ((None, "no audio"), (b"short", "samples at 24 kHz for"), (b"less", "samples at 24 kHz for"))
+    for audio, said in (*refused, (b"48", "48000 Hz"), (b"16", "16000 Hz")):
         with pytest.raises(ValueError, match=f"t3: .*{said}"):
             duplex_data.user_wave(one | {"audio": audio})
+        with pytest.raises(ValueError, match=f"t3: .*{said}"):
+            duplex_data.audio_checked(one | {"audio": audio})  # by the header alone
+    duplex_data.audio_checked(one)
 
 
 def test_two_channels_carry_the_wave_and_a_cut_keeps_the_samples_of_the_frames_kept(sounds):
@@ -124,5 +128,10 @@ def test_every_record_stage_trains_a_student_with_its_ear_frozen(script, sounds,
     measured = script.timed(tiny, made, 3, 2, read=script.reader(stage))  # what `pauses` gives
     assert measured["piece"]["count"] > 0
     # A record without audio stops the stage before any example: never silence in the place of the user.
-    with pytest.raises(ValueError, match="1 records have no audio .* the first t1"):
+    with pytest.raises(ValueError, match="t1: the record has no audio"):
         script.staged(stage, [records[0], record(1)], None, Tok(), "p", settings, student=True)
+    # Nor does a record with less audio than its frames, wherever it is: no example is made before it is found.
+    FLAC[b"cut"] = (FLAC[records[2]["audio"]][0][:-1], 24000)
+    monkeypatch.setattr(duplex_data, "user_wave", None)
+    with pytest.raises(ValueError, match="t2: .* samples at 24 kHz for"):
+        script.staged(stage, [*records[:2], records[2] | {"audio": b"cut"}], None, Tok(), "p", settings, student=True)
