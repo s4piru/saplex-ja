@@ -56,7 +56,7 @@ native mode loses on spelling.
 
 | Part | Estimate from the pilot |
 |---|---|
-| About 240 fact items of 1 to 5 clips (240 to 1,200 turns at 0.57 s) | 2.3 to 11.4 min |
+| About 240 fact items of 1 to 5 clips (240 to 1,200 turns at 0.57 s, measured on conversations of 1 and 2 clips; a later turn reads the earlier clips again, so longer ones take more) | 2.3 to 11.4 min |
 | Load | 1.1 min |
 | A CER set of 200 clips at 0.29 s | 1.0 min |
 | One container for all of it | 4.4 to 13.5 min, $0.45 to $1.38 at list price; start it with `--minutes 20` |
