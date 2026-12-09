@@ -234,6 +234,29 @@ the end of the conversation. `start(seed, deltas)` runs a conversation on other 
 (the profile's), `"bare"` (without their LoRA) or the file of a checkpoint of the trainer; they are copied in place
 by the authors' `swap_deltas` (about 20 ms once read, 0.4 s the first time), the compiled graph stays.
 
+### The streaming ear
+
+A thinker whose file has `ear.*` hears through the streaming ear (decision 0099, spec 04 "Streaming ear"); one
+with `user_in_proj.*` hears through the authors' Mimi encoder, and for it nothing below exists.
+
+- **The pack.** `pack` writes such a thinker as `paper_ja.folded` gives it: the whole ear in bf16 under `ear.*`,
+  every LoRA of the ear in the weights of its layer (`lora.merge`), and the three keys of the audio adapter as
+  zeros of one byte (the authors' loader asks for them). The trainer's checkpoint itself is not a file of the
+  engine: `start(seed, deltas)` takes the `model.pt` of another pack of the same ear, and copies its ear in place
+  too. A set of the other ear raises ValueError and changes nothing.
+- **The step.** `paper_step.Hearing` stands in the place of the authors' encoder and gives the thinker a vector a
+  frame where Mimi gives codes: `ear.down` to 16 kHz, `ear.mel` behind the 240 samples before the frame with the
+  floor under the largest value so far, `ear.step` under the autocast of training, as one CUDA graph. These are
+  the functions that training calls, in its order (`duplex_data.user_wave`, `thinker_loss.user`), and the tests
+  hold the engine's vectors against `thinker_loss.user` on the whole wave. The room tone of the profile is laid
+  under the frame before the ear, as before Mimi. Our tick and our step are needed (`tune(ours=())` raises); the
+  record of a conversation has zeros for the user's codes. `report()["ear"]` is `student` or `mimi`.
+- **State.** `Hearing.kept`, on the GPU, of fixed sizes however long the conversation is: the last 48 samples at
+  24 kHz and 240 at 16 kHz, 8 mel frames, the largest log-mel value, and the keys and values of every layer for
+  the last 103 frames (8.3 s). The thinker's offline encoder stays beside the ear, for the head.
+- **Reset.** The authors' `new_session` resets it when a conversation starts, and the engine empties it when one
+  ends (`end`, `report`, the next `start`), on the GPU thread. It is written nowhere: not to a file, not to a log.
+
 ### The head
 
 The head (`saplex.serve.engines.head`, an engine built with `head=<persona>`; without it nothing below exists and

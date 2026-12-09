@@ -17,6 +17,7 @@ from saplex.serve.engines import paper_ja, script
 from saplex.serve.engines.base import StepOut
 
 pytestmark = pytest.mark.upstream
+sys.path[:0] = [str(Path(__file__).parents[1] / "model")]  # `test_ear`: the tiny audio encoder, for the ear
 
 FRAME = 1920
 PAD, EPAD, SS, SE = 20, 21, 35, 36  # the control tokens of the stand-in: PAD, EPAD, pause_0 to pause_12, SS, SE
@@ -534,7 +535,7 @@ def test_report_and_close_end_the_conversation_and_put_the_state_machine_back(mo
     (theirs,) = made
     ours.start(1)
     ours.step(QUIET)
-    assert ours.report() == {"frames": 1, "arm": {"prompt_len": 3}, "allocated": 5, "reserved": 7}
+    assert ours.report() == {"frames": 1, "arm": {"prompt_len": 3}, "allocated": 5, "reserved": 7, "ear": "mimi"}
     ours.start(2)
     wanted = theirs.thinker.unmasked
     monkeypatch.setattr(machine, "apply_state_machine", "ours")  # as the runner leaves it
@@ -573,6 +574,87 @@ def test_pack_writes_the_files_that_a_profile_names(tmp_path, torch):
     assert json.loads((out / names[3]).read_text()) == table
 
 
+def tower(torch, seed=0):
+    """The thinker's audio encoder, small and random, with vectors as wide as the rows of the tiny thinker."""
+    from test_ear import WIDTH, Encoder
+
+    torch.manual_seed(seed)
+    encoder = Encoder()
+    encoder.proj2 = torch.nn.Linear(WIDTH, HIDDEN)
+    return encoder.eval().requires_grad_(False)
+
+
+def heard_by(torch, seed):
+    """The ear of a thinker as its trainer has it, with what the stages train of it drawn with `seed`, and the
+    trained parts of that thinker as its trainer saves them."""
+    from saplex.train import ear_train
+
+    encoder = tower(torch)
+    ear_train.adopt(encoder)
+    named = dict(encoder.named_parameters())
+    chance = torch.Generator().manual_seed(seed)
+    with torch.no_grad():
+        for name in ear_train.trained(encoder):
+            named[name] += 0.05 * torch.randn(named[name].shape, generator=chance)
+    parts = {key: part for key, part in trained(torch, seed).items() if not key.startswith("user_")}
+    return encoder.eval(), parts | {f"ear.{name}": named[name].detach().clone() for name in ear_train.trained(encoder)}
+
+
+def started(torch):
+    from saplex.train import ear_train
+
+    encoder = tower(torch)
+    ear_train.adopt(encoder)
+    return encoder
+
+
+def test_pack_writes_the_whole_ear_of_a_thinker_with_the_streaming_ear_with_its_lora_folded(
+    tmp_path, torch, monkeypatch
+):
+    pytest.importorskip("safetensors.torch")
+    from duplexaudio.models.thinker import frontend
+    from test_ear import mel_frames
+
+    from saplex.model import ear
+
+    monkeypatch.setattr(frontend, "TBL_DIM", 4)
+    moved, parts = heard_by(torch, 1)
+    torch.save(parts, tmp_path / "thinker.pt")
+    torch.save({"named": {"a": torch.zeros(2)}, "step": 500}, tmp_path / "main.pt")
+    for name in ("talker.yaml", "canon.json"):
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+    given = (tmp_path / "thinker.pt", [tmp_path / "main.pt"], {"fed": [7], "codes": [[1] * 8]}, "サプです。")
+    given += (tmp_path / "talker.yaml", tmp_path / "canon.json")
+    files = paper_ja.pack(tmp_path / "out", *given, ear=lambda: started(torch))
+    file = tmp_path / "out" / "checkpoints/thinker/model.pt"
+    assert files["checkpoints/thinker/model.pt"] == hashlib.md5(file.read_bytes()).hexdigest()
+    served = torch.load(file, weights_only=True)
+    ears = {key[4:]: part for key, part in served.items() if key.startswith("ear.")}
+    assert set(ears) == set(tower(torch).state_dict()) and {part.dtype for part in ears.values()} == {torch.bfloat16}
+    kept = {key for key in parts if not key.startswith("ear.")}
+    adapter = {
+        "user_codebook_emb.weight": (frontend.N_CB * frontend.CARD, 4),
+        "user_in_proj.weight": (HIDDEN, 4),
+        "user_in_proj.bias": (HIDDEN,),
+    }
+    assert set(served) == kept | {f"ear.{key}" for key in ears} | set(adapter)
+    assert all(torch.equal(served[key], parts[key]) for key in kept)
+    assert all(served[key].shape == shape and served[key].dtype == torch.uint8 for key, shape in adapter.items())
+    assert not any(served[key].any() for key in adapter)
+    # What it hears is what the trainer's ear hears, but for the rounding of bf16; the ear it started from hears else.
+    plain, mel = tower(torch, 5), mel_frames(12)
+    plain.load_state_dict(ears)
+    wanted = ear.hear(moved, mel)
+    assert (
+        (ear.hear(plain, mel) - wanted).abs().max() < 0.02 < 0.2 < (ear.hear(started(torch), mel) - wanted).abs().max()
+    )
+    for wrong in ({"ear.conv_out.weight": torch.zeros(3, 3)}, {"ear.other": torch.zeros(1)}):
+        with pytest.raises(ValueError, match="not the trained parts of this ear"):
+            paper_ja.folded(parts | wrong, started(torch))
+    with pytest.raises(ValueError, match="not the trained parts of this ear"):
+        paper_ja.folded({key: part for key, part in parts.items() if key != "ear.conv2d1.bias"}, started(torch))
+
+
 # The authors' own runner, thinker engine, checkpoint loader, session and state machine around a thinker of two
 # layers, for our step and for the swap of the trained parts. The trained rows are the last of its table, as theirs.
 HIDDEN, CODES = 8, 2048
@@ -606,12 +688,13 @@ def trained(torch, seed, rank=2):
 def tiny(monkeypatch, tmp_path, torch):
     """`make(watch, decoding)` gives an open `PaperJaEngine` whose authors' engine is a small one: their runner,
     thinker engine, loader, session and feeder as they are, a thinker of one layer in the place of Qwen3-Omni
-    and its compiled cache, and stand-ins for the codec and the talker. `files` are two checkpoints for it."""
+    and its compiled cache, and stand-ins for the codec and the talker. `files` are two checkpoints for it;
+    `make.students` are two of a thinker with the streaming ear, as `pack` writes them, for `make(ckpt=...)`."""
     from duplexaudio.inference.thinker import engine as machine
     from duplexaudio.inference.thinker import trainer_line_loader as loader
     from duplexaudio.models.thinker import frontend
     from duplexaudio.models.thinker.lora import inject_lora
-    from duplexaudio.serving.realtime import canon, session, thinker
+    from duplexaudio.serving.realtime import canon, codec, session, thinker
     from duplexaudio.serving.realtime.frontend import RoomToneFloor
 
     nn = torch.nn
@@ -620,9 +703,11 @@ def tiny(monkeypatch, tmp_path, torch):
     rows = loader.ROW0 + loader.NROWS
     pad, epad, *pauses, ss, se = range(loader.ROW0, rows)
     ids = types.SimpleNamespace(pad_id=pad, epad_id=epad, pause_ids=pauses, sil_start_id=ss, sil_end_id=se)
-    files = [tmp_path / "model.pt", tmp_path / "other.pt"]
+    files, students = [tmp_path / "model.pt", tmp_path / "other.pt"], [tmp_path / "student.pt", tmp_path / "taught.pt"]
     for seed, file in enumerate(files):
         torch.save(trained(torch, seed), file)
+    for seed, file in enumerate(students):
+        torch.save(paper_ja.folded(heard_by(torch, seed)[1], started(torch)), file)
 
     class Cache:  # in the place of the compiled backbone with its cache: a state that every frame moves
         def __init__(self, layer):
@@ -635,6 +720,7 @@ def tiny(monkeypatch, tmp_path, torch):
 
     class Runner(thinker.ThinkerRunner):
         def load(self, ckpt):
+            offline = tower(torch, 9)  # the encoder of the thinker itself: other weights than any ear's
             torch.manual_seed(0)
             lm = nn.Module()
             lm.model, lm.lm_head = nn.Module(), nn.Linear(HIDDEN, rows, bias=False)
@@ -648,6 +734,8 @@ def tiny(monkeypatch, tmp_path, torch):
             parts += (nn.Linear(2 * HIDDEN, HIDDEN, bias=False), torch.float32)
             model = loader._TrainerLineModel(lm, frontend.FrontEnd(HIDDEN), *parts, lora_rank=2)
             loader.load_trainer_line_into(model, str(ckpt))
+            if Path(ckpt) in students:
+                lm.audio_tower = offline
             tok = types.SimpleNamespace(decode=lambda tokens: "?")
             self.eng = machine.OmniThinkerEngine(model, tok, ids, device="cpu")
             return self.eng
@@ -658,10 +746,14 @@ def tiny(monkeypatch, tmp_path, torch):
             self.prompt_len = 0
 
     class Codec:  # the encoder, the talker and the decoder: codes of the level, of the token and chance, a sound
-        forced_ch0 = ()
+        forced_ch0, mimi, encoded = (), "their Mimi", 0
 
         def encode(self, heard):
+            Codec.encoded += 1
             return (torch.arange(8) * 37 + int(1000 * float(np.abs(heard).max()))) % CODES
+
+        def reset(self):
+            pass
 
         def start(self, seed):
             self.chance, self.steps = torch.Generator().manual_seed(seed), 0
@@ -689,29 +781,33 @@ def tiny(monkeypatch, tmp_path, torch):
         def load(self):
             self.thinker = thinker.ThinkerRunner(self.prof.thinker, device=self.device)  # ours, while `open` loads
             self.thinker.load(self.prof.thinker.ckpt)
-            self.encoder = self.talker = self.decoder = Codec()
+            self.talker = self.decoder = Codec()
+            self.encoder = codec.StreamingEncoder(self.device, ring_capacity=250, graphed=True)  # ours, as theirs
             self.feeder = canon.Ch0Feeder(self.spec)
 
         def new_session(self, name, seed, record, rec_dir):
             self.thinker.arm(None)
             self.thinker.begin(name, seed)
+            self.encoder.reset()
             self.talker.start(seed)
             floor = RoomToneFloor([[-78.0, -63.0, 1.0]], seed=seed)
             self._active = session.DuplexSession(self, name=name, seeds={}, floor=floor, rec_dir=None, cap_frames=900)
             return self._active
 
-    def make(watch=False, decoding=DECODING, head=None):
+    def make(watch=False, decoding=DECODING, head=None, ckpt=files[0]):
         loaded = types.SimpleNamespace(talker=types.SimpleNamespace(ckpt="talker.st"))
-        loaded.thinker = types.SimpleNamespace(ckpt=str(files[0]), decode=decoding)
+        loaded.thinker = types.SimpleNamespace(ckpt=str(ckpt), decode=decoding)
         profile = types.SimpleNamespace(load_profile=lambda path: loaded, with_overrides=lambda prof, **dotted: prof)
         engine = types.SimpleNamespace(RealtimeEngine=Core, TALKER_TEXT_EMB="")
         monkeypatch.setitem(sys.modules, "duplexaudio.inference.talker.load", types.SimpleNamespace(load_talker=None))
         monkeypatch.setattr(thinker, "ThinkerRunner", Runner)
+        monkeypatch.setattr(codec, "StreamingEncoder", lambda device, **settings: Codec())
         place(monkeypatch, engine=engine, thinker=thinker, profile=profile)
         ours = paper_ja.PaperJaEngine("profile_ja_live.yaml", {}, TOKENS, "cpu", watch=watch, head=head)
         ours.open()
         return ours
 
+    make.students = students
     return make, files
 
 
@@ -832,3 +928,100 @@ def test_a_conversation_without_the_head_leaves_what_an_engine_without_one_leave
     ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
     assert held(ours, head=False) == plain
     assert held(ours, deltas=paper_ja.BARE, head=False) != plain and held(ours, head=False) == plain  # behind a swap
+
+
+def test_a_thinker_with_the_audio_adapter_hears_through_the_authors_encoder_as_before(tiny, torch):
+    from duplexaudio.serving.realtime import codec
+
+    make, _ = tiny
+    ours = make()
+    theirs = type(ours._engine.encoder)
+    assert ours.hearing is None and theirs.mimi == "their Mimi" and type(codec.StreamingEncoder("cpu")) is theirs
+    encoded = theirs.encoded
+    first = held(ours)
+    assert theirs.encoded == encoded + 260 and any(first[1][4][5])  # Mimi's codes, every frame
+    with pytest.raises(ValueError, match="student.pt: not the trained parts of a thinker with this ear"):
+        ours.start(3, str(make.students[0]))
+    assert held(ours) == first  # a refused set changes nothing
+
+
+def test_a_thinker_with_the_streaming_ear_reads_at_every_step_what_training_hears(tiny, torch, monkeypatch):
+    transformers = pytest.importorskip("transformers")
+    from test_ear import extractor
+
+    from saplex.model import ear
+    from saplex.serve.engines import paper_step
+    from saplex.train import duplex_data, thinker_loss
+
+    make, _ = tiny
+    stub = types.SimpleNamespace(from_pretrained=lambda repo, revision: extractor())
+    monkeypatch.setattr(transformers, "WhisperFeatureExtractor", stub)
+    ours = make(ckpt=make.students[0])
+    heard, model = ours.hearing, ours._engine.thinker.eng.model
+    assert isinstance(heard, paper_step.Hearing) and ours._engine.encoder is heard and heard.mimi == "their Mimi"
+    assert not heard.kept["seen"].any() and heard.kept["peak"].tolist() == [-torch.inf]  # behind the dry conversation
+    folded = {key[4:]: part.float() for key, part in torch.load(make.students[0]).items() if key.startswith("ear.")}
+    assert all(torch.equal(part, folded[key]) for key, part in heard.encoder.state_dict().items())
+    offline = model._lm.audio_tower.state_dict()  # the encoder of the thinker itself is as it was
+    assert all(torch.equal(part, tower(torch, 9).state_dict()[key]) for key, part in offline.items())
+    monkeypatch.setattr(model, "codes_to_uemb", None)  # never asked
+    given, encode = [], heard.encode
+    heard.encode = lambda frame: given.append(encode(frame).clone()) or given[-1]
+    filters = torch.from_numpy(extractor().mel_filters)
+    reader = types.SimpleNamespace(pin=filters, ear=heard.encoder, filters=filters)
+    reader.hear = lambda mel: ear.hear(heard.encoder, mel)
+    found = []
+    for _ in range(2):  # the second conversation hears nothing of the first
+        del given[:]
+        found.append(held(ours))
+        record = ours._session.rec
+        assert record.user_codes == [[0] * 8] * 260 and type(ours._engine.talker).encoded == 0
+        both = np.stack((np.concatenate(record.user), np.zeros(260 * FRAME, np.float32)), 1)  # the room tone too
+        read = lambda blob, dtype, always_2d, both=both: (both, 24000)  # noqa: E731
+        info = lambda blob, both=both: types.SimpleNamespace(samplerate=24000, frames=len(both))  # noqa: E731
+        monkeypatch.setitem(sys.modules, "soundfile", types.SimpleNamespace(read=read, info=info))
+        one = {"audio": b"flac", "user_codes": record.user_codes, "meta": types.SimpleNamespace(id="one")}
+        wave = duplex_data.user_wave(one)
+        wanted = thinker_loss.user(reader, {"audio": np.ones((1, 260), bool), "wave": [wave]})[0]
+        assert torch.allclose(torch.cat(given, 1)[0], wanted, atol=1e-6) and wanted.abs().mean() > 0.05
+        assert heard.kept["seen"].all() and heard.kept["cache"].any()
+        ours.end()  # nothing of the user's audio is left behind the conversation
+        assert heard.kept["peak"].tolist() == [-torch.inf]
+        assert not any(part.any() for name, part in heard.kept.items() if name != "peak")
+    assert found[0] == found[1] and {"content", "ss", "se"} <= set(found[0][1][1])
+    ours.start(5)
+    assert ours.report()["ear"] == "student"
+
+
+def test_the_streaming_ear_runs_on_our_step_alone_and_swaps_with_the_trained_parts(tiny, torch, monkeypatch):
+    transformers = pytest.importorskip("transformers")
+    from test_ear import extractor
+
+    make, files = tiny
+    stub = types.SimpleNamespace(from_pretrained=lambda repo, revision: extractor())
+    monkeypatch.setattr(transformers, "WhisperFeatureExtractor", stub)
+    ours, other = make(ckpt=make.students[0]), str(make.students[1])
+    first = held(ours)
+    for parts in ((), ("machine",), ("tick", "machine"), ("step", "machine")):
+        with pytest.raises(ValueError, match="the streaming ear needs our tick and our step"):
+            ours.tune(ours=parts)
+    ours.tune(ours=("tick", "step"))  # the authors' state machine under our step
+    assert held(ours) == first
+    ours.tune()
+    weights = ours.hearing.encoder.state_dict()
+    was, at = (
+        {key: part.clone() for key, part in weights.items()},
+        {key: part.data_ptr() for key, part in weights.items()},
+    )
+    another, bare = held(ours, deltas=other), held(ours, deltas=paper_ja.BARE)
+    assert first != another and first != bare and another != bare
+    assert all(torch.equal(part, was[key]) for key, part in weights.items())  # without the LoRA of the thinker alone
+    held(ours, deltas=other)
+    taught = {key[4:]: part.float() for key, part in torch.load(other).items() if key.startswith("ear.")}
+    assert all(torch.equal(part, taught[key]) and part.data_ptr() == at[key] for key, part in weights.items())
+    assert not all(torch.equal(part, was[key]) for key, part in weights.items())
+    for adapter in files:  # of a thinker with the audio adapter
+        with pytest.raises(ValueError, match="not the trained parts of a thinker with this ear"):
+            ours.start(3, str(adapter))
+    assert held(ours, deltas=other) == another and held(ours) == first
+    assert all(torch.equal(part, was[key]) for key, part in weights.items())

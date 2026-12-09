@@ -14,8 +14,12 @@ imports without them. Their code is not changed: `open` puts things of ours in t
   they are.
 - The head, if the engine is given one: the thinker without its LoRA beside the mouth, which writes the answers
   that the mouth delegates (`saplex.serve.engines.head`). Without one, nothing here is different.
+- The ear, if the thinker of the profile has the streaming ear (`ear.*` in its file, which `pack` writes): the
+  student in the place of their encoder of the user's audio (`paper_step.Hearing`). A thinker with the audio
+  adapter hears through their Mimi encoder, as before.
 """
 
+import copy
 import gc
 import hashlib
 import json
@@ -42,6 +46,7 @@ QWEN = ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "model-00001-of-00015.safetensors") 
 # What `report` keeps of the authors' notes of a conversation; `floor` is the room tone under the user's channel.
 REPORT = ("frames", "cap_frames", "component_ms", "arm", "floor", "validate_violations", "talker_input_gate")
 REPORT += ("gate_error",)
+EAR = "ear."  # before the name of a weight of the streaming ear in the file of a thinker
 # What `PaperJaEngine.frames` has of a frame: the kind and the sampled token of the authors' session, whether the
 # agent was silent before the frame, and the logits of SS, SE and PAD and the best pause token with its logit, as
 # the thinker gave them. The first frame of a conversation, a forced SS, has no logits. `ended` is 1 where the ear
@@ -219,6 +224,8 @@ class PaperJaEngine:
     With `head`, the system message of the head, `beside` is the head beside the mouth
     (`saplex.serve.engines.head.Beside`): the mouth may delegate (`script.DELEGATE`, which is no token of `step`),
     the head hears every frame of the user, and `rest` gives it the time between two steps.
+    `hearing` is the streaming ear of a thinker that has one (`paper_step.Hearing`), else None. What it keeps of
+    the user's audio is emptied when a conversation ends and when one starts.
     """
 
     name = NAME
@@ -229,24 +236,26 @@ class PaperJaEngine:
         self.record = None  # set behind the conversation of `open`, which is not kept
         self._record = record
         self._persona, self.beside, self._headed = head, None, False  # `_headed`: this conversation has the head
+        self.hearing = None
         self._session, self._seen = None, [] if watch else None
         self._deltas, self._sets = None, {}  # the trained parts of the thinker that are in place; those read so far
 
     def open(self) -> None:
         from duplexaudio.inference.talker import load
-        from duplexaudio.serving.realtime import engine, thinker
+        from duplexaudio.serving.realtime import codec, engine, thinker
         from duplexaudio.serving.realtime.profile import load_profile
 
         profile = self._loaded = load_profile(self.profile)
         self._engine = engine.RealtimeEngine(profile, device=self._device)
-        theirs = (load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner)
+        theirs = (load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner, codec.StreamingEncoder)
         # Their loader asks for the file of its text table; our talker reads the table from the shard of Qwen.
         load.load_talker, engine.TALKER_TEXT_EMB = self._talker, profile.talker.ckpt
         thinker.ThinkerRunner = duplex(thinker.ThinkerRunner, self.tokens, self._seen)
+        codec.StreamingEncoder = lambda device, **settings: self._encoder(theirs[3](device, **settings))
         try:
             self._engine.run(self._engine.load)
         finally:
-            load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner = theirs
+            load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner, codec.StreamingEncoder = theirs
         self.start(0)  # one conversation before the engine is ready: no first step is left (decision 0020)
         for _ in range(DRY):
             self.step(np.zeros(self.frame_samples, np.float32))
@@ -259,6 +268,28 @@ class PaperJaEngine:
         """The head beside the open mouth, which may delegate from now on; on the thread of the GPU."""
         self.beside, self._merge = heads.beside(self, self._persona)
         self._engine.thinker.content.delegate(script.DELEGATE)
+
+    def _encoder(self, theirs):
+        """What hears the user in the place of the authors' encoder `theirs`, once the thinker is loaded: `theirs`
+        for a thinker with the audio adapter. For one with the streaming ear, `hearing`: a copy of the thinker's
+        own audio encoder with the weights `ear.*` of the profile's file, beside the encoder itself, which stays
+        as it is (the head hears through it)."""
+        import torch
+
+        file = torch.load(self._loaded.thinker.ckpt, map_location="cpu", mmap=True)
+        weights = {key[len(EAR) :]: part for key, part in file.items() if key.startswith(EAR)}
+        if not weights:
+            return theirs
+        from transformers import WhisperFeatureExtractor
+
+        from saplex.cloud import japanese, volume
+
+        extractor = WhisperFeatureExtractor.from_pretrained(japanese.REPO, revision=volume.MODELS[japanese.REPO])
+        student = copy.deepcopy(self._engine.thinker.eng.model._lm.audio_tower)
+        student.load_state_dict(weights)
+        filters = torch.from_numpy(extractor.mel_filters).float().to(self._engine.device)
+        self.hearing = paper_step.Hearing(student, filters, theirs.mimi)
+        return self.hearing
 
     def _talker(self, ckpt, config, **_):
         """Our talker in the place of the authors' loader: the candidate that `config` names, built from the files
@@ -291,6 +322,8 @@ class PaperJaEngine:
             self._headed = False
         if session is None:
             return None
+        if self.hearing is not None:
+            self._engine.run(self.hearing.reset)  # nothing of the user's audio is kept behind a conversation
         meta = self._engine.run(session.finalize, reason)
         if session.rec_dir is not None:
             log = {"columns": FRAME, "frames": self.frames}
@@ -309,9 +342,12 @@ class PaperJaEngine:
         (`floor` False), without the content mask (`mask` False), with another bias `nudge` on SE where the user
         has just ended a turn, or `after` other quiet frames behind it (`Ear`), with the authors' code for the
         parts of the step that `ours` leaves out (PARTS), with other values of its decoding (`se_bias=2.0`). The
-        authors' engine reads these for every conversation, so one open engine measures them all."""
+        authors' engine reads these for every conversation, so one open engine measures them all. ValueError for
+        the authors' tick or step with the streaming ear: they read Mimi's codes."""
         from duplexaudio.serving.realtime.profile import with_overrides
 
+        if self.hearing is not None and not {"tick", "step"} <= set(ours):
+            raise ValueError(f"the streaming ear needs our tick and our step, not {ours}")
         changes = {"thinker.decode": self._loaded.thinker.decode | decode}
         changes |= {} if floor else {"frontend.floor_bands": []}
         self._engine.prof = with_overrides(self._loaded, **changes)
@@ -321,7 +357,9 @@ class PaperJaEngine:
 
     def _swap(self, deltas):
         """Copy the trained parts `deltas` of a thinker over those in place (`start`), on the thread of the GPU.
-        A set is read once and stays on the device; the one of the profile is read with the first other one."""
+        A set is read once and stays on the device; the one of the profile is read with the first other one.
+        With the streaming ear a set has the weights `ear.*` of the whole ear (`folded`), copied in place too.
+        ValueError, and nothing is copied, for a set of the other ear or of another one."""
         import torch
 
         for name in (None, deltas):
@@ -331,7 +369,13 @@ class PaperJaEngine:
         if deltas == BARE and BARE not in self._sets:
             parts = self._sets[None].items()
             self._sets[BARE] = {key: torch.zeros_like(part) if key.startswith("lora.") else part for key, part in parts}
+        ears = {key[len(EAR) :]: part for key, part in self._sets[deltas].items() if key.startswith(EAR)}
+        own = self.hearing.encoder.state_dict() if self.hearing else {}
+        if {key: part.shape for key, part in ears.items()} != {key: part.shape for key, part in own.items()}:
+            raise ValueError(f"{deltas or 'the profile'}: not the trained parts of a thinker with this ear")
         self._engine.thinker.eng.swap_deltas(self._sets[deltas])
+        if ears:
+            self.hearing.encoder.load_state_dict(ears)
         self._deltas = deltas
         if self.beside is not None:
             self._merge()  # the positions of text of the head have the LoRA in their weights
@@ -343,7 +387,8 @@ class PaperJaEngine:
 
         `deltas` are the trained parts of the thinker that it runs on: None, those of the profile; BARE, those
         without their LoRA, the attention of the base model; or the file of another checkpoint of the trainer, with
-        a LoRA of the same modules and of no higher rank. Others than those of the conversation before are copied
+        a LoRA of the same modules and of no higher rank, and with the same ear: for the streaming ear the file
+        of a thinker as `pack` writes it. Others than those of the conversation before are copied
         in place first (the authors' `swap_deltas`): the base weights and the compiled graph stay as they are.
         The garbage collector rests until the conversation ends."""
         self._finish("start")
@@ -394,12 +439,15 @@ class PaperJaEngine:
 
     def report(self) -> dict:
         """Ends the conversation. Returns what the authors' session measured of it (the times of the parts of a
-        step, the memory around the prefill, its checks of the fed stream) and the peaks of the allocator in bytes."""
+        step, the memory around the prefill, its checks of the fed stream), the peaks of the allocator in bytes
+        and `ear`, what heard the user: "student", the streaming ear, or "mimi"."""
         import torch
 
         meta = self._finish("report")
         peaks = {"allocated": torch.cuda.max_memory_allocated(), "reserved": torch.cuda.max_memory_reserved()}
-        return {key: meta[key] for key in REPORT if key in meta} | peaks
+        return (
+            {key: meta[key] for key in REPORT if key in meta} | peaks | {"ear": "student" if self.hearing else "mimi"}
+        )
 
     def close(self) -> None:
         import torch
@@ -422,12 +470,44 @@ def served(profile, watch=False, record=None, head=None):
     return PaperJaEngine(profile, base, japanese.vocabulary(), watch=watch, record=record, head=head)
 
 
-def pack(folder, thinker, talker, prefix, prompt, config, canon) -> dict:
+def folded(parts, encoder) -> dict:
+    """The trained parts `parts` of a thinker with the streaming ear as the engine loads them. `encoder` is the
+    thinker's audio encoder made the ear that the thinker started from (`ear_train.adopt`), and is changed: it
+    gets the parts `ear.*`, every LoRA goes into the weights of its layer (`lora.merge`), and the whole of it
+    stands under `ear.*` in bf16, as the engine runs it. The three keys of the audio adapter, which the authors'
+    loader asks of every file, are zeros of one byte. ValueError unless `ear.*` are what the stages train of it."""
+    import torch
+    from duplexaudio.models.thinker import frontend
+
+    from saplex.model import lora
+    from saplex.train import ear_train
+
+    named = dict(encoder.named_parameters())
+    trained = {key[len(EAR) :]: part for key, part in parts.items() if key.startswith(EAR)}
+    if {key: part.shape for key, part in trained.items()} != {
+        key: named[key].shape for key in ear_train.trained(encoder)
+    }:
+        raise ValueError(f"{len(trained)} parts of `ear.*` are not the trained parts of this ear")
+    with torch.no_grad():
+        for key, part in trained.items():
+            named[key].copy_(part)
+    lora.merge(encoder)
+    served = {key: part for key, part in parts.items() if not key.startswith(EAR)}
+    served |= {EAR + key: part.to(torch.bfloat16) for key, part in encoder.state_dict().items()}
+    hidden, width = parts["proj.weight"].shape[0], frontend.TBL_DIM
+    adapter = {"user_codebook_emb.weight": (frontend.N_CB * frontend.CARD, width)}
+    adapter |= {"user_in_proj.weight": (hidden, width), "user_in_proj.bias": (hidden,)}
+    return served | {key: torch.zeros(shape, dtype=torch.uint8) for key, shape in adapter.items()}
+
+
+def pack(folder, thinker, talker, prefix, prompt, config, canon, ear=None) -> dict:
     """Write the files that a profile of the engine names below `folder`; returns the MD5 of each by its path there.
 
     `thinker` is the checkpoint of the thinker and `talker` are the checkpoints of the trainer for the talker, in
-    the order of its phases: their trained parts become one file. `prefix` is the prefix of the agent's voice that
-    the talker was trained behind (`saplex.train.talker_data`): its codes and its stream are the voice prompt.
+    the order of its phases: their trained parts become one file. A thinker with the streaming ear (`ear.*` in its
+    checkpoint) is written as `folded` gives it, with the encoder that `ear()` gives. `prefix` is the prefix of the
+    agent's voice that the talker was trained behind (`saplex.train.talker_data`): its codes and its stream are the
+    voice prompt.
     `prompt` is what the thinker reads before the first frame, the system turn with the persona as it was trained
     (`saplex.train.thinker_data.PERSONA`), `config` the file with the settings of the talker and `canon` the table
     of its canonicalizer (`data/talker_canon_ja.json`, `saplex.text.canon`).
@@ -438,7 +518,11 @@ def pack(folder, thinker, talker, prefix, prompt, config, canon) -> dict:
     folder = Path(folder)
     for part in ("checkpoints/thinker", "checkpoints/talker", "data"):
         (folder / part).mkdir(parents=True)
-    shutil.copyfile(thinker, folder / "checkpoints/thinker/model.pt")
+    parts = torch.load(thinker, weights_only=True, map_location="cpu", mmap=True)
+    if any(key.startswith(EAR) for key in parts):
+        torch.save(folded(parts, ear()), folder / "checkpoints/thinker/model.pt")
+    else:
+        shutil.copyfile(thinker, folder / "checkpoints/thinker/model.pt")
     (folder / "checkpoints/thinker/persona_ja.txt").write_text(prompt, encoding="utf-8")
     named = {}
     for phase in talker:
