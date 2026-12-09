@@ -17,7 +17,8 @@ LIKELY = 3  # quiet frames behind speech after which the turn has likely ended: 
 END = 8  # quiet frames after which the turn has ended, as for the nudge (`paper_ja.Ear.AFTER`)
 LATE = 100  # frames that a delegated turn which has ended waits for CONFIRMED (8 s): the longest script at a
 # position every other frame, the slowest pace measured. After them its script is given up
-CAP = 400  # frames of a turn that the head hears, four windows of its ear (32 s): a longer turn gets no script
+CAP = 400  # frames of a turn that the head hears, four windows of its ear (32 s): a longer turn gets no script.
+# They include the quiet frames before the script is written: 1 of a delegated turn, LIKELY of any other
 
 
 class Turn(NamedTuple):
@@ -50,7 +51,7 @@ def advance(turn, loud, asked):
         turn = turn._replace(frames=turn.frames + 1, quiet=0, asked=asked)
         return turn._replace(script=False), "drop" if turn.script else None
     if not turn.frames:
-        return turn._replace(asked=asked), None
+        return turn, None  # a delegation before anybody has spoken has no turn to answer: it is dropped
     quiet = turn.quiet + 1
     waited = turn.waited + (asked and quiet >= END)
     turn = turn._replace(frames=turn.frames + (quiet < END), quiet=quiet, asked=asked and waited <= LATE, waited=waited)

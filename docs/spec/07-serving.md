@@ -254,7 +254,8 @@ head for the conversation, logged; the mouth goes on.
 - **Hearing.** The ear attends inside windows of 8 s (100 frames), so a window that is whole is final: the head
   hears it and reads it into its cache while the user speaks (`Head.listen`), never again. The rest of the turn
   (under 8 s) is heard when a script is written, and again if the user goes on. A turn is capped at 4 windows
-  (`script.CAP`, 32 s): a longer one gets no script, and its first 32 s stay in the cache as a turn.
+  (`script.CAP`, 32 s, the quiet frames before the script is written included: 1 of a delegated turn, else 3): a
+  longer one gets no script, and its first 32 s stay in the cache as a turn.
 - **History.** The cache keeps the conversation in the layout of the native runner (`saplex.eval.native`): each
   turn of the user and behind it the script that the head wrote for it, whole or as far as it got; a turn without
   a script keeps its whole windows. When a new turn might not fit (`ROOM`, 512 slots), everything but the persona
@@ -272,7 +273,8 @@ head for the conversation, logged; the mouth goes on.
   the whole turn and the turn has ended: script-start, the tokens as they are written, and confirmed only behind
   the last token of a whole script. A script that the next turn overtakes is never confirmed; the delegation
   goes over to that turn. Behind 100 frames (`LATE`, 8 s: a whole script at a position every other frame) of
-  waiting the delegation is given up. The mouth is never held: with no script it goes on by itself.
+  waiting the delegation is given up, and one made before anybody has spoken is dropped at once: there is no
+  turn to answer. The mouth is never held: with no script it goes on by itself.
 - **The feed.** A position of the script is text between two frames, as the prompt is read: the token's own
   embedding through the mouth's layers into the mouth's cache, no user frame, nothing sampled, the talker not
   stepped (`position`: a twin of the mouth's tree with the token's 8 routed experts and each LoRA merged into

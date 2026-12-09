@@ -25,6 +25,8 @@ class Head:
     def forget(self):
         self.heard = 0
 
+    clear = forget
+
     def turn(self):
         self.did.append("turn")
         self.heard = 0
@@ -146,6 +148,13 @@ def test_nothing_is_fed_for_a_turn_that_the_mouth_does_not_delegate():
     assert one.head.did == ["turn", ("answer", 7), "turn", ("answer", 6)]  # the head writes: the next turn has it
 
 
+def test_a_delegation_before_anybody_has_spoken_is_not_carried_into_the_first_turn():
+    _, fed = converse("D" + "." * 750 + "S" * 10 + "." * 30)
+    assert fed == []
+    _, fed = converse("D" + "." * 5 + "SSZ" + "." * 20)  # delegated again in the turn: answered
+    assert len(fed) == 6
+
+
 def test_a_barge_in_while_the_mouth_reads_starts_a_turn_that_must_be_delegated_again():
     events = "SSSS" + "." * 8 + "D" + "." * 5 + "SSS" + "." * 12
     assert scripts(converse(events)[1]) == [([7, 8, 9, 10], True)]
@@ -205,9 +214,9 @@ def test_no_script_is_begun_when_the_cache_of_the_mouth_has_no_room_for_a_whole_
 
 
 def test_a_turn_moves_on_frame_by_frame():
-    turn, act = script.advance(Turn(), False, True)  # a delegation before anybody has spoken waits for a turn
-    assert (turn, act) == (Turn(asked=True), None)
-    turn, act = script.advance(turn, True, False)
+    turn, act = script.advance(Turn(), False, True)  # a delegation before anybody has spoken has no turn: dropped
+    assert (turn, act) == (Turn(), None)
+    turn, act = script.advance(turn, True, True)
     assert (turn, act) == (Turn(frames=1, asked=True), "open")
     turn, act = script.advance(turn, False, False)
     assert (turn, act) == (Turn(frames=2, quiet=1, asked=True, script=True), "write")
