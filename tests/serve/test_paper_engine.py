@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from saplex.serve.engines import paper_ja
+from saplex.serve.engines import paper_ja, script
 from saplex.serve.engines.base import StepOut
 
 pytestmark = pytest.mark.upstream
@@ -51,6 +51,56 @@ def test_the_mask_lets_the_turn_end_when_no_token_fits(torch):
     mask = paper_ja.Mask({2: TOKENS[2], 4: b"a"}, SS, PAUSE, ROWS, "cpu")
     mask.push(2)
     assert [row for row in range(ROWS) if not mask.banned()[row]] == [*PAUSE, SS]
+
+
+def test_the_mask_lets_a_mouth_delegate_between_two_characters_in_a_conversation_that_asks_alone(torch):
+    plain, mask = paper_ja.Mask(TOKENS, SS, PAUSE, ROWS, "cpu"), paper_ja.Mask(TOKENS, SS, PAUSE, ROWS, "cpu", 39)
+    allowed = lambda: [row for row in range(ROWS) if not mask.banned()[row]]  # noqa: E731
+    between = [0, 1, 2, 5, *PAUSE, SS]
+    for tail in (None, 2):  # between two characters, and inside 痩: a conversation without a head bans what it did
+        assert torch.equal(mask.banned(), plain.banned())
+        mask.asks = True
+        assert allowed() == ([3] if tail else [*between, 39])
+        mask.push(39)  # a token without bytes: the open character stays open
+        assert allowed() == ([3] if tail else [*between, 39])
+        mask.asks = False
+        mask.push(2), plain.push(2)
+
+
+@pytest.mark.parametrize("ours", [paper_ja.PARTS, ()])  # our state machine, and the authors' under our wrappers
+def test_a_mouth_that_asks_feeds_itself_the_delegate_token_and_one_that_does_not_cannot_sample_it(
+    monkeypatch, torch, ours
+):
+    from duplexaudio.inference.thinker import engine
+    from duplexaudio.inference.thinker.state_machine import EventFeed
+
+    monkeypatch.setattr(engine, "apply_state_machine", engine.apply_state_machine)  # put back after the test
+    ids = engine.ThinkerSpec(PAD, EPAD, SS, SE, PAUSE, hidden=4, vocab=ROWS)
+    base = type("Theirs", (), {"dev": "cpu", "load": lambda self, ckpt: types.SimpleNamespace(spec=ids)})
+    base.begin = lambda self, name, seed: seed
+    runner = paper_ja.duplex(base, TOKENS, delegate=39)()
+    runner.load("model.pt")
+    runner.ours = ours
+
+    def conversation(asks):
+        """What is fed when the thinker takes the floor and then wants to delegate, and あ behind that."""
+        runner.begin("name", 0)
+        runner.content.asks = asks
+        feed = EventFeed(PAD, EPAD, {token: steps for steps, token in enumerate(PAUSE)}, SS, SE, events_in_input=True)
+        feed.silent, out, hist = True, [], []
+        for wish in ([SE], [], [39, 0], [39, 0]):
+            logits = torch.zeros(1, ROWS)
+            for rank, row in enumerate(wish):
+                logits[0, row] = 9.0 - rank
+            decoding = {"in_user": [False], "temperature": 0.0, "se_bias": [0.0], "ss_bias": None, "rep_control": None}
+            fed, kinds, _ = engine.apply_state_machine(
+                content_logits=logits, feeds=[feed], hist=[hist], spec=ids, generators=None, **decoding
+            )
+            out.append((fed[0], kinds[0]))
+        return out[2:]
+
+    assert conversation(True) == [(39, "content"), (39, "content")]
+    assert conversation(False) == [(0, "content"), (0, "content")]
 
 
 def test_the_runner_puts_the_authors_state_machine_under_the_mask(monkeypatch, torch):
@@ -144,6 +194,8 @@ def test_the_served_profile_lays_a_room_tone_of_its_band_under_the_microphone_an
 
 
 class Session:
+    cap_frames = 2250
+
     def __init__(self, authors, seed, rec_dir=None):
         self.authors, self.seed, self.frames, self.rec_dir = authors, seed, 0, rec_dir
         self.floor = types.SimpleNamespace(level_db=-70.5)
@@ -239,6 +291,59 @@ def test_a_conversation_is_reset_by_start(monkeypatch, torch):
     assert theirs.calls == [("new", "saplex-ja", 3, False), ("finalize", 3, "start", 3), ("new", "saplex-ja", 4, False)]
     with pytest.raises(ValueError, match="1920"):
         ours.step(np.zeros(FRAME + 1, np.float32))
+
+
+def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_steps(monkeypatch, torch):
+    made, _ = authors(monkeypatch, torch)
+
+    class Beside:
+        jobs, asked, turn = [], False, types.SimpleNamespace(asked=False)
+
+        def __init__(self):
+            self.did = []
+
+        def start(self, room):
+            self.did.append(("start", room))
+
+        def hear(self, pcm, loud):
+            self.did.append(("hear", float(pcm[0]), loud))
+
+        def work(self, due):
+            self.did.append("work")
+
+    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (engine, persona) and Beside())
+    plain = paper_ja.PaperJaEngine("profile_ja.yaml", {}, TOKENS, "cpu")
+    plain.open()
+    assert plain.beside is None and plain.rest(0.02) is None  # an engine without a head: nothing is different
+    ours = paper_ja.PaperJaEngine("profile_ja.yaml", {}, TOKENS, "cpu", head="話し相手です。")
+    ours.open()
+    beside, thinker = ours.beside, made[1].thinker
+    assert beside.did == []  # the conversation of `open` is held before the head is built
+    thinker.content, thinker.prompt_len = types.SimpleNamespace(asks=False), 302
+    thinker.p = types.SimpleNamespace(max_cache_len=4096)
+    ours.start(3)
+    assert thinker.content.asks and beside.did == [("start", 4096 - 302 - 2 - 2250)]
+    ours.step(LOUD)
+    ours.rest(0.02)  # nothing waits for the head: the thread of the GPU is not asked
+    assert beside.did[1:] == [("hear", 0.5, True)] and not beside.asked
+    tick = ours._session.tick
+    ours._session.tick = lambda pcm: types.SimpleNamespace(
+        **vars(tick(pcm)) | {"fed": script.DELEGATE, "kind": "content"}
+    )
+    out = ours.step(QUIET)
+    assert (out.kind, out.token) == ("content", None) and beside.asked  # the mouth delegates: no token for the page
+    beside.jobs = ["a job"]
+    ours.rest(0.02)
+    assert beside.did[2:] == [("hear", 0.0, False), "work"]
+    ours.end()
+    assert beside.did[-1] == ("start", 0)  # no frame of the user waits behind the conversation
+    del beside.did[:]
+    ours.start(4, head=False)  # the head is off: the mouth cannot delegate and the head hears nothing
+    ours.step(LOUD)
+    ours.rest(0.02)
+    assert not thinker.content.asks and beside.did == [("start", 1542)]
+    ours._session.tick = lambda pcm: types.SimpleNamespace(**vars(tick(pcm)) | {"fed": 5, "kind": "content"})
+    assert ours.step(QUIET).token == 5
 
 
 def test_a_watched_engine_keeps_a_row_for_every_frame_of_the_conversation(monkeypatch, torch):

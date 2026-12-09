@@ -181,16 +181,31 @@ def library(model, extractor, wave, most):
     counts, audio = japanese.features(model, extractor, [wave])
     sound = "<|audio_start|>" + "<|audio_pad|>" * counts[0] + "<|audio_end|>"
     prompt = tokens(japanese.chat_prompt("話し相手です。", sound))["input_ids"]
-
-    class Padded:  # `japanese.generate` pads a batch with the tokenizer: one row needs none
-        def pad(self, rows, return_tensors):
-            import torch
-            from transformers import BatchEncoding
-
-            ids = torch.tensor(rows["input_ids"])
-            return BatchEncoding({"input_ids": ids, "attention_mask": torch.ones_like(ids)})
-
     written = japanese.generate(model, Padded(), [prompt], audio, max_new_tokens=most)[0]
+    return [token for token in written if token not in (japanese.END, japanese.PAD)]
+
+
+class Padded:  # `japanese.generate` pads a batch with the tokenizer: one row needs none
+    def pad(self, rows, return_tensors):
+        import torch
+        from transformers import BatchEncoding
+
+        ids = torch.tensor(rows["input_ids"])
+        return BatchEncoding({"input_ids": ids, "attention_mask": torch.ones_like(ids)})
+
+
+def held(model, extractor, turns, said, most):
+    """What the generation of the library writes behind a conversation as the runner of gate 1 holds it
+    (`saplex.eval.native.prompt`): the persona, then each of `turns`, the clips of its audio in one user
+    message, with the ids of `said` as the reply to all but the last."""
+    counts, audio = japanese.features(model, extractor, [clip for turn in turns for clip in turn])
+    ids = tokens("<|im_start|>system\n話し相手です。<|im_end|>\n")["input_ids"]
+    for k, turn in enumerate(turns):
+        pads = "<|audio_pad|>" * sum(counts[: len(turn)])
+        del counts[: len(turn)]
+        ids += tokens(head.USER + pads + head.ASK)["input_ids"]
+        ids += said[k] + tokens(head.OVER)["input_ids"] if k < len(said) else []
+    written = japanese.generate(model, Padded(), [ids], audio, max_new_tokens=most)[0]
     return [token for token in written if token not in (japanese.END, japanese.PAD)]
 
 
@@ -201,7 +216,7 @@ def test_the_head_writes_what_the_library_writes_without_the_lora(thinker, secon
     wave = turn(seconds, 1)
     mouth = library(model, extractor, wave, 12)
     kinds = list(one.answer(wave, 12))
-    assert kinds == ["mel"] + ["hear"] * (2 if seconds > 8 else 1) + ["read"] * 2 + ["part"] * 22
+    assert kinds == ["mel"] + ["hear"] * (2 if seconds > 8 else 1) + ["read"] * 2 + ["part"] * 24
     assert one.written == library(one.lm, extractor, wave, 12)
     # The mouth's own tree still has its LoRA, and writes after the answer of the head what it wrote before.
     assert library(model, extractor, wave, 12) == mouth != one.written
@@ -232,7 +247,7 @@ def test_an_answer_between_steps_or_after_a_stopped_one_is_the_answer_alone(thin
     kind, frames = next(job), 0
     while kind is not None:  # a slice of 10 ms a frame: a second one would end after the 25 ms
         kind, frames = head.fill(job, kind, clock() + 0.025, dict.fromkeys(head.KINDS, 0.01), clock), frames + 1
-    assert one.written == alone and frames == 26
+    assert one.written == alone and frames == 28
 
 
 @pytest.mark.torch
@@ -244,6 +259,130 @@ def test_an_answer_is_cut_to_the_slots_of_the_cache_and_a_turn_that_does_not_fit
     assert list(one.answer(turn(165.0, 4), 12)) == ["mel"] + ["hear"] * 21  # 2,166 tokens behind the 17 of the persona
     assert one.written == [] and one.cache.get_seq_length() == one.prefix
     list(one.answer(turn(154.0, 4), 12))  # 2,023 tokens: 8 slots are left
-    assert len(one.written) == 8 and one.cache.get_seq_length() == head.SLOTS - 1
+    assert len(one.written) == 8 and one.cache.get_seq_length() == head.SLOTS
     list(one.answer(wave, 12))
     assert one.written == alone
+
+
+@pytest.mark.torch
+def test_a_turn_heard_in_windows_while_it_is_spoken_is_the_turn_cut_into_clips_of_8_s(thinker):
+    model, extractor, one = thinker
+    wave = turn(16.0, 5)
+    one.forget()
+    assert list(one.listen(wave[:128000])) == ["mel", "hear", "read", "read"]
+    stopped = one.answer(wave[128000:200000], 12)  # the user goes on: this answer is of a part of the turn
+    for _ in range(7):
+        next(stopped)
+    stopped.close()
+    list(one.answer(wave[128000:], 12))
+    assert one.written == held(one.lm, extractor, [[wave[:128000], wave[128000:]]], [], 12) and one.done
+    one.forget()
+    list(one.answer(wave[:128000], 12))  # the first window alone is another turn
+    assert one.written != held(one.lm, extractor, [[wave[:128000], wave[128000:]]], [], 12)
+
+
+@pytest.mark.torch
+def test_the_head_answers_behind_the_turns_before_as_the_runner_of_gate_1_does(thinker):
+    _, extractor, one = thinker
+    first, second, third = turn(5.0, 6), turn(5.0, 7), turn(5.0, 8)
+    one.forget()
+    list(one.answer(first, 12))
+    said = [list(one.written)]
+    assert list(one.turn()) == []
+    list(one.answer(second, 5))
+    assert (
+        one.written
+        == held(one.lm, extractor, [[first], [second]], said, 5)
+        != held(one.lm, extractor, [[second]], [], 5)
+    )
+    # An answer that is stopped stays as far as it was written; a turn without one stays as its whole windows.
+    said.append(one.written[:2])
+    stopped = one.answer(second, 5)
+    while len(one.written) < 3:  # the second token is in the cache when the third is written
+        next(stopped)
+    stopped.close()
+    list(one.turn())
+    list(one.answer(third, 5))
+    assert one.written == held(one.lm, extractor, [[first], [second], [third]], said, 5)
+    list(one.turn())
+    list(one.listen(turn(8.0, 9)))
+    list(one.turn())
+    list(one.answer(third, 5))
+    turns = [[first], [second], [third], [turn(8.0, 9)], [third]]
+    assert one.written == held(one.lm, extractor, turns, [*said, one.written, []], 5)
+
+
+@pytest.mark.torch
+def test_every_turn_is_forgotten_when_the_cache_may_not_hold_another(thinker):
+    _, _, one = thinker
+    wave = turn(5.0, 2)
+    one.forget()
+    list(one.answer(wave, 12))
+    alone = list(one.written)
+    for count in range(4):  # turns of 32 s with their answers, about 450 slots each: the fourth still fits
+        list(one.turn())
+        assert one.kept > one.prefix + 450 * count
+        for seed in range(4):
+            list(one.listen(turn(8.0, seed)))
+        list(one.answer(turn(0.08, 1), 12))  # one frame of the mouth is left of the turn
+    assert head.SLOTS - head.ROOM < one.said <= head.SLOTS and len(one.written) == 12
+    list(one.turn())
+    assert (one.kept, one.ahead) == (one.prefix, head.USER)
+    list(one.answer(wave, 12))
+    assert one.written == alone
+
+
+@pytest.mark.torch
+def test_the_frames_of_the_mouth_are_heard_at_the_rate_of_the_ear(thinker):
+    import numpy as np
+
+    _, _, one = thinker
+    seen, take = [], one.extractor
+    one.extractor = lambda wave, **more: seen.append(wave) or take(wave, **more)
+    try:
+        at = np.arange(24000) / 24000
+        list(
+            one.answer(
+                (0.3 * np.sin(2 * np.pi * 440 * at) + 0.3 * np.sin(2 * np.pi * 9000 * at)).astype("f4"), 1, 24000
+            )
+        )
+    finally:
+        one.extractor = take
+    # A second at 24 kHz is a second at 16 kHz: the tone of 440 Hz as it was, the one of 9 kHz gone.
+    assert np.allclose(seen[0], 0.3 * np.sin(2 * np.pi * 440 * np.arange(16000) / 16000), atol=1e-4)
+
+
+@pytest.mark.torch
+def test_a_position_of_text_is_in_the_cache_of_the_mouth_what_its_own_tree_leaves_there(thinker):
+    import types
+
+    import torch
+    from transformers.cache_utils import StaticCache
+
+    model, _, _ = thinker
+    text = model.model
+
+    def mouth():
+        """A stand-in for the authors' thinker engine behind a prompt of five tokens."""
+        ct = types.SimpleNamespace(cache=StaticCache(config=text.config, max_cache_len=16), dev=torch.device("cpu"))
+        ct.full_mask = torch.ones(1, 16, dtype=torch.long)
+        text(inputs_embeds=text.embed_tokens(torch.arange(5)[None]), past_key_values=ct.cache, use_cache=True)
+        return types.SimpleNamespace(model=types.SimpleNamespace(backbone=text, embed_tokens=text.embed_tokens), _ct=ct)
+
+    ours, theirs = mouth(), mouth()
+    feed = head.position(ours, graph=False)
+    for token in (script_ids := [151665, 7, 8, 151666]):
+        feed(token)
+        again = text.embed_tokens(torch.tensor([[token]]))
+        text(inputs_embeds=again, attention_mask=theirs._ct.full_mask, past_key_values=theirs._ct.cache, use_cache=True)
+    assert ours._ct.cache.get_seq_length() == 5 + len(script_ids)
+    for one, other in zip(ours._ct.cache.layers, theirs._ct.cache.layers, strict=True):
+        assert torch.allclose(one.keys, other.keys, atol=1e-5) and torch.allclose(one.values, other.values, atol=1e-5)
+    # The LoRA of the mouth is in it: the head's tree leaves other keys.
+    bare = head.twin(text, head.frozen)
+    bare(
+        inputs_embeds=text.embed_tokens(torch.arange(5)[None]),
+        past_key_values=(cache := StaticCache(config=text.config, max_cache_len=16)),
+        use_cache=True,
+    )
+    assert not torch.allclose(cache.layers[0].keys, ours._ct.cache.layers[0].keys, atol=1e-5)
