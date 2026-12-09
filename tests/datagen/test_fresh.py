@@ -100,7 +100,7 @@ def test_a_pair_has_one_voice_kind_and_chain_and_a_repeated_text_a_new_voice_and
 
 def test_the_voices_of_a_build_are_of_the_training_split_and_a_held_out_voice_stops_it():
     names = fresh.train_voices(CONFIGS / "voices.jsonl", 40, 0)
-    assert len(names) == 40 and all(int(name[1:]) < 180 for name in names)
+    assert len(names) == 40 and all(name[0] == "u" and int(name[1:]) < 180 for name in names)
     with pytest.raises(ValueError, match="held-out"):
         fresh.heldout.check(["u183"])
     with pytest.raises(ValueError, match="held-out"):

@@ -73,9 +73,9 @@ def covers(reply, found) -> bool:
 
 
 def train_voices(path, count, seed) -> list[str]:
-    """`count` voices of the training split in the registry `path`, in the order of a hash with `seed`; the leak
+    """`count` user voices of the training split in the registry `path` (not the agent `a000`), in the order of a hash with `seed`; the leak
     check (`heldout.check`) refuses a held-out voice among them."""
-    names = [name for name in voices.load(path) if voices.split(name) == "train"]
+    names = [name for name in voices.load(path) if name[0] == "u" and voices.split(name) == "train"]
     names.sort(key=lambda name: zlib.crc32(f"{seed}:{name}".encode()))
     heldout.check(names[:count])
     return names[:count]

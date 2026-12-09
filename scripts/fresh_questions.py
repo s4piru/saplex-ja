@@ -43,12 +43,14 @@ SHARD = 2000  # utterances of a folder
 BATCH = 16
 CV, EXTRA = 0.9, 1.3  # the share of the recorded turns from Common Voice, and the candidates asked for per turn
 
+# The jobs below import `user_side` for the tables and the device of the user side, so the images carry it too.
+thinker, codec = (one.add_local_python_source("user_side") for one in (side.thinker, side.codec))
 app = modal.App("saplex-fresh-questions", tags={"task": TASK})
 app.include(side.app)
 runs, data = side.runs, side.data
 
 
-@app.function(image=side.thinker, **(side.PRIVATE | {"gpu": "H200", "cpu": (8, 8), "memory": (1024 * 128, 1024 * 128)}))
+@app.function(image=thinker, **(side.PRIVATE | {"gpu": "H200", "cpu": (8, 8), "memory": (1024 * 128, 1024 * 128)}))
 def answer_job(run_id: str, deadline: float, persona: str) -> dict:
     """The frozen thinker's greedy answer (at most TEACH tokens) to each text of `todo.json`, as `teach` writes it."""
     began = time.time()
@@ -72,7 +74,7 @@ def answer_job(run_id: str, deadline: float, persona: str) -> dict:
     return {"answers": len(found), "seconds": seconds} | {name: numbers[name] for name in ("tokens", "cut", "batch")}
 
 
-@app.function(image=side.codec, **side.PRIVATE)
+@app.function(image=codec, **side.PRIVATE)
 def pack_job(run_id: str, deadline: float, folder: str, rows: list, answers: list) -> dict:
     """The folder `folder` of the utterances `rows` (`fresh.utterance` of each) with their codes and `answers`."""
     from moshi.models import loaders
