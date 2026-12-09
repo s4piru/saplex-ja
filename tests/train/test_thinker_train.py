@@ -473,6 +473,7 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
             "seconds": seconds,
             "log": None,
             "allocated": 2**36,
+            "steps": 300,
         }
     )
     monkeypatch.setattr(script, "train_job", job)
@@ -483,6 +484,7 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
         "accumulate": 4,
         "rates": {"adapter": 1e-3, "lora": 1e-3},
         "longest": 150,
+        "student": {"steps": 1000, "every": 250, "rates": {"adapter": 5e-4}},  # for a pack of the streaming ear
     }
     job.asked.clear()
     capsys.readouterr()
@@ -618,9 +620,10 @@ def test_hear_reads_the_stored_sets_after_their_codes_are_made_and_prints_one_ta
     job = Job({"seconds": 60.0, "sets": {"cer-a": {"clips": 3, "own": 0.1, "new": 0.5}}})
     monkeypatch.setattr(script, "hear_sets_job", job)
     script.hear.info.raw_f(start="M7-B2/run/model-001000.pt", sets="cer-a,cer-b", minutes=10)
-    assert job.asked[1][2:] == ("M7-B2/run/model-001000.pt", ["cer-a", "cer-b"]) and codes.asked[0] == {"timeout": 600}
+    assert job.asked[1][2:] == ("M7-B2/run/model-001000.pt", ["cer-a", "cer-b"], [], "")
+    assert codes.asked[0] == {"timeout": 600}
     assert "cer-a                            3   10.0   50.0" in capsys.readouterr().out
-    train = Job({"reached": 1, "seconds": {"load": 1.0, "train": 1.0}, "log": None, "allocated": 2**30})
+    train = Job({"reached": 1, "steps": 6000, "seconds": {"load": 1.0, "train": 1.0}, "log": None, "allocated": 2**30})
     monkeypatch.setattr(script, "train_job", train)
     script.train.info.raw_f(stage="1a", data="jchat,M4-03/a", shares="jchat=0.75", every=500, minutes=5)
     assert train.asked[1][3]["shares"] == {"jchat": 0.75} and train.asked[1][3]["every"] == 500
