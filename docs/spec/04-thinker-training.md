@@ -219,7 +219,8 @@ and appendix B.1). Whether it replaces the Mimi ear is decided in `docs/reports/
 - `scripts/streaming_ear.py::train --parts <J-CHAT parts> --hours 400 --steps 30000` (one L40S): updates of 4
   windows; a held-out part or show ends the job (`saplex.cloud.jchat.parts`). The longest windows are the first
   batch, and their memory with the backward pass is checked before the first update; a batch that the memory does
-  not hold is left out and noted; `checkpoint.pt` every `--every` updates, taken up by `--run <run id>`;
+  not hold is left out and noted; `checkpoint.pt` every `--every` updates, taken up by `--run <run id>` (the LoRA's
+  start and the dropout of a step are drawn from the seed: the run that goes on is the run that never stopped);
   `dev.jsonl` has the distance on training windows and on windows of the held-out parts of `dev`.
 - `scripts/streaming_ear.py::measure --model <task>/<run>/model.pt` (one H200): the frozen thinker, no LoRA, hears
   stored sets and the fact probe through its own encoder, through the student before training and through the

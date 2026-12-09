@@ -120,6 +120,8 @@ def train(out, commit, deadline, names, hours, steps, seed, every, keep) -> dict
         WhisperFeatureExtractor.from_pretrained(japanese.REPO, revision=volume.MODELS[japanese.REPO])
     )
     teacher, encoder = tower().to("cuda", torch.bfloat16), tower().to("cuda")
+    device = encoder.conv_out.weight.device
+    torch.manual_seed(seed)  # the LoRA of a new student
     named = ear_train.student(encoder)
     encoder.train()
     found = windows(names, hours, seed)
@@ -132,7 +134,7 @@ def train(out, commit, deadline, names, hours, steps, seed, every, keep) -> dict
             if later not in waiting:
                 picked = longest if later == 0 else thinker_train.picks(len(found), SIZE, seed, later)
                 waiting[later] = [pool.submit(clip, found[at]) for at in picked]
-        return step, *mels(extractor, [one.result() for one in waiting.pop(step)], "cuda")
+        return step, *mels(extractor, [one.result() for one in waiting.pop(step)], device)
 
     ear_train.compare(encoder, teacher, *batch(0)[1:]).backward()
     encoder.zero_grad(set_to_none=True)
@@ -142,7 +144,7 @@ def train(out, commit, deadline, names, hours, steps, seed, every, keep) -> dict
         raise RuntimeError(f"the longest batch needs {worst / 2**30:.1f} GiB of {total / 2**30:.1f}")
     seen = [found[at] for at in thinker_train.order(len(found), seed, 0, 1)[:WATCHED]]
     groups = [
-        [mels(extractor, [clip(one) for one in rows[at : at + SIZE]], "cuda") for at in range(0, WATCHED, SIZE)]
+        [mels(extractor, [clip(one) for one in rows[at : at + SIZE]], device) for at in range(0, WATCHED, SIZE)]
         for rows in (seen, watched())
     ]
 
@@ -166,7 +168,7 @@ def train(out, commit, deadline, names, hours, steps, seed, every, keep) -> dict
         "worst": worst,
         "peak": torch.cuda.max_memory_allocated(),
         "memory": total,
-        "skipped": len(skipped.read_text().split()) if skipped.exists() else 0,
+        "skipped": len(set(skipped.read_text().split())) if skipped.exists() else 0,
         "seconds": time.time() - began,
     }
     (out / "result.json").write_text(json.dumps(result), encoding="utf-8")

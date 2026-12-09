@@ -85,8 +85,8 @@ def run(out, encoder, teacher, batch, steps, seed, manifest, deadline, every, ho
     """Train the student `encoder` (see `student`) up to step `steps` in the folder `out` and return the step that
     was reached (`saplex.train.loop.train`: a checkpoint every `every` steps and at the deadline, taken up by the
     next call). `batch(step)` gives the step, the mel frames and the lengths of its clips. A batch that the GPU
-    memory does not hold is left out and its step is noted in `out`/skipped.txt. When `steps` is reached the
-    trained parameters are written to `out`/model.pt."""
+    memory does not hold is left out and its step is noted in `out`/skipped.txt, again if a run that goes on meets
+    it again. When `steps` is reached the trained parameters are written to `out`/model.pt."""
     named = {name: parameter for name, parameter in encoder.named_parameters() if parameter.requires_grad}
     groups = [
         {"params": [parameter for name, parameter in named.items() if kind(name) == group], "lr": rate}
@@ -96,6 +96,7 @@ def run(out, encoder, teacher, batch, steps, seed, manifest, deadline, every, ho
 
     def loss(found):
         step, mel, lengths = found
+        torch.manual_seed(seed * 1_000_003 + step)  # the dropout of a step: the same when a run goes on
         try:
             value = compare(encoder, teacher, mel, lengths)
             value.backward()

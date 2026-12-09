@@ -1,6 +1,9 @@
 """Training the streaming ear on a tiny random encoder (docs/spec/04-thinker-training.md, "Streaming ear")."""
 
 import copy
+import hashlib
+import json
+import sys
 import time
 from types import SimpleNamespace
 
@@ -76,7 +79,7 @@ def test_a_run_learns_and_goes_on_from_its_checkpoint_with_the_optimizer(tmp_pat
     def trained(folder, stop=None):
         encoder = made()
         ear_train.student(encoder)
-        encoder.eval()  # without the dropout of the LoRA, a step is a function of the step alone
+        encoder.train()  # with the dropout of the LoRA, as the job trains
 
         def stopping(step):
             if step == stop:
@@ -88,10 +91,10 @@ def test_a_run_learns_and_goes_on_from_its_checkpoint_with_the_optimizer(tmp_pat
 
     start = ear_train.compare(made().eval(), teacher(), *batch(0)[1:]).item()
     whole, reached = trained(tmp_path / "whole")
-    assert reached == 6 and ear_train.compare(whole, teacher(), *batch(0)[1:]).item() < start
+    assert reached == 6 and whole.training and ear_train.compare(whole.eval(), teacher(), *batch(0)[1:]).item() < start
     with pytest.raises(KeyboardInterrupt):
         trained(tmp_path / "parts", stop=5)  # the checkpoint of step 4 is there
-    again, reached = trained(tmp_path / "parts")
+    again, reached = trained(tmp_path / "parts")  # the steps 4 and 5 again, with the dropout they had
     assert reached == 6 and (tmp_path / "parts" / "model.pt").exists()
     for (name, one), (_, other) in zip(whole.named_parameters(), again.named_parameters(), strict=True):
         assert torch.equal(one, other), name
@@ -130,6 +133,96 @@ def test_the_measure_is_the_mean_distance_and_leaves_the_student_training():
     encoder.eval()
     each = [ear_train.compare(encoder, teacher(), *one).item() for one in batches]
     assert found == pytest.approx(sum(each) / 2, abs=1e-6)
+
+
+def test_the_job_trains_on_the_longest_windows_first_and_keeps_its_measures(tmp_path, monkeypatch):
+    from test_ear import noise
+
+    from saplex.cloud import ear as jobs
+    from saplex.cloud import japanese
+    from saplex.train import thinker_train
+
+    class Still(Encoder):  # the job moves its towers to the GPU
+        def to(self, *_):
+            return self
+
+    class Teacher:
+        calls, short = 0, None  # the call that the memory does not hold
+
+        def to(self, *_):
+            return self
+
+        def __call__(self, flat, feature_lens):
+            Teacher.calls += 1
+            if Teacher.calls - 1 == Teacher.short:
+                raise torch.OutOfMemoryError("out of memory")
+            return teacher()(flat, feature_lens)
+
+    torch.manual_seed(0)
+    start, heard, commits, memory = Still(), [], [], [2**30]
+    found = [(f"/data/part-{k % 3}/audio.flac", 100 * k, 100 * k + 1280 * (k + 2)) for k in range(12)]
+    held = [(f"/data/heldout/dev/part-{k}/audio.flac", 0, 1280 * (k + 3)) for k in range(4)]
+    mels = jobs.mels
+
+    def spy(extractor, waves, device):
+        heard.append([len(wave) for wave in waves])
+        return mels(extractor, waves, device)
+
+    def job(out, steps=4):
+        (tmp_path / out).mkdir()
+        (tmp_path / out / "skipped.txt").write_text("1\n")  # of the run before it was broken behind the step 1
+        towers = iter([Teacher(), copy.deepcopy(start)])
+        monkeypatch.setattr(jobs, "tower", lambda: next(towers))
+        Teacher.calls, heard[:] = 0, []
+        return jobs.train(tmp_path / out, lambda: commits.append(out), LATER, ["part-0"], 1.0, steps, 0, 2, 2)
+
+    whisper_class = SimpleNamespace(from_pretrained=lambda repo, revision: whisper())
+    monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(WhisperFeatureExtractor=whisper_class))
+    monkeypatch.setattr(japanese, "verify", lambda lock, weights: None)
+    monkeypatch.setattr(jobs, "windows", lambda names, hours, seed: found)
+    monkeypatch.setattr(jobs, "watched", lambda: held)
+    monkeypatch.setattr(jobs, "WATCHED", 4)
+    monkeypatch.setattr(jobs, "clip", lambda window: noise(window[2] - window[1], 0.1, window[1]))
+    monkeypatch.setattr(jobs, "mels", spy)
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda: 2**20)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda: (0, memory[0]))
+
+    Teacher.short = 2  # the check of the memory, the step 0, then the step 1
+    result = job("first")
+    longest = [1280 * 13, 1280 * 12, 1280 * 11, 1280 * 10]
+    assert heard[0] == longest and heard[3] == longest  # behind the check and the two groups that are watched
+    assert heard[1] == [found[at][2] - found[at][1] for at in thinker_train.order(12, 0, 0, 1)[:4]]  # watched
+    assert heard[2] == [1280 * 3, 1280 * 4, 1280 * 5, 1280 * 6]  # the held-out windows of dev
+    assert heard[4] == [found[at][2] - found[at][1] for at in thinker_train.picks(12, 4, 0, 1)] and len(heard) == 7
+    rows = [json.loads(line) for line in (tmp_path / "first" / "dev.jsonl").read_text().splitlines()]
+    assert [row["step"] for row in rows] == [2, 4] and all(row["train"] > 0.3 < row["dev"] for row in rows)
+    assert rows[0]["peak"] == 2**20 and commits == ["first"] * 3
+    assert {file.name for file in (tmp_path / "first").glob("model*")} == {
+        "model-000002.pt",
+        "model-000004.pt",
+        "model.pt",
+    }
+    assert (tmp_path / "first" / "skipped.txt").read_text() == "1\n1\n" and result["skipped"] == 1  # one batch
+    trained = sum(4 * p.numel() for name, p in ear_train.student(copy.deepcopy(start)).items())
+    assert result == json.loads((tmp_path / "first" / "result.json").read_text()) and result | {"seconds": 0} == {
+        "reached": 4,
+        "windows": 12,
+        "hours": sum(1280 * (k + 2) for k in range(12)) / 16000 / 3600,
+        "parts": 3,
+        "manifest": hashlib.sha256(json.dumps(found).encode()).hexdigest(),
+        "worst": 2**20 + 2 * trained,
+        "peak": 2**20,
+        "memory": 2**30,
+        "skipped": 1,
+        "seconds": 0,
+    }
+    job("second")  # the same seed: the same LoRA at the start and the same dropout
+    one, other = (torch.load(tmp_path / out / "model.pt") for out in ("first", "second"))
+    assert all(torch.equal(one[name], other[name]) for name in one) and one["proj1.A.weight"].abs().sum() > 0
+    memory[0] = 2**20  # the longest batch needs more than MARGIN of it: no update
+    with pytest.raises(RuntimeError, match="the longest batch needs"):
+        job("third")
+    assert heard == [longest] and Teacher.calls == 1 and not (tmp_path / "third" / "checkpoint.pt").exists()
 
 
 def test_the_thinker_hears_through_an_ear_inside_the_block_only(tmp_path):
