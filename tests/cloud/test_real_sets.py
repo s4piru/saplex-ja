@@ -370,3 +370,8 @@ def test_a_stored_fact_set_is_pruned_of_the_items_in_doubt_and_keeps_its_ids():
     kept = real_sets.pruned(index, QUESTIONS)
     assert [item["id"] for item in kept["items"]] == ["facts-common-voice-dev-001", "facts-common-voice-dev-002"]
     assert kept["items"] == index["items"][1:] and kept["name"] == index["name"]
+
+
+def test_a_sentence_with_a_reading_in_brackets_is_not_taken():
+    assert not real_sets.fits("宿は鎌倉でも辺鄙（へんぴ）な方角にあった。", 5000)
+    assert real_sets.fits("宿は鎌倉でも辺鄙な方角にあった。", 5000)

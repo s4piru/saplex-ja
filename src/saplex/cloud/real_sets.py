@@ -156,9 +156,10 @@ def details(sentence, sure=False) -> list[dict]:
 
 
 def fits(sentence, ms) -> bool:
-    """Whether a clip of `ms` milliseconds is taken for `sentence`: SHORT_MS to LONG_MS long, and long enough to
-    hold the sentence."""
-    return SHORT_MS <= ms <= LONG_MS and 0 < count_morae(to_kana(sentence)) * 1000 <= MORAE * ms
+    """Whether a clip of `ms` milliseconds is taken for `sentence`: SHORT_MS to LONG_MS long, long enough to hold
+    the sentence, and the sentence has no bracket (a reading in brackets is not spoken)."""
+    held = 0 < count_morae(to_kana(sentence)) * 1000 <= MORAE * ms
+    return SHORT_MS <= ms <= LONG_MS and held and not re.search("[（(]", sentence)
 
 
 def common_voice(validated, dev, test, probe, durations) -> dict[str, list[list[dict]]]:
