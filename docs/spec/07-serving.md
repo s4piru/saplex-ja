@@ -231,6 +231,23 @@ the end of the conversation. `start(seed, deltas)` runs a conversation on other 
 (the profile's), `"bare"` (without their LoRA) or the file of a checkpoint of the trainer; they are copied in place
 by the authors' `swap_deltas` (about 20 ms once read, 0.4 s the first time), the compiled graph stays.
 
+The head (`saplex.serve.engines.head`; measured in M7-A6, the relay does not call it yet) is the same thinker
+without its LoRA, behind the thinker's own offline ear, writing an answer to a user's turn. It has no weights of
+its own: `twin` is the thinker's tree again with the frozen layers in the place of the LoRA wrappers, and `Head`
+keeps a cache (2,048 tokens, the persona read once) and a compiled token step on it. `Head.answer(wave)` is a
+generator that names each slice before doing it: `mel` (the features, on the host), `hear` (one 8 s window of the
+ear), `read` (12 layers over the turn), `step` (one token); closing it stops the answer. Every answer starts
+behind the persona alone: no earlier turn or reply, unlike the runner of gate 1 (`saplex.eval.native`). An answer
+is cut to what the 2,048 slots hold behind the persona and the turn (about 13 tokens a second of turn), and a turn
+that does not fit (from about 150 s) gets none. `fill(job, kind, due, costs)` runs slices on the mouth's GPU
+thread between two steps and starts one only if its budget ends before the next step is due (`budgets`: 1.25
+times the 99th percentile measured, on turns of 5 s and 15 s). A slice that takes longer than its budget delays
+the next step by the excess, and a slice that raises ends the job: `fill` logs the error and returns None.
+Measured, not guaranteed by the rule: the mouth's outputs did not change, its step p99 stayed under 56 ms and no
+step started 3 ms late, and the head wrote 12 to 24 tokens/s; with the compiled step the head's ids can leave
+those of the library's `generate` (2 of 4 answers) (`docs/reports/M7-A6-co-location.md`,
+`docs/decisions/0100-the-head-in-slices-on-the-mouths-thread.md`).
+
 ## Wire protocol v1 (browser <-> relay)
 
 - Binary audio: 16-byte little-endian header `<BBHIQ` = `version=1, kind (1 mic, 2 agent), flags=0, seq,
