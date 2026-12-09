@@ -17,7 +17,7 @@ import random
 import zlib
 from collections import ChainMap, Counter
 
-from saplex.cloud import commonvoice
+from saplex.cloud import commonvoice, reazon
 from saplex.cloud import records as real_records
 from saplex.datagen import augment
 from saplex.datagen.quality import check_record
@@ -31,9 +31,8 @@ ROOT = f"{commonvoice.MOUNT}/user-side"  # on the private data volume: `<run id>
 # The row of `configs/rights.jsonl` for the clips of each source. A third source (J-CHAT, plan v2 B1) plugs in
 # here and in `scripts/user_side.py::fetch_job`, which gives `gather` its candidates like those of these two.
 RIGHTS = {"common-voice": "common-voice-27.0-ja", "reazonspeech": "reazonspeech-v2-medium"}
-# ReazonSpeech has no speaker field: the evaluation holds out whole archives. Track RS of plan v2 names them in
-# `saplex.cloud.reazon`; until then none is named here, and clips come from ARCHIVE, which stage 1a has read.
-ARCHIVE, HELD_ARCHIVES = 0, ()
+# ReazonSpeech has no speaker field: the evaluation would hold out whole archives (`reazon.HELD`, none today).
+ARCHIVE = 0
 LENGTH = (8, 60)  # characters of a sentence that is a user's turn
 SECONDS = (1.5, 12.0)  # of its speech
 GATE = 0.20  # kana CER of the recognizer against the sentence above which a clip is not used (as for a TTS user)
@@ -81,7 +80,7 @@ def utterances(texts, count, seed, archive=ARCHIVE) -> dict[str, str]:
     """`count` clips of the archive `archive` of ReazonSpeech whose sentence fits, in the order of
     sha256(seed:name): the label of each by its name in `texts` (`reazon.sentences`). The corpus names no
     speaker, so every clip has a label of its own, `rs-` and a hash of its name."""
-    refuse([archive], HELD_ARCHIVES, "archives")
+    refuse([archive], reazon.HELD, "archives")
     names = [name for name in texts if int(name[:3], 16) == archive and fits(texts[name])]
     names.sort(key=lambda name: order(seed, name))
     return {name: "rs-" + hashlib.sha256(name.encode()).hexdigest()[:10] for name in names[:count]}
