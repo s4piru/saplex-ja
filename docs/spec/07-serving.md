@@ -259,7 +259,8 @@ head for the conversation, logged; the mouth goes on.
 - **History.** The cache keeps the conversation in the layout of the native runner (`saplex.eval.native`): each
   turn of the user and behind it the script that the head wrote for it, whole or as far as it got; a turn without
   a script keeps its whole windows. When a new turn might not fit (`ROOM`, 512 slots), everything but the persona
-  is forgotten.
+  is forgotten. When a conversation starts or ends, the slots behind the persona are zeroed and the last script
+  is dropped (`Head.clear`, on the GPU thread): nothing of a conversation stays in the head for the next one.
 - **The three tokens** (`saplex.serve.engines.script`, `docs/decisions/0101-the-script-as-text-between-two-frames.md`):
   delegate `<tool_call>` 151657, script-start `<tool_response>` 151665, confirmed `</tool_response>` 151666. The
   mouth emits delegate as a word piece of its channel: the content mask allows it where the turn may end, in a

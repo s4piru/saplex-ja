@@ -168,6 +168,20 @@ class Head:
         # `ahead`: the text before the audio that is read next; `said`: the slots with an answer behind them.
         self.kept, self.ahead, self.said = self.prefix, USER, 0
 
+    def clear(self) -> None:
+        """A conversation is over: nothing of it stays. The answer is dropped and the slots behind the persona
+        are zeroed in place, as the cache of the mouth is: the compiled step keeps its tensors."""
+        import torch
+
+        self.forget()
+        del self.written[:]
+        self.done = False
+        with torch.no_grad():
+            for layer in self.cache.layers:
+                layer.keys[:, :, self.prefix :].zero_()
+                layer.values[:, :, self.prefix :].zero_()
+        self._wait()
+
     def turn(self):
         """The user speaks again after a turn that has ended, as a job without a slice: what the head wrote in
         answer stays in the cache as the turn before (an answer that was stopped, as far as it was written; a
@@ -363,10 +377,10 @@ class Beside:
         self.start(0)
 
     def start(self, room) -> None:
-        """A new conversation: the head forgets the last one. `room` is how many positions the cache of the mouth
-        holds beside its frames."""
+        """A new conversation: the head keeps nothing of the last one (`Head.clear`, on the thread of the mouth).
+        `room` is how many positions the cache of the mouth holds beside its frames."""
         self._stop()
-        self.head.forget()
+        self.head.clear()
         self.turn, self.asked, self.dead, self.room = script.Turn(), False, False, room
         self.heard, self.fed, self.frame = [], [], 0
 

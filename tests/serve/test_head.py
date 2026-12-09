@@ -334,6 +334,25 @@ def test_every_turn_is_forgotten_when_the_cache_may_not_hold_another(thinker):
 
 
 @pytest.mark.torch
+def test_nothing_of_a_conversation_stays_in_the_head_when_the_next_one_starts(thinker):
+    _, _, one = thinker
+    wave = turn(5.0, 2)
+    one.forget()
+    list(one.answer(wave, 12))
+    alone = list(one.written)
+    list(one.turn())
+    list(one.answer(turn(5.0, 3), 12))
+    assert any(layer.keys[:, :, one.prefix :].any() for layer in one.cache.layers) and one.written
+    head.Beside(one, None, 16000).start(0)
+    for layer in one.cache.layers:  # the persona stays, and nothing behind it: neither audio nor a script
+        assert layer.keys[:, :, : one.prefix].any() and layer.values[:, :, : one.prefix].any()
+        assert not layer.keys[:, :, one.prefix :].any() and not layer.values[:, :, one.prefix :].any()
+    assert one.written == [] and not one.done
+    list(one.answer(wave, 12))
+    assert one.written == alone
+
+
+@pytest.mark.torch
 def test_the_frames_of_the_mouth_are_heard_at_the_rate_of_the_ear(thinker):
     import numpy as np
 

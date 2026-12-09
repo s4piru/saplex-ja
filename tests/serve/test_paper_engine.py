@@ -300,6 +300,7 @@ def test_a_conversation_is_reset_by_start(monkeypatch, torch):
 
 def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_steps(monkeypatch, torch):
     made, _ = authors(monkeypatch, torch)
+    gpu = []  # the calls that run on the thread of the GPU now
 
     class Beside:
         jobs, asked, turn = [], False, types.SimpleNamespace(asked=False)
@@ -308,6 +309,7 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
             self.did = []
 
         def start(self, room):
+            assert gpu  # on the thread of the GPU: the head zeroes its cache there
             self.did.append(("start", room))
 
         def hear(self, pcm, loud):
@@ -326,7 +328,16 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
     assert plain.beside is None and plain.rest(0.02) is None  # an engine without a head: nothing is different
     ours = paper_ja.PaperJaEngine("profile_ja.yaml", {}, TOKENS, "cpu", head="話し相手です。")
     ours.open()
-    beside, thinker = ours.beside, made[1].thinker
+    beside, thinker, run = ours.beside, made[1].thinker, made[1].run
+
+    def on_gpu(call, *args, **more):
+        gpu.append(call)
+        try:
+            return run(call, *args, **more)
+        finally:
+            gpu.pop()
+
+    made[1].run = on_gpu
     assert beside.did == []  # the conversation of `open` is held before the head is built
     assert made[1].calls[-1] == ("delegate", script.DELEGATE) and ("delegate", script.DELEGATE) not in made[0].calls
     thinker.content, thinker.prompt_len = types.SimpleNamespace(asks=False), 302

@@ -287,7 +287,7 @@ class PaperJaEngine:
         gc.enable()
         session, self._session = self._session, None
         if self._headed:
-            self.beside.start(0)  # no frame of the user waits for the head behind a conversation
+            self._engine.run(self.beside.start, 0)  # no frame of the user waits for the head behind a conversation
             self._headed = False
         if session is None:
             return None
@@ -357,7 +357,8 @@ class PaperJaEngine:
             thinker = self._engine.thinker
             self._headed = thinker.content.asks = bool(head)
             # The cache of the thinker has room for the prompt, the frames of the conversation and two spare.
-            self.beside.start(thinker.p.max_cache_len - thinker.prompt_len - 2 - self._session.cap_frames)
+            room = thinker.p.max_cache_len - thinker.prompt_len - 2 - self._session.cap_frames
+            self._engine.run(self.beside.start, room)
         if self._seen is not None:
             del self._seen[:]
         gc.disable()
