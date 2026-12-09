@@ -136,8 +136,12 @@ def evaluation() -> dict:
     """What a question may not share with the evaluation: fact test v2 and the stored sets of real speech on the
     private volume. A build that finds no stored set of real speech stops: its check could not be complete."""
     facts = json.loads((CONFIGS / "eval" / "facts_v2.json").read_text(encoding="utf-8"))
-    indexes = (json.loads(b"".join(data.read_file(f"{entry.path}/index.json"))) for entry in data.listdir("sets"))
-    real = [index for index in indexes if index["group"] in ("common-voice", "reazonspeech", "jchat")]
+    real = []
+    for entry in data.listdir("sets"):
+        if entry.path.endswith("/runs"):  # the folder of the runs that built the sets
+            continue
+        index = json.loads(b"".join(data.read_file(f"{entry.path}/index.json")))
+        real += [index] if index["group"] in ("common-voice", "reazonspeech", "jchat") else []
     if not real:
         sys.exit("no stored set of real speech on the data volume: the overlap check would be incomplete")
     return fresh.marks(facts, real, fresh.question_texts(facts))

@@ -23,6 +23,7 @@ from saplex.datagen.encode import RATE, SAMPLES
 from saplex.eval import factsets, sets
 
 KINDS = ("plain", "processed", "real")
+LEAST = 8  # characters around the key of a frame, as in the frames of fact test v2
 PAD = 0.3  # s of silence before and behind an utterance, so that the chain has room around the speech
 
 
@@ -40,8 +41,11 @@ def marks(facts, real=(), extra=()) -> dict:
     found = factsets.marks(facts | {"dev": [*facts["dev"], *items]})
     sentences = [text for index in real for item in index["items"] for clip in item["clips"] for text in [clip["text"]]]
     plain = [factsets.plain(part) for text in [*extra, *sentences] for part in factsets.ENDS.split(text)]
-    found["frames"] = sorted({*map(tuple, found["frames"]), *((one, None) for one in plain if one)}, key=str)
-    return found
+    whole = {head for head, tail in found["frames"] if tail is None} | set(filter(None, plain))
+    # A sentence that has to be the same is looked up in a set: the stored sets of real speech hold thousands.
+    # A frame with next to nothing around its key (a stored sentence that is the key alone) would hold every text.
+    frames = [one for one in found["frames"] if one[1] is not None and len(one[0] + one[1]) >= LEAST]
+    return found | {"frames": frames, "whole": whole}
 
 
 def question_texts(facts) -> list[str]:
@@ -50,7 +54,9 @@ def question_texts(facts) -> list[str]:
 
 
 def overlaps(text, found) -> list[str]:
-    return factsets.overlap(text, found)
+    """What `text` shares with the evaluation (`saplex.eval.factsets.overlap`, and a whole sentence of `marks`)."""
+    sentences = filter(None, map(factsets.plain, factsets.ENDS.split(text)))
+    return factsets.overlap(text, found) + [f"template {one}" for one in sentences if one in found["whole"]]
 
 
 def guard(texts, found):

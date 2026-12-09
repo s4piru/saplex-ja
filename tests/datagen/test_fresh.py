@@ -45,6 +45,17 @@ def test_a_text_that_shares_a_name_a_number_set_or_a_template_with_the_evaluatio
     fresh.guard(["明日は雨が降りそうなので、もう一度確認してください。"], FOUND)  # shares nothing
 
 
+def test_a_stored_sentence_that_is_its_key_alone_does_not_make_every_text_overlap():
+    short = {
+        "group": "common-voice",
+        "items": [{"clips": [{"text": "七日"}], "checks": [{"type": "number", "answer": ["七日"]}]}],
+    }
+    found = fresh.marks(FACTS, [short])
+    assert fresh.overlaps("今日は雨が降るそうです。", found) == []
+    assert fresh.overlaps("七日に会いましょう。", found) == ["number 七日"]
+    assert fresh.overlaps("七日", found) == ["number 七日", "template 七日"]
+
+
 def test_a_template_of_the_test_with_another_fact_is_found():
     item = next(f for f in FACTS["dev"] if f["type"] == "time" and f["distance"] == "same")
     head, _, tail = item["clips"][0]["text"].partition(item["key"])

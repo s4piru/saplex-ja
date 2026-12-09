@@ -119,7 +119,7 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   `<|im_end|>`. It trains on single clips (`--most 1`, run `20261205T215042Z`): on windows of several clips the
   adapter does not start to hear (decision 0042). `turns` writes the user's turns of the records of audio runs in
   the same format, the line of the script as the sentence; `--data <task>/<run id>` reads them (decision 0055).
-- 2 reads the records with one turn of the split `train`, 1b the utterances of `teach`. Their stream is
+- 2 reads the records with one turn of the split `train`, 1b the utterances of `teach` or, for the 1b of plan v2, the folders of `scripts/fresh_questions.py` (spec 03, "Fresh questions for stage 1b"; the same three files, and `meta.json` with the details to weight). Their stream is
   `<|im_start|>system`, the persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE (1b: of the
   utterance), `<|audio_end|>`, `<|im_start|>assistant`, then for 1b the answer that the teacher wrote and
   `<|im_end|>`, for 2 the turn with `<|im_end|>` in the place of SS [Inferred]. The teacher of 1b is the same LLM
