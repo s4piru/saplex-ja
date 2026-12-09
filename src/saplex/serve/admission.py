@@ -8,6 +8,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import os
 from collections.abc import Callable, Collection
 from datetime import datetime
 
@@ -15,7 +16,8 @@ from saplex.serve.ledger import Lease, Ledger, Refusal
 from saplex.serve.relay import Grant
 
 TICKET_S = 60  # a ticket is valid this long
-SESSION_S = 180.0  # the cap of a session
+# The cap of a session, a hard stop: 60 s unless the deployment names another (`saplex.serve.gateway.SETTINGS`).
+SESSION_S = float(os.environ.get("SAPLEX_SESSION_S") or 60)
 MAX_BODY_BYTES = 4096  # of a request; the token of a bot check alone may have 2048 characters
 STATES = {"queued": "queued", "reserved": "starting", "active": "active", "settled": "ended"}  # lease: session
 

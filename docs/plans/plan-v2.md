@@ -461,7 +461,7 @@ second nudge setting of C4, E1 to four systems. Nothing above is priced to run t
 | The streaming student is no better than the Mimi ear, or hurts timing | the Mimi-ear path, which stays loadable either way; the C1 check of E11, E1 and E4 before C2 |
 | Folding the ear's LoRA into its weights loses a small delta | B10 measures the folded bf16 ear against the unfolded one; serve it unfolded if folding costs more than noise |
 | Digital silence reaches the ear (mel flat), unlike training | served with the room tone its records were built with; C1 runs both arms with the same setting |
-| The ear drifts deep into a long stream (up to 180 s) | stream rows at B6's step 0 and at B4's kept pack; stream batches in 1a/1b if a row is worse |
+| The ear drifts deep into a long stream (up to 180 s; a released session has 60 s, decision 0120) | stream rows at B6's step 0 and at B4's kept pack; stream batches in 1a/1b if a row is worse |
 | A build drops the user's audio, so the other ear cannot train on it | every build keeps 16 kHz audio or is recomputable; gaps are listed in the B5 report |
 | 1b memorizes or learns shortcuts | fresh audio, weighted details, minimal pairs, early stopping on dev, the swap test |
 | Facts drop in stages 2-4 | 1a/1b batches and a KL to 1b; split the LoRA only if needed |

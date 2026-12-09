@@ -2,7 +2,7 @@
 
 The client drives the ASGI interface of the relay as a server does for one browser: no socket, no network. Every
 test runs on an event loop with a fake clock, which jumps to the next timer where a real loop would sleep: a session
-of 45 s takes milliseconds, and the times that the tests assert are exact up to the rounding of floating point.
+of 20 s takes milliseconds, and the times that the tests assert are exact up to the rounding of floating point.
 """
 
 import asyncio
@@ -472,17 +472,17 @@ async def test_what_is_kept_carries_the_steps_over_the_next_hiccup(caplog):
 @fake_clock
 async def test_silence_behind_an_engine_slower_than_real_time_is_left_out(caplog):
     caplog.set_level(logging.INFO, logger="saplex.serve.relay")
-    engine, desk = Spy(step_seconds=0.085), Desk()
+    engine, desk = Spy(step_seconds=0.09), Desk()
     browser = Browser(relay(engine, desk))
     browser.hello()
-    await browser.speak(mic(*[False] * 600))  # 48 s
+    await browser.speak(mic(*[False] * 300))  # 24 s
     events = await browser.closed()
 
-    # A step of 85 ms for a frame of 80 ms: what the engine falls behind waits in the connection, each step takes
-    # it from there, and the session ends for its silence, not as `stale` after 16 s.
+    # A step of 90 ms for a frame of 80 ms: what the engine falls behind waits in the connection, each step takes
+    # it from there, and the session ends for its silence, not as `stale` after 13 s.
     assert told(events)[-1] == {"type": "closed", "reason": "silence"}
-    assert desk.ended == [("lease-1", "silence", pytest.approx(45.025))]
-    assert "529 frames, 30 late frames of silence left out" in caplog.text
+    assert desk.ended == [("lease-1", "silence", pytest.approx(20.04))]
+    assert "222 frames, 24 late frames of silence left out" in caplog.text
 
 
 @fake_clock
@@ -670,11 +670,11 @@ async def test_a_whole_frame_that_waits_in_the_buffer_is_not_read_once_it_is_sta
 
 @pytest.mark.parametrize(
     ("peak", "closes_at"),
-    [(None, 45.0), (256, 45.0), (257, 55.0), (-257, 55.0), (-32768, 55.0)],
+    [(None, 20.0), (256, 20.0), (257, 30.0), (-257, 30.0), (-32768, 30.0)],
 )
 @fake_clock
-async def test_the_session_ends_45_s_after_the_last_packet_with_a_sample_above_one_128th_of_full_scale(peak, closes_at):
-    engine, desk = Spy(start_seconds=0.25), Desk()  # the 45 s count from the ticket, not from `ready`
+async def test_the_session_ends_20_s_after_the_last_packet_with_a_sample_above_one_128th_of_full_scale(peak, closes_at):
+    engine, desk = Spy(start_seconds=0.25), Desk()  # the 20 s count from the ticket, not from `ready`
     browser = Browser(relay(engine, desk))
     browser.hello()
     await asyncio.sleep(10)
@@ -690,16 +690,16 @@ async def test_the_session_ends_45_s_after_the_last_packet_with_a_sample_above_o
 
 
 @fake_clock
-async def test_a_mic_that_stays_quiet_for_45_s_ends_the_session():
+async def test_a_mic_that_stays_quiet_for_20_s_ends_the_session():
     engine, desk = Spy(), Desk()
     browser = Browser(relay(engine, desk))
     browser.hello()
     await browser.speak(mic(*[True] * 6))  # the last packet with speech arrives at 0.46
-    await browser.speak(mic(*[False] * 570))  # 45.6 s
+    await browser.speak(mic(*[False] * 260))  # 20.8 s
     events = await browser.closed()
 
     assert told(events)[-1] == {"type": "closed", "reason": "silence"}
-    assert desk.ended == [("lease-1", "silence", pytest.approx(45.46))]
+    assert desk.ended == [("lease-1", "silence", pytest.approx(20.46))]
 
 
 @fake_clock

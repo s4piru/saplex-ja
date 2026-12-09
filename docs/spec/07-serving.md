@@ -28,7 +28,7 @@ sequenceDiagram
         A-->>V: ready + single-use ticket (60 s)
         V->>R: WSS /ws, then hello with the ticket
         R->>G: WSS with proxy auth token
-        Note over V,G: conversation, at most 180 s
+        Note over V,G: conversation, at most 60 s
         R->>L: settle the time that the lease held the slot, release slot
     else refused
         A-->>V: 403 and the reason (budget, quota, closed, ...), the page shows the sample gallery
@@ -79,7 +79,7 @@ body is not the object above, `404` with `unknown` for a session or a route that
   is `ended`. While admission is closed (opening hours, kill switch) nobody takes the slot from the queue: the GET
   of a session that is `queued` ends it, at no cost. Every answer with `ready` carries a new ticket.
 - **Time.** From the moment it takes the slot, a session has the seconds of its lease (`Limits.lease_seconds`: cold
-  start, 60 s for the ticket, 180 s of conversation) to be over. A session whose engine is not ready or whose ticket
+  start, 60 s for the ticket, 60 s of conversation) to be over. A session whose engine is not ready or whose ticket
   is not redeemed in that time is `ended`, and a ticket that is redeemed late opens a shorter conversation.
 - **DELETE** cancels a session that has not begun. `queued`: it leaves the queue and costs nothing. `starting` and
   `ready`: it gives up the slot, its tickets are void, and its lease is billed the whole reservation, because the
@@ -162,7 +162,7 @@ made), and the HMAC-SHA256 of the text before the last dot as hexadecimal digits
 and never logged.
 
 - `redeem` compares the MAC in constant time, then the expiry with the clock, then asks the ledger to begin the
-  session of the lease (`Ledger.activate`). The grant has the cap of 180 s, or what is left of the lease if that is
+  session of the lease (`Ledger.activate`). The grant has the cap of 60 s, or what is left of the lease if that is
   less.
 - **Single use** is that step of the ledger: one transaction moves the lease from `reserved` to `active` if it still
   holds the slot with the epoch of the ticket. It lives in the store, so a ticket stays used across a restart of the
@@ -337,7 +337,7 @@ a frame leaves, and the head may feed nothing.
 - JSON control: client `hello{v, ticket}`, `end`; server `ready{engine, revision, frame_samples, deadline}`,
   `token{frame, id, kind, text}`, `closed{reason}`.
 - The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 1.5 s old,
-  at the deadline, after 45 s without user speech, and on any engine error. It never replays late input fast;
+  at the deadline, after 20 s without user speech, and on any engine error. It never replays late input fast;
   late silence it leaves out.
 - The End button stops local playback and capture immediately, without waiting for the model.
 
@@ -384,8 +384,8 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 | `reason` | The relay closes when |
 |---|---|
 | `end` | the browser sent `end` |
-| `deadline` | the seconds of the session are over (the cap of 180 s) |
-| `silence` | 45 s have passed since the last mic packet with a sample beyond ±256, which is 1/128 of full scale or about -42 dBFS (since step 3 if there was none) |
+| `deadline` | the seconds of the session are over (the cap of 60 s, a hard stop: the gateway ends the session then, whatever the page or the worker does) |
+| `silence` | 20 s have passed since the last mic packet with a sample beyond ±256, which is 1/128 of full scale or about -42 dBFS (since step 3 if there was none) |
 | `sequence` | a mic packet does not carry the next `seq` and the next `first_sample`: a gap or a duplicate |
 | `stale` | input is still unread 1.5 s after it was due (see Pacing) |
 | `protocol` | a message has no place: a first message other than `hello` of version 1, or later anything but a mic packet of 480 samples and `end` |
@@ -405,7 +405,7 @@ silence that is left out, in `docs/decisions/0064-a-second-of-slack-and-quiet-sp
   until decision 0113: an uplink gap of 0.93 s in the load test of M6-03 was within 10 ms of that limit). The
   delay counts wherever it arises: in the network, in a queue of the server, in an engine slower than real time.
   Time that the browser itself loses counts too: a capture that stalls, or a clock that runs slow (0.1 % is
-  180 ms in 180 s).
+  60 ms in 60 s).
 - **No fast replay.** The engine reads one frame per frame time (80 ms for 1920 samples), never sooner. When it
   has to wait for input, the frame times count on from the arrival of that input, and when a step and its sends
   take longer than a frame time, from the moment these are over: lost time is not made up by reading faster.
@@ -562,7 +562,7 @@ def relay_app(
   starts nothing and `ended` does not hear of it: the ledger has given the slot to a later lease.
 - `Grant.seconds` is a duration, and every time of the relay is on the monotonic clock of the event loop: the
   relay never reads the wall clock, and a test runs it on a fake clock. Admission sets `seconds` to the cap of
-  180 s, or to what is left of the lease if that is less. The relay ends `converse` when they are over, whatever
+  60 s, or to what is left of the lease if that is less. The relay ends `converse` when they are over, whatever
   it is doing then.
 - `redeem`, `slot_epoch` and `ended` are plain functions, and each call runs in a thread of the event loop
   (`asyncio.to_thread`): the loop goes on while the store of the ledger answers. `engine.step` of `conversation`
@@ -600,7 +600,7 @@ One WebSocket connection is one conversation.
   zero. A close that has not ended after 1 s (the way to the worker takes no more, as behind a browser that has
   stopped reading) is cut off, and `ended` is told then.
 - **One at a time.** The worker holds one conversation: a second connection waits until the first has ended. It
-  ends a connection that is 190 s old with `deadline`, whatever the gateway does, and waits 2 s at most for the
+  ends a connection that is 70 s old with `deadline`, whatever the gateway does, and waits 2 s at most for the
   gateway to take that `closed`, so nothing holds the GPU longer than a session. A first message that grants nothing fails the connection.
 - **Ready.** The worker answers any HTTP request with 200. Its server listens only when the engine is open, so the
   proxy of the provider answers for it until then, and `warm` reads 200 as ready.
@@ -695,7 +695,7 @@ class Limits:
 ```
 
 Reserved amount = `cost(lease_seconds)` = price per second x (cold start + ticket + conversation + idle + teardown),
-the worst case. Tests use SQLite. A deployment uses PostgreSQL: `saplex.serve.store.connect(dsn)` returns a connection
+the worst case (the paper engine in `us-west`: 300 + 60 + 60 + 180 + 20 = 620 s, 193 cents). Tests use SQLite. A deployment uses PostgreSQL: `saplex.serve.store.connect(dsn)` returns a connection
 of psycopg (the extra `serve`) that takes the `?` marks of the ledger and that is opened again for the next
 transaction when the server or the network has ended it. Which provider holds the database is proposed in
 `docs/decisions/0003-ledger-store.md` and decided by the owner.
@@ -714,7 +714,7 @@ that sets nothing runs the fake engine and admits nobody.
 |---|---|---|
 | `SAPLEX_APP` | `saplex-demo` | the name of the app: a test deploys under one of its own, and its gateway asks for the worker of that app; `scripts/smoke_deploy.py` counts the containers of the app it names |
 | `SAPLEX_ENGINE` | `fake` | the engine of the worker: `fake`, or `llm_jp_moshi` for the baseline |
-| `SAPLEX_GATEWAY_REGION` | `us-east` | the region of the container of the gateway: where the provider routes a server and where the store is. Empty pins none |
+| `SAPLEX_GATEWAY_REGION` | `us-west` | the region of the container of the gateway (Oregon; `docs/decisions/0120-release-limits-and-region.md`). Empty pins none |
 | `SAPLEX_WORKER_REGION` | that of the gateway | the region of the container of the worker: beside the gateway unless set; `us` lets it be anywhere in the US. Empty pins none. A pinned region of which neither it nor that of the gateway lies within the other deploys nothing |
 | `SAPLEX_OPEN` | `0` | the kill switch: admission is open only while this is `1` |
 | `SAPLEX_HOURS` | empty | the opening hours in Japan time, as `19:00-23:00` (from the first minute until just before the second, over midnight if the first is the later one); empty is the whole day |
@@ -724,6 +724,8 @@ that sets nothing runs the fake engine and admits nobody.
 | `SAPLEX_MONTH_CENTS` | empty | for a test of the caps: the cap of a month in cents; empty is 10000 |
 | `SAPLEX_VISITOR_SESSIONS` | empty | for a load test: the sessions of one visitor a day; empty is 2 |
 | `SAPLEX_RECORD` | `0` | `1`: the worker of the paper engine keeps its conversations ("Debug recording"); refused together with `SAPLEX_OPEN=1` |
+| `SAPLEX_SESSION_S` | empty | for a measurement that needs longer sessions (`scripts/check_live.py`, `scripts/measure_live.py`): the cap of a session in seconds; empty is 60. Read by each process when it imports `saplex.serve.admission` |
+| `SAPLEX_SILENCE_S` | empty | for the same: the seconds without user speech that end a session; empty is 20. Read with `saplex.serve.relay` |
 
 A secret is read by its name from the secret store of the provider (the Modal Secret `saplex-demo`), and its value
 is never logged or printed. The gateway does not start with a secret that is empty, with a proxy token that has
@@ -759,8 +761,8 @@ a day. `python scripts/fetch_recording.py` lists the folders and fetches one; it
 - **Cost.** `cost(seconds)` is the price of the host of the worker for those seconds, the 180 s of idle time and
   20 s for the end of the container, rounded up to a cent. The price is `saplex.locks.usd_per_second` of
   `locks/prices.json` times what the region of the worker costs ("Cost model"). A lease lasts the start of the
-  worker, 60 s and 180 s, and the cap of a day is an hour of the host. The baseline on its host (1.31 USD an hour
-  at the list price, 2.29 in the region `us-east`, 180 s for the start): a lease of 420 s reserves 40 cents, and a
+  worker, 60 s and 60 s, and the cap of a day is an hour of the host. The baseline on its host (1.31 USD an hour
+  at the list price, 2.29 in the region `us-west`, 180 s for the start): a lease of 300 s reserves 32 cents, and a
   day has 229.
 - **`warm`.** A GET to the worker with the proxy token, 2 s at most. 200 is ready. While the worker has no
   container the proxy answers 503, and that request has asked for one.
@@ -781,23 +783,25 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 | Server | Reached by | Host | Containers | Serves |
 |---|---|---|---|---|
 | `Worker` | a request with the proxy token; the proxy answers any other with 401 and starts nothing for it | of its engine. `fake`: 1 core, 1 GiB. `llm_jp_moshi`: an A10, 4 cores, 16 GiB, the model volume read-only | at most 1, in `SAPLEX_WORKER_REGION`; it ends 180 s after its last HTTP request | `worker_app` around the engine, with the revision of its weights |
-| `Gateway` | anyone | 1 core, 1 GiB | at most 1, in `SAPLEX_GATEWAY_REGION`; it ends 300 s after its last HTTP request, with 210 s for what is in flight then | `gateway.build` |
+| `Gateway` | anyone | 1 core, 1 GiB | at most 1, in `SAPLEX_GATEWAY_REGION`; it ends 180 s after its last HTTP request, with 90 s for what is in flight then | `gateway.build` |
 
 - **Stopping.** The provider counts HTTP requests, not open WebSockets. The last request of a visitor to the
-  gateway comes before the ticket (60 s) and the session (180 s), so the gateway stays 300 s
+  gateway comes before the ticket (60 s) and the session (60 s), so the gateway stays 180 s
   (`scaledown_window`), and has the time of a session and 30 s for what is in flight when it is stopped all the
   same (`exit_grace_period`). The worker has no such period: whether an idle container waits it out is not known,
   and no lease reserves those GPU seconds. Its 180 s are kept open by the requests of "Worker link".
 - **Regions.** A region is a name of the provider's table (`cloud_app.REGIONS`, with the factor that it puts on
-  every price: 1.15 for a broad region as `us`, 1.75 for a narrow one as `us-east`); a deployment with any other
+  every price: 1.15 for a broad region as `us`, 1.75 for a narrow one as `us-west`); a deployment with any other
   name stops before it deploys, and so does one that pins the worker and the gateway to two regions of which
   neither lies within the other (`us-east` and `us-west`, `us` and `eu`). The worker is beside the gateway by
-  default: every packet of a conversation takes the way between them (plan v2, C5). Each container prints the region and the cloud in which it runs when it starts.
+  default: every packet of a conversation takes the way between them (plan v2, C5). The provider routes the
+  requests of a server through a region that is named apart (`routing_region`, `us-east` unless told): both servers
+  are routed through the narrow region that is pinned, `us-west` by default. Each container prints the region and the cloud in which it runs when it starts.
 
 - **Start of the worker.** It verifies the files of its model against `locks/models.json`
   (`saplex.cloud.volume.drift`), opens the engine, and listens only then: a 200 says that the engine is ready. It
   prints the seconds of both steps. A lease gives the worker of the baseline 180 s to start (`cold_s`), and that of
-  the fake engine 60 s. A container that does not listen after the seconds of a lease (420 s for the baseline) is
+  the fake engine 60 s. A container that does not listen after the seconds of a lease (300 s for the baseline) is
   ended by the provider. The container that a lease asks for when it takes the slot is then billed at most the
   lease, the idle time and the end, which is what the lease reserves. A second container that a later poll of the
   same lease asks for, after the first one failed, is not covered.
@@ -834,9 +838,9 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 | Layer | Mechanism | Default |
 |---|---|---|
 | 1 | Provider workspace budget, separate workspaces for demo and training | $120 a month for the demo |
-| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents at the price of the region of the worker: 229 for the baseline in `us-east`) |
+| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents at the price of the region of the worker, in `us-west`: 1119 for the paper engine, 229 for the baseline) |
 | 3 | One GPU container; one conversation enforced by the slot and the engine | 1 |
-| 4 | Session | 180 s cap, 45 s without speech, GPU stops after 180 s idle |
+| 4 | Session | 60 s cap, a hard stop (`SAPLEX_SESSION_S`), 20 s without speech (`SAPLEX_SILENCE_S`), GPU stops after 180 s idle |
 | 5 | Visitor | 2 sessions per visitor hash per day, bot check, Origin check, single-use ticket |
 | 6 | Switches | opening hours, kill switch; auto-close on accounting mismatch, repeated silent replies, playback faults |
 
@@ -855,23 +859,28 @@ twice the daily cap.
 
 ## Cost model
 
-`isolated visit = P x (t_cold + 3 + 3) / 60`, `back-to-back visit = P x 3 / 60`, P = GPU + CPU + memory per hour.
+`isolated visit = P x (t_cold + 1 + 3) / 60` (the cold start, a session of 60 s and the 3 minutes of idle time),
+`back-to-back visit = P x 1 / 60`, P = GPU + CPU + memory per hour.
 
 | Configuration | P ($/h) | t_cold | Isolated | Visits per $100 (isolated / back-to-back) |
 |---|---|---|---|---|
-| Baseline LLM-jp-Moshi-v1 on A10 (4 cores, 16 GiB) | 1.31 | ~2 min | $0.17 | ~570 / ~1,500 |
-| Baseline on L4 (4 cores, 16 GiB): no margin against the frame | 1.06 | ~2 min | $0.14 | ~700 / ~1,900 |
-| Paper engine on H200 (8 cores, 128 GiB) | 6.39 | 3.5 min | $1.01 | ~99 / ~310 |
+| Baseline LLM-jp-Moshi-v1 on A10 (4 cores, 16 GiB) | 1.31 | ~2 min | $0.13 | ~760 / ~4,600 |
+| Baseline on L4 (4 cores, 16 GiB): no margin against the frame | 1.06 | ~2 min | $0.11 | ~940 / ~5,700 |
+| Paper engine on H200 (8 cores, 128 GiB) | 6.39 | 3.5 min | $0.80 | ~125 / ~940 |
 
 The table is at list prices. A pinned region multiplies every price of its container (the provider's page
 "Region selection", read on 2026-12-07), and the ledger reserves and caps at the price of the region of the
-worker, so a day stays 60 GPU-minutes (`docs/decisions/0062-regions-and-servers-that-stay.md`):
+worker, so a day stays 60 GPU-minutes (`docs/decisions/0062-regions-and-servers-that-stay.md`,
+`docs/decisions/0120-release-limits-and-region.md`):
 
-| Baseline worker (A10) in | Factor | P ($/h) | A lease of 420 s reserves | A day at most | Isolated visit |
+| Baseline worker (A10) in | Factor | P ($/h) | A lease of 300 s reserves | A day at most | Isolated visit |
 |---|---|---|---|---|---|
-| no region (`SAPLEX_WORKER_REGION=`) | 1.0 | 1.31 | 23 cents | 131 cents | $0.17 |
-| `us` | 1.15 | 1.50 | 26 cents | 151 cents | $0.20 |
-| `us-east`, beside the gateway, the default | 1.75 | 2.29 | 40 cents | 229 cents | $0.31 |
+| no region (`SAPLEX_WORKER_REGION=`) | 1.0 | 1.31 | 19 cents | 131 cents | $0.13 |
+| `us` | 1.15 | 1.50 | 21 cents | 151 cents | $0.15 |
+| `us-west`, beside the gateway, the default | 1.75 | 2.29 | 32 cents | 229 cents | $0.23 |
+
+The paper engine on its H200 in `us-west` costs 11.19 USD an hour: a lease of 420 s reserves 193 cents and a day
+has 1119 (`docs/reports/M7-C5-release.md` has the sessions that a day allows).
 
 `scripts/reconcile_billing.py` sets the leases of the store beside the provider's report, per UTC day. The ledger
 matches the bill when every lease is settled and the leases were billed at least what the provider billed for the
@@ -882,9 +891,9 @@ provider bills by the hour and a worker that is started with the proxy token has
 UTC hour from which on the app did nothing but sessions.
 
 The gateway (1 core, 1 GiB) is outside the ledger. It costs $0.0553 an hour at the list price and $0.0968 in
-`us-east` (its default; $0.0636 in `us`). Staying 300 s and not 60 s after its last request adds 240 s to each
-visit that no other follows: 0.37 cents at the list price, 0.65 in `us-east`. A gateway that is asked at least
-every 5 minutes never stops: at most $1.33 a day at the list price, $2.32 in `us-east` (about $70 a month: inside
+`us-west` (its default; $0.0636 in `us`). Staying 180 s and not 60 s after its last request adds 120 s to each
+visit that no other follows: 0.18 cents at the list price, 0.32 in `us-west`. A gateway that is asked at least
+every 3 minutes never stops: at most $1.33 a day at the list price, $2.32 in `us-west` (about $70 a month: inside
 the $120 of layer 1, above the $42.50 that the workspace of the demo offered on 2026-12-07;
 `SAPLEX_GATEWAY_REGION=us` makes it $1.53 a day, empty $1.33, about $41 a month). The requests that keep the worker awake during
 a conversation change nothing: the worker stops at most 180 s after a session, as a lease reserves.

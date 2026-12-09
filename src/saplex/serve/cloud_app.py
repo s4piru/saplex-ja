@@ -60,15 +60,15 @@ KIND, REVISION, GPU, CORES, GIB, COLD_S = ENGINES[ENGINE]
 VOLUMES = ((volume.MOUNT, volume.NAME), (volume.RUNS_MOUNT, volume.RUNS))[: bool(GPU) + (ENGINE == "paper_ja")]
 # Region of the containers of a server -> what pinning them there multiplies every price by
 # (modal.com/docs/guide/region-selection, read on 2026-12-07: a broad region 1.15, a narrow one 1.75). Empty pins
-# nothing. The gateway is by default in the narrow region through which the provider routes a server and where the
-# store of the ledger is, and the worker beside it: every packet of a conversation takes the way between them.
+# nothing. The gateway is by default in `us-west` (Oregon; decision 0120) and the worker beside it: every packet of
+# a conversation takes the way between them.
 BROAD, NARROW = Fraction("1.15"), Fraction("1.75")
 REGIONS = {"": Fraction(1), "us": BROAD, "eu": BROAD, "ap": BROAD} | dict.fromkeys(
     ("us-east", "us-central", "us-south", "us-west", "eu-west", "eu-north", "eu-south")
     + ("ap-northeast", "ap-southeast", "ap-south"),
     NARROW,
 )
-GATEWAY_REGION = os.environ.get("SAPLEX_GATEWAY_REGION", "us-east")
+GATEWAY_REGION = os.environ.get("SAPLEX_GATEWAY_REGION", "us-west")
 WORKER_REGION = os.environ.get("SAPLEX_WORKER_REGION", GATEWAY_REGION)
 # A region that is not in the table has no known price: the deployment stops here.
 GATEWAY_TIMES, WORKER_TIMES = REGIONS[GATEWAY_REGION], REGIONS[WORKER_REGION]
@@ -77,6 +77,10 @@ GATEWAY_TIMES, WORKER_TIMES = REGIONS[GATEWAY_REGION], REGIONS[WORKER_REGION]
 WIDE, NARROWER = sorted((GATEWAY_REGION, WORKER_REGION), key=len)
 if WIDE and not f"{NARROWER}-".startswith(f"{WIDE}-"):
     raise ValueError(f"the worker in {WORKER_REGION} is never beside the gateway in {GATEWAY_REGION}")
+# The provider routes the requests of a server through a region that is named apart from that of its containers
+# (`routing_region` of Modal 1.7.0, `us-east` unless told). Both servers are routed through the narrow region that
+# is pinned: the packets of a conversation pass the proxy of the gateway and that of the worker.
+ROUTING_REGION = NARROWER if REGIONS[NARROWER] == NARROW else "us-east"
 SETTINGS = {name: os.environ.get(name, unset) for name, unset in gateway.SETTINGS.items()}
 SETTINGS |= {"SAPLEX_APP": APP, "SAPLEX_ENGINE": ENGINE}
 SETTINGS |= {"SAPLEX_GATEWAY_REGION": GATEWAY_REGION, "SAPLEX_WORKER_REGION": WORKER_REGION}
@@ -213,6 +217,7 @@ def _gateway():
     # No grace period here: whether an idle container waits it out is not known, and no lease reserves those GPU
     # seconds. The gateway asks the worker every 30 s while a conversation runs, which keeps this window open.
     scaledown_window=gateway.IDLE_S,
+    routing_region=ROUTING_REGION,
     compute_region=WORKER_REGION or None,
     # A container that does not listen when the lease that asked for it is over is ended: it has then cost the
     # lease, the idle time and the end at most, which is what a lease reserves.
@@ -240,9 +245,10 @@ class Worker:
     memory=1024,
     max_containers=1,
     # The provider stops a server 60 s after its last HTTP request unless told otherwise, also under an open
-    # WebSocket: the last request of a visitor comes before the ticket (60 s) and the session (180 s).
+    # WebSocket: the last request of a visitor comes before the ticket (60 s) and the session (60 s).
     scaledown_window=gateway.FRONT_IDLE_S,
     exit_grace_period=gateway.FRONT_GRACE_S,
+    routing_region=ROUTING_REGION,
     compute_region=GATEWAY_REGION or None,
     startup_timeout=60,
     port=PORT,

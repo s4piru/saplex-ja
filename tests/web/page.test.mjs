@@ -65,6 +65,12 @@ test("the reasons for which admission refuses a visitor have their texts, and an
   assert.deepEqual(texts, ["budget", "closed", "quota", "full", "bot", "other"]);
 });
 
+test("the page states the limits of a session of spec 07: the cap in minutes, the silence in seconds", () => {
+  const [, cap, quiet] = SPEC_07.match(/^\| 4 \| Session \| (\d+) s cap, .*, (\d+) s without speech/m);
+  assert.deepEqual(all(PAGE, /最長 (\d+)\s+分/g), [String(cap / 60), String(cap / 60)]); // the head and the terms
+  assert.deepEqual(all(PAGE, /(\d+) 秒間/g), [quiet, quiet]); // the terms and the text of the reason `silence`
+});
+
 test("the page takes for speech what the relay takes for speech (spec 07)", () => {
   const [level] = all(SPEC_07, /^\| `silence` \|.* a sample beyond ±(\d+), which is 1\/128 of full scale/gm);
   assert.deepEqual(all(APP, /^const MIC_PEAK = (\d+);/gm), [level]);

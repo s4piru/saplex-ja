@@ -15,10 +15,10 @@ enforced.
 import asyncio
 import json
 
+from saplex.serve.admission import SESSION_S
 from saplex.serve.relay import Grant, closed, conversation
 
-# The worker ends a connection of this age: the 180 s of a session and 10 s for the gateway to end it.
-WATCHDOG_S = 190.0
+WATCHDOG_S = SESSION_S + 10  # the worker ends a connection of this age: a session and 10 s for the gateway to end it
 LAST_S = 2.0  # and waits this long for a gateway that reads no more to take its `closed`
 
 

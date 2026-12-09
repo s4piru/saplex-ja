@@ -625,13 +625,13 @@ def test_main_passes_the_arguments_on_and_its_status_says_whether_every_check_pa
     assert smoke_deploy.main(["visit", GATEWAY, "--origin", ORIGIN, "--bot", "a-token", "--seconds", "30"]) == 1
     assert called == [
         (WORKER,),
-        (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 160),
+        (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 50),
         (GATEWAY, ORIGIN, "a-token", 30.0),
     ]
     monkeypatch.setattr(smoke_deploy, "visit", lambda *args, dropouts: called.append((*args, dropouts)) or [True])
-    several = ["visit", GATEWAY, "--origin", ORIGIN, "--seconds", "60", "--count", "3", "--dropouts", "0.02"]
+    several = ["visit", GATEWAY, "--origin", ORIGIN, "--seconds", "40", "--count", "3", "--dropouts", "0.02"]
     assert smoke_deploy.main(several) == 0 and called[3:] == 3 * [
-        (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 60.0, 0.02)
+        (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 40.0, 0.02)
     ]
     assert smoke_deploy.main(["refused", GATEWAY, "--origin", ORIGIN, "--reason", "budget"]) == 0
     assert called[-1] == (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", "budget")

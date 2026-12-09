@@ -16,6 +16,8 @@ import os
 import time
 
 os.environ["SAPLEX_ENGINE"] = "paper_ja"  # before the app of the demo is imported: its worker is that of this engine
+# And the limits of a session as M6-01 had them: its conversation of 176 s is longer than the release allows.
+os.environ |= {"SAPLEX_SESSION_S": "180", "SAPLEX_SILENCE_S": "45"}
 
 import modal
 

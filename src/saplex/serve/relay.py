@@ -14,6 +14,7 @@ import asyncio
 import functools
 import logging
 import math
+import os
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 
@@ -35,7 +36,8 @@ from saplex.serve.protocol import (
 HELLO_S = 10.0  # a connection has this long to say `hello`
 STALE_S = 1.5  # input is read within this time of the moment it was due (decision 0113)
 KEEP_S = 0.3  # late silence is left out only beyond this much unread input and a frame: a hiccup of the way here
-SILENCE_S = 45.0  # a session ends after this long without user speech
+# A session ends after this long without user speech: 20 s unless the deployment names another.
+SILENCE_S = float(os.environ.get("SAPLEX_SILENCE_S") or 20)
 MIC_PEAK = 1 / 128  # a mic packet with a sample above this level (about -42 dBFS) is user speech
 SPEECH_PEAK = 1 / 32  # audio of the agent with a sample above this level (about -30 dBFS) is speech (spec 06)
 TURN = 6  # frames: a stretch of user speech that is shorter, about 0.5 s, is no turn in the numbers of the log
@@ -211,7 +213,7 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     await _say(send, "ready", engine=engine.name, revision=revision, frame_samples=frame, deadline=left)
     while True:
         now = max(loop.time(), woke)  # a timer may run out a tick of the clock early: its time has come all the same
-        # Limits: 45 s without user speech, and input that has waited 1.5 s to be read.
+        # Limits: SILENCE_S without user speech, and input that has waited 1.5 s to be read.
         stale = origin + read / SAMPLE_RATE + STALE_S if received > read else math.inf
         limit, reason = min((spoke + SILENCE_S, "silence"), (stale, "stale"))
         if now >= limit:
