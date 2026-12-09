@@ -257,6 +257,11 @@ with `user_in_proj.*` hears through the authors' Mimi encoder, and for it nothin
 - **Reset.** The authors' `new_session` resets it when a conversation starts, and the engine empties it when one
   ends (`end`, `report`, the next `start`), on the GPU thread. It is written nowhere: not to a file, not to a log.
 
+Measured (`docs/reports/M7-B10-engine-student.md`): the ear is 3.2 ms of a step of 49 to 51 ms (p99 51 to 58 by
+the container, 53 with the head in slices); its vectors are 1.0% of the mean value from training's on dev audio,
+as far as training's own bf16 is from float32; over 10 minutes its time and its memory do not move, and the
+difference is 0.97% in the first minute and 1.03% in the last.
+
 ### The head
 
 The head (`saplex.serve.engines.head`, an engine built with `head=<persona>`; without it nothing below exists and
@@ -311,11 +316,11 @@ head for the conversation, logged; the mouth goes on.
 
 Measured (`docs/reports/M7-A6-co-location.md`, `docs/reports/M7-D1-head.md`), not guaranteed by the rule: without
 the head, and with a head that hears and writes but is never asked, the mouth leaves what it leaves alone; with
-scripts its step p99 stays under 57 ms, and the rare steps of 80 ms or more are as frequent without a head. A
+scripts its step p99 stays under 61 ms, and the rare steps of 80 ms or more are as frequent without a head. A
 script's first token is fed 0.7 to 0.8 s behind the turn and CONFIRMED 0.12 s a token behind that (3.2 s at the
 median, 20 tokens) on the fastest of three containers, up to 18% later on the others (about 0.14 s a token, a
 median near 3.8 s): a frame holds two tokens of the head or one position (16 ms), not both. The table of the
-report is from before the last fix of the mask; only its 3 s row was run again behind it. The head adds 2 GB
+report is of the code of M7-B10 (0.136 s a token on its container). The head adds 2 GB
 and 130 to 175 s to `open`. On a slower container (the mouth's step at 54 ms) a position is at the edge of what
 a frame leaves, and the head may feed nothing.
 
