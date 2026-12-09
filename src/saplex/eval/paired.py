@@ -11,6 +11,7 @@ import random
 from pathlib import Path
 
 from saplex.eval import scoring
+from saplex.text.cer import edit_distance, normalize
 
 RESAMPLES = 2000  # of the bootstrap
 KEYS = ("id", "turn", "text", "type", "distance", "reply", "said", "heard")  # of a row, that are no outcome
@@ -44,6 +45,24 @@ def interval(groups, measure, seed=0) -> tuple[float, float]:
         drawn = [pair for group in chance.choices(groups, k=len(groups)) for pair in group]
         found.append(measure([b for _, b in drawn]) - measure([a for a, _ in drawn]))
     return scoring.quantile(found, 0.025), scoring.quantile(found, 0.975)
+
+
+def cer_shift(first, second, seed=0) -> dict:
+    """The character error rate of `second` less that of `first`, two transcripts of the same clips: each is the
+    (reference, hypothesis) of every clip, in one order. `first` and `second` (the errors of all clips over their
+    reference characters), `diff`, and its 95% interval `low` to `high` by the paired bootstrap of `interval` over
+    the clips: the errors of both and the reference characters of a clip are drawn together."""
+
+    def counted(pairs):
+        texts = [(normalize(reference), normalize(written)) for reference, written in pairs]
+        return [(edit_distance(reference, written), len(reference)) for reference, written in texts]
+
+    def rate(counts):
+        return sum(errors for errors, _ in counts) / sum(size for _, size in counts)
+
+    one, other = counted(first), counted(second)
+    low, high = interval([[pair] for pair in zip(one, other, strict=True)], rate, seed)
+    return {"first": rate(one), "second": rate(other), "diff": rate(other) - rate(one), "low": low, "high": high}
 
 
 def table(first, second) -> list[dict]:
