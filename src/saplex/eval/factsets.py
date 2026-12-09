@@ -18,6 +18,7 @@ import numpy as np
 
 from saplex.cloud import tts_bakeoff
 from saplex.cloud.japanese import spread
+from saplex.eval.sets import right
 from saplex.text.canon import fold
 from saplex.text.cer import normalize
 from saplex.text.kana import numerals, to_kana
@@ -114,11 +115,13 @@ def retry(row, k) -> dict:
 
 def carries(heard, answer) -> bool:
     """Whether the transcript `heard` of a clip has the fact that the clip states: one of the ways `answer` as
-    written, a number in digits being the number, or the reading of the first way in the kana of the transcript
-    (a recognizer writes a name with the kanji it likes). A clip that says another number or another name does
-    not pass."""
-    heard = numerals(fold(heard))
-    return any(numerals(fold(way)) in heard for way in answer) or to_kana(answer[0]) in to_kana(heard)
+    written (`saplex.eval.sets.right`; a number inside a longer one is another number). A fact with a way in digits
+    is a number or a time and must be written; any other fact also passes by the reading of its first way in the
+    kana of the transcript (a recognizer writes a name with the kanji it likes)."""
+    if right(heard, answer):
+        return True
+    number = any(char.isdigit() for way in answer for char in fold(way))
+    return not number and to_kana(answer[0]) in to_kana(heard)
 
 
 def problems(rows, clips, heard) -> dict:
