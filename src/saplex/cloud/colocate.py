@@ -306,7 +306,8 @@ def main(out, folder, conversations, seconds, persona, deadline, pack="", ways=W
         result.setdefault("budgets_ms", {})[name] = {kind: round(1000 * s, 2) for kind, s in one.items()}
     for name, one in alone.items():
         result.setdefault("answers", {})[name] = [japanese.text(engine.tokens, one[turn]) for turn in sorted(one)]
-    result["answers_same"] = alone.get("graph") == alone.get("eager")
+    if len(alone) == 2:
+        result["answers_same"] = alone["graph"] == alone["eager"]
     save()
     for way in WAYS[:3]:
         name = "eager" if way == "eager" else "graph"

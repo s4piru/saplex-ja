@@ -184,4 +184,5 @@ def test_main_serves_a_pack_and_measures_the_ways_it_is_asked_for(tmp_path, monk
     assert opened == [f"the profile of /runs/M7-B10/pack in {tmp_path.name}"] and engine.calls[-1] == "close"
     assert list(result["rows"]) == ["alone", "idle", "fit"] and "differs_stored" not in result["rows"]["alone"]
     assert list(result["budgets_ms"]) == ["graph"] and "library" not in result and "thread_error" not in result
+    assert "answers_same" not in result  # of the head with the graph and without: one of them was not asked for
     assert result["rows"]["fit"]["head"]["same"] is True
