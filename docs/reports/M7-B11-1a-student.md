@@ -39,7 +39,7 @@ met. No human listened.
 | | |
 |---|---|
 | Share | every second micro-batch: 2 of the 4 of an update, 8 of its 16 examples |
-| A stream | 0-10 s of room tone at the live level, the window, then the windows that follow it in its source, each behind 0-10 s of that tone: 2 to 6 windows as far as 60 s hold them; the sentences joined |
+| A stream | 0-10 s of room tone at the live level, the window, then the windows that follow it in its source, each behind 0-10 s of that tone: 1 to 6 windows, the first always and each next one only while 60 s hold it behind its tone; the sentences joined. How many streams of the run have one window was not measured (windows drawn evenly from 5 to 30 s give `chain` one window in 9.6% of streams, two in 66.1%, three in 22.5%) |
 | Loss, gradient | the decoder reads every frame of the stream; the gradient reaches the ear through all of it (10 s of tone is more than the 8.3 s the ear reads back, and the longest stream batch fits) |
 | Memory (`fits`: backward, optimizer state) | longest plain micro-batch 80.4 GiB, longest stream micro-batch 96.0 GiB of 140 (limit 112); peak of the run 92.8 GiB; 0 updates out of memory |
 | Time | 1.84 s an update (M7-B6, no streams, no shares: 1.71); load 124 s, training 1,873 s, four packs heard in 757 s |

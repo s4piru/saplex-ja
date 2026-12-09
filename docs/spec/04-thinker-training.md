@@ -178,8 +178,8 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
 - Stream batches (the streaming ear, decision 0103): with `streams` in the table `[student]` of the stage, seconds
   (60 in 1a), every second micro-batch of an update is of streams. The example of a window is then a stream that
   starts with it (`chain`, drawn with the number of the window): 0 to 10 s of room tone at the level of the live
-  profile, the window, and the windows that follow it in its source, each behind 0 to 10 s more of that tone; two to
-  six windows as far as `streams` seconds hold them, the first one always. The target is their sentences joined,
+  profile, the window, and the windows that follow it in its source, each behind 0 to 10 s more of that tone; one to
+  six windows: the first one always, each next one only while `streams` seconds hold it behind its tone. The target is their sentences joined,
   the decoder reads every frame of the stream, and the gradient reaches the ear through all of them. The read-out
   of 1b makes its stream batches the same way when its table has `streams`. `streams` is part of the manifest.
 - `train --stage 1a --against <task>/<run>/clip` (a pack of the streaming ear) goes on in the same container when

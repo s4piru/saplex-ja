@@ -224,9 +224,9 @@ def audible(folders, name, keep=None) -> tuple[list[str], list[tuple[str, int, i
 
 def chain(frames, index, most) -> list[tuple[int, int]]:
     """The stream of a stream batch that starts with window `index` of windows of `frames` frames, drawn with
-    `index`: of each of its windows the frames of room tone before it (at most QUIET) and its number. Two to six
-    windows that follow each other, as many as `most` frames hold; the first one is always in it, with less tone
-    before it if `most` asks for that."""
+    `index`: of each of its windows the frames of room tone before it (at most QUIET) and its number. One to six
+    windows that follow each other (two to six are drawn): the first one always, with less tone before it if `most`
+    asks for that, and each next one only while `most` frames hold it behind its tone."""
     import numpy as np
 
     rng = np.random.default_rng(index)
