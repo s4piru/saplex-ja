@@ -54,7 +54,10 @@ def test_the_mask_lets_the_turn_end_when_no_token_fits(torch):
 
 
 def test_the_mask_lets_a_mouth_delegate_between_two_characters_in_a_conversation_that_asks_alone(torch):
-    plain, mask = paper_ja.Mask(TOKENS, SS, PAUSE, ROWS, "cpu"), paper_ja.Mask(TOKENS, SS, PAUSE, ROWS, "cpu", 39)
+    plain, mask = paper_ja.Mask(TOKENS, SS, PAUSE, ROWS, "cpu"), paper_ja.Mask(TOKENS, SS, PAUSE, ROWS, "cpu")
+    assert all(torch.equal(row, plain._rows[tail]) for tail, row in mask._rows.items())
+    mask.delegate(39)
+    assert all(torch.equal(row, plain._rows[tail]) for tail, row in mask._rows.items())  # what it was, as it was
     allowed = lambda: [row for row in range(ROWS) if not mask.banned()[row]]  # noqa: E731
     between = [0, 1, 2, 5, *PAUSE, SS]
     for tail in (None, 2):  # between two characters, and inside 痩: a conversation without a head bans what it did
@@ -78,8 +81,9 @@ def test_a_mouth_that_asks_feeds_itself_the_delegate_token_and_one_that_does_not
     ids = engine.ThinkerSpec(PAD, EPAD, SS, SE, PAUSE, hidden=4, vocab=ROWS)
     base = type("Theirs", (), {"dev": "cpu", "load": lambda self, ckpt: types.SimpleNamespace(spec=ids)})
     base.begin = lambda self, name, seed: seed
-    runner = paper_ja.duplex(base, TOKENS, delegate=39)()
+    runner = paper_ja.duplex(base, TOKENS)()
     runner.load("model.pt")
+    runner.content.delegate(39)
     runner.ours = ours
 
     def conversation(asks):
@@ -239,6 +243,7 @@ def authors(monkeypatch, torch):
 
         def load(self):  # what the authors' engine finds in the place of its loader, its table and its runner
             self.thinker = types.SimpleNamespace(unmasked=machine.apply_state_machine, ear=paper_ja.Ear(), ours=())
+            self.thinker.content = types.SimpleNamespace(delegate=lambda row: self.calls.append(("delegate", row)))
             self.calls.append(("load", load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner.__name__))
 
         def new_session(self, name, seed, record, rec_dir):
@@ -323,6 +328,7 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
     ours.open()
     beside, thinker = ours.beside, made[1].thinker
     assert beside.did == []  # the conversation of `open` is held before the head is built
+    assert made[1].calls[-1] == ("delegate", script.DELEGATE) and ("delegate", script.DELEGATE) not in made[0].calls
     thinker.content, thinker.prompt_len = types.SimpleNamespace(asks=False), 302
     thinker.p = types.SimpleNamespace(max_cache_len=4096)
     ours.start(3)
@@ -683,7 +689,7 @@ def tiny(monkeypatch, tmp_path, torch):
             self._active = session.DuplexSession(self, name=name, seeds={}, floor=floor, rec_dir=None, cap_frames=900)
             return self._active
 
-    def make(watch=False, decoding=DECODING):
+    def make(watch=False, decoding=DECODING, head=None):
         loaded = types.SimpleNamespace(talker=types.SimpleNamespace(ckpt="talker.st"))
         loaded.thinker = types.SimpleNamespace(ckpt=str(files[0]), decode=decoding)
         profile = types.SimpleNamespace(load_profile=lambda path: loaded, with_overrides=lambda prof, **dotted: prof)
@@ -691,7 +697,7 @@ def tiny(monkeypatch, tmp_path, torch):
         monkeypatch.setitem(sys.modules, "duplexaudio.inference.talker.load", types.SimpleNamespace(load_talker=None))
         monkeypatch.setattr(thinker, "ThinkerRunner", Runner)
         place(monkeypatch, engine=engine, thinker=thinker, profile=profile)
-        ours = paper_ja.PaperJaEngine("profile_ja_live.yaml", {}, TOKENS, "cpu", watch=watch)
+        ours = paper_ja.PaperJaEngine("profile_ja_live.yaml", {}, TOKENS, "cpu", watch=watch, head=head)
         ours.open()
         return ours
 
@@ -734,10 +740,10 @@ def test_our_state_machine_samples_what_the_authors_does_under_the_mask_and_the_
     assert kinds.count("content") > 20 and {"ss", "se", "pend", "pause", "pad"} <= set(kinds), set(kinds)
 
 
-def held(ours, frames=260, seed=3, deltas=None):
+def held(ours, frames=260, seed=3, deltas=None, **start):
     """A conversation of the engine `ours` with a user who speaks for 10 frames in every 40; returns what its steps
     gave and what the authors' session recorded of it."""
-    ours.start(seed, deltas)
+    ours.start(seed, deltas, **start)
     record = ours._session.rec
     outs = [ours.step(LOUD if frame % 40 < 10 else QUIET) for frame in range(frames)]
     given = [(out.kind, out.token, out.pcm.tobytes()) for out in outs]
@@ -804,3 +810,14 @@ def test_both_served_profiles_run_mimi_under_cuda_graphs(torch):
     serve = Path(__file__).parents[2] / "configs" / "serve"
     for name in ("profile_ja_live.yaml", "profile_ja.yaml"):
         assert load_profile(serve / name).frontend.mimi_cuda_graph
+
+
+def test_a_conversation_without_the_head_leaves_what_an_engine_without_one_leaves(tiny, monkeypatch):
+    make, _ = tiny
+    heard = types.SimpleNamespace(start=lambda room: None, jobs=[], turn=types.SimpleNamespace(asked=False))
+    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+    plain = held(make(watch=True))
+    ours = make(watch=True, head="話し相手です。")
+    ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
+    assert held(ours, head=False) == plain
+    assert held(ours, deltas=paper_ja.BARE, head=False) != plain and held(ours, head=False) == plain  # behind a swap

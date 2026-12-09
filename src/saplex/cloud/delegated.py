@@ -153,19 +153,14 @@ def main(out, questions, e11, facts, persona, deadline):
     import replay
 
     from saplex.eval import run
-    from saplex.serve.engines import head as heads
     from saplex.serve.engines.paper_ja import served
 
     out, result = Path(out), {"rows": {}}
     save = lambda: (out / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")  # noqa: E731
     talks = [[clip["pcm"] for clip in item["clips"]] for item in sets.load(sets.find(e11))["items"]]
-    engine = served(replay.LIVE, head=persona)
+    engine = served(replay.LIVE)  # the mouth alone: its head is built behind the first row, as `open` builds it
     began = time.perf_counter()
-    build, heads.beside = heads.beside, lambda engine, persona: (None, None)  # the head: behind the first row
-    try:
-        engine.open()
-    finally:
-        heads.beside = build
+    engine.open()
     core, opened = engine._engine, time.perf_counter() - began
     # The conversations of task M7-A5, as `colocate.main` holds them: first the mouth alone.
     items = run.heard_items(questions, 3, profile_step.TURNS)
@@ -177,7 +172,8 @@ def main(out, questions, e11, facts, persona, deadline):
     result["rows"]["alone"] = numbered
     save()
     began = time.perf_counter()
-    engine.beside, engine._merge = core.run(build, engine, persona)
+    engine._persona = persona
+    core.run(engine._head)
     beside = engine.beside
     result |= {"open_s": round(opened + time.perf_counter() - began, 1), "memory": core.run(colocate.memory)}
     result |= {"prefix": beside.head.prefix, "graph": beside.head.graph is not None}

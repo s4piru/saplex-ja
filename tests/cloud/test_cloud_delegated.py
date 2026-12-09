@@ -103,7 +103,8 @@ def job(tmp_path, monkeypatch):
     beside = types.SimpleNamespace(head=head, costs={"hear": 0.02}, seen=seen, prefill=True)
     core = types.SimpleNamespace(run=lambda call, *args: call(*args))
     engine = types.SimpleNamespace(close=lambda: calls.append("close"), _engine=core, tokens={}, beside=None)
-    engine.open = lambda: calls.append(("open", paper_ja.heads.beside(engine, "")))
+    engine.open = lambda: calls.append("open")
+    engine._head = lambda: vars(engine).update(beside=beside, built=engine._persona)
     calls, left = [], dict.fromkeys(profile_step.FIELDS, [1])
 
     def held(engine, pcm, seed, asked=(), head=True):
@@ -125,9 +126,8 @@ def job(tmp_path, monkeypatch):
     }
     (tmp_path / "outputs.json").write_text(json.dumps([left] * 3), encoding="utf-8")
     monkeypatch.setitem(sys.modules, "replay", types.SimpleNamespace(LIVE="profile_ja_live.yaml"))
-    monkeypatch.setattr(paper_ja, "served", lambda profile, head: engine)
+    monkeypatch.setattr(paper_ja, "served", lambda profile: engine)
     monkeypatch.setattr(delegated, "held", held)
-    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (beside, f"merge {persona}"))
     alone = lambda engine, heard: (calls.append(("alone", len(heard), engine.beside)), ([left] * 3, {"steps": 9}))[1]  # noqa: E731
     monkeypatch.setattr(colocate, "held", alone)
     monkeypatch.setattr(delegated, "same_position", lambda engine: {"cosine": 1.0})
@@ -151,7 +151,7 @@ def test_main_writes_a_row_after_another_and_goes_on_behind_one_that_fails(tmp_p
     names = ["3s/prefill", "3s/late", "8s/prefill", "8s/late", "15s/prefill", "15s/late", "facts/next", "facts/later"]
     assert list(rows) == ["alone", "off", "unasked", "worst", "off/after", *names]
     # The mouth alone before the head is built: the engine is opened without it, and it is put there behind.
-    assert calls[:2] == [("open", (None, None)), ("alone", 3, None)] and engine._merge == "merge 話し相手です。"
+    assert calls[:2] == ["open", ("alone", 3, None)] and engine.built == "話し相手です。"
     assert rows["alone"] == {"steps": 9, "differs_stored": []}
     # The same conversations without the head and with one that is never asked: what the mouth alone left.
     del calls[:2]

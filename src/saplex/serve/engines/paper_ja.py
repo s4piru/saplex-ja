@@ -56,11 +56,10 @@ class Mask:
     `tokens` are the bytes of the ordinary tokens. A token is allowed if it fits the open character of the reply
     (`saplex.text.mask.fits`). The row `end`, which ends the turn, and the rows `pauses` are allowed between two
     characters, or when no token fits. Every other one of the `rows` is banned. The rows are worked out here, once
-    for each open character, and kept on `device`. The row `delegate`, a token without bytes with which the mouth
-    asks its head for the answer, is allowed where a pause is, in a conversation that `asks` alone.
+    for each open character, and kept on `device`.
     """
 
-    def __init__(self, tokens, end, pauses, rows, device, delegate=None):
+    def __init__(self, tokens, end, pauses, rows, device):
         import torch
 
         continuing = {token: data for token, data in tokens.items() if data and 0x80 <= data[0] <= 0xBF}
@@ -69,10 +68,8 @@ class Mask:
             ids = mask.allowed_ids(continuing if tail else tokens, tail, end)
             banned = torch.ones(rows, dtype=torch.bool)
             banned[ids + (list(pauses) if end in ids else [])] = False
-            self._rows[tail, False] = self._rows[tail, True] = banned.to(device)
-            if delegate is not None and end in ids:
-                self._rows[tail, True] = self._rows[tail, False].clone()
-                self._rows[tail, True][delegate] = False
+            self._rows[tail] = banned.to(device)
+        self._end, self._asking = end, {}
         self.reset()
 
     on = True  # off for a comparison (`PaperJaEngine.tune`): then nothing is banned
@@ -81,8 +78,18 @@ class Mask:
     def reset(self):
         self._tail = b""
 
+    def delegate(self, row) -> None:
+        """The row `row`, a token without bytes with which the mouth asks its head for the answer, is allowed
+        where the turn may end, in a conversation that `asks` alone. For the engine once its head is built: until
+        then it is the engine without a head to the last tensor (one more on the device before the thinker is
+        compiled, and the mouth sampled other tokens: runs M7-D1/20261209T162705Z and 20261209T165915Z)."""
+        for tail, banned in self._rows.items():
+            if not banned[self._end]:
+                self._asking[tail] = banned.clone()
+                self._asking[tail][row] = False
+
     def banned(self):
-        return self._rows[self._tail, self.asks]
+        return (self._asking if self.asks and self._tail in self._asking else self._rows)[self._tail]
 
     def push(self, token):
         self._tail = mask.split(self._tail + self._tokens.get(token, b""))[1]
@@ -157,13 +164,12 @@ def watched(apply, seen, rows):
     return under
 
 
-def duplex(base, tokens, seen=None, delegate=None):
+def duplex(base, tokens, seen=None):
     """The authors' `ThinkerRunner` (`base`) with the state machine under the content mask, as a class. `tokens`
     are the bytes of the vocabulary. From `load` on, the function `apply_state_machine` that their thinker engine
     calls is ours; `unmasked` is theirs, which `PaperJaEngine.close` puts back, and `content` is the mask. With a
     list `seen` every frame is noted there (`watched`). `ours` are the parts of PARTS that are ours: without
     "machine" the state machine is theirs under `masked` and `nudged`, without "step" the step is theirs.
-    `delegate` is the row with which a mouth that has a head delegates (`Mask`).
     """
     from duplexaudio.inference.thinker import engine
 
@@ -175,7 +181,7 @@ def duplex(base, tokens, seen=None, delegate=None):
 
             loaded = super().load(ckpt)
             spec = loaded.spec
-            self.content = Mask(tokens, spec.sil_start_id, spec.pause_ids, spec.vocab, self.dev, delegate)
+            self.content = Mask(tokens, spec.sil_start_id, spec.pause_ids, spec.vocab, self.dev)
             self.unmasked, self.ear = engine.apply_state_machine, Ear()
             machines = [nudged(masked(self.unmasked, self.content), self.ear)]
             machines.append(paper_step.machine(self.content, self.ear, spec, self.dev))
@@ -236,8 +242,7 @@ class PaperJaEngine:
         theirs = (load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner)
         # Their loader asks for the file of its text table; our talker reads the table from the shard of Qwen.
         load.load_talker, engine.TALKER_TEXT_EMB = self._talker, profile.talker.ckpt
-        delegate = None if self._persona is None else script.DELEGATE
-        thinker.ThinkerRunner = duplex(thinker.ThinkerRunner, self.tokens, self._seen, delegate)
+        thinker.ThinkerRunner = duplex(thinker.ThinkerRunner, self.tokens, self._seen)
         try:
             self._engine.run(self._engine.load)
         finally:
@@ -247,8 +252,13 @@ class PaperJaEngine:
             self.step(np.zeros(self.frame_samples, np.float32))
         self._finish("open")
         if self._persona is not None:
-            self.beside, self._merge = self._engine.run(heads.beside, self, self._persona)
+            self._engine.run(self._head)
         self.record = self._record
+
+    def _head(self):
+        """The head beside the open mouth, which may delegate from now on; on the thread of the GPU."""
+        self.beside, self._merge = heads.beside(self, self._persona)
+        self._engine.thinker.content.delegate(script.DELEGATE)
 
     def _talker(self, ckpt, config, **_):
         """Our talker in the place of the authors' loader: the candidate that `config` names, built from the files
