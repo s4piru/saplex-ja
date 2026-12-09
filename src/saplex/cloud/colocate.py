@@ -269,11 +269,14 @@ def main(out, folder, conversations, seconds, persona, deadline):
     if head is None:
         return engine.close()
     graph, free = head.graph, dict.fromkeys(heads.KINDS, 0.0)  # `free`: every slice may start
-    # The longest turn first, alone: the most memory that an answer takes, before anything long.
-    core.run(Load(head, [turns[1]], free).once)
-    result["worst"] = core.run(memory)
-    save()
-    result["costs"] = core.run(costs, head, turns[:2], lengths[:2])
+    try:
+        # The longest turn first, alone: the most memory that an answer takes, before anything long.
+        core.run(Load(head, [turns[1]], free).once)
+        result["worst"] = core.run(memory)
+        save()
+        result["costs"] = core.run(costs, head, turns[:2], lengths[:2])
+    except Exception as error:
+        result["errors"] = [f"costs: {type(error).__name__}: {error}"[:600]]
     save()
     row("idle")
     alone, budgets = {}, {}

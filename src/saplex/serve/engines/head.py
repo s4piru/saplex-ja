@@ -22,9 +22,9 @@ from saplex.cloud import japanese
 KINDS = ("mel", "hear", "read", "step", "part")  # the slices of an answer, as `Head.answer` names them
 SLOTS = 2048  # tokens that the cache of the head holds
 CHUNK = 256  # tokens of a prompt that go through the layers together: the most that the mouth's experts take whole
-LAYERS = 8  # layers of the thinker in one slice `read` or `part`
+LAYERS = 12  # layers of the thinker in one slice `read` or `part`: two such slices fit between two steps
 WARM = 24  # steps of the graph before it is used, as the authors warm theirs
-MARGIN = 1.25  # of a budget over the longest slice that was measured
+MARGIN = 1.25  # of a budget over what a slice of its kind was measured to take
 
 
 def fill(job, kind, due, costs, clock=time.perf_counter):
@@ -39,8 +39,9 @@ def fill(job, kind, due, costs, clock=time.perf_counter):
 
 
 def budgets(seen) -> dict:
-    """What `fill` allows for a slice of each kind: MARGIN times the longest of the seconds `seen` of that kind."""
-    return {kind: MARGIN * max(seconds) for kind, seconds in seen.items()}
+    """What `fill` allows for a slice of each kind: MARGIN times the seconds that 99 of 100 of the slices `seen`
+    of that kind stayed within. One slow slice among many does not keep the kind from ever starting again."""
+    return {kind: MARGIN * sorted(seconds)[(99 * len(seconds) - 1) // 100] for kind, seconds in seen.items()}
 
 
 def twin(root, replace):

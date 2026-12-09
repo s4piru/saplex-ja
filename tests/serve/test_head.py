@@ -98,8 +98,10 @@ def test_stopping_the_head_inside_an_answer_leaves_the_mouth_as_it_was():
     assert head.fill(job, "step", 100.0, COSTS, clock) is None  # a closed answer has no slice left
 
 
-def test_a_budget_is_a_margin_over_the_longest_slice():
+def test_a_budget_is_a_margin_over_what_99_of_100_slices_took():
     assert head.budgets({"read": [0.008, 0.01], "step": [0.004]}) == pytest.approx({"read": 0.0125, "step": 0.005})
+    assert head.budgets({"step": [0.004] * 99 + [0.05]}) == pytest.approx({"step": 0.005})  # one slow slice of 100
+    assert head.budgets({"step": [0.004] * 98 + [0.05] * 2}) == pytest.approx({"step": 0.0625})
 
 
 SPECIAL = {"<|im_start|>": 151644, "<|im_end|>": japanese.END, "<|audio_pad|>": japanese.AUDIO}
