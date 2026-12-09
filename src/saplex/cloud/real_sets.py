@@ -41,7 +41,7 @@ REQUESTS = ("ください", "下さい", "なさい", "ちょうだい", "お願
 UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10**4, "億": 10**8, "兆": 10**12}
 WIDE = str.maketrans("0123456789", "０１２３４５６７８９")
 KATAKANA = re.compile(r"[ァ-ヶー]{2}")
-HIRAGANA = {code: code - 0x60 for code in range(ord("ァ"), ord("ヶ") + 1)}
+HIRAGANA = stored_sets.HIRAGANA
 KINDS = ("number", "time", "name")  # the types of detail a fact item asks back, and of `real_questions`
 # The counters that make a number a plain quantity or a date; the others (重 of 四重の非常線, つ of 相四つ) are idioms.
 COUNTERS = (

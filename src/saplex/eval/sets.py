@@ -23,6 +23,7 @@ USED = "/runs/M7-A1/used.jsonl"  # one line for each use of a sealed set, on the
 RATE = 24000
 DIGITS = {char: at % 10 for at, char in enumerate("〇一二三四五六七八九")} | {"零": 0}  # kanji numerals
 UNITS = {"十": 10, "百": 100, "千": 1000}
+HIRAGANA = {code: code - 0x60 for code in range(ord("ァ"), ord("ヶ") + 1)}  # of every katakana
 
 
 def check(index) -> None:
@@ -141,15 +142,16 @@ def numbers(text) -> str:
 
 
 def right(reply, answers) -> bool:
-    """Whether `reply` has one of the accepted spellings `answers` of a fact, both as `numbers` spells them. A
-    spelling that starts or ends with a digit is not matched inside a longer number: 二 is not in 二十."""
-    text = numbers(reply)
+    """Whether `reply` has one of the accepted spellings `answers` of a fact, both as `numbers` spells them, with
+    katakana as hiragana. A spelling that starts or ends with a digit is not matched inside a longer number: 二 is
+    not in 二十."""
+    text = numbers(reply).translate(HIRAGANA)
 
     def found(way):
         before, after = r"(?<!\d)" * way[:1].isdigit(), r"(?!\d)" * way[-1:].isdigit()
         return re.search(before + re.escape(way) + after, text)
 
-    return any(found(numbers(way)) for way in answers)
+    return any(found(numbers(way).translate(HIRAGANA)) for way in answers)
 
 
 def write(folder, index, clips) -> None:

@@ -155,6 +155,13 @@ def test_a_reply_is_right_when_it_has_one_spelling_in_kanji_or_in_digits_of_any_
     assert sets.right("ﾐﾙｸですね", ["ミルク"])  # the fold of `saplex.text.canon` stays
 
 
+def test_a_reply_is_right_in_katakana_or_in_hiragana():
+    assert sets.right("カブキを見に行く予定でしたね。", ["歌舞伎", "かぶき"])
+    assert sets.right("ヒャクハチジュウグラム使ったね。", ["百八十", "180", "ひゃくはちじゅう"])
+    assert sets.right("そらちゃんですね", ["ソラ"])
+    assert not sets.right("カブトムシです", ["かぶき"])
+
+
 def test_a_numeral_is_not_matched_inside_a_longer_number():
     assert not sets.right("二十メートルくらいでした", ["二メートル", "2メートル", "二", "2"])
     assert not sets.right("十九時です", ["九時", "9時"]) and not sets.right("12個", ["2"])
