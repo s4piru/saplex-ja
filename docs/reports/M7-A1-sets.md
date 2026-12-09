@@ -54,10 +54,18 @@ one: 一周して of Open JTalk, which the recognizer heard as 位置所. That c
 with it, the one existing item that changed). Every other item and clip of the sets is byte-identical to before
 (checked by hash against the sets as they were), the added items are appended after them in id order.
 
+## Variants (`scripts/make_variants.py`, `saplex.eval.variants`)
+
+For each of the 12 sets e11 and facts, dev and sealed, in the dev voices, the sealed voices, Open JTalk and Common Voice
+(the last four stay on `saplex-data`), `<name>-opus16` and `<name>-ns` were written beside the set: 24 sets with the
+items, ids, checks and clip lengths of the set (test `tests/eval/test_variants.py`). One CPU job, 1287 s, $0.11; a
+first, detached run of the same job was stopped after about 30 minutes, without output, to add progress lines: at most
+$0.16 lost. `ns` = room tone at -60 dBFS plus the gate of `augment.gated` at -20 dB; no clip was listened to.
+
 ## Decisions and gaps
 
 - Item ids keep the text index. Fact test v2 answers list a kanji, a digit and a kana form for numbers and times
   (test in `test_factsets.py`); scoring is `saplex.eval.sets.right`.
 - The writer module is `saplex.eval.factsets`; the reader `saplex.eval.sets` belongs to task M7-A2.
 - Held-out check: `saplex.datagen.heldout.check` in `records.record` and in the trainer loaders (decision 0073).
-- Browser-path variants: `saplex.eval.variants`, see "Variants" below.
+- Browser-path variants: `saplex.eval.variants`, see "Variants" above.

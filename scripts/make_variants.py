@@ -41,6 +41,7 @@ def make(folders: list) -> dict:
     began, made = time.time(), {}
     for folder in folders:
         made |= variants.write(folder)
+        print(f"{folder}: {time.time() - began:.0f} s", flush=True)
     runs.commit()
     data.commit()
     return {"sets": made, "seconds": time.time() - began}
