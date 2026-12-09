@@ -6,11 +6,14 @@ Code: spec 04, "Streaming ear". No human listened (nothing here is by ear). The 
 The stream is 40 samples (2.5 ms) late, so a step's last mel frame ends with the step's last sample. The frame of step t
 reads the samples 1280 t - 1360 to 1280 t + 1279 at 16 kHz in its convolutions (165 ms) and 103 frames back (8.3 s) in
 its layers, nothing behind the step. The Mimi ear's frame ends with the same sample: **no added lag**.
+This holds for the encoder, not for the input of the runs below: their mel frames are the offline extractor's, whose
+floor is the largest value of the whole clip less 8 (later audio too; one number, the clip's peak level). The code now
+has the floor of a stream (`ear.mel`, the largest value so far; tested); the trained student is **not measured** on it.
 
 ## Training (run `M7-B5/20261209T122543Z`, one L40S)
 | Fact | Value |
 |---|---|
-| Loss | D2 Eq. 4 (L1 + -log sigmoid(cos)) on the encoder's output behind `proj2` only (D2 names no layer); frame t against the teacher's position at or just before its centre (`ear.target`); trained parts and rates of D2's Table 6 |
+| Loss | D2 Eq. 4 (L1 + -log sigmoid(cos)) on the encoder's output behind `proj2` only (D2 names no layer); frame t against the teacher's position at or just before its centre (`ear.target`); trained parts and rates of D2's Table 6, the LoRA at scale 2 (rank 32, alpha 64); mel frames with the whole-clip floor; torch's generator not seeded in this run (fixed since) |
 | Data | J-CHAT training parts only: 400.0 h (77,243 windows of 5 to 30 s, seed 0, of the 981.7 h of B2's parts); Common Voice 0 h, ReazonSpeech 0 h (their training audio is not stored, see below); never Basis |
 | Leak check | `jchat.parts` + `configs/eval/heldout.json` ran over all 121 parts named (a held-out part or show raises; tested): none; the watched dev windows are of `/data/jchat/heldout/dev`, never trained on |
 | Updates | 30,000 of 4 windows (D2's), 1.83 h, $4.80. A check of 300 first (`20261209T121908Z`): CER on 64 clips 46.6% to 24.4% |
@@ -26,7 +29,8 @@ its layers, nothing behind the step. The Mimi ear's frame ends with the same sam
 | student less the Mimi-ear arm `M7-B2/20261209T083402Z` at 12,000 (58.0% / 57.5% / 21) | | -34.4 [-44.8, -23.2] | | -28.2 [-32.3, -24.3] | | 23 to 21 |
 | student less the same arm at 16,000 (58.8% / 59.3% / 25) | | -35.2 [-47.7, -22.8] | | -30.1 [-34.8, -25.8] | | 23 to 25 |
 
-- Paired bootstrap over clips (`paired.cer_shift`; clips, order, references and normalization of the arm's rows). The intervals of cer-jchat-dev take neighbouring windows as independent: about 1.2 to 1.4 times too narrow.
+- Every student row was heard through the whole-clip floor (see Lag). Doubt: on a stream, silence before a clip's loudest frame is lower than the student ever saw; the rows of both students may move, the others not.
+- Paired bootstrap over clips (`paired.cer_shift`). The rows of the arm were joined by hand: no committed code checked that the clips and their order are the arm's. `streaming_ear.py::table --run 20261209T141844Z --arm M7-B2/20261209T083402Z/measure-012000.json` (a CPU) now does; not run yet. The rates cannot change, the intervals against the arm could. The intervals of cer-jchat-dev take neighbouring windows as independent: about 1.2 to 1.4 times too narrow.
 - One cv-dev clip with a runaway transcript (129 errors on 13 characters) is 4.4 of the 23.6 points. At 10,000 updates (`20261209T131104Z`): 20.5% / 29.8% / 25 of 51 / 24 of 28; 10,000 to 30,000 on cv-dev +3.1 [-1.7, +11.1].
 - Probe: the user's audio of the same 28 records through the ear into the thinker's own prompt, no LoRA (as `train_thinker.py::answer` asks its own ear), scored by `scoring.facts`; the arms answer through Mimi with their LoRA.
 - The owner's 42/60 and 34/60 are on a set that no longer exists: `facts-common-voice-dev` was pruned to 51 items today.
@@ -41,14 +45,16 @@ its layers, nothing behind the step. The Mimi ear's frame ends with the same sam
 The student's step alone (a CUDA graph of its own: frame to 16 kHz, log-mel of 8 frames, 32 layers on a fixed state, bf16)
 is p50 2.35, p99 2.36. It adds 2.4 ms; dropping the user's Mimi encoding saves 2.6 ms: net under 1 ms, below the spread
 between jobs (the same engine: p50 47.9 and 50.2). A first run (`20261209T122118Z`) kept wrong codes; fixed.
+Timed with the offline encoder's weights, all bf16, and no floor under the mel: a served student needs its LoRA folded
+into the weights and everything in bf16 (not written), and the floor of a stream (a few small kernels more; not timed).
 
 ## Bar
 | Line | Result |
 |---|---|
-| 1a. CER on cv-dev lower than the best Mimi-ear arm, paired 95% interval off zero | **pass** against both checkpoints |
-| 1b. Probe of 28 not lower than the arm's | **pass** against 12,000 (23 to 21); **miss** against 16,000 (23 to 25) |
+| 1a. CER on cv-dev lower than the best Mimi-ear arm, paired 95% interval off zero | **pass** against both checkpoints with the whole-clip floor of the offline extractor (looks ahead); the floor of a stream **not measured**; the pairing with the arm by hand |
+| 1b. Probe of 28 not lower than the arm's | **pass** against 12,000 (23 to 21); **miss** against 16,000 (23 to 25); with the whole-clip floor |
 | 2. Engine step p99 under 80 ms with the student alone | **pass**: 53.0 unpaced, 52.6 paced (also under the 64 ms target) |
-| 3. Streaming tests pass, no held-out data used | **pass** (`tests/model/test_ear.py`, CI; leak check above) |
+| 3. Streaming tests pass, no held-out data used | **pass** (`tests/model/test_ear.py`, CI, now with the mel of a stream; leak check above) |
 
 ## What else reads the user's Mimi codes, and what the builds kept of the user's audio (audit of 2026-12-09)
 At serving only the thinker's ear (`codes_to_uemb`) and the session record (`record.user_codes`); the talker takes zeros.
@@ -68,11 +74,14 @@ A 1a on the student could train today, with no rebuild, on J-CHAT 981.7 h (and t
 
 ## Differs from the amendment, and gaps
 - J-CHAT alone; one L40S; the loss on the output only; the teacher has 13 positions a second and the student 12.5 (`ear.target`); the convolutions read the last 8 k + 8 mel frames, not 104 (the same positions, tested).
-- The measures hear whole clips with the offline extractor, whose floor is the clip's largest value less 8: a served student needs a running floor and a streaming 24 to 16 kHz resampler, neither built nor measured. The timing has stand-ins of the same cost (linear interpolation, no floor); the thinker does not read the student's vector there.
+- Training and measures heard whole clips with the offline extractor's floor (see Lag); the floor of a stream is built and tested, not measured, and the stored model was not trained on it. A streaming 24 to 16 kHz resampler and the folding of the LoRA are not built. The timing has linear interpolation in the resampler's place; the thinker does not read the student's vector there.
 - Extra: the measure at 10,000 updates, the first timing run, one measure job that ended on its own layer check (fixed). All of M7-B5: about $12.9 at list price of the $50.
 
 ## Recommendation
-Adopt if 12,000 is the reference arm (every line passes); against 16,000 the probe misses by 2 of 28 items, as much as
-the ears of this table differ among themselves (27, 25, 23). The student transcribes 34 points better than either
-checkpoint with no lag and no time. On read speech it is not the offline encoder yet (23.6% against 12.9%, facts 30
+Before adopting, measure the stored student on the mel of a stream (`streaming_ear.py::measure --model
+M7-B5/20261209T122543Z/model.pt`, one H200, then `::table` with the arm's file): bar 1 holds for a stream if the CER
+stays under the arm's with the interval off zero and the probe at 21 or more; if it moves, train on that mel (`::train`,
+$4.80) and measure again. With the whole-clip floor: every line passes against 12,000; against 16,000 the probe misses
+by 2 of 28 items, as much as the ears of this table differ among themselves (27, 25, 23), and the student transcribes
+34 points better than either checkpoint with no lag and no time. On read speech it is not the offline encoder yet (23.6% against 12.9%, facts 30
 against 39) while on J-CHAT, the only audio it was taught, it is: read speech in its training data comes before a 1a on it.

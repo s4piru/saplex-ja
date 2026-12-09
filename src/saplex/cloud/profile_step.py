@@ -230,8 +230,9 @@ def hearing(device):
     GPU) that gives the vector that the thinker would read, as one CUDA graph: the frame at 16 kHz, the log-mel of
     its 8 mel frames (`saplex.model.ear.mel`: the floor under the largest value so far), and
     `saplex.model.ear.step` on the ear's state. Linear interpolation stands in for the streaming resampler that a
-    served ear needs, and costs as much. The weights are the offline encoder's: the time of a step does not depend
-    on them."""
+    served ear needs, and costs as much. The weights are the offline encoder's, all in bf16: the time is that of a
+    student with its LoRA folded into the weights and everything in bf16, which serving has to do (not written;
+    `ear_train.load` gives float32 parameters and LoRA modules)."""
     import torch
     from moshi.utils.compile import CUDAGraphed
     from transformers import WhisperFeatureExtractor

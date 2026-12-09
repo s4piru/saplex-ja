@@ -12,7 +12,8 @@ layer then reads the k positions and at most 104 - k before them: both ways insi
 
 `hear` is every step of a clip at once, for training and for measures; `step` is one step on a state of a fixed
 size, for the engine. They give the same vectors, in the width that the thinker reads (its own projection is the
-end of the encoder).
+end of the encoder). `mel` makes the mel frames of a stream, step by step or of whole clips (`causal`): no later
+sample is in a mel frame.
 
 What the frame of step t has heard, for k = 1, in samples at 16 kHz of which the step brings 1280 t to
 1280 t + 1279: the stream is delayed by LEAD samples (2.5 ms), so that the last mel frame of the step ends with

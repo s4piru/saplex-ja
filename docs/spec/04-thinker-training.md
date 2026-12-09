@@ -214,8 +214,9 @@ and appendix B.1). Whether it replaces the Mimi ear is decided in `docs/reports/
   loss is D2's Eq. 4 on the output of the encoder (the vectors that the thinker reads): the mean absolute
   difference plus the mean negative log-sigmoid of the cosine. The frame t is taught the teacher's position at or
   just before its centre (`ear.target`: of every two seconds, 25 of the teacher's 26 positions). Trained: the
-  convolutions and `conv_out` whole (5e-5), the attention projections whole (2e-6), LoRA of rank 32 on the MLPs
-  and the two projections into the thinker (1e-4); AdamW, weight decay 0.01, constant rates, gradients cut to 1.
+  convolutions and `conv_out` whole (5e-5), the attention projections whole (2e-6), LoRA of rank 32, scaled by 2
+  as the thinker's (alpha 64), on the MLPs and the two projections into the thinker (1e-4); AdamW, weight decay
+  0.01, constant rates, gradients cut to 1.
 - `scripts/streaming_ear.py::train --parts <J-CHAT parts> --hours 400 --steps 30000` (one L40S): updates of 4
   windows; a held-out part or show ends the job (`saplex.cloud.jchat.parts`). The longest windows are the first
   batch, and their memory with the backward pass is checked before the first update; a batch that the memory does
@@ -228,7 +229,8 @@ and appendix B.1). Whether it replaces the Mimi ear is decided in `docs/reports/
   <run id> --arm <measure file of measure_ear.py>` (a CPU) pairs the kept rows clip by clip (`saplex.cloud.ear.gap`,
   `paired.cer_shift`): every student less the offline encoder and less the arm of the Mimi ear, refused unless the
   clips are the same in the same order. `scripts/profile_step.py` times the engine's step with the student in it
-  (variants with `ear`).
+  (variants with `ear`): the offline encoder's weights in bf16, which is a student with its LoRA folded into the
+  weights (the folding is not written).
 - Tests (CPU, a tiny random encoder): the steps give what all steps at once give; one chunk over the whole input
   is the offline encoder (also against the encoder class of transformers, where it is installed); a later chunk
   changes no earlier frame; no later sample changes an earlier mel frame or vector, and the mel of the steps is

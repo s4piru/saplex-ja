@@ -18,7 +18,8 @@ TARGETS = ("q_proj", "k_proj", "v_proj", "o_proj")
 
 class LoRALinear(nn.Module):
     """The frozen linear layer `base` plus `ALPHA / RANK * B(A(x))`, with dropout before `A` in training. `B`
-    starts at zero, so a new module computes what `base` does. `A` and `B` have `rank` rows and columns."""
+    starts at zero, so a new module computes what `base` does. `A` and `B` have `rank` rows and columns; the scale
+    stays ALPHA / RANK at any `rank`."""
 
     def __init__(self, base, rank=RANK):
         super().__init__()
