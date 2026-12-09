@@ -4,6 +4,7 @@
     SAPLEX_TASK=M7-B4 modal run --detach scripts/fresh_questions.py::build --count 400  the pilot
     SAPLEX_TASK=M7-B4 modal run --detach scripts/fresh_questions.py::build --count 40000 --voices-count 157 --parts 3
     SAPLEX_TASK=M7-B4 modal run --detach scripts/fresh_questions.py::build --run <run id>  go on with a run
+    SAPLEX_TASK=M7-B4 modal run scripts/fresh_questions.py::regate --run <run id>  the recognizer's gate again
 
 `build` makes `count` utterances, a share `real` of them recorded turns: questions with one to three details
 (`saplex.datagen.details`) that no text of the evaluation shares a name, a number set or a template with
@@ -240,14 +241,30 @@ def synthesize(run, names, uses, rows_by_use, seed, parts, chunk, batch, minutes
                 for clip in tts_bakeoff.tabulate(wanted, one["clips"], heard["rows"]):
                     use = todo.get(clip["row"]) if clip["cell"] != "reference" else None
                     ok = use and not clip["problems"]
-                    ok = ok and all(
-                        factsets.carries(said.get(clip["file"], ""), d["forms"])
-                        for d in rows_by_use[use["id"]]["details"]
-                    )
+                    ok = ok and fresh.heard(said.get(clip["file"], ""), rows_by_use[use["id"]]["details"])
                     if ok:
                         passed[use["id"]] = {"run": ids[k], "file": clip["file"]}
         print(f"try {attempt}: {len(passed)} of {len(uses)} clips pass", flush=True)
     return passed
+
+
+@app.local_entrypoint()
+def regate(run: str):
+    """The clips of `speech.json` of `run` whose stored transcript has every detail (`fresh.heard`), again; the
+    packing then runs again at the next `build --run`. Speaks and hears nothing."""
+    rows = {row["id"]: row for row in load(run, "rows.json")}
+    said, state = load(run, "speech.json"), left(run)
+    heard = {}
+    for sub in {one["run"] for one in said.values()}:
+        heard |= {(sub, row["file"]): row["heard"] for row in load(sub, "recognition.json")["rows"]}
+    kept = {
+        use: one
+        for use, one in said.items()
+        if fresh.heard(heard.get((one["run"], one["file"]), ""), rows[use.rsplit("-", 1)[0]]["details"])
+    }
+    save(run, "speech.json", kept)
+    save(run, "state.json", {k: v for k, v in state.items() if k != "packed"} | {"speech": len(kept)})
+    print(f"{len(kept)} of {len(said)} clips pass", flush=True)
 
 
 @app.local_entrypoint()
