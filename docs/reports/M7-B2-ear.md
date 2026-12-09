@@ -36,11 +36,11 @@ CER of the sets (%, 200 and 270 clips), one job per model (`hear --sets cer-comm
 
 | Ear | cer-common-voice-dev | cer-jchat-dev (relative) |
 |---|---|---|
-| native | 28.2 / 28.5 | 53.4 / 48.1 |
+| native (frozen thinker, LoRA off; the same from every start) | 12.9 | 30.1 |
 | ear D after 1a | 66.0 | 86.6 |
 | after 20 updates (step 20) | 59.3 | 71.7 |
 
-Native numbers of this table were wrong: `hear` read the thinker's own ear through the LoRA of `--start` with dropout on (fixed, see below). 20 updates show that the pipeline learns on
+Native was first read through the LoRA of `--start` with dropout on (28.2 / 28.5 and 53.4 / 48.1, not native); now with the LoRA off (`lora.without`), rerun once on D after 1a (`M4-03/20261208T005124Z`, `M7-B2/20261209T...` list price $0.72 plus cents for codes). The M4-03 gate distance was measured against 15.86%. 20 updates show that the pipeline learns on
 J-CHAT, not what a real run reaches.
 
 ## Not done
