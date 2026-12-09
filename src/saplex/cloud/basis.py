@@ -1,0 +1,142 @@
+"""The records of real conversations (task M7-A9; docs/spec/03-data-pipeline.md, "Real conversations").
+
+The work of one conversation goes in steps that run in different images (the thinker and the aligner need other
+versions of transformers), and each leaves its result on the private data volume:
+
+1. `asked`: the agent turns of the two-party stretches of every ordered pair (agent, user) of the speakers, and
+   their clips (`saplex.datagen.basis.clip_range` of the track);
+2. the thinker hears each clip (`saplex.cloud.japanese.transcribe`): its ids are the agent's text, tokenized by the
+   thinker's tokenizer;
+3. `place`: the aligner times the text; `token_onsets` and `build_stream` make the turn of the stream, or give the
+   reason why not (`silent`, `characters`, `alignment`);
+4. `convert`: the stretches again, now without the long turns that were lost, laid out
+   (`saplex.datagen.basis.lay`), encoded and checked by the grammar checker.
+
+A long turn that cannot be placed ends the stretch around it; a short one (a backchannel) is dropped alone.
+Speakers get labels that say nothing about the dataset.
+"""
+
+from collections import Counter
+
+from saplex.align.mapping import char_spans, token_onsets
+from saplex.datagen import basis
+from saplex.datagen.quality import check_record
+from saplex.datagen.readings import reading
+from saplex.datagen.schema import DialogueMeta, Utterance
+from saplex.datagen.streams import FRAME, Rejection, build_stream
+from saplex.datagen.timeline import RATE, SAMPLES
+from saplex.text import charset
+
+SPEECH = 30.0  # s of speech that a speaker needs to be taken as an agent or a user
+STAGE = ("4a",)  # the stage whose data these records are (plan v2, A9)
+
+
+def label(number, speaker) -> str:
+    """The label of a speaker of the conversation `number`: `bs-` and two numbers, nothing of the dataset."""
+    return f"bs-{number:03d}-{speaker}"
+
+
+def speakers(by_speaker) -> list[int]:
+    """The speakers with at least SPEECH seconds of turns, in the order of their keys."""
+    return [who for who, rows in sorted(by_speaker.items()) if sum(e - s for s, e in rows) >= SPEECH]
+
+
+def asked(by_speaker, total) -> list[tuple[int, tuple[float, float]]]:
+    """`(speaker, turn)` of every agent turn inside a stretch of some ordered pair: the clips of steps 2 and 3."""
+    pairs = [(a, u) for a in speakers(by_speaker) for u in speakers(by_speaker) if a != u]
+    found = set()
+    for agent, user in pairs:
+        for f0, f1 in basis.windows(by_speaker, agent, user, total)[0]:
+            found |= {(agent, turn) for turn in by_speaker[agent] if f0 * FRAME <= turn[0] and turn[1] <= f1 * FRAME}
+    return sorted(found)
+
+
+def place(spell, words, tok_ids, clips, spec, tokens) -> list[dict | str]:
+    """For each of `clips` (24 kHz) and the ids `tok_ids` that the thinker wrote for it: `{ids, display, onsets,
+    built, end}` of the agent's turn, or why it cannot be placed. `spell(ids)` is the text of ids,
+    `words(clips, texts)` the `(word, start_s, end_s)` of the aligner for each clip and its text, `tokens` the
+    bytes of the thinker's tokens by id."""
+    out, texts = [None] * len(clips), []
+    for at, ids in enumerate(tok_ids):
+        display = spell(ids) if ids else ""
+        if not display.strip():
+            out[at] = "silent"
+        elif "\ufffd" in display or not charset.is_allowed_text(display) or any(i not in tokens for i in ids):
+            out[at] = "characters"
+        else:
+            texts.append(at)
+    found = words([clips[at] for at in texts], [spell(tok_ids[at]) for at in texts])
+    for at, timed in zip(texts, found, strict=True):
+        ids = tok_ids[at]
+        display, read = spell(ids), reading(spell(ids), {})
+        timing = token_onsets(display, read, char_spans([spell(ids[: k + 1]) for k in range(len(ids))]), timed)
+        made = build_stream(Utterance("agent", display, read, ids, "statement", "bs"), timing, spec, {})
+        out[at] = "alignment" if isinstance(made, Rejection) else {"ids": ids, "display": display, "built": made}
+        if not isinstance(made, Rejection):
+            out[at] |= {"onsets": timing.onset_s, "end": timed[-1][2]}
+    return out
+
+
+def convert(number, tracks, by_speaker, heard, codes, spec, tokens, gen, seed=0) -> tuple[list[dict], dict]:
+    """The records of the conversation `number` and what became of its time and its turns. `tracks` maps a speaker
+    to its track (float32, 24 kHz, as long as the conversation), `by_speaker` to its turns (`basis.turns`),
+    `heard` a `(speaker, turn)` of `asked` to what `place` returned, `codes(user, agent)` gives the Mimi codes of
+    two channels, `tokens` are as for `place`, and `gen` goes to the meta of every record. A conversation that is
+    held out raises (`basis.refuse`)."""
+    basis.refuse(number)
+    total, stats = len(next(iter(tracks.values()))) / RATE, Counter()
+    stats["agent turns heard"] = len(heard)
+    for one in heard.values():
+        stats["turns placed" if isinstance(one, dict) else f"turns lost: {one}"] += 1
+    records = []
+    for agent in speakers(by_speaker):
+        lost = [
+            t for t in by_speaker[agent] if t[1] - t[0] > basis.BACK_S and not isinstance(heard.get((agent, t)), dict)
+        ]
+        for user in (who for who in speakers(by_speaker) if who != agent):
+            frames, used = basis.windows(by_speaker, agent, user, total, cuts=lost)
+            stats.update({f"seconds: {why}": seconds for why, seconds in used.items()})
+            for at, (f0, f1) in enumerate(frames):
+                spoken = []
+                for turn in by_speaker[agent]:
+                    one = heard.get((agent, turn))
+                    if isinstance(one, dict) and f0 * FRAME <= turn[0] and turn[1] <= f1 * FRAME:
+                        first, last = basis.clip_range(turn)
+                        pcm = tracks[agent][first:last]
+                        frame = first // SAMPLES - f0
+                        spoken.append(
+                            {"frame": frame, "pcm": pcm, "stream": one["built"]}
+                            | {k: one[k] for k in ("onsets", "end")}
+                        )
+                said = [
+                    (max(s, f0 * FRAME) - f0 * FRAME, min(e, f1 * FRAME) - f0 * FRAME)
+                    for s, e in by_speaker[user]
+                    if s < f1 * FRAME and e > f0 * FRAME
+                ]
+                lay = basis.lay(f1 - f0, tracks[user][f0 * SAMPLES : f1 * SAMPLES], spoken, said, spec)
+                stats["turns dropped: too close"] += len(lay["dropped"])
+                user_codes, agent_codes = codes(lay["user"], lay["agent"])
+                meta = DialogueMeta(
+                    id=f"bs-{number:03d}-{agent}{user}-{at:03d}",
+                    split="train",
+                    stage=list(STAGE),
+                    seed=seed,
+                    frames=f1 - f0,
+                    persona="persona_ja",
+                    agent_voice=label(number, agent),
+                    user_voice=label(number, user),
+                    noise_dbfs=0.0,
+                    events=lay["events"],
+                    heard_tokens=lay["heard"],
+                    gen=gen,
+                    rights_id=basis.RIGHTS,
+                )
+                one = {"meta": meta, "user_codes": user_codes, "agent_codes": agent_codes, "audio": None}
+                one |= {k: lay[k] for k in ("fed", "label", "cls")}
+                if problems := check_record(one, spec, tokens):
+                    stats["records refused: " + problems[0][:20]] += 1
+                    continue
+                records.append(one)
+                stats.update(f"events: {event['type']}" for event in lay["events"])
+                stats["seconds in records"] += (f1 - f0) * FRAME
+    return records, dict(stats)
