@@ -15,6 +15,7 @@ import numpy as np
 from saplex.align.mapping import token_onsets
 from saplex.cloud.japanese import share, table
 from saplex.cloud.voice_bank import cell, voice
+from saplex.datagen import heldout
 from saplex.datagen.encode import encode, tone
 from saplex.datagen.manifest import Entry
 from saplex.datagen.quality import check_record, check_set, late
@@ -113,13 +114,17 @@ def record(name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",), 
     the ids of the agent's and of the user's voice, whose number gives the split; `step` is a new stream of the
     codec, `pack(user, agent)` the bytes of `audio.flac`, `gen` the revisions for `DialogueMeta.gen`, `stage` the
     stages that train on the record: a record of stage 4a or 4b has the room tone of that stage. `bank` are the
-    backchannels that `compose` may lay."""
+    backchannels that `compose` may lay. A record of the split `train` in a held-out voice raises
+    (`saplex.datagen.heldout`)."""
+    part = split(voices[1])
+    if part == "train":
+        heldout.check([voices[1]])
     tone = f"stage{stage[0]}" if f"stage{stage[0]}" in cfg["room_tone_dbfs"] else "stage3b"
     line = compose(said, np.random.default_rng(seed), cfg, spec, tone, bank)
     user, agent = encode(step, line.user, line.agent)
     meta = DialogueMeta(
         id=name,
-        split=split(voices[1]),
+        split=part,
         stage=list(stage),
         seed=seed,
         frames=line.frames,

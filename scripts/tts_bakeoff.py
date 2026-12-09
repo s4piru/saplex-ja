@@ -100,6 +100,7 @@ def image(*packages):
         .add_local_python_source("saplex", "replay")
         .add_local_file(LOCK, "/root/locks/models.json")
         .add_local_file(CONFIGS / "data" / "timeline.toml", "/root/timeline.toml")
+        .add_local_file(CONFIGS / "eval" / "heldout.json", "/configs/eval/heldout.json")  # the leak check
     )
 
 
