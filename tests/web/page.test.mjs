@@ -87,6 +87,13 @@ test("every outcome of the microphone check has its text", () => {
   assert.deepEqual(all(PAGE, /data-mic="([^"]+)"/g).sort(), outcomes);
 });
 
+test("the choice of the head comes before the start button, off, and only the script shows it", () => {
+  const available = section("available");
+  const choice = available.indexOf('<div id="choice" hidden>');
+  assert.ok(choice > 0 && choice < available.indexOf('id="start"'));
+  assert.match(available, /<input type="checkbox" id="head" autocomplete="off" \/>/); // not `checked`: off
+});
+
 test("the text for visitors is Japanese and all of it is in index.html: the scripts are ASCII", () => {
   assert.match(PAGE, /<html lang="ja">/);
   for (const [name, text] of Object.entries(FILES)) {

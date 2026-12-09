@@ -27,7 +27,7 @@ from urllib.parse import parse_qs
 
 import numpy as np
 import pytest
-from test_relay import ORIGIN, PACKET, Browser, Desk, Scripted, Spy, fake_clock, kinds, mic, now, told
+from test_relay import ORIGIN, PACKET, Browser, Desk, Headed, Scripted, Spy, fake_clock, kinds, mic, now, told
 from test_worker import Talker, Worker
 
 from saplex import locks
@@ -52,6 +52,7 @@ ENV = {
     "SAPLEX_MONTH_CENTS": "",
     "SAPLEX_VISITOR_SESSIONS": "",
     "SAPLEX_RECORD": "0",
+    "SAPLEX_HEAD": "",
     "SAPLEX_SESSION_S": "",
     "SAPLEX_SILENCE_S": "",
     "SAPLEX_TICKET_KEY": "a made-up key for the tickets",
@@ -721,6 +722,18 @@ async def test_a_slow_way_to_the_worker_delays_a_session_and_does_not_make_its_i
     assert browser.times[2:27] == pytest.approx([0.3 + 0.06 + 0.3 + 0.08 * k for k in range(25)])
     assert np.array_equal(np.concatenate(engine.heard), sent[: 25 * 1920] / 32768)
     assert way.desk.ended == [("lease-1", "end", pytest.approx(0.3 + 2.02 + 0.3), [True])]
+
+
+@pytest.mark.parametrize("head", [True, False])
+@fake_clock
+async def test_the_visitor_s_choice_of_the_head_goes_with_the_grant_to_the_engine_of_the_worker(monkeypatch, head):
+    engine = Headed()
+    browser = Browser(Way(monkeypatch, engine).app)
+    browser.hello(head=head)
+    await browser.speak(mic(True))
+    browser.text(pack_control("end"))
+    assert told(await browser.closed())[-1] == {"type": "closed", "reason": "end"}
+    assert (engine.seeds, engine.chosen) == ([7], [head])
 
 
 @fake_clock

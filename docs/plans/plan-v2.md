@@ -312,6 +312,10 @@ persona.
   80 conversations), E1 (100), E4 (60), paired on the same items. If the student is clearly worse (paired) on any
   of them, report it and fall back to the Mimi ear before C2 (a Mimi-ear 1b on B4's questions first, about $20);
   a tie goes to the student.
+- **Facts by stage** (set by the owner on 2026-12-10): on both arms, the 28-item facts probe and the 51
+  real-speech fact items after every stage (2, 3a, 3b, 4a, 4b) and on each arm's 1b pack, not only at the end, so
+  that the stage where content is lost shows. Report whether the hold KL at weight 1.0 keeps the facts near 1b
+  without hurting the timing measures; C2's weight is set from that.
 - **Money**: ceiling $100 ($120 on fallback): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
@@ -332,7 +336,9 @@ settings of M4-03 and only these changes; the 1a/1b batches read window audio:
 | 4a | the dialogues of 3b and the barge-in records | the overlap of A4 |
 | 4b | the data of 4a and the 2,133 backchannel records | user side of A3; the Basis records at 10-20% of batches if C1 favours them |
 
-Hold answer tokens with a KL to the 1b model. Split the LoRA into content and timing only if facts still drop.
+Hold answer tokens with a KL to the 1b model, at the weight C1 reports. Stages 4a and 4b have no 1a/1b batches and
+no hold KL; if C1's facts by stage drop there, both are extended to 4a and 4b in this run. Split the LoRA into
+content and timing only if facts still drop.
 
 ### C3 Control (about $35)
 

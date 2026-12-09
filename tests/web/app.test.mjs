@@ -30,6 +30,10 @@ const [before, ...rest] = readFileSync(SITE, "utf8").split('const SITE_KEY = "";
 assert.equal(rest.length, 1); // app.js as it is has no site key
 writeFileSync(join(copy, "site/app.js"), `${before}const SITE_KEY = "${SITE_KEY}";\n${rest[0]}`);
 const KEYED = pathToFileURL(join(copy, "site/app.js")); // the page of a deployment whose bot check is Turnstile
+const [plain, ...others] = readFileSync(SITE, "utf8").split("const HEAD = false;\n");
+assert.equal(others.length, 1); // app.js as it is offers no head
+writeFileSync(join(copy, "site/headed.js"), `${plain}const HEAD = true;\n${others[0]}`);
+const HEADED = pathToFileURL(join(copy, "site/headed.js")); // the page of a deployment that offers the head
 
 /** An element of the page, as far as app.js looks at one. */
 const element = (dataset, more) => ({
@@ -241,6 +245,7 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   const world = await visit(t, [{ id: "s1", state: "ready", ticket: "T" }]);
   const { $ } = world;
   assert.deepEqual([$("check").disabled, $("start").disabled, shown(world)], [true, true, ["available"]]);
+  assert.equal($("choice").hidden, true); // the server offers no head: the page shows no choice
   for (const checked of [true, false, true]) {
     $("consent").checked = checked;
     $("consent").onchange();
@@ -270,6 +275,7 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   const socket = open(world);
   world.mic(2000); // before `ready`: not sent
   assert.deepEqual([socket.sent, shown(world)], [[hello("T")], ["starting"]]);
+  assert.equal(JSON.parse(socket.sent[0]).head, false);
 
   socket.onmessage({ data: JSON.stringify(READY) });
   assert.deepEqual(shown(world), ["conversation"]);
@@ -295,6 +301,22 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   const options = { numberOfInputs: 0, outputChannelCount: [1], processorOptions: { measure: false } };
   assert.deepEqual([world.nodes.playout.options, world.sources.map((source) => source.to)], [options, [["capture"]]]);
   assert.deepEqual([world.nodes.playout.port.onmessage, $("measured").hidden], [undefined, true]);
+});
+
+test("where the server offers the head, the visitor chooses it before start, once for the conversation", async (t) => {
+  for (const chosen of [false, true]) {
+    const world = await visit(t, [{ id: "s1", state: "ready", ticket: "T" }], undefined, HEADED);
+    const { $ } = world;
+    assert.deepEqual([$("choice").hidden, $("head").disabled], [false, false]);
+    $("head").checked = chosen;
+    await start(world);
+    assert.equal($("head").disabled, true); // from the start button on, the choice is fixed
+    const socket = open(world, READY);
+    $("head").checked = !chosen; // in mid-conversation: nothing is said of it
+    world.mic(2000);
+    world.buttons.find((button) => button.dataset.leave === "end").onclick();
+    assert.deepEqual(socket.sent.filter((data) => typeof data === "string"), [hello("T", chosen), END]);
+  }
 });
 
 test("with ?measure the page finds the delay of the device, then shows the latencies of the session; it sends none", async (t) => {
@@ -484,7 +506,7 @@ test("a session that waits shows its place and asks every 2 s; a mic packet from
 });
 
 for (const text of ['{"type":"pong"}', hello("T"), "5", "not JSON"]) {
-  test(`a text that protocol v1 does not have ends the session as connection: ${text}`, async (t) => {
+  test(`a text that protocol v2 does not have ends the session as connection: ${text}`, async (t) => {
     const world = await visit(t, [{ id: "s6", state: "ready", ticket: "T" }]);
     await start(world);
     const socket = open(world, READY);

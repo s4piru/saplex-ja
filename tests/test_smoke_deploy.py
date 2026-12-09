@@ -18,7 +18,7 @@ import pytest
 import smoke_deploy
 
 from saplex.serve import ledger
-from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, pack_audio, pack_control, unpack_audio
+from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, pack_audio, pack_control, unpack_audio, unpack_control
 
 WORKER, GATEWAY, ORIGIN = "https://worker.example", "https://gateway.example", "https://page.example"
 TOKEN = {"Modal-Key": "wk-made-up", "Modal-Secret": "ws-made-up"}
@@ -316,13 +316,13 @@ def test_worker_fails_a_conversation_that_the_worker_closes_itself(monkeypatch, 
 
 
 def hello(ticket):
-    return pack_control("hello", v=1, ticket=ticket)
+    return pack_control("hello", v=2, ticket=ticket, head=False)
 
 
 def test_converse_says_hello_speaks_in_real_time_and_ends(clock):
     socket = RelaySocket(clock)
     heard = smoke_deploy.converse(socket, hello("the-ticket"), 2)
-    assert json.loads(socket.sent[0]) == {"type": "hello", "v": 1, "ticket": "the-ticket"}
+    assert json.loads(socket.sent[0]) == {"type": "hello", "v": 2, "ticket": "the-ticket", "head": False}
     assert json.loads(socket.sent[-1]) == {"type": "end"} and len(socket.sent) == 102
     packets = [unpack_audio(message) for message in socket.sent[1:-1]]
     assert [(seq, first, len(pcm)) for _, seq, first, pcm in packets] == [(n, 480 * n, 480) for n in range(100)]
@@ -499,7 +499,8 @@ def test_visit_is_one_session_from_the_request_to_the_settled_lease(monkeypatch,
     # The request is sent again with the same key, the ticket travels in `hello`, and the connection is closed.
     assert deployed.posts[0] == deployed.posts[1] and deployed.posts[0]["bot"] == "a-bot-token"
     assert deployed.dialled == [("wss://gateway.example/ws", {"Origin": ORIGIN})]
-    assert json.loads(deployed.socket.sent[0])["ticket"] == "the-ticket-of-the-visit"
+    # A `hello` that the relay takes (the smoke test runs head off).
+    assert unpack_control(deployed.socket.sent[0]) == json.loads(hello("the-ticket-of-the-visit"))
     assert deployed.socket.sent[-1] == "closed by the script"
     for secret in ("the-ticket", deployed.lease.id, deployed.posts[0]["key"], "a-password", "a-visitor-hash"):
         assert secret not in out

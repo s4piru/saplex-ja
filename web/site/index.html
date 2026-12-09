@@ -130,6 +130,14 @@
             マイクを使えませんでした。ほかのアプリがマイクを使っていないか確認してから、もう一度お試しください。
           </p>
         </div>
+        <!-- The choice of the head, before the conversation and for all of it (spec 07, "The head's switch"): shown
+             only where app.js says that the server offers it (HEAD). The text is a draft for the owner to approve. -->
+        <div id="choice" hidden>
+          <p><label><input type="checkbox" id="head" autocomplete="off" /> ヘッド（答えを考える AI）を使う</label></p>
+          <p>
+            オンにすると、数字や日時、名前を含む質問には、別の AI（ヘッド）が考えた答えを読み上げます。応答が少し遅れることがある、試験中の機能です。会話の途中では切り替えられません。
+          </p>
+        </div>
         <p><button type="button" id="start" disabled>会話を始める</button></p>
       </section>
 

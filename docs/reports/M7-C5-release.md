@@ -32,8 +32,8 @@ Waits for the owner:
 - **Page:** three texts moved to the new numbers: 「…最長 1 分間会話できます。」, 「1 回の会話は最長 1 分です。20 秒間あなたの声が聞こえないと、会話は自動的に終了します。」, 「20 秒間声が聞こえなかったため、会話を終了しました。」. The time left was on the page already (「残り時間」 as `0:59`, counted from the `deadline` of `ready`; the server ends the session): it is now twice as large, and no text is new. 「まもなく終了します。」 still comes at 20 s left.
 - **Store:** decision 0062 put the gateway in `us-east` by the store, whose place is in the secret (not read). If it stays there, each transaction of the ledger (a poll, the ticket, the end) crosses the continent; no packet of audio does. `smoke_deploy.py visit` prints what a transaction adds to a poll. The provider's routing follows to `us-west`; whether routing there has a price of its own, the client does not say.
 
-Release: no `deploy7` in the repository; the command is step 3 of `M6-release.md`, from `main` after D4 and D5 (D4 adds
-the head switch). `configs/serve/profile_ja_live.yaml` names `/runs/M4-03/20261208T112843Z`: it must name the final pack.
+Release: no `deploy7` in the repository; the command is step 3 of `M6-release.md` with `SAPLEX_HEAD` (`M7-D4-switch.md`),
+from `main` after D5. `configs/serve/profile_ja_live.yaml` names `/runs/M4-03/20261208T112843Z`: it must name the final pack.
 
 Left for the final engine (each a deployment or a GPU run):
 1. Load test, 20 sessions, runs workspace (needs the Secret `saplex-demo` with a test store). The owner's step: the
@@ -45,5 +45,6 @@ Left for the final engine (each a deployment or a GPU run):
    if not, pin both elsewhere); a `stale` line gives the gap that ended it (decision 0113).
 2. Levels 2 and 3, head on and off: `SAPLEX_TASK=M7-C5 modal run --detach scripts/check_live.py --data
    M1-10/<run id>,... --ways '[["dev", 4, true], ["dev", 3, false], ["ojt", 4, true]]' --other '{"ojt":
-   ["/runs/M6-06/inputs/ojt", 4]}' --pages 3 --plain 2` (as M6-08); the head switch of `check_live.py` comes with D4.
+   ["/runs/M6-06/inputs/ojt", 4]}' --pages 3 --plain 2` (as M6-08); head on needs `"head": true` in the first message
+   of `check_live.py` and `SAPLEX_HEAD` (`M7-D4-switch.md`).
 3. iPhone (Safari) and Android (Chrome): step 5 of `M6-03-tests.md`, on the deployment of 1.

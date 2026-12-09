@@ -18,6 +18,7 @@ from test_relay import (
     FRAME,
     PACKET,
     Browser,
+    Headed,
     Scripted,
     Spy,
     audio,
@@ -151,6 +152,17 @@ async def test_the_worker_holds_the_conversation_that_the_gateway_grants():
     reference.start(0)
     answer = np.concatenate([reference.step(frame).pcm for frame in engine.heard])
     assert np.array_equal(np.concatenate([packet[3] for packet in audio(events)]), np.rint(answer * 32768))
+
+
+@pytest.mark.parametrize(("granted", "chosen"), [({"head": True}, True), ({"head": False}, False), ({}, False)])
+@fake_clock
+async def test_the_head_comes_with_the_grant_and_a_grant_without_it_is_head_off(granted, chosen):
+    engine = Headed()
+    peer = Peer(worker_app(engine, "r1", str))
+    peer.text(json.dumps({"epoch": 7, "seconds": 60.0} | granted))
+    await peer.speak(mic(True))
+    peer.text(pack_control("end"))
+    assert told(await peer.closed())[-1] == {"type": "closed", "reason": "end"} and engine.chosen == [chosen]
 
 
 @fake_clock
