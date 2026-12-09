@@ -223,9 +223,14 @@ speaker or set, never Basis). Cap for the three steps: $50.
 - **The ear alone**: the frozen thinker in native mode with the LoRA off, offline encoder against student: CER on
   cer-common-voice-dev and cer-jchat-dev, the real-speech fact items of gate 1, the 28-item facts probe.
 - **Time**: the engine step with the student inside the CUDA graph on the H200 against the engine of A5 (p99 59 ms).
-- **Bar (all four)**: CER on cer-common-voice-dev at most 30% and at least 15 points below the best Mimi-ear arm of
-  the ear comparison; cer-jchat-dev not worse than that arm; native-mode facts at least 80% of the offline ear's;
-  engine step p99 at most 64 ms alone. A miss on CER only, by a little: one more student at 160 ms within the cap.
+- **Bar (replaced by the owner on 2026-12-09, who prefers the student whenever it is better at all; all three)**:
+  (1) CER on cer-common-voice-dev lower than the best Mimi-ear arm (the finished B2 run counts) with the paired 95%
+  interval above zero, and the 28-item facts probe not lower than that arm's; the native-mode facts on the 51
+  real-speech items are reported, not a bar; (2) engine step p99 under 80 ms alone, reported against the 64 ms
+  target; (3) the streaming tests pass and no held-out data was used. No student at 160 ms, and no further work on
+  Mimi-ear distillation in any case.
+- **After adoption**: C1 compares E11, E1 and E4 of the short runs on the new ear with the same runs on the Mimi
+  ear; if the new ear is clearly worse on any of them, report it and fall back to the Mimi ear before C2.
 - **If it clears the bar**: the user's frame embedding comes from the student through the thinker's own audio
   projector; records carry the user's audio; the engine runs the student per step with caches (packs with the Mimi
   ear still load); the Mimi-ear comparison closes as superseded and the B2 run is not continued. The head (stage D)
@@ -371,7 +376,7 @@ API key. Write the final report: what each change bought, with paired comparison
 | Dev voices get worse | E11 dev >= 0.9 is part of gate 3 |
 | Held-out voices leak into training | split by speaker (J-CHAT by show); the leak check fails the build; never train on Open JTalk |
 | The distilled ear does not help | change the matching once at gate 2; else keep ear D |
-| The streaming student loses too much against the offline encoder, or is too slow | one more student at 160 ms; else the Mimi-ear path, which stays loadable either way |
+| The streaming student is no better than the Mimi ear, or hurts timing | the Mimi-ear path, which stays loadable either way; the C1 check of E11, E1 and E4 before C2 |
 | A build drops the user's audio, so the other ear cannot train on it | every build keeps 16 kHz audio or is recomputable; gaps are listed in the B5 report |
 | 1b memorizes or learns shortcuts | fresh audio, weighted details, minimal pairs, early stopping on dev, the swap test |
 | Facts drop in stages 2-4 | 1a/1b batches and a KL to 1b; split the LoRA only if needed |
