@@ -2630,6 +2630,43 @@
    "branch": "exp/M7-B2-distill-the-ear"
   },
   {
+   "id": "M7-B5",
+   "milestone": "M7",
+   "title": "A streaming version of the native ear",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 50,
+   "human": false,
+   "depends": [
+    "M7-A7",
+    "M7-A5"
+   ],
+   "spec": [
+    "04-thinker-training.md",
+    "07-serving.md",
+    "03-data-pipeline.md"
+   ],
+   "goal": "Test a streaming student of the thinker's own audio encoder (D2, arXiv 2610.17124, Stage I) as the ear, and adopt it if it clears the bar of amendment 2 of the plan.",
+   "files": [
+    "src/saplex/model/",
+    "scripts/train_ear.py",
+    "docs/reports/M7-B5-streaming-ear.md"
+   ],
+   "steps": [
+    "The student at a chunk of 80 ms: bidirectional inside a chunk, causal across chunks, the front end over the latest 104 mel frames, caches for each layer; trained on about 400 h of Japanese of the training splits against the frozen offline encoder (L1 on hidden states and the negative log-sigmoid of the cosine).",
+    "The ear alone, in native mode with the LoRA off, offline encoder against student: CER on cer-common-voice-dev and cer-jchat-dev, the real-speech fact items of gate 1, the 28-item facts probe.",
+    "The engine step with the student inside the CUDA graph on the H200 against the engine of M7-A5.",
+    "Decide by the bar of amendment 2 (one more student at 160 ms if it misses only on CER, by a little); record the decision; if adopted, the ear of 1a, 1b, stage C and the served engine is the student."
+   ],
+   "tests": [
+    "Streaming steps equal a chunked full-sequence forward within tolerance; the student with the teacher's weights and one chunk over everything equals the teacher."
+   ],
+   "done": [
+    "The report with the lag, the four measures of the bar and the decision"
+   ],
+   "branch": "exp/M7-B5-streaming-ear"
+  },
+  {
    "id": "M7-B3",
    "milestone": "M7",
    "title": "Gate 2: how much J-CHAT",
@@ -2698,43 +2735,6 @@
     "The new 1b against the current one on ear D, paired; its fact accuracy is the reference of stage C"
    ],
    "branch": "exp/M7-B4-1b"
-  },
-  {
-   "id": "M7-B5",
-   "milestone": "M7",
-   "title": "A streaming version of the native ear",
-   "size": "L",
-   "gpu": true,
-   "budget_usd": 50,
-   "human": false,
-   "depends": [
-    "M7-A7",
-    "M7-A5"
-   ],
-   "spec": [
-    "04-thinker-training.md",
-    "07-serving.md",
-    "03-data-pipeline.md"
-   ],
-   "goal": "Test a streaming student of the thinker's own audio encoder (D2, arXiv 2610.17124, Stage I) as the ear, and adopt it if it clears the bar of amendment 2 of the plan.",
-   "files": [
-    "src/saplex/model/",
-    "scripts/train_ear.py",
-    "docs/reports/M7-B5-streaming-ear.md"
-   ],
-   "steps": [
-    "The student at a chunk of 80 ms: bidirectional inside a chunk, causal across chunks, the front end over the latest 104 mel frames, caches for each layer; trained on about 400 h of Japanese of the training splits against the frozen offline encoder (L1 on hidden states and the negative log-sigmoid of the cosine).",
-    "The ear alone, in native mode with the LoRA off, offline encoder against student: CER on cer-common-voice-dev and cer-jchat-dev, the real-speech fact items of gate 1, the 28-item facts probe.",
-    "The engine step with the student inside the CUDA graph on the H200 against the engine of M7-A5.",
-    "Decide by the bar of amendment 2 (one more student at 160 ms if it misses only on CER, by a little); record the decision; if adopted, the ear of 1a, 1b, stage C and the served engine is the student."
-   ],
-   "tests": [
-    "Streaming steps equal a chunked full-sequence forward within tolerance; the student with the teacher's weights and one chunk over everything equals the teacher."
-   ],
-   "done": [
-    "The report with the lag, the four measures of the bar and the decision"
-   ],
-   "branch": "exp/M7-B5-streaming-ear"
   },
   {
    "id": "M7-C1",
