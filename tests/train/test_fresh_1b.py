@@ -51,6 +51,11 @@ def test_the_answers_weigh_the_ids_of_a_detail_and_the_longest_micro_batches_are
     monkeypatch.setattr(script.japanese, "vocabulary", lambda: TOKENS)
     tiny = student()
     state = {key: value.detach().clone() for key, value in thinker.trainable_state(tiny).items()}
+    # The teacher reads without the LoRA of the thinker; the ear's own LoRA and its rows stay.
+    ones = {key: torch.ones_like(value) for key, value in state.items()}
+    off = {key for key, value in script.bare(ones).items() if not value.any()}
+    assert off == {key for key in state if key.startswith("lora.") and ".B." in key} and len(off) == 8
+    assert all(value.all() for key, value in script.bare(ones).items() if key not in off)
     settings = {"details": 2.5, "batch": 2, "streams": 16}
     asked = ("1b", [], [tmp_path / "w"], digits, "p", settings)  # the sentences of a stream are joined
     _, made, update = script.staged(*asked, state=state, taught=[tmp_path / "q"], student=True)
@@ -229,10 +234,12 @@ def test_the_dev_measure_has_the_facts_the_replies_the_losses_and_the_ear_withou
         teacher.append((all(not p.any() for p in loras), [len(one) for one in ids]))
         return torch.zeros(sum(map(len, ids)), VOCAB)
 
+    heard = {"cer": 0.2, "shift": {"low": -0.01}}
+
     def sets(model, tok, tokens, names, folder, deadline, more, against):
         layers = [module for module in model.lm.modules() if isinstance(module, lora.LoRALinear)]
         off.append((names, folder, list(more), against, all(layer.off for layer in layers)))
-        return {"cer-common-voice-dev": {"clip": {"cer": 0.2}}}
+        return {"cer-common-voice-dev": {"clip": heard}}
 
     monkeypatch.setattr(script.japanese, "written_logits", written)
     monkeypatch.setattr(script, "heard_sets", sets)
@@ -256,6 +263,15 @@ def test_the_dev_measure_has_the_facts_the_replies_the_losses_and_the_ear_withou
     assert off == [(script.DEV[:1], tmp_path / "rows/off", [], "M/clip", True)]
     assert all(p.all() for name, p in tiny.named_parameters() if ".B." in name and thinker.is_lora(name))
     assert guards.numbers(found | {"facts": {}, "dev": shown})["pairs"] == [1, 1]
+    # A measure whose hearing failed on the GPU is not kept: the job stops, and a run that is taken up makes it.
+    thinker.save_trainable(tiny, tmp_path / "start.pt")
+    monkeypatch.setattr(script, "runs", SimpleNamespace(commit=lambda: None))
+    kept = script.watched(tmp_path / "run", tiny, tmp_path / "start.pt", lambda rows: script.measured(*asked))
+    assert kept[0]["hear"] == found["hear"] and (tmp_path / "run/dev/000000.json").exists()
+    heard = {"error": "CUDA out of memory."}
+    with pytest.raises(RuntimeError, match="no hearing of cer-common-voice-dev"):
+        script.watched(tmp_path / "lost", tiny, tmp_path / "start.pt", lambda rows: script.measured(*asked))
+    assert not (tmp_path / "lost/dev").exists()
 
 
 def measure_of(right, loss=1.0):
@@ -313,7 +329,13 @@ def test_stage_1b_measures_its_packs_and_hears_the_kept_one_with_and_without_the
     monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
     monkeypatch.setattr(script, "TASK", "M7-B4")
     monkeypatch.setattr(script, "runs", SimpleNamespace(commit=lambda: None))
-    monkeypatch.setattr(script, "loaded", lambda stand_in, start: (tiny, Tok(), None))
+    clock = [50.0]  # the seconds of the job: 10 to load, 100 in the updates, 7 a dev measure, 5 a hearing
+
+    def spend(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(script, "time", SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(script, "loaded", lambda stand_in, start: spend(10) or (tiny, Tok(), None))
     monkeypatch.setattr(script.japanese, "vocabulary", lambda: TOKENS)
     monkeypatch.setattr(script, "recorded_parts", lambda folder, named: calls.append(("parts", named)) or {})
     monkeypatch.setattr(script, "window_groups", lambda named, parts=None: {named: [named]})
@@ -323,25 +345,29 @@ def test_stage_1b_measures_its_packs_and_hears_the_kept_one_with_and_without_the
     monkeypatch.setattr(script, "metas", lambda folders: {"M7-B4/b/dev-000": dev}[folders[0]])
     monkeypatch.setattr(script, "staged", lambda *given: calls.append(("staged", given[2], given[7])) or "made")
     monkeypatch.setattr(script, "fits", lambda model, stage, made, worst, stream: 2**30)
-    monkeypatch.setattr(script, "watched", lambda folder, model, start, measure: calls.append(("dev", start)) or found)
+    monkeypatch.setattr(
+        script, "watched", lambda folder, model, start, measure: spend(7) or calls.append(("dev", start)) or found
+    )
     monkeypatch.setattr(thinker, "load_trainable", lambda model, file: calls.append(("load", file.name)))
-    monkeypatch.setattr(thinker, "save_trainable", lambda model, file: None)
+    monkeypatch.setattr(thinker, "save_trainable", lambda model, file: calls.append(("save", file.name)))
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "tiny")
 
     def run(folder, model, stage, settings, made, overfit, seed, deadline, commit, watch):
         folder.mkdir(parents=True, exist_ok=True)
+        spend(100)
         return {"reached": 750, "stopped": watch(), "seconds": {}}
 
     def sets(model, tok, tokens, names, folder, deadline, more, against):
         layers = [module for module in model.lm.modules() if isinstance(module, lora.LoRALinear)]
         calls.append(("hear", names, folder.relative_to(out).as_posix(), list(more), all(one.off for one in layers)))
+        spend(5)
         return {"rows": folder.name}
 
     monkeypatch.setattr(script, "run", run)
     monkeypatch.setattr(script, "heard_sets", sets)
 
-    def asked(details=2.5):
-        settings = {"steps": 2000, "batch": 2, "student": {"details": details, "worst": [(0, 0)], "streams": 60}}
+    def asked(details=2.5, steps=2000):
+        settings = {"steps": steps, "batch": 2, "student": {"details": details, "worst": [(0, 0)], "streams": 60}}
         asked = ["run", 9.0, "1b", settings, "M7-B4/b/train-000", "M7-B11/a/model-000750.pt", "p", 0, 0, "jchat"]
         return [*asked, "M7-B11/a/hear/clip", "M7-B4/b/dev-000"]
 
@@ -364,6 +390,13 @@ def test_stage_1b_measures_its_packs_and_hears_the_kept_one_with_and_without_the
     ]
     kept = json.loads((out / "result.json").read_text(encoding="utf-8"))
     assert kept["kept"] == 250 and kept["heard"] == {"on": {"rows": "model-000250"}, "off": {"rows": "off"}}
+    # The seconds of the parts add up to those of the job: a dev measure inside the updates is counted once.
+    assert result["seconds"] == {"load": 10.0, "train": 100.0, "dev": 7.0, "hear": 24.0}
+    assert sum(result["seconds"].values()) == clock[0] - 50.0
+    # A run that stopped at its last step and is taken up holds the start pack: `model.pt` is the last pack.
+    count = len(calls)
+    assert script.train_job.local(*asked(steps=750))["reached"] == 750
+    assert calls[count + 2 : count + 5] == [("dev", start), ("load", "model-000750.pt"), ("save", "model.pt")]
     # Taken up with another argument that the run or a kept measure depends on, the job stops before it reads.
     count = len(calls)
     for at, other in (

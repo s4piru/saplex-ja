@@ -295,7 +295,8 @@ Stage 1b of a pack of the streaming ear trains on the fresh questions (spec 03, 
   the distillation: `fresh.copied` marks, for each detail, every shortest run of ids that says it as the answer
   check reads it (`fresh.says`); the loss is still divided by the plain count of the ids.
 - **Dev measure** of the start pack (step 0) and of every pack (`measured`, kept as `dev/<step>.json` in the run
-  and never made twice; a run that is taken up makes what it lacks): dev fact test v2 on `facts-dev-voices` and
+  and never made twice; a run that is taken up makes what it lacks, and a measure whose hearing failed on the GPU
+  is not kept: the job stops there): dev fact test v2 on `facts-dev-voices` and
   `facts-common-voice-dev` through the trainer's path (`facts_of`: the conversation is the layout of 1b turn
   after turn, every clip heard from an empty state, the reply behind the checked clip scored by `sets.right`);
   the replies to the dev questions, kept as text and read each time the run reads a measure (`guards.answered`:
@@ -308,7 +309,8 @@ Stage 1b of a pack of the streaming ear trains on the fresh questions (spec 03, 
   facts right over both sets; the kept pack is the first with the most (`guards.best`). When the run has ended,
   the kept pack hears both sets of DEV with the LoRA on (with the stream rows of the first) and off; `result.json`
   has the numbers of every pack and what of it is worse than at step 0 (`guards.worse`: the hearing by the
-  interval of its shift, the swap test and the gap of the dev and training loss by a paired bootstrap).
+  interval of its shift, the swap test and the gap of the dev and training loss by a paired bootstrap). The
+  `model.pt` of a run that reached its last step is the pack of that step; the kept pack is `model-<kept>.pt`.
 - `facts --start <pack> --against <task>/<run>/dev/<step>.json` measures dev fact test v2 through a pack of either
   ear (the audio adapter reads the codes of `set_codes_job`) and pairs the facts of that dev measure with it,
   item by item (`paired.table`).

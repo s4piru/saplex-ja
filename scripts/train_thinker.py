@@ -532,6 +532,12 @@ def tutored(model, batch, base) -> tuple:
         return thinker_loss.target_logits(model, batch)[0], teacher
 
 
+def bare(state) -> dict:
+    """The trained parts `state` as the teacher of stage 1b reads with them: the LoRA of the thinker with B at
+    zero; the ear's own LoRA stays."""
+    return {key: value * (key[:5] != "lora." or ".B." not in key) for key, value in state.items()}
+
+
 def distilled(model, batch, base):
     """The summed loss of stage 1b for a micro-batch of `uttered` with windows of stage 1a as `heard`, in two
     parts, the second made when the first is back-propagated (`thinker_loss.window`), so that the memory holds
@@ -630,8 +636,7 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
         return records[i] | {"wave": duplex_data.user_wave(records[i])} if student else records[i]
 
     if stage == "1b":
-        # The LoRA of the thinker with B at zero; the ear's own LoRA stays.
-        base = {key: value * (key[:5] != "lora." or ".B." not in key) for key, value in (state or {}).items()}
+        base = bare(state or {})
         heavy = settings.get("details", 0.0)
         tokens = japanese.vocabulary() if heavy else None
         lines, ask, sizes = uttered(taught, tok, head, tail, persona, student, heavy, tokens)
@@ -1106,7 +1111,8 @@ def measured(model, tok, tokens, persona, dev, train, out, deadline, against) ->
     v2 on the sets FACTS (`facts_of`); `dev`, its `replies` to the fresh questions of the folders `dev` (what they
     show is read from them: `guards.answered`); `loss`, the loss of the answers on these
     questions and on as many of the folders `train`, spread over them (`losses`); and `hear`, the first set of DEV
-    with the LoRA of the thinker off, paired with the rows in `against` (`heard_sets`, kept below `out`/off)."""
+    with the LoRA of the thinker off, paired with the rows in `against` (`heard_sets`, kept below `out`/off):
+    RuntimeError if that hearing failed, so that the measure is made again and not kept without it."""
     from saplex.model import lora
     from saplex.model.thinker import trainable_state
     from saplex.train import thinker_data, thinker_train
@@ -1120,8 +1126,7 @@ def measured(model, tok, tokens, persona, dev, train, out, deadline, against) ->
         written = thinker_train.write(model, prompts[at : at + 2 * WATCH], TEACH, japanese.END, japanese.PAD)
         replies += [japanese.text(tokens, ids) for ids in written]
     found["dev"] = {"replies": replies}
-    # The teacher reads without the LoRA of the thinker, as in `staged`.
-    base = {key: value * (key[:5] != "lora." or ".B." not in key) for key, value in trainable_state(model).items()}
+    base = bare(trainable_state(model))  # the teacher of `staged`
     found["loss"] = {}
     for name, folders in (("dev", dev), ("train", train)):
         lines, example, _ = uttered(folders, tok, head, tail, persona, True)
@@ -1129,6 +1134,8 @@ def measured(model, tok, tokens, persona, dev, train, out, deadline, against) ->
         found["loss"][name] = losses(model, example, chosen, base, deadline)
     with lora.without(model.lm):
         found["hear"] = heard_sets(model, tok, tokens, DEV[:1], Path(out, "off"), deadline, (), against)
+    if "shift" not in (row := found["hear"][DEV[0]]["clip"]):  # it failed on the GPU: no measure to keep (`watched`)
+        raise RuntimeError(f"no hearing of {DEV[0]} against the rows of {against}: {row}")
     return found
 
 
@@ -1306,6 +1313,8 @@ def train_job(
 
     result = run(out, model, stage, settings, made, overfit, seed, deadline, runs.commit, watch) | worst
     if result["reached"] == settings["steps"]:
+        if dev:  # a run that is taken up after it stopped at its last step holds another pack (`run`)
+            load_trainable(model, out / f"model-{settings['steps']:06d}.pt")
         save_trainable(model, out / "model.pt")
     result |= {"run": run_id, "stage": stage, "steps": settings["steps"], "start": start, "data": where}
     if asked:
@@ -1316,7 +1325,8 @@ def train_job(
         names = sorted(name for found in parts.values() for name in found)
         result["parts"] = {"count": len(names), "sha256": hashlib.sha256("\n".join(names).encode()).hexdigest()}
         result["parts"]["sentences_rule"] = 2  # of every J-CHAT part: `window_groups` raises for another
-    result |= {"seconds": {"load": loaded_at - began, "train": time.time() - loaded_at}}
+    watching = {"dev": sum(spent)} if dev else {}  # the dev measures so far, which `run` made: not of `train`
+    result |= {"seconds": {"load": loaded_at - began, "train": time.time() - loaded_at - sum(spent)} | watching}
     result |= {"gpu": torch.cuda.get_device_name(), "allocated": torch.cuda.max_memory_allocated()}
     (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
     runs.commit()
@@ -1326,14 +1336,14 @@ def train_job(
         result["dev"] = {
             step: guards.numbers(one) | {"worse": guards.worse(found[0], one, DEV[0])} for step, one in found.items()
         }
-        result |= {"kept": kept, "seconds": result["seconds"] | {"dev": sum(spent)}}
+        result["kept"] = kept
         if watch() or result["reached"] == settings["steps"]:  # the run has ended: what the kept pack hears
             load_trainable(model, out / f"model-{kept:06d}.pt" if kept else first)
             rows = Path(out, "hear", f"model-{kept:06d}")
             result["heard"] = {"on": heard_sets(model, tok, tokens, DEV, rows, deadline, DEV[:1], against)}
             with lora.without(model.lm):
                 result["heard"]["off"] = heard_sets(model, tok, tokens, DEV, rows / "off", deadline, (), against)
-            result["seconds"]["hear"] = time.time() - loaded_at - result["seconds"]["train"]
+            result["seconds"]["hear"] = time.time() - began - sum(result["seconds"].values())
         (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
         runs.commit()
     elif against and result["reached"] == settings["steps"]:  # in this container: the load is paid once
