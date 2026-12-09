@@ -46,6 +46,7 @@ SPEAK = 24  # clips in a batch of the speech: 1.48 s a clip against 1.96 s with 
 EXTRA = 2.0  # candidates asked for each recorded turn: 0.66 heard as written, 0.90 pass the overlap check
 ANSWERED = 0.87  # of the recorded turns have an answer that repeats every detail
 PER_ARCHIVE = 400  # candidates that an archive of ReazonSpeech gives (not measured)
+AUDIO = f"{builds.commonvoice.MOUNT}/fresh"  # `<task>/<run>/<folder>/audio.flac`: the user's audio of a folder, 16 kHz
 
 # The jobs below import `user_side` for the tables and the device of the user side, so the images carry it too;
 # the packer checks the voices against the held-out ones.
@@ -96,6 +97,7 @@ def answer_job(run_id: str, deadline: float, persona: str) -> dict:
 @app.function(image=codec, **side.PRIVATE)
 def pack_job(run_id: str, deadline: float, folder: str, rows: list, answers: list) -> dict:
     """The folder `folder` of the utterances `rows` (`fresh.utterance` of each) with their codes and `answers`."""
+    import soundfile
     from moshi.models import loaders
 
     began = time.time()
@@ -120,6 +122,10 @@ def pack_job(run_id: str, deadline: float, folder: str, rows: list, answers: lis
     out = Path(volume.RUNS_MOUNT, TASK, run_id, folder)
     fresh.write_folder(out, codes, made, answers)
     runs.commit()
+    kept = Path(AUDIO, TASK, run_id, folder)  # the user's audio stays on the private data volume
+    kept.mkdir(parents=True, exist_ok=True)
+    soundfile.write(kept / "audio.flac", fresh.user_audio(waves), fresh.USER_RATE, format="FLAC")
+    data.commit()
     frames = sum(len(one) for one in codes)
     return {"folder": folder, "utterances": len(rows), "hours": frames * 0.08 / 3600, "seconds": time.time() - began}
 
