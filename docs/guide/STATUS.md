@@ -85,8 +85,9 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-A9 | Real conversations for timing and backchannels | M7-00 | doing | #160, PR #188: the converter, the hold-out and the talker bar; the dataset's authors have not yet approved the access request |
 | M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | doing | #161, PR #184: windows with the corpus transcripts, pilot 6.4 h; the build of about 1,000 h is running |
 | M7-B2 | Distill the ear from ear D | M7-B1 | doing | #162: stage 1a on J-CHAT windows (decision 0086) |
-| M7-B3 | Gate 2: how much J-CHAT | M7-B2 | todo | |
-| M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B3, M7-A3, M7-A2 | doing | the data of the new 1b |
+| M7-B3 | Gate 2: how much J-CHAT | M7-B2, M7-B5 | todo | waits for M7-B5 to choose the ear |
+| M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B3, M7-A3, M7-A2, M7-B5 | doing | the data of the new 1b; training waits for M7-B5 |
+| M7-B5 | A streaming version of the native ear | M7-A7, M7-A5 | doing | #202: amendment 2 of the plan |
 | M7-C1 | Short runs of stages 3b-4b | M7-B4, M7-A4 | todo | |
 | M7-C2 | The run: stages 2 to 4b | M7-C1 | todo | |
 | M7-C3 | Control: the new ear with the data of M4-03 | M7-B4 | todo | |
