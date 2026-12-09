@@ -26,8 +26,9 @@ says behind a script is not judged. No human listened.
   of the head or one position, not one of each (budgets 15.6 + 21.5 ms).
 - **Prefill** gives the first token 0.40 s earlier on 4 of the 8 turns over 7 s, nothing to a shorter one. Its
   cost: a window's features are scaled on that window alone, not on the turn. The ids are the same with and
-  without on 9 of 12 turns; 3 of the 4 turns of 7 to 11 s differ (in the run before the fixes none did; why
-  was not looked at); hearing the whole turn at once was not compared.
+  without on 9 of 12 turns; in the row of 7 to 11 s turn 2 (6.96 s, shorter than a window) differs from its
+  first token, and turns 3 and 4 behind it from tokens 18 and 12 (in the run before the fixes none did; why turn 2
+  does was not looked at, and the run does not say); hearing the whole turn at once was not compared.
 - **History**: the fact is in the script for 8 of 8 items a turn back and 4 of 4 items 2 to 4 turns back. The
   cache holds about 12 turns of 5 s with scripts of 20 tokens, 5 of 15 s, 3 of 32 s; then all but the persona
   (298 of 2,048 slots) is forgotten at once.
