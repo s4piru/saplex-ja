@@ -55,9 +55,10 @@ def held(engine, pcm, seed, asked=(), head=True):
     """One conversation of the open `engine` over `pcm`, every frame given when it is due
     (`profile_step.converse`), with the head unless `head` is False: the time before a frame is due is the
     head's (`PaperJaEngine.rest`). The turn is delegated behind every frame of `asked`. Returns what the
-    conversation left, the milliseconds of every step and how late each began, and every position that the
-    mouth was fed: the seconds since the first frame was due, and the token."""
-    late, fed, first, beside = [], [], [], engine.beside
+    conversation left, the milliseconds of every step and how late each began (and whether the head was `dead`
+    at the last frame), and every position that the mouth was fed: the seconds since the first frame was due,
+    and the token."""
+    late, fed, first, dead, beside = [], [], [], [], engine.beside
     feed = beside.feed
 
     def wait(due):
@@ -67,13 +68,14 @@ def held(engine, pcm, seed, asked=(), head=True):
         engine.rest(due - time.perf_counter())
         time.sleep(max(0.0, due - time.perf_counter()))
         late.append(1000 * (time.perf_counter() - due))
+        dead[:] = [beside.dead]
 
     beside.feed = lambda token: (feed(token), fed.append((time.perf_counter(), token)))
     try:
         left, times, _ = profile_step.converse(engine, pcm, seed, {}, wait, head=head)
     finally:
         beside.feed = feed
-    return left, {"step": times["step"], "late": late}, [(at - first[0], token) for at, token in fed]
+    return left, {"step": times["step"], "late": late, "dead": dead[0]}, [(at - first[0], token) for at, token in fed]
 
 
 def scripts(fed, ends, tokens) -> list[dict]:
@@ -111,27 +113,32 @@ def middle(rows, key):
 def same_position(engine) -> dict:
     """Whether a position of text leaves in the cache of the mouth what a step of the mouth's own graph leaves:
     the smallest cosine, over the layers, between the keys and between the values that the two write for one
-    token behind the same cache. On the thread of the GPU, outside a conversation."""
+    token behind the same cache; `floor` is the same between the mouth's graph and its tree without a graph (how
+    far two ways of the same sums are apart in bfloat16). On the thread of the GPU, outside a conversation."""
     import torch
 
     mouth, found = engine._engine.thinker.eng, []
     ct, at = mouth._ct, int(mouth._ct.cache.get_seq_length())
-    vector = mouth.model.embed_tokens(torch.tensor([[script.SCRIPT]], device=ct.dev))
-    for write in (lambda: engine.beside.feed(script.SCRIPT), lambda: ct.step(vector)):
-        write()
-        found.append(
-            [
-                (layer.keys[:, :, at].float().clone(), layer.values[:, :, at].float().clone())
-                for layer in ct.cache.layers
-            ]
-        )
+    with torch.no_grad():
+        vector = mouth.model.embed_tokens(torch.tensor([[script.SCRIPT]], device=ct.dev))
+    tree = lambda: mouth.model.backbone(  # noqa: E731
+        inputs_embeds=vector, attention_mask=ct.full_mask, past_key_values=ct.cache, use_cache=True
+    )
+    for write in (lambda: engine.beside.feed(script.SCRIPT), lambda: ct.step(vector), tree):
+        with torch.no_grad():
+            write()
+        found.append([torch.stack([layer.keys[:, :, at], layer.values[:, :, at]]).float() for layer in ct.cache.layers])
         for layer in ct.cache.layers:
             layer.cumulative_length.fill_(at)
-    cosine = torch.nn.functional.cosine_similarity
-    pairs = [
-        (mine[part].flatten(), theirs[part].flatten()) for mine, theirs in zip(*found, strict=True) for part in (0, 1)
-    ]
-    return {"cosine": round(min(float(cosine(mine, theirs, 0)) for mine, theirs in pairs), 5)}
+    fed, graph, eager = found
+
+    def least(one, other):
+        cosines = [
+            torch.nn.functional.cosine_similarity(a.flatten(1), b.flatten(1)) for a, b in zip(one, other, strict=True)
+        ]
+        return round(float(torch.stack(cosines).min()), 5)
+
+    return {"cosine": least(fed, graph), "floor": least(eager, graph)}
 
 
 def main(out, questions, e11, facts, persona, deadline):
@@ -157,6 +164,8 @@ def main(out, questions, e11, facts, persona, deadline):
     result |= {"open_s": round(time.perf_counter() - began, 1), "memory": core.run(colocate.memory)}
     result |= {"prefix": beside.head.prefix, "graph": beside.head.graph is not None}
     result["budgets_ms"] = {kind: round(1000 * cost, 2) for kind, cost in beside.costs.items()}
+    seen = {kind: [1000 * one for one in seconds] for kind, seconds in beside.seen.items() if seconds}
+    result["open_ms"] = {kind: profile_step.spread(ms) | {"count": len(ms)} for kind, ms in seen.items()}
     every = []
 
     def row(name, pcms, ends=None, head=True, prefill=True, wanted=None):
@@ -164,9 +173,12 @@ def main(out, questions, e11, facts, persona, deadline):
         delegated. Returns what the conversations left and the scripts of each."""
         if time.time() + sum(len(pcm) for pcm in pcms) / RATE + 10 * len(pcms) > deadline:
             result["rows"][name] = {"error": "left out: the deadline"}
-            return save()
+            save()
+            return None
         try:
             beside.prefill = prefill
+            for seconds in beside.seen.values():  # the slices of this row alone
+                seconds.clear()
             ends = ends or [[] for _ in pcms]
             found = []
             for k, (pcm, turn) in enumerate(zip(pcms, ends, strict=True)):
@@ -174,7 +186,12 @@ def main(out, questions, e11, facts, persona, deadline):
             written = [scripts(fed, turn, engine.tokens) for (_, _, fed), turn in zip(found, ends, strict=True)]
             times = [one for _, one, _ in found]
             every.extend(times if any(ends) else [])
-            numbered = numbers(times) | {"memory": core.run(colocate.memory)}
+            numbered = numbers(times) | {"memory": core.run(colocate.memory), "dead": sum(one["dead"] for one in times)}
+            numbered["slice_ms"] = {
+                kind: profile_step.spread([1000 * one for one in seconds]) | {"count": len(seconds)}
+                for kind, seconds in beside.seen.items()
+                if seconds
+            }
             if wanted is not None:
                 numbered["differs"] = profile_step.differences(wanted, [left for left, _, _ in found])
             flat = [one for rows in written for one in rows]
@@ -191,6 +208,7 @@ def main(out, questions, e11, facts, persona, deadline):
         except Exception as error:  # a row that fails does not end the job
             result["rows"][name] = {"error": f"{type(error).__name__}: {error}"[:600]}
             save()
+            return None
 
     try:
         result["position"] = core.run(same_position, engine)
@@ -238,9 +256,5 @@ def main(out, questions, e11, facts, persona, deadline):
     row("off", heard, head=False, wanted=wanted)
     row("unasked", heard, wanted=wanted)
     result["delegated"] = numbers(every) if every else None
-    seen = {kind: [1000 * one for one in seconds] for kind, seconds in beside.seen.items() if seconds}
-    result["slice_ms"] = {kind: profile_step.spread(ms) | {"count": len(ms)} for kind, ms in seen.items()}
-    beside.start(0)
-    result["budgets_end_ms"] = {kind: round(1000 * cost, 2) for kind, cost in beside.costs.items()}
     save()
     engine.close()

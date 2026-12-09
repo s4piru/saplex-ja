@@ -70,6 +70,28 @@ def converse(events, slices=2, room=1000, prefill=True, **head):
     return one, one.fed
 
 
+def test_the_kinds_are_timed_on_turns_of_noise_before_the_first_conversation():
+    clock, fed = [0.0], []
+    one = heads.Beside(Head(clock), fed.append, 24000)
+    assert set(one.costs.values()) == {0.0}
+    one.warm(np.zeros(heads.WINDOW * 1920, np.float32))
+    turns, most = heads.DRY
+    # Every length of the rest of a turn once, then each turn is a window that is heard and answered from a
+    # window more: 200 frames, four tokens. Nothing of the scripts before is fed.
+    lengths = [("answer", frames) for frames in range(1, heads.WINDOW + 1)]
+    assert one.head.did == lengths + [("listen", 100), ("answer", 200)] * turns
+    assert fed == [SCRIPT, 200, 201, 202, 203, CONFIRMED] * turns
+    # Only the turns are timed. A kind that the head did not show costs what the dearest does.
+    counts = {kind: len(seconds) for kind, seconds in one.seen.items()}
+    assert counts == {"mel": 0, "hear": 2 * turns, "read": 0, "step": 4 * turns, "part": 0, "feed": 6 * turns}
+    assert 0 < one.costs["hear"] and one.costs["mel"] == max(one.costs.values())
+    assert (one.turn, one.fed, one.jobs, one.room, one.dead) == (Turn(), [], [], 0, False)  # as a conversation starts
+    costs = dict(one.costs)
+    one.seen["hear"].extend([9.0] * 50)  # slow slices of a conversation
+    one.start(100)
+    assert one.costs == costs
+
+
 def scripts(fed):
     """The scripts among the positions `fed`: for each SCRIPT, the tokens behind it and whether CONFIRMED ends
     them. A token outside a script, or a CONFIRMED without one, fails."""

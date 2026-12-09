@@ -39,7 +39,7 @@ def test_a_conversation_gives_the_head_its_time_and_notes_what_the_mouth_was_fed
     class Headed(Engine):
         def __init__(self):
             super().__init__()
-            self.beside = types.SimpleNamespace(feed=lambda token: None, asked=False)
+            self.beside = types.SimpleNamespace(feed=lambda token: None, asked=False, dead=False)
             self.rested, self.asked = [], []
 
         def start(self, seed, deltas=None, head=True):
@@ -49,6 +49,7 @@ def test_a_conversation_gives_the_head_its_time_and_notes_what_the_mouth_was_fed
         def rest(self, seconds):
             self.rested.append(seconds)
             self.asked.append(self.beside.asked)
+            self.beside.dead = len(self.rested) == 6  # the head fails before the last frame
             if len(self.rested) in (3, 4):  # a position between the second frame and the third, and one more
                 self.beside.feed(len(self.rested))
 
@@ -59,7 +60,7 @@ def test_a_conversation_gives_the_head_its_time_and_notes_what_the_mouth_was_fed
     feed = engine.beside.feed
     left, times, fed = delegated.held(engine, np.zeros(6 * FRAME, np.float32), 3, asked={2}, head=False)
     assert engine.calls == [("start", 3, None, False)] and engine.beside.feed is feed
-    assert left["fed"] == [20, 20, 7, 20, 20, 7] and len(times["step"]) == len(times["late"]) == 6
+    assert left["fed"] == [20, 20, 7, 20, 20, 7] and len(times["step"]) == len(times["late"]) == 6 and times["dead"]
     assert all(0 <= late < 20 for late in times["late"]) and all(seconds <= 0.08 for seconds in engine.rested)
     assert engine.asked == [False, False, False, True, True, True]  # behind the step of frame 2
     assert [token for _, token in fed] == [3, 4]

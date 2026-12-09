@@ -37,6 +37,7 @@ SLOTS = 2048  # tokens that the cache of the head holds
 ROOM = 512  # of them that a turn may take: CAP frames of audio (13 tokens a second), the script, the text around
 WINDOW = 100  # frames of the mouth in a window of the head's ear: 8 s
 MOST = 40  # tokens of a script
+DRY = (50, 8)  # turns of noise that are timed before the first conversation, and the tokens of their scripts
 USER = "<|im_start|>user\n<|audio_start|>"  # before the audio of a turn
 ASK = "<|audio_end|><|im_end|>\n<|im_start|>assistant\n"  # behind it: the head writes next
 OVER = "<|im_end|>\n"  # behind what it wrote
@@ -338,18 +339,43 @@ class Beside:
     def __init__(self, head, feed, rate, prefill=True):
         self.head, self.feed, self.rate, self.prefill = head, feed, rate, prefill
         self.seen = {kind: deque(maxlen=1000) for kind in TIMED}  # the seconds of the last slices, by kind
+        self.costs = dict.fromkeys(TIMED, 0.0)  # what a slice of each kind may take: `warm` measures it
         self.jobs = []
         self.start(0)
 
     def start(self, room) -> None:
         """A new conversation: the head forgets the last one. `room` is how many positions the cache of the mouth
-        holds beside its frames. A slice may take what the slices so far took (`budgets`)."""
+        holds beside its frames."""
         self._stop()
         self.head.forget()
         self.turn, self.asked, self.dead, self.room = script.Turn(), False, False, room
         self.heard, self.fed, self.frame = [], [], 0
+
+    def warm(self, wave) -> None:
+        """Before the first conversation, on the window `wave` of noise: the rest of a turn is heard and read
+        once in every length that it can have, not timed (a length that is new is slow once); then the window
+        is heard, answered and fed as a turn, DRY times, and a slice of each kind may take what these took
+        (`budgets`). The costs stay as they are here: a slice that is slow in a conversation delays a step, and
+        does not keep its kind from ever starting again."""
+        turns, most = DRY
+        for frames in range(1, WINDOW + 1):
+            self.head.forget()
+            for _ in self._job(self.head.answer(wave[: frames * len(wave) // WINDOW], 1, self.rate)):
+                pass
+        for _ in range(turns):
+            self.head.forget()
+            del self.head.written[:]
+            self.head.done = False
+            self.room, self.turn = math.inf, script.Turn(frames=1, quiet=script.END, asked=True, script=True)
+            self.jobs = [
+                [self._job(job), None]
+                for job in (self.head.listen(wave, self.rate), self.head.answer(wave, most, self.rate))
+            ]
+            while self.turn.asked and (self.jobs or self.head.done) and not self.dead:
+                self.work(math.inf)
         costs = budgets({kind: seconds for kind, seconds in self.seen.items() if seconds})
-        self.costs = dict.fromkeys(TIMED, max(costs.values(), default=0.0)) | costs  # a kind not seen yet: the dearest
+        self.costs = dict.fromkeys(TIMED, max(costs.values(), default=0.0)) | costs  # a kind not seen: the dearest
+        self.start(0)
 
     def _stop(self):
         for job, _ in self.jobs:
@@ -428,8 +454,8 @@ class Beside:
 def beside(engine, persona, graph=True, prefill=True):
     """The head beside the open paper engine `engine` (`saplex.serve.engines.paper_ja.PaperJaEngine`), on the
     thread of its GPU: the head on its thinker with the system message `persona`, and the positions of text for
-    its mouth. A turn of noise is heard, answered and fed three times, so that every kind of slice has its cost
-    before the first conversation; the cache of the mouth is read again when one starts."""
+    its mouth. Turns of noise are heard, answered and fed, so that every kind of slice has its cost before the
+    first conversation (`Beside.warm`); the cache of the mouth is read again when one starts."""
     from transformers import WhisperFeatureExtractor
 
     from saplex.cloud import volume
@@ -438,12 +464,6 @@ def beside(engine, persona, graph=True, prefill=True):
     extractor = WhisperFeatureExtractor.from_pretrained(japanese.REPO, revision=volume.MODELS[japanese.REPO])
     head = Head(mouth.model._lm, japanese.tokenizer(), extractor, persona)
     head.open(graph)
-    rate = SAMPLE_RATE
-    one = Beside(head, position(mouth, graph), rate, prefill)
-    noise = np.random.default_rng(0).standard_normal(WINDOW * engine.frame_samples).astype(np.float32) / 8
-    for _ in range(3):
-        one.room, one.turn = math.inf, script.Turn(frames=1, quiet=script.END, asked=True, script=True)
-        one.jobs = [[one._job(head.listen(noise, rate)), None], [one._job(head.answer(noise, MOST, rate)), None]]
-        while one.turn.asked and (one.jobs or head.done) and not one.dead:
-            one.work(math.inf)
+    one = Beside(head, position(mouth, graph), SAMPLE_RATE, prefill)
+    one.warm(np.random.default_rng(0).standard_normal(WINDOW * engine.frame_samples).astype(np.float32) / 8)
     return one
