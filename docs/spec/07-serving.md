@@ -460,7 +460,7 @@ check, and not before the visitor presses start (see "Bot check" below).
 
 | State | The page |
 |---|---|
-| `available` | explains, asks for consent, then checks the microphone on the device: a level meter, and the start button once 0.5 s of the last 2 s of mic packets had a sample beyond ±256, the level that the relay takes for speech; after 5 s without that, a hint to come closer or to raise the input level. Nothing has left the device so far, and nothing but the files of the site has been loaded |
+| `available` | lists the notices, asks for consent, then checks the microphone on the device: a level meter, and the start button once 0.5 s of the last 2 s of mic packets had a sample beyond ±256, the level that the relay takes for speech; after 5 s without that, a hint to come closer or to raise the input level. Nothing has left the device so far, and nothing but the files of the site has been loaded |
 | `queued` | has a session that waits for the slot: it shows the position and asks admission every 2 s |
 | `starting` | has a session that holds the slot: the engine starts, then the page connects to the relay and says `hello`. Also while its POST has no answer yet (see "A POST without an answer") |
 | `conversation` | from `ready` on: it sends every mic packet as it is captured and plays the agent packets. It shows the engine and its revision, the time left (with a warning for the last 20 s), whether the agent speaks, the text of the agent and the strip of its tokens |
@@ -482,9 +482,13 @@ check, and not before the visitor presses start (see "Bot check" below).
   does a relay that has not closed the session 3 s after the deadline of `ready`: the page keeps that time itself, so
   that the microphone does not stay open when the relay hangs.
 - **A hidden tab** ends nothing: the page goes on asking, sending and playing.
+- **The text.** No explanation of the system: the owner's blog post gives it. Above the states, one line of usage
+  (headphones) and the link to the post, whose address is `BLOG` of `app.js` and whose text is in `index.html`;
+  while `BLOG` is empty the page shows no link.
 - **The head.** Where `HEAD` of `app.js` (next to `SERVER`) is true, the server offers the head ("The head's
-  switch") and the page shows a check box for it before the start button, off until the visitor turns it on, with
-  a notice. The start button disables it, and `hello` says what it was then. While `HEAD` is false, as in the
+  switch") and the page shows a check box for it before the start button, with its label alone; it is on or off at
+  first as `HEAD_ON` says, a setting decided at M7-D5 (off until then). The start button disables it, and `hello`
+  says what it was then. While `HEAD` is false, as in the
   repository, the page shows no choice and every `hello` says `head: false`.
 - **Bot check.** The bot check of a deployment is Turnstile of Cloudflare, and `bot` of the POST is the token of its
   widget. `SITE_KEY` of `app.js`, next to `SERVER`, is the site key of the widget that the owner makes for the host

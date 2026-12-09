@@ -85,7 +85,19 @@ test("the choice of the head comes before the start button, off, and only the sc
   const available = section("available");
   const choice = available.indexOf('<div id="choice" hidden>');
   assert.ok(choice > 0 && choice < available.indexOf('id="start"'));
-  assert.match(available, /<input type="checkbox" id="head" autocomplete="off" \/>/); // not `checked`: off
+  assert.match(available, /<input type="checkbox" id="head" autocomplete="off" \/>/); // not `checked`: app.js sets it
+  // The owner's label alone, with no description (2026-12-10).
+  const box = available.slice(choice).split("</div>")[0];
+  assert.deepEqual(all(box, />\s*([^<>]*\S)\s*</g), ["じっくり答えるモード（試験中）"]);
+  assert.match(APP, /^const HEAD_ON = false;$/m); // off until M7-D5 decides
+});
+
+test("before the start button, the owner's line of usage, then the link to the blog post, empty until it has an address", () => {
+  const [top] = PAGE.split('<section data-state="available"');
+  const usage = "ヘッドホンをお使いください（スピーカーだと自分の声を拾って止まることがあります）";
+  assert.ok(top.includes(`<p>${usage}</p>`)); // the owner's words, character for character
+  assert.ok(top.includes('<a id="blog" hidden></a>')); // no text and no address yet: the owner gives both
+  assert.match(APP, /^const BLOG = "";$/m);
 });
 
 test("the text for visitors is Japanese and all of it is in index.html: the scripts are ASCII", () => {
