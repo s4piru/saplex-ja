@@ -275,6 +275,25 @@ def test_the_turns_of_the_user_are_clips_of_stage_1a_with_the_line_before_each_a
         script.user_turns([("M/audio", "M/text")])
 
 
+def test_the_loaders_fail_when_a_record_of_train_has_a_held_out_voice(script, tmp_path, monkeypatch):
+    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
+    (tmp_path / "M/run/shards").mkdir(parents=True)
+    (tmp_path / "M/run/shards/000000.tar").touch()
+    who, fed = [("train", "u000"), ("dev", "u183")], np.array([SPEC.pad, SPEC.se, SPEC.pad])
+    monkeypatch.setattr(
+        script,
+        "read_shard",
+        lambda shard: [{"meta": SimpleNamespace(split=split, user_voice=voice), "fed": fed} for split, voice in who],
+    )
+    assert [one["meta"].user_voice for one in script.single_turns(["M/run"], "dev")] == ["u183"]
+    assert [one["meta"].user_voice for one in script.dialogues(["M/run"], "train")] == ["u000"]
+    who.append(("train", "u190"))  # a sealed voice in a record of train
+    assert len(script.dialogues(["M/run"], "dev")) == 1
+    for load in (script.dialogues, script.single_turns):
+        with pytest.raises(ValueError, match="held-out voices in training data: u190"):
+            load(["M/run"], "train")
+
+
 def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_overfit(script, tmp_path, monkeypatch):
     records, commits = [turn(index) for index in range(40)], []
     settings, late = SETTINGS | {"steps": 5}, time.time() + 600

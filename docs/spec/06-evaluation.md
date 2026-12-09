@@ -144,3 +144,15 @@ Baselines on the same harness: LLM-jp-Moshi-v1 (required), Haru-4B (optional), t
 Initial targets: E3 TOR >= 0.95 and median audible latency <= 1.0 s; E1 TOR <= 0.30 synthetic, <= 0.40
 recorded; E4 stopped >= 0.90 with median stop latency <= 1.0 s; E5 >= 0.50; E7 B/A >= 0.85; E8 kana CER <= 0.08.
 The paper's English values are context only (different metrics and units); see `design-plan.md` section 8.2.
+
+## Stored sets (task M7-A1)
+
+The evaluation sets are stored (index.json and clips/, mono 24 kHz WAV) on the volume of the runs, below
+`M7-A1/sets/<kind>-<group>`: `kind` is e11, facts, e4 or e2, `group` is `dev-voices`, `sealed-voices` or `ojt-dev`,
+`ojt-sealed`. The texts are `configs/eval/{questions,facts_v2,long_questions,monologues}.json`, each with `dev` and
+`sealed`; the two never share a text, a voice or a fact. Dev sets decide during the plan, sealed sets are used only
+at gates 3 and 4 (building one is allowed, scoring on it is not). `scripts/build_sets.py` builds them: designed
+voices through the synthesis and recognizer gates of the training data (a clip that states a fact must be heard to
+state it), Open JTalk through pyopenjtalk. A fact is right when the agent's text has one accepted spelling after
+`saplex.text.canon.fold`; numbers and times list a kanji and a digit form. `saplex.eval.factsets.overlap` says what a
+training text shares with fact test v2 (a name, a number set or a template).

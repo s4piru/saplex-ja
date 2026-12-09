@@ -257,6 +257,14 @@ def test_build_makes_a_record_of_every_dialogue_with_an_exchange(tmp_path):
     assert records.judged(made, items) == {"late": [0, 3], "set": ["1 of 3 utterances rejected (all), above 5%"]}
 
 
+def test_a_build_fails_when_a_record_of_train_has_a_held_out_voice(tmp_path, monkeypatch):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    alone = {"0185": ("u185", [row for row in dialogues["0001"][1] if row["role"] == "agent"])}
+    monkeypatch.setattr(records, "split", lambda name: "train")  # a build that takes the split from elsewhere
+    with pytest.raises(ValueError, match="held-out voices in training data: u185"):
+        records.build(alone, "a000", found, words, spans, read, CFG, SPEC, stream, lambda *pcm: b"", {}, TOKENS)
+
+
 def test_build_names_a_record_after_its_stage_and_takes_its_split_from_the_user_voice(tmp_path):
     _, _, dialogues, found, words, spans = run(tmp_path)
     alone = {"0185": ("u185", [row for row in dialogues["0001"][1] if row["role"] == "agent"])}

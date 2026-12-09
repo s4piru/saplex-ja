@@ -70,13 +70,14 @@ import modal
 import tomllib
 
 from saplex.cloud import commonvoice, japanese, reazon, volume
-from saplex.datagen import encode
+from saplex.datagen import encode, heldout
 from saplex.datagen.shards import read_shard
 from saplex.datagen.user_side import refuse
 from saplex.stream import IGNORE, Spec
 from saplex.text.cer import cer
 
 ROOT = Path(__file__).resolve().parents[1]
+HELD = ROOT / "configs" / "eval" / "heldout.json"  # the rules of the leak check, where the package looks for them
 TASK = os.environ.get("SAPLEX_TASK", "M2-05")
 SPEC = Spec.from_first_id()
 EAR = ("Transcribe the speech to text.\nSpeech:", "\nText:")  # around the audio of stage 1a
@@ -104,12 +105,14 @@ image = (
     .env(env)
     .add_local_python_source("saplex")
     .add_local_file(ROOT / "locks" / "models.json", "/root/locks/models.json")
+    .add_local_file(HELD, "/configs/eval/heldout.json")
 )
 codec = (
     base.uv_pip_install("torch==2.8.0", "moshi==0.2.13", "soundfile==0.14.0", "soxr==1.2.0")
     .env(env)
     .add_local_python_source("saplex")
     .add_local_file(ROOT / "locks" / "models.json", "/root/locks/models.json")
+    .add_local_file(HELD, "/configs/eval/heldout.json")
 )
 app = modal.App("saplex-train-thinker", image=image, tags={"task": TASK})
 HOST = {
@@ -192,9 +195,13 @@ def window_folders(named) -> list[Path]:
 
 
 def dialogues(folders, split) -> list:
-    """The records of the split `split` in the shards of `folders` on the volume of the runs."""
+    """The records of the split `split` in the shards of `folders` on the volume of the runs. Records of `train`
+    in a held-out voice raise (`saplex.datagen.heldout`)."""
     shards = [shard for folder in folders for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar"))]
-    return [one for shard in shards for one in read_shard(shard) if one["meta"].split == split]
+    found = [one for shard in shards for one in read_shard(shard) if one["meta"].split == split]
+    if split == "train":
+        heldout.check(one["meta"].user_voice for one in found)
+    return found
 
 
 def user_turns(pairs) -> tuple[list[str], list]:
