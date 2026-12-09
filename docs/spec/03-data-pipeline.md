@@ -241,7 +241,7 @@ As built (decision 0058): the text side plans, the audio side cuts, in `saplex.d
    the records of M7-A4, composed again from the clips of M4-01: `SAPLEX_SOURCE=M4-01` and `--resume` with the
    runs of all tries). An overlap under 0.4 s is not kept: the SS is no earlier than 2 frames behind the frame in
    which the user starts and the clip ends LEAD frames behind the SS, so the two speak together for more than
-   0.32 s, and the agent says up to two tokens behind `c` (`docs/reports/M7-A4-barge-in.md`).
+   0.32 s, and the agent may say a token behind `c` (`docs/reports/M7-A4-barge-in.md`, decision 0078).
 4. **Cut** (`barge_in.cut`). `rows, kept_tokens, ss_frame = cut_for_barge_in(rows, u0_f, c_f, spec)` with
    `c_f = round(c / 0.08) - LEAD`; the agent's clip ends at `(ss_frame + LEAD) x 0.08` in a fade of 30 ms. A
    token is heard if the sound behind it starts no later than the clip ends (half a frame is allowed for the
