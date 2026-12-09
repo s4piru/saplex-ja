@@ -231,6 +231,17 @@ the end of the conversation. `start(seed, deltas)` runs a conversation on other 
 (the profile's), `"bare"` (without their LoRA) or the file of a checkpoint of the trainer; they are copied in place
 by the authors' `swap_deltas` (about 20 ms once read, 0.4 s the first time), the compiled graph stays.
 
+The head (`saplex.serve.engines.head`; measured in M7-A6, the relay does not call it yet) is the same thinker
+without its LoRA, behind the thinker's own offline ear, writing an answer to a user's turn. It has no weights of
+its own: `twin` is the thinker's tree again with the frozen layers in the place of the LoRA wrappers, and `Head`
+keeps a cache (2,048 tokens, the persona read once) and a compiled token step on it. `Head.answer(wave)` is a
+generator that names each slice before doing it: `mel` (the features, on the host), `hear` (one 8 s window of the
+ear), `read` (12 layers over the turn), `step` (one token); closing it stops the answer. `fill(job, kind, due,
+costs)` runs slices on the mouth's GPU thread between two steps and starts one only if its budget ends before the
+next step is due (`budgets`: 1.25 times the 99th percentile measured). The mouth's outputs do not change, its step
+p99 stays under 56 ms, and the head writes 12 to 24 tokens/s (`docs/reports/M7-A6-co-location.md`,
+`docs/decisions/0100-the-head-in-slices-on-the-mouths-thread.md`).
+
 ## Wire protocol v1 (browser <-> relay)
 
 - Binary audio: 16-byte little-endian header `<BBHIQ` = `version=1, kind (1 mic, 2 agent), flags=0, seq,
