@@ -43,19 +43,22 @@ Second less first in points with the 95% interval (paired bootstrap over the cli
   the fairer test, and its layers were used (0.35 to 0.43 of the sum) without clearing the bar.
 - **Facts lost against the start.** A: 7 (二匹), 9 (二十分) at 400, the same and 2 (五階) at 800, all number facts;
   it gains 10 (三枚). B: 9, 16 (田中), 23 (パリ), then 1, 2, 9. D: 1, 2, 9, then 2, 9, 16; it gains 5, 6, 10, 28,
-  then 6, 10, 28. A fact counts when the written text contains it.
+  then 6, 10, 28. A fact counts when the written text has one of its spellings, katakana as hiragana (`sets.right`).
 
 ## The full B2 run (`M7-B2/20261209T083402Z`, the ear as A), same measurement
 
 | Updates | cer-common-voice-dev | cer-jchat-dev | Facts | NLL (last 2,000) | Less the start: cer-common-voice-dev | cer-jchat-dev | Less A at 800: cer-common-voice-dev |
 |---|---|---|---|---|---|---|---|
-| 4,000 | 58.7 | 67.1 | 21 | 1.527 | −7.3 [−18.2, +0.5] | −19.5 [−27.9, −11.1] | +0.1 [−3.3, +3.7] |
-| 8,000 | 60.6 | 59.2 | 25 | 1.450 | −5.4 [−17.8, +5.4] | −27.4 [−35.1, −20.4] | +2.0 [−4.1, +10.0] |
+| 4,000 | 58.7 | 67.1 | 22 | 1.527 | −7.3 [−18.2, +0.5] | −19.5 [−27.9, −11.1] | +0.1 [−3.3, +3.7] |
+| 8,000 | 60.6 | 59.2 | 26 | 1.450 | −5.4 [−17.8, +5.4] | −27.4 [−35.1, −20.4] | +2.0 [−4.1, +10.0] |
 | **12,000** | **58.0** | 57.5 | 21 | 1.409 | −8.0 [−20.3, +2.8] | −29.2 [−36.6, −22.3] | −0.6 [−6.9, +7.4] |
 | 16,000, the end | 58.8 | 59.3 | 25 | 1.360 | −7.2 [−20.5, +5.6] | −27.3 [−35.0, −20.0] | +0.2 [−7.5, +10.7] |
 
 cer-common-voice-dev stands where A stood after 800 updates, cer-jchat-dev from 8,000 on (16,000 less 12,000: +0.8
 [−8.0, +11.2] and +1.9 [−2.8, +7.2]); the run at 12,000 is the lowest of every Mimi ear measured.
+
+The cer-jchat-dev intervals treat the clips as independent; neighbouring clips are dependent, and blocks of 10 clips
+widen them by about 1.2 to 1.4 times (16,000 less 12,000: [−3.8, +9.9]); no interval changes side.
 
 - Rows per clip (`ids`, `rows`, `answers`): `measure-<step>.json` in the folder of each run above, the start in
   `M4-03/20261208T005124Z/measure.json`; written and read by `scripts/measure_ear.py` (`measure`, `table`).
