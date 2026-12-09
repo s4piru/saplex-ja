@@ -289,12 +289,18 @@ padding of `ear.causal`: the same mel frames.
   not hold is left out and noted; `checkpoint.pt` every `--every` updates, taken up by `--run <run id>` (the LoRA's
   start and the dropout of a step are drawn from the seed: the run that goes on is the run that never stopped);
   `dev.jsonl` has the distance on training windows and on windows of the held-out parts of `dev`.
+- With `--read <corpus> --share s` the run also draws on the read-speech windows below `read_windows.ROOT/<corpus>`
+  (`saplex.cloud.ear.read`: a clip of the corpus's `held.json` ends the job): each source is drawn with the seed to
+  its share of the hours (J-CHAT 1 - s), and the hours are fewer when a source has too few for its share
+  (`ear.windows`). `--start <task>/<run>/model.pt` starts from a trained student instead of a new one (M7-B8:
+  ReazonSpeech 0.75 from the base student).
 - `scripts/streaming_ear.py::measure --model <task>/<run>/model.pt` (one H200): the frozen thinker, no LoRA, hears
   stored sets and the fact probe through its own encoder, through the student before training and through the
   trained one, with the runners of the native mode (`saplex.eval.native`). `scripts/streaming_ear.py::table --run
   <run id> --arm <measure file of measure_ear.py>` (a CPU) pairs the kept rows clip by clip (`saplex.cloud.ear.gap`,
-  `paired.cer_shift`): every student less the offline encoder and less the arm of the Mimi ear, refused unless the
-  clips are the same in the same order. `scripts/profile_step.py` times the engine's step with the student in it
+  `paired.cer_shift`): every student less the offline encoder, less the arm of the Mimi ear and, with `--other
+  <task>/<run id>`, less the student `after` of another measure run, refused unless the clips are the same in the
+  same order. `scripts/profile_step.py` times the engine's step with the student in it
   (variants with `ear`): the offline encoder's weights in bf16, which is a student with its LoRA folded into the
   weights (the folding is not written).
 - Tests (CPU, a tiny random encoder): the steps give what all steps at once give; one chunk over the whole input
