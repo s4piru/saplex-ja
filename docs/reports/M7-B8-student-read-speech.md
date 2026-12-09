@@ -13,19 +13,18 @@ not higher.
 | Memory | longest batch with backward and AdamW 11.0 GiB, peak 11.05 GiB of 44.4; no batch skipped |
 | Distance train / dev (base at 30,000: 0.362 / 0.363) | 1,000: 0.364 / 0.364; 5,000: 0.362 / 0.363; 10,000: 0.360 / 0.363 |
 
-## Measure (`streaming_ear.py::measure --model`, one H200 each, mel of a stream; table `--other M7-B5/20261209T151016Z`)
-| File | run | CER cv-dev | less base [95%] | CER jchat-dev | facts of 51 | probe of 28 | cost |
-|---|---|---|---|---|---|---|---|
-| base (30,000, J-CHAT) | `M7-B5/20261209T151016Z` | 19.8% | | 29.7% (270 clips) | 28 | 22 | |
-| 5,000 | `M7-B8/m5k-20261209T202516Z` | 21.6% | +1.7 [-0.9, +5.1] | 31.2% (268) | 31 | 24 | $0.97 |
-| 10,000 | `M7-B8/m10k-20261209T202521Z` | 23.0% | +3.1 [0.0, +7.1] | 29.4% (268) | 26 | 25 | $0.95 |
+## Measure (`streaming_ear.py::measure --model`, one H200 each, mel of a stream; `::shift --against M7-B5/20261209T151016Z/after`, rule-2 references)
+| File (rows) | cv-dev plain / capped | less base, plain [95%] | capped [95%] | jchat-dev plain / capped | less base, plain [95%] | capped [95%] | facts / 51 | probe / 28 | cost |
+|---|---|---|---|---|---|---|---|---|---|
+| base `M7-B5/20261209T151016Z/after` | 19.84 / 19.23 | | | 28.52 / 22.28 | | | 28 | 22 | |
+| 5,000 `M7-B8/m5k-20261209T202516Z/after` | 21.59 / 21.07 | +1.74 [-0.88, +5.13] | +1.85 [-0.72, +5.23] | 31.19 / 23.14 | +2.66 [+0.51, +5.23] | +0.86 [-0.09, +1.95] | 31 | 24 | $0.97 |
+| 10,000 `M7-B8/m10k-20261209T202521Z/after` | 22.96 / 21.66 | +3.11 [+0.04, +7.08] | +2.43 [-0.14, +5.80] | 29.41 / 22.77 | +0.88 [-0.73, +2.83] | +0.48 [-0.37, +1.26] | 26 | 25 | $0.95 |
 
-- Offline encoder in both runs: cv-dev 12.9%, jchat-dev 28.9% (268 clips; 30.1% on the 270 of the base run), facts 39, probe 27.
-- cer-jchat-dev on the volume had changed to 268 items when these runs read it (the rule-2 rebuild): not paired here;
-  the lead re-scores it from the stored transcripts (`<run>/<ear>/cer-jchat-dev.json`).
+- CER in %; offline encoder in both runs: cv-dev 12.9, facts 39, probe 27. jchat-dev bootstrap over dialogues.
 
 ## Result
-By the cv-dev half alone, which is unchanged, **no file passes**: both are higher than the base on cv-dev, neither
-interval lies below zero. The cer-jchat-dev half is left to the lead's re-scoring and cannot change this. The base stays
-`M7-B5/20261209T122543Z/model.pt`; no code for packs that name their base; 1b starts from `M7-B6/20261209T163937Z`.
-Cost of M7-B8: $3.29 at list price (+ tables, cents); M7-B7 windows $0.04.
+Rule (the lead's, fixed before scoring): pass = cv-dev lower with the plain interval wholly below zero, and jchat-dev
+not worse (worse = plain and capped intervals both wholly above zero). **No file passes**: both are higher on cv-dev
+(neither is worse on jchat-dev by this rule). The base stays `M7-B5/20261209T122543Z/model.pt` (decision 0105); no
+code for packs that name their base; 1b starts from where the lead's M7-B11 decision puts it. No third run.
+Cost of M7-B8: $3.29 at list price (+ tables and shifts, cents); M7-B7 windows $0.04.
