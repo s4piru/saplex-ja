@@ -100,6 +100,25 @@ def test_a_batch_gives_every_conversation_the_placeholders_of_its_own_clips(thin
         native.write("lm", tok, "ex", {}, "役", [(["ab", "c"], ["<|audio_pad|>"])])
 
 
+def test_the_items_of_a_set_are_held_up_to_the_checked_clip_with_every_clip_prepared(tmp_path, thinker):
+    folder = stored(tmp_path / "facts", "facts", [item("a", ["七個です", "何個", "後"], 1)])
+    items = native.read(folder, 0)["items"]
+    heard = []
+
+    def reply(talks):
+        heard.append([clips for clips, _ in talks])
+        return ["七個"] * len(talks)
+
+    found = native.held(folder, "facts", items, reply, None, 8, lambda clip: f"<{clip}>")
+    assert found["right"] == 1 and heard == [
+        [["<七個です>"]],
+        [["<七個です>", "<何個>"]],
+    ]  # not the clip behind the check
+    cer = stored(tmp_path / "cer", "cer", [item("b", ["七つ"], 0)])
+    found = native.held(cer, "cer", native.read(cer, 0)["items"], None, lambda clips: clips, 8)
+    assert found["rows"][0]["heard"] == "七つ" and found["cer"] == 0
+
+
 def test_a_reply_is_right_when_it_has_one_spelling_of_the_fact_in_any_width():
     assert sets.right("りんごは７個です。", ["七個", "7個"])
     assert sets.right("ﾐﾙｸですね。", ["ミルク"]) and sets.right("はい、三時半です。", ["3時半", "三時半"])

@@ -1,0 +1,104 @@
+"""Tests of `saplex.cloud.ear` that need no torch: the windows a run trains on, the watched ones, two ears compared."""
+
+import json
+
+import numpy as np
+import pytest
+
+from saplex.cloud import ear, jchat
+
+
+def part(folder, lengths, shows=("show",)):
+    """A stored part of J-CHAT with windows of `lengths` frames."""
+    folder.mkdir(parents=True)
+    np.savez(folder / "train.npz", codes=np.zeros((sum(lengths), 8), np.int16), ends=np.cumsum(lengths))
+    (folder / "meta.json").write_text(json.dumps({"shows": list(shows)}), encoding="utf-8")
+
+
+def test_the_windows_of_a_run_are_drawn_over_the_training_parts_up_to_the_hours(tmp_path, monkeypatch):
+    monkeypatch.setattr(jchat, "ROOT", str(tmp_path))
+    part(tmp_path / "windows" / "podcast-00000", [100, 200, 300])
+    part(tmp_path / "windows" / "youtube-00000", [400, 50])
+    names = ["podcast-00000", "youtube-00000"]
+    found = ear.windows(names, 1.0, 0)
+    one, two = str(tmp_path / "windows" / "podcast-00000" / "audio.flac"), str(tmp_path / "windows" / "youtube-00000")
+    assert sorted(found) == [
+        (one, 0, 128000),
+        (one, 128000, 384000),
+        (one, 384000, 768000),
+        (two + "/audio.flac", 0, 512000),
+        (two + "/audio.flac", 512000, 576000),
+    ]
+    assert ear.windows(names, 1.0, 0) == found and ear.windows(names, 1.0, 1) != found  # an order of the seed
+    few = ear.windows(names, 40 / 3600, 0)  # 40 s: windows until they are reached
+    seconds = [(last - first) / 16000 for _, first, last in few]
+    assert few == found[: len(few)] and sum(seconds) >= 40 > sum(seconds[:-1])
+
+
+def test_a_held_out_part_or_show_ends_the_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(jchat, "ROOT", str(tmp_path))
+    part(tmp_path / "windows" / "podcast-00018", [100])  # a part of the split dev in configs/eval/heldout.json
+    sealed = next(name for name in map(str, range(1000)) if jchat.held(name) == "sealed")
+    part(tmp_path / "windows" / "podcast-00001", [100], shows=["show", sealed])
+    part(tmp_path / "heldout" / "dev" / "youtube-00009", [100])
+    with pytest.raises(ValueError, match="held-out parts in training data: podcast-00018"):
+        ear.windows(["podcast-00018"], 1.0, 0)
+    with pytest.raises(ValueError, match="the part podcast-00001 has 1 held-out shows"):
+        ear.windows(["podcast-00001"], 1.0, 0)
+    with pytest.raises(ValueError, match="held-out J-CHAT parts named for training: youtube-00009"):
+        ear.windows(["youtube-00009"], 1.0, 0)
+
+
+def test_the_watched_windows_are_spread_over_the_held_out_parts_of_dev(tmp_path):
+    part(tmp_path / "heldout" / "dev" / "podcast-00018", [10] * 40)
+    part(tmp_path / "heldout" / "dev" / "youtube-00341", [20] * 53)
+    part(tmp_path / "heldout" / "sealed" / "podcast-00736", [10] * 40)
+    part(tmp_path / "windows" / "podcast-00000", [10] * 40)
+    found = ear.watched(tmp_path)
+    assert len(found) == ear.WATCHED and len(set(found)) == ear.WATCHED
+    assert {file.split("/")[-3:-1] == ["dev", name] for file, _, _ in found for name in [file.split("/")[-2]]} == {True}
+    assert found[0] == (str(tmp_path / "heldout/dev/podcast-00018/audio.flac"), 0, 12800)
+    assert found[-1] == (str(tmp_path / "heldout/dev/youtube-00341/audio.flac"), 52 * 25600, 53 * 25600)
+
+
+TEXT = "あいうえおかきくけこ"
+
+
+def measured(tmp_path):
+    """A set index of 30 clips, and a measure run that heard it through three ears, as `native.heard` keeps them."""
+    index = {"items": [{"id": f"c{k}", "clips": [{"file": f"clips/c{k}-0.wav", "text": TEXT}]} for k in range(30)]}
+    wrong = {"offline": lambda k: 0, "before": lambda k: 5, "after": lambda k: k % 3}
+    for name, count in wrong.items():
+        rows = [
+            {"id": f"c{k}", "errors": count(k), "reference_chars": 10, "heard": TEXT[count(k) :]} for k in range(30)
+        ]
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "cer-a.json").write_text(json.dumps({"cer": 0.0, "rows": rows}), encoding="utf-8")
+    return index, rows
+
+
+def test_the_gap_of_an_ear_is_paired_with_the_clips_of_another_ear_or_of_an_arm(tmp_path):
+    index, rows = measured(tmp_path)
+    offline = json.loads((tmp_path / "offline" / "cer-a.json").read_text(encoding="utf-8"))["rows"]
+    found = ear.gap(index, rows, offline)
+    assert found["first"] == 0 and found["second"] == found["diff"] == pytest.approx(0.1)
+    assert 0.05 < found["low"] < 0.1 < found["high"] < 0.15
+    arm = {"ids": {"cer-a": [f"c{k}-0" for k in range(30)]}, "rows": {"cer-a": [[TEXT, TEXT[5:]]] * 30}}
+    found = ear.gap(index, rows, arm["rows"]["cer-a"], arm["ids"]["cer-a"])  # as `measure_ear.py` writes an arm
+    assert found["first"] == 0.5 and found["second"] == pytest.approx(0.1)
+    assert -0.45 < found["low"] < -0.4 < found["high"] < -0.35  # the ear less the arm
+    with pytest.raises(ValueError, match="rows are not those of the items"):
+        ear.gap(index, rows[::-1], offline)
+    with pytest.raises(ValueError, match="rows are not those of the items"):
+        ear.gap(index, rows, offline[1:])
+    with pytest.raises(ValueError, match="rows are not those of the items"):
+        ear.gap(index, rows[:-1], arm["rows"]["cer-a"], arm["ids"]["cer-a"])
+    with pytest.raises(ValueError, match="arm is not measured on the clips"):
+        ear.gap(index, rows, arm["rows"]["cer-a"], arm["ids"]["cer-a"][::-1])
+    table = ear.table(tmp_path, {"cer-a": index, "cer-b": index}, arm)  # no ear heard cer-b
+    assert list(table) == ["cer-a: after less offline", "cer-a: after less the arm"] + [
+        "cer-a: before less offline",
+        "cer-a: before less the arm",
+    ]
+    assert table["cer-a: after less the arm"] == found and table["cer-a: before less the arm"]["diff"] == 0
+    assert list(ear.table(tmp_path, {"cer-a": index})) == ["cer-a: after less offline", "cer-a: before less offline"]

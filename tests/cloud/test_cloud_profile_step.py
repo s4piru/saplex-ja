@@ -208,6 +208,50 @@ def test_a_variant_is_prepared_by_its_switches_and_a_dry_conversation():
     )
 
 
+class Codes:  # in the place of a tensor of codes
+    def __init__(self, frame):
+        self.frame = frame
+
+    def clone(self):
+        return ("codes", *self.frame)
+
+
+def test_a_variant_with_the_ear_hears_every_frame_and_keeps_the_codes_of_mimi(monkeypatch, gpu):
+    heard, encoded = [], []
+    torch = sys.modules["torch"]
+    torch.zeros = lambda size, device: ("silence", size, device)
+    torch.from_numpy = lambda frame: types.SimpleNamespace(to=lambda device: (float(frame[0]), device))
+    monkeypatch.setattr(profile_step, "hearing", lambda device: heard.append)
+    engine = Engine()
+    core = engine._engine
+    core.device, core.run = "cuda", lambda call: call()
+
+    class Mimi:  # the encoder of the engine: `encode` is of its class
+        def encode(self, frame):
+            encoded.append(float(frame[0]))
+            return Codes((float(frame[0]), len(encoded) - 1))
+
+    core.encoder = Mimi()
+    known, calls = {}, profile_step.Counter()
+    alone = profile_step.prepare(engine, {"name": "both", "ear": "both"}, known, calls)
+    assert len(alone) == 500 and heard == [("silence", FRAME, "cuda")] * 520 and len(gpu) == 1040
+    one, two = np.full(FRAME, 1, np.float32), np.full(FRAME, 2, np.float32)
+    first = [core.encoder.encode(frame) for frame in (one, two, one)]
+    assert first == [("codes", 1.0, 0), ("codes", 2.0, 1), ("codes", 1.0, 2)]  # by the frames before, as Mimi's are
+    assert heard[520:] == [(1.0, "cuda"), (2.0, "cuda"), (1.0, "cuda")] and calls == {"mimi": 3}
+    calls = profile_step.Counter()
+    profile_step.prepare(engine, {"name": "student", "ear": "alone"}, known, calls)
+    assert [core.encoder.encode(frame) for frame in (one, two, one)] == first  # the same frames in the same order
+    assert len(encoded) == 3 and calls == {"kept": 3} and len(heard) == 2 * 520 + 6
+    with pytest.raises(ValueError, match="the frame 3 is not the one that Mimi heard"):
+        core.encoder.encode(one)
+    calls = profile_step.Counter()
+    profile_step.prepare(engine, {"name": "student", "ear": "alone"}, known, calls)
+    with pytest.raises(ValueError, match="the frame 0 is not the one that Mimi heard"):
+        core.encoder.encode(two)
+    assert profile_step.prepare(engine, {"name": "ours"}) is None and "encode" not in vars(core.encoder)
+
+
 def test_swaps_time_every_start_and_compare_the_tokens(gpu):
     engine = Engine()
     found = profile_step.swaps(engine, np.zeros(profile_step.SWAPPED * FRAME, np.float32))
@@ -237,11 +281,20 @@ def test_main_holds_the_conversations_of_every_variant_and_writes_what_they_left
     monkeypatch.setattr(profile_step, "watching", readings)
     monkeypatch.setattr(profile_step, "waits", lambda engine: {"sleep": lambda due: None})
     variants = [{"name": "theirs", "ours": [], "paced": 1}, {"name": "ours", "modes": ["unpaced"]}]
+    variants.append({"name": "student", "ear": "alone", "modes": []})
+
+    def heard(core, alone, known, calls):
+        calls["kept"] = 5
+        return "encode", [4.0, 6.0]
+
+    monkeypatch.setattr(profile_step, "heard", heard)
     profile_step.main(tmp_path, variants, "/runs/M6-06/inputs/ojt", 2, 3.0, True)
     (engine,) = made
     assert engine.calls[0] == ("open", "profile_ja_live.yaml") and engine.calls[-1] == "close"
     result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
-    assert result["frames"] == 37 and [row["name"] for row in result["variants"]] == ["theirs", "ours"]
+    assert result["frames"] == 37 and [row["name"] for row in result["variants"]] == ["theirs", "ours", "student"]
+    student = result["variants"].pop()
+    assert student["ear"]["kept"] == 5 and student["ear"]["step"]["p50"] == 5.0 and "ear" not in result["variants"][0]
     theirs, ours = (row["modes"] for row in result["variants"])
     assert list(theirs) == ["unpaced", "sleep"] and theirs["unpaced"]["differs"] == theirs["sleep"]["differs"] == []
     # The stand-in sounds otherwise with other parts: the sound of both conversations differs, and nothing else.

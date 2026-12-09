@@ -9,24 +9,26 @@ import functools
 import numpy as np
 import torch
 
-from saplex.model import thinker
+from saplex.model import ear, thinker
 from saplex.stream import IGNORE
 from saplex.train import duplex_data, duplex_loss, loop, thinker_data, thinker_loss
 
 BETAS, CLIP = (0.9, 0.95), 1.0
 CLOSE = 1e-3  # of the largest hidden value: what a position may differ by when only later inputs changed
+LOUD = 100.0  # of the samples that the causality check draws: a frame that heard a few of them is another frame
 
 
 def optimizer(model, stage, rates):
     """The parameters that stage `stage` trains, by name, and AdamW over exactly these: one group for each group
-    of the stage (`thinker.STAGES`) at its learning rate in `rates`. ValueError unless `rates` names these groups
+    of the stage (`thinker.stages`) at its learning rate in `rates`. ValueError unless `rates` names these groups
     and no other."""
-    if set(rates) != set(thinker.STAGES[stage]):
-        raise ValueError(f"stage {stage} trains {sorted(thinker.STAGES[stage])}, the rates are for {sorted(rates)}")
+    trained, dense = thinker.stages(model)[stage], thinker.groups(model)
+    if set(rates) != set(trained):
+        raise ValueError(f"stage {stage} trains {sorted(trained)}, the rates are for {sorted(rates)}")
     named = thinker.set_stage(model, stage)
-    groups = {group: [] for group in thinker.STAGES[stage]}
+    groups = {group: [] for group in trained}
     for name, parameter in named.items():
-        group = "lora" if thinker.is_lora(name) else next(g for g, names in thinker.GROUPS.items() if name in names)
+        group = "lora" if thinker.is_lora(name) else next(g for g, names in dense.items() if name in names)
         groups[group].append(parameter)
     groups = [{"params": parameters, "lr": rates[group]} for group, parameters in groups.items()]
     adam = torch.optim.AdamW(groups, betas=BETAS, weight_decay=0)
@@ -57,21 +59,32 @@ def hidden(model, batch):
 
 def check_causal(model, batch, seed):
     """RuntimeError if a position of `model` sees what comes after it: the inputs of `batch` are drawn anew from
-    a position on, drawn with `seed`, and the hidden states before it may not change. Without dropout, without a
-    gradient."""
+    a position on, drawn with `seed`, and the hidden states before it may not change. Through the streaming ear a
+    frame of audio stays one, and the samples of every frame from that position on are drawn anew, LOUD: a frame
+    before it may have heard none of them, so the vectors of the ear before the position may not change either
+    (the hidden states show little of one vector). Without dropout, without a gradient."""
     rng = np.random.default_rng(seed)
     length = batch["ids"].shape[1]
     cut = int(rng.integers(1, length))
     other = {name: np.array(batch[name]) for name in ("ids", "codes", "audio")}
     other["ids"][:, cut:] = rng.integers(model.first, size=(len(other["ids"]), length - cut))
-    other["codes"][:, cut:] = rng.integers(thinker.CARD, size=other["codes"][:, cut:].shape)
-    other["audio"][:, cut:] = ~other["audio"][:, cut:]
+    reads = [hidden]
+    if model.ear is None:
+        other["codes"][:, cut:] = rng.integers(thinker.CARD, size=other["codes"][:, cut:].shape)
+        other["audio"][:, cut:] = ~other["audio"][:, cut:]
+    else:
+        reads.append(thinker_loss.user)
+        kept = (ear.STEP * other["audio"][:, :cut].sum(1)).tolist()
+        other["wave"] = [
+            np.concatenate([wave[:at], (LOUD * rng.standard_normal(len(wave) - at)).astype(np.float32)])
+            for wave, at in zip(batch["wave"], kept, strict=True)
+        ]
     training = model.training
     model.eval()
     with torch.no_grad():
-        first, second = (hidden(model, one)[:, :cut].float() for one in (batch, other))
+        found = [[read(model, one)[:, :cut].float() for one in (batch, other)] for read in reads]
     model.train(training)
-    if (first - second).abs().max() > CLOSE * first.abs().max():
+    if any((first - second).abs().max() > CLOSE * first.abs().max() for first, second in found):
         raise RuntimeError(f"the thinker is not causal: the inputs from position {cut} on change what is before it")
 
 
@@ -212,20 +225,22 @@ def f1(pairs, tolerance=2) -> dict:
     }
 
 
-def write(model, prompts, limit, end, pad) -> list[list[int]]:
+def write(model, prompts, limit, end, pad, read=thinker_loss.inputs) -> list[list[int]]:
     """The ids that `model` writes behind each of `prompts`, examples whose one target is the first id to write:
     the most likely id each time, until `end` or for `limit` ids; a row that has ended is filled with `pad`.
 
     The ids come from `generate` of the LLM over what the thinker reads, so a control token has the row of the
-    LLM's own head: for the stages that write none. Without dropout.
+    LLM's own head: for the stages that write none. Without dropout. `read` gives what the decoder reads of a
+    batch of one prompt.
     """
-    rows = [thinker_loss.inputs(model, thinker_data.batch([one], pad))[0] for one in prompts]
+    training = model.training
+    model.eval()
+    with torch.no_grad():
+        rows = [read(model, thinker_data.batch([one], pad))[0] for one in prompts]
     width, kind = max(map(len, rows)), model.pin.device.type
     embeds = torch.stack([torch.cat([row.new_zeros(width - len(row), row.shape[1]), row]) for row in rows])
     filled = torch.tensor([[0] * (width - len(row)) + [1] * len(row) for row in rows], device=embeds.device)
     limits = {"max_new_tokens": limit, "do_sample": False, "eos_token_id": end, "pad_token_id": pad}
-    training = model.training
-    model.eval()
     with torch.no_grad(), torch.autocast(kind, torch.bfloat16, enabled=kind == "cuda"):
         embeds = embeds.to(model.lm.lm_head.weight.dtype)
         out = model.lm.generate(inputs_embeds=embeds, attention_mask=filled, **limits)

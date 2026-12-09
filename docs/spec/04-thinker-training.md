@@ -16,23 +16,37 @@ Parameter check: 8 x 2049 x 4096 + (4096 x 2048 + 2048) = 75.53M; 4096 x 2048 = 
 Checkpoint keys match the authors' format so their inference engine loads our weights:
 `pin, pout, proj.weight, user_codebook_emb.weight, user_in_proj.{weight,bias}, lora.*`.
 
+The streaming ear (decision 0099, "Streaming ear" below) stands in the place of the audio adapter: a copy of the
+thinker's own audio encoder beside the LLM (`model.ear`), the student of `saplex.train.ear_train.BASE` as its
+frozen base, with the student's LoRA of the MLPs and LoRA of rank 32 (alpha 64, dropout 0.05) on its attention
+projections too (`ear_train.adopt`). Its trained set is the convolutions with `conv_out` whole and every LoRA A
+and B (`ear_train.trained`, 7 + 2 x (6 x 32 + 2) tensors), trained in stages 1a and 1b only. A pack of such a
+thinker has `pin, pout, proj.weight, lora.*` and `ear.<name>` for that set, at every stage, and no key of the
+audio adapter; the keys of a pack say which ear a thinker is built with, and a pack of the other ear is refused.
+
 Input layout [Code]: `<|im_start|>system\n{persona}<|im_end|>\n` prefilled as token embeddings, then one position
 per frame (the authors' engine prefills the persona file as it is; the framing is in the file, `design-plan.md`
 section 4.3.4). Output: frozen LM head logits with the 17 rows replaced by `h @ pout.T`.
 
 ## Wrapper
 
-`saplex.model.thinker.Thinker(lm, control)` holds the frozen LLM (`lm.model` with `embed_tokens`, `lm.lm_head`)
+`saplex.model.thinker.Thinker(lm, control, student, filters)` (the last two for the streaming ear: the encoder
+that `ear_train.adopt` made and the mel filters of the extractor) holds the frozen LLM (`lm.model` with `embed_tokens`, `lm.lm_head`)
 and the trained parts under the names of the checkpoint keys; `saplex.model.lora.inject` wraps q/k/v/o as the
 authors' code does, so a LoRA weight is saved as `lora.model.layers.<n>.self_attn.<target>.<A|B>.weight`.
 
-- `embed(ids)` reads `pin` for a control token; `hear(codes)` is the audio adapter for codes [..., 8];
+- `embed(ids)` reads `pin` for a control token; `hear(codes)` is the audio adapter for codes [..., 8], or with
+  the streaming ear `ear.hear` of mel frames [B, 8 T, bins], one vector a frame;
   `fuse(user, tokens)` is `proj`; `model(embeds)` gives the hidden states; `logits(hidden)` splices `hidden @ pout.T`
   into the logits of the frozen head. A frame of the two-channel layout is `fuse(hear(codes[t]), embed(fed[t-1]))`.
 - The trained parts are float32 whatever the type of the backbone (a bf16 weight does not take a small update,
   `docs/reports/M1-14-talker-v0.md`); on a GPU the forward pass runs under autocast.
 - `trainable_parameters(model, stage)` names what a stage trains and `set_stage` applies it: only these ask for a
   gradient, and in stage 2 the rows of SS and SE in `pin` and `pout` get a gradient of zero (15 rows train).
+  The groups of a stage are `stages(model)`: STAGES, or STUDENT with the streaming ear (1a the ear alone, 1b
+  the ear and the LoRA, no ear from stage 2 on); the group `adapter` is then the ear's trained set, fixed by
+  name when the model is built. The ear is always in evaluation mode; the dropout of its LoRA is on only while
+  the model trains and the stage trains the ear (`Thinker.train`, which `set_stage` applies again).
 - `save_trainable` and `load_trainable` write and read exactly the keys above; `parameter_counts` is the check
   of the table.
 
@@ -49,6 +63,11 @@ authors' code does, so a LoRA weight is saved as `lora.model.layers.<n>.self_att
 | 4b backchannel | same | same | the data of 4a and the monologues with backchannels of M4-02 (the plan: 42,000) | same | 12 / 1,000, 2,560 frames (the plan: 3,000) | Eq. 9, beta 0.4, ref = 4a |
 
 AdamW, betas (0.9, 0.95), no weight decay, gradient clip 1.0. Backbone bf16; `proj`, `pin`, `pout` fp32.
+
+With the streaming ear (the table `[student]` of `configs/stages/1a.toml` and `1b.toml` replaces the settings of
+the same name): 1a trains the ear alone at 5e-5, at most 1,000 updates, a pack every 250, on windows with their
+audio; 1b the ear at 2e-5 and the LoRA at 1e-4, 3,000 updates; from stage 2 on the ear is frozen (3b, 4a and 4b
+train the LoRA, the rows and `proj`).
 GPU-hour figures in the plan are projections; measure seconds per step on the first 100 to 200 steps.
 
 ## Layouts of one stream (stages 1a, 1b and 2) [Inferred]
@@ -56,6 +75,14 @@ GPU-hour figures in the plan are projections; measure seconds per step on the fi
 `saplex.train.thinker_data` makes an example as one sequence of positions, each a token or a frame of the user's
 audio (`ids`, `codes`, `audio`, `targets`); `saplex.train.thinker_loss.inputs` reads a frame through the audio
 adapter and a token through `embed`, with no `proj`. A position predicts its target from what stands before it.
+
+With the streaming ear an example has `wave` too (`thinker_data.heard`): the audio at 16 kHz, mono, filled with
+silence to whole frames of 1,280 samples, never cut (1,280 T + 1 samples are T + 1 frames); its codes are zeros.
+`thinker_loss.user` gives the vectors of the audio positions: the waves of a batch filled to one length behind
+240 samples of silence, `ear.mel` in float32 (autocast off, also inside the autocast of a loss) with the floor
+of a stream, `model.hear` under autocast, and of each row its first T vectors. Frame t has heard the samples up
+to 1,280 (t + 1) and none behind; they are the first T vectors that `ear.hear` gives for `ear.causal` of
+`ear.stream(wave)`, the path that measured the ear.
 
 | Stage | Sequence (`spoken`, `single_turn`) | Targets |
 |---|---|---|
@@ -140,6 +167,24 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   `<|im_end|>`, for 2 the turn with `<|im_end|>` in the place of SS [Inferred]. The teacher of 1b is the same LLM
   without the LoRA, reading the sentence as text (`saplex.cloud.japanese.written_logits` on `chat_prompt`),
   computed at every step.
+- With the streaming ear (`--start` of a pack with `ear.` keys; `student` writes the pack of step 0, the base
+  student with nothing trained): the windows are the samples of `audio.flac` in their folder (window i from
+  1,280 x the end of window i - 1; the fresh questions keep it under `/data/fresh/<task>/<run>/<part>`),
+  and a folder without audio of its windows' length fails the run. 1a also reads `read:<corpus>` in `--data`,
+  the read-speech windows under `/data/read-windows/<corpus>` (`saplex.cloud.read_windows`), after
+  `heldout.check_clips` on that root. The prompt of 1a is the model card's (`japanese.asr_prompt`), which the
+  read-out of 1b uses too. The base of 1b's teacher has the B of every `lora.` key at zero and the ear as it is.
+  `hear --start <pack> --sets a,b` writes what the thinker hears of each clip alone (soxr to 16 kHz) as
+  `clip/<set>.json`; `--against <task>/<run>/<folder>` pairs it clip by clip with rows kept there
+  (`saplex.cloud.ear.gap`); `--rows a` adds for the set a the row `down` (the clip through `ear.down`) and the
+  stream rows, each paired with `clip`: the clip at the end of a stream of 20 s or 120 s of room tone at the level
+  of the live profile (`tone-20`, `tone-120`), or of the next clip of the set and then 10 s of that tone
+  (`talk-20`, `talk-120`); the ear hears the whole stream from an empty state, the decoder reads the frames of
+  the clip. A row is kept when it is done, `--run <run id>` makes only the missing ones (the run keeps its
+  `--start` in the file `start`, and another pack under the same run id is refused before the load), and a row
+  that fails on the GPU is noted and the others go on. `hear --data`, `answer` and `scripts/measure_ear.py` are
+  for the audio adapter; `hear --data`, `pauses` and `train` of a stage other than 1a and 1b read Mimi codes and
+  refuse a pack of the streaming ear before the load.
 - `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches; the thinker's own ear is read with the LoRA switched
   off (`lora.without`), so it is the frozen thinker whatever `--start` is. In
   `answer` the thinker itself says whether two answers say the same thing, and the audio of the next question
@@ -165,7 +210,12 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   parameters have no gradient after a backward pass.
 - Both of the above are `check_frozen`, after every backward pass, with the rows of SS and SE in stage 2.
 - Causality: rewriting inputs after a random frame leaves earlier logits unchanged (`check_causal`, before the
-  first step of a run); streaming equals teacher-forced replay.
+  first step of a run); streaming equals teacher-forced replay. With the streaming ear the samples of every
+  frame from that position on are drawn anew, loud, and the vectors of the ear before it may not change either:
+  a mel frame around its centre, as the offline extractor has it, fails the check.
+- Memory, with the streaming ear in 1a: the micro-batch of the longest windows (frames plus the characters of
+  the sentence, which stand in for its tokens) goes forward and backward before the first update (`fits`);
+  more than 0.8 of the GPU's memory with the optimizer's state fails the run.
 - State reset between examples: KV cache, codec state, grammar state. The trainer has none of them: a step is one
   teacher-forced pass without a cache. Streaming and its state are checked where the engine is (M2-07).
 - `proj = [0, I]` makes the user-audio contribution vanish (the paper's failure case, kept as a test).
@@ -188,3 +238,57 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   (`run_paper.py::evaluate`), and a fact is right if the answer writes it in one of its ways
   (`saplex.eval.scoring.facts`). It passes with 0.85 of the facts that the thinker has right turn by turn through
   its own ear (`answer`), the rule of E7.
+
+## Streaming ear (task M7-B5)
+
+A student of the thinker's own audio encoder that hears the stream frame by frame (D2, arXiv:2610.17124, Stage I
+and appendix B.1). It is the ear of the thinker (decision 0099; "Components" and "Layouts of one stream" above):
+the trainer puts 240 samples of silence in front of a wave, in the place of the 40 of `ear.stream` and of the
+padding of `ear.causal`: the same mel frames.
+
+- The offline encoder turns chunks of 100 mel frames into 13 positions each (13 vectors a second) and lets a
+  position read its whole block of 104, later positions too. The student (`saplex.model.ear`) is the same layers,
+  from the same weights: a chunk is k frames of the stream (k = 1: 80 ms, 8 mel frames); the convolutions run over
+  the latest 8 k + 8 mel frames and their last k positions are kept, with the positions 13 - k to 12 added (the last
+  k positions of the 104 mel frames that D2 convolves, which depend on no others); a layer reads its chunk and at
+  most 104 - k positions before it. One vector per frame of the stream: 12.5 a second.
+- `ear.hear` is all steps of a clip at once (training, offline measures); `ear.step` is one step on a state of a
+  fixed size, changed in place (the engine, in a CUDA graph): the last mel frames and of every layer the keys and
+  values of the last 104 - k positions. `ear.Tower` stands in the place of the thinker's `audio_tower`.
+- The stream is the audio behind 40 samples of silence at 16 kHz (`ear.stream`), so that the last mel frame of a
+  step ends with the last sample of the step: the frame of step t has heard the audio up to the end of step t and
+  nothing behind it, as the frame of the Mimi ear has.
+- Audio at 24 kHz (the engine's stream, records) reaches the student through `ear.down`: a causal polyphase FIR
+  to 16 kHz (97 taps at 48 kHz, Kaiser-windowed sinc cut at 8 kHz; 1920 samples in, 1280 out per frame, its last
+  48 input samples kept in front), the same whole-clip and frame by frame. It delays the audio by `ear.DELAY` = 16
+  samples at 16 kHz (1 ms), which adds to the lag of the frame; 6.5 kHz passes within 0.01 dB, 10 kHz and above
+  are at least 76 dB down, and 8 to 10 kHz aliases partly into 6 to 8 kHz (traded for the short delay).
+- The student's mel frames are `ear.mel`: Whisper's log-mel with silence before the stream (the extractor mirrors
+  the clip there) and its floor under the largest value so far less 8, kept from step to step; the extractor's
+  floor is under the largest value of the whole clip, later audio too. `ear.causal` stands in the extractor's place
+  for whole clips of a student (training, measures); the offline encoder keeps the extractor.
+- Training (`saplex.train.ear_train`): the teacher is the offline encoder, frozen, on the same mel frames. The
+  loss is D2's Eq. 4 on the output of the encoder (the vectors that the thinker reads): the mean absolute
+  difference plus the mean negative log-sigmoid of the cosine. The frame t is taught the teacher's position at or
+  just before its centre (`ear.target`: of every two seconds, 25 of the teacher's 26 positions). Trained: the
+  convolutions and `conv_out` whole (5e-5), the attention projections whole (2e-6), LoRA of rank 32, scaled by 2
+  as the thinker's (alpha 64), on the MLPs and the two projections into the thinker (1e-4); AdamW, weight decay
+  0.01, constant rates, gradients cut to 1.
+- `scripts/streaming_ear.py::train --parts <J-CHAT parts> --hours 400 --steps 30000` (one L40S): updates of 4
+  windows; a held-out part or show ends the job (`saplex.cloud.jchat.parts`). The longest windows are the first
+  batch, and their memory with the backward pass is checked before the first update; a batch that the memory does
+  not hold is left out and noted; `checkpoint.pt` every `--every` updates, taken up by `--run <run id>` (the LoRA's
+  start and the dropout of a step are drawn from the seed: the run that goes on is the run that never stopped);
+  `dev.jsonl` has the distance on training windows and on windows of the held-out parts of `dev`.
+- `scripts/streaming_ear.py::measure --model <task>/<run>/model.pt` (one H200): the frozen thinker, no LoRA, hears
+  stored sets and the fact probe through its own encoder, through the student before training and through the
+  trained one, with the runners of the native mode (`saplex.eval.native`). `scripts/streaming_ear.py::table --run
+  <run id> --arm <measure file of measure_ear.py>` (a CPU) pairs the kept rows clip by clip (`saplex.cloud.ear.gap`,
+  `paired.cer_shift`): every student less the offline encoder and less the arm of the Mimi ear, refused unless the
+  clips are the same in the same order. `scripts/profile_step.py` times the engine's step with the student in it
+  (variants with `ear`): the offline encoder's weights in bf16, which is a student with its LoRA folded into the
+  weights (the folding is not written).
+- Tests (CPU, a tiny random encoder): the steps give what all steps at once give; one chunk over the whole input
+  is the offline encoder (also against the encoder class of transformers, where it is installed); a later chunk
+  changes no earlier frame; no later sample changes an earlier mel frame or vector, and the mel of the steps is
+  that of the clip; a run goes on from its checkpoint with the optimizer's state.

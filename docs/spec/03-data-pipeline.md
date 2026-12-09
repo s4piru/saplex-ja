@@ -433,6 +433,27 @@ from the manifests read again; dry unless `--no-dry`), which keeps their old sen
 | Sentence | a word belongs to the window in which it starts, else to the window that begins at most `LEAD` = 0.2 s after its start, else to none; its end is not used (the corpus gives the time to the next word as a word's duration) |
 | Hold-out | `held(show)` of the shard of origin (the corpus names no show): SHA-256 mod 100, 0 is "dev", 1 is "sealed"; held-out windows go to `/data/jchat/heldout/<split>/<part>/`, and `store` raises on a shard in a folder of another split |
 
+## Window audio of read speech (plan v2, B7)
+
+`saplex.cloud.read_windows`, run by `scripts/read_windows.py` (app `saplex-read-windows`, CPU, one container per
+ReazonSpeech archive). The windows of stage 1a of ReazonSpeech and Common Voice with the audio that the ear hears and
+no Mimi codes, below `/data/read-windows/<corpus>/` of the private volume `saplex-data`:
+
+| File | Content |
+|---|---|
+| `held.json` | the clip names that the corpus keeps for evaluation: ReazonSpeech the clips of the archives `reazon.HELD` (none); Common Voice every clip of `dev.tsv` and `test.tsv` and every clip of their speakers (names only: the speaker field stays in memory, decision 0010) |
+| `<part>/audio.flac` | mono, 16 kHz, the windows one after the other; a window is its clips one after the other, padded with zeros to whole frames of 1280 samples |
+| `<part>/train.npz` | `ends`: the frame behind each window (samples of the file = `ends[-1]` x 1280) |
+| `<part>/train.json` | the sentence of each window (its clips' sentences joined), as in a J-CHAT part |
+| `<part>/meta.json` | `clips`: the clip names of each window; `stats`: windows, windows left out, hours. Written last: a part without it is built again, a part with it is skipped |
+
+Parts: ReazonSpeech `archive-<hex>`, a window for each clip of the archive that decodes and is at most 12 s, in the
+order of sha256(seed:name); Common Voice `part-NNN` of `commonvoice.windows` (1 to `most` clips, the same choice for
+the same seed). `saplex.datagen.heldout.check_clips(root, names)` raises when a clip of `names`, or with no `names`
+of any finished part below `root`, is in `root/held.json` (or `held.json` is missing): a build calls it before it
+writes a part, a trainer calls `heldout.check_clips(root)` before its first update. The stored evaluation sets do not
+keep their source clip names; their clips come from Common Voice dev and test speakers, which `held.json` holds out.
+
 ## Fresh questions for stage 1b (plan v2, B4)
 
 The 1b of M4-03 learned its 8,952 questions by heart. Its data now is built by `scripts/fresh_questions.py::build`

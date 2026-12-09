@@ -155,6 +155,8 @@ alone. Do not change GPUs before the profile shows the step is bound by kernel t
 The head (the same weights, LoRA off, native ear) on the GPU of the sped-up mouth. Measure the mouth's p50, p90 and
 p99 and the memory while the head writes. If p99 reaches 80 ms, report the options for the demo (2 GPUs, open hours)
 with their costs, and carry on with whatever layout works for the experiments.
+Done (M7-A6, decision 0100): head and mouth fit one H200, the head in slices between the mouth's steps (mouth p99
+52.7 ms); the demo's layout stays the owner's choice.
 
 ### A7 Gate 1: is the head worth it?
 
@@ -185,10 +187,10 @@ constraints. Use the debug recording (M6-07) in a closed deployment to confirm w
 
 ## 4. Stage B: the ear (about $175-330)
 
-Two paths to the ear are open, and **M7-B5 decides between them before anything that depends on the ear starts**
-(gate 2, the 1b training of B4, C1-C3, D3): the Mimi ear of the paper, improved by B2, and a streaming student of
-the thinker's own audio encoder (B5). Every data build keeps the user's audio at 16 kHz on the private volume next
-to the Mimi codes, or can recompute it from stored sources, so that either ear can train without new synthesis.
+**The ear is the streaming student of B5** (decision 0099, 2026-12-09): stages 1a, 1b and C train on it. The Mimi
+ear of the paper is the fallback until C1's timing check; its packs still load. Every data build keeps the user's
+audio at 16 kHz on the private volume next to the Mimi codes, or can recompute it from stored sources, so that
+either ear can train without new synthesis.
 
 ### B1 J-CHAT
 
@@ -204,14 +206,17 @@ shows removed. Store the Mimi codes and the teacher's representation (the native
 - **Measure**: real-speech CER; whether the answer words are readable from the ear (fact test v2); that synthetic
   voices do not get worse.
 
+**Amendment 1 (owner, 2026-12-09)**: four arms of 1a from the same start, 800 updates each: the control, frame
+distillation toward the native ear, a thicker ear (a small causal Transformer before `user_in_proj`), and both.
+No arm cleared the owner's bar; nothing was adopted (decision 0098). The run of 16,000 updates on J-CHAT (decision
+0086) ended: cer-common-voice-dev 66.0% to 58.8%, cer-jchat-dev 86.6% to 59.3%. B2 is closed; that run is the
+Mimi-ear reference.
+
 ### B3 Gate 2: how much J-CHAT
 
-Only if B5 keeps the Mimi ear; if B5 adopts the student, gate 2 is its bar and B4 trains 1b on the student.
-If 1,000 h lowers Common Voice CER by 5 points or more without hurting synthetic voices, go to 4,000 h. If it
-still improves and the budget allows, you may go to 16,000 h. If 1,000 h does not help, change the matching once
-(delay window, layer); if it still does not, keep ear D and go on to C.
+Closed without a run: decision 0099 is gate 2. No 4,000 h.
 
-### B5 A streaming version of the native ear (amendment 2, set by the owner on 2026-12-09)
+### B5 A streaming version of the native ear (amendment 2, set by the owner on 2026-12-09): adopted
 
 The owner approves departing from the paper's Mimi ear. After D2 (arXiv 2610.17124, Stage I and appendix B.1): the
 offline audio encoder of Qwen3-Omni is the frozen teacher; the student starts from its weights, attends
@@ -229,13 +234,36 @@ speaker or set, never Basis). Cap for the three steps: $50.
   real-speech items are reported, not a bar; (2) engine step p99 under 80 ms alone, reported against the 64 ms
   target; (3) the streaming tests pass and no held-out data was used. No student at 160 ms, and no further work on
   Mimi-ear distillation in any case.
+- **Adopted** (decision 0099; run `M7-B5/20261209T151016Z`, frozen thinker, LoRA off, mel of a stream):
+  cer-common-voice-dev 19.8% against 58.0% of the best Mimi-ear arm (B2 run at 12,000 updates; paired -38.1
+  [-45.8, -32.2]), cer-jchat-dev 29.7% against 57.5%, probe 22 of 28 against 21 (the run's end at 16,000 has 25,
+  inside its spread of 21 to 26 over checkpoints), real-speech facts 28 of 51 (offline encoder 39);
+  engine step p99 53.0 ms with the student in place of the Mimi encoding; streaming tests pass, no held-out data.
 - **After adoption**: C1 compares E11, E1 and E4 of the short runs on the new ear with the same runs on the Mimi
-  ear; if the new ear is clearly worse on any of them, report it and fall back to the Mimi ear before C2.
-- **If it clears the bar**: the user's frame embedding comes from the student through the thinker's own audio
-  projector; records carry the user's audio; the engine runs the student per step with caches (packs with the Mimi
-  ear still load); the Mimi-ear comparison closes as superseded and the B2 run is not continued. The head (stage D)
-  keeps the offline ear unless sharing the student saves GPU time without losing facts.
-- **If it misses**: B2 and the Mimi-ear path go on as before.
+  ear; if the new ear is clearly worse on any of them, report it and fall back to the Mimi ear before C2. The head
+  (stage D) keeps the offline ear: the student loses facts (28 against 39 of 51).
+
+| Point | Choice |
+|---|---|
+| Which ear a pack has | its keys: `ear.*` = student, `user_in_proj.*` = Mimi; Mimi packs load unchanged |
+| Where the student sits | `model.ear`, a copy of the audio encoder beside `lm`; no code tables, no `user_in_proj` |
+| What trains | the base student (`M7-B5/20261209T122543Z`), then D2's Table 7: convolutions whole, LoRA r = 32 on attention, MLP and projector; the set fixed by name (`ear_train.trained`) |
+| Mode | the ear in evaluation mode like `lm`; its dropout only while it trains |
+| Stored vectors | none: records carry `wave` (16 kHz), the loader runs the student |
+| The thinker's LoRA | starts from zero; the B2 run and the M4-03 chain are not continued |
+
+| Stage | Trains | Starts from | Length |
+|---|---|---|---|
+| 1a (B11) | the ear only, adapter 5e-5 | the base student | at most 1,000 updates of 16 |
+| 1b (B4) | the ear (2e-5) and the LoRA (1e-4) | the kept 1a pack | 2,000-3,000, early stopping, B4's keep rule |
+| 2, 3a | LoRA, rows; ear frozen | 1b, then 2 | as M4-03 |
+| 3b, 4a, 4b | LoRA, rows, proj; ear frozen | the chain | as C1/C2 say |
+
+- **Tasks**: M7-B12 `ear.down` (causal 24 to 16 kHz filter); M7-B6 the thinker hears through the student (with the
+  step-0 check: 19.8% / 29.7% again through the trainer's path, plus `down` and stream rows); M7-B7 window audio of
+  ReazonSpeech, then Common Voice; M7-B9 record stages and measures on the student; M7-B10 the engine runs the
+  student; M7-B11 stage 1a, short (keep the pack with the lowest cv-dev CER whose jchat-dev is not worse than step
+  0). M7-B8, one more distillation with read speech, runs only if no 1a pack beats step 0 on cv-dev (paired).
 
 ### B4 Re-run 1b on the new ear, guarded against memorization and shortcuts
 
@@ -255,22 +283,43 @@ speaker or set, never Basis). Cap for the three steps: $50.
   and dev loss.
 - Keep the read-out loss of 1a as now. Compare with the current 1b on ear D, paired. The new 1b's fact accuracy is
   the reference for the KL of stage C.
+- **On the student**: 1b trains the ear's Table-7 set and the thinker's LoRA, the LoRA from zero, starting from the
+  kept pack of the short 1a (M7-B11). Needs M7-B11, M7-B9 (dev measures) and the build of the fresh questions.
+- **Keep rule** (fixed beforehand): every checkpoint's dev measure also takes the ear on cv-dev with the LoRA off.
+  The kept pack hears both sets, LoRA on and off, no worse than the kept 1a pack, and the stream rows no worse than
+  the clip alone. If its hearing, the swap test or the train/dev gap is worse than at step 0, 1b goes on from the
+  last checkpoint that was not worse with the ear frozen there; if only the stream rows fail, one ear-only pass of
+  at most 500 updates on stream batches. The report records the ear's CERs that C1 carries.
+- **Money**: training $25, cap $40, on top of the build.
 
 ## 5. Stage C: one re-run of stages 2-4, and release 1 (about $110-170)
 
 ### C1 Short runs
 
-Stage C trains on the ear M7-B5 chose and never on the other. Before the runs, read D2's Stage II (LoRA r = 128 on
-the thinker's attention, training sequences of at least 720 s) and propose whether any of it belongs in the recipe:
-our model loses content even in voices it hears well (facts 12/120 in dev voices).
+Stage C trains on the student (decision 0099); the Mimi ear only on C1's fallback.
 
 Stages 3b-4b with about a quarter of the updates, with 2-3 voice mixes from A3, and with and without the Basis
 records of A9 if they are available. Pick by E11 in unheard voices, E11 dev, E3, E2, E5, E1 and drift of the
 persona.
 
+- **The Mimi arm first**: from the M4-03 1b pack (`M4-03/20261208T060151Z`, ear D), stages 2, 3a and 3b-4b at a
+  quarter of the updates on A3's first mix; it starts once that mix and C1's settings exist. Its bill prices the
+  student arms. **Student arm**: the same from B4's 1b, same seed and settings.
+- **Timing check** (the owner's fallback rule), on these two arms: a reduced E11 (dev voices and one unheard group,
+  80 conversations), E1 (100), E4 (60), paired on the same items. If the student is clearly worse (paired) on any
+  of them, report it and fall back to the Mimi ear before C2 (a Mimi-ear 1b on B4's questions first, about $20);
+  a tie goes to the student.
+- **Money**: ceiling $100 ($120 on fallback): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
+  about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
+  without, E3/E2/E5 of the second mix.
+- **D2's Stage II**: a proposal in the C1 report, no run. No 720 s sequences (none of ours is that long; 3b would
+  not fit). LoRA r = 128 from stage 2 only if the student arm still loses facts against its 1b with the KL and the
+  1a/1b batches in place; such an arm (about $25-35) needs the lead's decision.
+
 ### C2 The run
 
-Stages 2, 3a, 3b, 4a and 4b on the new ear and 1b, with the training settings of M4-03 and only these changes:
+Stages 2, 3a, 3b, 4a and 4b on the new ear (the student, frozen from stage 2 on) and 1b, with the training
+settings of M4-03 and only these changes; the 1a/1b batches read window audio:
 
 | Stage | Data | Change |
 | --- | --- | --- |
@@ -284,7 +333,7 @@ Hold answer tokens with a KL to the 1b model. Split the LoRA into content and ti
 
 ### C3 Control (about $35)
 
-Stages 2-4 on the new ear with the data of M4-03, to separate the effect of the ear from that of the voices.
+Stages 2-4 on the new ear (the student, frozen from stage 2 on) with the data of M4-03, to separate the effect of the ear from that of the voices.
 
 ### C4 Evaluation and the nudge
 
@@ -368,6 +417,22 @@ API key. Write the final report: what each change bought, with paired comparison
 | E final comparison | $20-40 | six systems |
 | **Total** | **$455-800** | the plan's cap is $800; B5 is paid from what B2-B3 do not use if it is adopted |
 
+After decision 0099 (spent $200.38 by 2026-12-09, $599.62 left; `docs/reports/costs.md`), at measured rates:
+
+| Item | To spend | Rate used |
+| --- | --- | --- |
+| Adoption B6, B7, B9, B10, B11 (B8 if run) | $29 (+$5) | a B5 measure job $0.94; 30,000 distillation updates $4.80; 1a 6,000 updates $10 |
+| B4: rest of the build | about $25-30 | $40-46 in all |
+| B4: training | $25, cap $40 | 3,000 updates about $8-12; 8-12 checkpoint measures at about $1 |
+| C1 | $100 ceiling | stage 2 $1.12, 3a $4.26, a quarter of 3b-4b about $6; E11 $0.084 a conversation, E1 $0.036, E4 $0.045 |
+| C2, C3, C5 | $45, $35, $15 | tasks |
+| C4 | $45 | about $15 a run (A2), three runs |
+| D1-D5, E1 | $130, $30 | tasks |
+| **All** | **about $480-500** | reserve about $100-120 |
+
+Stop line: when C1 ends, at least $300 must be left for C2 to E1. If not, cut in this order: the C3 control, the
+second nudge setting of C4, E1 to four systems. Nothing above is priced to run twice.
+
 ## 10. Risks and fallbacks
 
 | Risk | Fallback |
@@ -375,8 +440,10 @@ API key. Write the final report: what each change bought, with paired comparison
 | Diverse voices do not make the model take the floor in unheard voices | settle the mix in C1; keep the nudge; read SE-PAD margins in the frame logs |
 | Dev voices get worse | E11 dev >= 0.9 is part of gate 3 |
 | Held-out voices leak into training | split by speaker (J-CHAT by show); the leak check fails the build; never train on Open JTalk |
-| The distilled ear does not help | change the matching once at gate 2; else keep ear D |
 | The streaming student is no better than the Mimi ear, or hurts timing | the Mimi-ear path, which stays loadable either way; the C1 check of E11, E1 and E4 before C2 |
+| Folding the ear's LoRA into its weights loses a small delta | B10 measures the folded bf16 ear against the unfolded one; serve it unfolded if folding costs more than noise |
+| Digital silence reaches the ear (mel flat), unlike training | served with the room tone its records were built with; C1 runs both arms with the same setting |
+| The ear drifts deep into a long stream (up to 180 s) | stream rows at B6's step 0 and at B4's kept pack; stream batches in 1a/1b if a row is worse |
 | A build drops the user's audio, so the other ear cannot train on it | every build keeps 16 kHz audio or is recomputable; gaps are listed in the B5 report |
 | 1b memorizes or learns shortcuts | fresh audio, weighted details, minimal pairs, early stopping on dev, the swap test |
 | Facts drop in stages 2-4 | 1a/1b batches and a KL to 1b; split the LoRA only if needed |

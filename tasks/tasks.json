@@ -2625,7 +2625,7 @@
     "The matching loss and the mixed batches on small tensors."
    ],
    "done": [
-    "The numbers for gate 2 are in the report"
+    "Closed by decision 0098: nothing of the ear comparison is adopted"
    ],
    "branch": "exp/M7-B2-distill-the-ear"
   },
@@ -2667,6 +2667,235 @@
    "branch": "exp/M7-B5-streaming-ear"
   },
   {
+   "id": "M7-B12",
+   "milestone": "M7",
+   "title": "The causal 24 to 16 kHz filter of the ear",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": 0,
+   "human": false,
+   "depends": [
+    "M7-B5"
+   ],
+   "spec": [
+    "04-thinker-training.md"
+   ],
+   "goal": "Give records, measures and the engine one causal way from 24 kHz audio to the student's 16 kHz.",
+   "files": [
+    "src/saplex/model/ear.py"
+   ],
+   "steps": [
+    "`ear.down`: a causal polyphase FIR, 1,920 samples in and 1,280 out, its history in front of the buffer; whole-clip and step-wise use.",
+    "Its group delay (aim: at most 2 ms) in the lag note of the spec."
+   ],
+   "tests": [
+    "Whole equals step-wise; a 1 kHz sine within 0.1 dB and delayed by exactly the documented delay; 6.5 kHz within 1 dB; 10 kHz at least 60 dB down."
+   ],
+   "done": [
+    "`ear.down` with its tests and the lag note"
+   ],
+   "branch": "feat/M7-B12-ear-down"
+  },
+  {
+   "id": "M7-B6",
+   "milestone": "M7",
+   "title": "The thinker hears through the student",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 5,
+   "human": false,
+   "depends": [
+    "M7-B5"
+   ],
+   "spec": [
+    "04-thinker-training.md"
+   ],
+   "goal": "Let a model take the user's frame embedding from the streaming student through the thinker's own audio projector, chosen by the keys of its pack, in the one-stream stages.",
+   "files": [
+    "src/saplex/model/thinker.py",
+    "src/saplex/train/",
+    "scripts/train_thinker.py",
+    "configs/stages/"
+   ],
+   "steps": [
+    "A pack with `ear.*` keys is a student pack, one with `user_in_proj.*` a Mimi pack; `model.ear` is a copy of the audio tower beside `lm`, the base student plus LoRA r = 32 on its attention; the ear's trained set is a list of names.",
+    "Examples carry `wave` (16 kHz, whole frames); `thinker_loss.user` is the one place that turns codes or waves into the user's vectors; stages 1a and 1b train on it; the ear stays in evaluation mode when frozen.",
+    "The step-0 check before any training: `hear` of the step-0 student pack through the trainer's path equals the measures of decision 0099, with the `down` row and the stream rows."
+   ],
+   "tests": [
+    "Pack keys and round trip; a pack of the other ear kind raises; the same `ear.*` keys after a change of stage; 1a trains only `ear.` names, stages 2-4b none; `user` equals the measure path of M7-B5; `check_causal` on the wave; Mimi tests untouched."
+   ],
+   "done": [
+    "The step-0 check agrees with decision 0099; a 20-update 1a gives memory and time"
+   ],
+   "branch": "feat/M7-B6-thinker-student-ear"
+  },
+  {
+   "id": "M7-B7",
+   "milestone": "M7",
+   "title": "Window audio of ReazonSpeech, then Common Voice",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": 2,
+   "human": false,
+   "depends": [
+    "M7-B5"
+   ],
+   "spec": [
+    "03-data-pipeline.md"
+   ],
+   "goal": "Give stage 1a read speech with its audio, and a held-out check by clip name.",
+   "files": [
+    "src/saplex/cloud/reazon.py",
+    "src/saplex/cloud/commonvoice.py",
+    "src/saplex/datagen/heldout.py"
+   ],
+   "steps": [
+    "ReazonSpeech first (about 30 h), in the folder format of the J-CHAT windows plus the clip names of each window; no Mimi codes.",
+    "Common Voice second (about 15 h), same format, with `held.json` (the names of every clip of the dev and test lists and of their speakers; names only), once the owner has answered the question on keeping its window audio.",
+    "`heldout.check_clips`: a window whose clip is held raises, at build time and before the first update."
+   ],
+   "tests": [
+    "The folder format; no window holds a held clip; a folder with one held clip raises; the same choice for the same seed."
+   ],
+   "done": [
+    "The folders with hours by source"
+   ],
+   "branch": "feat/M7-B7-window-audio"
+  },
+  {
+   "id": "M7-B9",
+   "milestone": "M7",
+   "title": "Record stages and their measures on the student",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 2,
+   "human": false,
+   "depends": [
+    "M7-B6",
+    "M7-B12"
+   ],
+   "spec": [
+    "04-thinker-training.md"
+   ],
+   "goal": "Let the stages that read dialogue records (2 to 4b) and their measures run on a student pack.",
+   "files": [
+    "src/saplex/train/duplex_data.py",
+    "src/saplex/train/thinker_data.py",
+    "scripts/train_thinker.py"
+   ],
+   "steps": [
+    "The user's wave of a record: channel 0 of its 24 kHz audio through `ear.down`, cut and silenced as the codes are.",
+    "A 10-update 3b on a student pack for memory and time; a read-ahead only if the loader costs time."
+   ],
+   "tests": [
+    "Wave length = 1,280 x frames on a record and after a cut; silence outside the turn; the wave ends at the SE frame; Mimi examples unchanged."
+   ],
+   "done": [
+    "Stages 2 to 4b and their measures start on a student pack"
+   ],
+   "branch": "feat/M7-B9-record-stages-student"
+  },
+  {
+   "id": "M7-B10",
+   "milestone": "M7",
+   "title": "The engine runs the student",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 12,
+   "human": false,
+   "depends": [
+    "M7-B6",
+    "M7-B12"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "Serve a student pack: the student per 80 ms step with caches, in place of the Mimi encoding of the user's audio.",
+   "files": [
+    "src/saplex/serve/engines/paper_step.py",
+    "src/saplex/serve/engines/paper_ja.py",
+    "src/saplex/model/lora.py"
+   ],
+   "steps": [
+    "A served student pack holds the encoder with its LoRA folded; a `Hearing` object stands where the Mimi encoder stands: `ear.down`, the running mel floor and the student's step in one CUDA graph, reset per session.",
+    "Packs with the Mimi ear load and run unchanged; trained parts of the other ear kind raise.",
+    "Timing on the H200: the step alone against the pack of M7-A5, and with the head running."
+   ],
+   "tests": [
+    "Streaming steps through `Hearing` equal `thinker_loss.user` on the record loader's wave, also after a reset; Mimi packs still load and run; `pack` writes `ear.*`."
+   ],
+   "done": [
+    "Step p99 under 80 ms alone (reported against 64 ms) and with the head; folded against unfolded CER"
+   ],
+   "branch": "feat/M7-B10-engine-student"
+  },
+  {
+   "id": "M7-B11",
+   "milestone": "M7",
+   "title": "Stage 1a on the student, short",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 8,
+   "human": false,
+   "depends": [
+    "M7-B6",
+    "M7-B7",
+    "M7-B1"
+   ],
+   "spec": [
+    "04-thinker-training.md"
+   ],
+   "goal": "Close the student's gap on read speech with the real loss, before 1b.",
+   "files": [
+    "configs/stages/1a.toml",
+    "scripts/train_thinker.py",
+    "docs/reports/M7-B11-1a-student.md"
+   ],
+   "steps": [
+    "The ear only, the thinker's LoRA zero: at most 1,000 updates of 16 on J-CHAT (rewritten sentences) and read speech, a pack every 250.",
+    "Keep the pack with the lowest CER on cer-common-voice-dev whose cer-jchat-dev is not worse than step 0; if none beats step 0, 1b starts from step 0 and M7-B8 runs."
+   ],
+   "tests": [
+    "A part with the old sentence rule raises; a held clip raises."
+   ],
+   "done": [
+    "The kept pack and the decision which pack 1b starts from"
+   ],
+   "branch": "exp/M7-B11-1a-student"
+  },
+  {
+   "id": "M7-B8",
+   "milestone": "M7",
+   "title": "The student once more, with read speech",
+   "size": "S",
+   "gpu": true,
+   "budget_usd": 5,
+   "human": false,
+   "depends": [
+    "M7-B11",
+    "M7-B7"
+   ],
+   "spec": [
+    "04-thinker-training.md"
+   ],
+   "goal": "Only if no 1a pack beats step 0: distill the student once more with read speech.",
+   "files": [
+    "src/saplex/cloud/ear.py",
+    "scripts/streaming_ear.py"
+   ],
+   "steps": [
+    "10,000 updates from the base student on the running floor, ReazonSpeech 75% and J-CHAT 25%, measured at 5,000 and 10,000; the new file becomes the base only if it is better on cer-common-voice-dev and not worse on cer-jchat-dev."
+   ],
+   "tests": [
+    "Shares by hours; a held clip raises; the start file loads."
+   ],
+   "done": [
+    "The measure and the decision, or one line that the condition was not met"
+   ],
+   "branch": "exp/M7-B8-student-read-speech"
+  },
+  {
    "id": "M7-B3",
    "milestone": "M7",
    "title": "Gate 2: how much J-CHAT",
@@ -2694,7 +2923,7 @@
     "None beyond those of B1 and B2."
    ],
    "done": [
-    "The ear of stage C is chosen, with paired numbers, and reported to the owner"
+    "Closed without a run: decision 0099 (the streaming student is the ear) is the gate"
    ],
    "branch": "exp/M7-B3-gate-2"
   },
@@ -2704,10 +2933,11 @@
    "title": "Stage 1b on the new ear, guarded against memorization",
    "size": "L",
    "gpu": true,
-   "budget_usd": 50,
+   "budget_usd": 90,
    "human": false,
    "depends": [
-    "M7-B3",
+    "M7-B11",
+    "M7-B9",
     "M7-A3",
     "M7-A2",
     "M7-B5"
@@ -2742,11 +2972,13 @@
    "title": "Short runs of stages 3b-4b",
    "size": "M",
    "gpu": true,
-   "budget_usd": 30,
+   "budget_usd": 100,
    "human": false,
    "depends": [
+    "M7-A4",
+    "M7-A3",
     "M7-B4",
-    "M7-A4"
+    "M7-B10"
    ],
    "spec": [
     "04-thinker-training.md"
@@ -2809,7 +3041,8 @@
    "budget_usd": 35,
    "human": false,
    "depends": [
-    "M7-B4"
+    "M7-B4",
+    "M7-B9"
    ],
    "spec": [
     "04-thinker-training.md"
@@ -2835,7 +3068,7 @@
    "title": "Evaluation and the nudge",
    "size": "M",
    "gpu": true,
-   "budget_usd": 25,
+   "budget_usd": 45,
    "human": false,
    "depends": [
     "M7-C2",

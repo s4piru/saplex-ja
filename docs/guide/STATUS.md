@@ -80,21 +80,28 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-A3 | A voice-diverse user side | M7-00 | doing | #155, PR #180: processing, recorded clips as user turns, the mix, a pilot; J-CHAT as a source is still to come |
 | M7-A4 | Barge-in data | M7-00 | done | #156, PR #182: 675 records with an overlap of 0.40 to 0.80 s (median 0.56 s), no new synthesis |
 | M7-A5 | Mouth speed-up | M7-00 | done | #157, PR #187: step p99 86 to 59 ms with equal outputs (Mimi under CUDA graphs, own tick), trained parts swapped per session |
-| M7-A6 | Co-location of the head | M7-A5 | todo | |
+| M7-A6 | Co-location of the head | M7-A5 | done | #158, PR #211: head and mouth fit one H200 inside 80 ms, the head in slices between the mouth's steps (decision 0100) |
 | M7-A7 | Gate 1: is the head worth it? | M7-A1 | done | #159: native mode 39/51 against the mouth's 0/51 on real speech after the recheck; gate 1 passes (decision 0082) |
 | M7-A9 | Real conversations for timing and backchannels | M7-00 | doing | #160, PR #188: the converter, the hold-out and the talker bar; the dataset's authors have not yet approved the access request |
-| M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | doing | #161, PRs #184, #194, #201: 981.7 h of training windows built; the sentences of the stored parts are rewritten (`retext`) once the runs that read them have ended |
-| M7-B2 | Distill the ear from ear D | M7-B1 | doing | #162: the run of 16,000 updates on J-CHAT (decision 0086) and the ear comparison of amendment 1; nothing further on the Mimi ear until M7-B5 has decided |
-| M7-B5 | A streaming version of the native ear | M7-A7, M7-A5 | doing | #202: amendment 2 of the plan with the owner's replaced bar; the student is being trained and measured |
-| M7-B3 | Gate 2: how much J-CHAT | M7-B2, M7-B5 | todo | waits for M7-B5 to choose the ear |
-| M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B3, M7-A3, M7-A2, M7-B5 | doing | #164: the data of the new 1b (the build stopped in synthesis, a repair is in work); training waits for M7-B5 |
-| M7-C1 | Short runs of stages 3b-4b | M7-B4, M7-A4 | todo | |
+| M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | done | #161, PRs #184, #194, #201: 981.7 h of training windows; their sentences rewritten by `retext` on 2026-12-09 (96,046 of 194,349 changed); cer-jchat-dev is rebuilt later |
+| M7-B2 | Distill the ear from ear D | M7-B1 | done | #162, PRs #190, #209, #212: closed by decision 0098 (the ear comparison adopts nothing); the run of 16,000 updates is the Mimi-ear reference |
+| M7-B5 | A streaming version of the native ear | M7-A7, M7-A5 | done | #202, PRs #204, #205, #206, #210: adopted, the ear is the student (decision 0099) |
+| M7-B12 | The causal 24 to 16 kHz filter of the ear | M7-B5 | done | #213, PR #220 |
+| M7-B6 | The thinker hears through the student | M7-B5 | doing | #214 |
+| M7-B7 | Window audio of ReazonSpeech, then Common Voice | M7-B5 | doing | #215, PR #221: 26.9 h of ReazonSpeech windows with audio; the owner allowed about 15 h of Common Voice window audio until the end of the stage C run (decision 0102); its build follows the day's download limit |
+| M7-B9 | Record stages and their measures on the student | M7-B6, M7-B12 | todo | #216 |
+| M7-B10 | The engine runs the student | M7-B6, M7-B12 | todo | #217 |
+| M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | todo | #218 |
+| M7-B8 | The student once more, with read speech | M7-B11, M7-B7 | todo | #219: runs only if no 1a pack beats step 0 on cv-dev |
+| M7-B3 | Gate 2: how much J-CHAT | M7-B2, M7-B5 | done | #163: closed without a run, decision 0099 is gate 2 |
+| M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B11, M7-B9, M7-A3, M7-A2, M7-B5 | doing | #164: the build of 34,000 questions resumed after the out-of-memory repair (PR #207); training waits for M7-B11 and M7-B9 |
+| M7-C1 | Short runs of stages 3b-4b | M7-A4, M7-A3, M7-B4, M7-B10 | todo | |
 | M7-C2 | The run: stages 2 to 4b | M7-C1 | todo | |
-| M7-C3 | Control: the new ear with the data of M4-03 | M7-B4 | todo | |
+| M7-C3 | Control: the new ear with the data of M4-03 | M7-B4, M7-B9 | todo | |
 | M7-C4 | Evaluation and the nudge | M7-C2, M7-C3 | todo | |
 | M7-C5 | Release preparation | M7-C2 | todo | |
 | M7-C6 | Gate 3: release 1 | M7-C4, M7-C5 | todo | |
-| M7-D1 | The head's runtime | M7-A6, M7-A7 | todo | |
+| M7-D1 | The head's runtime | M7-A6, M7-A7 | doing | #171 |
 | M7-D2 | Head data | M7-A3, M7-A7 | todo | |
 | M7-D3 | The head LoRA | M7-D1, M7-D2, M7-C2 | todo | |
 | M7-D4 | The page's switch | M7-D3 | todo | |
