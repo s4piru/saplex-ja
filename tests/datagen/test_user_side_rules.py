@@ -111,6 +111,8 @@ def test_stages_name_the_mix_of_every_kind_and_count_what_each_stage_reads(tmp_p
         "real single": {"records": 45, "hours": 1.0},
     }
     assert user_side.stages(kinds, SHARES, 0) == made  # the same seed, the same manifest
+    kinds["single"]["real"] = {"/data/r": (5, 0.1)}  # a small pool is read again, up to the size of the plain one
+    assert user_side.stages(kinds, SHARES, 0)["2"]["read"]["real single"] == {"records": 10, "hours": 0.2}
     file = tmp_path / "mix.json"
     file.write_text(json.dumps({"stages": made}), encoding="utf-8")
     assert user_side.stage_data(f"{file}:4b") == made["4b"]["data"]

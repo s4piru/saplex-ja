@@ -88,13 +88,15 @@ def stages(kinds, shares, seed) -> dict:
     then reads: training records and hours by pool and kind. `kinds` maps a kind of set (`single`, `dialogues`,
     `bargein`, `backchannel`) to its pools, and a pool to its folders with the training records and hours of
     each. Every kind is a `mix` of its pools at `shares` (a kind without one of the pools at the shares of the
-    others among themselves). 2 and 3a read the single turns, 3b the dialogues, 4a the dialogues and BARGE_IN times
-    the barge-in records, 4b what 4a reads and the backchannel records."""
+    others among themselves) of as many records as its plain pool has: a stage reads as much as before the user
+    side, a small pool more than once. 2 and 3a read the single turns, 3b the dialogues, 4a the dialogues and
+    BARGE_IN times the barge-in records, 4b what 4a reads and the backchannel records."""
     where, mixed = {}, {}
     for kind, pools in kinds.items():
         total = sum(shares[pool] for pool in pools)
         counts = {pool: {folder: count for folder, (count, _) in folders.items()} for pool, folders in pools.items()}
-        mixed[kind] = mix(counts, {pool: shares[pool] / total for pool in pools}, seed)[0]
+        size = sum(counts["plain"].values())
+        mixed[kind] = mix(counts, {pool: shares[pool] / total for pool in pools}, seed, size)[0]
         where |= {folder: (pool, kind, *one) for pool, folders in pools.items() for folder, one in folders.items()}
     talks = mixed["dialogues"] + BARGE_IN * mixed["bargein"]
     data = {"2": mixed["single"], "3a": mixed["single"], "3b": mixed["dialogues"], "4a": talks}

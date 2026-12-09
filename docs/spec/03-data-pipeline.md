@@ -366,7 +366,17 @@ speaker: a clip is a voice of its own and enters single turns only). `reply` has
 every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<run id>`, single turns for stages
 1b, 2 and 3a, and `<run id>-3b`, dialogues of one speaker each out of 3 to 6 of those exchanges, with the gaps of
 "Timeline rules" and no new synthesis (`saplex.datagen.user_side.dialogues`). Every record is `train`, has the
-label as `user_voice` and the row of its source as `rights_id`.
+label as `user_voice` and the row of its source as `rights_id`. The sets lie on the private data volume,
+`user-side/records/<set>/` (`saplex.cloud.user_side.RECORDS`; a trainer names them as `/data/user-side/records/<set>`),
+never on the volume of the runs; the talker's `prepare` refuses a set there (decision 0085).
+
+Builds are in parts that are written when done (`saplex.cloud.user_side.part`: the shard, read back, then its
+numbers; the leak check `saplex.datagen.heldout.check` sees every user voice first) and that a restart skips.
+`process` writes a part for each source run, `<run>/<number of the source>/shards/000000.tar` with its
+`records.json`, in `--jobs` containers at once (`--kind` names a set of `[sets]` in `configs/data/user_side.toml`,
+`--run` goes on with a run, `--longest` takes the longest records of each source for a worst case); `real` writes
+`shards/<part>.tar` of 400 records each. A batch of the codec or of the aligner that the GPU does not hold is
+split in halves (`saplex.cloud.tts_bakeoff.halving`).
 
 The leak rule (`saplex.datagen.user_side.refuse`) fails a build that would take anything of an evaluation voice:
 a processed record must be `train` and of a voice below `u180`; no Common Voice speaker of `test.tsv` or
@@ -374,8 +384,13 @@ a processed record must be `train` and of a voice below `u180`; no Common Voice 
 
 `saplex.datagen.user_side.mix(pools, shares, seed, size)` turns the folders of the three pools, with their
 numbers of training records, into the list for `--data` of `scripts/train_thinker.py::train`: whole folders in
-an order drawn with the seed, a folder again when its pool is short for its share (`scripts/user_side.py::mix`
-prints it).
+an order drawn with the seed, a folder again when its pool is short for its share. `stages` mixes each kind of
+`[sets]` so, to as many records as its plain set has (a kind without real records at the shares of the other
+two), and gives the data of each stage of C2:
+2 and 3a the single turns, 3b the dialogues, 4a the dialogues and 8 times the barge-in records (as M4-03), 4b
+that and the backchannel records, with the records and hours each reads by pool and kind.
+`scripts/user_side.py::manifest` writes it to `configs/data/user_side_mix.json`; `--data
+configs/data/user_side_mix.json:<stage>` of the trainer names the folders of a stage (`stage_data`).
 
 ## Real conversations (plan v2, A9)
 
