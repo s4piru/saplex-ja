@@ -1133,7 +1133,7 @@ class Headed(Spy):
     [
         (Headed, True, [True], "on"),
         (Headed, False, [False], "off"),
-        (Spy, True, [], "off"),  # an engine without a head pack offers no choice: it starts as ever, without one
+        (Spy, False, [], "off"),  # an engine without a head pack offers no choice: it starts as ever, without one
     ],
 )
 @fake_clock
@@ -1151,6 +1151,21 @@ async def test_the_head_is_chosen_in_hello_and_the_line_of_the_conversation_says
     assert told(events)[-1] == {"type": "closed", "reason": "protocol"} and engine.seeds == [7]
     assert getattr(engine, "chosen", []) == chosen
     assert caplog.records[-1].getMessage().startswith(f"conversation: protocol after 0.1 s, the head {ran}; ")
+
+
+@fake_clock
+async def test_the_head_chosen_of_an_engine_without_a_head_pack_starts_nothing_and_is_logged(caplog):
+    caplog.set_level(logging.INFO, logger="saplex.serve.relay")
+    engine, desk = Spy(), Desk()
+    browser = Browser(relay(engine, desk))
+    browser.hello(head=True)  # the page offers the head and the worker has no head pack
+    events = await browser.closed()
+
+    assert told(events) == [{"type": "closed", "reason": "protocol"}] and engine.seeds == []  # no `ready`
+    assert desk.ended == [("lease-1", "protocol", 0.0)]
+    said = [record.getMessage() for record in caplog.records]
+    assert said[0].startswith("the head is chosen and the engine has no head pack")
+    assert caplog.records[0].levelno == logging.ERROR and said[-1].startswith("conversation: protocol after 0.0 s")
 
 
 @fake_clock

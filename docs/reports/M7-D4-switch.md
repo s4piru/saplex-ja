@@ -15,9 +15,9 @@ Code only: nothing was served or deployed, no GPU. Decision: `docs/decisions/011
 ## Left for the temporary server (levels 2 and 3, once a head LoRA exists)
 
 - Deploy with `SAPLEX_ENGINE=paper_ja SAPLEX_HEAD=/runs/<D3 run>/.../model.pt` and a page with `HEAD = true`.
-- The first conversation with the head on reads the head pack (`torch.load`) inside `start`, before `ready`: time it.
-- `smoke_deploy.session` and `check_live` send no `head`: they run head off; the "on" run needs `"head": true` in
-  their first message.
+- `open` reads the head pack and swaps it in and back (a bad `SAPLEX_HEAD` stops the cold start): time what it adds.
+- `smoke_deploy` (`visit`: `head: false`) and `check_live` (no `head`) run head off; the "on" run needs
+  `"head": true` in their first message.
 
 ## Waits for the owner
 

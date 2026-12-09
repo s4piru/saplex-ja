@@ -208,9 +208,12 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     woke = began  # the time that the last wait which ran out was to end at
     rest = getattr(engine, "rest", None)
     # Limit: no switch in mid-conversation. The head is chosen once, in `hello`; an engine without a head pack
-    # offers no choice and runs without it whatever the visitor chose.
+    # offers no choice, and a visitor who chose the head is not given a conversation without it.
     offered = getattr(engine, "head_pack", None) is not None
-    seen["head"] = grant.head and offered
+    if grant.head and not offered:
+        log.error("the head is chosen and the engine has no head pack: the page offers what the worker lacks")
+        return "protocol"
+    seen["head"] = grant.head
     try:
         engine.start(grant.epoch, head=seen["head"]) if offered else engine.start(grant.epoch)
     except Exception:

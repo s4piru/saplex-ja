@@ -231,7 +231,8 @@ class PaperJaEngine:
     name = NAME
     frame_samples = 1920
     # The trained parts of the thinker with the head LoRA (`start`), set by the worker that offers the visitor the
-    # head (`saplex.serve.paper_worker`). None: the engine offers no choice.
+    # head (`saplex.serve.paper_worker`); `open` reads it and refuses one that `start` would. None: the engine
+    # offers no choice.
     head_pack = None
 
     def __init__(self, profile, base, tokens, device="cuda", watch=False, record=None, head=None):
@@ -265,6 +266,9 @@ class PaperJaEngine:
         self._finish("open")
         if self._persona is not None:
             self._engine.run(self._head)
+            if self.head_pack is not None:  # read and checked here, not in a visitor's conversation
+                self._engine.run(self._swap, self.head_pack)
+                self._engine.run(self._swap, None)  # the start pack is in place again
         self.record = self._record
 
     def _head(self):
@@ -403,7 +407,11 @@ class PaperJaEngine:
         if head and deltas is None and self.beside is not None:
             deltas = self.head_pack
         if deltas != self._deltas:
-            self._engine.run(self._swap, deltas)
+            try:
+                self._engine.run(self._swap, deltas)
+            except Exception:
+                self._deltas = object()  # no set: one may be copied in part, so the next start copies its own whole
+                raise
         kept = Path(self.record, recordings.folder(time.time(), seed)) if self.record else None
         new = self._engine.new_session
         self._session = self._engine.run(new, NAME, seed, record=kept is not None, rec_dir=kept)

@@ -17,7 +17,7 @@ import pytest
 import smoke_deploy
 
 from saplex.serve import ledger
-from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, pack_audio, pack_control, unpack_audio
+from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, pack_audio, pack_control, unpack_audio, unpack_control
 
 WORKER, GATEWAY, ORIGIN = "https://worker.example", "https://gateway.example", "https://page.example"
 TOKEN = {"Modal-Key": "wk-made-up", "Modal-Secret": "ws-made-up"}
@@ -487,7 +487,8 @@ def test_visit_is_one_session_from_the_request_to_the_settled_lease(monkeypatch,
     # The request is sent again with the same key, the ticket travels in `hello`, and the connection is closed.
     assert deployed.posts[0] == deployed.posts[1] and deployed.posts[0]["bot"] == "a-bot-token"
     assert deployed.dialled == [("wss://gateway.example/ws", {"Origin": ORIGIN})]
-    assert json.loads(deployed.socket.sent[0])["ticket"] == "the-ticket-of-the-visit"
+    # A `hello` that the relay takes (the smoke test runs head off).
+    assert unpack_control(deployed.socket.sent[0]) == json.loads(hello("the-ticket-of-the-visit"))
     assert deployed.socket.sent[-1] == "closed by the script"
     for secret in ("the-ticket", deployed.lease.id, deployed.posts[0]["key"], "a-password", "a-visitor-hash"):
         assert secret not in out

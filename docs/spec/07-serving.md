@@ -338,12 +338,16 @@ The visitor chooses the head on or off before a conversation, in `hello` (`head`
 whole conversation: a later `hello` is a message without a place and closes the session with `protocol`. The
 worker of the paper engine offers the choice only with a head pack (`SAPLEX_HEAD`, the file of the thinker with
 the head LoRA): `paper_worker` then opens the engine with its head (the persona of `configs/persona_ja.txt`) and
-sets `head_pack`. **On** is `start(seed, head=True)`: the head pack's trained parts over the base weights (swapped
+sets `head_pack`; `open` reads the pack and swaps it in and back, so one that is missing, of the other ear or of
+another LoRA stops the worker at its start, and no conversation waits for the file. **On** is `start(seed, head=True)`: the head pack's trained parts over the base weights (swapped
 in place as other `deltas` are) and the head beside the mouth. **Off** is `start(seed, head=False)`: the profile's
 thinker, the start pack, alone, with the delegate token banned and the head fed nothing: the mouth of stage C, to
-the token (`tests/serve/test_paper_engine.py`). An engine without a head pack offers no choice: the relay starts it
-as ever and the conversation is head off, whatever `hello` says; the page shows the choice only where `HEAD` of
-`app.js` says that the server offers it. The line `conversation` of the log says `the head on` or `the head off`.
+the token (`tests/serve/test_paper_engine.py`). A swap that fails after its first copy leaves no set marked as in
+place: the next `start` copies its own whole. An engine without a head pack offers no choice: the relay starts it
+as ever for `head: false`, and closes a `hello` with `head: true` with `protocol` before any start, with an error
+in the log: the page offers what the worker lacks (`HEAD` of `app.js` is true and `SAPLEX_HEAD` is empty). The page
+shows the choice only where `HEAD` says that the server offers it. The line `conversation` of the log says
+`the head on` or `the head off`.
 
 ## Wire protocol v2 (browser <-> relay)
 
@@ -408,7 +412,7 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 | `silence` | 45 s have passed since the last mic packet with a sample beyond ±256, which is 1/128 of full scale or about -42 dBFS (since step 3 if there was none) |
 | `sequence` | a mic packet does not carry the next `seq` and the next `first_sample`: a gap or a duplicate |
 | `stale` | input is still unread 1 s after it was due (see Pacing) |
-| `protocol` | a message has no place: a first message other than `hello` of version 2, or later anything but a mic packet of 480 samples and `end` (a second `hello` too: no switch of the head in mid-conversation) |
+| `protocol` | a message has no place: a first message other than `hello` of version 2, or later anything but a mic packet of 480 samples and `end` (a second `hello` too: no switch of the head in mid-conversation), or a `hello` with `head: true` for an engine without a head pack |
 | `ticket` | no message came within the 10 s of step 2, the ticket is unknown, expired or used, or its lease has lost the slot |
 | `engine` | `start` or `step` of the engine raised, or the worker was not reached or went without a reason ("Worker link") |
 
@@ -570,7 +574,8 @@ def relay_app(
 - The relay calls, in this order: `redeem(ticket)`, `slot_epoch()`, `converse(grant, began, receive, send)`,
   `ended(lease, reason, seconds)`. Only then does it tell the browser.
 - `conversation(engine, revision, token_text)` returns the `converse` of an engine of the same process, which the
-  caller opens and closes: `engine.start(grant.epoch)` (with `head=grant.head` if the engine offers the head),
+  caller opens and closes: `engine.start(grant.epoch)` (with `head=grant.head` if the engine offers the head; if it does not and the grant
+  has the head, `protocol` and no start),
   `ready`, `engine.step` once per frame, with the pacing
   above. `revision` is the revision of the weights, shown on the page next to `engine.name`, and `token_text`
   gives the text of a token for display. The worker of a deployment runs it, and the gateway passes

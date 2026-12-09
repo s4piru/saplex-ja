@@ -953,6 +953,44 @@ def test_with_a_head_pack_the_head_off_is_the_start_pack_alone_and_on_the_head_l
     assert held(ours, head=False) == mouth  # behind the head LoRA: the start pack is back
 
 
+def test_open_reads_the_head_pack_and_stops_for_one_that_is_missing_or_of_another_ear(tiny, monkeypatch):
+    make, (start, pack) = tiny
+    heard = types.SimpleNamespace(start=lambda room: None, jobs=[], turn=types.SimpleNamespace(asked=False))
+    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+    mouth = held(make(watch=True))  # the start pack alone, in an engine without a head
+    monkeypatch.setattr(paper_ja.PaperJaEngine, "head_pack", str(pack))  # as the worker sets it: before `open`
+    ours = make(watch=True, head="話し相手です。")
+    ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
+    assert set(ours._sets) == {None, str(pack)} and ours._deltas is None  # both are read, the start pack is in place
+    assert held(ours, head=False) == mouth
+    monkeypatch.setattr(paper_ja.PaperJaEngine, "head_pack", str(make.students[0]))
+    with pytest.raises(ValueError, match="student.pt: not the trained parts of a thinker with this ear"):
+        make(head="話し相手です。")
+    monkeypatch.setattr(paper_ja.PaperJaEngine, "head_pack", str(pack.with_name("missing.pt")))
+    with pytest.raises(FileNotFoundError):
+        make(head="話し相手です。")
+
+
+def test_a_swap_that_fails_midway_is_followed_by_a_whole_copy_of_the_next_set(tiny, monkeypatch):
+    from duplexaudio.inference.thinker import trainer_line_loader as loader
+
+    make, (_, other) = tiny
+    ours = make(watch=True)
+    first, copy, copies = held(ours), loader._copy_lora_padded, []
+
+    def failing(*factors):
+        copies.append(factors)
+        if len(copies) == 4:
+            raise RuntimeError("out of memory")
+        copy(*factors)
+
+    monkeypatch.setattr(loader, "_copy_lora_padded", failing)
+    with pytest.raises(RuntimeError, match="out of memory"):
+        ours.start(3, str(other))  # the other set is in place in part
+    monkeypatch.setattr(loader, "_copy_lora_padded", copy)
+    assert held(ours) == first  # the set of the profile is copied whole, though it was the one in place before
+
+
 def test_a_thinker_with_the_audio_adapter_hears_through_the_authors_encoder_as_before(tiny, torch):
     from duplexaudio.serving.realtime import codec
 
