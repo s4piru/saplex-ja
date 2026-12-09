@@ -96,3 +96,12 @@ def test_prune_starts_one_job_and_prints_the_dropped_ids(monkeypatch, capsys):
     ((run_id, root, questions),) = job.spawned
     assert root == "sets" and sorted(questions) == ["name", "number", "time"]
     assert json.loads(capsys.readouterr().out) == job.result
+
+
+def test_common_voice_does_not_build_over_stored_sets(monkeypatch, tmp_path):
+    (tmp_path / "sets" / "x").mkdir(parents=True)
+    (tmp_path / "sets" / "x" / "index.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(build_real_sets.commonvoice, "MOUNT", str(tmp_path))
+    with pytest.raises(FileExistsError, match="--root"):
+        build_real_sets.common_voice_job.local("a", time.time() + 60, {}, "sets", {})
+    assert not (tmp_path / "sets" / "runs").exists()  # nothing claimed, nothing downloaded

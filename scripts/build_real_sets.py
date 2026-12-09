@@ -4,14 +4,15 @@ items, below `/data/sets/<name>/` in the stored format of the task (`saplex.clou
 
     modal run scripts/build_real_sets.py::archives                         what training read of ReazonSpeech
     modal run --detach scripts/build_real_sets.py::common_voice --talks 2 --facts 6 --clips 5 --root sets-pilot
-    modal run --detach scripts/build_real_sets.py::common_voice            the sets, about 5 minutes
+    modal run --detach scripts/build_real_sets.py::common_voice --root sets-<new>   the sets, about 5 minutes
     modal run scripts/build_real_sets.py::check                            the sets on the volume, read back
     modal run scripts/build_real_sets.py::prune                            the fact sets without items in doubt
 
 `common_voice` downloads the archive of Common Voice once (one of the seven downloads of a day) and does all its
-work in that job. `archives` says which archives of ReazonSpeech no training run has read; there is none in the
-part that the owner allowed, so no set of ReazonSpeech is built (docs/decisions/0075). The jobs use no GPU. They
-print and return numbers only: no sentence, no speaker.
+work in that job; it refuses a `--root` that already holds sets, which are never built again in place. `prune`
+drops the fact items in doubt from the stored sets (`real_sets.pruned`). `archives` says which archives of
+ReazonSpeech no training run has read; there is none in the part that the owner allowed, so no set of ReazonSpeech
+is built (docs/decisions/0075). The jobs use no GPU. They print and return numbers only: no sentence, no speaker.
 """
 
 import json
@@ -78,6 +79,8 @@ def archives_job(tasks: list) -> dict:
 def common_voice_job(run_id: str, deadline: float, sizes: dict, root: str, questions: dict) -> dict:
     began = time.time()
     out = Path(commonvoice.MOUNT, root)
+    if any(out.glob("*/index.json")):  # runs, cached codes and variants read the stored sets by their item ids
+        raise FileExistsError(f"{out} holds stored sets: build into a new --root")
     volume.claim(out / "runs" / run_id, data.commit)  # before the request that spends a download
     probe = set(json.loads(Path(commonvoice.ROOT, "references.json").read_text(encoding="utf-8")))
     archive = Path(tempfile.mkdtemp(), "archive.tar.gz")
