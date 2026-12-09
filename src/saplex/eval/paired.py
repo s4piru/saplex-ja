@@ -13,7 +13,7 @@ from pathlib import Path
 from saplex.eval import scoring
 
 RESAMPLES = 2000  # of the bootstrap
-KEYS = ("id", "turn", "text", "type", "distance")  # of a row, that are no outcome
+KEYS = ("id", "turn", "text", "type", "distance", "reply", "said", "heard")  # of a row, that are no outcome
 SPLITS = (None, "turn", "type", "distance")  # all pairs, then the pairs by each of these keys
 
 
@@ -50,8 +50,9 @@ def table(first, second) -> list[dict]:
     """The paired table of the rows `first` and `second` of two runs, matched by id and turn. For every outcome
     that both have, over the pairs in which neither is None: `first` and `second`, its rate if it is True or
     False and its median if it is a number, their difference `diff` (second less first) with its 95% interval
-    `low` to `high` (`interval`), and for a rate the test of `mcnemar`. First over all pairs, then by turn, by
-    type and by distance (`by` and `value`) where the rows have more than one."""
+    `low` to `high` (`interval`), and for a rate the test of `mcnemar` over the items: an item counts for the run
+    that has more of its pairs True (with one pair an item, the usual test). First over all pairs, then by turn,
+    by type and by distance (`by` and `value`) where the rows have more than one."""
     theirs = {(row["id"], row.get("turn")): row for row in second}
     pairs = [(row, theirs[row["id"], row.get("turn")]) for row in first if (row["id"], row.get("turn")) in theirs]
     out = []
@@ -72,21 +73,32 @@ def table(first, second) -> list[dict]:
                 low, high = interval(list(groups.values()), measure)
                 row = {"outcome": name, "by": by, "value": value, "pairs": len(have), "first": a, "second": b}
                 row |= {"diff": b - a, "low": low, "high": high}
-                out.append(row | (mcnemar([a for _, a, _ in have], [b for _, _, b in have]) if yes else {}))
+                sums = [(sum(a for a, _ in group), sum(b for _, b in group)) for group in groups.values()]
+                out.append(row | (mcnemar([a > b for a, b in sums], [b > a for a, b in sums]) if yes else {}))
     return out
 
 
+def runs(result) -> list[dict]:
+    """The runs of a result of `saplex.eval.plan.main`, or the sets of one of `saplex.eval.native.run`, which have
+    no `how`: a row of facts of theirs is the turn of its last reply, the clip that the check names."""
+    if "runs" in result:
+        return result["runs"]
+    for row in (row for one in result["sets"] for row in one["rows"] if "said" in row):
+        row.setdefault("turn", len(row["said"]) - 1)
+    return result["sets"]
+
+
 def matched(first, second, picked=None) -> list[tuple[dict, dict]]:
-    """The runs of two results (`saplex.eval.plan.main`) to compare: with `picked`, the run of that number of the
+    """The runs of two results (`runs`) to compare: with `picked`, the run of that number of the
     first and of the second; else every two runs of one name with the same `how` in two results, and every two
     runs of one name in one result (`first is second`: the same items under two settings)."""
     if picked:
-        return [(first["runs"][picked[0]], second["runs"][picked[1]])]
+        return [(runs(first)[picked[0]], runs(second)[picked[1]])]
     return [
         (a, b)
-        for i, a in enumerate(first["runs"])
-        for j, b in enumerate(second["runs"])
-        if a["name"] == b["name"] and (i < j if first is second else a["how"] == b["how"])
+        for i, a in enumerate(runs(first))
+        for j, b in enumerate(runs(second))
+        if a["name"] == b["name"] and (i < j if first is second else a.get("how", {}) == b.get("how", {}))
     ]
 
 
@@ -98,10 +110,16 @@ def main(args=None) -> None:
     args = parser.parse_args(args)
     first = json.loads(Path(args.first).read_text(encoding="utf-8"))
     second = first if args.second == args.first else json.loads(Path(args.second).read_text(encoding="utf-8"))
-    for a, b in matched(first, second, [int(number) for number in args.runs.split(",")] if args.runs else None):
-        print(f"{a['name']} {json.dumps(a['how'])} against {b['name']} {json.dumps(b['how'])}")
+    found = matched(first, second, [int(number) for number in args.runs.split(",")] if args.runs else None)
+    if not found:
+        raise SystemExit("no two runs of one name and the same settings: name them with --runs")
+    for a, b in found:
+        rows = table(a["rows"], b["rows"])
+        if not rows:
+            raise SystemExit(f"{a['name']} and {b['name']} share no item")
+        print(f"{a['name']} {json.dumps(a.get('how', {}))} against {b['name']} {json.dumps(b.get('how', {}))}")
         print("outcome by pairs first second diff [low, high] only_first only_second p")
-        for row in table(a["rows"], b["rows"]):
+        for row in rows:
             by = "all" if row["by"] is None else f"{row['by']}={row['value']}"
             line = f"{row['outcome']} {by} {row['pairs']} {row['first']:.3f} {row['second']:.3f} {row['diff']:+.3f}"
             line += f" [{row['low']:+.3f}, {row['high']:+.3f}]"

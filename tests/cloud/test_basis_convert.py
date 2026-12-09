@@ -1,3 +1,5 @@
+import re
+
 import numpy as np
 import pytest
 
@@ -34,7 +36,7 @@ def spell(ids):
 
 
 def heard(tracks, by):
-    keys = cloud.asked(by, len(next(iter(tracks.values()))) / RATE)
+    keys = cloud.asked(by, len(next(iter(tracks.values()))) / RATE, set())
     clips = [tracks[who][slice(*basis.clip_range(turn))] for who, turn in keys]
     return dict(zip(keys, cloud.place(spell, words, hear(clips), clips, SPEC, TOKENS), strict=True))
 
@@ -44,19 +46,40 @@ def tracks(seconds=100):
     return {who: rng.normal(0, 0.1, seconds * RATE).astype("float32") for who in BY}
 
 
-def test_the_held_out_conversations_are_refused_before_any_work():
-    with pytest.raises(ValueError, match="held out"):
-        cloud.convert(11, {}, {}, {}, codes, SPEC, TOKENS, {})
+def test_a_held_out_speaker_is_never_the_agent_or_the_user(monkeypatch):
+    monkeypatch.setattr(cloud, "SPEECH", 5.0)
+    by = {who: basis.turns(rows) for who, rows in BY.items()}
+    tracks_ = tracks()
+    assert all(who != 1 for who, _ in cloud.asked(by, 100.0, {1}))
+    voices, held = [], []
+    for banned in ({1}, set()):
+        records, stats = cloud.convert(12, tracks_, by, heard(tracks_, by), codes, SPEC, TOKENS, {}, banned)
+        voices.append({voice for one in records for voice in (one["meta"].agent_voice, one["meta"].user_voice)})
+        held.append(stats["speakers held out"])
+    assert held == [1, 0] and "bs-01" not in voices[0] and "bs-01" in voices[1]
+
+
+def test_tracks_of_different_length_are_refused():
+    tracks_ = tracks()
+    tracks_[1] = tracks_[1][: 50 * RATE]
+    by = {who: basis.turns(rows) for who, rows in BY.items()}
+    with pytest.raises(ValueError, match="length"):
+        cloud.convert(12, tracks_, by, {}, codes, SPEC, TOKENS, {}, set())
 
 
 def test_a_conversation_gives_records_that_pass_the_grammar_checker(monkeypatch):
     monkeypatch.setattr(cloud, "SPEECH", 5.0)  # the made-up speakers talk for 10 s
     by = {who: basis.turns(rows) for who, rows in BY.items()}
     tracks_ = tracks()
-    records, stats = cloud.convert(12, tracks_, by, heard(tracks_, by), codes, SPEC, TOKENS, {"source": "test"})
+    records, stats = cloud.convert(12, tracks_, by, heard(tracks_, by), codes, SPEC, TOKENS, {"source": "test"}, set())
     assert records and stats["agent turns heard"] > 0 and stats["seconds in records"] > 0
     names = {one["meta"].id for one in records}
-    assert all(name.startswith("bs-012-") for name in names) and len(names) == len(records)
+    assert all(re.fullmatch(r"bs-012-\d\d-\d\d-\d{3}", name) for name in names) and len(names) == len(records)
+    assert {voice for one in records for voice in (one["meta"].agent_voice, one["meta"].user_voice)} <= {
+        "bs-00",
+        "bs-01",
+        "bs-02",
+    }
     assert {one["meta"].rights_id for one in records} == {basis.RIGHTS}
     assert {one["meta"].split for one in records} == {"train"}
     assert all(one["meta"].agent_voice != one["meta"].user_voice for one in records)

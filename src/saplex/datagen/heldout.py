@@ -4,7 +4,8 @@ never speaks in a record that a model is trained on.
 `configs/eval/heldout.json` names the held-out voices: under `qwen3_tts` the designed voices of the splits `dev`
 and `sealed` (the numbers of `saplex.datagen.voices.split`), and `open_jtalk`, which is `never` a training voice.
 `common_voice`, `reazonspeech` and `jchat` are the places of the rules for recordings, which the tasks that hold
-out their speakers and shows fill.
+out their speakers and shows fill. `basis` lists the labels (`bs-NN`) of the held-out persons of the real
+conversations (`saplex.datagen.basis.held_speakers`).
 """
 
 import json
@@ -28,6 +29,7 @@ def check(voices, path=RULES):
     rules = load(path)
     held = {name for names in rules["qwen3_tts"].values() for name in names}
     held |= {JTALK} if rules["open_jtalk"] == "never" else set()
+    held |= set(rules.get("basis") or [])
     if leaked := sorted(held.intersection(voices)):
         raise ValueError(f"held-out voices in training data: {', '.join(leaked)} ({path})")
 

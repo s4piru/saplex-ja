@@ -12,7 +12,7 @@ repository holds lists only, the audio is read from the authors' storage `s3ds.m
 | Archive | `recording.<n>.tar` about 1.0 GB (about 11 h) of mono FLAC 16 bit at 22.05 kHz, one file per dialogue (8 to 90 s seen), named by an id; `cuts.<n>.jsonl.gz` about 1.9 MB; `features` unused |
 | Manifest | per dialogue: `id` (a hash, the same ids occur in both subsets), `duration`, `custom.shard_origin` (the shard of the original corpus), `supervisions`: diarizer turns (a speaker label, never read) and the words of reazonspeech-nemo-v2 with start and duration |
 | Show or channel | none. The only source named is `shard_origin`; the hold-out groups by it (archive dir i of a subset is shard i of the list, checked at 3 places each) |
-| Transcripts as the sentence of a window | usable and stored: the words of a window by their middle, 4.4 chars/s in kept windows (the 1a loader reads one string per window). They are recognizer output, not a reference; 11% of the cut windows have no word and are dropped |
+| Transcripts as the sentence of a window | usable and stored: the words that start in a window or at most 0.2 s before it (`sentences_rule` 2; the corpus gives no word end). Parts stored before 2026-12-09 have rule 1, by the middle: against rule 2 their texts differ in 96,168 of 194,349 windows (42,449 by more than punctuation, about 0.8% of characters), recomputed from the manifests; not yet rewritten. 4.4 chars/s in kept windows (the 1a loader reads one string per window). They are recognizer output, not a reference; 11% of the cut windows have no word and are dropped |
 
 ## Pilot
 
