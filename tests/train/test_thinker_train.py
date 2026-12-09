@@ -484,7 +484,8 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys, tmp_path):
         "accumulate": 4,
         "rates": {"adapter": 1e-3, "lora": 1e-3},
         "longest": 150,
-        "student": {"steps": 1000, "every": 250, "rates": {"adapter": 5e-4}},  # for a pack of the streaming ear
+        # For a pack of the streaming ear, with stream batches of at most 60 s.
+        "student": {"steps": 1000, "every": 250, "streams": 60, "rates": {"adapter": 5e-4}},
     }
     job.asked.clear()
     # A table of the streaming ear without rates of its own has those of the stage, scaled once.
@@ -605,7 +606,8 @@ def test_the_data_of_jchat_are_all_finished_parts_or_named_ones_and_never_a_held
     monkeypatch.setattr(script.jchat, "ROOT", str(tmp_path))
     for folder, shows in (("windows/podcast-00001", ["s1"]), ("windows/youtube-00002", ["s2"])):
         windows_folder(tmp_path / folder, ["a"], [3])
-        (tmp_path / folder / "meta.json").write_text(json.dumps({"shows": shows}), encoding="utf-8")
+        meta = {"shows": shows, "sentences_rule": 2}
+        (tmp_path / folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     (tmp_path / "windows/youtube-00003").mkdir()  # not finished: no meta.json
     (tmp_path / "heldout/dev/podcast-00018").mkdir(parents=True)
     groups = script.window_groups("jchat,jchat:youtube-00002,M4-03/run,cv")
@@ -621,6 +623,11 @@ def test_the_data_of_jchat_are_all_finished_parts_or_named_ones_and_never_a_held
     (tmp_path / "windows/podcast-00001/meta.json").write_text(json.dumps({"shows": [HOLD]}), encoding="utf-8")
     with pytest.raises(ValueError, match="1 held-out shows"):
         script.window_folders("jchat")
+    # A part whose sentences `retext` has not rewritten: no trainer reads it.
+    (tmp_path / "windows/podcast-00001/meta.json").write_text(json.dumps({"shows": ["s1"]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="1 J-CHAT parts have the sentences of the old rule: podcast-00001"):
+        script.window_folders("jchat")
+    assert script.window_folders("jchat:youtube-00002") == [tmp_path / "windows/youtube-00002"]
 
 
 def test_hear_reads_the_stored_sets_after_their_codes_are_made_and_prints_one_table(monkeypatch, capsys):
@@ -655,12 +662,12 @@ def test_a_resume_reads_the_jchat_parts_that_the_run_recorded_and_not_those_adde
     for name in ("podcast-00001", "youtube-00002"):
         folder = tmp_path / "jchat/windows" / name
         folder.mkdir(parents=True)
-        (folder / "meta.json").write_text(json.dumps({"shows": ["s"]}), encoding="utf-8")
+        (folder / "meta.json").write_text(json.dumps({"shows": ["s"], "sentences_rule": 2}), encoding="utf-8")
     out = tmp_path / "run"
     assert script.recorded_parts(out, "jchat,M4-03/a") == {"jchat": ["podcast-00001", "youtube-00002"]}
     new = tmp_path / "jchat/windows/youtube-00003"
     new.mkdir()
-    (new / "meta.json").write_text(json.dumps({"shows": ["s"]}), encoding="utf-8")
+    (new / "meta.json").write_text(json.dumps({"shows": ["s"], "sentences_rule": 2}), encoding="utf-8")
     again = script.recorded_parts(out, "jchat,M4-03/a")
     assert [folder.name for folder in script.window_groups("jchat", again)["jchat"]] == [
         "podcast-00001",
@@ -689,6 +696,7 @@ def test_all_jchat_parts_leave_out_the_empty_training_part_of_an_archive_of_held
         ("heldout/dev/podcast-00018", ["d"]),
     ):
         (tmp_path / "jchat" / folder).mkdir(parents=True)
-        (tmp_path / "jchat" / folder / "meta.json").write_text(json.dumps({"shows": shows}), encoding="utf-8")
+        meta = {"shows": shows, "sentences_rule": 2}
+        (tmp_path / "jchat" / folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     groups = script.window_groups("jchat", script.recorded_parts(tmp_path / "run", "jchat"))
     assert [folder.name for folder in groups["jchat"]] == ["podcast-00001"]

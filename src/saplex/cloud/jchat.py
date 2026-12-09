@@ -325,6 +325,18 @@ def parts(root, names=None) -> list[Path]:
     return chosen
 
 
+def check_sentences(folders):
+    """Raise ValueError if one of the stored parts `folders` still has the sentences of the old rule (its
+    `meta.json` is without `sentences_rule` 2, see `retext`): a trainer reads the sentences of `sentences` only."""
+    old = [
+        Path(one).name
+        for one in folders
+        if json.loads(Path(one, "meta.json").read_text("utf-8")).get("sentences_rule") != 2
+    ]
+    if old:
+        raise ValueError(f"{len(old)} J-CHAT parts have the sentences of the old rule: {', '.join(old[:5])}")
+
+
 def stored(folder) -> list[tuple[int, int]]:
     """The windows of the stored part in `folder`: of each its first sample in `audio.flac` and the one behind its
     last."""

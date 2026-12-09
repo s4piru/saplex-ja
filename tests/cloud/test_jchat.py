@@ -319,7 +319,10 @@ def test_retext_gives_a_stored_part_the_sentences_by_the_start_of_each_word_and_
     assert jchat.retext(tmp_path, {"d1": cut}, write=False) == (2, ["あい", "うえ"])
     assert json.loads((tmp_path / "train.json").read_text(encoding="utf-8")) == old  # a dry call writes nothing
     assert not (tmp_path / "train.v1.json").exists()
+    with pytest.raises(ValueError, match=f"1 J-CHAT parts have the sentences of the old rule: {tmp_path.name}"):
+        jchat.check_sentences([tmp_path])  # what a trainer asks of its parts
     assert jchat.retext(tmp_path, {"d1": cut}) == (2, ["あい", "うえ"])
+    jchat.check_sentences([tmp_path])
     assert json.loads((tmp_path / "train.json").read_text(encoding="utf-8")) == ["あい", "うえ"]
     assert json.loads((tmp_path / "train.v1.json").read_text(encoding="utf-8")) == old
     assert json.loads((tmp_path / "meta.json").read_text(encoding="utf-8")) == meta | {"sentences_rule": 2}
