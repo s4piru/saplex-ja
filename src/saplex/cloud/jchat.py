@@ -203,6 +203,38 @@ def store(folder, split, codes, shows, cuts, starts, sentences, stats=None):
     (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
 
+def retext(folder, cuts, write=True) -> tuple[int, list[str]]:
+    """Give the stored part `folder` the sentences of `sentences`, from `cuts` (the manifest line of each of its
+    dialogues, by id), and return how many sentences changed and the sentences now. A part whose `meta.json` has
+    `sentences_rule` 2 is left as it is. The first call keeps the old sentences as `train.v1.json` and writes
+    `train.json`, then `meta.json` with the rule, so a call that stopped halfway is done again in full; with `write`
+    False nothing is written."""
+    folder = Path(folder)
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    if meta.get("sentences_rule") == 2:
+        return 0, json.loads((folder / "train.json").read_text(encoding="utf-8"))
+    old = folder / "train.v1.json"
+    stored = (old if old.exists() else folder / "train.json").read_text(encoding="utf-8")
+    texts = json.loads(stored)
+    frames = np.diff(np.load(folder / "train.npz")["ends"], prepend=0)
+    rows = {}
+    for at, (cut, start, length) in enumerate(zip(meta["cuts"], meta["starts"], frames, strict=True)):
+        first = round(start * RATE)  # in samples, so that the span is the one `part` gives `sentences`
+        rows.setdefault(cut, []).append((at, (first / RATE, (first + int(length) * FRAME) / RATE)))
+    new = list(texts)
+    for cut, found in rows.items():
+        for (at, _), text in zip(found, sentences(words(cuts[cut]), [span for _, span in found]), strict=True):
+            new[at] = text
+    if write:
+        if not old.exists():
+            old.write_text(stored, encoding="utf-8")
+        (folder / "train.json").write_text(json.dumps(new, ensure_ascii=False), encoding="utf-8")
+        (folder / "meta.json").write_text(
+            json.dumps(meta | {"sentences_rule": 2}, ensure_ascii=False), encoding="utf-8"
+        )
+    return sum(a != b for a, b in zip(texts, new, strict=True)), new
+
+
 def part(root, name, found, encode, sink, batch=32) -> dict:
     """Cut one archive into the part `name` below `root`, unless a start before this one finished it, and return
     its counts: windows and seconds by what became of them ("train", "dev", "sealed", or the filter that dropped

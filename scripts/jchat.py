@@ -388,3 +388,77 @@ def devset_job(count: int) -> dict:
 @app.local_entrypoint()
 def devset(count: int = 300):
     print(devset_job.remote(count))
+
+
+PUNCT = set("。、?!？！,.")  # what a sentence that begins or ends with a mark is counted by in the summary
+
+
+@app.function(volumes={commonvoice.MOUNT: data.with_mount_options(read_only=True)}, timeout=300)
+def folders_job() -> tuple[list[str], list[str]]:
+    """The parts below the J-CHAT root (`windows/<part>` and `heldout/<split>/<part>`): the finished ones, and those
+    without `meta.json` (half written)."""
+    from saplex.cloud import jchat
+
+    found = sorted(
+        str(one.relative_to(jchat.ROOT))
+        for one in [*Path(jchat.ROOT).glob("windows/*"), *Path(jchat.ROOT).glob("heldout/*/*")]
+    )
+    done = [one for one in found if Path(jchat.ROOT, one, "meta.json").exists()]
+    return done, sorted(set(found) - set(done))
+
+
+@app.function(
+    cpu=2, memory=1024 * 8, timeout=1800, max_containers=8, volumes={commonvoice.MOUNT: data}, secrets=[secret]
+)
+def retext_job(names: list[str], dry: bool) -> dict:
+    """Give the parts `names` (as `windows/podcast-00001`) the sentences of `jchat.sentences` (`jchat.retext`), from
+    the manifests of their archives read again (CPU, no audio); with `dry` nothing is written. The counts of the
+    summary."""
+    import gzip
+
+    from saplex.cloud import jchat
+
+    folder, listings, found = Path(tempfile.mkdtemp()), {}, Counter()
+    for name in names:
+        part = Path(jchat.ROOT, name)
+        meta = json.loads((part / "meta.json").read_text(encoding="utf-8"))
+        cuts = {}
+        if meta.get("sentences_rule") != 2 and meta["cuts"]:
+            subset, number = part.name.rsplit("-", 1)
+            if subset not in listings:
+                jchat.fetch(jchat.BASE + jchat.listing(subset), folder / "fields.json", os.environ["HF_TOKEN"])
+                listings[subset] = jchat.shards(json.loads((folder / "fields.json").read_text(encoding="utf-8")))
+            jchat.fetch(listings[subset][int(number)][0], folder / "cuts.jsonl.gz", os.environ["HF_TOKEN"])
+            wanted = set(meta["cuts"])
+            with gzip.open(folder / "cuts.jsonl.gz", "rt", encoding="utf-8") as lines:
+                for line in lines:
+                    cut = json.loads(line)
+                    if cut["id"] in wanted:
+                        cuts.setdefault(cut["id"], cut)
+        changed, texts = jchat.retext(part, cuts, write=not dry)
+        found.update(
+            parts=1,
+            texts=len(texts),
+            changed=changed,
+            empty=sum(not text for text in texts),
+            begin=sum(text[:1] in PUNCT for text in texts),
+            end=sum(text[-1:] in PUNCT for text in texts),
+        )
+    if not dry:
+        data.commit()
+    return dict(found)
+
+
+@app.local_entrypoint()
+def retext(dry: bool = True):
+    """Rewrite the sentences of every stored part by `jchat.sentences` (8 CPU containers, cents); `--no-dry` writes."""
+    done, half = folders_job.remote()
+    total = Counter()
+    for found in retext_job.map([done[at::8] for at in range(8)], kwargs={"dry": dry}):
+        total.update(found)
+    print(
+        f"{'dry, nothing written' if dry else 'written'}: {total['parts']} parts,"
+        f" {total['changed']} of {total['texts']} texts changed, {total['empty']} empty,"
+        f" {total['begin']} begin and {total['end']} end with a mark;"
+        f" skipped (no meta.json): {', '.join(half) or 'none'}"
+    )
