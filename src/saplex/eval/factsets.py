@@ -100,17 +100,16 @@ def rows(one) -> list[dict]:
     return made
 
 
-def retry(row, k, ojt) -> dict:
+def retry(row, k) -> dict:
     """The row `row` (of `rows`) for its try number `k` (from 0) after the first: what the aligner is given to time
     the clip, `display`, in turn one of three readings of the text: in katakana as the dictionary reads it, the
     same with its first two kana in hiragana, and in katakana with a comma behind the fourth kana. The aligner is
     flaky about the start of the first word, which it puts late whatever the text says (the gate "sound before
-    its first word"), and each form moves it. Open JTalk is given the katakana as the text to speak: it says a
-    reading that the dictionary has right, where a kanji it knows wrongly ends in a word of another sound."""
+    its first word"), and each form moves it."""
     kana = to_kana(row["text"])
     hira = "".join(chr(ord(char) - 0x60) if "ァ" <= char <= "ヶ" else char for char in kana[:2])
     form = (kana, hira + kana[2:], kana[:4] + "、" + kana[4:])[k % 3]
-    return row | {"display": form} | ({"speak": kana} if ojt else {})
+    return row | {"display": form}
 
 
 def carries(heard, answer) -> bool:

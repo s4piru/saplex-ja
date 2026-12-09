@@ -46,9 +46,10 @@ heard the text right, and speech began at 0.2 to 0.35 s, yet the aligner (Qwen3-
 of the first word depends on the form of the text it is given: of 41 failed Open JTalk clips, katakana timed 12 of 16
 tested right where the written text and hiragana did not, and a comma behind the fourth kana or hiragana for the
 first two kana timed the three left of those. Fix (`saplex.eval.factsets.retry`, `scripts/build_sets.py --tries`): from the fourth
-try on, a failed clip is aligned in one of three readings in turn, and Open JTalk speaks the dictionary's katakana,
-which also mends the readings it had wrong (冬眠, 潮干狩り, 三百四号室, ちょうとが). The recognizer's "gate on the
-kana CER" is unchanged. Of the 58 rows left (20 designed, 38 Open JTalk), every one passed within 8 more tries but
+try on, a failed clip is aligned in one of three readings in turn. Open JTalk spoke the dictionary's katakana on
+those tries until decision 0096; Open JTalk reads 冬眠, 潮干狩り and 三百四号室 right from the text, and the katakana
+read two fact clips wrong (facts-dev-027 シオヒカリ, facts-dev-051 サンビャクシゴーシツ), so Open JTalk now always
+speaks the text. The recognizer's "gate on the kana CER" is unchanged. Of the 58 rows left (20 designed, 38 Open JTalk), every one passed within 8 more tries but
 one: 一周して of Open JTalk, which the recognizer heard as 位置所. That clause of dev monologue 27 is now
 いつもの公園をぐるりと回って、 (a new text of the same kind; the item `e2-dev-027` of the dev voices was made again
 with it, the one existing item that changed). Every other item and clip of the sets is byte-identical to before
