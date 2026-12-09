@@ -74,7 +74,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M6-06 | Conversations of several turns: cause and check | M6-05 | done | #144, PR #149: the voice is the cause; the nudge of decision 0072; training plan not started |
 | M6-07 | Debug recording and the numbers of a conversation | M6-06 | done | #145, PR #150 |
 | M6-08 | Conversation checks, end to end | M6-07 | done | #146, PR #151: levels 2 and 3 pass with the nudge; a real microphone is still untested |
-| M7-00 | Plan v2 in the repository | M6-08 | doing | |
+| M7-00 | Plan v2 in the repository | M6-08 | done | #152, PR #177 |
 | M7-A1 | Evaluation sets | M7-00 | todo | |
 | M7-A2 | Baselines | M7-A1 | todo | |
 | M7-A3 | A voice-diverse user side | M7-00 | todo | |
