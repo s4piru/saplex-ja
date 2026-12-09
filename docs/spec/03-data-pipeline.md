@@ -97,7 +97,9 @@ A head record teaches the mouth when to delegate and how to read the head's scri
 - **Events.** A `script` event for each script behind the others: `start_f`, `end_f` (the frames of its first
   and last row), `tokens`, `confirmed`. An `agent_turn` has `head`, the kind of the turn: `self` (not
   delegated), `read` (delegated and read), `cut` (the user speaks over the reading), `none` (delegated, no
-  script: a holding answer), `early` (delegated while the user still speaks, then read).
+  script: a holding answer), `early` (delegated while the user still speaks, then read); and `filler`, the
+  word pieces of the filler with which a delegated turn starts (0 in `self`): the word pieces behind them are
+  the reading, or the holding answer. `tokens` counts the word pieces of the turn without delegate.
 
 `saplex.datagen.head.with_scripts(record, scripts)` makes the rows and the events from `(frames, tokens)` of each
 script and refuses what the runtime cannot feed: a frame that is not later than the one before, more than 40
@@ -105,6 +107,44 @@ word pieces, a script whose frame is not two frames or more behind a delegate (s
 delegate outside its class. `saplex.datagen.shards` writes and reads `<id>.script.npy` for a record that has
 `script`; another record has none. A trainer reads a position where it stands: before the frame `frame` the row
 of the token alone, no audio, no target; the frame still reads `fed[frame - 1]`.
+
+**Head data** (`scripts/head_data.py`, `saplex.cloud.head_data`, `saplex.datagen.head`). A head record is made
+over the first one to four exchanges of a training record of the user side (the folders of the stages `2` and
+`3b` of a manifest, `--manifest`): the user's turns are its frames, bit for bit, and the frames between them are
+frames of the same record that are quiet to the runtime's rule (peak at most 1/128); a record without eight such
+frames gives none. Five jobs, each of which goes on from what an earlier start wrote:
+
+1. `write` (H200): the plan of every record (`head.plan`) and the scripts. The head hears the user's turns frame
+   by frame through `Beside` and `script.advance`, the code that serves it, with all the time it wants between
+   two frames, and keeps its own scripts as the turns before (a cut script as far as it was written). Gemma 4 31B
+   then writes the reading of each script: spoken style, its numbers, times and names kept. A reading is kept if
+   it passes the filters of a reply, has every number of the script with its counter and every proper name that
+   the dictionary finds in it (`faithful`; a word in Latin letters is not checked), and gets a kana reading.
+2. `speak` (L4): the agent's voice says the readings and four holding answers; the clips pass the gates of every
+   reply and are timed by the aligner.
+3. `build` (L4): `head.compose` lays out each record and `with_scripts` checks it; the set is
+   `head/<run of write>/shards/` on the private data volume, with `records.json`.
+4. `label` (H200): for every turn `read`, the loss of a mouth (`--pack`) on the word pieces of the reading with
+   the scripts as positions, and without the script of that turn (`labels.json`). A pack with `ear.*` keys hears
+   through the streaming ear.
+5. `build --labels <run of label> --margin <nats>`: the set `<run of write>-<run of label>`, in which the mouth
+   says the reading by itself, without delegate or script, where the script takes less than the margin off its
+   loss a word piece.
+
+Kinds of the agent's turn. A short reaction of the user is answered by the turn of the source (`self`). Every
+other turn is delegated, its kind drawn at 64% `read`, 14% `cut`, 10% `early`, 12% `none`:
+
+| Kind | The mouth | The script |
+|---|---|---|
+| `read` | SE, EPAD, delegate two frames behind the SE, a filler of the backchannel bank, then the reading | 151665 before the frame `max(L + 9, d + 2)` (`L`: the user's last loud frame, `d`: the frame of delegate), the first token a gap later, or up to 6 gaps later in a quarter of the records, then a token every 1.5 to 1.75 frames (one pace a record), 151666 behind the last |
+| `cut` | as `read`; the user speaks 4 frames or more before a group of the reading starts, and the mouth yields there | 60%: cut where the user speaks (8 tokens or more fed, 3 or more not), and the delegation goes over to the next turn, which is `read`; 40%: whole |
+| `early` | SE 2 to 4 frames before the user's last loud frame, or (half of them, if the turn has one) in a pause of 3 to 7 frames behind which the user goes on | written from one quiet frame, fed as in `read` |
+| `none` | delegate, the filler, then a holding answer 3 to 8 frames behind the frame at which 151665 was due | none: the head is off, or the turn is the rest of the dialogue as one turn of more than 32 s. It ends the record |
+
+A token of a reading never stands before the position of the script token that it copies, and one more
+(`head.needs`: the two texts matched by characters, the digits of the script as kanji numerals); a reading that
+copies nothing waits for the whole script. Where the timing of the clip would put it earlier, the reading starts
+later.
 
 ## Text generation
 
