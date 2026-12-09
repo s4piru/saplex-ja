@@ -88,7 +88,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-B5 | A streaming version of the native ear | M7-A7, M7-A5 | done | #202, PRs #204, #205, #206, #210: adopted, the ear is the student (decision 0099) |
 | M7-B12 | The causal 24 to 16 kHz filter of the ear | M7-B5 | done | #213, PR #220 |
 | M7-B6 | The thinker hears through the student | M7-B5 | doing | #214 |
-| M7-B7 | Window audio of ReazonSpeech, then Common Voice | M7-B5 | doing | #215, PR #221: 26.9 h of ReazonSpeech windows with audio; Common Voice waits for the owner's answer in #215 |
+| M7-B7 | Window audio of ReazonSpeech, then Common Voice | M7-B5 | doing | #215, PR #221: 26.9 h of ReazonSpeech windows with audio; the owner allowed about 15 h of Common Voice window audio until the end of the stage C run (decision 0102); its build follows the day's download limit |
 | M7-B9 | Record stages and their measures on the student | M7-B6, M7-B12 | todo | #216 |
 | M7-B10 | The engine runs the student | M7-B6, M7-B12 | todo | #217 |
 | M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | todo | #218 |
