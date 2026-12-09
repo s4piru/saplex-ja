@@ -3,6 +3,7 @@ that states a fact, the stored format, and what a training text shares with fact
 
 import json
 import random
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -264,3 +265,10 @@ def test_store_writes_the_index_and_the_clips_and_leaves_out_an_item_with_a_clip
     assert abs(len(written["m/clips/e2-dev-000-0.wav"]) / sets.RATE - clip["clauses"][-1]) < 0.001
     again, _ = sets.store(tmp_path / "m2", planned["e2-ojt-dev"], lambda name: tone(1.0), write)
     assert again == index  # the gaps of a monologue come from its id
+
+
+@pytest.mark.parametrize("split", sets.SPLITS)
+def test_a_number_or_a_time_is_accepted_in_kanji_and_in_digits(split):
+    for fact in (fact for fact in FACTS[split] if fact["type"] in ("number", "time")):
+        assert any(re.search("[0-9]", way) for way in fact["answer"]), fact
+        assert any(re.search("[〇一二三四五六七八九十百千万]", way) for way in fact["answer"]), fact

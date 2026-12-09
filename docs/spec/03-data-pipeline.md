@@ -419,3 +419,12 @@ The rights register has one row per asset. A row says yes or no to each of the f
 inference, public playback, weight release. An asset without an answer to one of them has no row, and no record
 can name it. The answers come from the terms of `08-costs-licenses-risks.md`; the register gets its first row
 with the first generated asset.
+
+### Held-out voices
+
+`configs/eval/heldout.json` names the voices that evaluation sets are spoken in: the dev and sealed designed voices
+(`qwen3_tts`, the numbers of `saplex.datagen.voices.split`) and Open JTalk (`open_jtalk: never`). The places for
+Common Voice, ReazonSpeech and J-CHAT hold the rules of the tasks that hold out their speakers. `saplex.datagen.heldout.check`
+raises when a record of the split `train` names a held-out voice. It is called where records are built
+(`saplex.cloud.records.record`) and where training data is loaded (the dialogue and single-turn loaders of
+`scripts/train_thinker.py`), so a build fails instead of noting the finding.

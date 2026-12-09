@@ -5,14 +5,14 @@ designed voices (Qwen3-TTS) and by Open JTalk, as sets on the volume of the runs
     SAPLEX_TASK=M7-A1 modal run --detach scripts/build_sets.py                           the sixteen sets
     SAPLEX_TASK=M7-A1 modal run --detach scripts/build_sets.py --run <run id>            go on with a run
 
-The sets are those of `saplex.eval.sets.plan`: E11, fact test v2, E4 and E2, each in the dev voices, in the sealed
+The sets are those of `saplex.eval.factsets.plan`: E11, fact test v2, E4 and E2, each in the dev voices, in the sealed
 voices and, for both splits, in Open JTalk (docs/spec/06-evaluation.md, "Stored sets"). The designed voices are
 made as the records of the training data make them (`saplex.cloud.tts_bakeoff.synthesize`, up to three parts on an
 L4 each), Open JTalk speaks through pyopenjtalk on CPUs with its default voice, and Qwen3-ASR hears every clip
-(`saplex.eval.sets.problems`: the gates of a user's clip, and a clip that states a fact must be heard to state
+(`saplex.eval.factsets.problems`: the gates of a user's clip, and a clip that states a fact must be heard to state
 it). A designed clip that fails is made again with the next seed, `saplex.datagen.quality.TRIES` times in all;
 Open JTalk says a text one way, so its clip is made once. The last job writes the sets below `<task>/<out>/<name>/`
-(`saplex.eval.sets.store`); an item with a clip that never passed is left out and printed. The clips of the run
+(`saplex.eval.factsets.store`); an item with a clip that never passed is left out and printed. The clips of the run
 and `state.json`, the clips that passed, stay below `<task>/<run id>/`: `--run` goes on from them and makes
 only what is missing or what has another text.
 """
@@ -29,7 +29,7 @@ import replay
 
 from saplex.cloud import japanese, tts_bakeoff, voice_bank, volume
 from saplex.datagen import heldout, quality, tts, voices
-from saplex.eval import sets
+from saplex.eval import factsets as sets
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = "/root/locks/models.json"
@@ -53,7 +53,7 @@ def image(built):
 # The packages of Qwen3-TTS and Qwen3-ASR pin different versions of transformers: the extras `tts` and `align`.
 tts_image = image(base.uv_pip_install("qwen-tts==0.1.1", "torch==2.8.0", "torchaudio==2.8.0", *text))
 asr_image = image(base.uv_pip_install("qwen-asr==0.0.6", "torch==2.8.0", *text))
-# The extra `jtalk`. pyopenjtalk is built from its source and fetches its dictionary at the first call.
+# The extra `openjtalk`. pyopenjtalk is built from its source and fetches its dictionary at the first call.
 plain_image = image(
     base.apt_install("build-essential", "cmake")
     .uv_pip_install("pyopenjtalk==0.4.1", "soxr==1.2.0", "numpy>=1.26", *text)
