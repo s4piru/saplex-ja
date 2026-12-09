@@ -26,12 +26,9 @@ its layers, nothing behind the step. The Mimi ear's frame ends with the same sam
 | student less the Mimi-ear arm `M7-B2/20261209T083402Z` at 12,000 (58.0% / 57.5% / 21) | | -34.4 [-44.8, -23.2] | | -28.2 [-32.3, -24.3] | | 23 to 21 |
 | student less the same arm at 16,000 (58.8% / 59.3% / 25) | | -35.2 [-47.7, -22.8] | | -30.1 [-34.8, -25.8] | | 23 to 25 |
 
-- Paired bootstrap over clips (`paired.cer_shift`; same clips, order, references and normalization as the arm's rows).
-  The intervals of cer-jchat-dev take neighbouring windows as independent: about 1.2 to 1.4 times too narrow.
-- One cv-dev clip with a runaway transcript (129 errors on 13 characters) is 4.4 of the 23.6 points. At 10,000 updates
-  (`20261209T131104Z`): 20.5% / 29.8% / 25 of 51 / 24 of 28; 10,000 to 30,000 on cv-dev +3.1 [-1.7, +11.1].
-- Probe: the user's audio of the same 28 records through the ear into the thinker's own prompt, no LoRA (as
-  `train_thinker.py::answer` asks its own ear), scored by `scoring.facts`; the arms answer through Mimi with their LoRA.
+- Paired bootstrap over clips (`paired.cer_shift`; clips, order, references and normalization of the arm's rows). The intervals of cer-jchat-dev take neighbouring windows as independent: about 1.2 to 1.4 times too narrow.
+- One cv-dev clip with a runaway transcript (129 errors on 13 characters) is 4.4 of the 23.6 points. At 10,000 updates (`20261209T131104Z`): 20.5% / 29.8% / 25 of 51 / 24 of 28; 10,000 to 30,000 on cv-dev +3.1 [-1.7, +11.1].
+- Probe: the user's audio of the same 28 records through the ear into the thinker's own prompt, no LoRA (as `train_thinker.py::answer` asks its own ear), scored by `scoring.facts`; the arms answer through Mimi with their LoRA.
 - The owner's 42/60 and 34/60 are on a set that no longer exists: `facts-common-voice-dev` was pruned to 51 items today.
 
 ## Time (run `M7-B5/20261209T124547Z`, H200, batch 1, 6 conversations of 60 s, ms per engine step)
@@ -53,12 +50,11 @@ between jobs (the same engine: p50 47.9 and 50.2). A first run (`20261209T122118
 | 2. Engine step p99 under 80 ms with the student alone | **pass**: 53.0 unpaced, 52.6 paced (also under the 64 ms target) |
 | 3. Streaming tests pass, no held-out data used | **pass** (`tests/model/test_ear.py`, CI; leak check above) |
 
-## What else reads the user's Mimi codes
+## What else reads the user's Mimi codes, and what the builds kept of the user's audio (audit of 2026-12-09)
 At serving only the thinker's ear (`codes_to_uemb`) and the session record (`record.user_codes`); the talker takes zeros.
 In training every loader builds the user stream from stored `user_codes` (`thinker_data` 1a/1b/2, `duplex_data` 3b/4,
 the shards): a thinker on the student needs the user's 16 kHz wave of every training set.
 
-## What the builds kept of the user's audio (audit of 2026-12-09)
 | Kind | 16 kHz wave of the user | Size |
 |---|---|---|
 | Common Voice 1a windows | lost: codes only, no clip names | 266,508 clips, about 274 h |
@@ -68,17 +64,12 @@ the shards): a thinker on the student needs the user's 16 kHz wave of every trai
 | Dialogue records (turns 1a, 1b old, single turns, 3b, 4a, 4b, A3, A4) | recomputable: `audio.flac` at 24 kHz, user on channel 0 | 22,469 turns; 8,952 single turns and 5,077 dialogues (about 130 h); 4a 15.6 h; 4b 40.5 h |
 | Fresh questions of B4, Basis | kept since pull request #206 (B4 16 kHz, Basis 24 kHz channel 0) | 34,000 utterances planned; Basis not built |
 
-A 1a on the student could train today, with no rebuild, on J-CHAT 981.7 h (and the user turns of the dialogue records by
-resampling); Common Voice 0 h, ReazonSpeech 0 h.
+A 1a on the student could train today, with no rebuild, on J-CHAT 981.7 h (and the user turns of the dialogue records by resampling); Common Voice 0 h, ReazonSpeech 0 h.
 
 ## Differs from the amendment, and gaps
-- J-CHAT alone; one L40S; the loss on the output only; the teacher has 13 positions a second and the student 12.5
-  (`ear.target`); the convolutions read the last 8 k + 8 mel frames, not 104 (the same positions, tested).
-- The measures hear whole clips with the offline extractor, whose floor is the clip's largest value less 8: a served
-  student needs a running floor and a streaming 24 to 16 kHz resampler, neither built nor measured. The timing has
-  stand-ins of the same cost (linear interpolation, no floor); the thinker does not read the student's vector there.
-- Extra: the measure at 10,000 updates, the first timing run, one measure job that ended on its own layer check (fixed).
-  All of M7-B5: about $12.9 at list price of the $50.
+- J-CHAT alone; one L40S; the loss on the output only; the teacher has 13 positions a second and the student 12.5 (`ear.target`); the convolutions read the last 8 k + 8 mel frames, not 104 (the same positions, tested).
+- The measures hear whole clips with the offline extractor, whose floor is the clip's largest value less 8: a served student needs a running floor and a streaming 24 to 16 kHz resampler, neither built nor measured. The timing has stand-ins of the same cost (linear interpolation, no floor); the thinker does not read the student's vector there.
+- Extra: the measure at 10,000 updates, the first timing run, one measure job that ended on its own layer check (fixed). All of M7-B5: about $12.9 at list price of the $50.
 
 ## Recommendation
 Adopt if 12,000 is the reference arm (every line passes); against 16,000 the probe misses by 2 of 28 items, as much as
