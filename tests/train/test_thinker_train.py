@@ -190,6 +190,17 @@ def test_the_loop_makes_no_update_without_a_loss_cuts_the_gradient_and_keeps_a_c
     assert reached == 3 and rates == [0.5, 0.5, 0.5]
     assert torch.allclose(weight, -2 * 0.5 * torch.tensor([0.6, 0.8]))  # two updates of norm 1 times the rate
     assert loop.factor(0, 100, None) == loop.factor(99, 100, None) == 1.0 and loop.factor(0, 100, 0.03) == 1 / 3
+    # A hook that returns True ends the training at its checkpoint (early stopping); taken up, the run goes on.
+    seen = []
+
+    def hook(step):
+        seen.append(step)
+        return step == 4
+
+    asked = ({"w": weight}, sgd, 10, lambda s: s, lambda step: 1.0, 0, "m", time.time() + 60)
+    assert loop.train(tmp_path / "early", *asked, every=2, hook=hook, warm=None) == 4 and seen == [2, 4]
+    assert torch.load(tmp_path / "early/checkpoint.pt", weights_only=True)["step"] == 4
+    assert loop.train(tmp_path / "early", *asked, every=2, hook=hook, warm=None) == 10 and seen[2:] == [6, 8, 10]
 
 
 def test_the_settings_of_the_stages_are_those_of_the_spec():

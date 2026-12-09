@@ -17,6 +17,7 @@ from saplex.stream import IGNORE
 PERSONA = "<|im_start|>system\n{}<|im_end|>\n"  # the system turn: all that stands before the frames of two channels
 HEAD = PERSONA + "<|im_start|>user\n<|audio_start|>"
 TAIL = "<|audio_end|><|im_end|>\n<|im_start|>assistant\n"
+NEXT = "<|im_end|>\n<|im_start|>user\n<|audio_start|>"  # behind an answer, before the audio of the user's next turn
 STEP = 1280  # samples at 16 kHz of one frame of the user's audio (`saplex.model.ear.STEP`, which needs torch)
 
 
