@@ -25,6 +25,7 @@ a chunk the first frame of a chunk waits for the last one: 80 (k - 1) ms more.
 Needs torch.
 """
 
+import functools
 from types import SimpleNamespace
 
 import numpy as np
@@ -57,6 +58,37 @@ def mel(filters, samples, peak):
     top = torch.maximum(log.amax(-1).cummax(-1).values, peak[:, None])
     peak.copy_(top[:, -1])
     return ((torch.maximum(log, top[..., None] - FLOOR) + 4) / 4).transpose(1, 2)
+
+
+TAPS, KEEP = 97, 48  # taps of the low-pass of `down` at 48 kHz, and the samples at 24 kHz before a call it reads
+DELAY = 16  # samples at 16 kHz (1 ms) that `down` delays the audio by: (TAPS - 1) / 2 at 48 kHz
+
+
+@functools.cache
+def _lowpass(device, dtype):
+    """The two phases [2, 1, KEEP + 2] of a Kaiser-windowed sinc at 48 kHz (cut at 8 kHz, beta 6.8) as `conv1d`
+    weights on the 24 kHz samples, three apart: output 2 p reads the even taps, 2 p + 1 the odd ones. Kept for each
+    device, so that a step in a CUDA graph copies nothing to the GPU."""
+    n = np.arange(TAPS)
+    taps = np.sinc((n - KEEP) / 3) * np.kaiser(TAPS, 6.8)
+    taps *= 2 / taps.sum()  # x 2: one sample in two of the 48 kHz signal is zero
+    weights = np.zeros((2, 1, KEEP + 2))
+    weights[0, 0, KEEP - n[::2] // 2] = taps[::2]
+    weights[1, 0, KEEP + 1 - n[1::2] // 2] = taps[1::2]
+    return torch.from_numpy(weights).to(device, dtype)
+
+
+def down(samples, history):
+    """`samples` [B, 3 n] at 24 kHz as [B, 2 n] at 16 kHz, delayed by DELAY (a frame: 1920 in, 1280 out), with a
+    causal polyphase FIR. `history` [B, KEEP] holds the last samples before `samples` (zeros before a stream) and
+    is changed in place to the last ones of `samples`: called frame by frame it gives what a whole clip gives, and
+    its sizes stay fixed, so a CUDA graph can hold it."""
+    if samples.shape[-1] % 3:
+        raise ValueError(f"{samples.shape[-1]} samples at 24 kHz are not whole thirds of a millisecond")
+    window = torch.cat((history, samples), 1)
+    found = F.conv1d(window[:, None], _lowpass(samples.device, samples.dtype), stride=3)  # [B, 2, n]
+    history.copy_(window[:, -KEEP:])
+    return found.transpose(1, 2).reshape(len(samples), -1)
 
 
 def causal(extractor):

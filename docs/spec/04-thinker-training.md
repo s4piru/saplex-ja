@@ -206,6 +206,11 @@ and appendix B.1). Whether it replaces the Mimi ear is decided in `docs/reports/
 - The stream is the audio behind 40 samples of silence at 16 kHz (`ear.stream`), so that the last mel frame of a
   step ends with the last sample of the step: the frame of step t has heard the audio up to the end of step t and
   nothing behind it, as the frame of the Mimi ear has.
+- Audio at 24 kHz (the engine's stream, records) reaches the student through `ear.down`: a causal polyphase FIR
+  to 16 kHz (97 taps at 48 kHz, Kaiser-windowed sinc cut at 8 kHz; 1920 samples in, 1280 out per frame, its last
+  48 input samples kept in front), the same whole-clip and frame by frame. It delays the audio by `ear.DELAY` = 16
+  samples at 16 kHz (1 ms), which adds to the lag of the frame; 6.5 kHz passes within 0.01 dB, 10 kHz and above
+  are at least 76 dB down, and 8 to 10 kHz aliases partly into 6 to 8 kHz (traded for the short delay).
 - The student's mel frames are `ear.mel`: Whisper's log-mel with silence before the stream (the extractor mirrors
   the clip there) and its floor under the largest value so far less 8, kept from step to step; the extractor's
   floor is under the largest value of the whole clip, later audio too. `ear.causal` stands in the extractor's place
