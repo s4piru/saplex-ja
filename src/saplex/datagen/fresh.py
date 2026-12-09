@@ -12,6 +12,7 @@ repeats every detail (`saplex.eval.sets.right`). A folder of a shard has the fil
 
 import json
 import random
+import re
 import zlib
 from collections import Counter
 from pathlib import Path
@@ -23,23 +24,18 @@ from saplex.datagen.encode import RATE, SAMPLES
 from saplex.eval import factsets, sets
 
 KINDS = ("plain", "processed", "real")
+NUMERALS = "〇一二三四五六七八九十百千万"
 LEAST = 8  # characters around the key of a frame, as in the frames of fact test v2
 PAD = 0.3  # s of silence before and behind an utterance, so that the chain has room around the speech
 
 
 def marks(facts, real=(), extra=()) -> dict:
-    """What no training text may share with the evaluation, for `overlap`: fact test v2 `facts`
-    (`saplex.eval.factsets.marks`), and of the stored sets of real speech `real` (their `index.json`) the fact of
-    each check and the sentences, and every text of `extra` (the generic questions of fact test v2) as a whole
-    sentence."""
-    items = [
-        {"type": check["type"], "key": check["answer"][0], "clips": item["clips"]}
-        for index in real
-        for item in index["items"]
-        for check in item.get("checks", [])
-    ]
-    found = factsets.marks(facts | {"dev": [*facts["dev"], *items]})
-    sentences = [text for index in real for item in index["items"] for clip in item["clips"] for text in [clip["text"]]]
+    """What no training text may share with the evaluation, for `overlap`: the names, number sets and templates of
+    fact test v2 `facts` (`saplex.eval.factsets.marks`), and as whole sentences every text of `extra` (the generic
+    questions of fact test v2) and every sentence of the stored sets of real speech `real` (their `index.json`).
+    The facts of the real sets are common words of those sentences (日本, 東京, 十分): only their sentences are held."""
+    found = factsets.marks(facts)
+    sentences = [clip["text"] for index in real for item in index["items"] for clip in item["clips"]]
     plain = [factsets.plain(part) for text in [*extra, *sentences] for part in factsets.ENDS.split(text)]
     whole = {head for head, tail in found["frames"] if tail is None} | set(filter(None, plain))
     # A sentence that has to be the same is looked up in a set: the stored sets of real speech hold thousands.
@@ -53,10 +49,23 @@ def question_texts(facts) -> list[str]:
     return [text for texts in facts["real_questions"].values() for text in texts]
 
 
+def alone(key, whole) -> bool:
+    """Whether the number or time `key` stands in `whole` as a number of its own: no numeral before or behind it, so
+    十分 is not in 二十分 and 十時 not in 十時十五分 (both as `factsets.plain` writes them)."""
+    return bool(re.search(f"(?<![{NUMERALS}]){re.escape(key)}(?![{NUMERALS}])", whole))
+
+
 def overlaps(text, found) -> list[str]:
-    """What `text` shares with the evaluation (`saplex.eval.factsets.overlap`, and a whole sentence of `marks`)."""
+    """What `text` shares with the evaluation: a name, the number set or time of a fact (`saplex.eval.factsets.overlap`,
+    but a number that is part of a longer one is another number), a template, or a whole sentence of `marks`."""
+    whole = factsets.plain(text)
     sentences = filter(None, map(factsets.plain, factsets.ENDS.split(text)))
-    return factsets.overlap(text, found) + [f"template {one}" for one in sentences if one in found["whole"]]
+    kept = [
+        one
+        for one in factsets.overlap(text, found)
+        if not one.startswith(("number ", "time ")) or alone(one.split(" ", 1)[1], whole)
+    ]
+    return kept + [f"template {one}" for one in sentences if one in found["whole"]]
 
 
 def guard(texts, found):

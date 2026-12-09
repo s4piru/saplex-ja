@@ -212,7 +212,14 @@ def heard_job(run_id: str, deadline: float) -> dict:
     **(bake.HOST | {"volumes": {volume.MOUNT: bake.models, commonvoice.MOUNT: data}}),
 )
 def fetch_job(
-    run_id: str, deadline: float, speakers: int, each: int, utterances: int, seed: int, detail: bool = False
+    run_id: str,
+    deadline: float,
+    speakers: int,
+    each: int,
+    utterances: int,
+    seed: int,
+    detail: bool = False,
+    archives: int = 1,
 ) -> dict:
     import numpy as np
 
@@ -250,16 +257,18 @@ def fetch_job(
         reazon.fetch(reazon.TABLE, folder / "table.tsv", os.environ["HF_TOKEN"])
         with (folder / "table.tsv").open(encoding="utf-8") as lines:
             listed = list(lines)
-        texts = reazon.sentences(listed, builds.ARCHIVE, 1)
-        labels = builds.utterances(texts, utterances, seed, keep=keep)
         if detail:  # the sentences of the whole table, 0 to 115
             every = reazon.sentences(listed, 0, reazon.SHARDS)
             counts["reazonspeech detail sentences"] = sum(map(builds.detailed, every.values()))
             counts["reazonspeech sentences"] = len(every)
-        reazon.fetch(reazon.shard(builds.ARCHIVE), folder / "shard.tar", os.environ["HF_TOKEN"])
-        found = reazon.clips(folder / "shard.tar", labels)
-        candidates += [("reazonspeech", labels[name], texts[name], wave(blob)) for name, blob in found]
-        print(f"ReazonSpeech: {len(labels)} clips after {time.time() - began:.0f} s", flush=True)
+        for archive in range(builds.ARCHIVE, builds.ARCHIVE + archives):  # the clips of each archive, in turn
+            texts = reazon.sentences(listed, archive, 1)
+            labels = builds.utterances(texts, -(-utterances // archives), seed, archive, keep)
+            reazon.fetch(reazon.shard(archive), folder / "shard.tar", os.environ["HF_TOKEN"])
+            found = reazon.clips(folder / "shard.tar", labels)
+            candidates += [("reazonspeech", labels[name], texts[name], wave(blob)) for name, blob in found]
+            (folder / "shard.tar").unlink()
+            print(f"ReazonSpeech {archive}: {len(labels)} clips after {time.time() - began:.0f} s", flush=True)
     low, high = (round(seconds * encode.RATE) for seconds in builds.SECONDS)
     candidates = [one for one in candidates if low <= len(one[3]) <= 2 * high]  # the recognizer takes no short one
     asked = [{"file": str(number), "text": one[2]} for number, one in enumerate(candidates)]
@@ -424,12 +433,13 @@ def fetch(
     gpu: str = "L4",
     minutes: int = 60,
     detail: bool = False,
+    archives: int = 1,
 ):
     run = begin()
     options, usd = bake.host(gpu, 60 * minutes)
     print(f"run {run}: at most ${60 * minutes * usd:.2f} at list price")
     job = fetch_job.with_options(**options)
-    result = job.spawn(run, time.time() + 60 * minutes, speakers, each, utterances, seed, detail).get()
+    result = job.spawn(run, time.time() + 60 * minutes, speakers, each, utterances, seed, detail, archives).get()
     print(json.dumps(result | {"usd": round(result["seconds"]["job"] * usd, 2)}, indent=1))
 
 

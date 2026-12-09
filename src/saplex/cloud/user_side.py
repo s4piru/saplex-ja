@@ -33,6 +33,7 @@ ROOT = f"{commonvoice.MOUNT}/user-side"  # on the private data volume: `<run id>
 RIGHTS = {"common-voice": "common-voice-27.0-ja", "reazonspeech": "reazonspeech-v2-medium"}
 # ReazonSpeech has no speaker field: the evaluation would hold out whole archives (`reazon.HELD`, none today).
 ARCHIVE = 0
+CAPS = (4, 8, 16, 32, 64, 128)  # clips of one speaker that a build may take, at the most
 LENGTH = (8, 60)  # characters of a sentence that is a user's turn
 SECONDS = (1.5, 12.0)  # of its speech
 GATE = 0.20  # kana CER of the recognizer against the sentence above which a clip is not used (as for a TTS user)
@@ -63,25 +64,38 @@ def speakers(validated, held, durations, count, each, seed, keep=fits) -> tuple[
     and no sentence that does not fit. The speakers stand in the order of sha256(seed:speaker); the label is
     `cv-` and the place in that order, which says nothing about the speaker field: that is read here and is not
     in what is returned. `keep(sentence)` says which sentences fit (`fits`, or `detailed`).
-    Also returns counts: the speakers outside `held`, those with `each` usable clips, their usable clips, and
-    the usable clips of all speakers outside `held`."""
+    With `each` 0, `count` is the number of clips wanted: every speaker gives up to the smallest of CAPS that
+    has so many clips among its speakers, and the first `count` clips are returned.
+    Also returns counts: the speakers outside `held`, those with `each` usable clips, their usable clips, the usable
+    clips of all speakers outside `held`, and `by each`: for each of CAPS the speakers with that many usable clips
+    and the clips they give at most."""
     out, free = {row["client_id"] for row in held}, {}
     for row in validated:
         seconds = durations.get(row["path"], 0) / 1000
         usable = commonvoice.CLIP_NAME.fullmatch(row["path"]) and SECONDS[0] <= seconds <= SECONDS[1]
         if row["client_id"] not in out:
             free.setdefault(row["client_id"], []).extend([row] if usable and keep(row["sentence"]) else [])
-    ranked = enumerate(sorted(free, key=lambda name: order(seed, name)))
+    ranked = list(enumerate(sorted(free, key=lambda name: order(seed, name))))
+    curve = {
+        cap: [
+            sum(len(free[name]) >= cap for _, name in ranked),
+            sum(min(cap, len(free[name])) for _, name in ranked if len(free[name]) >= cap),
+        ]
+        for cap in CAPS
+    }
+    auto = not each
+    each = each or next((cap for cap in CAPS if curve[cap][1] >= count), CAPS[-1])
     enough = [(rank, name) for rank, name in ranked if len(free[name]) >= each]
-    refuse([name for _, name in enough[:count]], out, "speakers")
+    taken = enough if auto else enough[:count]
+    refuse([name for _, name in taken], out, "speakers")
     rows = [
         {"path": row["path"], "sentence": row["sentence"], "voice": f"cv-{rank:05d}"}
-        for rank, name in enough[:count]
+        for rank, name in taken
         for row in sorted(free[name], key=lambda row: order(seed, row["path"]))[:each]
     ]
+    rows = rows[:count] if auto else rows
     counts = {"speakers": len(free), "enough": len(enough), "clips": sum(len(free[name]) for _, name in enough)}
-    counts["usable"] = sum(map(len, free.values()))
-    return rows, counts
+    return rows, counts | {"usable": sum(map(len, free.values())), "by each": curve}
 
 
 def utterances(texts, count, seed, archive=ARCHIVE, keep=fits) -> dict[str, str]:

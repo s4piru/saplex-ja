@@ -36,7 +36,6 @@ def test_a_text_that_shares_a_name_a_number_set_or_a_template_with_the_evaluatio
         f"今日は{named['key']}さんに会いました。確認してください。",  # a name of the test
         f"お菓子を{number['key']}買いました。もう一度言ってください。",  # a number set of the test
         FACTS["real_questions"]["name"][0],  # a generic question of the test
-        "近所のパン屋さんは三百八十円のカレーパンが人気です。",  # the key of a real set
         "駅前のパン屋さんは三百八十円のカレーパンが人気です。",  # a sentence of a real set
     ):
         with pytest.raises(ValueError, match="share"):
@@ -45,15 +44,20 @@ def test_a_text_that_shares_a_name_a_number_set_or_a_template_with_the_evaluatio
     fresh.guard(["明日は雨が降りそうなので、もう一度確認してください。"], FOUND)  # shares nothing
 
 
-def test_a_stored_sentence_that_is_its_key_alone_does_not_make_every_text_overlap():
-    short = {
-        "group": "common-voice",
-        "items": [{"clips": [{"role": "fact", "text": "七日"}], "checks": [{"type": "number", "answer": ["七日"]}]}],
-    }
-    found = fresh.marks(FACTS, [short])
-    assert fresh.overlaps("今日は雨が降るそうです。", found) == []
-    assert fresh.overlaps("七日に会いましょう。", found) == ["number 七日"]
-    assert fresh.overlaps("七日", found) == ["number 七日", "template 七日"]
+def test_a_number_inside_a_longer_number_is_another_number_but_a_name_inside_a_word_is_shared():
+    found = fresh.marks(FACTS)
+    key = next(f["key"] for f in FACTS["dev"] if f["type"] == "time" and len(f["key"]) == 5)  # 十時十五分
+    assert fresh.overlaps(f"バスは{key}に着きます。", found) == [f"time {key}"]
+    assert fresh.overlaps(f"バスは二{key}に着きます。", found) == []  # a longer number
+    assert fresh.overlaps(f"バスは{key}三に着きます。", found) == []
+    assert fresh.overlaps("山本駅で降ります。", found) == ["name 山本"]
+
+
+def test_the_facts_of_a_real_set_are_not_held_but_its_sentences_are():
+    item = {"clips": [{"role": "fact", "text": "日本に行きました。"}], "checks": [{"type": "name", "answer": ["日本"]}]}
+    found = fresh.marks(FACTS, [{"items": [item]}])
+    assert fresh.overlaps("日本の夏は暑いです。", found) == []
+    assert fresh.overlaps("日本に行きました。", found) == ["template 日本に行きました"]
 
 
 def test_a_template_of_the_test_with_another_fact_is_found():

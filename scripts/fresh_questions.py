@@ -41,13 +41,26 @@ TASK = os.environ.get("SAPLEX_TASK", "M7-B4")
 TEACH = 48  # the longest answer, in tokens, that the teacher writes (as `teach` of train_thinker.py)
 SHARD = 2000  # utterances of a folder
 BATCH = 16
-CV, EXTRA = 0.9, 2.0  # the share of the recorded turns from Common Voice, and the candidates asked for per turn
+EXTRA = 1.6  # candidates asked for each recorded turn: 0.83 are heard as written, 0.91 pass the overlap check
+ANSWERED = 0.87  # of the recorded turns have an answer that repeats every detail
+PER_ARCHIVE = 400  # candidates that an archive of ReazonSpeech gives (not measured)
 
 # The jobs below import `user_side` for the tables and the device of the user side, so the images carry it too;
 # the packer checks the voices against the held-out ones.
 thinker = side.thinker.add_local_python_source("user_side")
 codec = side.codec.add_local_python_source("user_side").add_local_file(
     CONFIGS / "eval" / "heldout.json", "/configs/eval/heldout.json"
+)
+# The driver only calls the other functions and reads and writes small files, but it needs the tables of `configs`.
+driver = (
+    side.image("numpy")
+    .add_local_python_source("user_side")
+    .add_local_file(CONFIGS / "eval" / "facts_v2.json", "/configs/eval/facts_v2.json")
+    .add_local_file(CONFIGS / "eval" / "heldout.json", "/configs/eval/heldout.json")
+    .add_local_file(CONFIGS / "voices.jsonl", "/configs/voices.jsonl")
+    .add_local_file(CONFIGS / "persona_ja.txt", "/configs/persona_ja.txt")
+    .add_local_file(CONFIGS / "data" / "user_side.toml", "/configs/data/user_side.toml")
+    .add_local_file(ROOT / "locks" / "prices.json", "/locks/prices.json")
 )
 app = modal.App("saplex-fresh-questions", tags={"task": TASK})
 app.include(side.app)
@@ -181,7 +194,7 @@ def price(gpu) -> float:
     return japanese.price(prices, 8, 128, gpu) if gpu == "H200" else bake.host(gpu, 60)[1]
 
 
-def synthesize(run, names, uses, rows_by_use, seed, parts, chunk, minutes, spent) -> dict:
+def synthesize(run, names, uses, rows_by_use, seed, parts, chunk, batch, minutes, spent) -> dict:
     """The clips of `uses` that pass: designed voices speak, the recognizer hears, up to `quality.TRIES` tries for
     a use that fails. The cells of the voices go to jobs of about `chunk` clips each, `parts` of them at a time.
     Returns `{use id: {run, file}}`; adds the seconds of L4 jobs to `spent`."""
@@ -199,18 +212,23 @@ def synthesize(run, names, uses, rows_by_use, seed, parts, chunk, minutes, spent
             cells.append(voice_bank.cell("line", people[name], attempt + seed, mine))
         groups = factsets.shares(cells, max(parts, -(-len(todo) // chunk)))
         for first in range(0, len(groups), parts):
-            ids = [f"{run}-t{attempt}p{first + k}" for k in range(len(groups[first : first + parts]))]
+            ids = [f"{run}-b{batch}t{attempt}p{first + k}" for k in range(len(groups[first : first + parts]))]
             deadline = time.time() + 60 * minutes
             calls = [
                 bake.synthesize_job.with_options(**options).spawn(
-                    ids[k], deadline, [people[cell["voice"]] for cell in part], part, BATCH
+                    ids[k], deadline, [people[cell["voice"]] for cell in part], part, batch
                 )
                 for k, part in enumerate(groups[first : first + parts])
             ]
             made = [call.get() for call in calls]
+            speech = [c["seconds"] for one in made for c in one["clips"] if c["cell"] != "reference"]
+            print(
+                f"try {attempt}: {len(speech)} clips spoken, {sum(speech) / max(len(speech), 1):.2f} s a clip",
+                flush=True,
+            )
             listened = [
                 bake.recognize_job.with_options(**options).spawn(
-                    ids[k], f"a{attempt}", deadline, tts_bakeoff.asked(wanted, one["clips"]), BATCH
+                    ids[k], f"a{attempt}", deadline, tts_bakeoff.asked(wanted, one["clips"]), batch
                 )
                 for k, one in enumerate(made)
             ]
@@ -237,58 +255,95 @@ def build(
     voices_count: int = 24,
     times: int = 1,
     dev: float = 0.02,
-    real: float = -1.0,
-    each: int = 8,
+    real: float = 0.30,
+    cv: float = 0.6,
+    archives: int = 0,
+    each: int = 0,
+    clips: str = "",
+    batch: int = BATCH,
     chunk: int = 1000,
     seed: int = 0,
     parts: int = 3,
     minutes: int = 120,
     run: str = "",
+    redo: bool = False,
 ):
+    """Starts `drive` on Modal and returns: the build goes on when this process ends (`modal run --detach`)."""
     run = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    call = drive.spawn(**locals())
+    print(
+        f"run {run}: function call {call.object_id}; follow it with `modal app logs`, the state is {TASK}/{run}/",
+        flush=True,
+    )
+
+
+@app.function(image=driver, timeout=86400, cpu=2, memory=4096, volumes=side.PRIVATE["volumes"])
+def drive(
+    count, voices_count, times, dev, real, cv, archives, each, clips, batch, chunk, seed, parts, minutes, run, redo
+) -> dict:
+    """The build of `count` utterances (see the head of this file), one stage after the other; the state of each is
+    kept below `{TASK}/{run}/`, so a call with the same `run` goes on where the last one ended (`redo`: the speech
+    again). A recorded turn is a candidate of `clips` (the run of an earlier fetch on the private volume, which
+    needs no download) or of a fetch that is made now: Common Voice for the share `cv` of them and ReazonSpeech
+    for the rest, from `archives` archives (0: as many as 400 candidates an archive need)."""
     state, spent = left(run), {"L4": 0.0, "H200": 0.0, "fetch": 0.0}
     spent |= state.get("spent", {})
+    if redo:
+        state = {k: v for k, v in state.items() if k not in ("speech", "packed")}
     shares = tomllib.loads((CONFIGS / "data" / "user_side.toml").read_text(encoding="utf-8"))["mix"]
-    wanted_real = round(count * (shares["real"] if real < 0 else real))
+    wanted_real = round(count * real / ANSWERED)  # a recorded turn survives the answer check with ANSWERED
     yields = state.get("yields", {})
-    print(f"run {run}: {count} utterances, {wanted_real} recorded", flush=True)
+    print(f"run {run}: {count} utterances, {wanted_real} recorded turns", flush=True)
 
-    if "rows" not in state:  # texts and their overlap check
+    if "rows" not in state:  # recorded turns, texts and the overlap check
         marks = evaluation()
-        rows, redrawn = details.questions(count - wanted_real, seed, lambda text: bool(fresh.overlaps(text, marks)))
+        recorded = []
+        if wanted_real:
+            asked = {
+                "common-voice": math.ceil(wanted_real * cv * EXTRA),
+                "reazonspeech": math.ceil(wanted_real * (1 - cv) * EXTRA),
+            }
+            rs_archives = archives or max(1, -(-asked["reazonspeech"] // PER_ARCHIVE)) * bool(asked["reazonspeech"])
+            if not clips:
+                clips = run
+                options, _ = bake.host("L4", 60 * minutes)
+                fetched = (
+                    side.fetch_job.with_options(**options)
+                    .spawn(
+                        run,
+                        time.time() + 60 * minutes,
+                        asked["common-voice"],
+                        each,
+                        asked["reazonspeech"],
+                        seed,
+                        True,
+                        max(rs_archives, 1),
+                    )
+                    .get()
+                )
+                spent["fetch"] += fetched["seconds"]["job"]
+                yields |= {"supply": fetched["common_voice"], "kept": fetched["kept"], "archives": rs_archives}
+            found = json.loads(b"".join(data.read_file(f"user-side/{clips}/clips.json")))
+            yields["recorded clips gated"] = len(found)
+            found = [clip for clip in found if not fresh.overlaps(clip["text"], marks)]
+            fresh.guard([clip["text"] for clip in found], marks)
+            yields["recorded after overlap"] = len(found)
+            for number, clip in enumerate(found[:wanted_real]):
+                details_of = [
+                    {"type": d["type"], "surface": d["answer"][0], "forms": d["answer"]}
+                    for d in real_sets.details(clip["text"])
+                ]
+                recorded.append(
+                    clip | {"id": f"r{number:06d}", "details": details_of, "pair": None, "frame": None, "topic": None}
+                )
+        rows, redrawn = details.questions(count - len(recorded), seed, lambda text: bool(fresh.overlaps(text, marks)))
         fresh.guard([row["text"] for row in rows], marks)
         for row in rows:
             row["source"] = "synthetic"
         yields |= {"questions drawn": len(rows) + redrawn.get("overlap", 0), "questions after overlap": len(rows)}
         yields["statistics"] = statistics(rows)
-        if wanted_real:
-            names = [("common-voice", CV), ("reazonspeech", 1 - CV)]
-            asked = {name: math.ceil(wanted_real * share * EXTRA) for name, share in names}
-            options, _ = bake.host("L4", 60 * minutes)
-            job = side.fetch_job.with_options(**options)
-            fetched = job.spawn(
-                run,
-                time.time() + 60 * minutes,
-                math.ceil(asked["common-voice"] / each),
-                each,
-                asked["reazonspeech"],
-                seed,
-                True,
-            ).get()
-            spent["fetch"] += fetched["seconds"]["job"]
-            clips = json.loads(b"".join(data.read_file(f"user-side/{run}/clips.json")))
-            yields |= {"recorded clips gated": len(clips), "supply": fetched["common_voice"], "kept": fetched["kept"]}
-            clips = [clip for clip in clips if not fresh.overlaps(clip["text"], marks)]
-            fresh.guard([clip["text"] for clip in clips], marks)
-            yields["recorded after overlap"] = len(clips)
-            for number, clip in enumerate(clips[:wanted_real]):
-                found = [
-                    {"type": d["type"], "surface": d["answer"][0], "forms": d["answer"]}
-                    for d in real_sets.details(clip["text"])
-                ]
-                rows.append(clip | {"id": f"r{number:06d}", "text": clip["text"], "details": found, "pair": None})
-                rows[-1] |= {"source": clip["source"], "frame": None, "topic": None}
-        state["rows"] = True
+        rows += recorded
+        state |= {"rows": True, "clips": clips}
         save(run, "rows.json", rows)
         save(run, "todo.json", [{"id": row["id"], "text": row["text"]} for row in rows])
         state["yields"] = yields
@@ -339,6 +394,7 @@ def build(
             seed,
             parts,
             chunk,
+            batch,
             minutes,
             spent,
         )
@@ -352,7 +408,7 @@ def build(
     final = []
     for use in uses:
         row = by_row[use["row"]]
-        where = {"root": f"{builds.ROOT}/{run}", "file": row.get("file")} if use["kind"] == "real" else {}
+        where = {"root": f"{builds.ROOT}/{state['clips']}", "file": row.get("file")} if use["kind"] == "real" else {}
         if use["kind"] != "real":
             where = {"root": f"{volume.RUNS_MOUNT}/{TASK}/{said[use['id']]['run']}", "file": said[use["id"]]["file"]}
         pair = row["pair"] if row["pair"] and pairs[row["pair"]["id"]] == 2 * times else None
@@ -387,3 +443,4 @@ def build(
     summary |= {"utterances": len(final), "hours": round(sum(one["hours"] for one in packs), 3)}
     save(run, "summary.json", summary)
     print(json.dumps(summary, ensure_ascii=False, indent=1))
+    return summary
