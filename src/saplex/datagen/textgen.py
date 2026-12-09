@@ -202,6 +202,18 @@ def variants(folder) -> tuple[list[Script], dict]:
     return scripts, known
 
 
+def given(run_id, texts) -> tuple[list[Script], dict]:
+    """Scripts of one exchange whose user utterance is given, the sentence of a recorded clip (the user side of
+    real speech, `saplex.cloud.user_side`): the script of the n-th of `texts` has the number n. With them what
+    `dialogues` takes as `known`: no span of a given sentence has a reading, its clip is not synthesized."""
+    kinds = ["question" if text.endswith("？") else "statement" for text in texts]
+    scripts = [
+        Script(f"{run_id}-{number:04d}", "", "", "", [kind], [Utterance("user", text, "", None, kind, "")])
+        for number, (text, kind) in enumerate(zip(texts, kinds, strict=True))
+    ]
+    return scripts, {(script.family, 0): [] for script in scripts}
+
+
 def heard_tokens(ids, tokens, rng) -> int | None:
     """How many of the tokens `ids` of a reply the user hears if the user speaks over it (a whole number of
     characters, and LEFT tokens fewer than the reply has at most); None if nobody speaks over it. `tokens` are the
@@ -377,13 +389,14 @@ def save(out, scripts, rows, result, record):
 
 
 def run(
-    out, commit, deadline, lock, persona, code, count, seed, stand_in, single=False, source="", monologue=False
+    out, commit, deadline, lock, persona, code, count, seed, stand_in, single=False, source="", monologue=False, said=()
 ) -> dict:
     """Write `count` scripts (`single`: of one question and its answer) and return the numbers of the run. With
     `source`, the folder of a run, its first `count` scripts become dialogues of stage 4a (`dialogues`): the run
     also leaves `heard.json`, for every script the tokens heard of the replies that the user speaks over. With
     `monologue` a script is an exchange, a monologue of the user and the reply to it (stage 4b), and the numbers
-    have under `backchannels` the ids of the backchannels that the agent can say with one or two tokens.
+    have under `backchannels` the ids of the backchannels that the agent can say with one or two tokens. With
+    `said`, sentences of recorded clips, the scripts are those of `given`: the thinker answers each sentence.
 
     `persona` is the system message of the thinker, `code` the commit of the checkout that started the job, `lock`
     the lock file of the models. Below `out` the run leaves the files of `save`: the scripts, the readings that
@@ -438,8 +451,11 @@ def run(
             steps[step][name] = max(before, value) if name in ("batch", "peak") else before + value
         return ids
 
-    scripts, known = variants(source) if source else (draw(Path(out).name, seed, count, single, monologue), None)
-    scripts = scripts[:count]
+    if said:
+        scripts, known = given(Path(out).name, said)
+    else:
+        scripts, known = variants(source) if source else (draw(Path(out).name, seed, count, single, monologue), None)
+        scripts = scripts[:count]
     counts, rejects, rows = dialogues(scripts, persona, tokens, tok, gtok, write, known, seed if source else None)
     done = list(filter(finished, scripts))
     versions = {"CUDA": torch.version.cuda, "Unicode": unicodedata.unidata_version}
