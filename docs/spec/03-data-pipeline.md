@@ -75,8 +75,8 @@ finite, a list is no tuple, the keys of a dict are strings, and a NumPy number i
   is one of the five names; its other keys belong to the timeline composer (frames end in `_f`; `design-plan.md`
   section 5.7 shows them). `heard_tokens` has one item per agent turn that was cut: the index of the turn's
   `agent_turn` in `events`, written as a decimal string, gives `[fed, heard]` with `0 <= heard <= fed`. `gen`
-  maps a name (`tts`, `aligner`, `code_rev`, ...) to a revision. `rights_id` is the `id` of a row of the rights
-  register.
+  maps a name (`tts`, `aligner`, `code_rev`, ...) to a revision, and `overlap_s` to the overlap of a build that
+  was given one. `rights_id` is the `id` of a row of the rights register.
 
 ## Text generation
 
@@ -201,7 +201,7 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Response delay | `se_offset` drawn per ending type: clear median 2 (0..6), trailing median 6 (3..12) frames. Starting values, tuned in M3; in the replays of M0-10 the released English model waits 8 to 11 frames, median 10, while the agent of the authors' own recordings of the same conversations is about 7 frames earlier (M0-11, decision 0023) |
 | Next user turn | 0.3 to 1.5 s after the agent's audio ends; 5% long gaps of 2 to 4 s |
 | Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form; synthesize the whole utterance once, then cut and insert silence |
-| Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap |
+| Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap (M4-01), after 0.3 to 0.8 s in the records of M7-A4 |
 | Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01) |
 | User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged (in the records of 4b) |
 | Minimal pairs | 15% of 4a: same opening, different continuation ("うん" versus "うん、待って、..."); not built as pairs (decision 0059) |
@@ -236,7 +236,12 @@ As built (decision 0058): the text side plans, the audio side cuts, in `saplex.d
 3. **Audio facts** (`barge_in.place`). The whole dialogue is spoken as stage 4a (`records --stage 4a`). The
    cut time `c` is the sound of the first token of the first group at or behind the planned tokens, so that
    the tokens fed are the tokens heard; a group behind an `SS ... SE` silence is no place to yield. The user
-   starts at `u0 = c` minus 0.8 to 1.3 s (`barge_in.overlap_s` of the table).
+   starts at `u0 = c` minus 0.8 to 1.3 s (`barge_in.overlap_s` of the table). `records --overlap
+   <lowest>,<highest>` gives one build another range, and `gen.overlap_s` of its records has it (`"0.3,0.8"` in
+   the records of M7-A4, composed again from the clips of M4-01: `SAPLEX_SOURCE=M4-01` and `--resume` with the
+   runs of all tries). An overlap under 0.4 s is not kept: the SS is no earlier than 2 frames behind the frame in
+   which the user starts and the clip ends LEAD frames behind the SS, so the two speak together for more than
+   0.32 s, and the agent may say a token behind `c` (`docs/reports/M7-A4-barge-in.md`, decision 0078).
 4. **Cut** (`barge_in.cut`). `rows, kept_tokens, ss_frame = cut_for_barge_in(rows, u0_f, c_f, spec)` with
    `c_f = round(c / 0.08) - LEAD`; the agent's clip ends at `(ss_frame + LEAD) x 0.08` in a fade of 30 ms. A
    token is heard if the sound behind it starts no later than the clip ends (half a frame is allowed for the

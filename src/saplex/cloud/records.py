@@ -110,6 +110,15 @@ def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
     return kept
 
 
+def overlapping(cfg, gen, overlap) -> tuple[dict, dict]:
+    """`cfg` and `gen` of a build whose barge-ins overlap for `overlap`, `[lowest, highest]` s, in the place of
+    `barge_in.overlap_s` of the table; `gen` says so under `overlap_s`. Without one, both as they are."""
+    if not overlap:
+        return cfg, gen
+    low, high = overlap
+    return cfg | {"barge_in": cfg["barge_in"] | {"overlap_s": [low, high]}}, gen | {"overlap_s": f"{low},{high}"}
+
+
 def record(
     name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",), bank=None, recorded=None, line=None
 ) -> dict:
