@@ -23,20 +23,32 @@ def test_the_run_stops_after_two_checkpoints_without_a_gain_and_keeps_the_first_
 def test_the_replies_show_the_details_the_swap_test_and_the_pairs_with_both_right():
     pair = {"id": "p000004", "role": "a", "changed": 0}
     rows = [
-        {"details": [BOX], "pair": pair},
-        {"details": [CUP], "pair": pair | {"role": "b"}},
-        {"details": [BOX, OTA], "pair": None},
-        {"details": [OTA], "pair": {"id": "p000009", "role": "a", "changed": 0}},  # its partner is not in dev
+        {"text": "十七箱を送ります。", "details": [BOX], "pair": pair, "frame": "send"},
+        {"text": "四杯を送ります。", "details": [CUP], "pair": pair | {"role": "b"}, "frame": "send"},
+        {"text": "太田さんに十七箱です。", "details": [BOX, OTA], "pair": None, "frame": "to"},
+        # Its partner is not in dev; a recorded turn has no frame.
+        {"text": "太田さんです。", "details": [OTA], "pair": pair | {"id": "p000009"}, "frame": None},
+    ]
+    seen = [
+        {"details": [CUP], "frame": "send"},  # of the frame of the first, with other details; the second says them
+        {"details": [OTA], "frame": "to"},  # the third says them itself: its right reply would repeat them
+        {"details": [], "frame": "to"},  # nothing to repeat
+        {"details": [CUP], "frame": None},  # a recorded turn shares no frame
+        {"details": [CUP], "frame": "ask"},  # no dev question of this frame
     ]
     replies = ["17箱ですね。", "四杯ですね。", "太田さんに十七箱ですね。", "はい。"]
-    found = guards.answered(replies, rows)
+    found = guards.answered(replies, rows, seen)
     assert found["right"] == [True, True, True, False] and found["pairs"] == [True]
-    # The audio of the question two places on: its reply has the 17箱 of the first and the 太田 of the fourth.
-    assert guards.AWAY == 2 and found["swap"] == [True, False, False, False]
-    wrong = guards.answered(["17箱ですね。", "17箱ですね。", "", ""], rows)
+    # The swap test, for the one question with a training question of its frame and other details: what it heard.
+    assert found["swap"] == [False]
+    # A model that gives the answer it learned for the frame, whatever the audio says.
+    learned = guards.answered(["四杯ですね。"] * 4, rows, seen)
+    assert learned["swap"] == [True] and learned["right"] == [False, True, False, False]
+    assert guards.answered(replies, rows, [])["swap"] == []  # no training question of a frame: nothing to test
+    wrong = guards.answered(["17箱ですね。", "17箱ですね。", "", ""], rows, seen)
     assert wrong["right"] == [True, False, False, False] and wrong["pairs"] == [False]  # one member is not a pair
     with pytest.raises(ValueError):
-        guards.answered(replies[:3], rows)
+        guards.answered(replies[:3], rows, seen)
 
 
 def measure(swap, dev, train, low):
@@ -61,6 +73,8 @@ def test_a_pack_is_worse_than_step_0_by_the_interval_of_its_hearing_its_swap_tes
     assert (
         guards.worse(first, measure([True] + [False] * 39, [1.0] * 40, [1.0] * 40, 0.0), "cer-common-voice-dev") == []
     )
+    bare = measure([], first["loss"]["dev"], first["loss"]["train"], -0.01)  # no question has a swap test
+    assert guards.worse(bare, bare, "cer-common-voice-dev") == [] and guards.numbers(bare)["swap"] is None
 
 
 def test_the_numbers_of_a_measure_have_no_rows():

@@ -26,11 +26,13 @@ pytestmark = pytest.mark.torch
 script = test_student_script.script  # the script with the ids of the tiny thinker, and audio files that are arrays
 STEP = ear.STEP
 BOX = {"type": "number", "surface": "17箱", "forms": ["十七箱", "17箱"]}
+CUP = {"type": "number", "surface": "4杯", "forms": ["四杯", "4杯"]}
 TOKENS = {20: b"17", 21: "箱".encode(), 22: "です".encode(), 23: "箱".encode()[:2], 24: "箱".encode()[2:]}
 
 
-def row(text, found=(), pair=None, kind="plain", voice="u001", split="train"):
-    return {"text": text, "details": list(found), "pair": pair, "kind": kind, "voice": voice, "split": split}
+def row(text, found=(), pair=None, kind="plain", voice="u001", split="train", frame=None):
+    made = {"text": text, "details": list(found), "pair": pair, "kind": kind, "voice": voice, "split": split}
+    return made | {"frame": frame}
 
 
 def folder_of(script, folder, rows, sizes, answers, seed=0):
@@ -185,9 +187,13 @@ def test_the_dev_measure_has_the_facts_the_replies_the_losses_and_the_ear_withou
     script, tmp_path, monkeypatch
 ):
     pair = {"id": "p000001", "role": "a", "changed": 0}
-    dev = [row("十七箱を送ります。", [BOX], pair), row("十七箱です。", [BOX], pair | {"role": "b"}), row("はい。")]
+    dev = [
+        row("十七箱を送ります。", [BOX], pair, frame="send"),
+        row("十七箱です。", [BOX], pair | {"role": "b"}),
+        row("はい。"),
+    ]
     folder_of(script, tmp_path / "dev", dev, [2, 3, 2], [[20, 21, END], [22, END], [22, END]])
-    train = [row(f"{n}") for n in range(7)]
+    train = [row(f"{n}", [CUP, BOX][: n + 1], frame="send") for n in range(7)]
     folder_of(script, tmp_path / "train", train, [2] * 7, [[20 + n % 3, END] for n in range(7)], seed=1)
     tiny, off = student(), []
     for name, parameter in tiny.named_parameters():
@@ -216,8 +222,10 @@ def test_the_dev_measure_has_the_facts_the_replies_the_losses_and_the_ear_withou
     asked = (tiny, Tok(), TOKENS, "p", [tmp_path / "dev"], [tmp_path / "train"], tmp_path / "rows", late, "M/clip")
     found = script.measured(*asked)
     assert found["facts"] == {name: {"right": len(name)} for name in script.FACTS}
-    assert found["dev"]["replies"] == ["17箱"] * 3 and found["dev"]["right"] == [True, True, True]
-    assert found["dev"]["pairs"] == [True] and found["dev"]["swap"] == [True, True, True]
+    # Of the replies the measure keeps the text: what they show is read from it (`guards.answered`).
+    assert found["dev"] == {"replies": ["17箱"] * 3}
+    shown = guards.answered(["17箱"] * 3, script.metas([tmp_path / "dev"]), script.metas([tmp_path / "train"]))
+    assert shown["right"] == [True, True, True] and shown["pairs"] == [True] and shown["swap"] == [False]
     # The losses: every dev question, and as many of the training questions, spread; the teacher reads without LoRA.
     assert teacher == [(True, [3, 2, 2]), (True, [2, 2, 2])] and tiny.training
     assert [len(found["loss"][name]) for name in ("dev", "train")] == [3, 3]
@@ -229,13 +237,13 @@ def test_the_dev_measure_has_the_facts_the_replies_the_losses_and_the_ear_withou
         )
     assert off == [(script.DEV[:1], tmp_path / "rows/off", [], "M/clip", True)]
     assert all(p.all() for name, p in tiny.named_parameters() if ".B." in name and thinker.is_lora(name))
-    assert guards.numbers(found | {"facts": {}})["pairs"] == [1, 1]
+    assert guards.numbers(found | {"facts": {}, "dev": shown})["pairs"] == [1, 1]
 
 
 def measure_of(right, loss=1.0):
     return {
         "facts": {"designed": {"right": right, "rows": [{}] * 9}},
-        "dev": {"right": [True, False], "swap": [False, False], "pairs": []},
+        "dev": {"replies": ["17箱ですね。", "はい。"], "swap": [True, True]},  # with a swap test of an older reading
         "loss": {"dev": [loss, loss], "train": [loss, loss]},
         "hear": {"cer-common-voice-dev": {"clip": {"cer": 0.2, "shift": {"low": -0.01}}}},
     }
@@ -291,7 +299,10 @@ def test_stage_1b_measures_its_packs_and_hears_the_kept_one_with_and_without_the
     monkeypatch.setattr(script.japanese, "vocabulary", lambda: TOKENS)
     monkeypatch.setattr(script, "recorded_parts", lambda folder, named: calls.append(("parts", named)) or {})
     monkeypatch.setattr(script, "window_groups", lambda named, parts=None: {named: [named]})
-    monkeypatch.setattr(script, "checked", lambda folders: [row("a", pair={"id": "p"}), row("b", kind="real")])
+    seen = [row("a", [CUP], {"id": "p"}, frame="send"), row("b", kind="real")]
+    monkeypatch.setattr(script, "checked", lambda folders: seen)
+    dev = [row("十七箱を送ります。", [BOX], frame="send", split="dev"), row("四杯です。", [CUP], split="dev")]
+    monkeypatch.setattr(script, "metas", lambda folders: {"M7-B4/b/dev-000": dev}[folders[0]])
     monkeypatch.setattr(script, "staged", lambda *given: calls.append(("staged", given[2], given[7])) or "made")
     monkeypatch.setattr(script, "fits", lambda model, stage, made, worst, stream: 2**30)
     monkeypatch.setattr(script, "watched", lambda folder, model, start, measure: calls.append(("dev", start)) or found)
@@ -316,6 +327,8 @@ def test_stage_1b_measures_its_packs_and_hears_the_kept_one_with_and_without_the
     assert result["stopped"] and result["kept"] == 250 and result["questions"] == {"plain": 1, "real": 1, "paired": 1}
     assert list(result["dev"]) == [0, 250, 500, 750] and result["dev"][250]["facts"] == {"designed": [8, 9]}
     assert result["dev"][250]["worse"] == [] and result["worst"] == 2**30 and "model.pt" not in str(calls)
+    # What the stored replies show is read again, the swap test against the training questions of the frame.
+    assert (result["dev"][250]["right"], result["dev"][250]["swap"], result["dev"][250]["pairs"]) == (0.5, 0.0, [0, 0])
     start = tmp_path / "M7-B11/a/model-000750.pt"
     assert calls[:2] == [
         ("parts", "jchat"),

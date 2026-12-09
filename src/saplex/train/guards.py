@@ -13,16 +13,23 @@ from saplex.datagen import fresh
 from saplex.eval import paired, scoring
 
 PATIENCE = 2  # checkpoints in a row without a gain on the dev facts, after which the run stops
-AWAY = 2  # the swap test gives a question the audio of the one so many places on: never its pair, which is next to it
 
 
-def answered(replies, rows) -> dict:
-    """What the `replies` to the dev questions with the meta `rows` (`saplex.datagen.fresh.meta_of`) show, one
-    value a question: `right`, the reply repeats every detail of its question (`fresh.covers`); `swap`, the reply
-    to the audio of another question (AWAY places on) does, the answer that should not come out; and `pairs`, one
-    value a minimal pair with both members here: both are right."""
+def answered(replies, rows, seen) -> dict:
+    """What the `replies` to the dev questions with the meta `rows` (`saplex.datagen.fresh.meta_of`) show: `right`,
+    one value a question, the reply repeats every detail of its question (`fresh.covers`); `swap`, one value a
+    question whose frame is also that of training questions (`seen`, their meta) with details that it does not say
+    itself, the reply repeats the details of one of these, the answer learned for the frame, which should not come
+    out for other audio; and `pairs`, one value a minimal pair with both members here: both are right."""
     right = [fresh.covers(reply, row["details"]) for reply, row in zip(replies, rows, strict=True)]
-    swap = [fresh.covers(replies[(at + AWAY) % len(rows)], row["details"]) for at, row in enumerate(rows)]
+    learned = {}
+    for row in seen:
+        if row["frame"]:
+            learned.setdefault(row["frame"], []).append(row["details"])
+    swap = []
+    for reply, row in zip(replies, rows, strict=True):
+        if others := [found for found in learned.get(row["frame"], []) if not fresh.covers(row["text"], found)]:
+            swap.append(any(fresh.covers(reply, found) for found in others))
     pairs = {}
     for row, one in zip(rows, right, strict=True):
         if row["pair"]:
@@ -68,11 +75,12 @@ def gap(first, found, seed=0) -> dict:
 def worse(first, found, name) -> list[str]:
     """What of the pack with the dev measure `found` is worse than at step 0, whose measure is `first`: `hear`, the
     interval of its error rate on the set `name` less that of the pack it is paired with lies above 0; `swap`,
-    that of the rate of its swap test less that of step 0 does (`paired.interval`); `gap`, that of `gap` does."""
+    that of the rate of its swap test less that of step 0 does (`paired.interval`; never without a question in
+    the test); `gap`, that of `gap` does."""
     swaps = [[pair] for pair in zip(first["dev"]["swap"], found["dev"]["swap"], strict=True)]
     low = {
         "hear": found["hear"][name]["clip"]["shift"]["low"],
-        "swap": paired.interval(swaps, paired.rate)[0],
+        "swap": paired.interval(swaps, paired.rate)[0] if swaps else 0.0,
         "gap": gap(first, found)["low"],
     }
     return [one for one, value in low.items() if value > 0]

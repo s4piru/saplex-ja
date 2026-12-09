@@ -293,8 +293,10 @@ Stage 1b of a pack of the streaming ear trains on the fresh questions (spec 03, 
   and never made twice; a run that is taken up makes what it lacks): dev fact test v2 on `facts-dev-voices` and
   `facts-common-voice-dev` through the trainer's path (`facts_of`: the conversation is the layout of 1b turn
   after turn, every clip heard from an empty state, the reply behind the checked clip scored by `sets.right`);
-  the replies to the dev questions (`guards.answered`: every detail repeated; the swap test, the reply to the
-  audio of the question two places on, which should not repeat them; the minimal pairs with both members right);
+  the replies to the dev questions, kept as text and read each time the run reads a measure (`guards.answered`:
+  every detail repeated; the swap test, for a dev question whose frame is also that of training questions with
+  details that it does not say: its reply repeats the details of one of these, the answer learned for the frame
+  coming out for other audio; the minimal pairs with both members right);
   the loss of the answers per id on the dev questions and on as many training questions; and
   `cer-common-voice-dev` with the LoRA of the thinker off, paired with the rows of `--against`.
 - **Early stopping** (`guards.stalled`): the run stops at the second checkpoint in a row without a gain in the

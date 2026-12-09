@@ -1073,8 +1073,8 @@ def losses(model, example, chosen, base, deadline) -> list[float]:
 
 def measured(model, tok, tokens, persona, dev, train, out, deadline, against) -> dict:
     """The dev measure of stage 1b for the pack that `model` holds (`saplex.train.guards`): `facts`, dev fact test
-    v2 on the sets FACTS (`facts_of`); `dev`, what its replies to the fresh questions of the folders `dev` show
-    (`guards.answered`: the details right, the swap test, the pairs); `loss`, the loss of the answers on these
+    v2 on the sets FACTS (`facts_of`); `dev`, its `replies` to the fresh questions of the folders `dev` (what they
+    show is read from them: `guards.answered`); `loss`, the loss of the answers on these
     questions and on as many of the folders `train`, spread over them (`losses`); and `hear`, the first set of DEV
     with the LoRA of the thinker off, paired with the rows in `against` (`heard_sets`, kept below `out`/off)."""
     from saplex.model import lora
@@ -1089,7 +1089,7 @@ def measured(model, tok, tokens, persona, dev, train, out, deadline, against) ->
         volume.check_deadline(deadline)
         written = thinker_train.write(model, prompts[at : at + 2 * WATCH], TEACH, japanese.END, japanese.PAD)
         replies += [japanese.text(tokens, ids) for ids in written]
-    found["dev"] = guards.answered(replies, metas(dev)) | {"replies": replies}
+    found["dev"] = {"replies": replies}
     # The teacher reads without the LoRA of the thinker, as in `staged`.
     base = {key: value * (key[:5] != "lora." or ".B." not in key) for key, value in trainable_state(model).items()}
     found["loss"] = {}
@@ -1236,7 +1236,8 @@ def train_job(
     if not (stage == "1a" and settings.get("shares")):
         windows = [folder for found in windows.values() for folder in found]
     taught = window_folders(where) if stage == "1b" else None
-    asked = checked(taught) if stage == "1b" and settings.get("details") else []  # fresh questions: the leak checks
+    fresh_ones = stage == "1b" and (dev or settings.get("details"))  # the fresh questions: the leak checks
+    asked = checked(taught) if fresh_ones else []
     if student and records:  # the longest micro-batch of the records first (`fits`)
         settings["worst"] = longest(stage, records)[: settings["batch"]]
     made = staged(stage, records, windows, tok, persona, settings, state, taught, student)
@@ -1249,6 +1250,8 @@ def train_job(
     if dev:  # stage 1b: the dev measure of every pack, and the early stopping
         tokens, first = japanese.vocabulary(), Path(volume.RUNS_MOUNT, start)
         first = first if first.suffix == ".pt" else first / "model.pt"
+        unseen = window_folders(dev)
+        rows = metas(unseen)
 
         def measures():
             now = time.time()
@@ -1256,10 +1259,10 @@ def train_job(
                 out,
                 model,
                 first,
-                lambda rows: measured(
-                    model, tok, tokens, persona, window_folders(dev), taught, rows, deadline, against
-                ),
+                lambda folder: measured(model, tok, tokens, persona, unseen, taught, folder, deadline, against),
             )
+            for one in found.values():  # read each time: a kept measure has the replies, not how they were read
+                one["dev"] |= guards.answered(one["dev"]["replies"], rows, asked)
             spent.append(time.time() - now)
             return found
 
