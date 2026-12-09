@@ -332,7 +332,15 @@ def build(
     }
     if "speech" not in state:  # the voices and the recognizer's gate
         said = synthesize(
-            run, registry_names, [u for u in uses if u["kind"] != "real"], rows_by_use, seed, parts, minutes, spent
+            run,
+            registry_names,
+            [u for u in uses if u["kind"] != "real"],
+            rows_by_use,
+            seed,
+            parts,
+            chunk,
+            minutes,
+            spent,
         )
         save(run, "speech.json", said)
         state["speech"] = len(said)
