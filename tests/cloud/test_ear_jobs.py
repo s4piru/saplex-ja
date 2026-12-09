@@ -15,12 +15,20 @@ def part(folder, lengths, shows=("show",)):
     (folder / "meta.json").write_text(json.dumps({"shows": list(shows)}), encoding="utf-8")
 
 
+def spoken(folder, lengths):
+    """A part of read speech (`saplex.cloud.read_windows`) with a clip in each window of `lengths` frames."""
+    folder.mkdir(parents=True)
+    np.savez(folder / "train.npz", ends=np.cumsum(lengths))
+    clips = [[f"{folder.name}-{k}"] for k in range(len(lengths))]
+    (folder / "meta.json").write_text(json.dumps({"clips": clips}), encoding="utf-8")
+
+
 def test_the_windows_of_a_run_are_drawn_over_the_training_parts_up_to_the_hours(tmp_path, monkeypatch):
     monkeypatch.setattr(jchat, "ROOT", str(tmp_path))
     part(tmp_path / "windows" / "podcast-00000", [100, 200, 300])
     part(tmp_path / "windows" / "youtube-00000", [400, 50])
     names = ["podcast-00000", "youtube-00000"]
-    found = ear.windows(names, 1.0, 0)
+    found = ear.windows([(1.0, ear.conversation(names))], 1.0, 0)
     one, two = str(tmp_path / "windows" / "podcast-00000" / "audio.flac"), str(tmp_path / "windows" / "youtube-00000")
     assert sorted(found) == [
         (one, 0, 128000),
@@ -29,8 +37,9 @@ def test_the_windows_of_a_run_are_drawn_over_the_training_parts_up_to_the_hours(
         (two + "/audio.flac", 0, 512000),
         (two + "/audio.flac", 512000, 576000),
     ]
-    assert ear.windows(names, 1.0, 0) == found and ear.windows(names, 1.0, 1) != found  # an order of the seed
-    few = ear.windows(names, 40 / 3600, 0)  # 40 s: windows until they are reached
+    every = ear.conversation(names)
+    assert ear.drawn(every, 1.0, 0) == found and ear.drawn(every, 1.0, 1) != found  # an order of the seed
+    few = ear.windows([(1.0, every)], 40 / 3600, 0)  # 40 s: windows until they are reached
     seconds = [(last - first) / 16000 for _, first, last in few]
     assert few == found[: len(few)] and sum(seconds) >= 40 > sum(seconds[:-1])
 
@@ -42,11 +51,40 @@ def test_a_held_out_part_or_show_ends_the_run(tmp_path, monkeypatch):
     part(tmp_path / "windows" / "podcast-00001", [100], shows=["show", sealed])
     part(tmp_path / "heldout" / "dev" / "youtube-00009", [100])
     with pytest.raises(ValueError, match="held-out parts in training data: podcast-00018"):
-        ear.windows(["podcast-00018"], 1.0, 0)
+        ear.conversation(["podcast-00018"])
     with pytest.raises(ValueError, match="the part podcast-00001 has 1 held-out shows"):
-        ear.windows(["podcast-00001"], 1.0, 0)
+        ear.conversation(["podcast-00001"])
     with pytest.raises(ValueError, match="held-out J-CHAT parts named for training: youtube-00009"):
-        ear.windows(["youtube-00009"], 1.0, 0)
+        ear.conversation(["youtube-00009"])
+
+
+def test_the_sources_of_a_run_have_their_shares_of_the_hours(tmp_path, monkeypatch):
+    monkeypatch.setattr(jchat, "ROOT", str(tmp_path))
+    part(tmp_path / "windows" / "podcast-00000", [50] * 400)  # 1,600 s
+    read = tmp_path / "read" / "reazonspeech"
+    spoken(read / "archive-001", [25] * 300)  # 600 s
+    spoken(read / "archive-002", [25] * 300)
+    (read / "held.json").write_text("[]", encoding="utf-8")
+
+    def hours(found, folder):
+        return sum(last - first for file, first, last in found if folder in file) / 16000 / 3600
+
+    sources = [(0.25, ear.conversation(["podcast-00000"])), (0.75, ear.read(read))]
+    found = ear.windows(sources, 10.0, 0)  # the read speech has the fewest hours for its share: all of it
+    assert hours(found, "archive-") == 1200 / 3600 and 400 / 3600 <= hours(found, "podcast-") < 404 / 3600  # 4 s
+    found = ear.windows(sources, 0.2, 0)  # fewer hours asked than the sources have: up to a window more
+    assert 0.15 <= hours(found, "archive-") <= 0.15 + 2 / 3600 and 0.05 <= hours(found, "podcast-") <= 0.05 + 4 / 3600
+    assert len({file for file, _, _ in ear.read(read)}) == 2
+
+
+def test_a_held_out_clip_of_read_speech_ends_the_run(tmp_path):
+    root = tmp_path / "reazonspeech"
+    spoken(root / "archive-001", [25, 25])
+    with pytest.raises(FileNotFoundError):  # no list of the held clips: the check could not be complete
+        ear.read(root)
+    (root / "held.json").write_text(json.dumps(["archive-001-1"]), encoding="utf-8")
+    with pytest.raises(ValueError, match="1 held-out clips in training windows"):
+        ear.read(root)
 
 
 def test_the_watched_windows_are_spread_over_the_held_out_parts_of_dev(tmp_path):
@@ -102,3 +140,11 @@ def test_the_gap_of_an_ear_is_paired_with_the_clips_of_another_ear_or_of_an_arm(
     ]
     assert table["cer-a: after less the arm"] == found and table["cer-a: before less the arm"]["diff"] == 0
     assert list(ear.table(tmp_path, {"cer-a": index})) == ["cer-a: after less offline", "cer-a: before less offline"]
+    other = tmp_path / "other"  # another measure run, whose student `after` is perfect
+    (other / "after").mkdir(parents=True)
+    rows = [{"id": f"c{k}", "heard": TEXT} for k in range(30)]
+    (other / "after" / "cer-a.json").write_text(json.dumps({"rows": rows}), encoding="utf-8")
+    table = ear.table(tmp_path, {"cer-a": index}, other=other)
+    after = json.loads((tmp_path / "after" / "cer-a.json").read_text(encoding="utf-8"))["rows"]
+    assert table["cer-a: after less the other after"] == ear.gap(index, after, rows)
+    assert table["cer-a: after less the other after"]["diff"] == pytest.approx(0.1)

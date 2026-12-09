@@ -49,14 +49,16 @@ def student(encoder) -> dict:
     return named
 
 
-def load(encoder, file):
-    """Make `encoder` the student with the trained parameters of `file`, which `run` wrote."""
+def load(encoder, file) -> dict:
+    """Make `encoder` the student with the trained parameters of `file`, which `run` wrote, and return them by name
+    as `student` does."""
     named, saved = student(encoder), torch.load(file, map_location="cpu", weights_only=True)
     if saved.keys() != named.keys():
         raise ValueError(f"{file} has {len(saved)} parameters, the student {len(named)}")
     with torch.no_grad():
         for name, parameter in named.items():
             parameter.copy_(saved[name])
+    return named
 
 
 def adopt(encoder, file=None):

@@ -168,18 +168,17 @@ def test_the_job_trains_on_the_longest_windows_first_and_keeps_its_measures(tmp_
         heard.append([len(wave) for wave in waves])
         return mels(extractor, waves, device)
 
-    def job(out, steps=4):
+    def job(out, steps=4, file=None):
         (tmp_path / out).mkdir()
         (tmp_path / out / "skipped.txt").write_text("1\n")  # of the run before it was broken behind the step 1
         towers = iter([Teacher(), copy.deepcopy(start)])
         monkeypatch.setattr(jobs, "tower", lambda: next(towers))
         Teacher.calls, heard[:] = 0, []
-        return jobs.train(tmp_path / out, lambda: commits.append(out), LATER, ["part-0"], 1.0, steps, 0, 2, 2)
+        return jobs.train(tmp_path / out, lambda: commits.append(out), LATER, found, steps, 0, 2, 2, file)
 
     whisper_class = SimpleNamespace(from_pretrained=lambda repo, revision: whisper())
     monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(WhisperFeatureExtractor=whisper_class))
     monkeypatch.setattr(japanese, "verify", lambda lock, weights: None)
-    monkeypatch.setattr(jobs, "windows", lambda names, hours, seed: found)
     monkeypatch.setattr(jobs, "watched", lambda: held)
     monkeypatch.setattr(jobs, "WATCHED", 4)
     monkeypatch.setattr(jobs, "clip", lambda window: noise(window[2] - window[1], 0.1, window[1]))
@@ -219,6 +218,17 @@ def test_the_job_trains_on_the_longest_windows_first_and_keeps_its_measures(tmp_
     job("second")  # the same seed: the same LoRA at the start and the same dropout
     one, other = (torch.load(tmp_path / out / "model.pt") for out in ("first", "second"))
     assert all(torch.equal(one[name], other[name]) for name in one) and one["proj1.A.weight"].abs().sum() > 0
+    load, began = ear_train.load, []
+
+    def spied(encoder, file):
+        named = load(encoder, file)
+        began.append({name: parameter.detach().clone() for name, parameter in named.items()})
+        return named
+
+    monkeypatch.setattr(ear_train, "load", spied)
+    job("fourth", 2, tmp_path / "first" / "model.pt")  # from the student that the first run wrote
+    assert len(began) == 1 and began[0].keys() == one.keys()
+    assert all(torch.equal(began[0][name], one[name]) for name in one)
     memory[0] = 2**20  # the longest batch needs more than MARGIN of it: no update
     with pytest.raises(RuntimeError, match="the longest batch needs"):
         job("third")

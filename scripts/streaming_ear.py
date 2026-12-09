@@ -5,14 +5,19 @@ docs/spec/04-thinker-training.md, "Streaming ear").
     SAPLEX_TASK=M7-B5 modal run --detach scripts/streaming_ear.py::train --parts ... --run <run id>     go on
     SAPLEX_TASK=M7-B5 modal run --detach scripts/streaming_ear.py::measure --model M7-B5/<run id>/model.pt
     SAPLEX_TASK=M7-B5 modal run scripts/streaming_ear.py::table --run <run id> --arm M7-B2/<run id>/measure-012000.json
+    SAPLEX_TASK=M7-B8 modal run --detach scripts/streaming_ear.py::train --parts ... --read reazonspeech --share 0.75 \
+        --start M7-B5/20261209T122543Z/model.pt --steps 10000                                  from a student
 
 `train` teaches the student for `--steps` updates of 4 windows on `--hours` hours of the J-CHAT training parts
-`--parts` (a held-out part or show ends the job), on one L40S: the teacher is the offline encoder on the same
-audio. It writes below `<task>/<run id>/` on the volume of the runs `checkpoint.pt` and `log.jsonl` every `--every`
-updates, `dev.jsonl` (the distance on training windows and on windows of the held-out parts of `dev`, and the peak
-of the GPU's memory), `model-<step>.pt` every `--keep` updates and `model.pt` at the end. The job ends at its
-deadline, `--minutes` after the command, with a checkpoint; the same command with `--run` goes on from the last
-checkpoint, and so does a start that the provider repeats. The longest windows are the first batch.
+`--parts` (a held-out part or show ends the job) and, with `--read <corpus>`, of the read speech below
+`read_windows.ROOT/<corpus>` (a held-out clip ends the job) as the share `--share` of the hours (fewer hours if a
+source has too few for its share), on one L40S, from a new student or from the trained file `--start` (on the
+volume of the runs): the teacher is the offline encoder on the same audio. It writes below `<task>/<run id>/` on
+the volume of the runs `checkpoint.pt` and `log.jsonl` every `--every` updates, `dev.jsonl` (the distance on
+training windows and on windows of the held-out parts of `dev`, and the peak of the GPU's memory),
+`model-<step>.pt` every `--keep` updates and `model.pt` at the end. The job ends at its deadline, `--minutes` after
+the command, with a checkpoint; the same command with `--run` goes on from the last checkpoint, and so does a start
+that the provider repeats. The longest windows are the first batch.
 
 `measure` loads the frozen thinker once on one H200 and hears, through each ear in the thinker's place (`offline`:
 its own encoder, `before`: the student with the teacher's weights, `after`: the trained student of `--model`; a
@@ -23,8 +28,9 @@ them of the thinker's own ear). Every ear and set is kept as `<task>/<run id>/<e
 the same command with `--run` leaves out what is there.
 
 `table` (a CPU) pairs the kept rows of the measure run `--run` clip by clip: on each set of `--sets` every student
-less the offline encoder and, with the measure file `--arm` of an arm of the Mimi ear (`measure_ear.py`), less the
-arm, as `saplex.eval.paired.cer_shift` (a file of other clips or in another order ends it).
+less the offline encoder, with the measure file `--arm` of an arm of the Mimi ear (`measure_ear.py`) less the arm,
+and with `--other <task>/<run id>` of another measure run less its student `after`, as
+`saplex.eval.paired.cer_shift` (a file of other clips or in another order ends it).
 """
 
 import json
@@ -35,7 +41,7 @@ from pathlib import Path
 import modal
 import train_thinker as base
 
-from saplex.cloud import ear, japanese, volume
+from saplex.cloud import ear, japanese, jchat, read_windows, volume
 from saplex.eval import scoring, tasks
 
 TASK = os.environ.get("SAPLEX_TASK", "M7-B5")
@@ -52,10 +58,15 @@ app = modal.App("saplex-streaming-ear", image=image, tags={"task": TASK})
 
 
 @app.function(gpu=GPU, **base.HOST | {"cpu": CORES, "memory": 1024 * GIB, "retries": 2})
-def train_job(run_id: str, deadline: float, parts: list, hours: float, steps: int, every: int, keep: int) -> dict:
+def train_job(run_id, deadline, parts, read, share, hours, steps, every, keep, start) -> dict:
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     out.mkdir(parents=True, exist_ok=True)
-    return ear.train(out, base.runs.commit, deadline, parts, hours, steps, 0, every, keep)
+    root = Path(read_windows.ROOT, read)
+    found = ear.windows([(1 - share, ear.conversation(parts))] + [(share, ear.read(root))] * bool(read), hours, 0)
+    begun = start and str(Path(volume.RUNS_MOUNT, start))
+    result = ear.train(out, base.runs.commit, deadline, found, steps, 0, every, keep, begun)
+    seconds = sum(last - first for file, first, last in found if Path(file).is_relative_to(root)) / jchat.RATE
+    return result | {"start": start, "read hours": seconds / 3600}
 
 
 @app.function(gpu="H200", **base.HOST)
@@ -110,17 +121,20 @@ def measure_job(run_id: str, deadline: float, model: str, sets: list, probe: str
 
 
 @app.function(**base.HOST | {"cpu": 2, "memory": 1024 * 4})
-def table_job(run_id: str, sets: list, arm: str) -> dict:
+def table_job(run_id: str, sets: list, arm: str, other: str) -> dict:
     from saplex.eval import native
 
     indexes = {one: native.read(str(base.set_folder(one)), 0) for one in sets}
     measured = json.loads(Path(volume.RUNS_MOUNT, arm).read_text(encoding="utf-8")) if arm else None
-    return ear.table(Path(volume.RUNS_MOUNT, TASK, run_id), indexes, measured)
+    return ear.table(Path(volume.RUNS_MOUNT, TASK, run_id), indexes, measured, other and Path(volume.RUNS_MOUNT, other))
 
 
 @app.local_entrypoint()
 def train(
     parts: str,
+    read: str = "",
+    share: float = 0.0,
+    start: str = "",
     hours: float = 400.0,
     steps: int = 30000,
     minutes: int = 240,
@@ -131,7 +145,8 @@ def train(
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id} on {GPU}: at most ${60 * minutes * base.usd(GPU, CORES, GIB):.2f} at list price")
     job = train_job.with_options(timeout=60 * minutes + 600)
-    result = job.spawn(run_id, time.time() + 60 * minutes, parts.split("+"), hours, steps, every, keep).get()
+    deadline = time.time() + 60 * minutes
+    result = job.spawn(run_id, deadline, parts.split("+"), read, share, hours, steps, every, keep, start).get()
     print(f"{result}, ${result['seconds'] * base.usd(GPU, CORES, GIB):.2f}")
 
 
@@ -146,5 +161,5 @@ def measure(model: str = "", sets: str = SETS, probe: str = PROBE, count: int = 
 
 
 @app.local_entrypoint()
-def table(run: str, sets: str = PAIRED, arm: str = ""):
-    print(json.dumps(table_job.remote(run, sets.split(","), arm), ensure_ascii=False))
+def table(run: str, sets: str = PAIRED, arm: str = "", other: str = ""):
+    print(json.dumps(table_job.remote(run, sets.split(","), arm, other), ensure_ascii=False))

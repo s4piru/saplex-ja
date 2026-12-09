@@ -2,9 +2,10 @@
 scripts/streaming_ear.py run.
 
 `train` teaches the student (`saplex.model.ear`, `saplex.train.ear_train`) on windows of the J-CHAT training parts
-on the private data volume, with the offline encoder as the teacher on the same mel frames (`ear.causal`). `ears`,
-`through` and `alone` put an ear in the place of the frozen thinker's own, for the runners of the native mode
-(`saplex.eval.native`); `gap` and `table` pair an ear with another one or with an arm of the Mimi ear, clip by clip.
+and of read speech on the private data volume, with the offline encoder as the teacher on the same mel frames
+(`ear.causal`). `ears`, `through` and `alone` put an ear in the place of the frozen thinker's own, for the runners
+of the native mode (`saplex.eval.native`); `gap` and `table` pair an ear with another one, with the same ear of
+another measure, or with an arm of the Mimi ear, clip by clip.
 
 Torch, transformers, safetensors and soundfile are imported inside the functions that run in a container, and so
 is what the engine's Python does not need for `tower`.
@@ -21,6 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from saplex.cloud import japanese, jchat, volume
+from saplex.datagen import heldout
 
 PREFIX = "audio_tower."  # in the name of a weight of the thinker's audio encoder in the checkpoint
 SIZE = 4  # clips of one update, as in D2
@@ -49,13 +51,9 @@ def tower():
     return encoder.requires_grad_(False).eval()
 
 
-def windows(names, hours, seed) -> list[tuple[str, int, int]]:
-    """The windows that a run trains on: `hours` hours drawn with `seed` over the J-CHAT training parts `names`,
-    each as its audio file, its first sample and the one behind its last. A part or a show that is held out
-    raises (`saplex.cloud.jchat.parts`, `configs/eval/heldout.json`)."""
-    found = []
-    for folder in jchat.parts(jchat.ROOT, names):
-        found += [(str(folder / "audio.flac"), *one) for one in jchat.stored(folder)]
+def drawn(found, hours, seed) -> list[tuple[str, int, int]]:
+    """`hours` hours of the windows `found`, drawn with `seed`: windows in a random order until the hours are
+    reached (all of them if they are fewer)."""
     kept, left = [], hours * 3600 * jchat.RATE
     for at in np.random.default_rng(seed).permutation(len(found)):
         if left <= 0:
@@ -63,6 +61,31 @@ def windows(names, hours, seed) -> list[tuple[str, int, int]]:
         kept.append(found[at])
         left -= found[at][2] - found[at][1]
     return kept
+
+
+def conversation(names) -> list[tuple[str, int, int]]:
+    """Every window of the J-CHAT training parts `names`, as its audio file, its first sample and the one behind
+    its last. A part or a show that is held out raises (`saplex.cloud.jchat.parts`, `configs/eval/heldout.json`)."""
+    found = []
+    for folder in jchat.parts(jchat.ROOT, names):
+        found += [(str(folder / "audio.flac"), *one) for one in jchat.stored(folder)]
+    return found
+
+
+def read(root) -> list[tuple[str, int, int]]:
+    """Every window of the finished parts of read speech below `root` (`saplex.cloud.read_windows`), as
+    `conversation` gives them. A clip that the corpus holds out raises (`heldout.check_clips`)."""
+    heldout.check_clips(root)
+    folders = [meta.parent for meta in sorted(Path(root).glob("*/meta.json"))]
+    return [(str(folder / "audio.flac"), *one) for folder in folders for one in jchat.stored(folder)]
+
+
+def windows(sources, hours, seed) -> list[tuple[str, int, int]]:
+    """The windows that a run trains on: of each source `(share, windows)` its share of the hours drawn with
+    `seed` (`drawn`), of `hours` in all or fewer: as many as the source with the fewest hours for its share has."""
+    have = [sum(last - first for _, first, last in found) / jchat.RATE / 3600 for _, found in sources]
+    hours = min(hours, *(one / share for (share, _), one in zip(sources, have, strict=True)))
+    return [window for share, found in sources for window in drawn(found, share * hours, seed)]
 
 
 def watched(root=jchat.ROOT) -> list[tuple[str, int, int]]:
@@ -99,13 +122,14 @@ def mels(extractor, waves, device):
     return found["input_features"].to(device), found["attention_mask"].sum(-1).tolist()
 
 
-def train(out, commit, deadline, names, hours, steps, seed, every, keep) -> dict:
-    """Train the student for `steps` updates of SIZE windows of `windows(names, hours, seed)` in the folder `out`
-    (`ear_train.run`: a checkpoint every `every` updates, which the next call with the same arguments goes on
-    from). Before the first update the SIZE longest windows go through teacher and student with the backward
-    pass: a run whose worst batch needs more than MARGIN of the GPU's memory ends there. At every checkpoint
-    `out`/dev.jsonl gets the distance on WATCHED training windows and on those of `watched`, and the peak of the
-    GPU's memory; every `keep` updates the trained parameters are kept as `model-<step>.pt`."""
+def train(out, commit, deadline, found, steps, seed, every, keep, start=None) -> dict:
+    """Train the student for `steps` updates of SIZE windows of `found` (`windows`) in the folder `out`, from a new
+    student or from the trained parameters of the file `start` (`ear_train.run`: a checkpoint every `every` updates,
+    which the next call with the same arguments goes on from). Before the first update the SIZE longest windows go
+    through teacher and student with the backward pass: a run whose worst batch needs more than MARGIN of the GPU's
+    memory ends there. At every checkpoint `out`/dev.jsonl gets the distance on WATCHED training windows and on
+    those of `watched`, and the peak of the GPU's memory; every `keep` updates the trained parameters are kept as
+    `model-<step>.pt`."""
     import torch
     from transformers import WhisperFeatureExtractor
 
@@ -120,9 +144,8 @@ def train(out, commit, deadline, names, hours, steps, seed, every, keep) -> dict
     teacher, encoder = tower().to("cuda", torch.bfloat16), tower().to("cuda")
     device = encoder.conv_out.weight.device
     torch.manual_seed(seed)  # the LoRA of a new student
-    named = ear_train.student(encoder)
+    named = ear_train.load(encoder, start) if start else ear_train.student(encoder)
     encoder.train()
-    found = windows(names, hours, seed)
     manifest = hashlib.sha256(json.dumps(found).encode()).hexdigest()
     longest = sorted(range(len(found)), key=lambda at: found[at][1] - found[at][2])[:SIZE]
     pool, waiting = ThreadPoolExecutor(2 * SIZE), {}
@@ -275,10 +298,11 @@ def gap(index, rows, other, clips=None) -> dict:
     return paired.cer_shift(other, [(pair[0], row["heard"]) for pair, row in zip(other, checked(rows), strict=True)])
 
 
-def table(out, sets, arm=None) -> dict:
+def table(out, sets, arm=None, other=None) -> dict:
     """For each stored set of `sets` (its index by name) that the measure run in the folder `out` kept: `gap` of
-    every student less the offline encoder and, with the content `arm` of a measure file of an arm of the Mimi ear
-    (`scripts/measure_ear.py`), less the arm."""
+    every student less the offline encoder; with the content `arm` of a measure file of an arm of the Mimi ear
+    (`scripts/measure_ear.py`), less the arm; with the folder `other` of another measure run, less its student
+    `after`."""
     found = {}
     for name, index in sets.items():
         files = sorted(Path(out).glob(f"*/{name}.json"))
@@ -287,4 +311,7 @@ def table(out, sets, arm=None) -> dict:
             found[f"{name}: {one} less offline"] = gap(index, rows[one], rows["offline"])
             if arm:
                 found[f"{name}: {one} less the arm"] = gap(index, rows[one], arm["rows"][name], arm["ids"][name])
+            if other:
+                before = json.loads(Path(other, "after", f"{name}.json").read_text(encoding="utf-8"))["rows"]
+                found[f"{name}: {one} less the other after"] = gap(index, rows[one], before)
     return found
