@@ -344,3 +344,29 @@ def test_a_sure_detail_is_the_same_either_way(sentence):
 def test_a_fact_item_takes_no_detail_in_doubt():
     picked = real_sets.chosen([rows("a", ["日本語の誤りを指摘する", "大阪は遠い。"])], talks=0, facts=5, clips=0)
     assert [row["sentence"] for _, row, _ in picked["facts"]] == ["大阪は遠い。"]
+
+
+QUESTIONS = {kind: [f"{kind}{k}は何でしたか。" for k in range(3)] for kind in real_sets.KINDS}
+
+
+def fact_index(name, sentences):
+    """A stored fact set of `sentences` (text, distance), each checked for its first detail."""
+    items = []
+    for k, (text, far) in enumerate(sentences):
+        detail, item = real_sets.details(text)[0], f"{name}-{k:03d}"
+        question = QUESTIONS[detail["type"]][k % 3]
+        said = [(text + question, "fact")] if far == "same" else [(text, "fact"), (question, "question")]
+        clips = [{"file": f"clips/{item}-{n}.wav", "text": one, "role": role} for n, (one, role) in enumerate(said)]
+        check = {"turn": len(clips) - 1, **detail, "distance": far}
+        items.append({"id": item, "voice": f"cv-d{k:03d}", "clips": clips, "checks": [check]})
+    return {"name": name, "kind": "facts", "group": "common-voice", "split": "dev", "variant": "plain", "items": items}
+
+
+FACTS = [("日本語の誤りを指摘する", "same"), ("集合は五時です。", "next"), ("大阪は遠い。", "same")]
+
+
+def test_a_stored_fact_set_is_pruned_of_the_items_in_doubt_and_keeps_its_ids():
+    index = fact_index("facts-common-voice-dev", FACTS)
+    kept = real_sets.pruned(index, QUESTIONS)
+    assert [item["id"] for item in kept["items"]] == ["facts-common-voice-dev-001", "facts-common-voice-dev-002"]
+    assert kept["items"] == index["items"][1:] and kept["name"] == index["name"]

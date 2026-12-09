@@ -57,3 +57,42 @@ def test_check_prints_what_the_sets_on_the_volume_hold(monkeypatch, capsys):
     monkeypatch.setattr(build_real_sets, "stored_job", job)
     build_real_sets.check.info.raw_f(root="sets")
     assert json.loads(capsys.readouterr().out) == job.result and job.spawned == [("sets",)]
+
+
+def test_prune_rewrites_a_stored_fact_index_keeps_the_old_one_and_the_clips(monkeypatch, tmp_path):
+    from saplex.cloud.real_sets import KINDS, details
+
+    monkeypatch.setattr(build_real_sets, "data", type("Data", (), {"commit": lambda self: None})())
+    folder, questions = tmp_path / "facts-common-voice-dev", {kind: ["何でしたか。"] * 3 for kind in KINDS}
+    (folder / "clips").mkdir(parents=True)
+    items = [
+        {
+            "id": f"{folder.name}-{k:03d}",
+            "voice": "cv-d000",
+            "clips": [{"file": f"clips/{folder.name}-{k:03d}-0.wav", "text": text + "何でしたか。", "role": "fact"}],
+            "checks": [{"turn": 0, **details(text)[0], "distance": "same"}],
+        }
+        for k, text in enumerate(["日本語の誤りを指摘する", "大阪は遠い。", "集合は五時です。"])
+    ]
+    index = {"name": folder.name, "kind": "facts", "group": "common-voice", "split": "dev", "variant": "plain"}
+    index["items"] = items
+    (folder / "index.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+    clips = [folder / clip["file"] for item in index["items"] for clip in item["clips"]]
+    for clip in clips:
+        clip.write_bytes(b"x")
+    dropped = build_real_sets.prune_job.local("a", str(tmp_path), questions)
+    assert dropped == {folder.name: [f"{folder.name}-000"]}
+    assert json.loads((folder / "index-a.json").read_text(encoding="utf-8")) == index
+    assert len(json.loads((folder / "index.json").read_text(encoding="utf-8"))["items"]) == 2
+    assert all(clip.exists() for clip in clips) and json.loads((tmp_path / "runs" / "a").read_text()) == dropped
+    assert build_real_sets.prune_job.local("b", str(tmp_path), questions) == {folder.name: []}
+    assert not (folder / "index-b.json").exists()
+
+
+def test_prune_starts_one_job_and_prints_the_dropped_ids(monkeypatch, capsys):
+    job = Job({"facts-common-voice-dev": ["facts-common-voice-dev-008"]})
+    monkeypatch.setattr(build_real_sets, "prune_job", job)
+    build_real_sets.prune.info.raw_f(root="sets")
+    ((run_id, root, questions),) = job.spawned
+    assert root == "sets" and sorted(questions) == ["name", "number", "time"]
+    assert json.loads(capsys.readouterr().out) == job.result

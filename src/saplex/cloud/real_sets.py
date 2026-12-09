@@ -341,6 +341,23 @@ def write(root, made) -> dict:
     return counts
 
 
+def pruned(index, questions) -> dict:
+    """The index of a stored fact set without the items whose sentence no longer gives the detail of their check
+    for sure (`details`); the others keep their ids. The sentence is the text of the first clip, without the
+    question of `questions` (the `real_questions` of fact test v2) at its end for the distance `same`."""
+    asked = [question for texts in questions.values() for question in texts]
+
+    def kept(item):
+        check, text = item["checks"][0], item["clips"][0]["text"]
+        if check["distance"] == "same":
+            text = text.removesuffix(next(question for question in asked if text.endswith(question)))
+        return details(text, True) == [{"type": check["type"], "answer": check["answer"]}]
+
+    found = index | {"items": [item for item in index["items"] if kept(item)]}
+    stored_sets.check(found)
+    return found
+
+
 def stored(folder) -> dict:
     """What the set in `folder` holds, read back for the report: its items, its clips, the clips that are missing
     or are no mono 16-bit WAV at RATE (`wrong`), and the clips that are too short to hold their text (`fast`: more

@@ -6,6 +6,7 @@ items, below `/data/sets/<name>/` in the stored format of the task (`saplex.clou
     modal run --detach scripts/build_real_sets.py::common_voice --talks 2 --facts 6 --clips 5 --root sets-pilot
     modal run --detach scripts/build_real_sets.py::common_voice            the sets, about 5 minutes
     modal run scripts/build_real_sets.py::check                            the sets on the volume, read back
+    modal run scripts/build_real_sets.py::prune                            the fact sets without items in doubt
 
 `common_voice` downloads the archive of Common Voice once (one of the seven downloads of a day) and does all its
 work in that job. `archives` says which archives of ReazonSpeech no training run has read; there is none in the
@@ -117,6 +118,25 @@ def stored_job(root: str) -> dict:
     return {folder.name: real_sets.stored(folder) for folder in folders}
 
 
+@app.function(**HOST, volumes={commonvoice.MOUNT: data})
+def prune_job(run_id: str, root: str, questions: dict) -> dict:
+    """Prune every stored fact set of Common Voice below `root` in place (`real_sets.pruned`): the old index stays
+    beside the new one as `index-<run_id>.json`, no clip is deleted. Returns the dropped ids of each set."""
+    out = Path(commonvoice.MOUNT, root)
+    volume.claim(out / "runs" / run_id, data.commit)
+    dropped = {}
+    for file in sorted(out.glob("facts-common-voice-*/index.json")):
+        index = json.loads(file.read_text(encoding="utf-8"))
+        pruned = real_sets.pruned(index, questions)
+        dropped[file.parent.name] = [item["id"] for item in index["items"] if item not in pruned["items"]]
+        if dropped[file.parent.name]:
+            file.rename(file.with_name(f"index-{run_id}.json"))
+            file.write_text(json.dumps(pruned, ensure_ascii=False), encoding="utf-8")
+    (out / "runs" / run_id).write_text(json.dumps(dropped), encoding="utf-8")
+    data.commit()
+    return dropped
+
+
 def usd(seconds) -> float:
     """The list price of `seconds` of a job of this app."""
     prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
@@ -156,3 +176,10 @@ def common_voice(talks: int = 40, facts: int = 60, clips: int = 200, root: str =
 @app.local_entrypoint()
 def check(root: str = real_sets.SETS):
     print(json.dumps(stored_job.spawn(root).get(), indent=1))
+
+
+@app.local_entrypoint()
+def prune(root: str = real_sets.SETS):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    facts = json.loads((ROOT / "configs" / "eval" / "facts_v2.json").read_text(encoding="utf-8"))
+    print(json.dumps(prune_job.spawn(run_id, root, facts["real_questions"]).get(), indent=1))
