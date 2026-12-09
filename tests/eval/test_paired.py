@@ -72,6 +72,12 @@ def test_the_table_pairs_the_rows_by_item_and_turn_and_scores_every_outcome_of_b
     assert paired.table(first, []) == []
 
 
+def test_the_test_of_a_rate_counts_items_not_their_turns():
+    # 20 conversations of two turns, both answered in the second run alone: 20 items, not 40 turns.
+    found = paired.table(rows([False] * 40, [None] * 40), rows([True] * 40, [0.5] * 40))[0]
+    assert (found["pairs"], found["only_first"], found["only_second"]) == (40, 0, 20) and found["p"] == 2 / 2**20
+
+
 def test_the_table_has_the_facts_by_type_and_distance_where_the_rows_have_them():
     def facts(right):
         kinds = [("number", "same"), ("number", "later"), ("name", "same"), ("name", "later")]

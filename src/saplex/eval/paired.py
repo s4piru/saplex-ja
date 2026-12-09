@@ -50,8 +50,9 @@ def table(first, second) -> list[dict]:
     """The paired table of the rows `first` and `second` of two runs, matched by id and turn. For every outcome
     that both have, over the pairs in which neither is None: `first` and `second`, its rate if it is True or
     False and its median if it is a number, their difference `diff` (second less first) with its 95% interval
-    `low` to `high` (`interval`), and for a rate the test of `mcnemar`. First over all pairs, then by turn, by
-    type and by distance (`by` and `value`) where the rows have more than one."""
+    `low` to `high` (`interval`), and for a rate the test of `mcnemar` over the items: an item counts for the run
+    that has more of its pairs True (with one pair an item, the usual test). First over all pairs, then by turn,
+    by type and by distance (`by` and `value`) where the rows have more than one."""
     theirs = {(row["id"], row.get("turn")): row for row in second}
     pairs = [(row, theirs[row["id"], row.get("turn")]) for row in first if (row["id"], row.get("turn")) in theirs]
     out = []
@@ -72,7 +73,8 @@ def table(first, second) -> list[dict]:
                 low, high = interval(list(groups.values()), measure)
                 row = {"outcome": name, "by": by, "value": value, "pairs": len(have), "first": a, "second": b}
                 row |= {"diff": b - a, "low": low, "high": high}
-                out.append(row | (mcnemar([a for _, a, _ in have], [b for _, _, b in have]) if yes else {}))
+                sums = [(sum(a for a, _ in group), sum(b for _, b in group)) for group in groups.values()]
+                out.append(row | (mcnemar([a > b for a, b in sums], [b > a for a, b in sums]) if yes else {}))
     return out
 
 
