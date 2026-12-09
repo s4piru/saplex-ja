@@ -73,6 +73,10 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
   (`--how '[{"data": "<folder>"}]'`; for M6 the 40 questions in Open JTalk of `M6-06/inputs/ojt` on the runs
   volume, which are not in the repository). The dev voices alone do not show a thinker that is silent to other
   voices (`docs/reports/M6-06-turns.md`). Target of the release: 0.9 at every turn, delay p50 at most 1.0 s.
+  `scripts/check_live.py` holds the same conversations with the stack as it is served, in one container without a
+  deployment: a client of the worker sends the mic packets of a visitor in real time (`saplex.eval.live`), and
+  the page of `web/site` runs in headless Chromium with a fake microphone, through a gateway on the loopback
+  interface. Both are scored from the debug recording of the worker, which has what the engine heard.
 
 Sets: recordings, scripts and voice families are assigned from the start to training, development or the
 sealed final set. Development gates and release gates are separate. The sealed set is opened only after

@@ -1,0 +1,276 @@
+"""E11 on the stack as it is served, in one container, without a deployment (task M6-08).
+
+    SAPLEX_TASK=M6-08 modal run --detach scripts/check_live.py --data M1-10/<run id>,... \
+        --ways '[["dev", 4, true], ["dev", 3, false], ["ojt", 4, true]]' \
+        --other '{"ojt": ["/runs/M6-06/inputs/ojt", 4]}' --pages 3 --plain 2
+
+One container with the host and the volumes of the worker of `saplex.serve.cloud_app` starts that worker as a
+deployment does, with the debug recording on (SAPLEX_RECORD=1; SAPLEX_OPEN is not set), and holds conversations of
+five questions with it over the loopback interface. Nothing is deployed and nothing is reached from outside.
+
+- Level 2, `--ways`: a client of the worker, as the gateway is one, sends the mic packets of a visitor in real
+  time, in the closed loop of E11 (`saplex.eval.live.Visitor`). A way is a set of questions (`dev`: the split
+  `dev` of `--data`; a name of `--other`: a folder of audio files on a volume), its number of conversations, and
+  whether the noise of a room lies under the microphone (false: digital silence between the questions).
+- Level 3, `--pages` and `--plain`: the page of `web/site` as it is, in headless Chromium with a fake microphone
+  that plays questions of `dev` with 6 s between them, through a gateway on the loopback interface (a ledger in
+  memory, no bot check: the page has no widget). `--plain` sessions run without the noise suppression of the
+  browser, as a comparison.
+
+Every conversation is scored as E11 from its recording, which has what the engine heard; the result names the
+recording (`scripts/fetch_recording.py`), and the lines that the worker logged. The WAV of the fake microphone
+stays in the container.
+"""
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import wave
+from fractions import Fraction
+from pathlib import Path
+
+os.environ["SAPLEX_ENGINE"] = "paper_ja"  # before the app of the demo is imported: its worker is that of this engine
+
+import modal
+import numpy as np
+
+from saplex import locks
+from saplex.cloud import commonvoice, paper
+from saplex.eval import chain, live
+from saplex.serve import cloud_app, gateway, ledger, recordings
+from saplex.serve.protocol import MAX_CONTROL_BYTES, MIC, pack_audio, pack_control, unpack_audio
+from saplex.serve.relay import SPEECH_PEAK
+
+TASK = os.environ.get("SAPLEX_TASK", "M6-08")
+TURNS = 5  # questions of a conversation
+SESSION_S = 176.0  # what a session of the page has
+FRONT, SITE = 8001, 8080  # on the loopback interface: the gateway, where `web/site/app.js` looks for it, and the page
+ORIGIN = f"http://127.0.0.1:{SITE}"
+CHECK_S, START_S, GAP_S = 1.5, 10.0, 6.0  # the fake microphone: speech for the check, the wait for a session, the gaps
+CHROMIUM = (
+    "--use-fake-device-for-media-stream",
+    "--use-fake-ui-for-media-stream",
+    "--disable-features=AudioServiceSandbox",  # without it the fake microphone cannot read its file
+    "--autoplay-policy=no-user-gesture-required",
+    "--mute-audio",
+    "--disable-audio-output",
+)
+# For the comparison: the page asks for its microphone without the noise suppression of the browser.
+PLAIN = """const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+navigator.mediaDevices.getUserMedia = (how) => ask({ audio: { ...how.audio, noiseSuppression: false } });"""
+
+checkout = Path(__file__).resolve().parents[1]
+image = (
+    cloud_app.worker_built.uv_pip_install(*cloud_app.SERVER, "playwright==1.65.3")
+    .run_commands("playwright install --with-deps chromium")
+    .add_local_dir(checkout / "configs" / "serve", str(Path(cloud_app.PROFILE).parent))
+    .add_local_dir(checkout / "locks", cloud_app.LOCKS)
+    .add_local_dir(checkout / "web" / "site", "/site")
+    .add_local_python_source("saplex", "smoke_deploy", "replay")
+)
+app = modal.App("saplex-check-live", tags={"task": TASK})
+volumes = {mount: modal.Volume.from_name(name).with_mount_options(read_only=True) for mount, name in cloud_app.VOLUMES}
+volumes |= {"/voices": modal.Volume.from_name(commonvoice.NAME).with_mount_options(read_only=True)}
+volumes |= {recordings.MOUNT: cloud_app.recorded}
+
+
+def kept(before: set) -> Path:
+    """The folder of the recording that the worker has written since `before`, the names that were there."""
+    for _ in range(100):
+        new = sorted(set(os.listdir(recordings.MOUNT)) - before)
+        if new and Path(recordings.MOUNT, new[-1], "frames.json").exists():
+            return Path(recordings.MOUNT, new[-1])
+        time.sleep(0.2)
+    raise RuntimeError("the worker has written no recording")
+
+
+def talk(epoch: int, clips, room) -> tuple:
+    """One conversation with the worker as the gateway holds one: the mic packets of a visitor who asks `clips`,
+    each at its time. Returns the visitor and the text messages of the worker."""
+    import smoke_deploy
+    from websockets.exceptions import ConnectionClosed
+
+    socket, visitor, texts = smoke_deploy.dial(f"ws://127.0.0.1:{cloud_app.PORT}", {}), live.Visitor(clips, room), []
+
+    def listen(wait: float) -> None:  # until nothing comes for `wait` seconds
+        try:
+            while True:
+                message = socket.recv(wait)
+                if isinstance(message, str):
+                    texts.append(message)
+                else:
+                    visitor.hears(bool(np.abs(unpack_audio(message)[3]).max() > SPEECH_PEAK * 32768))
+        except (TimeoutError, ConnectionClosed):  # nothing more, or the worker has closed the connection
+            pass
+
+    try:
+        socket.send(json.dumps({"epoch": epoch, "seconds": SESSION_S + 4}))
+        texts.append(socket.recv(30))  # `ready`
+        began = time.monotonic()
+        while visitor.sent * live.PACKET < SESSION_S * live.RATE and (packet := visitor.packet()) is not None:
+            seq = visitor.sent - 1
+            time.sleep(max(0.0, began + seq * live.PACKET / live.RATE - time.monotonic()))
+            socket.send(pack_audio(MIC, seq, seq * live.PACKET, packet))
+            listen(0)
+        socket.send(pack_control("end"))
+        listen(10)
+    finally:
+        socket.close()
+    return visitor, texts
+
+
+def row(trace: dict, texts, more: dict) -> dict:
+    """What the result says of one conversation: its trace of E11, the delay of each answer and the agent's text."""
+    said = live.said(trace["turns"], live.tokens(texts))
+    return more | trace | {"delays": live.answered(trace), "said": said}
+
+
+def level2(sets: dict, ids: dict, ways) -> list:
+    rows, used = [], {}
+    for name, count, room in ways:
+        first = used.get(name, 0)
+        used[name] = first + count
+        for k in range(first, first + count):
+            before = set(os.listdir(recordings.MOUNT))
+            visitor, texts = talk(1000 + len(rows), sets[name][k], live.noise(10.0, k) if room else None)
+            folder = kept(before)
+            heard = live.recorded(folder)
+            # The turns are the visitor's own: a pause inside a question splits nothing.
+            turns = [[first // live.FRAME, last // live.FRAME] for first, last in visitor.turns if last is not None]
+            more = {"way": [name, room], "ids": ids[name][k], "recording": folder.name, "heard": len(heard["turns"])}
+            rows.append(row(heard | {"turns": turns}, texts, more))
+    return rows
+
+
+def serve(asgi, port: int) -> None:
+    """Serve `asgi` on the loopback interface in a thread, and return once the server listens."""
+    import uvicorn
+
+    how = {"access_log": False, "log_level": "warning", "ws_max_size": MAX_CONTROL_BYTES}
+    server = uvicorn.Server(uvicorn.Config(asgi, host="127.0.0.1", port=port, **how))
+    threading.Thread(target=server.run, daemon=True).start()
+    while not server.started:
+        time.sleep(0.1)
+
+
+def front(site="/site") -> None:
+    """The gateway and the page, the files in `site`, on the loopback interface. Admission is open for the page
+    alone, on a ledger in memory with room for every session of the check; the worker stays that of a closed
+    deployment."""
+    made_up = dict.fromkeys(gateway.SECRETS, "made-up-for-the-check")
+    limits = {"SAPLEX_DAY_CENTS": "1000000", "SAPLEX_MONTH_CENTS": "1000000", "SAPLEX_VISITOR_SESSIONS": "1000"}
+    # A browser sends no header of a proxy: the host, which every request has, stands for the visitor's address.
+    environ = {**gateway.SETTINGS, **made_up, **limits, "SAPLEX_OPEN": "1", "SAPLEX_ORIGINS": ORIGIN}
+    environ |= {"SAPLEX_CLIENT_HEADER": "host", "SAPLEX_RECORD": "0"}
+    gateway.turnstile = lambda secret: lambda token: True  # the page has no widget (its SITE_KEY is empty)
+    db = sqlite3.connect(":memory:", check_same_thread=False)
+    ledger.create(db)
+    worker = f"http://127.0.0.1:{cloud_app.PORT}"
+    serve(gateway.build(environ, db, worker, Fraction(1, 500), cloud_app.COLD_S), FRONT)  # a made-up price
+    command = [sys.executable, "-m", "http.server", str(SITE), "--bind", "127.0.0.1", "--directory", str(site)]
+    subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def browse(track: np.ndarray, plain: bool, work: Path) -> list:
+    """One session of the page in headless Chromium whose microphone plays `track` once; with `plain`, without the
+    noise suppression of the browser. Returns the messages that the relay sent to the page."""
+    from playwright.sync_api import sync_playwright
+
+    with wave.open(str(work / "microphone.wav"), "wb") as file:
+        file.setparams((1, 2, live.RATE, 0, "NONE", "not compressed"))
+        file.writeframes(track.tobytes())
+    heard = []
+    with sync_playwright() as playwright:
+        fake = f"--use-file-for-fake-audio-capture={work / 'microphone.wav'}%noloop"
+        browser = playwright.chromium.launch(channel="chromium", headless=True, args=[*CHROMIUM, fake])
+        page = browser.new_page()
+        page.on("websocket", lambda socket: socket.on("framereceived", lambda payload: heard.append(payload)))
+        if plain:
+            page.add_init_script(PLAIN)
+        page.goto(ORIGIN)
+        page.check("#consent")
+        page.click("#check")
+        began = time.monotonic()  # the microphone plays from here on
+        page.wait_for_function("!document.getElementById('start').disabled", timeout=20_000)
+        # The session starts behind the clip of the check, so that the engine hears nothing of it.
+        page.wait_for_timeout(1000 * max(0.0, CHECK_S + 1.0 - (time.monotonic() - began)))
+        page.click("#start")
+        page.wait_for_selector("section[data-state=conversation]:not([hidden])", timeout=60_000)
+        page.wait_for_timeout(1000 * max(0.0, track.size / live.RATE - (time.monotonic() - began)))
+        page.click("section[data-state=conversation] button[data-leave=end]")
+        page.wait_for_selector("section[data-state=ended]:not([hidden])", timeout=20_000)
+        browser.close()
+    return heard
+
+
+def level3(sets: dict, ids: dict, pages: int, plain: int, work: Path) -> list:
+    front()
+    rows = []
+    for k, bare in [(k, False) for k in range(pages)] + [(k, True) for k in range(plain)]:
+        clips = sets["dev"][k]  # a session without the noise suppression asks what one with it has asked
+        check = clips[0][: round(CHECK_S * live.RATE)]
+        before = set(os.listdir(recordings.MOUNT))
+        heard = browse(live.capture(check, clips, GAP_S, START_S), bare, work)
+        folder = kept(before)
+        more = {"way": ["page", "plain" if bare else "served"], "ids": ids["dev"][k], "recording": folder.name}
+        rows.append(row(live.recorded(folder), heard, more))
+    return rows
+
+
+@app.function(
+    image=image,
+    gpu=cloud_app.GPU,
+    cpu=cloud_app.CORES,
+    memory=1024 * cloud_app.GIB,
+    volumes=volumes,
+    max_containers=1,
+    retries=0,
+    timeout=3600,
+)
+def check_job(folders: list, ways: list, other: dict, pages: int, plain: int, deadline: float) -> dict:
+    began, work = time.time(), Path(tempfile.mkdtemp())
+    os.environ["SAPLEX_RECORD"] = "1"  # of the worker, whose deployment is closed: SAPLEX_OPEN is not set
+    (work / "questions").mkdir()
+    dev = max(sum(count for name, count, _ in ways if name == "dev"), pages, plain)
+    args = {"folders": folders, "count": dev, "turns": TURNS, "other": other, "out": str(work / "questions")}
+    paper.call("questions", args, deadline)
+    ids = json.loads((work / "questions" / "index.json").read_text(encoding="utf-8"))
+    sets = {
+        name: [list(np.load(work / "questions" / f"{name}-{k}.npz").values()) for k in range(len(found))]
+        for name, found in ids.items()
+    }
+    with (work / "worker").open("w") as log:
+        child = cloud_app._paper(log)
+        listening = time.time() - began
+        try:
+            rows = level2(sets, ids, ways)
+            rows += level3(sets, ids, pages, plain, work) if pages + plain else []
+        finally:
+            child.terminate()
+            child.wait()
+    cloud_app.recorded.commit()
+    lines = (work / "worker").read_text().splitlines()
+    lines = [line for line in lines if line.startswith(("cold start:", "turns:", "conversation:"))]
+    by_way = {}
+    for one in rows:
+        by_way.setdefault(json.dumps(one["way"]), []).append(one)
+    scores = [{"way": json.loads(way)} | chain.e11(found) for way, found in by_way.items()]
+    for one in rows:
+        del one["loud"]  # by frame: in the recording
+    found = {"E11": scores, "conversations": rows, "worker": lines}
+    return found | {"listening_s": listening, "seconds": time.time() - began}
+
+
+@app.local_entrypoint()
+def main(data: str, ways: str = "[]", other: str = "{}", pages: int = 0, plain: int = 0, minutes: int = 40):
+    late = time.time() + 60 * minutes
+    found = check_job.spawn(data.split(","), json.loads(ways), json.loads(other), pages, plain, late).get()
+    print(json.dumps(found, ensure_ascii=False, indent=1))
+    prices = json.loads((checkout / "locks" / "prices.json").read_text(encoding="utf-8"))
+    host = locks.usd_per_second(prices, cloud_app.GPU, cloud_app.CORES, cloud_app.GIB)
+    print(f"${float(host) * found['seconds']:.2f}")

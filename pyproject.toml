@@ -46,6 +46,8 @@ moshi = ["torch>=2.7,<2.9", "moshi==0.2.13", "safetensors>=0.4,<0.8"]
 # of the worker, the WebSocket client between them, and the driver of the ledger store
 # (docs/decisions/0003-ledger-store.md). Not in `make setup`: the modules import them inside their functions.
 serve = ["uvicorn>=0.38,<1", "websockets>=15,<17", "psycopg[binary]>=3.2,<4"]
+# What scripts/check_live.py imports to drive the page in headless Chromium (task M6-08). Not in `make setup`.
+browser = ["playwright>=1.65,<2"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

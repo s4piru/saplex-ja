@@ -280,3 +280,28 @@ def test_visit_holds_a_long_conversation_and_three_short_ones_of_which_two_are_t
     monkeypatch.setattr(run, "dev_items", lambda folders, count, paused: items[:5])
     with pytest.raises(ValueError, match="the questions are 45 s long, and 176 s are needed"):
         paper.visit(["M3-03/dev"], 8000)
+
+
+def test_the_questions_of_the_live_check_are_written_where_a_python_without_audio_readers_finds_them(
+    tmp_path, monkeypatch
+):
+    from saplex.eval import run
+
+    def chain_items(folders, count, turns):
+        assert (folders, count, turns) == (["M1-10/a"], 2, 5)
+        return [
+            {"ids": [f"d-{k}"], "clips": [np.full(3, k + 1.0, np.float32), np.zeros(2, np.float32)]} for k in (0, 1)
+        ]
+
+    def heard_items(folder, count, turns):
+        assert (folder, count, turns) == ("/voices/clips", 1, 5)
+        return [{"ids": ["c.mp3"], "clips": [np.full(4, 0.5, np.float32)]}]
+
+    monkeypatch.setattr(run, "chain_items", chain_items)
+    monkeypatch.setattr(run, "heard_items", heard_items)
+    args = {"folders": ["M1-10/a"], "count": 2, "turns": 5, "other": {"cv": ["/voices/clips", 1]}, "out": str(tmp_path)}
+    paper.main("questions", args)
+    assert json.loads((tmp_path / "index.json").read_text()) == {"dev": [["d-0"], ["d-1"]], "cv": [["c.mp3"]]}
+    second = list(np.load(tmp_path / "dev-1.npz").values())
+    assert [clip.tolist() for clip in second] == [[2.0, 2.0, 2.0], [0.0, 0.0]]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["cv-0.npz", "dev-0.npz", "dev-1.npz", "index.json"]
