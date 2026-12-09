@@ -38,6 +38,14 @@ def test_main_starts_the_variants_and_prints_the_result_and_the_list_price(monke
     }
     assert time.time() + 1790 < deadline <= time.time() + 1800
     assert json.loads("".join(result)) == job.result and last == "$0.64"
+    # A pack of the volume of the runs, with the trainer's run and the dev set that its ear is held against; a run
+    # that ended early goes on under its name.
+    more = {"pack": "M7-B10/pack", "thinker": "M7-B6/run", "spoken": "e11-common-voice-dev", "run": "20261209T000000Z"}
+    profile_step.main.info.raw_f(variants='[{"name": "student"}]', **more)
+    run_id, _, args = job.spawned[1]
+    assert run_id == "20261209T000000Z" and args["variants"] == [{"name": "student"}]
+    assert (args["pack"], args["spoken"]) == ("/runs/M7-B10/pack", "e11-common-voice-dev")
+    assert args["trained"] == "/runs/M7-B6/run/model.pt"
 
 
 def test_the_job_runs_the_child_in_a_new_folder_and_commits_what_it_left(tmp_path, monkeypatch):
@@ -58,3 +66,5 @@ def test_the_job_runs_the_child_in_a_new_folder_and_commits_what_it_left(tmp_pat
     with pytest.raises(ZeroDivisionError):
         profile_step.profile_job.local("failed", 99.0, {})
     assert calls[-1] == "commit" and len(calls) == 3  # what the variants before the failure left is kept
+    monkeypatch.setattr(profile_step.paper, "call", lambda *given: None)
+    assert profile_step.profile_job.local("run", 99.0, {})["open_s"] == 150.0  # in the folder that is there

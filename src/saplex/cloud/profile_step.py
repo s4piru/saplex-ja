@@ -9,16 +9,16 @@ variant to variant.
 A variant is a dictionary: `name`; `mimi`, whether Mimi runs under CUDA graphs (else as the profile says);
 `ours`, the parts of the step that are ours (`saplex.serve.engines.paper_ja.PARTS`; else all); `collect`, whether
 the garbage collector runs during a conversation (else as the engine leaves it); `modes`, how its conversations
-are held (MODES; else PACE[:2]); `paced`, how many of the conversations the paced modes hold (else all); and
-`ear` (task M7-B5): with "both" the streaming ear (`saplex.model.ear`) hears every frame beside Mimi, with "alone"
-it hears in the place of Mimi's encoder, which does not run: the codes are those that the last variant with "both"
-got for the same frames, so that variant comes first and holds the same conversations. The vector of the ear is
-not read, so the conversations stay those of the engine, and the result has `ear`: the time of the ear's step
-alone, and the frames whose codes Mimi made (`mimi`) and those whose codes were `kept`.
+are held (MODES; else PACE[:2]); and `paced`, how many of the conversations the paced modes hold (else all).
+
+An engine with the streaming ear (task M7-B10: `main` with `pack`) is first held against training: what its ear
+gives the thinker, frame by frame, beside what `saplex.train.thinker_loss.user` gives for the same audio (`equal`,
+`long`). Nothing of that audio is kept but numbers.
 """
 
 import gc
 import hashlib
+import io
 import json
 import subprocess
 import time
@@ -26,10 +26,11 @@ import warnings
 from collections import Counter
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
-from saplex.cloud import upstream
+from saplex.cloud import paper, upstream, volume
 
 RATE, FRAME = 24000, 1920
 TURNS, FIRST_S, GAP_S = 5, 2.0, 12.0  # the questions of a conversation: the first after 2 s, then one every 12 s
@@ -45,6 +46,11 @@ COUNTED = 250
 SWAPPED = 250  # frames of each conversation of `swaps`
 TIMES = ("step", "tick", "encode", "thinker", "talker", "decode")  # the times of a step that every mode has
 FIELDS = ("fed", "kinds", "sampled", "words", "user_codes", "agent_codes", "pcm")  # what a conversation leaves
+LONG_S, MINUTE = 600.0, 750  # of the ear's long row: its seconds, and the frames of its first and last minute
+# What the engine's ear may differ by from training's, as a multiple of what training's own bf16 differs by from
+# the same vectors in float32 (`apart`, the mean): both round once more than float32, and the folded LoRA rounds
+# the weights once; anything else that the two hear differently is a defect, and is larger.
+ROUNDINGS = 2.0
 
 
 def timeline(clips, seconds):
@@ -225,87 +231,143 @@ def converse(engine, pcm, seed, variant, wait=None, probe=None, deltas=None, **s
     return left, {"step": steps, "tick": record.tick_ms} | record.comp_ms, noted
 
 
-def hearing(device):
-    """The streaming ear as a part of the engine's step: a function of the samples of a frame (24 kHz, on the
-    GPU) that gives the vector that the thinker would read, as one CUDA graph: the frame at 16 kHz, the log-mel of
-    its 8 mel frames (`saplex.model.ear.mel`: the floor under the largest value so far), and
-    `saplex.model.ear.step` on the ear's state. Linear interpolation stands in for the streaming resampler that a
-    served ear needs, and costs as much. The weights are the offline encoder's, all in bf16: the time is that of a
-    student with its LoRA folded into the weights and everything in bf16, which serving has to do (not written;
-    `ear_train.load` gives float32 parameters and LoRA modules)."""
+def record(pcm) -> tuple[dict, np.ndarray]:
+    """A record whose audio has the user's channel `pcm` (24 kHz) in whole frames, as the builds store it (FLAC,
+    16 bits, the user on channel 0), and the samples that this audio gives when it is read: what the engine hears."""
+    import soundfile
+
+    frames, blob = pcm.size // FRAME, io.BytesIO()
+    both = np.stack((pcm[: frames * FRAME], np.zeros(frames * FRAME, np.float32)), 1)
+    soundfile.write(blob, both, RATE, format="FLAC", subtype="PCM_16")
+    one = {"audio": blob.getvalue(), "user_codes": range(frames), "meta": SimpleNamespace(id="measured")}
+    read, _ = soundfile.read(io.BytesIO(one["audio"]), dtype="float32", always_2d=True)
+    return one, np.ascontiguousarray(read[:, 0])
+
+
+def trainer(core, file, exact=False):
+    """What `thinker_loss.user` reads of the thinker of the trainer's checkpoint `file`, on the device of the
+    engine `core`: its ear as the trainer builds it (`scripts/train_thinker.py::loaded`: a copy of the thinker's
+    audio encoder made the ear of `ear_train.BASE`, with the parts `ear.*` of `file`, every LoRA beside its
+    layer) and the mel filters. With `exact` the ear computes in float32 under any autocast: what bf16 rounds."""
+    import copy
+
     import torch
-    from moshi.utils.compile import CUDAGraphed
     from transformers import WhisperFeatureExtractor
 
-    from saplex.cloud import ear as cloud
     from saplex.cloud import japanese
     from saplex.model import ear
+    from saplex.train import ear_train
 
-    extractor = WhisperFeatureExtractor.from_pretrained(str(japanese.snapshot()))
-    filters = torch.from_numpy(extractor.mel_filters).to(device, torch.float32)
-    encoder = cloud.tower().to(device, torch.bfloat16)
-    state = ear.empty(encoder)
-    tail = torch.zeros(1, ear.FFT - ear.HOP, device=device)  # the samples before the frame
-    peak = torch.full((1,), -torch.inf, device=device)  # the largest log-mel value so far
+    heard = copy.deepcopy(core.thinker.eng.model._lm.audio_tower)
+    ear_train.adopt(heard, Path(volume.RUNS_MOUNT, ear_train.BASE))
+    named, parts = dict(heard.named_parameters()), torch.load(file, map_location="cpu", weights_only=True)
+    with torch.no_grad():
+        for name in ear_train.trained(heard):
+            named[name].copy_(parts[f"ear.{name}"])
+    heard.eval()  # no dropout in the LoRA: a frozen ear, as the record stages have it
+    if exact:
+        heard.float()
 
-    def hear(frame):
-        wave = torch.nn.functional.interpolate(frame.view(1, 1, -1), size=ear.STEP, mode="linear").view(1, -1)
-        samples = torch.cat((tail, wave), 1)
-        tail.copy_(samples[:, -tail.shape[1] :])
-        return ear.step(encoder, ear.mel(filters, samples, peak).to(torch.bfloat16), state)
+    def hear(mel):
+        with torch.autocast("cuda", enabled=not exact, dtype=torch.bfloat16):
+            return ear.hear(heard, mel)
 
-    return CUDAGraphed(hear)
+    extractor = WhisperFeatureExtractor.from_pretrained(japanese.REPO, revision=volume.MODELS[japanese.REPO])
+    filters = torch.from_numpy(extractor.mel_filters).float().to(core.device)
+    return SimpleNamespace(pin=filters, ear=heard, filters=filters, hear=hear)  # `pin`: for its device
 
 
-def heard(core, alone, known, calls):
-    """In the place of `encode` of the Mimi encoder of the engine `core`, for a variant with `ear`: the ear of
-    `hearing` hears the frame, and the codes are Mimi's, kept in `known` in the order of the frames; with `alone`
-    they are those of `known` (Mimi's depend on the frames before, so the frames must be the same in the same
-    order: ValueError else). `calls` counts the frames of each kind. Returns the function, and the times of 500
-    steps of the ear alone."""
+def taught(model, one):
+    """The vectors [frames, hidden] that training gives the thinker `model` for the user's audio of the record
+    `one`: `thinker_loss.user` on the wave of the record loader."""
     import torch
 
-    hear, mimi = hearing(core.device), core.encoder.encode
+    from saplex.train import duplex_data, thinker_loss
 
-    def alone_ms():
-        frame, times = torch.zeros(FRAME, device=core.device), []
-        for _ in range(520):
-            torch.cuda.synchronize()
+    wave = duplex_data.user_wave(one)
+    with torch.no_grad():
+        return thinker_loss.user(model, {"audio": np.ones((1, len(one["user_codes"])), bool), "wave": [wave]})[0]
+
+
+def apart(found, wanted) -> dict:
+    """How far the vectors `found` [frames, width] are from `wanted`: the mean absolute difference of a frame as
+    a share of the mean absolute value of `wanted`, as the mean over the frames and the worst frame, and the
+    least cosine of a frame."""
+    import torch
+
+    found, wanted = found.float(), wanted.float()
+    share = (found - wanted).abs().mean(-1) / wanted.abs().mean()
+    cosine = torch.nn.functional.cosine_similarity(found, wanted, dim=-1).min()
+    return {"mean": share.mean().item(), "worst": share.max().item(), "cosine": cosine.item()}
+
+
+def equal(engine, pcm, file) -> dict:
+    """A conversation of the engine over the user's channel `pcm`, without room tone, and what its ear gave the
+    thinker at every step (`served`: `apart` from the vectors of training for the trainer's checkpoint `file`).
+    `rounding` is training's own bf16 from the same in float32, and `passes` says that the mean of `served` is at
+    most ROUNDINGS times its mean."""
+    import torch
+
+    core, heard = engine._engine, engine.hearing
+    one, read = record(pcm)
+    kept, encode = [], heard.encode
+    heard.encode = lambda frame: kept.append(encode(frame).clone()) or kept[-1]
+    try:
+        engine.tune(floor=False)  # the ear hears the samples of the record and nothing else
+        converse(engine, read, SEED, {})
+    finally:
+        del heard.encode
+        engine.tune()
+
+    def compare():
+        wanted = taught(trainer(core, file), one)
+        served = apart(torch.cat(kept, 1)[0], wanted)
+        return served, apart(wanted, taught(trainer(core, file, exact=True), one))
+
+    served, rounding = core.run(compare)
+    passes = served["mean"] <= ROUNDINGS * rounding["mean"]
+    return {"frames": len(kept), "served": served, "rounding": rounding, "passes": passes}
+
+
+def long(engine, pcm, file) -> dict:
+    """The engine's ear alone over the user's channel `pcm`, step after step without a reset, as no conversation
+    of the engine is (it ends at its cap). Returns the time of a step alone in the first and the last MINUTE
+    frames, the bytes that the allocator holds before the first step and behind the last, and `apart` from the
+    vectors of training for the trainer's checkpoint `file` in the first and the last MINUTE frames."""
+    import torch
+
+    core, heard = engine._engine, engine.hearing
+    one, read = record(pcm)
+
+    def run():
+        heard.reset()
+        torch.cuda.synchronize()
+        kept, times, held = [], [], [torch.cuda.memory_allocated()]
+        for k in range(read.size // FRAME):
             began = time.perf_counter()
-            hear(frame)
+            vector = heard.encode(read[k * FRAME : (k + 1) * FRAME])
             torch.cuda.synchronize()
             times.append(1000 * (time.perf_counter() - began))
-        return times[20:]  # behind the steps in which the graph is made
+            kept.append(vector[0].float().cpu())
+        held.append(torch.cuda.memory_allocated())
+        heard.reset()
+        found, wanted = torch.cat(kept), taught(trainer(core, file), one).cpu()
+        ends = {"first": slice(0, MINUTE), "last": slice(-MINUTE, None)}
+        found = {name: apart(found[part], wanted[part]) | {"step": spread(times[part])} for name, part in ends.items()}
+        return found | {"frames": len(kept), "allocated": held}
 
-    def encode(frame):
-        hear(torch.from_numpy(frame).to(core.device))
-        at, key = calls["kept"] + calls["mimi"], hash(frame.tobytes())
-        if not alone:
-            calls["mimi"] += 1
-            known[at] = key, mimi(frame).clone()
-        elif known.get(at, [None])[0] != key:
-            raise ValueError(f"the frame {at} is not the one that Mimi heard")
-        else:
-            calls["kept"] += 1
-        return known[at][1]
-
-    return encode, core.run(alone_ms)
+    return core.run(run)
 
 
-def prepare(engine, variant, known=None, calls=None):
+def prepare(engine, variant):
     """Make the open `engine` the one of `variant`, and hold a dry conversation: what a variant captures or
-    compiles at its first steps is done before it is timed. For a variant with `ear` (see `heard`: `known` and
-    `calls` are its) the times of the ear's step alone are returned."""
+    compiles at its first steps is done before it is timed."""
     from saplex.serve.engines import paper_ja
 
-    core, alone = engine._engine, None
-    vars(core.encoder).pop("encode", None)  # of the variant before
+    core = engine._engine
     core.encoder.graphed = core.decoder.graphed = variant.get("mimi", core.prof.frontend.mimi_cuda_graph)
-    if variant.get("ear"):
-        core.encoder.encode, alone = heard(core, variant["ear"] == "alone", known, calls)
     engine.tune(ours=tuple(variant.get("ours", paper_ja.PARTS)))
     converse(engine, np.zeros(paper_ja.DRY * FRAME, np.float32), 0, variant)
-    return alone
 
 
 def measure(engine, heard, variant, mode, wait):
@@ -364,41 +426,60 @@ def swaps(engine, pcm) -> dict:
     return found | {"same": same, "other": without[0] != with_lora[0]}
 
 
-def main(out, variants, folder, conversations, seconds, swap):
+def main(out, variants, folder, conversations, seconds, swap, pack="", trained="", spoken=""):
     """The engine as it is served holds `conversations` conversations of `seconds` seconds
     in the voices of the audio files of `folder` for each of `variants`, in each of its modes. `out` gets
-    `result.json` after every variant: for each variant and mode the numbers of `measure` and `differs`, the
+    `result.json` after every row: for each variant and mode the numbers of `measure` and `differs`, the
     `differences` from the first conversations of the first variant; `outputs.json`, what those left; and
-    `steps.json`, the times of every step. With `swap`, the result has `swaps` too."""
+    `steps.json`, the times of every step. With `swap`, the result has `swaps` too. A row that `out` has from a
+    run that ended early is kept and not measured again.
+
+    With `pack`, the folder of a pack, the engine serves the thinker of that pack (`paper.profile`). If it has the
+    streaming ear, `trained` is the trainer's checkpoint that the pack was made from and `spoken` a stored dev
+    set, whose clips are the user of two rows that come first, the longest first: `equal` over a conversation
+    as long as the engine holds one, and `long` over LONG_S seconds."""
     import replay
 
-    from saplex.eval import run
+    from saplex.eval import run, sets
     from saplex.serve.engines.paper_ja import served
 
     out = Path(out)
+    kept = {name: out / f"{name}.json" for name in ("result", "outputs", "steps")}
+    result, wanted, steps = (
+        json.loads(file.read_text(encoding="utf-8")) if file.exists() else None for file in kept.values()
+    )
+    save = lambda name, found: kept[name].write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")  # noqa: E731
     heard = [timeline(item["clips"], seconds) for item in run.heard_items(folder, conversations, TURNS)]
-    engine = served(replay.LIVE)
+    engine = served(paper.profile(pack, out) if pack else replay.LIVE)
     began = time.perf_counter()
     engine.open()
-    result = {"open_s": round(time.perf_counter() - began, 1), "frames": heard[0].size // FRAME, "variants": []}
-    paced, wanted, steps, known = waits(engine), None, {}, {}
+    result = {"variants": []} | (result or {})
+    result |= {"open_s": round(time.perf_counter() - began, 1), "frames": heard[0].size // FRAME}
+    if engine.hearing is not None:
+        clips = [clip["pcm"] for item in sets.load(sets.find(spoken))["items"] for clip in item["clips"]]
+        rows = {"equal": (equal, engine._engine.cap_frames() * FRAME / RATE), "long": (long, LONG_S)}
+        for name, (row, length) in rows.items():
+            if name not in result:
+                result[name] = row(engine, timeline(clips, length), trained)
+                save("result", result)
+    paced, steps = waits(engine), steps or {}
     for variant in variants:
-        calls = Counter()
-        alone = prepare(engine, variant, known, calls)
-        row = {"name": variant["name"], "modes": {}}
-        if alone:
-            row["ear"] = calls  # filled as the conversations go
-            row["ear"]["step"] = spread(alone)
-        result["variants"].append(row)
-        for mode in variant.get("modes", PACE[:2]):
+        row = next((row for row in result["variants"] if row["name"] == variant["name"]), None)
+        if row is None:
+            row = {"name": variant["name"], "modes": {}}
+            result["variants"].append(row)
+        modes = [mode for mode in variant.get("modes", PACE[:2]) if mode not in row["modes"]]
+        if modes:
+            prepare(engine, variant)
+        for mode in modes:
             left, numbers, steps[f"{variant['name']}/{mode}"] = measure(engine, heard, variant, mode, paced.get(mode))
             if wanted is None:
                 wanted = left
-                (out / "outputs.json").write_text(json.dumps(wanted, ensure_ascii=False), encoding="utf-8")
+                save("outputs", wanted)
             row["modes"][mode] = numbers | {"differs": differences(wanted, left)}
-            (out / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-            (out / "steps.json").write_text(json.dumps(steps), encoding="utf-8")
-    if swap:
+            save("result", result)
+            save("steps", steps)
+    if swap and "swaps" not in result:
         result["swaps"] = swaps(engine, heard[0])
-        (out / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        save("result", result)
     engine.close()

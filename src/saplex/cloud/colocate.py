@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from saplex.cloud import japanese, profile_step
+from saplex.cloud import japanese, paper, profile_step
 from saplex.serve.engines import head as heads
 
 STORED, STORED_S = "/runs/M7-A5/20261209T043428Z/outputs.json", 60.0  # what the conversations left in task M7-A5
@@ -210,35 +210,41 @@ def library(head, wave, ids) -> dict:
     return {"same": written == ids, "ids": written, "memory": memory()}
 
 
-def main(out, folder, conversations, seconds, persona, deadline):
+def main(out, folder, conversations, seconds, persona, deadline, pack="", ways=WAYS):
     """The engine as it is served holds `conversations` conversations of `seconds` seconds for each row of the
-    result, and `out` gets `result.json` after every row: `alone`, `idle` and the ways of WAYS, each with the
-    numbers of `held`, `differs` (where its conversations differ from those of `alone`) and, for a way, `head`
-    (`Load.numbers`). A row that fails has `error` and the next one runs; one that would pass `deadline` is left
-    out. `head` has what the head took to build, `costs` the table of `costs`, `budgets` what `fill` allowed."""
+    result, and `out` gets `result.json` after every row: `alone`, `idle` and those of WAYS that `ways` names,
+    each with the numbers of `held`, `differs` (where its conversations differ from those of `alone`) and, for a
+    way, `head` (`Load.numbers`). A row that fails has `error` and the next one runs; one that would pass
+    `deadline` is left out; one that `out` has from a run that ended early is kept and not measured again.
+    `head` has what the head took to build, `costs` the table of `costs`, `budgets` what `fill` allowed. With
+    `pack`, the folder of a pack, the engine serves the thinker of that pack (`paper.profile`)."""
     import replay
 
     from saplex.eval import run
     from saplex.serve.engines.paper_ja import served
 
     out = Path(out)
+    kept = {name: out / f"{name}.json" for name in ("result", "outputs")}
+    before, wanted = (json.loads(file.read_text(encoding="utf-8")) if file.exists() else None for file in kept.values())
     result = {"frames": int(seconds * profile_step.RATE) // profile_step.FRAME, "rows": {}}
-    save = lambda: (out / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")  # noqa: E731
+    save = lambda: kept["result"].write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")  # noqa: E731
     items = run.heard_items(folder, conversations, profile_step.TURNS)
     heard = [profile_step.timeline(item["clips"], seconds) for item in items]
     lengths = [length for length, _ in TURNS]
     spoken = speech(folder, max(length + at for length, at in TURNS))
     turns = [spoken[int(16000 * at) : int(16000 * (at + length))] for length, at in TURNS]
-    engine = served(replay.LIVE)
+    engine = served(paper.profile(pack, out) if pack else replay.LIVE)
     began = time.perf_counter()
     engine.open()
     core = engine._engine
     result |= {"open_s": round(time.perf_counter() - began, 1), "memory": core.run(memory)}
-    wanted = None
 
     def row(name, give=None, load=None, alone=None, part=heard):
         """A row of the result: the conversations `part` with `give` between the steps."""
         nonlocal wanted
+        if before and "error" not in before["rows"].get(name, {"error": "none"}):
+            result["rows"][name] = before["rows"][name]
+            return save()
         if time.time() + len(part) * (seconds + 5) > deadline:
             result["rows"][name] = {"error": "left out: the deadline"}
             return save()
@@ -246,7 +252,8 @@ def main(out, folder, conversations, seconds, persona, deadline):
             left, numbers = held(engine, part, give)
             if wanted is None:
                 wanted = left
-                if seconds == STORED_S and Path(STORED).exists():
+                kept["outputs"].write_text(json.dumps(wanted, ensure_ascii=False), encoding="utf-8")
+                if seconds == STORED_S and not pack and Path(STORED).exists():
                     stored = json.loads(Path(STORED).read_text(encoding="utf-8"))
                     numbers["differs_stored"] = profile_step.differences(stored, left)
             numbers["differs"] = profile_step.differences(wanted, left)
@@ -281,6 +288,8 @@ def main(out, folder, conversations, seconds, persona, deadline):
     row("idle")
     alone, budgets = {}, {}
     for name in ("graph", "eager") if graph else ("eager",):
+        if name not in {"eager" if way == "eager" else "graph" for way in ways if way != "thread"}:
+            continue
         # The answers of the head alone, then what a slice costs between two steps of the mouth.
         head.layers, head.graph = heads.LAYERS, graph if name == "graph" else None
         try:
@@ -301,7 +310,7 @@ def main(out, folder, conversations, seconds, persona, deadline):
     save()
     for way in WAYS[:3]:
         name = "eager" if way == "eager" else "graph"
-        if name in budgets:
+        if way in ways and name in budgets:
             head.layers, head.graph = heads.LAYERS, graph if name == "graph" else None
             load = Load(head, turns, budgets[name], one=way == "one")
             row(way, load.give, load, alone[name])
@@ -311,6 +320,8 @@ def main(out, folder, conversations, seconds, persona, deadline):
         except Exception as error:
             result["library"] = {"error": f"{type(error).__name__}: {error}"[:600]}
         save()
+    if "thread" not in ways:
+        return engine.close()
     # Last, for a failure here may end the process: the head on a thread and a CUDA stream of its own.
     import torch
 
