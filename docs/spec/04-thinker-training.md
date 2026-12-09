@@ -339,7 +339,7 @@ over its settings; without it nothing of the table reaches the job, and a stage 
   batch, in turn from one such update to the next. The questions are read in passes of their own, after the leak
   checks of stage 1b (`checked`, `apart`); a window of the read-out with a recording of a dev question of `--dev`
   is left out as there (`result.json`: `unheard`), and a pack of the streaming ear does not start without
-  `--dev`. Its loss is that
+  `--dev`; windows of codes cannot leave one out, and such a recording among them stops the job. Its loss is that
   of stage 1b (the distillation of the thinker that reads, with the weights of the details for the streaming ear,
   and the read-out), and it trains what the stage trains: the LoRA in 2 and 3a, with the audio adapter from 3b
   on; never the streaming ear, which is frozen, and never `proj`, which one stream does not read.

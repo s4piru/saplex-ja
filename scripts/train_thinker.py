@@ -1449,7 +1449,8 @@ def train_job(
         folders = window_folders(settings["asked"])
         rows = metas(window_folders(settings["unseen"])) if settings["unseen"] else []
         read, mine = recordings(windows), {row["voice"] for row in rows if row["kind"] == "real"}
-        unheard = {window for window, clips in read.items() if clips & mine}  # as stage 1b leaves them out
+        # As stage 1b leaves them out: of audio alone, so windows of codes with such a recording raise (`apart`).
+        unheard = {window for window, clips in read.items() if student and clips & mine}
         apart(rows, checked(folders), set().union(*(clips for window, clips in read.items() if window not in unheard)))
         first = torch.load(pack_file(settings["anchor"]), map_location=model.pin.device, weights_only=True)
         if set(first) != set(state):

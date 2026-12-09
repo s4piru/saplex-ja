@@ -411,21 +411,50 @@ def test_the_job_of_a_stage_of_plan_v2_tries_every_kind_of_batch_and_checks_the_
         asked("d")  # the model of the start is not the pack that `--anchor` and `--start` both name
     with pytest.raises(ValueError, match="M7-B4/heard of --anchor is not of the ear of M4-03/later"):
         asked("e", start="M4-03/later", anchor="M7-B4/heard")
-    # A window of the read-out with a recording of a dev question is left out, as in stage 1b; a pack of the
-    # streaming ear, which reads that audio, does not start without the dev questions.
-    dev, given = [row("四杯です。", kind="real", voice="rs-1", split="dev")], []
+
+
+def test_the_updates_of_stage_1b_leave_out_the_windows_with_a_recording_of_a_dev_question(
+    script, tmp_path, monkeypatch
+):
+    heard, given = student(), []
+    job(script, tmp_path, monkeypatch, heard)
+    (tmp_path / "M7-B4").mkdir()
+    thinker.save_trainable(heard, tmp_path / "M7-B4/model.pt")
+    dev = [row("四杯です。", kind="real", voice="rs-1", split="dev")]
+    monkeypatch.setattr(script, "single_turns", lambda folders, split: [turn(index) for index in range(4)])
+    monkeypatch.setattr(script, "checked", lambda folders: [])
     monkeypatch.setattr(script, "metas", lambda folders: {"d": dev}[folders[0].name])
     monkeypatch.setattr(script, "recordings", lambda folders: {(str(folders[0]), at): {f"rs-{at}"} for at in (0, 1)})
-    staged = script.staged
-    monkeypatch.setattr(script, "staged", lambda *asked: given.append(asked[9:]) or staged(*asked))
-    assert asked("f", start="M4-03/later", unseen="M7-B4/d")["unheard"] == 1
-    assert given == [(set(),), ({(str(tmp_path / "M7-B4/w"), 1)},)]  # the stage; its updates of stage 1b
+    monkeypatch.setattr(script, "fits", lambda model, stage, made, worst, stream: 2**30)
+    monkeypatch.setattr(script, "strayed", lambda model, made, worst, state: 0.0)
+    monkeypatch.setattr(script, "beside", lambda made, ears, share, settings, seed: (made, {}))
+    monkeypatch.setattr(script, "run", lambda out, model, stage, settings, *rest: {"reached": 0})
+
+    def staged(*asked):
+        asked[5].setdefault("worst", [0])
+        given.append((asked[0], asked[9]))
+        return "made"
+
+    monkeypatch.setattr(script, "staged", staged)
+
+    def asked(run, unseen="M7-B4/d"):
+        settings = SETTINGS | {"steps": 6, "batch": 4, "v2": True, "ear": 0.3, "hold": 1.0, "ears": {"batch": 2}}
+        settings |= {"anchor": "M7-B4", "asked": "M7-B4/q", "unseen": unseen}
+        return script.train_job.local(run, 9.0, "2", settings, "M1-10/a", "M7-B4", "p", 0, 0, "M7-B4/w")
+
+    assert asked("a")["unheard"] == 1  # as in stage 1b: the second window has the recording of the dev question
+    assert given == [("2", set()), ("1b", {(str(tmp_path / "M7-B4/w"), 1)})]
+    with pytest.raises(ValueError, match="--v2 of a pack of the streaming ear needs --dev"):  # it reads that audio
+        asked("b", unseen="")
     dev[0]["split"] = "train"
     with pytest.raises(ValueError, match="1 utterances of the dev folders are not of the split dev"):
-        asked("g", start="M4-03/later", unseen="M7-B4/d")
-    monkeypatch.setattr(script, "loaded", lambda stand_in, start: (student(), digits, None))
-    with pytest.raises(ValueError, match="--v2 of a pack of the streaming ear needs --dev"):
-        asked("h", start="M7-B4/heard", anchor="M7-B4/heard")
+        asked("c")
+    # Windows of codes cannot leave a recording out: with one of a dev question among them the job stops.
+    dev[0]["split"] = "dev"
+    monkeypatch.setattr(script, "loaded", lambda stand_in, start: (model(), Tok(), None))
+    thinker.save_trainable(model(), tmp_path / "M7-B4/model.pt")
+    with pytest.raises(ValueError, match="1 recordings of the dev folders are in the windows of the read-out"):
+        asked("d")
 
 
 def test_the_real_conversations_are_a_share_of_the_draws_only_when_their_folders_are_named(
