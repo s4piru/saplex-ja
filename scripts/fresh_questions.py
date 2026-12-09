@@ -41,10 +41,14 @@ TASK = os.environ.get("SAPLEX_TASK", "M7-B4")
 TEACH = 48  # the longest answer, in tokens, that the teacher writes (as `teach` of train_thinker.py)
 SHARD = 2000  # utterances of a folder
 BATCH = 16
-CV, EXTRA = 0.9, 1.3  # the share of the recorded turns from Common Voice, and the candidates asked for per turn
+CV, EXTRA = 0.9, 2.0  # the share of the recorded turns from Common Voice, and the candidates asked for per turn
 
-# The jobs below import `user_side` for the tables and the device of the user side, so the images carry it too.
-thinker, codec = (one.add_local_python_source("user_side") for one in (side.thinker, side.codec))
+# The jobs below import `user_side` for the tables and the device of the user side, so the images carry it too;
+# the packer checks the voices against the held-out ones.
+thinker = side.thinker.add_local_python_source("user_side")
+codec = side.codec.add_local_python_source("user_side").add_local_file(
+    CONFIGS / "eval" / "heldout.json", "/configs/eval/heldout.json"
+)
 app = modal.App("saplex-fresh-questions", tags={"task": TASK})
 app.include(side.app)
 runs, data = side.runs, side.data
@@ -151,7 +155,7 @@ def evaluation() -> dict:
 
 def statistics(rows) -> dict:
     frames = Counter(row["frame"] for row in rows)
-    clauses = Counter(clause for row in rows for clause in row["frame"].split("。"))
+    clauses = Counter(part for row in rows for part in row["frame"].split("。") if part)
     return {
         "texts": len(rows),
         "unique frames": len(frames),
@@ -177,53 +181,52 @@ def price(gpu) -> float:
     return japanese.price(prices, 8, 128, gpu) if gpu == "H200" else bake.host(gpu, 60)[1]
 
 
-def synthesize(run, names, uses, rows_by_use, seed, parts, minutes, spent) -> dict:
+def synthesize(run, names, uses, rows_by_use, seed, parts, chunk, minutes, spent) -> dict:
     """The clips of `uses` that pass: designed voices speak, the recognizer hears, up to `quality.TRIES` tries for
-    a use that fails. Returns `{use id: {run, file}}`; adds the seconds of L4 jobs to `spent`."""
+    a use that fails. The cells of the voices go to jobs of about `chunk` clips each, `parts` of them at a time.
+    Returns `{use id: {run, file}}`; adds the seconds of L4 jobs to `spent`."""
     registry = voices.load(CONFIGS / "voices.jsonl")
     options, _ = bake.host("L4", 60 * minutes)
-    passed = {}
+    wanted, passed = list(rows_by_use.values()), {}
     for attempt in range(1, quality.TRIES + 1):
-        todo = [use for use in uses if use["id"] not in passed]
+        todo = {use["id"]: use for use in uses if use["id"] not in passed}
         if not todo:
             break
         cells, people = [], {}
-        for name in dict.fromkeys(use["voice"] for use in todo):
+        for name in dict.fromkeys(use["voice"] for use in todo.values()):
             people[name] = voice_bank.voice("u", registry[name].seed, registry[name].description)
-            mine = [rows_by_use[use["id"]] for use in todo if use["voice"] == name]
+            mine = [rows_by_use[use["id"]] for use in todo.values() if use["voice"] == name]
             cells.append(voice_bank.cell("line", people[name], attempt + seed, mine))
-        groups = factsets.shares(cells, parts)
-        ids = [f"{run}-t{attempt}p{k}" for k in range(len(groups))]
-        deadline = time.time() + 60 * minutes
-        calls = [
-            bake.synthesize_job.with_options(**options).spawn(
-                ids[k], deadline, [people[cell["voice"]] for cell in part], part, BATCH
-            )
-            for k, part in enumerate(groups)
-        ]
-        made = [call.get() for call in calls]
-        wanted = list(rows_by_use.values())
-        listened = [
-            bake.recognize_job.with_options(**options).spawn(
-                ids[k], f"a{attempt}", deadline, tts_bakeoff.asked(wanted, one["clips"]), BATCH
-            )
-            for k, one in enumerate(made)
-        ]
-        for k, (one, call) in enumerate(zip(made, listened, strict=True)):
-            heard = call.get()
-            spent["L4"] += one["seconds"]["job"] + heard["seconds"]["job"]
-            said = {row["file"]: row["heard"] for row in heard["rows"]}
-            by_id = {use["id"]: use for use in todo}
-            for clip in (
-                c for c in tts_bakeoff.tabulate(wanted, one["clips"], heard["rows"]) if c["cell"] != "reference"
-            ):
-                use = by_id[clip["row"]]
-                found = rows_by_use[use["id"]]["details"]
-                ok = not clip["problems"] and all(
-                    factsets.carries(said.get(clip["file"], ""), d["forms"]) for d in found
+        groups = factsets.shares(cells, max(parts, -(-len(todo) // chunk)))
+        for first in range(0, len(groups), parts):
+            ids = [f"{run}-t{attempt}p{first + k}" for k in range(len(groups[first : first + parts]))]
+            deadline = time.time() + 60 * minutes
+            calls = [
+                bake.synthesize_job.with_options(**options).spawn(
+                    ids[k], deadline, [people[cell["voice"]] for cell in part], part, BATCH
                 )
-                if ok:
-                    passed[use["id"]] = {"run": ids[k], "file": clip["file"]}
+                for k, part in enumerate(groups[first : first + parts])
+            ]
+            made = [call.get() for call in calls]
+            listened = [
+                bake.recognize_job.with_options(**options).spawn(
+                    ids[k], f"a{attempt}", deadline, tts_bakeoff.asked(wanted, one["clips"]), BATCH
+                )
+                for k, one in enumerate(made)
+            ]
+            for k, (one, call) in enumerate(zip(made, listened, strict=True)):
+                heard = call.get()
+                spent["L4"] += one["seconds"]["job"] + heard["seconds"]["job"]
+                said = {row["file"]: row["heard"] for row in heard["rows"]}
+                for clip in tts_bakeoff.tabulate(wanted, one["clips"], heard["rows"]):
+                    use = todo.get(clip["row"]) if clip["cell"] != "reference" else None
+                    ok = use and not clip["problems"]
+                    ok = ok and all(
+                        factsets.carries(said.get(clip["file"], ""), d["forms"])
+                        for d in rows_by_use[use["id"]]["details"]
+                    )
+                    if ok:
+                        passed[use["id"]] = {"run": ids[k], "file": clip["file"]}
         print(f"try {attempt}: {len(passed)} of {len(uses)} clips pass", flush=True)
     return passed
 
@@ -235,7 +238,8 @@ def build(
     times: int = 1,
     dev: float = 0.02,
     real: float = -1.0,
-    each: int = 4,
+    each: int = 8,
+    chunk: int = 1000,
     seed: int = 0,
     parts: int = 3,
     minutes: int = 120,
