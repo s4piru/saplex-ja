@@ -22,7 +22,7 @@ waves). No human listened; no training run has read these folders.
 |---|---|---|---|
 | Texts, or candidates asked | 388 draws, 220 texts | 212 | 24 |
 | Heard as written, 1.5-12 s | - | 175 (19 length, 18 not heard) | 14 (1, 9) |
-| After the overlap check | 220 (57% of draws) | 125 of 175 recorded (both sources 135 of 189) | 10 |
+| After the overlap check | 220 (57% of draws) | 125 (71%) | 10 (71%) |
 | After the answer check (every detail repeated) | 203 (92%) | 109 (87%) | 9 (90%) |
 | After the recognizer's gate of the audio | 194 (96%; 190 at the first try) | 109 | 9 |
 
@@ -40,8 +40,8 @@ partner to the gate. Teacher answers: mean 29 tokens, 12% cut at 48. `train_thin
 | ReazonSpeech `medium`, whole table | 620,052 | 75,426 (12.2%) | only archive 0 is read (A3) |
 
 A recorded candidate gives a turn with probability 0.51 (heard 0.83, overlap 0.71, answer 0.87). At most `each`
-clips per speaker are taken: with `each` 4 the supply is 7,652 clips, so the real share of a full build is about
-0.15 (`--real 0.15 --each 8`), not 0.45, unless a speaker may give many clips.
+clips per speaker are taken: with `each` 4 the supply is 7,652 clips (a larger `each` has fewer speakers: not
+measured), so a full build asks `--real 0.15`, not 0.45, unless a speaker may give many clips.
 
 ## Cost at list price and seconds per unit (L4 $1.06 an hour, H200 $6.39)
 
@@ -54,10 +54,10 @@ clips per speaker are taken: with `each` 4 the supply is 7,652 clips, so the rea
 | Chain, Mimi, folders (L4) | 138 s for 312 | 0.29 s an utterance, $0.09 | 40,000: 3.2 h, $3.6 |
 | **Pilot A / full build** | **$1.54** | | **about $72** |
 
-Pilot B: $0.71. All pilots: about $2.3 (with a pack job that failed at its start and was run again). With 3 GPU
-containers at a time the full build takes about 22 h (speech 16 h); with 8 about 9 h. Not tried: a larger TTS batch.
+Pilot B: $0.71; both: about $2.3. With 3 GPU containers at a time the full build takes about 22 h (speech 16 h);
+with 8, about 9 h. Not tried: a larger TTS batch.
 
 ## Not done
 
-- No 1b training, loss weights, early stopping or swap test (phase 2). No second hearing of processed audio (A3: 1.2%
-  kana CER). The daily limit of 7 Common Voice downloads stopped a third pilot with recorded turns (run B has none).
+- No 1b training, loss weights, early stopping or swap test (phase 2); no second hearing of processed audio (A3:
+  1.2% CER). The limit of 7 Common Voice downloads a day stopped a pilot with recorded turns (run B has none).

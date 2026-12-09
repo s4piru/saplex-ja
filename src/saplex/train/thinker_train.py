@@ -4,6 +4,8 @@
 Needs torch.
 """
 
+import functools
+
 import numpy as np
 import torch
 
@@ -73,13 +75,63 @@ def check_causal(model, batch, seed):
         raise RuntimeError(f"the thinker is not causal: the inputs from position {cut} on change what is before it")
 
 
-def picks(count, size, seed, step) -> list[int]:
+@functools.lru_cache(maxsize=8)
+def order(count, *seed) -> np.ndarray:
+    """The numbers 0 to `count` in an order drawn with `seed`."""
+    return np.random.default_rng(list(seed)).permutation(count)
+
+
+def pools(names, counts, shares) -> list[list[int]]:
+    """The pools of a run on several sources: [first example, number of examples, share in a thousand] for each
+    of the sources `names` with `counts` examples. `shares` gives the share of some of them, a fraction of the
+    examples drawn; the others divide the rest by their number of examples. ValueError for a source that is not
+    there or has no example, and for shares that leave nothing to the others or do not add up to 1."""
+    if unknown := sorted(set(shares) - set(names)):
+        raise ValueError(f"shares of sources that are not in the data: {', '.join(unknown)}")
+    if empty := [name for name, count in zip(names, counts, strict=True) if not count]:
+        raise ValueError(f"no example in {', '.join(empty)}")
+    given = {name: round(1000 * shares[name]) for name in shares}
+    free = [at for at, name in enumerate(names) if name not in given]
+    rest = 1000 - sum(given.values())
+    if rest < 0 or (rest > 0) != bool(free) or any(share <= 0 for share in given.values()):
+        raise ValueError(f"shares {shares} of {list(names)}: they do not add up to 1 or leave nothing to the others")
+    left = sum(counts[at] for at in free)
+    share = [given.get(name, 0) for name in names]
+    for at in free:
+        share[at] = rest * counts[at] // left
+    if starved := [names[at] for at in free if not share[at]]:
+        raise ValueError(f"the rest of the shares is too small for {', '.join(starved)}: name its share")
+    if free:
+        share[max(free, key=lambda at: counts[at])] += rest - sum(share[at] for at in free)
+    return [[sum(counts[:at]), counts[at], share[at]] for at in range(len(names))]
+
+
+@functools.lru_cache(maxsize=4)
+def pattern(seed, shares) -> tuple[list[int], list[int]]:
+    """Of the 1,000 draws of a period, the pool that each is from, and its place among the draws of that pool."""
+    labels = np.random.default_rng([seed, 0]).permutation(np.repeat(np.arange(len(shares)), shares)).tolist()
+    seen = [0] * len(shares)
+    place = []
+    for label in labels:
+        place.append(seen[label])
+        seen[label] += 1
+    return labels, place
+
+
+def picks(count, size, seed, step, pooled=None) -> list[int]:
     """The examples of step `step`: `size` of `count`, in passes over all of them, each pass in an order drawn
-    with `seed` and the number of the pass."""
-    return [
-        int(np.random.default_rng([seed, at // count]).permutation(count)[at % count])
-        for at in range(step * size, (step + 1) * size)
-    ]
+    with `seed` and the number of the pass. With `pooled` (see `pools`), each source has its share of every 1,000
+    draws and passes over its own examples."""
+    draws = range(step * size, (step + 1) * size)
+    if not pooled:
+        return [int(order(count, seed, at // count)[at % count]) for at in draws]
+    labels, place = pattern(seed, tuple(share for _, _, share in pooled))
+    chosen = []
+    for at in draws:
+        first, number, share = pooled[labels[at % 1000]]
+        draw = at // 1000 * share + place[at % 1000]
+        chosen.append(first + int(order(number, seed, labels[at % 1000] + 1, draw // number)[draw % number]))
+    return chosen
 
 
 def nll(model, batch):
@@ -216,7 +268,8 @@ def run(out, model, stage, settings, count, example, pad, seed, manifest, deadli
     that was reached (`loop.train`).
 
     `settings` are those of `configs/stages/<stage>.toml`: `steps`, `batch`, `accumulate` (micro-batches of an
-    update), `rates` (a learning rate for each group of the stage) and, unless the rate is constant, `warm`.
+    update), `rates` (a learning rate for each group of the stage) and, unless the rate is constant, `warm`;
+    and, if set, `every` (steps between two checkpoints, 250 if not) and `pools` (see `picks`).
     `example(index)` makes example `index` of `count` (`saplex.train.thinker_data`), and `update(model, window)`
     back-propagates the loss of an accumulation window and returns it, None without a target: `one_stream()`
     unless one is given. Before the first step the model is checked to be causal; after every
@@ -228,7 +281,7 @@ def run(out, model, stage, settings, count, example, pad, seed, manifest, deadli
 
     def batches(step):
         torch.manual_seed(seed * 1_000_003 + step)
-        chosen = picks(count, size * parts, seed, step)
+        chosen = picks(count, size * parts, seed, step, settings.get("pools"))
         return [thinker_data.batch([example(i) for i in chosen[k * size : (k + 1) * size]], pad) for k in range(parts)]
 
     def learn(window):
@@ -239,5 +292,17 @@ def run(out, model, stage, settings, count, example, pad, seed, manifest, deadli
     check_causal(model, batches(0)[0], seed)
     warm = settings.get("warm")
     return loop.train(
-        out, named, adam, settings["steps"], batches, learn, seed, manifest, deadline, hook=hook, warm=warm, clip=CLIP
+        out,
+        named,
+        adam,
+        settings["steps"],
+        batches,
+        learn,
+        seed,
+        manifest,
+        deadline,
+        every=settings.get("every", loop.EVERY),
+        hook=hook,
+        warm=warm,
+        clip=CLIP,
     )

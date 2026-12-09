@@ -30,3 +30,11 @@ def check(voices, path=RULES):
     held |= {JTALK} if rules["open_jtalk"] == "never" else set()
     if leaked := sorted(held.intersection(voices)):
         raise ValueError(f"held-out voices in training data: {', '.join(leaked)} ({path})")
+
+
+def check_parts(kind, names, path=RULES):
+    """Raise ValueError if one of the parts `names` of the recordings `kind` ("jchat") is held out by the rules of
+    `path`: they list the names of the parts of each evaluation split."""
+    held = {name for split in load(path)[kind].values() for name in split}
+    if leaked := sorted(held.intersection(names)):
+        raise ValueError(f"held-out parts in training data: {', '.join(leaked)} ({path})")
