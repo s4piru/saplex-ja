@@ -135,6 +135,11 @@ def test_stage_1a_of_the_streaming_ear_reads_the_audio_and_names_its_longest_mic
     texts, made, _ = script.staged("1a", [], groups, Tok(), "p", settings, student=True)
     assert texts == ["6\n7", "9", "6", "7\n8"] and settings["worst"] == [2] and settings["pools"][0][:2] == [0, 2]
     assert len(made(2)["wave"]) == 8 * STEP
+    # The longest for the decoder: the frames and the sentence, not the audio alone.
+    windows(script, tmp_path / "c", ["8", "6\n7\n8\n9\n6\n7"], [9, 8])
+    settings = {"batch": 1}
+    _, made, _ = script.staged("1a", [], [tmp_path / "c"], Tok(), "p", settings, student=True)
+    assert settings["worst"] == [1] and len(made(1)["ids"]) > len(made(0)["ids"])
     # The audio adapter reads the codes as before, and names no micro-batch.
     np.savez(tmp_path / "a/train.npz", codes=np.zeros((23, 8), np.int16), ends=np.cumsum([4, 9, 3, 7]))
     settings = {"batch": 2}
@@ -198,6 +203,12 @@ def test_the_keys_of_the_pack_say_which_ear_the_thinker_is_built_with(script, tm
         thinker.save_trainable(model, tmp_path / "M" / name / "model.pt")
     thinker.save_trainable(heard, tmp_path / "M/student/model-000250.pt")
     assert script.loaded(True, "M/mimi")[0].ear is None and script.loaded(True, "M/mimi", student=True)[0].ear is None
+    # A job that reads Mimi codes refuses a pack of the streaming ear before the LLM is loaded.
+    assert script.loaded(True, "M/mimi", codes=True)[0].ear is None
+    monkeypatch.setattr(script.japanese, "load", None)
+    with pytest.raises(ValueError, match="reads Mimi codes"):
+        script.loaded(True, "M/student", codes=True)
+    monkeypatch.setattr(script.japanese, "load", load)
     for start in ("M/student", "M/student/model-000250.pt"):
         again = script.loaded(True, start)[0]
         assert again.ear is not None and again.pin.eq(3).all() and set(again.heard) == set(heard.heard)
@@ -351,6 +362,56 @@ def test_hear_keeps_every_row_of_a_set_and_pairs_the_streams_with_the_clips_alon
     monkeypatch.setattr(script.eval_sets, "load", lambda folder: {"kind": "facts", "items": items})
     with pytest.raises(ValueError, match="not of the kind cer"):
         script.heard_sets("model", "tok", {}, ["facts-a"], out, later)
+
+
+def test_the_jobs_that_read_codes_ask_for_a_pack_of_the_audio_adapter(script, monkeypatch):
+    asked = []
+    monkeypatch.setattr(script, "loaded", lambda *given, **named: asked.append((given, named)) or 1 / 0)
+    for job, given in (
+        (script.hear_job, ("run", 0.0, "M/s", "w", [])),
+        (script.pauses_job, ("run", 0.0, "M/s", "w", "p", 8, "2", False)),
+        (script.train_job, ("run", 0.0, "2", {}, "w", "M/s", "p", 0, 0, "")),
+        (script.train_job, ("run", 0.0, "1a", {}, "w", "M/s", "p", 0, 0, "")),
+        (script.answer_job, ("run", 0.0, "M/s", "w", "p", 8, "dev")),  # its questions have their wave
+    ):
+        with pytest.raises(ZeroDivisionError):
+            job.local(*given)
+    assert [named.get("codes", False) for _, named in asked] == [True, True, True, False, False]
+
+
+def test_the_rows_of_a_run_of_hear_are_those_of_one_pack(script, tmp_path, monkeypatch):
+    items = [{"id": "c0", "clips": [{"file": "c0.wav", "text": "あい", "pcm": np.zeros(4800, np.float32)}]}]
+    monkeypatch.setattr(script.eval_sets, "load", lambda folder: {"kind": "cer", "items": items})
+    monkeypatch.setattr(script, "set_folder", lambda name: name)
+    monkeypatch.setattr(script, "runs", SimpleNamespace(commit=lambda: None))
+    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(script, "TASK", "M7-B6")
+    monkeypatch.setattr(script.japanese, "vocabulary", lambda: {})
+    loads = []
+    monkeypatch.setattr(
+        script, "loaded", lambda stand_in, start: (loads.append(start), (SimpleNamespace(ear=start), "tok", None))[1]
+    )
+
+    def listen(model, tok, tokens, clips):
+        if model.ear == "M/fails":
+            raise torch.OutOfMemoryError("out of memory")
+        return [model.ear for _ in clips]
+
+    monkeypatch.setattr(script, "listen", listen)
+    later = time.time() + 60
+    # Every row failed: the errors are kept, in a folder that no row made.
+    assert script.hear_sets_job.local("none", later, "M/fails", ["cer-a"], [], "")["sets"] == {
+        "cer-a": {"clip": {"error": "out of memory"}}
+    }
+    kept = json.loads((tmp_path / "M7-B6/none/hear.json").read_text(encoding="utf-8"))
+    assert kept["sets"]["cer-a"]["clip"] == {"error": "out of memory"}
+    # A kept row is of the pack that the run began with: the same run id with another pack is refused, unloaded.
+    script.hear_sets_job.local("run", later, "M/あい", ["cer-a"], [], "")
+    with pytest.raises(ValueError, match="the run run has the rows of M/あい"):
+        script.hear_sets_job.local("run", later, "M/うえ", ["cer-a"], ["cer-a"], "")
+    assert loads == ["M/fails", "M/あい"] and not (tmp_path / "M7-B6/run/down").exists()
+    found = script.hear_sets_job.local("run", later, "M/あい", ["cer-a"], ["cer-a"], "")  # the same pack goes on
+    assert found["start"] == "M/あい" and "shift" in found["sets"]["cer-a"]["down"]
 
 
 def test_the_windows_of_read_speech_are_checked_for_held_clips_and_recorded(script, tmp_path, monkeypatch):

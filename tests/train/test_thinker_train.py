@@ -459,7 +459,7 @@ def test_the_parts_of_the_windows_come_back_by_the_number_of_their_window(script
     assert script.parts(tmp_path, "test")[0].shape == (4, 8) and script.parts(tmp_path, "other") == {}
 
 
-def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
+def test_the_entries_ask_for_one_job_each(monkeypatch, capsys, tmp_path):
     script = pytest.importorskip("train_thinker")
     from test_tts_bakeoff import Job
 
@@ -486,6 +486,18 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
         "longest": 150,
         "student": {"steps": 1000, "every": 250, "rates": {"adapter": 5e-4}},  # for a pack of the streaming ear
     }
+    job.asked.clear()
+    # A table of the streaming ear without rates of its own has those of the stage, scaled once.
+    stages = tmp_path / "configs" / "stages"
+    stages.mkdir(parents=True)
+    (stages / "1a.toml").write_text("steps = 9\n[rates]\nadapter = 1e-4\n[student]\nsteps = 5\n", encoding="utf-8")
+    (tmp_path / "configs" / "persona_ja.txt").write_text("p", encoding="utf-8")
+    with monkeypatch.context() as patch:
+        patch.setattr(script, "ROOT", tmp_path)
+        patch.setattr(script, "usd", lambda gpu: 1.0)  # the prices lie below ROOT
+        script.train.info.raw_f(stage="1a", data="w", scale=2.0)
+    rates = {"adapter": pytest.approx(2e-4)}
+    assert job.asked[1][3] == {"steps": 9, "rates": rates, "student": {"steps": 5, "rates": rates}}
     job.asked.clear()
     capsys.readouterr()
     script.train.info.raw_f(stage="2", data="M1-10/a,M1-10/b", start="M2-05/run", overfit=32, steps=300, minutes=30)

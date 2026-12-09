@@ -408,7 +408,8 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
     dialogues, cut behind `frames` frames of `settings`, and its reference reads the same two channels.
 
     With `student` the examples of 1a and 1b are for the streaming ear (`audible`, `listened`), and for 1a
-    `settings` gets `worst`: the windows of its longest micro-batch (`fits`)."""
+    `settings` gets `worst`: the windows of its longest micro-batch (`fits`), those with the most frames and
+    characters of the sentence, which stand in for its tokens."""
     from saplex.train import duplex_data, duplex_loss, thinker_data, thinker_loss, thinker_train
 
     settings = settings or {}
@@ -418,7 +419,11 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
             kept = wanted(settings.get("longest", 0), DENSE, True)
             read = [audible(folders, "train", kept) for folders in groups.values()]
             made = [(texts, listened(texts, clips, tok)) for texts, clips in read]
-            sizes = [last - first for _, clips in read for _, first, last in clips]
+            sizes = [
+                (last - first) // thinker_data.STEP + len(text)
+                for texts, clips in read
+                for text, (_, first, last) in zip(texts, clips, strict=True)
+            ]
             settings["worst"] = sorted(range(len(sizes)), key=lambda at: -sizes[at])[: settings["batch"]]
         else:
             made = [ear(folders, "train", tok, settings.get("longest", 0), DENSE, True) for folders in groups.values()]
@@ -757,11 +762,12 @@ def result_file(start, name):
     return one.parent / f"{Path(name).stem}{one.stem.removeprefix('model')}.json"
 
 
-def loaded(stand_in, start="", student=False):
+def loaded(stand_in, start="", student=False, codes=False):
     """The thinker with its trained parts (those of the run `start`, or of the file of a run that `start` names, if
     one is named), its tokenizer and its feature extractor. The keys of the pack say which ear the thinker has:
     with `ear.*` the streaming ear, a copy of the thinker's audio encoder made the student of `ear_train.BASE`
-    (a new student for a stand-in), and so has a new thinker with `student`; else the audio adapter."""
+    (a new student for a stand-in), and so has a new thinker with `student`; else the audio adapter. With `codes`
+    the job reads Mimi codes: ValueError for a thinker with the streaming ear, before anything is loaded."""
     import copy
 
     import torch
@@ -769,12 +775,14 @@ def loaded(stand_in, start="", student=False):
     from saplex.model.thinker import Thinker, load_trainable
     from saplex.train import ear_train
 
-    japanese.verify("/root/locks/models.json", weights=not stand_in)
-    lm, tok, extractor = japanese.load(stand_in)
     file = Path(volume.RUNS_MOUNT, start)  # a run's `model.pt`, or a file `model-<step>.pt` of it that is named
     file = file if file.suffix == ".pt" else file / "model.pt"
     if start:
         student = any(key.startswith("ear.") for key in torch.load(file, map_location="cpu", weights_only=True))
+    if student and codes:
+        raise ValueError("this job reads Mimi codes: a pack of the streaming ear has 1a, 1b and `hear --sets`")
+    japanese.verify("/root/locks/models.json", weights=not stand_in)
+    lm, tok, extractor = japanese.load(stand_in)
     own = []
     if student:
         heard = copy.deepcopy(lm.audio_tower)
@@ -821,7 +829,7 @@ def train_job(
 
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    model, tok, _ = loaded(False, start)
+    model, tok, _ = loaded(False, start, codes=stage not in ("1a", "1b"))
     student, own = model.ear is not None, settings.pop("student", {})
     settings |= own if student else {}  # the table of the stage file for a pack of the streaming ear
     plain = stage in ("1a", "1b")  # their data are folders: windows, or the utterances of `teach`
@@ -932,7 +940,7 @@ def reazon_job(run_id: str, deadline: float, first: int, count: int) -> dict:
 @app.function(gpu="H200", **HOST)
 def hear_job(run_id: str, deadline: float, start: str, where: str, excluded: list) -> dict:
     began = time.time()
-    model, tok, extractor = loaded(False, start)
+    model, tok, extractor = loaded(False, start, codes=True)
     folder, tokens = Path(commonvoice.WINDOWS, where), japanese.vocabulary()
     names = json.loads((folder / "names.json").read_text(encoding="utf-8"))
     texts, example = ear([folder], "test", tok)
@@ -1017,16 +1025,22 @@ def set_codes_job(names: list) -> dict:
 def hear_sets_job(run_id: str, deadline: float, start: str, names: list, more: list, against: str) -> dict:
     """The character error rate of both ears on every clip of the stored sets `names` (kind cer; the codes are
     those of `set_codes_job`), with the trained parts of `start` (a run, or a file `model-<step>.pt` of one). For a
-    pack of the streaming ear, `heard_sets` with `more` and `against`."""
+    pack of the streaming ear, `heard_sets` with `more` and `against`: its kept rows are those of one pack, and
+    a run that has them for another `start` raises before anything is loaded."""
     import soxr
 
     began = time.time()
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    out.mkdir(parents=True, exist_ok=True)
+    mark = out / "start"
+    if mark.exists() and mark.read_text(encoding="utf-8") != start:
+        raise ValueError(f"the run {run_id} has the rows of {mark.read_text(encoding='utf-8')}, not of {start}")
     model, tok, extractor = loaded(False, start)
     tokens, found, every = japanese.vocabulary(), {}, {}
-    out = Path(volume.RUNS_MOUNT, TASK, run_id)
     if model.ear is None and (more or against):
         raise ValueError("--rows and --against are for a pack of the streaming ear")
     if model.ear is not None:
+        mark.write_text(start, encoding="utf-8")
         found = heard_sets(model, tok, tokens, names, out, deadline, more, against)
         result = {"run": run_id, "start": start, "against": against, "sets": found, "seconds": time.time() - began}
         (out / "hear.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1049,7 +1063,6 @@ def hear_sets_job(run_id: str, deadline: float, start: str, names: list, more: l
         found[name] = {"clips": len(rows)} | {
             who: cer([(row["reference"], row[who]) for row in rows])["cer"] for who in ("own", "new")
         }
-    out.mkdir(parents=True, exist_ok=True)
     result = {"run": run_id, "start": start, "sets": found, "seconds": time.time() - began}
     (out / "hear.json").write_text(json.dumps(result | {"rows": every}, ensure_ascii=False, indent=1), "utf-8")
     runs.commit()
@@ -1114,7 +1127,7 @@ def pauses_job(
     run_id: str, deadline: float, start: str, where: str, persona: str, size: int, stage: str, quiet: bool
 ) -> dict:
     began = time.time()
-    model, tok, _ = loaded(False, start)
+    model, tok, _ = loaded(False, start, codes=True)
     records = (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "dev")
     _, example, _ = staged(stage, records, None, tok, persona, {"quiet": quiet} | WHOLE)
     result = {"run": run_id, "start": start, "stage": stage, "quiet": quiet, "turns": len(records)}
@@ -1397,7 +1410,8 @@ def train(
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     settings = tomllib.loads((ROOT / "configs" / "stages" / f"{stage}.toml").read_text(encoding="utf-8"))
-    for one in (settings, settings.get("student", {})):  # the second: over the first for the streaming ear
+    # The first: over the second for the streaming ear; before it, so that what it lacks is scaled once.
+    for one in (settings.get("student", {}), settings):
         one["steps"] = steps or one.get("steps", settings["steps"])
         one["rates"] = {group: scale * rate for group, rate in one.get("rates", settings["rates"]).items()}
         if every:

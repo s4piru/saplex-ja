@@ -180,9 +180,11 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   stream rows, each paired with `clip`: the clip at the end of a stream of 20 s or 120 s of room tone at the level
   of the live profile (`tone-20`, `tone-120`), or of the next clip of the set and then 10 s of that tone
   (`talk-20`, `talk-120`); the ear hears the whole stream from an empty state, the decoder reads the frames of
-  the clip. A row is kept when it is done, `--run <run id>` makes only the missing ones, and a row that fails on
-  the GPU is noted and the others go on. `hear --data`, `answer` and `scripts/measure_ear.py` are for the audio
-  adapter.
+  the clip. A row is kept when it is done, `--run <run id>` makes only the missing ones (the run keeps its
+  `--start` in the file `start`, and another pack under the same run id is refused before the load), and a row
+  that fails on the GPU is noted and the others go on. `hear --data`, `answer` and `scripts/measure_ear.py` are
+  for the audio adapter; `hear --data`, `pauses` and `train` of a stage other than 1a and 1b read Mimi codes and
+  refuse a pack of the streaming ear before the load.
 - `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches; the thinker's own ear is read with the LoRA switched
   off (`lora.without`), so it is the frozen thinker whatever `--start` is. In
   `answer` the thinker itself says whether two answers say the same thing, and the audio of the next question
@@ -211,8 +213,9 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   first step of a run); streaming equals teacher-forced replay. With the streaming ear the samples of every
   frame from that position on are drawn anew, loud, and the vectors of the ear before it may not change either:
   a mel frame around its centre, as the offline extractor has it, fails the check.
-- Memory, with the streaming ear in 1a: the micro-batch of the longest windows goes forward and backward before
-  the first update (`fits`); more than 0.8 of the GPU's memory with the optimizer's state fails the run.
+- Memory, with the streaming ear in 1a: the micro-batch of the longest windows (frames plus the characters of
+  the sentence, which stand in for its tokens) goes forward and backward before the first update (`fits`);
+  more than 0.8 of the GPU's memory with the optimizer's state fails the run.
 - State reset between examples: KV cache, codec state, grammar state. The trainer has none of them: a step is one
   teacher-forced pass without a cache. Streaming and its state are checked where the engine is (M2-07).
 - `proj = [0, I]` makes the user-audio contribution vanish (the paper's failure case, kept as a test).
