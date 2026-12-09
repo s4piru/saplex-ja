@@ -105,6 +105,12 @@ def test_speed_changes_the_length_and_not_the_pitch():
     assert lowest(augment.speed(wave, 0.9)[RATE // 5 : -RATE // 5]) == pytest.approx(150, abs=2)
 
 
+def test_speed_takes_a_length_whose_steps_end_on_the_last_spectrum():
+    # 262 spectra at 1.16: 225 x 1.16 is 261 in floats, and `np.arange` then gives a step on the last spectrum
+    wave = vowel(150, 1200, 65792 / RATE)[:65792]
+    assert len(augment.speed(wave, 1.16)) == round(65792 / 1.16)
+
+
 def test_levelled_sets_the_level_of_the_speech_and_clips_at_full_scale():
     wave = bursts()
     assert augment.speech_dbfs(augment.levelled(wave, -30.0)) == pytest.approx(-30.0, abs=0.01)

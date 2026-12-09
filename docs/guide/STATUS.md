@@ -87,11 +87,11 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-B2 | Distill the ear from ear D | M7-B1 | done | #162, PRs #190, #209, #212: closed by decision 0098 (the ear comparison adopts nothing); the run of 16,000 updates is the Mimi-ear reference |
 | M7-B5 | A streaming version of the native ear | M7-A7, M7-A5 | done | #202, PRs #204, #205, #206, #210: adopted, the ear is the student (decision 0099) |
 | M7-B12 | The causal 24 to 16 kHz filter of the ear | M7-B5 | done | #213, PR #220 |
-| M7-B6 | The thinker hears through the student | M7-B5 | doing | #214 |
-| M7-B7 | Window audio of ReazonSpeech, then Common Voice | M7-B5 | doing | #215, PR #221: 26.9 h of ReazonSpeech windows with audio; Common Voice waits for the owner's answer in #215 |
-| M7-B9 | Record stages and their measures on the student | M7-B6, M7-B12 | todo | #216 |
-| M7-B10 | The engine runs the student | M7-B6, M7-B12 | todo | #217 |
-| M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | todo | #218 |
+| M7-B6 | The thinker hears through the student | M7-B5 | done | #214, PR #224: step 0 through the trainer 19.9% / 29.6%; 120 s of room tone before a clip costs +5.8 points, so 1a and 1b read stream batches |
+| M7-B7 | Window audio of ReazonSpeech, then Common Voice | M7-B5 | doing | #215, PR #221: 26.9 h of ReazonSpeech windows with audio; the owner allowed about 15 h of Common Voice window audio until the end of the stage C run (decision 0102); its build follows the day's download limit |
+| M7-B9 | Record stages and their measures on the student | M7-B6, M7-B12 | done | #216, PR #226: stages 2 to 4b and their measures run on a student pack; 3b 5.12 s an update (Mimi 3.4 s), 92 GiB |
+| M7-B10 | The engine runs the student | M7-B6, M7-B12 | doing | #217 |
+| M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | doing | #218 |
 | M7-B8 | The student once more, with read speech | M7-B11, M7-B7 | todo | #219: runs only if no 1a pack beats step 0 on cv-dev |
 | M7-B3 | Gate 2: how much J-CHAT | M7-B2, M7-B5 | done | #163: closed without a run, decision 0099 is gate 2 |
 | M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B11, M7-B9, M7-A3, M7-A2, M7-B5 | doing | #164: the build of 34,000 questions resumed after the out-of-memory repair (PR #207); training waits for M7-B11 and M7-B9 |
@@ -101,7 +101,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-C4 | Evaluation and the nudge | M7-C2, M7-C3 | todo | |
 | M7-C5 | Release preparation | M7-C2 | todo | |
 | M7-C6 | Gate 3: release 1 | M7-C4, M7-C5 | todo | |
-| M7-D1 | The head's runtime | M7-A6, M7-A7 | doing | #171 |
+| M7-D1 | The head's runtime | M7-A6, M7-A7 | done | #171, PR #225: confirmation rule, script between frames (decision 0101); a whole script is there 1.7-5.9 s after the turn, the first token at 0.7 s (see #172) |
 | M7-D2 | Head data | M7-A3, M7-A7 | todo | |
 | M7-D3 | The head LoRA | M7-D1, M7-D2, M7-C2 | todo | |
 | M7-D4 | The page's switch | M7-D3 | todo | |

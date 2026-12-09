@@ -410,7 +410,7 @@ def test_stage_1b_distils_the_thinker_that_reads_an_utterance_and_keeps_the_read
 def test_both_ears_write_the_same_clips_and_the_thinker_judges_the_answers(script, monkeypatch):
     calls = []
     layer = lora.LoRALinear(torch.nn.Linear(2, 2))
-    tiny, plain = SimpleNamespace(lm=torch.nn.Sequential(layer)), []
+    tiny, plain = SimpleNamespace(lm=torch.nn.Sequential(layer), ear=None), []
 
     def transcribe(lm, tok, extractor, waves):
         plain.append(layer.off)  # the thinker's own ear reads without the LoRA
@@ -435,6 +435,10 @@ def test_both_ears_write_the_same_clips_and_the_thinker_judges_the_answers(scrip
         {"own": "1", "new": "3"},
     ]
     assert plain == [True] and not layer.off  # and it is back on for the new ear
+    # The streaming ear hears the waves with the prompt of the model card, as `hear --sets` does.
+    monkeypatch.setattr(script, "listen", lambda model, tok, tokens, clips: [f"{wave}!" for wave, lead in clips])
+    rows = script.heard_rows(SimpleNamespace(lm=tiny.lm, ear=1), "tok", "ex", {}, None, [(4, "a"), (7, "b")])
+    assert rows == [{"own": "1", "new": "a!"}, {"own": "1", "new": "b!"}]
     questions = [{"wave": "w", "ids": np.array([5, 0, 6]), "audio": np.array([False, True, False])}] * 2
     rows = script.answered_rows(tiny, "tok", "ex", {}, questions, questions)
     assert rows == [
@@ -459,7 +463,7 @@ def test_the_parts_of_the_windows_come_back_by_the_number_of_their_window(script
     assert script.parts(tmp_path, "test")[0].shape == (4, 8) and script.parts(tmp_path, "other") == {}
 
 
-def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
+def test_the_entries_ask_for_one_job_each(monkeypatch, capsys, tmp_path):
     script = pytest.importorskip("train_thinker")
     from test_tts_bakeoff import Job
 
@@ -473,6 +477,7 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
             "seconds": seconds,
             "log": None,
             "allocated": 2**36,
+            "steps": 300,
         }
     )
     monkeypatch.setattr(script, "train_job", job)
@@ -483,7 +488,20 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
         "accumulate": 4,
         "rates": {"adapter": 1e-3, "lora": 1e-3},
         "longest": 150,
+        "student": {"steps": 1000, "every": 250, "rates": {"adapter": 5e-4}},  # for a pack of the streaming ear
     }
+    job.asked.clear()
+    # A table of the streaming ear without rates of its own has those of the stage, scaled once.
+    stages = tmp_path / "configs" / "stages"
+    stages.mkdir(parents=True)
+    (stages / "1a.toml").write_text("steps = 9\n[rates]\nadapter = 1e-4\n[student]\nsteps = 5\n", encoding="utf-8")
+    (tmp_path / "configs" / "persona_ja.txt").write_text("p", encoding="utf-8")
+    with monkeypatch.context() as patch:
+        patch.setattr(script, "ROOT", tmp_path)
+        patch.setattr(script, "usd", lambda gpu: 1.0)  # the prices lie below ROOT
+        script.train.info.raw_f(stage="1a", data="w", scale=2.0)
+    rates = {"adapter": pytest.approx(2e-4)}
+    assert job.asked[1][3] == {"steps": 9, "rates": rates, "student": {"steps": 5, "rates": rates}}
     job.asked.clear()
     capsys.readouterr()
     script.train.info.raw_f(stage="2", data="M1-10/a,M1-10/b", start="M2-05/run", overfit=32, steps=300, minutes=30)
@@ -618,9 +636,10 @@ def test_hear_reads_the_stored_sets_after_their_codes_are_made_and_prints_one_ta
     job = Job({"seconds": 60.0, "sets": {"cer-a": {"clips": 3, "own": 0.1, "new": 0.5}}})
     monkeypatch.setattr(script, "hear_sets_job", job)
     script.hear.info.raw_f(start="M7-B2/run/model-001000.pt", sets="cer-a,cer-b", minutes=10)
-    assert job.asked[1][2:] == ("M7-B2/run/model-001000.pt", ["cer-a", "cer-b"]) and codes.asked[0] == {"timeout": 600}
+    assert job.asked[1][2:] == ("M7-B2/run/model-001000.pt", ["cer-a", "cer-b"], [], "")
+    assert codes.asked[0] == {"timeout": 600}
     assert "cer-a                            3   10.0   50.0" in capsys.readouterr().out
-    train = Job({"reached": 1, "seconds": {"load": 1.0, "train": 1.0}, "log": None, "allocated": 2**30})
+    train = Job({"reached": 1, "steps": 6000, "seconds": {"load": 1.0, "train": 1.0}, "log": None, "allocated": 2**30})
     monkeypatch.setattr(script, "train_job", train)
     script.train.info.raw_f(stage="1a", data="jchat,M4-03/a", shares="jchat=0.75", every=500, minutes=5)
     assert train.asked[1][3]["shares"] == {"jchat": 0.75} and train.asked[1][3]["every"] == 500

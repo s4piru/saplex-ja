@@ -4,7 +4,8 @@
 Plain numpy. An example is one sequence of positions, each a token or a frame of the user's audio: `ids` [L], the
 token that is read (0 at a frame of audio); `codes` [L, 8], the codes of a frame of audio (0 at a token); `audio`
 [L], True at a frame of audio; `targets` [L], the token to predict at a position, or IGNORE. A position predicts
-from what stands before it and from itself, as a language model does.
+from what stands before it and from itself, as a language model does. An example for the streaming ear also has
+`wave`, the user's audio itself: mono, 16 kHz, float32, STEP samples for each frame of audio.
 """
 
 import numpy as np
@@ -16,6 +17,7 @@ from saplex.stream import IGNORE
 PERSONA = "<|im_start|>system\n{}<|im_end|>\n"  # the system turn: all that stands before the frames of two channels
 HEAD = PERSONA + "<|im_start|>user\n<|audio_start|>"
 TAIL = "<|audio_end|><|im_end|>\n<|im_start|>assistant\n"
+STEP = 1280  # samples at 16 kHz of one frame of the user's audio (`saplex.model.ear.STEP`, which needs torch)
 
 
 def spoken(head, codes, tail, written) -> dict:
@@ -37,11 +39,19 @@ def spoken(head, codes, tail, written) -> dict:
     return {"ids": np.array(ids, np.int64), "codes": held, "audio": audio, "targets": np.array(targets, np.int64)}
 
 
+def heard(head, wave, tail, written) -> dict:
+    """The example of `spoken` for the streaming ear: `wave`, the user's audio (mono, 16 kHz), in the place of
+    the codes, filled up with silence to whole frames and never cut; the codes of its frames are zero."""
+    wave = np.pad(np.asarray(wave, np.float32), (0, -len(wave) % STEP))
+    return spoken(head, np.zeros((len(wave) // STEP, 8), np.int64), tail, written) | {"wave": wave}
+
+
 def single_turn(record, head, tail, spec, end) -> dict:
     """The example of stage 2 for a record with one turn of the agent (`saplex.datagen.shards`): the tokens
     `head`, the user's audio of every frame before the SE of the turn, the tokens `tail`, then the turn: the fed
     stream as what is read and the label stream as the targets, from the frame after the SE on. SE and SS are no
-    targets, their rows are not trained yet: the token `end` stands in the place of the SS.
+    targets, their rows are not trained yet: the token `end` stands in the place of the SS. A record with `wave`
+    (`duplex_data.user_wave`) gives the example the samples of the frames before the SE.
     """
     fed, label = (np.asarray(record[name]).tolist() for name in ("fed", "label"))
     if fed.count(spec.se) != 1 or spec.ss not in label[fed.index(spec.se) :]:
@@ -49,9 +59,10 @@ def single_turn(record, head, tail, spec, end) -> dict:
     start = fed.index(spec.se)
     stop = label.index(spec.ss, start)
     # The layout of `spoken`, but a position reads the fed token where it predicts the label.
-    return spoken(head, record["user_codes"][:start], tail, [*label[start + 1 : stop], end]) | {
+    made = spoken(head, record["user_codes"][:start], tail, [*label[start + 1 : stop], end]) | {
         "ids": np.array([*head, *[0] * start, *tail, *fed[start + 1 : stop]], np.int64)
     }
+    return made | ({"wave": record["wave"][: STEP * start]} if "wave" in record else {})
 
 
 def batch(examples, pad) -> dict:

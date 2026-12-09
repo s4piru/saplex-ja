@@ -103,3 +103,6 @@ task that settles it, or with the reason why no task can. `[Hypothesis]` a claim
 | Ear | The audio adapter that lets the frozen LLM read Mimi codes |
 | TOR | Take-over rate: the share of cases in which the model takes the turn |
 | Kana CER | Character error rate after converting both texts to kana |
+| Mouth / head | The served full-duplex thinker / the same thinker without its LoRA, behind its own offline ear, which writes the answers that the mouth delegates (plan v2, stage D) |
+| delegate | The token with which the mouth asks the head for an answer: `<tool_call>` (151657), a word piece of its own channel |
+| script-start / confirmed | `<tool_response>` (151665) and `</tool_response>` (151666): the head's answer (the script) is fed to the mouth between them, as text between two frames. The mouth reads only a script that ends with confirmed (`docs/decisions/0101-the-script-as-text-between-two-frames.md`) |

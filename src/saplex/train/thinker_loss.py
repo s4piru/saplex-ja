@@ -7,19 +7,45 @@ Needs torch.
 
 import numpy as np
 import torch
-from torch.nn.functional import cross_entropy, log_softmax
+from torch.nn.functional import cross_entropy, log_softmax, pad
+from torch.nn.utils.rnn import pad_sequence
 
+from saplex.model import ear
 from saplex.stream import IGNORE
 
 TAU = 1.5  # the temperature of the distillation
 
 
-def inputs(model, batch):
-    """What the decoder of the thinker `model` reads for a batch of `saplex.train.thinker_data.batch`: the audio
-    adapter at a frame of audio, the row of the token elsewhere."""
+def user(model, batch):
+    """The user's audio [B, L, hidden] of a batch at its frames of audio; what stands elsewhere is not read. The
+    audio adapter gives it from `codes`. The streaming ear gives it from `wave`, the audio of each example (mono,
+    16 kHz, `ear.STEP` samples for each of its frames of audio): every wave from an empty state, behind the
+    silence that `ear.mel` takes before the first mel frame, so that a frame has heard its own samples and none
+    behind them, as the engine's step has. ValueError for a wave that is not the samples of its frames."""
     device = model.pin.device
-    ids, codes, audio = (torch.as_tensor(batch[name], device=device) for name in ("ids", "codes", "audio"))
-    return torch.where(audio[..., None], model.hear(codes).float(), model.embed(ids).float())
+    if model.ear is None:
+        return model.hear(torch.as_tensor(batch["codes"], device=device))
+    audio = torch.as_tensor(batch["audio"], device=device)
+    frames = audio.sum(1).tolist()
+    waves = [torch.as_tensor(wave) for wave in batch["wave"]]
+    if [len(wave) for wave in waves] != [ear.STEP * count for count in frames]:
+        raise ValueError(f"waves of {[len(wave) for wave in waves]} samples for {frames} frames of audio")
+    samples = pad(pad_sequence(waves, batch_first=True).to(device), (ear.FFT - ear.HOP, 0))
+    with torch.autocast(device.type, enabled=False):  # in float32 under the autocast of a loss too, as measured
+        mel = ear.mel(model.filters, samples, samples.new_full((len(waves),), -torch.inf))
+    with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
+        heard = model.hear(mel)
+    found = heard.new_zeros(*audio.shape, heard.shape[-1])
+    found[audio] = torch.cat([row[:count] for row, count in zip(heard, frames, strict=True)])
+    return found
+
+
+def inputs(model, batch):
+    """What the decoder of the thinker `model` reads for a batch of `saplex.train.thinker_data.batch`: the user's
+    audio at a frame of audio (`user`), the row of the token elsewhere."""
+    device = model.pin.device
+    ids, audio = (torch.as_tensor(batch[name], device=device) for name in ("ids", "audio"))
+    return torch.where(audio[..., None], user(model, batch).float(), model.embed(ids).float())
 
 
 def target_logits(model, batch, read=inputs):

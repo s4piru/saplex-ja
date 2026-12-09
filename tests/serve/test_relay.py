@@ -486,6 +486,26 @@ async def test_the_log_tells_how_long_the_steps_of_the_engine_took(caplog):
 
 
 @fake_clock
+async def test_an_engine_that_rests_is_given_the_time_until_the_next_frame_is_due():
+    class Rests(Spy):
+        rested = []
+
+        def rest(self, seconds):
+            self.rested.append((now(), seconds))
+
+    engine = Rests(step_seconds=0.05)
+    browser = Browser(relay(engine, Desk()))
+    browser.hello()
+    await browser.speak(mic(*[True] * 5))
+    browser.text(pack_control("end"))
+    await browser.closed()
+
+    # A step that begins when its frame has come takes 50 ms: 30 ms are left of the frame time, every time.
+    assert engine.times == pytest.approx([0.06, 0.14, 0.22, 0.30, 0.38])
+    assert engine.rested == [(pytest.approx(at + 0.05), pytest.approx(0.03)) for at in engine.times]
+
+
+@fake_clock
 async def test_the_time_of_a_step_longer_than_a_frame_time_is_never_made_up():
     class Hiccups(Spy):
         def step(self, pcm):
