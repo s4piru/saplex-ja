@@ -261,9 +261,12 @@ with `user_in_proj.*` hears through the authors' Mimi encoder, and for it nothin
   the thinker itself read of a conversation stays in the authors' engine until the next `start`, as with Mimi.
 
 Measured (`docs/reports/M7-B10-engine-student.md`): the ear is 3.2 ms of a step of 49 to 51 ms (p99 51 to 58 by
-the container, 53 with the head in slices); its vectors are 1.0% of the mean value from training's on dev audio,
-as far as training's own bf16 is from float32; over 10 minutes its time and its memory do not move, and the
-difference is 0.97% in the first minute and 1.03% in the last.
+the container, 53 with the head in slices); in the mean its vectors are 1.0% of the mean value from training's on
+dev audio, as far as training's own bf16 is from float32 in the mean (1.03%), and the worst frame is 5.1% from it
+where training's own worst is 2.7%. Over 10 minutes its time and its memory do not move and the mean stays (0.97%
+in the first minute, 1.03% in the last); the worst frame is 2.1% in the first minute and 6.6% in the last, and
+training's own worst in those minutes was not measured. `profile_step` passes the ear when the mean and the worst
+frame are both at most twice training's own on the same frames (`within`).
 
 ### The head
 

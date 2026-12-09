@@ -123,10 +123,13 @@ def test_the_reference_is_the_ear_of_the_trainers_checkpoint_through_the_trainer
 
 def test_apart_is_the_difference_of_a_frame_as_a_share_of_the_mean_value_and_the_least_cosine():
     wanted = torch.tensor([[3.0, -4.0], [0.0, 1.0]])
-    assert profile_step.apart(wanted.to(torch.bfloat16), wanted) == pytest.approx({"mean": 0, "worst": 0, "cosine": 1})
+    none = {"mean": 0, "worst": 0, "at": 0, "cosine": 1}
+    assert profile_step.apart(wanted.to(torch.bfloat16), wanted) == pytest.approx(none)
     found = profile_step.apart(torch.tensor([[3.0, -2.0], [1.0, 0.0]]), wanted)
-    assert found == pytest.approx({"mean": 1 / 2, "worst": 1 / 2, "cosine": 0}, abs=1e-6)
+    assert found == pytest.approx({"mean": 1 / 2, "worst": 1 / 2, "at": 0, "cosine": 0}, abs=1e-6)
     assert profile_step.apart(1.5 * wanted, wanted)["mean"] == pytest.approx(0.5)
+    late = profile_step.apart(torch.tensor([[3.0, -4.0], [0.0, 3.0]]), wanted)  # the worst frame is named
+    assert (late["worst"], late["at"]) == (pytest.approx(1 / 2), 1)
 
 
 def test_the_engines_ear_is_held_against_training_over_a_conversation_without_room_tone(files, monkeypatch):
@@ -145,23 +148,64 @@ def test_the_engines_ear_is_held_against_training_over_a_conversation_without_ro
     assert profile_step.equal(late, channel(110), file)["served"]["mean"] > 100 * found["served"]["mean"]
 
 
+def given(monkeypatch, served, rounded, exact):
+    """An engine whose ear gives the vectors `served` a step, where training gives `rounded` and, in float32,
+    `exact`."""
+    frames = iter(served)
+    hearing = SimpleNamespace(encode=lambda frame: next(frames)[None, None], reset=lambda: None)
+    core = SimpleNamespace(run=lambda call: call())
+    monkeypatch.setattr(profile_step, "record", lambda pcm: ("the record", pcm))
+    monkeypatch.setattr(profile_step, "converse", converse)
+    monkeypatch.setattr(profile_step, "trainer", lambda core, file, exact=False: "float32" if exact else "bf16")
+    monkeypatch.setattr(profile_step, "taught", lambda model, one: exact if model == "float32" else rounded)
+    return SimpleNamespace(hearing=hearing, tune=lambda **how: None, _engine=core, calls=[])
+
+
 @pytest.mark.parametrize(("noise", "passes"), [(1.0, True), (3.0, False)])
 def test_the_ear_passes_within_two_roundings_of_training(monkeypatch, noise, passes):
     chance = torch.Generator().manual_seed(0)
     exact = torch.randn(40, 16, generator=chance)
     rounded = exact + 0.01 * torch.randn(40, 16, generator=chance)
     served = exact + 0.01 * noise * torch.randn(40, 16, generator=chance)
-    frames = iter(served)
-    hearing = SimpleNamespace(encode=lambda frame: next(frames)[None, None])
-    core = SimpleNamespace(run=lambda call: call())
-    engine = SimpleNamespace(hearing=hearing, tune=lambda **how: None, _engine=core, calls=[])
-    monkeypatch.setattr(profile_step, "record", lambda pcm: ("the record", pcm))
-    monkeypatch.setattr(profile_step, "converse", converse)
-    monkeypatch.setattr(profile_step, "trainer", lambda core, file, exact=False: "float32" if exact else "bf16")
-    monkeypatch.setattr(profile_step, "taught", lambda model, one: exact if model == "float32" else rounded)
+    engine = given(monkeypatch, served, rounded, exact)
     found = profile_step.equal(engine, np.zeros(40 * FRAME, np.float32), "model.pt")
     assert found["passes"] is passes and found["rounding"]["mean"] == pytest.approx(0.01, rel=0.1)
     assert found["served"]["mean"] == pytest.approx(0.01 * (1 + noise**2) ** 0.5, rel=0.1)
+
+
+def wrong(frames, at):
+    """Vectors of training in float32 and in bf16, and those of an ear that is closer than the rounding at every
+    frame but `at`, where it gives the vector of the frame before."""
+    chance = torch.Generator().manual_seed(0)
+    exact = torch.randn(frames, 64, generator=chance)
+    rounded = exact + 0.01 * torch.randn(frames, 64, generator=chance)
+    served = rounded + 0.002 * torch.randn(frames, 64, generator=chance)
+    served[at] = served[at - 1]
+    return served, rounded, exact
+
+
+def test_one_wrong_vector_in_a_hundred_fails_the_ear_though_the_mean_is_within_the_rounding(monkeypatch):
+    (served, rounded, exact), pcm = wrong(100, 61), np.zeros(100 * FRAME, np.float32)
+    found = profile_step.equal(given(monkeypatch, served, rounded, exact), pcm, "model.pt")
+    assert found["served"]["mean"] < profile_step.ROUNDINGS * found["rounding"]["mean"]  # the mean does not see it
+    assert found["served"]["at"] == 61 and found["served"]["worst"] > 50 * found["rounding"]["worst"]
+    assert found["passes"] is False
+    served[61] = rounded[61]
+    assert profile_step.equal(given(monkeypatch, served, rounded, exact), pcm, "model.pt")["passes"] is True
+
+
+def test_the_long_row_holds_each_minute_against_trainings_own_rounding_there(monkeypatch):
+    (served, rounded, exact), pcm = wrong(300, 261), np.zeros(300 * FRAME, np.float32)
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda: None)
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda: 0)
+    monkeypatch.setattr(profile_step, "MINUTE", 100)
+    found = profile_step.long(given(monkeypatch, served, rounded, exact), pcm, "model.pt")
+    first, last = found["first"], found["last"]
+    assert first["rounding"] == pytest.approx(profile_step.apart(rounded[:100], exact[:100]))
+    assert last["rounding"] == pytest.approx(profile_step.apart(rounded[-100:], exact[-100:]))
+    assert first["passes"] is True and first["worst"] < first["rounding"]["worst"]
+    assert last["mean"] < profile_step.ROUNDINGS * last["rounding"]["mean"]
+    assert last["passes"] is False and last["at"] == 61  # the frame, counted in its minute
 
 
 def test_the_long_row_steps_the_ear_alone_and_compares_its_first_and_last_minute(files, monkeypatch):
@@ -176,4 +220,5 @@ def test_the_long_row_steps_the_ear_alone_and_compares_its_first_and_last_minute
     assert found["frames"] == 140 and found["allocated"] == [8, 148] and len(waits) == 141
     for part in ("first", "last"):
         assert found[part]["mean"] < 1e-5 and found[part]["cosine"] > 0.99999 and found[part]["step"]["p99"] > 0
+        assert found[part]["rounding"]["worst"] == 0.0 and found[part]["passes"] is False  # float32 on a CPU
     assert not engine.hearing.kept["seen"].any() and not engine.hearing.kept["cache"].any()  # and leaves nothing

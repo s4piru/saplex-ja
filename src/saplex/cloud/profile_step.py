@@ -48,8 +48,9 @@ TIMES = ("step", "tick", "encode", "thinker", "talker", "decode")  # the times o
 FIELDS = ("fed", "kinds", "sampled", "words", "user_codes", "agent_codes", "pcm")  # what a conversation leaves
 LONG_S, MINUTE = 600.0, 750  # of the ear's long row: its seconds, and the frames of its first and last minute
 # What the engine's ear may differ by from training's, as a multiple of what training's own bf16 differs by from
-# the same vectors in float32 (`apart`, the mean): both round once more than float32, and the folded LoRA rounds
-# the weights once; anything else that the two hear differently is a defect, and is larger.
+# the same vectors in float32 (`within`: the mean and the worst frame of `apart`): both round once more than
+# float32, and the folded LoRA rounds the weights once; anything else that the two hear differently is a defect,
+# and is larger, in the mean or in a few frames.
 ROUNDINGS = 2.0
 
 
@@ -291,21 +292,28 @@ def taught(model, one):
 
 def apart(found, wanted) -> dict:
     """How far the vectors `found` [frames, width] are from `wanted`: the mean absolute difference of a frame as
-    a share of the mean absolute value of `wanted`, as the mean over the frames and the worst frame, and the
-    least cosine of a frame."""
+    a share of the mean absolute value of `wanted`, as the mean over the frames and the worst frame (`at`: which
+    one it is), and the least cosine of a frame."""
     import torch
 
     found, wanted = found.float(), wanted.float()
     share = (found - wanted).abs().mean(-1) / wanted.abs().mean()
     cosine = torch.nn.functional.cosine_similarity(found, wanted, dim=-1).min()
-    return {"mean": share.mean().item(), "worst": share.max().item(), "cosine": cosine.item()}
+    worst, at = share.max(0)
+    return {"mean": share.mean().item(), "worst": worst.item(), "at": at.item(), "cosine": cosine.item()}
+
+
+def within(served, rounding) -> bool:
+    """Whether vectors are as near as rounding puts them: the mean and the worst frame of `served` (`apart`) are
+    at most ROUNDINGS times those of `rounding`, which is of the same frames. The mean alone does not see a few
+    wrong frames."""
+    return all(served[key] <= ROUNDINGS * rounding[key] for key in ("mean", "worst"))
 
 
 def equal(engine, pcm, file) -> dict:
     """A conversation of the engine over the user's channel `pcm`, without room tone, and what its ear gave the
     thinker at every step (`served`: `apart` from the vectors of training for the trainer's checkpoint `file`).
-    `rounding` is training's own bf16 from the same in float32, and `passes` says that the mean of `served` is at
-    most ROUNDINGS times its mean."""
+    `rounding` is training's own bf16 from the same in float32, and `passes` says that `served` is `within` it."""
     import torch
 
     core, heard = engine._engine, engine.hearing
@@ -325,15 +333,15 @@ def equal(engine, pcm, file) -> dict:
         return served, apart(wanted, taught(trainer(core, file, exact=True), one))
 
     served, rounding = core.run(compare)
-    passes = served["mean"] <= ROUNDINGS * rounding["mean"]
-    return {"frames": len(kept), "served": served, "rounding": rounding, "passes": passes}
+    return {"frames": len(kept), "served": served, "rounding": rounding, "passes": within(served, rounding)}
 
 
 def long(engine, pcm, file) -> dict:
     """The engine's ear alone over the user's channel `pcm`, step after step without a reset, as no conversation
     of the engine is (it ends at its cap). Returns the time of a step alone in the first and the last MINUTE
     frames, the bytes that the allocator holds before the first step and behind the last, and `apart` from the
-    vectors of training for the trainer's checkpoint `file` in the first and the last MINUTE frames."""
+    vectors of training for the trainer's checkpoint `file` in the first and the last MINUTE frames (`at` counts
+    in them), each with training's own `rounding` there and whether it `passes`, as in `equal`."""
     import torch
 
     core, heard = engine._engine, engine.hearing
@@ -352,9 +360,12 @@ def long(engine, pcm, file) -> dict:
         held.append(torch.cuda.memory_allocated())
         heard.reset()
         found, wanted = torch.cat(kept), taught(trainer(core, file), one).cpu()
-        ends = {"first": slice(0, MINUTE), "last": slice(-MINUTE, None)}
-        found = {name: apart(found[part], wanted[part]) | {"step": spread(times[part])} for name, part in ends.items()}
-        return found | {"frames": len(kept), "allocated": held}
+        exact, ends = taught(trainer(core, file, exact=True), one).cpu(), {}
+        for name, part in {"first": slice(0, MINUTE), "last": slice(-MINUTE, None)}.items():
+            served, rounding = apart(found[part], wanted[part]), apart(wanted[part], exact[part])
+            verdict = {"rounding": rounding, "passes": within(served, rounding)}
+            ends[name] = served | verdict | {"step": spread(times[part])}
+        return ends | {"frames": len(kept), "allocated": held}
 
     return core.run(run)
 

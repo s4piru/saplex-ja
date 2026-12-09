@@ -29,8 +29,9 @@ this code leaves what M7-A5 stored, to the bit (the `delegate` run; its other ro
 | CPU, float32, tiny encoder (`tests/serve`): the engine's vectors against `thinker_loss.user` on the whole wave | within 1e-6 absolute (rounding 3e-7 at a mean value of 0.18; a stream one sample late: 2e-5) |
 | GPU, a conversation of 180 s (2,250 frames, the cap) on clips of `e11-common-voice-dev`, no room tone | mean difference 0.99% of the mean value, worst frame 5.1%, least cosine 0.9976 |
 | the same wave: training's bf16 against training in float32 | 1.03%, 2.7%, 0.9996 |
-| tolerance: the mean at most 2 x training's own rounding | **pass** (0.99% <= 2.06%) |
+| tolerance (`within`): the mean and the worst frame at most 2 x training's own | **pass**, the worst frame narrowly (0.99% <= 2.06%; 5.11% <= 5.30%, held here on the stored numbers: the run gated the mean alone) |
 | 10 minutes, the ear alone (7,500 steps, no reset): first / last minute | 0.97%, 2.1%, 0.9998 / 1.03%, 6.6%, 0.9980 |
+| the same against training's own rounding in each minute | **not measured: no verdict** (the last minute passes only if training's own worst there is 3.3% or more) |
 | the same: step of the ear, ms p50 / p99 | 3.05 / 3.07 and 3.04 / 3.06 |
 | the same: allocated on the device before / after, bytes | 83,611,870,208 / 83,611,870,208 |
 
@@ -38,7 +39,12 @@ Reference: the trainer's ear from its files, unfolded (`scripts/train_thinker.py
 build stores it (FLAC, 16 bit), through `duplex_data.user_wave` and `thinker_loss.user`. The tolerance is that
 of rounding because two things differ by design: the LoRA is folded into bf16 weights, and the frames come one
 at a time through a CUDA graph. The GPU rows are as coarse as bf16: an error under 1% shows in the CPU row alone.
-The worst frame is further than training's own worst; which frames those are was not looked at.
+The CPU row is of the eager float32 path; the CUDA graph with its state in place is held by the GPU rows alone,
+and their mean cannot see a few wrong frames (2.06% leaves 1.07 points: about one frame in 100 wholly wrong can pass).
+The worst frame is further than training's own worst, and in the last of 10 minutes three times that of the
+first (6.6% against 2.1%, the mean flat): which frames those are and why is not known, and no defect is shown.
+Since this run the job names the worst frame (`at`) and gives each minute of the long row training's own
+rounding and a verdict; those numbers need the two ear rows once more on a GPU.
 
 Memory: 83.6 GB allocated with the student (82.3 with Mimi), 83.8 with the head, 112.6 GB reserved at the peak,
 36.7 of 150.1 GB free. `open` 147 to 154 s.
