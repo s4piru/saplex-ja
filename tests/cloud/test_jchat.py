@@ -169,6 +169,16 @@ def test_a_held_out_show_goes_to_its_own_folder_and_never_into_the_training_wind
         assert sum(written[str(folder / "podcast-00000/audio.flac")]) == codes["ends"][-1] * jchat.FRAME
 
 
+def test_a_stored_window_keeps_its_last_word_although_the_corpus_lets_it_last_through_the_pause(tmp_path):
+    wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])
+    spans = [(start / R, stop / R) for start, stop in jchat.windows(wave)]
+    heard = [one for a, b in spans for one in ((a + 0.5, a + 0.6, "あ"), (b - 0.3, b + 29.7, "。"))]
+    cut_part(tmp_path, lambda: iter([(shows(None)[0], "d1", wave, heard)]), {})
+    texts = json.loads((tmp_path / "windows/podcast-00000/train.json").read_text(encoding="utf-8"))
+    assert len(texts) == len(spans) >= 2 and set(texts) == {"あ。"}
+    assert json.loads((tmp_path / "windows/podcast-00000/meta.json").read_text(encoding="utf-8"))["sentences_rule"] == 2
+
+
 def test_a_finished_part_is_not_cut_again_and_a_started_one_is_cut_from_its_start(tmp_path):
     wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])
     train = shows(None)[0]
@@ -209,9 +219,19 @@ def test_a_window_has_the_words_of_the_recognizer_that_lie_in_it():
             {"start": 1.0, "duration": 0.5, "text": "あ"},
         ]
     }
-    heard = jchat.words(cut)
-    assert heard == [(1.0, 1.5, "あ")] and jchat.sentence(heard, 0, 5) == "あ" and jchat.sentence(heard, 1.3, 5) == ""
-    assert jchat.sentence(TALK, 0, 2) == "あああ あ".replace(" ", "") and jchat.sentence(TALK, 300, 400) == ""
+    assert jchat.words(cut) == [(1.0, 1.5, "あ")]
+    heard = [
+        (0.9, 1.0, "え"),  # starts in the LEAD before the first window: its first word
+        (1.0, 1.2, "あ"),
+        (4.8, 9.0, "。"),  # lasts through the pause, as the corpus gives the time to the next word
+        (5.5, 8.7, "ね"),  # in the pause: in no window
+        (8.7, 8.75, "ん"),
+        (9.0, 9.3, "い"),
+        (10.0, 10.2, "う"),
+        (14.5, 40.0, "か"),
+    ]
+    assert jchat.sentences(heard, [(1.0, 5.0), (9.1, 15.0)]) == ["えあ。", "いうか"]
+    assert jchat.sentences(TALK, [(0, 2), (300, 400)]) == ["ああああ", ""]
 
 
 def test_an_archive_of_held_out_shows_only_has_an_empty_training_part(tmp_path):

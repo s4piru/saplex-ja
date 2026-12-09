@@ -331,8 +331,11 @@ def measure_job(subset: str, number: int, hours: float) -> list:
         for cut, blob in jchat.dialogues(folder / "cuts.jsonl.gz", stream):
             samples, rate = soundfile.read(io.BytesIO(blob), dtype="float32", always_2d=True)
             wave = soxr.resample(samples.mean(axis=1), rate, jchat.RATE)
-            for start, stop in jchat.windows(wave):
-                text = jchat.sentence(jchat.words(cut), start / jchat.RATE, stop / jchat.RATE)
+            spans = jchat.windows(wave)
+            texts = jchat.sentences(
+                jchat.words(cut), [(start / jchat.RATE, stop / jchat.RATE) for start, stop in spans]
+            )
+            for (start, stop), text in zip(spans, texts, strict=True):
                 rows.append({**jchat.measures(wave[start:stop]), "cps": len(text) * jchat.RATE / (stop - start)})
             heard += cut["duration"]
             if heard >= 3600 * hours:
