@@ -14,7 +14,8 @@
 `process` reads the training records of the runs `--data` on the volume of the runs (`--count` of each; 0: all),
 puts the user's channel of `audio.flac` through a chain of `saplex.datagen.augment`, encodes it with Mimi again
 and writes a new run: `shards/<number of the source>.tar` with the same labels, agent codes and splits, and
-`records.json`. A second job has Qwen3-ASR hear the first user utterance of `--sample` records before and after
+`records.json`. Name the runs of one set in a command: a training run reads a folder whole. A second job has
+Qwen3-ASR hear the first user utterance of `--sample` records before and after
 (`heard.json`): the speech must still be understood.
 
 `fetch` spends one download of Common Voice. It keeps, below `user-side/<run id>/` on the private data volume,

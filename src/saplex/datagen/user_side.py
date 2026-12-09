@@ -58,14 +58,16 @@ def mix(pools, shares, seed, size=None) -> tuple[list[str], dict]:
     records that it then reads from each pool. `pools` maps a pool to its folders and the training records of
     each, `shares` a pool to its share of what is read (`[mix]` of `configs/data/user_side.toml`).
 
-    `size` is the number of records read in all; without it, the most that reads no pool more than once. A pool
+    `size` is the number of records read in all; without it, the most that reads no pool more than once, or,
+    where a pool is too small for that, what gives the largest folder of every pool room in its share. A pool
     gives whole folders in an order drawn with `seed`, beginning again behind its last one, until it is as near
     to its share as a whole folder allows; it gives one folder at the least."""
     if set(pools) != set(shares) or abs(sum(shares.values()) - 1.0) > 1e-9 or min(shares.values()) <= 0:
         raise ValueError(f"the shares {shares} must be above 0 for the pools {sorted(pools)} and sum to 1")
     if not all(pools.values()) or any(count <= 0 for folders in pools.values() for count in folders.values()):
         raise ValueError("every pool needs a folder, and every folder a record")
-    size = size or min(sum(pools[name].values()) / shares[name] for name in pools)
+    once = min(sum(pools[name].values()) / shares[name] for name in pools)
+    size = size or max(once, *(max(pools[name].values()) / shares[name] for name in pools))
     named, read = [], {}
     for name in sorted(pools):
         order = random.Random(f"{seed}:{name}").sample(sorted(pools[name]), len(pools[name]))

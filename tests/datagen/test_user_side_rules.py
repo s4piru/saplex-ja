@@ -82,6 +82,9 @@ def test_mix_reads_a_small_pool_again_for_a_given_size():
     assert folders.count("a") == 9 and folders.count("b") == folders.count("c") == 1  # 900, 600 and 500 records
     assert sum(name in "def" for name in folders) == 1
     assert read == pytest.approx(SHARES, abs=0.01)
+    small = {"real": {"a": 26}, "processed": {"b": 200}, "plain": {"d": 172, "e": 180}}  # a pilot: one folder each
+    folders, read = user_side.mix(small, SHARES, 0)
+    assert folders.count("a") == 12 and folders.count("b") == 1 and read == pytest.approx(SHARES, abs=0.03)
     for shares in ({"real": 1.0}, SHARES | {"real": 0.5}, SHARES | {"plain": 0.0, "real": 0.7}):
         with pytest.raises(ValueError, match="must be above 0"):
             user_side.mix(pools, shares, 0)
