@@ -181,3 +181,23 @@ def test_the_mel_frames_of_a_batch_are_those_of_the_clips_as_the_student_hears_t
     thinker.audio_tower = made()  # the offline encoder gives 15 for the first clip
     with pytest.raises(RuntimeError, match=r"15 vectors for the placeholders \[15, 1\]"):
         japanese.features(thinker, features, streamed)
+
+
+def test_the_layers_are_checked_against_the_forward_pass_of_the_library():
+    from test_ear import offline
+
+    from saplex.cloud import ear as jobs
+
+    class Library(Encoder):  # called as the measure job calls the encoder of transformers: one chunk, one block
+        scale = 1.0
+
+        def forward(self, padded_feature, chunk_lengths, valid_indices, cu_seqlens):
+            assert chunk_lengths.tolist() == [104] and cu_seqlens.tolist() == [0, 13] and len(valid_indices) == 13
+            return SimpleNamespace(last_hidden_state=self.scale * offline(self, padded_feature[0], 104))
+
+    torch.manual_seed(0)
+    thinker = SimpleNamespace(audio_tower=Library(), device="cpu", dtype=torch.float32)
+    assert jobs.same(thinker) < 1e-5 and jobs.same(thinker) == jobs.same(thinker)  # the same frames at every call
+    thinker.audio_tower.scale = 1.2
+    with pytest.raises(RuntimeError, match="differ from the library's by 0.167 of the mean value"):
+        jobs.same(thinker)

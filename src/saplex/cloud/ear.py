@@ -27,7 +27,7 @@ SIZE = 4  # clips of one update, as in D2
 AHEAD = 8  # updates whose clips are read ahead
 WATCHED = 32  # windows of the training set, and of the held-out parts of `dev`, measured at every checkpoint
 MARGIN = 0.8  # of the memory of the GPU that the worst batch may need
-CLOSE = 0.05  # of the largest value, what the student's layers may differ by from the library's on one chunk
+CLOSE = 0.05  # of the mean size of a value, what the student's layers may differ by from the library's on a chunk
 
 
 def tower():
@@ -172,15 +172,17 @@ def train(out, commit, deadline, names, hours, steps, seed, every, keep) -> dict
 
 
 def same(thinker) -> float:
-    """What the student's reading of the thinker's encoder differs by, at most and as a share of the largest
-    value, from the library's own forward pass on one chunk of 104 mel frames that is one block. RuntimeError
-    above CLOSE: the layers would not be read as the library reads them."""
+    """What the student's reading of the thinker's encoder differs by, in the mean and as a share of the mean
+    size of a value, from the library's own forward pass on one chunk of 104 mel frames that is one block (the
+    same frames at every call; in bf16 single values differ by more). RuntimeError above CLOSE: the layers would
+    not be read as the library reads them."""
     import torch
 
     from saplex.model import ear
 
     tower, device = thinker.audio_tower, thinker.device
-    mel = torch.randn(1, tower.num_mel_bins, ear.MEL * ear.PER, device=device, dtype=thinker.dtype)
+    mel = torch.randn(1, tower.num_mel_bins, ear.MEL * ear.PER, generator=torch.Generator().manual_seed(0))
+    mel = mel.to(device, thinker.dtype)
     with torch.no_grad():
         theirs = tower(
             padded_feature=mel,
@@ -189,10 +191,10 @@ def same(thinker) -> float:
             cu_seqlens=torch.tensor([0, ear.PER], device=device, dtype=torch.int32),
         ).last_hidden_state.float()
         ours = ear.hear(tower, mel, ear.PER)[0].float()
-    worst = ((ours - theirs).abs().max() / theirs.abs().max()).item()
-    if worst > CLOSE:
-        raise RuntimeError(f"the student's layers differ from the library's by {worst:.3f} of the largest value")
-    return worst
+    apart = ((ours - theirs).abs().mean() / theirs.abs().mean()).item()
+    if apart > CLOSE:
+        raise RuntimeError(f"the student's layers differ from the library's by {apart:.3f} of the mean value")
+    return apart
 
 
 def ears(thinker, model=None) -> dict:
