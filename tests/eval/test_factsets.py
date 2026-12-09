@@ -121,6 +121,9 @@ def test_right_and_carries_find_a_fact_in_the_ways_it_is_written():
     assert not sets.carries("新しい上司は山田さんという人です。", ["山本", "やまもと"])
     assert sets.carries("歯医者の予約は10時15分なんです。", ["十時十五分", "10:15"])
     assert not sets.carries("歯医者の予約は10時50分なんです。", ["十時十五分", "10:15"])
+    assert not sets.carries("予約は十一時二十分です。", ["一時二十分", "1時20分", "1:20"])
+    assert not sets.carries("参加者は百二十三人になりました。", ["二十三", "23", "にじゅうさん"])
+    assert sets.carries("庭に牡蠣を植えました。", ["柿", "かき", "カキ"])
 
 
 def test_items_have_the_clips_and_the_checks_of_the_stored_format():

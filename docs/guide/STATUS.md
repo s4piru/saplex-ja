@@ -75,18 +75,19 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M6-07 | Debug recording and the numbers of a conversation | M6-06 | done | #145, PR #150 |
 | M6-08 | Conversation checks, end to end | M6-07 | done | #146, PR #151: levels 2 and 3 pass with the nudge; a real microphone is still untested |
 | M7-00 | Plan v2 in the repository | M6-08 | done | #152, PR #177 |
-| M7-A1 | Evaluation sets | M7-00 | doing | #153, PRs #185 and #186: 16 synthetic sets and the Common Voice sets; missing items, new real fact items and browser-path variants are being built |
+| M7-A1 | Evaluation sets | M7-00 | done | #153, PRs #185, #186, #191, #195, #200, #203: 16 synthetic sets, the Common Voice sets (facts pruned to 51 dev and 45 sealed items), variants; two Open JTalk fact clips are left out of scores |
 | M7-A2 | Baselines | M7-A1 | done | #154, PR #181 and the baselines' pull request: harness, and the baselines of the served model on the dev sets (`docs/reports/M7-A2-baseline-results.md`) |
 | M7-A3 | A voice-diverse user side | M7-00 | doing | #155, PR #180: processing, recorded clips as user turns, the mix, a pilot; J-CHAT as a source is still to come |
 | M7-A4 | Barge-in data | M7-00 | done | #156, PR #182: 675 records with an overlap of 0.40 to 0.80 s (median 0.56 s), no new synthesis |
 | M7-A5 | Mouth speed-up | M7-00 | done | #157, PR #187: step p99 86 to 59 ms with equal outputs (Mimi under CUDA graphs, own tick), trained parts swapped per session |
 | M7-A6 | Co-location of the head | M7-A5 | todo | |
-| M7-A7 | Gate 1: is the head worth it? | M7-A1 | done | #159, PR #179 and the gate's pull request: native mode 42/60 against the mouth's 0/60 on real speech; gate 1 passes (decision 0082) |
+| M7-A7 | Gate 1: is the head worth it? | M7-A1 | done | #159: native mode 39/51 against the mouth's 0/51 on real speech after the recheck; gate 1 passes (decision 0082) |
 | M7-A9 | Real conversations for timing and backchannels | M7-00 | doing | #160, PR #188: the converter, the hold-out and the talker bar; the dataset's authors have not yet approved the access request |
-| M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | doing | #161, PR #184: windows with the corpus transcripts, pilot 6.4 h; the build of about 1,000 h is running |
-| M7-B2 | Distill the ear from ear D | M7-B1 | doing | #162: stage 1a on J-CHAT windows (decision 0086) |
-| M7-B3 | Gate 2: how much J-CHAT | M7-B2 | todo | |
-| M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B3, M7-A3, M7-A2 | doing | the data of the new 1b |
+| M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | doing | #161, PRs #184, #194, #201: 981.7 h of training windows built; the sentences of the stored parts are rewritten (`retext`) once the runs that read them have ended |
+| M7-B2 | Distill the ear from ear D | M7-B1 | doing | #162: the run of 16,000 updates on J-CHAT (decision 0086) and the ear comparison of amendment 1; nothing further on the Mimi ear until M7-B5 has decided |
+| M7-B5 | A streaming version of the native ear | M7-A7, M7-A5 | doing | #202: amendment 2 of the plan with the owner's replaced bar; the student is being trained and measured |
+| M7-B3 | Gate 2: how much J-CHAT | M7-B2, M7-B5 | todo | waits for M7-B5 to choose the ear |
+| M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B3, M7-A3, M7-A2, M7-B5 | doing | #164: the data of the new 1b (the build stopped in synthesis, a repair is in work); training waits for M7-B5 |
 | M7-C1 | Short runs of stages 3b-4b | M7-B4, M7-A4 | todo | |
 | M7-C2 | The run: stages 2 to 4b | M7-C1 | todo | |
 | M7-C3 | Control: the new ear with the data of M4-03 | M7-B4 | todo | |

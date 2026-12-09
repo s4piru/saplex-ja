@@ -33,7 +33,9 @@ same plans and compared paired on the rows (`python -m saplex.eval.paired`).
 |---|---|---|---|---|---|
 | `facts-dev-voices` | 12/120 | 4/30 | 3/30 | 4/30 | 1/30 |
 | `facts-ojt-dev` | 1/120 | 0/30 | 0/30 | 0/30 | 1/30 |
-| `facts-common-voice-dev` | 0/60 | 0/25 | 0/10 | 0/25 | |
+| `facts-common-voice-dev` | 0/51 | 0/23 | 0/10 | 0/18 | |
+
+Counts recounted from the stored replies after the recheck of the sets (pull requests #195, #198): scorer on main, real-speech set pruned to 51 items.
 
 The replies are on the persona and off the content ("私の名前は「サプ」です。"); the turns are answered (268 of
 279 clips of `facts-dev-voices`). The mouth does not carry what the user said. Gate 1 is in
