@@ -91,8 +91,8 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-B7 | Window audio of ReazonSpeech, then Common Voice | M7-B5 | doing | #215, PR #221: 26.9 h of ReazonSpeech windows with audio; the owner allowed about 15 h of Common Voice window audio until the end of the stage C run (decision 0102); its build follows the day's download limit |
 | M7-B9 | Record stages and their measures on the student | M7-B6, M7-B12 | done | #216, PR #226: stages 2 to 4b and their measures run on a student pack; 3b 5.12 s an update (Mimi 3.4 s), 92 GiB |
 | M7-B10 | The engine runs the student | M7-B6, M7-B12 | doing | #217 |
-| M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | doing | #218, PR #228: 1,000 updates with stream batches; no pack is worse on jchat-dev (rule 2, capped) and the pack of 750 is the lowest on cv-dev, so 1b starts from it unless M7-B8's base passes its own rule (decision 0103); the pull request waits for the merge |
-| M7-B8 | The student once more, with read speech | M7-B11, M7-B7 | todo | #219: runs only if no 1a pack beats step 0 on cv-dev |
+| M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | done | #218, PR #228: 1,000 updates with stream batches; no pack is worse on jchat-dev (rule 2, capped) and the pack of 750 is the lowest on cv-dev, so 1b starts from it unless M7-B8's base passes its own rule (decision 0103); the pull request waits for the merge |
+| M7-B8 | The student once more, with read speech | M7-B11, M7-B7 | done | #219, PR #233 (code on branch `exp/M7-B8-student-read-speech`, PR #232 closed): neither file is lower on cv-dev (+1.74, +3.11); the base student stays (decision 0105) |
 | M7-B3 | Gate 2: how much J-CHAT | M7-B2, M7-B5 | done | #163: closed without a run, decision 0099 is gate 2 |
 | M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B11, M7-B9, M7-A3, M7-A2, M7-B5 | doing | #164: the build of 34,000 questions resumed after the out-of-memory repair (PR #207); training waits for M7-B11 and M7-B9 |
 | M7-C1 | Short runs of stages 3b-4b | M7-A4, M7-A3, M7-B4, M7-B10 | todo | |
