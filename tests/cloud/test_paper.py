@@ -179,6 +179,13 @@ def test_the_child_profiles_the_step(monkeypatch):
     assert ran == [{"out": "/runs/M7-A5/x", "variants": [{"name": "theirs"}]}]
 
 
+def test_the_child_measures_the_head_beside_the_mouth(monkeypatch):
+    ran = []
+    monkeypatch.setattr("saplex.cloud.colocate.main", lambda **args: ran.append(args))
+    paper.main("colocate", {"out": "/runs/M7-A6/x", "folder": "/runs/M6-06/inputs/ojt"})
+    assert ran == [{"out": "/runs/M7-A6/x", "folder": "/runs/M6-06/inputs/ojt"}]
+
+
 def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, monkeypatch):
     def run(command, env, log, deadline):
         child.append(json.loads(command[-1]))
