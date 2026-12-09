@@ -62,6 +62,8 @@ def test_the_users_vectors_are_those_of_the_path_that_measured_the_ear():
         frames = len(one) // ear.STEP
         assert theirs.shape[0] == frames + 1
         assert torch.allclose(found[row, 3 : 3 + frames], theirs[:frames], atol=1e-5)
+    with torch.autocast("cpu", torch.bfloat16):  # as the loss calls it: the mel stays in float32
+        assert torch.equal(thinker_loss.user(model, batch), found)
     read = thinker_loss.inputs(model, batch)
     assert torch.equal(read[0, 3:8], found[0, 3:8]) and torch.equal(read[0, :3], model.embed(torch.tensor(HEAD)))
     assert torch.equal(read[0, 8:10], model.embed(torch.tensor(TAIL)))  # the tail of the shorter row

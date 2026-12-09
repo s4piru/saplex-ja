@@ -79,9 +79,10 @@ adapter and a token through `embed`, with no `proj`. A position predicts its tar
 With the streaming ear an example has `wave` too (`thinker_data.heard`): the audio at 16 kHz, mono, filled with
 silence to whole frames of 1,280 samples, never cut (1,280 T + 1 samples are T + 1 frames); its codes are zeros.
 `thinker_loss.user` gives the vectors of the audio positions: the waves of a batch filled to one length behind
-240 samples of silence, `ear.mel` in float32 with the floor of a stream, `model.hear` under autocast, and of
-each row its first T vectors. Frame t has heard the samples up to 1,280 (t + 1) and none behind; they are the
-first T vectors that `ear.hear` gives for `ear.causal` of `ear.stream(wave)`, the path that measured the ear.
+240 samples of silence, `ear.mel` in float32 (autocast off, also inside the autocast of a loss) with the floor
+of a stream, `model.hear` under autocast, and of each row its first T vectors. Frame t has heard the samples up
+to 1,280 (t + 1) and none behind; they are the first T vectors that `ear.hear` gives for `ear.causal` of
+`ear.stream(wave)`, the path that measured the ear.
 
 | Stage | Sequence (`spoken`, `single_turn`) | Targets |
 |---|---|---|

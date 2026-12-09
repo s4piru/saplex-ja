@@ -31,7 +31,8 @@ def user(model, batch):
     if [len(wave) for wave in waves] != [ear.STEP * count for count in frames]:
         raise ValueError(f"waves of {[len(wave) for wave in waves]} samples for {frames} frames of audio")
     samples = pad(pad_sequence(waves, batch_first=True).to(device), (ear.FFT - ear.HOP, 0))
-    mel = ear.mel(model.filters, samples, samples.new_full((len(waves),), -torch.inf))
+    with torch.autocast(device.type, enabled=False):  # in float32 under the autocast of a loss too, as measured
+        mel = ear.mel(model.filters, samples, samples.new_full((len(waves),), -torch.inf))
     with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
         heard = model.hear(mel)
     found = heard.new_zeros(*audio.shape, heard.shape[-1])
