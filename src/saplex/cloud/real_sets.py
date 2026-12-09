@@ -49,6 +49,10 @@ COUNTERS = (
     "メートル キロ キロメートル センチ センチメートル グラム キログラム パーセント ドル"
 ).split()
 NAMES = ("名詞,固有名詞,人名", "名詞,固有名詞,地名")  # the parts of speech of a proper name of a person or a place
+IDIOMS = ("十分", "二度と", "万", "億", "兆")  # numerals that may be a word of their own: enough, never again, 万年筆
+ENDINGS = "県都府道市区町村郡州国島駅港湾山川湖寺城氏君様"  # the kanji that may follow a name and are not of it
+KANJI = re.compile("[一-鿿]")
+FOREIGN = re.compile(r"[ァ-ヶー]{3}")  # katakana of a word that may be a name the tagger does not know
 
 
 def is_question(sentence) -> bool:
@@ -96,14 +100,17 @@ def spellings(written, parts, tail="") -> list[str]:
     return list(dict.fromkeys([written, *made, *bare]))
 
 
-def details(sentence) -> list[dict]:
+def details(sentence, sure=False) -> list[dict]:
     """The details of `sentence` that a listener can be asked back, each with its `type` and the spellings that an
     `answer` may have: `number` (a number of 2 or more with a counter of COUNTERS: 七個, 2019年; its bare numeral
     is an answer too), `time` (三時, 3時15分, 七時半) and `name` (the names of persons and places that follow one
     another, of two characters or more, also in kana). None at all if the sentence has a number that is none of
     these (no counter or one outside COUNTERS, a decimal, a zero in front): a question for "the number" would
-    have two answers."""
-    words, found, at = segment.TAGGER(sentence), [], 0
+    have two answers. With `sure`, also none if a detail is in doubt: a numeral that may be a word of its own
+    (IDIOMS: 十分, 二度と, 万年筆), a name in katakana beside more katakana, a name followed by a kanji that is
+    none of ENDINGS (日本 of 日本語, 鈴木詩 of 鈴木詩万), or a single name beside other katakana of three or more
+    characters (a second name that the tagger does not know)."""
+    words, found, at, doubt = segment.TAGGER(sentence), [], 0, False
 
     def number(at):
         """The end of the numerals from the word `at` on, their value and the word of their counter."""
@@ -119,6 +126,7 @@ def details(sentence) -> list[dict]:
             listed = at > 1 and words[at - 1].surface in ".．・、,，" and words[at - 2].pos.startswith("名詞,数詞")
             if counter not in COUNTERS or count is None or count < 2 or listed:
                 return []
+            doubt = doubt or "".join(word.surface for word in words[at : end + 2]).startswith(IDIOMS)
             parts, tail, end = [(count, counter)], "", end + 1
             if counter == "時":
                 after, minutes, unit = number(end)
@@ -137,10 +145,14 @@ def details(sentence) -> list[dict]:
             before, after = words[at - 1].surface[-1:] if at else "", words[end].surface[:1] if end < len(words) else ""
             # A name in katakana beside more katakana is a piece of a word that the dictionary does not have.
             piece = KATAKANA.fullmatch(before + written[0]) or KATAKANA.fullmatch(written[-1] + after)
+            follows = words[end].surface if end < len(words) else ""
+            doubt = doubt or bool(piece) or bool(KANJI.fullmatch(follows)) and follows not in ENDINGS
             if len(written) > 1 and not piece:
                 found.append({"type": "name", "answer": list(dict.fromkeys([written, kana.translate(HIRAGANA), kana]))})
         at = max(end, at + 1)
-    return found
+    if len(found) == 1 and found[0]["type"] == "name" and FOREIGN.search(sentence.replace(found[0]["answer"][0], "")):
+        doubt = True
+    return [] if sure and doubt else found
 
 
 def fits(sentence, ms) -> bool:
@@ -190,8 +202,8 @@ def chosen(groups, talks, facts, clips) -> dict:
 
     - `e11`: `talks` conversations of TURNS clips of one group, questions and requests before other sentences, the
       groups with the most of them first;
-    - `facts`: `facts` rows with exactly one detail (`details`), which comes third, the types in turn while each
-      has rows;
+    - `facts`: `facts` rows with exactly one detail, of which `details` is sure, which comes third, the types in
+      turn while each has rows;
     - `cer`: `clips` rows.
 
     No clip is taken twice. `facts` and `cer` have at most MOST rows of a group, the first of every group before
@@ -214,7 +226,7 @@ def chosen(groups, talks, facts, clips) -> dict:
         return [one for turn in rounds for one in turn]
 
     free = [(number, row) for number, rows in enumerate(groups) for row in rows]
-    told = [(number, row, *found) for number, row in free if len(found := details(row["sentence"])) == 1]
+    told = [(number, row, *found) for number, row in free if len(found := details(row["sentence"], True)) == 1]
     kinds = [spread(one for one in told if one[2]["type"] == kind) for kind in KINDS]
     asked, seen = [], Counter()
     for one in chain.from_iterable(zip_longest(*kinds)):

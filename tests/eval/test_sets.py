@@ -158,7 +158,8 @@ def test_a_reply_is_right_when_it_has_one_spelling_in_kanji_or_in_digits_of_any_
 def test_a_numeral_is_not_matched_inside_a_longer_number():
     assert not sets.right("二十メートルくらいでした", ["二メートル", "2メートル", "二", "2"])
     assert not sets.right("十九時です", ["九時", "9時"]) and not sets.right("12個", ["2"])
-    assert sets.right("二メートルです", ["二"]) and sets.right("九時〇〇分です", ["九時"]) and sets.right("3日目", ["3"])
+    assert sets.right("二メートルです", ["二"]) and sets.right("九時〇〇分です", ["九時"])
+    assert sets.right("3日目", ["3"])
 
 
 def test_digits_with_a_kanji_unit_and_thousands_commas_are_one_number():

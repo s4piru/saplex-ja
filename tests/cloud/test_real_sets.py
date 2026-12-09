@@ -314,3 +314,33 @@ def test_a_stored_set_is_read_back_with_its_wrong_and_its_too_short_clips(tmp_pa
         out.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
         out.writeframes(bytes(2 * 1600))
     assert real_sets.stored(folder) == {"items": 3, "clips": 3, "wrong": 2, "fast": 1}
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "日本語の誤りを指摘する",  # 日本 inside a word
+        "万年筆",  # a numeral inside a word
+        "十分理由のある",  # 十分 is enough
+        "二度と会い得ない",
+        "私の名前は鈴木詩万です",  # a given name that the dictionary does not have
+        "千葉県には東京ディズニーリゾートなどの観光地があります",  # a second name in katakana
+        "ピットマンはニュージャージー州の自治区形式で管理されている。",
+    ],
+)
+def test_a_detail_in_doubt_is_kept_only_when_the_details_need_not_be_sure(sentence):
+    assert real_sets.details(sentence) != [] and real_sets.details(sentence, True) == []
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    ["千葉県に住んでいます。", "大野さん、警戒していますね。", "日本全体は温帯に属する", "気温が二度下がった。"]
+    + ["九時十分に出発します。", "りんごを七個買いました。"],
+)
+def test_a_sure_detail_is_the_same_either_way(sentence):
+    assert real_sets.details(sentence, True) == real_sets.details(sentence) != []
+
+
+def test_a_fact_item_takes_no_detail_in_doubt():
+    picked = real_sets.chosen([rows("a", ["日本語の誤りを指摘する", "大阪は遠い。"])], talks=0, facts=5, clips=0)
+    assert [row["sentence"] for _, row, _ in picked["facts"]] == ["大阪は遠い。"]
