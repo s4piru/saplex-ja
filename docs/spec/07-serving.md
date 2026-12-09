@@ -243,9 +243,11 @@ layers in the place of the LoRA wrappers, and `Head` keeps a cache (2,048 tokens
 compiled token step on it. Its work is cut into slices that a job names before doing each: `mel` (the features of
 one window, on the host), `hear` (one 8 s window of the ear), `read` and `part` (12 layers over a piece of
 prompt), `step` (one token). `fill(job, kind, due, costs)` runs slices on the mouth's GPU thread and starts one
-only if its budget ends before `due` (`budgets`: 1.25 times the 99th percentile measured; `Beside` measures them
-at `open` and again from the slices of every conversation). A slice that takes longer than its budget delays the
-next step by the excess. A slice that raises ends the head for the conversation, logged; the mouth goes on.
+only if its budget ends before `due` (`budgets`: 1.25 times the 99th percentile measured). `Beside.warm`
+measures them once, at `open`, on 50 turns of noise, behind one pass over every length that the rest of a turn
+can have (a length that is new is slow once); they stay as they are, so a slice that is slow in a conversation
+delays the next step by the excess and does not keep its kind from starting again. A slice that raises ends the
+head for the conversation, logged; the mouth goes on.
 
 - **When the head works.** `PaperJaEngine.rest(seconds)`, which the relay calls behind every step, gives the head
   the time until the next frame is due; `step` itself only tells it the frame and its level (`Beside.hear`).
@@ -267,13 +269,14 @@ next step by the excess. A slice that raises ends the head for the conversation,
   has ended, and a loud frame opens the next turn. The mouth is fed only if it has delegated, the script is of
   the whole turn and the turn has ended: script-start, the tokens as they are written, and confirmed only behind
   the last token of a whole script. A script that the next turn overtakes is never confirmed; the delegation
-  goes over to that turn. Behind 50 frames (`LATE`, 4 s) of waiting the delegation is given up. The mouth is
-  never held: with no script it goes on by itself.
+  goes over to that turn. Behind 100 frames (`LATE`, 8 s: a whole script at a position every other frame) of
+  waiting the delegation is given up. The mouth is never held: with no script it goes on by itself.
 - **The feed.** A position of the script is text between two frames, as the prompt is read: the token's own
   embedding through the mouth's layers into the mouth's cache, no user frame, nothing sampled, the talker not
-  stepped (`position`: the mouth's tree with its LoRA and the token's 8 routed experts, a compiled graph of its
-  own; the mouth's own graph computes all 128 experts and takes 31 ms). As many positions are fed between two
-  steps as fit their budget. A script takes at most 42 positions (`MOST` 40 tokens and the two markers); the
+  stepped (`position`: a twin of the mouth's tree with the token's 8 routed experts and each LoRA merged into
+  its projection, 1.8 GB of weights that are made again when `start` swaps the trained parts, and a compiled
+  graph of its own; the mouth's own graph computes all 128 experts and each LoRA beside its layer, 31 ms a
+  position). As many positions are fed between two steps as fit their budget. A script takes at most 42 positions (`MOST` 40 tokens and the two markers); the
   conversation's frames are counted without them, and a script is not begun when the cache has no room for it.
 
 Measured (`docs/reports/M7-A6-co-location.md`, `docs/reports/M7-D1-head.md`), not guaranteed by the rule: MEASURED

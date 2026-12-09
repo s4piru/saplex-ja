@@ -143,15 +143,17 @@ def same_position(engine) -> dict:
 
 def main(out, questions, e11, facts, persona, deadline):
     """The engine as it is served, with its head, holds the conversations of every row of the result, and `out`
-    gets `result.json` after each: `worst` (the cache of the head full, first: the most memory); for every length
-    of LENGTHS, turns of the dev set `e11` with the head hearing the turn while it is spoken (`prefill`) and
-    without (`late`); `facts/...` (the dev set `facts`: a fact of an earlier turn, asked for in a turn that is
-    delegated); `off` and `unasked` (the conversations of task M7-A5 over the audio files of `questions`, without
-    the head and with a head that is never asked: what the mouth leaves must be what it left then). A row that
-    fails has `error` and the next one runs; one that would pass `deadline` is left out."""
+    gets `result.json` after each. The conversations of task M7-A5 over the audio files of `questions`: `alone`
+    (before the head is built: what they left then, `differs_stored`), `off` and `unasked` (without the head and
+    with a head that is never asked: what `alone` left, `differs`), and `off/after`, behind `worst`: delegated
+    turns that fill the cache of the head, the most memory. Then, for every length of LENGTHS, turns of the dev
+    set `e11` with the head hearing the turn while it is spoken (`prefill`) and without (`late`), and `facts/...`
+    (the dev set `facts`: a fact of an earlier turn, asked for in a turn that is delegated). A row that fails
+    has `error` and the next one runs; one that would pass `deadline` is left out."""
     import replay
 
     from saplex.eval import run
+    from saplex.serve.engines import head as heads
     from saplex.serve.engines.paper_ja import served
 
     out, result = Path(out), {"rows": {}}
@@ -159,9 +161,25 @@ def main(out, questions, e11, facts, persona, deadline):
     talks = [[clip["pcm"] for clip in item["clips"]] for item in sets.load(sets.find(e11))["items"]]
     engine = served(replay.LIVE, head=persona)
     began = time.perf_counter()
-    engine.open()
-    core, beside = engine._engine, engine.beside
-    result |= {"open_s": round(time.perf_counter() - began, 1), "memory": core.run(colocate.memory)}
+    build, heads.beside = heads.beside, lambda engine, persona: (None, None)  # the head: behind the first row
+    try:
+        engine.open()
+    finally:
+        heads.beside = build
+    core, opened = engine._engine, time.perf_counter() - began
+    # The conversations of task M7-A5, as `colocate.main` holds them: first the mouth alone.
+    items = run.heard_items(questions, 3, profile_step.TURNS)
+    heard = [profile_step.timeline(item["clips"], colocate.STORED_S) for item in items]
+    alone, numbered = colocate.held(engine, heard)
+    stored = Path(colocate.STORED)
+    if stored.exists():
+        numbered["differs_stored"] = profile_step.differences(json.loads(stored.read_text(encoding="utf-8")), alone)
+    result["rows"]["alone"] = numbered
+    save()
+    began = time.perf_counter()
+    engine.beside, engine._merge = core.run(build, engine, persona)
+    beside = engine.beside
+    result |= {"open_s": round(opened + time.perf_counter() - began, 1), "memory": core.run(colocate.memory)}
     result |= {"prefix": beside.head.prefix, "graph": beside.head.graph is not None}
     markers = [script.DELEGATE, script.SCRIPT, script.CONFIRMED]
     result["markers"] = japanese.tokenizer().convert_ids_to_tokens(markers)  # as the decision names them
@@ -216,7 +234,9 @@ def main(out, questions, e11, facts, persona, deadline):
         result["position"] = core.run(same_position, engine)
     except Exception as error:
         result["position"] = {"error": f"{type(error).__name__}: {error}"[:600]}
-    # The most memory first: the longest turns behind a full cache of the head, while the mouth holds its own.
+    row("off", heard, head=False, wanted=alone)
+    row("unasked", heard, wanted=alone)
+    # The most memory: the longest turns behind a full cache of the head, while the mouth holds its own.
     clips = [clip for talk in talks for clip in talk]
     worst = [joined(clips, seconds + 1)[: int(seconds * RATE)] for seconds in WORST]
     pcm, ends = laid(worst)
@@ -226,6 +246,7 @@ def main(out, questions, e11, facts, persona, deadline):
         result["stopped"] = f"{free} GB are free on the device behind the worst case"
         save()
         return engine.close()
+    row("off/after", heard, head=False, wanted=alone)
     kept, pools = {}, iter(talks)
     for seconds in LENGTHS:
         turns = [joined(next(pools) + next(pools), seconds) for _ in range(TURNS)]  # of two conversations each
@@ -250,13 +271,6 @@ def main(out, questions, e11, facts, persona, deadline):
             check = item["checks"][0]
             noted = {"id": item["id"], "type": check["type"], "right": sets.right(one["text"], check["answer"])}
             result["rows"][f"facts/{distance}"].setdefault("items", []).append(noted)
-    # The conversations of task M7-A5, as `colocate.main` holds them.
-    stored = Path(colocate.STORED)
-    items = run.heard_items(questions, 3, profile_step.TURNS)
-    heard = [profile_step.timeline(item["clips"], colocate.STORED_S) for item in items]
-    wanted = json.loads(stored.read_text(encoding="utf-8")) if stored.exists() else None
-    row("off", heard, head=False, wanted=wanted)
-    row("unasked", heard, wanted=wanted)
     result["delegated"] = numbers(every) if every else None
     save()
     engine.close()
