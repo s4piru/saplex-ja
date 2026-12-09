@@ -4,6 +4,10 @@ Quantities, sources and rationale: `design-plan.md` section 5. This file fixes s
 
 ## Records
 
+**Keep the user's audio (plan v2, B5).** Every data build keeps the user's side as the codec heard it, so that an ear
+reading audio (16 kHz wave or log-mel) trains without new synthesis: `audio.flac` per record (24 kHz, channel 0; also
+Basis records), or 16 kHz `audio.flac` per folder cut by `ends * 1280` (J-CHAT windows, fresh questions).
+
 ```python
 @dataclass
 class Utterance:
@@ -173,6 +177,9 @@ that is dropped after the filter (for its reading) does not count against the tw
 - **Backchannel bank**: `configs/backchannels.json`, `{role: {item: [clip, ...]}}` with the clips that the
   recognizer heard as written: 20 items for the agent, 15 for the users.
 - `scripts/tts_bakeoff.py::bank` makes all of them in one run (`saplex.cloud.voice_bank`); nobody listened.
+- **GPU memory** (`tts_bakeoff.synthesize`, `recognize`): the largest batch runs first; a TTS batch whose clips times
+  frame limit pass `FRAMES` (6,000), or any batch that runs out of GPU memory, is made in halves, each with the seed of
+  its own first row. A synthesis or recognition job started again goes on from what it saved and pays nothing twice.
 
 ## Alignment and token onsets
 
@@ -460,6 +467,8 @@ The 1b of M4-03 learned its 8,952 questions by heart. Its data now is built by `
   speakers lands in one split) of at most 2,000 utterances below
   `M7-B4/<run>/`: `train.npz`, `train.json`, `answers.json` as `teach` writes them, and `meta.json` (id, text, source,
   kind, voice, chain, details, pair, frame, topic, split, use). Stage 1b names the folders in `--data`.
+  The waves the codec took are kept at 16 kHz as `saplex-data:/fresh/M7-B4/<run>/<folder>/audio.flac` (private:
+  recorded turns are real speech); utterance i is samples `ends[i-1]*1280` to `ends[i]*1280` (`fresh.user_audio`).
 
 ## Manifest and rights register
 

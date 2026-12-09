@@ -74,3 +74,13 @@ with 8, about 9 h. Not tried: a larger TTS batch.
 | Speech cost | 1.48 s speech + 0.5 s recognizer a clip on an L4: about $0.58 per 1,000 clips (was about $1.4) |
 | Downloads | fetched clips stay on the private volume (`user-side/<run>`); `--clips <run>` builds from them with no download |
 | Number gate (recheck) | 1 of 607 gate-passing clips of the four pilots stated another number (17箱 heard as 77箱); with `fresh.heard` `regate` keeps 193 of 194 clips of pilot 20261209T054946Z |
+
+## Synthesis out of memory (build `20261209T083652Z`, died 11:55Z)
+
+| Item | Value |
+|---|---|
+| Cause | `tts.clone` batch 24 of the longest questions: the codec decoder asked 2.0-2.4 GiB with 15-16 GiB allocated and 3-6 GiB held unused |
+| Measured (L4, both checkpoints, clips of 310 frames; 5 min, about $0.10) | 6: 10.75 GiB, 12: 13.66, 24: 19.47, 32: out of memory; 7.84 GiB + 1.6 MiB a clip and frame |
+| Synthetic questions (morae) | median 64, p90 91, max 139 (frame limit 225, 309, 459) |
+| Fix | largest batch first; split at clips x limit > 6,000 (worst about 17.2 GiB) or on out of memory; `expandable_segments`; a job started again goes on from `synthesis.json` / `recognition.json` |
+| Mimi (pack) | streams 10 s calls of 16 waves: memory does not grow with length; no change |

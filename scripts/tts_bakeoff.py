@@ -105,6 +105,7 @@ def image(*packages):
         .uv_pip_install(*packages, "fugashi>=1.3", "unidic-lite>=1.0.8")
         .env(
             {"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK, "SAPLEX_SOURCE": SOURCE}
+            | {"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}  # less memory held unused between batches
         )  # no job asks the hub for anything
         # This file too: scripts/user_side.py includes the app, and its jobs then import it by name.
         .add_local_python_source("saplex", "replay", "tts_bakeoff")
@@ -131,11 +132,20 @@ HOST = {
 }
 
 
+def resumed(marker, saved):
+    """None for a first start of a job (it takes the attempt `marker`); for a later one, what the earlier start
+    left in `saved` ({} if nothing), so that the job goes on from there and pays for nothing twice."""
+    if not marker.exists():
+        volume.claim(marker, runs.commit)
+        return None
+    return json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else {}
+
+
 @app.function(image=tts_image, **HOST)
 def synthesize_job(run_id: str, deadline: float, voices: list, cells: list, batch: int) -> dict:
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    volume.claim(out / "attempt-synthesize", runs.commit)
+    earlier = resumed(out / "attempt-synthesize", out / "synthesis.json")
     volume.check_deadline(deadline)
     tts_bakeoff.verify("/root/locks/models.json", (tts_bakeoff.DESIGN, tts_bakeoff.BASE))
     verified = time.time()
@@ -148,7 +158,8 @@ def synthesize_job(run_id: str, deadline: float, voices: list, cells: list, batc
         (out / "synthesis.json").write_text(json.dumps(result), encoding="utf-8")
         return result
 
-    result = save(tts_bakeoff.synthesize(out, deadline, design, base, voices, cells, batch, replay.write_wav, save))
+    result = tts_bakeoff.synthesize(out, deadline, design, base, voices, cells, batch, replay.write_wav, save, earlier)
+    result = save(result)
     runs.commit()
     return result
 
@@ -157,7 +168,8 @@ def synthesize_job(run_id: str, deadline: float, voices: list, cells: list, batc
 def recognize_job(run_id: str, attempt: str, deadline: float, clips: list, batch: int) -> dict:
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    volume.claim(out / f"attempt-recognize-{attempt}", runs.commit)
+    if done := resumed(out / f"attempt-recognize-{attempt}", out / "recognition.json"):
+        return done  # an earlier start heard every clip
     volume.check_deadline(deadline)
     tts_bakeoff.verify("/root/locks/models.json", (tts_bakeoff.ASR, tts_bakeoff.ALIGNER))
     verified = time.time()

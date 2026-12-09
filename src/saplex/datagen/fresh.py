@@ -7,7 +7,8 @@ or through a chain of `saplex.datagen.augment`, or the sentence of a recorded cl
 (`saplex.cloud.real_sets.details`). Its answer is what the frozen thinker writes to its text, and is kept only if it
 repeats every detail (`saplex.eval.sets.right`). A folder of a shard has the files that `teach` writes
 (`train.npz`, `train.json`, `answers.json`) and `meta.json`: for each utterance its id, text, source, kind (`plain`,
-`processed`, `real`), voice, chain, details, pair and split.
+`processed`, `real`), voice, chain, details, pair and split. The waves the codec took are kept at 16 kHz in
+`audio.flac` of the same folder name on the private data volume (`user_audio`).
 """
 
 import json
@@ -27,6 +28,7 @@ KINDS = ("plain", "processed", "real")
 NUMERALS = "〇一二三四五六七八九十百千万"
 LEAST = 8  # characters around the key of a frame, as in the frames of fact test v2
 PAD = 0.3  # s of silence before and behind an utterance, so that the chain has room around the speech
+USER_RATE = 16000  # Hz of the user's audio kept beside the codes (`user_audio`)
 
 
 def marks(facts, real=(), extra=()) -> dict:
@@ -211,6 +213,12 @@ def write_folder(folder, codes, rows, answers) -> None:
     (folder / "train.json").write_text(json.dumps([row["text"] for row in rows], ensure_ascii=False), encoding="utf-8")
     (folder / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
     (folder / "meta.json").write_text(json.dumps([meta_of(row) for row in rows], ensure_ascii=False), encoding="utf-8")
+
+
+def user_audio(waves) -> np.ndarray:
+    """The utterances `waves` (at RATE, whole frames, as `utterance` gives them) at USER_RATE, one after the other:
+    utterance i is samples `ends[i - 1] * 1280` to `ends[i] * 1280` of it, `ends` those of `train.npz`."""
+    return np.concatenate([augment.resampled(w, len(w) * USER_RATE // RATE) for w in waves]).astype(np.float32)
 
 
 def utterance(wave, speech, kind, seed, cfg) -> tuple[np.ndarray, list[dict]]:

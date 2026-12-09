@@ -222,9 +222,9 @@ def test_synthesize_writes_a_reference_for_every_voice_and_the_clips_in_batches(
     result = tts_bakeoff.synthesize(
         tmp_path, time.time() + 60, design, base, VOICES, CELLS, 2, lambda path, wav: written.update({path: wav}), save
     )
-    assert saved == [(4, 1, 4, None), (5, 2, 4, None), (6, 3, 4, None), (8, 4, 4, None)]
+    assert saved == [(4, 1, 4, None), (6, 2, 4, None), (7, 3, 4, None), (8, 4, 4, None)]  # the largest batch first
     files = ["reference/af1/reference.wav", "reference/uf1/reference.wav", "icl/af1/r1.wav", "icl/af1/r2.wav"]
-    files += ["icl/af1/r3.wav", "xvec/af1/r1.wav", "user/uf1/r1.wav", "user/uf1/r2.wav"]
+    files += ["user/uf1/r1.wav", "user/uf1/r2.wav", "icl/af1/r3.wav", "xvec/af1/r1.wav"]
     clips = result["clips"]
     assert [clip["file"] for clip in clips] == files and list(written) == [tmp_path / name for name in files]
     assert all((tmp_path / name).parent.is_dir() for name in files)
@@ -234,27 +234,28 @@ def test_synthesize_writes_a_reference_for_every_voice_and_the_clips_in_batches(
     reference = 40 * tts.FRAME
     assert base.prompts == [
         (reference, VOICES[0]["text"], False),
-        (reference, None, True),
         (reference, VOICES[1]["text"], False),
+        (reference, None, True),
     ]
-    # Batches of two, each with the limit of its longest row; the last call makes the first batch again.
+    # Batches of two, each with the limit of its longest row, the largest (clips times limit) first and a batch's
+    # seed from its first row whatever the order; the last call makes the first batch again.
     assert base.calls == [
+        (["icl"], ["はい。", "いいえ。"], 34),
         (["icl"], ["はい。", "いいえ。"], 34),
         (["icl"], ["そうですね。"], 40),
         (["xvec"], ["はい。"], 31),
         (["icl"], ["はい。", "いいえ。"], 34),
-        (["icl"], ["はい。", "いいえ。"], 34),
     ]
-    assert seeds == [0, 4, 1000, 1002, 1000, 2000, 1000]
-    assert [clip["seed"] for clip in clips] == [0, 4, 1000, 1000, 1002, 1000, 2000, 2000]
+    assert seeds == [0, 4, 1000, 2000, 1002, 1000, 1000]
+    assert [clip["seed"] for clip in clips] == [0, 4, 1000, 1000, 2000, 2000, 1002, 1000]
     assert [(clip["cell"], clip["voice"], clip["row"]) for clip in clips[1:4]] == [
         ("reference", "uf1", "reference"),
         ("icl", "af1", "r1"),
         ("icl", "af1", "r2"),
     ]
-    assert [clip["samples"] // tts.FRAME for clip in clips] == [40, 40, 9, 12, 40, 9, 9, 12]
-    assert [clip["capped"] for clip in clips] == [False] * 4 + [True] + [False] * 3  # r3 ran to its 40 frames
-    assert [clip["rows"] for clip in clips] == [1, 1, 2, 2, 1, 1, 2, 2]
+    assert [clip["samples"] // tts.FRAME for clip in clips] == [40, 40, 9, 12, 9, 12, 40, 9]
+    assert [clip["capped"] for clip in clips] == [False] * 6 + [True, False]  # r3 ran to its 40 frames
+    assert [clip["rows"] for clip in clips] == [1, 1, 2, 2, 2, 2, 1, 1]
     assert all(clip["seconds"] >= 0 for clip in clips)
     # The vector of a reference is (1, 0) and that of a clip (1, 1): the cosine is 1 and 0.7071.
     assert [round(clip["similarity"], 4) for clip in clips] == [1.0, 1.0] + [0.7071] * 6
@@ -346,11 +347,11 @@ def clip(cell, voice, row, frames, **more):
 def test_asked_gives_the_text_that_the_tts_got_and_leaves_out_a_clip_under_half_a_second():
     clips = [clip("icl", "af1", "h001", 30), clip("kana", "af1", "h001", 28), clip("reference", "uf1", "reference", 40)]
     clips += [clip("seed2", "af1", "h001", 6), clip("icl", "af1", "p001", 7)]  # 0.48 s and 0.56 s
-    assert tts_bakeoff.asked(ROWS, clips) == [
-        {"file": "icl/af1/p001.wav", "text": BY_ID["p001"]["display"]},
-        {"file": "kana/af1/h001.wav", "text": "鉛筆をさんぼんください。"},
-        {"file": "icl/af1/h001.wav", "text": "鉛筆を三本ください。"},
+    assert tts_bakeoff.asked(ROWS, clips) == [  # the longest first: a batch that does not fit shows at once
         {"file": "reference/uf1/reference.wav", "text": tts_bakeoff.REFERENCE["u"]},
+        {"file": "icl/af1/h001.wav", "text": "鉛筆を三本ください。"},
+        {"file": "kana/af1/h001.wav", "text": "鉛筆をさんぼんください。"},
+        {"file": "icl/af1/p001.wav", "text": BY_ID["p001"]["display"]},
     ]
 
 
@@ -659,21 +660,24 @@ def test_the_two_jobs_leave_the_clips_and_what_they_return_on_the_volume(script,
     out = mount / "M1-03" / "run2"
     assert json.loads((out / "synthesis.json").read_text(encoding="utf-8")) == made
     assert len(script.replay.read_wav(out / "icl/af1/r2.wav")) == 12 * tts.FRAME  # mono PCM16 at 24 kHz
-    with pytest.raises(RuntimeError, match="attempted before"):
-        script.synthesize_job.local("run2", time.time() + 60, VOICES, CELLS, 2)
+    calls = len(base.calls)  # a later start of a finished job makes no batch again: it takes the saved clips
+    again = script.synthesize_job.local("run2", time.time() + 60, VOICES, CELLS, 2)
+    assert len(base.calls) == calls and again["clips"][2:] == made["clips"][2:]  # the references are made again
+    assert again["batches"] == [4, 4] and again["repeat"] is None
 
     ears = Ears({9: "はい。", 12: "いいえ。"})
     where = {"gpu": "cpu", "versions": {"qwen-asr": "0.0.6"}}
     monkeypatch.setattr(script.tts_bakeoff, "load_ears", lambda: (ears, ears, where))
     clips = [{"file": "icl/af1/r2.wav", "text": "いいえ。"}, {"file": "user/uf1/r1.wav", "text": "はい。"}]
     heard = script.recognize_job.local("run2", "first", time.time() + 60, clips, 2)
-    assert locked[1] == ("/root/locks/models.json", (tts_bakeoff.ASR, tts_bakeoff.ALIGNER))
+    assert locked[-1] == ("/root/locks/models.json", (tts_bakeoff.ASR, tts_bakeoff.ALIGNER))
     assert heard["run"] == "run2" and heard | where == heard
     assert set(heard["seconds"]) == {"verify", "load", "rows", "job"}
     assert [row["heard"] for row in heard["rows"]] == ["いいえ。", "はい。"] and ears.calls[0][1] == [12, 9]
     assert json.loads((out / "recognition.json").read_text(encoding="utf-8")) == heard
-    with pytest.raises(RuntimeError, match="attempted before"):  # the provider starts the same input again
-        script.recognize_job.local("run2", "first", time.time() + 60, clips, 2)
+    heard_calls = len(ears.calls)  # the provider starts the same input again: the saved result, no new hearing
+    assert script.recognize_job.local("run2", "first", time.time() + 60, clips, 2) == heard
+    assert len(ears.calls) == heard_calls
     assert script.recognize_job.local("run2", "second", time.time() + 60, clips, 2)["rows"] == heard["rows"]
     with pytest.raises(TimeoutError):
         script.recognize_job.local("run2", "third", time.time() - 1, clips, 2)
@@ -691,8 +695,16 @@ def test_the_two_jobs_leave_the_clips_and_what_they_return_on_the_volume(script,
     with pytest.raises(RuntimeError, match="taken away"):
         script.synthesize_job.local("run3", time.time() + 60, VOICES, CELLS, 2)
     kept = json.loads((mount / "M1-03" / "run3" / "synthesis.json").read_text(encoding="utf-8"))
-    assert (kept["run"], kept["batches"], kept["repeat"], len(kept["clips"])) == ("run3", [2, 4], None, 5)
+    assert (kept["run"], kept["batches"], kept["repeat"], len(kept["clips"])) == ("run3", [2, 4], None, 6)
     assert set(kept["seconds"]) == {"verify", "load", "job"} and kept | WHERE == kept
+    # Its next start makes only the two batches left (and the first of them once more for `repeat`).
+    monkeypatch.setattr(tts, "clone", clone)
+    calls = len(base.calls)
+    done = script.synthesize_job.local("run3", time.time() + 60, VOICES, CELLS, 2)
+    assert len(base.calls) - calls == 3 and done["batches"] == [4, 4] and done["repeat"] is True
+    assert done["clips"][2:6] == kept["clips"][2:] and sorted(c["file"] for c in done["clips"]) == sorted(
+        c["file"] for c in made["clips"]
+    )
 
 
 class Job:
@@ -772,3 +784,46 @@ def test_measure_and_tables_read_what_the_jobs_left_on_the_volume(script, tmp_pa
     assert measured[0] == f"recognition of run {made['run']}, attempt {attempt}: function call fc-1"
     script.tables.info.raw_f(run="run9")
     assert capsys.readouterr().out.splitlines() == measured[1:] and len(job.asked) == 2  # no job is started
+
+
+@pytest.mark.torch
+def test_a_batch_out_of_gpu_memory_is_made_in_halves_each_with_the_seed_of_its_first_row(tmp_path, seeds):
+    import torch
+
+    class Small(Base):  # runs out of memory above two clips at a time
+        def generate_voice_clone(self, text, **rest):
+            if len(text) > 1:
+                self.calls.append(("out of memory", len(text)))
+                raise torch.OutOfMemoryError("CUDA out of memory")
+            return super().generate_voice_clone(text, **rest)
+
+    base, saved = Small(), []
+    cells = [{"name": "icl", "voice": "af1", "icl": True, "seed": 1, "rows": [R1, R2, R3]}]
+    result = tts_bakeoff.synthesize(
+        tmp_path, time.time() + 60, Design(), base, VOICES[:1], cells, 3, lambda *_: None, saved.append
+    )
+    clips = result["clips"][1:]
+    assert [clip["row"] for clip in clips] == ["r1", "r2", "r3"]
+    assert [clip["seed"] for clip in clips] == [1000, 1001, 1002]  # 3 -> 2 + 1 -> 1 + 1 + 1
+    assert [clip["rows"] for clip in clips] == [1, 1, 1]
+    assert [clip["samples"] // tts.FRAME for clip in clips] == [9, 12, 18]
+    assert [call[2] for call in base.calls if call[0] != "out of memory"][:3] == [31, 34, 40]  # each its own limit
+    assert result["batches"] == [1, 1] and len(saved) == 1 and result["repeat"] is True
+    assert seeds == [0] + [1000, 1000, 1000, 1001, 1002] * 2  # the same pieces again for `repeat`
+    # a clip that does not fit alone fails the job
+    tiny = Small()
+    tiny.generate_voice_clone = lambda text, **rest: Small.generate_voice_clone(tiny, text * 2, **rest)
+    with pytest.raises(torch.OutOfMemoryError):
+        tts_bakeoff.synthesize(tmp_path, time.time() + 60, Design(), tiny, VOICES[:1], cells, 3, *[lambda *_: None] * 2)
+
+
+def test_a_batch_over_the_frame_budget_is_made_in_halves_before_it_runs(tmp_path, seeds, monkeypatch):
+    monkeypatch.setattr(tts_bakeoff, "FRAMES", 2 * 34)  # r1 + r2 (limit 34) fit, r1 + r2 + r3 (limit 40) do not
+    base = Base()
+    cells = [{"name": "icl", "voice": "af1", "icl": True, "seed": 1, "rows": [R1, R2, R3]}]
+    result = tts_bakeoff.synthesize(
+        tmp_path, time.time() + 60, Design(), base, VOICES[:1], cells, 3, *[lambda *_: None] * 2
+    )
+    assert [(len(texts), frames) for _, texts, frames in base.calls] == [(2, 34), (1, 40)] * 2
+    assert [clip["seed"] for clip in result["clips"][1:]] == [1000, 1000, 1002]
+    assert [clip["rows"] for clip in result["clips"][1:]] == [2, 2, 1]

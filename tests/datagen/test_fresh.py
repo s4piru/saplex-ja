@@ -184,3 +184,15 @@ def test_a_resumed_run_names_the_uses_spoken_in_another_voice():
     said = {"q000001-0": {"run": "x", "file": "line/u094/q000001-0.wav"}}
     assert fresh.strangers([{"id": "q000001-0", "voice": "u010"}], said) == ["q000001-0"]
     assert fresh.strangers([{"id": "q000001-0", "voice": "u094"}], said) == []
+
+
+def test_the_users_audio_is_kept_at_16_khz_and_cut_by_the_ends_of_the_codes():
+    seconds = np.arange(3 * SAMPLES) / RATE
+    waves = [np.sin(2 * np.pi * 450 * seconds[: n * SAMPLES]).astype(np.float32) for n in (3, 1, 2)]  # whole cycles
+    kept = fresh.user_audio(waves)
+    ends = np.cumsum([len(w) // SAMPLES for w in waves]) * 1280  # the `ends` of train.npz, in samples at 16 kHz
+    assert kept.dtype == np.float32 and len(kept) == ends[-1]
+    for start, end in zip([0, *ends[:-1]], ends, strict=True):
+        tone = np.sin(2 * np.pi * 450 * np.arange(end - start) / fresh.USER_RATE)
+        assert np.allclose(kept[start:end], tone, atol=1e-3)
+    assert np.array_equal(fresh.user_audio(waves), kept)  # the same waves give the same audio

@@ -242,6 +242,10 @@ def place_job(run_id: str) -> dict:
 @app.function(image=codec, **(HOST | {"gpu": "L4", "cpu": 4, "memory": 1024 * 32, "timeout": 1800}))
 def build_job(run_id: str, numbers: list) -> dict:
     """Step 4: the records of the conversations as a shard, below `records/<run id>/`."""
+    import io
+
+    import numpy as np
+    import soundfile
     from moshi.models import loaders
 
     out = Path(BASE, "work", run_id)
@@ -258,6 +262,11 @@ def build_job(run_id: str, numbers: list) -> dict:
         waves = encode.encode_many(mimi, [user, agent], "cuda")
         return waves[0], waves[1]
 
+    def pack(user, agent):
+        data = io.BytesIO()
+        soundfile.write(data, np.stack([user, agent], axis=1), encode.RATE, format="FLAC")
+        return data.getvalue()
+
     for number in numbers:
         tracks, by = conversation(number)
         heard = {}
@@ -265,7 +274,7 @@ def build_job(run_id: str, numbers: list) -> dict:
             n, who, start, end = name.split(":")
             if int(n) == number:
                 heard[int(who), (float(start), float(end))] = one
-        made, stats[number] = work.convert(number, tracks, by, heard, codes, SPEC, tokens, gen, set(held))
+        made, stats[number] = work.convert(number, tracks, by, heard, codes, pack, SPEC, tokens, gen, set(held))
         records += made
     heldout.check(voice for one in records for voice in (one["meta"].agent_voice, one["meta"].user_voice))
     folder = Path(BASE, "records", run_id)
