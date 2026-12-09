@@ -175,7 +175,7 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   the read-speech windows under `/data/read-windows/<corpus>` (`saplex.cloud.read_windows`), after
   `heldout.check_clips` on that root. The prompt of 1a is the model card's (`japanese.asr_prompt`), which the
   read-out of 1b uses too. The base of 1b's teacher has the B of every `lora.` key at zero and the ear as it is.
-- Stream batches (the streaming ear, decision 0107): with `streams` in the table `[student]` of the stage, seconds
+- Stream batches (the streaming ear, decision 0103): with `streams` in the table `[student]` of the stage, seconds
   (60 in 1a), every second micro-batch of an update is of streams. The example of a window is then a stream that
   starts with it (`chain`, drawn with the number of the window): 0 to 10 s of room tone at the level of the live
   profile, the window, and the windows that follow it in its source, each behind 0 to 10 s more of that tone; one to

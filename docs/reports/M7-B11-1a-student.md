@@ -3,7 +3,7 @@
 Run `M7-B11/20261209T181846Z` (H200): the ear alone, the LoRA at zero, 1,000 updates of 16 at 5e-5 from step 0
 (`M7-B6/20261209T163937Z`). Data: 121 J-CHAT parts (188,306 windows, `sentences_rule` 2) and ReazonSpeech alone as
 read speech (19,645 windows; the Common Voice windows were not built yet), half of the draws each (`--shares
-read:reazonspeech=0.5`). **1b starts from the pack of 750 updates** (decision 0107). No human listened.
+read:reazonspeech=0.5`). **1b starts from the pack of 750 updates** (decision 0103). No human listened.
 
 ## Packs (`hear`, clips alone; less step 0 of run `M7-B6/20261209T164212Z` in points [95%]; rows under `hear/<pack>/`)
 | Pack | cv-dev (200) | less step 0 | capped at the reference length | jchat-dev (268, rule 2) | less step 0, by dialogue | capped | loss, its 250 updates |
