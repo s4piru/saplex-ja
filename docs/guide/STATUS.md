@@ -75,15 +75,15 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M6-07 | Debug recording and the numbers of a conversation | M6-06 | done | #145, PR #150 |
 | M6-08 | Conversation checks, end to end | M6-07 | done | #146, PR #151: levels 2 and 3 pass with the nudge; a real microphone is still untested |
 | M7-00 | Plan v2 in the repository | M6-08 | done | #152, PR #177 |
-| M7-A1 | Evaluation sets | M7-00 | todo | |
-| M7-A2 | Baselines | M7-A1 | todo | |
-| M7-A3 | A voice-diverse user side | M7-00 | todo | |
-| M7-A4 | Barge-in data | M7-00 | todo | |
-| M7-A5 | Mouth speed-up | M7-00 | todo | |
+| M7-A1 | Evaluation sets | M7-00 | doing | #153: synthetic and real-speech sets are being built |
+| M7-A2 | Baselines | M7-A1 | doing | #154, PR #181: the harness (plans, per-item rows, paired statistics) and a pilot; the baselines are still to run |
+| M7-A3 | A voice-diverse user side | M7-00 | doing | #155, PR #180: processing, recorded clips as user turns, the mix, a pilot; J-CHAT as a source is still to come |
+| M7-A4 | Barge-in data | M7-00 | done | #156, PR #182: 675 records with an overlap of 0.40 to 0.80 s (median 0.56 s), no new synthesis |
+| M7-A5 | Mouth speed-up | M7-00 | doing | #157 |
 | M7-A6 | Co-location of the head | M7-A5 | todo | |
-| M7-A7 | Gate 1: is the head worth it? | M7-A1 | todo | |
+| M7-A7 | Gate 1: is the head worth it? | M7-A1 | doing | #159, PR #179: the native-mode runner and a pilot; the gate waits for the real-speech sets |
 | M7-A9 | Real conversations for timing and backchannels | M7-00 | todo | |
-| M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | todo | |
+| M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | doing | #161: fetch, windows and a pilot |
 | M7-B2 | Distill the ear from ear D | M7-B1 | todo | |
 | M7-B3 | Gate 2: how much J-CHAT | M7-B2 | todo | |
 | M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B3, M7-A3, M7-A2 | todo | |

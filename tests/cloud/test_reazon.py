@@ -15,6 +15,12 @@ def test_the_files_of_medium_are_the_first_archives_and_their_lines_of_the_table
     assert reazon.sentences(lines, 10, 2) == {"00a/b.flac": "はい", "00b/c.flac": "いいえ"}
 
 
+def test_an_archive_that_a_run_has_read_has_its_sentences_among_those_that_the_runs_kept():
+    lines = ["000/a.flac\tはい\n", "000/b.flac\t今日は晴れです。\n", "073/c.flac\tええ\n"]
+    lines += ["074/d.flac\tはい\n", "074/e.flac\t明日は雨です。\n", "074/f.flac\t\n"]
+    assert reazon.read(lines, {"はい", "今日は晴れです。", "ええ"}) == {0: [2, 2], 0x73: [1, 1], 0x74: [3, 1]}
+
+
 def test_the_clips_of_an_archive_are_the_files_of_the_table(tmp_path):
     with tarfile.open(tmp_path / "000.tar", "w") as tar:
         for name, content in (("./000/a.flac", b"aa"), ("000/b.flac", b"b"), ("000/c.flac", b"ccc")):

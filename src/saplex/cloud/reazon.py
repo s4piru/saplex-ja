@@ -18,6 +18,7 @@ BASE = (
 )
 TABLE = "all.tsv"  # a line for every clip of the corpus: its name `<archive>/<clip>.flac`, a tab, its sentence
 SHARDS = 116  # the archives `data/000.tar` to `data/073.tar` hold the clips of `medium`, about 1,000 hours
+HELD = ()  # archives kept for evaluation; none: training has read all of `medium` (docs/decisions/0075)
 TRIES = 6  # connections for one file: the copy cut the table short three times in a row
 
 
@@ -31,6 +32,19 @@ def sentences(lines, first, count) -> dict[str, str]:
     by the name of the clip."""
     wanted = {f"{number:03x}" for number in range(first, first + count)}
     return dict(line.rstrip("\n").split("\t") for line in lines if line[:3] in wanted)
+
+
+def read(lines, said) -> dict[int, list[int]]:
+    """For every archive in the lines `lines` of the table: its clips, and how many of them have a sentence in
+    `said`. With the sentences that the runs kept as `said`, an archive that a run has read has all its short clips
+    there, and any other archive the few whose sentence is said elsewhere too."""
+    found = {}
+    for line in lines:
+        name, _, sentence = line.rstrip("\n").partition("\t")
+        row = found.setdefault(int(name[:3], 16), [0, 0])
+        row[0] += 1
+        row[1] += sentence in said
+    return found
 
 
 def clips(archive, wanted):

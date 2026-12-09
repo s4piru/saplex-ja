@@ -1,7 +1,9 @@
 """Real records: the plan of the dialogues, their turns from the clips, and the records with a made-up codec."""
 
+import json
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -132,6 +134,20 @@ def test_a_reply_that_the_user_speaks_over_keeps_its_onsets_and_the_record_has_t
     kinds = ["user_turn", "agent_turn", "barge_in", "user_turn", "agent_turn"]
     assert [event["type"] for event in made["meta"].events] == kinds and made["meta"].heard_tokens == {"1": [1, 1]}
     assert not replay([int(y) for y in made["label"]], [int(x) for x in made["fed"]], SPEC)
+    # The overlap of one build: the table of the build has it, the records say so, and the default is as it was.
+    gen = {"audio": "M7-A4/run"}
+    assert records.overlapping(CFG, gen, None) == (CFG, gen) and records.overlapping(CFG, gen, None)[1] is gen
+    cfg, short = records.overlapping(CFG, gen, [0.3, 0.8])
+    assert cfg == CFG | {"barge_in": {"overlap_s": [0.3, 0.8]}} and CFG["barge_in"]["overlap_s"] == [0.8, 1.3]
+    assert short == {"audio": "M7-A4/run", "overlap_s": "0.3,0.8"} and gen == {"audio": "M7-A4/run"}
+    frames = {}  # from the one in which the user starts to the end of the agent's clip
+    for table, said_so in ((CFG, gen), (cfg, short)):
+        with stream() as step:
+            pack, names = lambda *pcm: b"", ("a000", "u000")  # noqa: E731
+            one = records.record("d4a-000000", said, 0, names, table, SPEC, step, pack, said_so, ("4a",))
+        over = one["meta"].events[2]
+        frames[one["meta"].gen.get("overlap_s")] = over["cut_f"] + 3 - over["user_f"]
+    assert 10 <= frames[None] <= 17 and 5 <= frames["0.3,0.8"] <= 10  # 0.8 to 1.3 s, and 0.3 to 0.8 s
 
 
 def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
@@ -314,7 +330,7 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     assert sorted(one["file"] for one in third.asked[1][3]) == sorted(passing)
     options, (run_id, _, deadline, asked, agent, by_row, words, spans, items, spent, stage, *bank) = fourth.asked
     assert (options["gpu"], run_id, agent, asked, stage) == ("L4", "run1", "a000", dialogues, ["3b"])
-    assert bank == [None, 1]  # no backchannels, every dialogue composed once
+    assert bank == [None, 1, None]  # no backchannels, every dialogue composed once, the overlap of the table
     assert set(by_row) == {row["id"] for row in rows} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" and by_row["0000-01"]["passes"]
     assert by_row["0000-02"]["file"] == "run2/line/u000/0000-02.wav" in words
@@ -345,6 +361,34 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
         assert [asked[2:4] for asked in later[0].asked[1::2]] == plans[1:]
         assert len(later[1].asked) == (4 if kept == 3 else 6) and len(later[2].asked) == (0 if kept == 3 else 2)
         assert fourth.asked[1][5:8] == (by_row, words, spans) and fourth.asked[1][9][0] == 250.0
+    # A command that ended, named with the runs of all its tries: no clip is made, and the last job has the overlap.
+    on_volume = {("run1", "alignment"): aligned}
+    for name, results in (("synthesis", said), ("recognition", listened)):
+        on_volume |= {(f"run{n}", name): result for n, result in enumerate(results, 1)}
+
+    def kept(run, name):
+        if (run, name) not in on_volume:
+            raise FileNotFoundError(name)
+        return on_volume[run, name]
+
+    for name, job in (("stored", kept), ("synthesize_job", None), ("recognize_job", None), ("second_job", None)):
+        monkeypatch.setattr(script, name, job)
+    fourth.asked.clear()
+    script.records.info.raw_f(scripts=str(tmp_path), stage="4a", resume="run1,run2,run3", overlap="0.3,0.8")
+    assert fourth.asked[1][0] == "run1" and fourth.asked[1][5:8] == (by_row, words, spans)
+    assert fourth.asked[1][10:] == (["4a"], None, 1, [0.3, 0.8])
+    monkeypatch.setattr(script, "SOURCE", "M4-01")  # the runs of another task: no clip of it is made again here
+    with pytest.raises(SystemExit, match="name the runs of all tries of the command of M4-01"):
+        script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2")
+
+
+def test_the_runs_that_resume_names_are_read_in_the_folder_of_their_task(monkeypatch):
+    script = pytest.importorskip("tts_bakeoff")
+    monkeypatch.setattr(script, "TASK", "M7-A4")
+    monkeypatch.setattr(script, "runs", SimpleNamespace(read_file=lambda path: [json.dumps(path).encode()]))
+    assert script.stored("run1", "synthesis") == "M7-A4/run1/synthesis.json"
+    monkeypatch.setattr(script, "SOURCE", "M4-01")
+    assert script.stored("run1", "synthesis") == "M4-01/run1/synthesis.json"
 
 
 def test_a_clip_that_a_run_did_not_reach_keeps_its_three_tries(tmp_path, monkeypatch):

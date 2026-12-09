@@ -1,0 +1,59 @@
+"""Tests of `scripts/build_real_sets.py` that need no provider: what the entry points start and print."""
+
+import json
+import time
+
+import pytest
+
+build_real_sets = pytest.importorskip("build_real_sets")  # needs the extra `cloud`, which make setup does not install
+
+
+class Job:  # in the place of a cloud function
+    def __init__(self, result):
+        self.result, self.spawned = result, []
+
+    def with_options(self, timeout):
+        self.timeout = timeout
+        return self
+
+    def spawn(self, *arguments):
+        self.spawned.append(arguments)
+        return self
+
+    def get(self):
+        return self.result
+
+
+def test_archives_prints_what_training_read_and_what_of_medium_is_left(monkeypatch, capsys):
+    # The runs kept nine clips of ten of the archives 0 to 115 but 7, and one of ten of archive 7 and of the others.
+    kept = {number: [10, 1 if number == 7 or number > 115 else 9] for number in range(120)}
+    trained = {"M4-03/c": ["1a", "20261205T215042Z,M4-03/a"], "M4-03/d": ["1b", "M4-03/b"], "M4-03/e": ["1a", "x"]}
+    job = Job({"folders": {"M4-03/a": 90, "M4-03/b": 5}, "trained": trained, "archives": kept})
+    monkeypatch.setattr(build_real_sets, "archives_job", job)
+    build_real_sets.archives.info.raw_f(tasks="M2-05,M4-03", minutes=5)
+    lines = capsys.readouterr().out.splitlines()
+    assert job.spawned == [(["M2-05", "M4-03"],)] and job.timeout == 300
+    assert lines[0] == "sentences of windows that the runs kept: {'M4-03/a': 90, 'M4-03/b': 5}"
+    assert lines[1] == "M4-03/c trained on 20261205T215042Z,M4-03/a"
+    assert lines[2] == f"120 archives, read: {[n for n in range(116) if n != 7]}"
+    assert lines[3] == "share of the clips whose sentence was kept: at least 0.900 in these, at most 0.100 in another"
+    assert lines[4] == "archives of `medium` that no run has read: [7]"
+
+
+def test_common_voice_starts_one_job_with_the_sizes_and_prints_its_numbers(monkeypatch, capsys):
+    job = Job({"run": "x", "sets": {"cer-common-voice-dev": {"items": 5}}, "seconds": 600.0})
+    monkeypatch.setattr(build_real_sets, "common_voice_job", job)
+    build_real_sets.common_voice.info.raw_f(talks=2, facts=6, clips=5, root="sets-pilot", minutes=40)
+    head, *body, last = capsys.readouterr().out.splitlines()
+    ((run_id, deadline, sizes, root),) = job.spawned
+    assert head == f"run {run_id}: at most $0.21 at list price" and job.timeout == 2400
+    assert sizes == {"talks": 2, "facts": 6, "clips": 5} and root == "sets-pilot"
+    assert time.time() + 2390 < deadline <= time.time() + 2400
+    assert json.loads("\n".join(body)) == job.result and last == "$0.05"
+
+
+def test_check_prints_what_the_sets_on_the_volume_hold(monkeypatch, capsys):
+    job = Job({"cer-common-voice-dev": {"items": 200, "clips": 200, "wrong": 0, "fast": 3}})
+    monkeypatch.setattr(build_real_sets, "stored_job", job)
+    build_real_sets.check.info.raw_f(root="sets")
+    assert json.loads(capsys.readouterr().out) == job.result and job.spawned == [("sets",)]

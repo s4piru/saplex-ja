@@ -13,8 +13,8 @@ count against the monthly cap of $840, which still holds for work outside the pl
 $671.38). Its jobs carry the tag of a task `M7-*`, and this line is the sum of the bill over those tags
 (`modal billing report --tag-names task`), updated with every row of an M7 task below.
 
-**Plan v2: spent so far $0.00 of $800, left $800.00** (read 2026-12-09 03:27Z; the first jobs of M7 are running
-and not billed yet).
+**Plan v2: spent so far $7.75 of $800, left $792.25** (read 2026-12-09 04:26Z; by tag: M7-A1 1.27, M7-A2 3.20,
+M7-A3 0.79, M7-A4 1.14, M7-A5 1.07, M7-A7 0.15, M7-B1 0.13; tasks still running are billed further).
 
 ## Rows by task
 
@@ -53,3 +53,7 @@ and not billed yet).
 | 2026-12-08 | M6-05 | Modal: two jobs of 50 conversations of one question through the served engine on one H200 with 8 cores and 128 GiB ($6.39 an hour), without and with the floor | 4 | 3.49 | they should have been one container |
 | 2026-12-08 | M6-06 | Modal: E11 on the same host, eight jobs of one container each: a pilot of 5 conversations, 10 in other voices and levels, 31 in recorded and synthetic voices, then the nudge on 8 and on 14 conversations, on 40 items of E1 and E3 and on 15 each of E4 and E5 | 8 | 11.63 | $3.63 over the plan, inside the $20 of the owner for M6-05 to M6-08 |
 | 2026-12-08 | M6-08 | Modal: the worker of the paper engine with a client and the page in headless Chromium in one container, on one H200 with 8 cores and 128 GiB ($6.39 an hour): a pilot of 5 conversations and a run of 18, recording on | 8 | 3.66 | |
+| 2026-12-09 | M7-A7 | Modal: the native-mode thinker over 12 made-up fact items and 6 sentences in Open JTalk on one H200 with 8 cores and 96 GiB ($6.14 an hour), run `M7-A7/20261209T033226Z` | 7 | 0.15 | the pilot of the runner; the gate run is still to come |
+| 2026-12-09 | M7-A3 | Modal: the pilot of the user side: 200 processed records on an L4 (`M7-A3/20261209T034208Z`), 96 recorded clips fetched, the thinker's replies on an H200 (`M7-A3/20261209T035016Z`), 90 single turns and 26 dialogues on L4s (`M7-A3/20261209T035429Z`) | 20 | 0.79 | the full build belongs to stages B4 and C |
+| 2026-12-09 | M7-A4 | Modal: the 675 barge-in records composed again on L4s from the clips of M4-01, four runs under `M7-A4/` | 5 | 1.14 | one job hung to its limit of 25 minutes (0.44) |
+| 2026-12-09 | M7-A2 | Modal: the harness on one H200 with 8 cores and 128 GiB ($6.39 an hour): a smoke run (`M7-A2/20261209T033430Z`) and the pilot of 12 runs (`M7-A2/20261209T034119Z`) | 30 | 3.20 | the baselines are still to run |
