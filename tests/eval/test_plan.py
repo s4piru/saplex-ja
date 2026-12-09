@@ -171,7 +171,7 @@ def test_a_plan_runs_stored_sets_one_after_the_other_in_one_open_engine(homes, t
     assert traces[3][2]["at"] == 18 + 13 and traces[3][2]["clip_frames"] == 10
 
 
-def test_a_plan_reads_everything_before_the_engine_is_opened_and_a_sealed_set_at_a_gate_alone(homes, tmp_path):
+def test_a_plan_reads_everything_before_the_engine_is_opened_and_a_sealed_set_at_a_gate_alone(homes, tmp_path, used):
     talk = [{"id": "c-0", "clips": [clip("c-0", turn) for turn in range(5)]}]
     name = stored(homes, "e11", talk, split="sealed")
     engine = Engine()
@@ -181,8 +181,10 @@ def test_a_plan_reads_everything_before_the_engine_is_opened_and_a_sealed_set_at
         plan.main(engine, [], [{"set": name}, {"set": "e11-other"}], tmp_path / "M7-A2" / "run", gate=3)
     assert engine.calls == []
     plan.main(engine, [], [{"set": name}], tmp_path / "M7-C4" / "20261220T000000Z", gate=3)
-    used = [json.loads(line) for line in (homes / name / "used.json").read_text(encoding="utf-8").splitlines()]
-    assert [(one["gate"], one["run"]) for one in used] == [(3, "M7-A2/run"), (3, "M7-C4/20261220T000000Z")]
+    rows = [json.loads(line) for line in used.read_text(encoding="utf-8").splitlines()]
+    assert [(one["gate"], one["run"]) for one in rows] == [
+        (3, "M7-C4/20261220T000000Z")
+    ]  # a plan that did not start used nothing
     assert engine.calls == ["open", "start", "close"]  # no run names a setting: the engine is not tuned
 
 
@@ -221,7 +223,8 @@ def test_a_plan_runs_the_modes_over_the_records_of_dev_and_an_item_as_it_is_once
     # The records are read once for E3, E4 and E5, and before the engine is opened.
     assert read == [(["M1-10/a"], 10**9, 0), (["M1-10/a"], 0, 3), (["M4-02/b"], 1), (["M1-10/a"], 1, 5)]
     tuned = [call for call in engine.calls if isinstance(call, dict)]
-    assert tuned == [{}, {}, {}, off, off, off, {}, {}]
+    no_tone = {"floor": False}  # a mode over the records of dev leaves out the room tone that they have
+    assert tuned == [no_tone] * 3 + [no_tone | off] * 3 + [no_tone] * 2
     # An item as it is runs once for a setting: E4 and E5 use the traces of E3, and E3 those of E4.
     starts = "".join("s" if call == "start" else "|" for call in engine.calls).strip("|").split("|")
     assert [len(one) for one in starts] == [2, 2, 2, 4 + 4, 0, 3, 1, 1]

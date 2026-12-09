@@ -90,16 +90,19 @@ def main(engine, folders, plan, out, bank="", gate=None) -> dict:
     """Every run of `plan` on `engine`, which is opened once. A run is `{"set": ..., "how": {...}, "count": n}`, a
     stored set by its name or folder (`sets.find`; a sealed one needs `gate`), or `{"mode": ...}` with one of E1,
     E2, E3, E4, E5 and E11 over the records of `dev` in `folders` (or in the `data` of the run). `how` is what
-    `engine.tune` takes, as `{"nudge": 0}`; the engine is tuned for every run if any run names one. E4 and E5 run
-    each item as it is and then with the clip; runs of E3, E4 and E5 with the same `how` run an item as it is
-    once. Everything is read before the engine is opened. `out` gets `traces-<k>.json` for the run `k` (E4 and E5:
-    the traces without the clip, then those with it) and `result.json`, written again behind every run:
+    `engine.tune` takes, as `{"nudge": 0}`; a mode runs without the room tone (`"floor": false`) unless its `how`
+    says otherwise, as the records of `dev` have it already; the engine is tuned for every run if any run names
+    one. E4 and E5 run each item as it is and then with the clip; runs of E3, E4 and E5 with the same `how` run an
+    item as it is once. Everything is read before the engine is opened. `out` gets `traces-<k>.json` for the run
+    `k` (E4 and E5: the traces without the clip, then those with it) and `result.json`, written again behind every run:
     `runs` has for each its name, kind and `how`, the number of its items, the `seconds` it took and the `audio_s`
     it stepped, its scores, and `rows`, the outcome of every item (`saplex.eval.outcomes`)."""
     out, read, asked = Path(out), {}, []
-    for entry in plan:
+    plan = [entry if "set" in entry else entry | {"how": {"floor": False} | entry.get("how", {})} for entry in plan]
+    folders_of = {entry["set"]: sets.find(entry["set"]) for entry in plan if "set" in entry}  # a set that is not there
+    for entry in plan:  # ends the plan before a sealed one is read and recorded
         if "set" in entry:
-            index = sets.load(sets.find(entry["set"]), gate, f"{out.parent.name}/{out.name}")
+            index = sets.load(folders_of[entry["set"]], gate, f"{out.parent.name}/{out.name}")
             asked.append((index["name"], index["kind"], *stored(index, entry.get("count"))))
         else:
             items = recorded(entry["mode"], entry.get("data", folders), entry["count"], bank, read)

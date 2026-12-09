@@ -83,14 +83,14 @@ def test_a_wrong_index_is_rejected_with_what_is_wrong(kind, change, said):
         sets.check(wrong(kind, change))
 
 
-def test_a_set_is_read_as_it_was_written_with_the_samples_of_every_clip(tmp_path):
+def test_a_set_is_read_as_it_was_written_with_the_samples_of_every_clip(tmp_path, used):
     folder = written(tmp_path, made("facts"))
     index = sets.load(folder)
     first = index["items"][0]["clips"][0].pop("pcm")
     assert first.dtype == np.float32 and np.abs(first - np.linspace(-0.5, 0.5, 4800)).max() < 1 / 32768
     assert all("pcm" in one for item in index["items"] for one in item["clips"][1:])
     assert index["items"][0]["checks"] == made("facts")["items"][0]["checks"]
-    assert not (folder / "used.json").exists()  # a set of dev is read without a record
+    assert not used.exists()  # a set of dev is read without a record
     with pytest.raises(FileExistsError):
         written(tmp_path, made("facts"))  # a set is written once
 
@@ -107,17 +107,20 @@ def test_a_set_with_a_wrong_index_or_a_clip_of_another_format_is_not_read(tmp_pa
         sets.load(folder)
 
 
-def test_a_sealed_set_is_read_at_a_gate_alone_and_every_use_is_on_record(tmp_path):
+def test_a_sealed_set_is_read_at_a_gate_alone_and_every_use_is_on_record(tmp_path, used):
     folder = written(tmp_path, made("e11", "sealed"))
     for gate in (None, 2, 5):
         with pytest.raises(PermissionError, match=r"set 'e11-made' is sealed: it is read at the gates \(3, 4\) alone"):
             sets.load(folder, gate)
-    assert not (folder / "used.json").exists()
+    assert not used.exists()
     assert sets.load(folder, 3, "M7-C4/20261220T000000Z")["split"] == "sealed"
     sets.load(folder, 4, "M7-D5/20261230T000000Z")
-    used = [json.loads(line) for line in (folder / "used.json").read_text(encoding="utf-8").splitlines()]
-    assert [(one["gate"], one["run"]) for one in used] == [(3, "M7-C4/20261220T000000Z"), (4, "M7-D5/20261230T000000Z")]
-    assert all(one["at"].startswith("20") and one["at"].endswith("Z") for one in used)
+    used_rows = [json.loads(line) for line in used.read_text(encoding="utf-8").splitlines()]
+    assert [(one["set"], one["gate"], one["run"]) for one in used_rows] == [
+        ("e11-made", 3, "M7-C4/20261220T000000Z"),
+        ("e11-made", 4, "M7-D5/20261230T000000Z"),
+    ]
+    assert all(one["at"].startswith("20") and one["at"].endswith("Z") for one in used_rows)
 
 
 def test_a_set_is_found_by_its_name_in_the_first_home_that_has_it(tmp_path, monkeypatch):
@@ -129,3 +132,24 @@ def test_a_set_is_found_by_its_name_in_the_first_home_that_has_it(tmp_path, monk
     assert sets.find("/data/sets/other") == sets.Path("/data/sets/other")  # a folder is taken as it is
     with pytest.raises(FileNotFoundError, match="no set 'e2-made' below"):
         sets.find("e2-made")
+
+
+def test_a_reply_is_right_when_it_has_one_spelling_in_kanji_or_in_digits_of_any_width():
+    for reply in ("五時半です", "5時半です", "５時半です"):
+        assert sets.right(reply, ["5時半"]) and sets.right(reply, ["五時半"]) and sets.right(reply, ["５時半"])
+    assert sets.right("二十分後です", ["20分"]) and sets.right("20分後です", ["二十分"])
+    assert sets.right("三百円です", ["300円"]) and sets.right("三〇〇円です", ["三百円"])
+    assert [sets.numbers(text) for text in ("十", "百五", "千二百三十四", "一万二千", "二〇二四年", "零時")] == [
+        "10",
+        "105",
+        "1234",
+        "12000",
+        "2024年",
+        "0時",
+    ]
+    assert (
+        not sets.right("六時半です", ["5時半"])
+        and not sets.right("二十五分です", ["20分"])
+        and not sets.right("", ["七"])
+    )
+    assert sets.right("ﾐﾙｸですね", ["ミルク"])  # the fold of `saplex.text.canon` stays

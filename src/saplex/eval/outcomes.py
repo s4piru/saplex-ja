@@ -2,8 +2,7 @@
 the scores, so that two runs over the same items can be paired (`saplex.eval.paired`). A row is the score of its
 one trace, by the same rules as the score of all of them."""
 
-from saplex.eval import chain, overlap, scoring
-from saplex.text.canon import fold
+from saplex.eval import chain, overlap, scoring, sets
 
 ENDED = 8  # the column of the frame log in which the ear heard a turn end (`saplex.serve.engines.paper_ja.FRAME`)
 
@@ -14,7 +13,7 @@ def turns(trace, asked, checks=()) -> list[dict]:
     on, and `nudge`: whether the ear heard the turn end while the agent was silent, between the question and the
     next one, which is where a nudge can act (None without a frame log). A question that the limit cut off is not
     answered. The row of the turn of each of `checks` has its `type` and `distance`, and `right`: whether the
-    text has one of the accepted spellings, both folded (`saplex.text.canon.fold`)."""
+    text has one of the accepted spellings (`sets.right`)."""
     scored, log, rows = chain.e11([trace])["turns"], trace.get("frames"), []
     for turn in range(asked):
         row = {"id": trace["id"], "turn": turn, "answered": False, "delay_s": None, "early": False, "text": ""}
@@ -28,8 +27,7 @@ def turns(trace, asked, checks=()) -> list[dict]:
                 row["nudge"] = any(frame[ENDED] for frame in log[trace["turns"][turn][1] + 1 : until])
         rows.append(row)
     for check in checks:
-        said = fold(rows[check["turn"]]["text"])
-        right = any(fold(way) in said for way in check["answer"])
+        right = sets.right(rows[check["turn"]]["text"], check["answer"])
         rows[check["turn"]] |= {"right": right, "type": check["type"], "distance": check["distance"]}
     return rows
 

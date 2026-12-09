@@ -6,7 +6,7 @@ listened; nothing here is judged by ear.
 
 ## Harness
 
-`saplex.eval.sets` (stored sets, sealed ones at gate 3 or 4 with `used.json`), `saplex.eval.plan` with
+`saplex.eval.sets` (stored sets, sealed ones at gate 3 or 4 recorded in `/runs/M7-A1/used.jsonl`), `saplex.eval.plan` with
 `run_paper.py::evaluate --plan <file> [--gate 3]` (runs with their tune keys in one open engine),
 `saplex.eval.outcomes` (`runs[k].rows` of `result.json`: a row per item and turn, with `nudge`, the mark of a turn
 whose end the ear heard), `python -m saplex.eval.paired a/result.json b/result.json` (exact McNemar, paired
@@ -73,6 +73,4 @@ Total $3.18 of the $7 of this assignment.
 
 ## Open
 
-- A sealed set on the data volume cannot be recorded as used: `run_paper.py` mounts that volume read-only, so
-  `sets.load` fails there before the engine opens. Mount it writable for the gate runs.
 - `e11-ojt-m6` has no texts (an on-topic judge cannot use it) and 8 conversations, not 40.

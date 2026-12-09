@@ -2,11 +2,14 @@
 that it names. A set is written once and read by every run, so that two runs have the same items."""
 
 import json
+import re
 import time
 import wave
 from pathlib import Path
 
 import numpy as np
+
+from saplex.text import canon
 
 CLIPS = {"e11": (5, 5), "facts": (1, 5), "e4": (2, 2), "e2": (1, 1), "cer": (1, 1)}  # the clips of an item, by kind
 GROUPS = ("dev-voices", "sealed-voices", "open-jtalk", "common-voice", "reazonspeech", "jchat", "owner")
@@ -16,7 +19,10 @@ TYPES = ("topic", "number", "time", "name")
 DISTANCES = ("same", "next", "later")
 GATES = (3, 4)  # the gates of the plan at which a sealed set may be read
 HOMES = ("/runs/M7-A1/sets", "/voices/sets")  # where a job finds a set by its name: synthetic, then recorded
+USED = "/runs/M7-A1/used.jsonl"  # one line for each use of a sealed set, on the volume that every job mounts to write
 RATE = 24000
+DIGITS = {char: at % 10 for at, char in enumerate("〇一二三四五六七八九")} | {"零": 0}  # kanji numerals
+UNITS = {"十": 10, "百": 100, "千": 1000}
 
 
 def check(index) -> None:
@@ -72,33 +78,70 @@ def find(name) -> Path:
     return found[0]
 
 
-def load(folder, gate=None, run="") -> dict:
-    """The set in `folder`: its index (`check`), every clip with `pcm`, its samples as floats. A clip is mono at
-    24 kHz in 16 bits. A set of the split `sealed` is read only for a gate of GATES, named by `gate`: then
-    `used.json` in the folder gains a line with the gate, the time and `run`, the run that reads it, so that every
-    use of a sealed set is on record. PermissionError without such a gate."""
+def read(folder, gate=None, run="") -> dict:
+    """The index of the set in `folder` (`check`). A set of the split `sealed` is read only for a gate of GATES,
+    named by `gate`: then `USED` gains a line with the set, the gate, the time and `run`, the run that reads it,
+    so that every use of a sealed set is on record. PermissionError without such a gate."""
     folder = Path(folder)
-    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
-    check(index)
-    if index["split"] == "sealed":
+    found = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    check(found)
+    if found["split"] == "sealed":
         if gate not in GATES:
-            raise PermissionError(f"set {index['name']!r} is sealed: it is read at the gates {GATES} alone")
-        used = {"gate": gate, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "run": run}
-        with (folder / "used.json").open("a", encoding="utf-8") as file:
-            file.write(json.dumps(used) + "\n")
-    for item in index["items"]:
+            raise PermissionError(f"set {found['name']!r} is sealed: it is read at the gates {GATES} alone")
+        used = {"set": found["name"], "gate": gate, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        Path(USED).parent.mkdir(parents=True, exist_ok=True)
+        with Path(USED).open("a", encoding="utf-8") as file:
+            file.write(json.dumps(used | {"run": run}) + "\n")
+    return found
+
+
+def load(folder, gate=None, run="") -> dict:
+    """The set in `folder`: its `index`, with every clip's `pcm`, its samples as floats. A clip is mono at 24 kHz
+    in 16 bits."""
+    folder = Path(folder)
+    found = read(folder, gate, run)
+    for item in found["items"]:
         for clip in item["clips"]:
             with wave.open(str(folder / clip["file"])) as file:
                 shape = (file.getnchannels(), file.getsampwidth(), file.getframerate())
                 if shape != (1, 2, RATE):
                     raise ValueError(f"{clip['file']}: {shape}, expected mono, 16 bits and {RATE} Hz")
                 clip["pcm"] = np.frombuffer(file.readframes(file.getnframes()), "<i2").astype(np.float32) / 32768
-    return index
+    return found
+
+
+def arabic(run) -> str:
+    """The number that the run of kanji numerals `run` writes, in digits: 二十 is 20, 三百 300, 一万二千 12000, and
+    a run without a unit, as 二〇二四, is read digit by digit."""
+    if not any(char in UNITS or char == "万" for char in run):
+        return "".join(str(DIGITS[char]) for char in run)
+    total = section = digit = 0
+    for char in run:
+        if char in UNITS:
+            section += (digit or 1) * UNITS[char]
+            digit = 0
+        elif char == "万":
+            total, section, digit = total + (section + digit or 1) * 10000, 0, 0
+        else:
+            digit = DIGITS[char]
+    return str(total + section + digit)
+
+
+def numbers(text) -> str:
+    """`text` as `saplex.text.canon.fold` spells it, with every run of kanji numerals in digits (`arabic`), so that
+    五時半, 5時半 and ５時半 are one spelling."""
+    return re.sub(f"[{''.join(DIGITS)}十百千万]+", lambda found: arabic(found.group()), canon.fold(text))
+
+
+def right(reply, answers) -> bool:
+    """Whether `reply` has one of the accepted spellings `answers` of a fact, both as `numbers` spells them."""
+    text = numbers(reply)
+    return any(numbers(way) in text for way in answers)
 
 
 def write(folder, index, clips) -> None:
-    """Write the set `index` (`check`) to the new folder `folder`: `index.json` and every clip, whose samples
-    `clips` has by its file, as floats, in 16 bits."""
+    """Write the set index (`check`) to `folder` (a set that is there is written again): `index.json` and every
+    clip, whose samples `clips` has by its file, as floats, in 16 bits."""
     check(index)
     folder = Path(folder)
     (folder / "clips").mkdir(parents=True)

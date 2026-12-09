@@ -9,34 +9,27 @@ Nothing here imports the provider's client; what needs torch is imported by `sap
 """
 
 import json
+import shutil
 import time
-import wave
 from pathlib import Path
 
+import numpy as np
+
 from saplex.cloud import japanese, volume
-from saplex.text import canon
+from saplex.eval import sets
 from saplex.text.cer import cer, edit_distance, normalize
 
 KINDS = ("facts", "cer")
-GATES = (3, 4)  # the gates that may read a sealed set (plan v2, section 8)
 BATCH = 16  # the clips of one batch of transcripts
-RATE = 24000  # of the clips of a stored set
 
 
-def read(folder, gate) -> dict:
-    """The index of the stored set in `folder`. A sealed set is refused unless `gate` is one of GATES."""
-    index = json.loads(Path(folder, "index.json").read_text(encoding="utf-8"))
+def read(folder, gate, run="") -> dict:
+    """The index of the stored set in `folder` (`sets.read`: a sealed set is refused unless `gate` is one of
+    `sets.GATES`, and its use is recorded for `run`)."""
+    index = sets.read(folder, gate, run)
     if index["kind"] not in KINDS:
         raise ValueError(f"{folder} is a set of kind {index['kind']}, not one of {KINDS}")
-    if index["split"] == "sealed" and gate not in GATES:
-        raise PermissionError(f"{folder} is sealed: it is read at the gates {GATES} alone, not at gate {gate}")
     return index
-
-
-def right(reply, answers) -> bool:
-    """Whether `reply` has the fact in one of the ways `answers` it is written, both as `canon.fold` spells them."""
-    text = canon.fold(reply)
-    return any(canon.fold(way) in text for way in answers)
 
 
 def prompt(persona, counts, said) -> str:
@@ -85,7 +78,7 @@ def facts(reply, items, clips, size) -> dict:
     for item, said in zip(items, converse(reply, clips, size), strict=True):
         check = item["checks"][0]
         row = {"id": item["id"], "type": check["type"], "distance": check["distance"]}
-        rows.append(row | {"right": right(said[-1], check["answer"]), "reply": said[-1], "said": said})
+        rows.append(row | {"right": sets.right(said[-1], check["answer"]), "reply": said[-1], "said": said})
     found = {"right": sum(row["right"] for row in rows), "type": {}, "distance": {}}
     for row in rows:
         for key in ("type", "distance"):
@@ -116,7 +109,9 @@ def run(out, commit, deadline, lock, folders, gate, persona, size) -> dict:
     set, kept in `out`/result.json after each set (`commit` makes them durable). The weights are not hashed here:
     `scripts/fetch_models.py::verify` does that on a CPU (decision 0009)."""
     started = time.time()
-    sets = [(folder, read(folder, gate)) for folder in folders]  # first: a set that may not be read ends the job
+    asked = [
+        (folder, read(folder, gate, f"{Path(out).parent.name}/{Path(out).name}")) for folder in folders
+    ]  # first: a set that may not be read ends the job
     japanese.verify(lock, weights=False)
     tokens = japanese.vocabulary()
     thinker, tok, extractor = japanese.load(False)
@@ -130,7 +125,7 @@ def run(out, commit, deadline, lock, folders, gate, persona, size) -> dict:
         volume.check_deadline(deadline)
         return [japanese.text(tokens, ids) for ids in japanese.transcribe(thinker, tok, extractor, clips)]
 
-    for folder, index in sets:
+    for folder, index in asked:
         began, items = time.time(), index["items"]
         last = [item["checks"][0]["turn"] if index["kind"] == "facts" else 0 for item in items]
         clips = [
@@ -147,12 +142,12 @@ def run(out, commit, deadline, lock, folders, gate, persona, size) -> dict:
 
 
 def store(folder, index, speak):
-    """Write the stored set `index` to `folder`: every clip as a mono 16-bit file of what `speak` gives for its
-    text (the samples at RATE, as bytes), then the index. A set that is there is written again."""
-    Path(folder, "clips").mkdir(parents=True, exist_ok=True)
-    for item in index["items"]:
-        for clip in item["clips"]:
-            with wave.open(str(Path(folder, clip["file"])), "wb") as file:
-                file.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
-                file.writeframes(speak(clip["text"]))
-    Path(folder, "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8")
+    """Write the stored set `index` to `folder` (`sets.write`): every clip as what `speak` gives for its text (mono
+    16-bit samples at `sets.RATE`, as bytes), then the index. A set that is there is written again."""
+    clips = {
+        clip["file"]: np.frombuffer(speak(clip["text"]), "<i2") / 32768
+        for item in index["items"]
+        for clip in item["clips"]
+    }
+    shutil.rmtree(folder, ignore_errors=True)
+    sets.write(folder, index, clips)

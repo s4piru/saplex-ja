@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from saplex.eval import native
+from saplex.eval import native, sets
 
 ROOT = Path(__file__).resolve().parents[2]
 AUDIO = "<|audio_start|>" + "<|audio_pad|>" * 2 + "<|audio_end|>"
@@ -101,20 +101,21 @@ def test_a_batch_gives_every_conversation_the_placeholders_of_its_own_clips(thin
 
 
 def test_a_reply_is_right_when_it_has_one_spelling_of_the_fact_in_any_width():
-    assert native.right("りんごは７個です。", ["七個", "7個"])
-    assert native.right("ﾐﾙｸですね。", ["ミルク"]) and native.right("はい、三時半です。", ["3時半", "三時半"])
-    assert not native.right("りんごは八個です。", ["七個", "7個"]) and not native.right("", ["七個"])
+    assert sets.right("りんごは７個です。", ["七個", "7個"])
+    assert sets.right("ﾐﾙｸですね。", ["ミルク"]) and sets.right("はい、三時半です。", ["3時半", "三時半"])
+    assert not sets.right("りんごは八個です。", ["七個", "7個"]) and not sets.right("", ["七個"])
 
 
-def test_a_sealed_set_is_read_at_the_gates_3_and_4_alone(tmp_path):
+def test_a_sealed_set_is_read_at_the_gates_3_and_4_alone(tmp_path, used):
     sealed = stored(tmp_path / "sealed", "facts", [item("a", ["x"], 0)], "sealed")
     for gate in (0, 1, 2):
-        with pytest.raises(PermissionError, match=f"sealed.*not at gate {gate}"):
+        with pytest.raises(PermissionError, match=r"sealed.*gates \(3, 4\) alone"):
             native.read(sealed, gate)
-    assert native.read(sealed, 3)["split"] == native.read(sealed, 4)["split"] == "sealed"
-    assert native.read(stored(tmp_path / "dev", "cer", []), 0)["kind"] == "cer"
+    assert native.read(sealed, 3)["split"] == native.read(sealed, 4, "M7-A7/run")["split"] == "sealed"
+    assert [json.loads(line)["gate"] for line in used.read_text(encoding="utf-8").splitlines()] == [3, 4]  # on record
+    assert native.read(stored(tmp_path / "dev", "cer", [item("a", ["x"], 0) | {"checks": []}]), 0)["kind"] == "cer"
     with pytest.raises(ValueError, match="kind e11"):
-        native.read(stored(tmp_path / "other", "e11", []), 0)
+        native.read(stored(tmp_path / "other", "e11", [item("a", list("12345"), 0) | {"checks": []}]), 0)
 
 
 def test_run_scores_the_reply_to_the_checked_clip_and_keeps_a_row_per_item(thinker, tmp_path):
@@ -170,7 +171,8 @@ def test_run_scores_the_reply_to_the_checked_clip_and_keeps_a_row_per_item(think
 
 
 def test_store_writes_the_clips_as_mono_16_bit_files_and_the_index(tmp_path):
-    index = {"name": "pilot", "kind": "facts", "items": [item("a", ["一", "二"], 1)]}
+    index = {"name": "pilot", "kind": "facts", "group": "open-jtalk", "split": "dev", "variant": "plain"}
+    index["items"] = [item("a", ["一", "二"], 1)]
     for _ in range(2):  # a second attempt of the job writes the same files again
         native.store(tmp_path / "pilot", index, lambda text: b"\x01\x00" * (10 * len(text)))
     assert json.loads((tmp_path / "pilot" / "index.json").read_text(encoding="utf-8")) == index
@@ -191,5 +193,5 @@ def test_the_pilot_sets_are_stored_sets_with_two_items_of_every_type_and_distanc
             f"clips/{one['id']}-{k}.wav" for k in range(len(one["clips"]))
         ]
         # The fact is said in the first clip in its first spelling, so a reply that repeats it is right.
-        assert native.right(one["clips"][0]["text"], check["answer"][:1])
+        assert sets.right(one["clips"][0]["text"], check["answer"][:1])
     assert all(len(one["clips"]) == 1 and not one["checks"] for one in heard["items"])
