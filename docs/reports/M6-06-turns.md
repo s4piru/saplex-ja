@@ -58,10 +58,9 @@ Two failures behind an answered turn (SE - PAD for the 25 frames behind the end 
 - **The target (0.9 at every turn, p50 <= 1.0 s) is not met by decoding.** In the other voice it is 0.875 to
   1.0 and 1.04 s; in the dev voice the nudge takes the floor in pauses of 0.64 s or more (4 of 30).
 
-## Training plan (not started)
+## Training plan
 
-The user's side of every stage has the voices of one generator. Stages 3a to 4b again (the chain cost $33) with
-the user's turns in other voices and channels: Common Voice clips as the user's turns with replies written by
-Gemma 4, pitch, speed and band changes of the existing ones, digital silence and floors from none to -55 dBFS;
-E11 in a held-out voice as a gate. About $15 of data, $35 of training, $20 of evaluations: $70.
+Replaced by `docs/plans/plan-v2.md` (the owner, 2026-12-08): the user's side in other voices and channels is its
+task A3, the run of the stages again its stage C, with E11 in voices never heard as gate 3.
+
 Cost of M6-06: $11.63 (eight jobs).

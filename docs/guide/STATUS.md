@@ -62,10 +62,10 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M4-04 | Evaluator part 2 (E2, E4, E5) | M3-04 | done | #112 |
 | M4-05 | Talker v1 | M2-04, M1-14 | done | #123 |
 | M4-06 | M4 gate review | M4-03, M4-04, M4-05 | done | decision 0069: approved, E4 not met (0.73 at 1.44 s) |
-| M5-01 | Evaluation sets and registry | M4-06 | todo | |
-| M5-02 | Full evaluation and baselines | M5-01 | todo | |
-| M5-03 | Improvement pass (optional) | M5-02 | todo | |
-| M5-04 | M5 gate review | M5-02 | todo | |
+| M5-01 | Evaluation sets and registry | M4-06 | skipped | replaced by `docs/plans/plan-v2.md` (M7-A1, M7-A2, M7-E1) |
+| M5-02 | Full evaluation and baselines | M5-01 | skipped | replaced by `docs/plans/plan-v2.md` (M7-A1, M7-A2, M7-E1) |
+| M5-03 | Improvement pass (optional) | M5-02 | skipped | replaced by `docs/plans/plan-v2.md` (M7-A1, M7-A2, M7-E1) |
+| M5-04 | M5 gate review | M5-02 | skipped | replaced by `docs/plans/plan-v2.md` (M7-A1, M7-A2, M7-E1) |
 | M6-01 | Paper engine in the live stack | M5-04, M1b-08 | waiting | #131, PR #132: measured on the model of M4 (decision 0070); the owner's session |
 | M6-02 | Cost reduction experiments | M6-01 | done | decision 0066: none run |
 | M6-03 | Load, cap and device tests | M6-01 | waiting | #135, PR #136: the owner's session |
@@ -73,4 +73,29 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M6-05 | Room tone under the served microphone | M6-01 | done | #143, PR #148: the floor is not the cause; decision 0071; the owner deploys |
 | M6-06 | Conversations of several turns: cause and check | M6-05 | done | #144, PR #149: the voice is the cause; the nudge of decision 0072; training plan not started |
 | M6-07 | Debug recording and the numbers of a conversation | M6-06 | done | #145, PR #150 |
-| M6-08 | Conversation checks, end to end | M6-07 | waiting | #146, PR #151: levels 2 and 3 pass with the nudge; the owner's session with a real microphone |
+| M6-08 | Conversation checks, end to end | M6-07 | done | #146, PR #151: levels 2 and 3 pass with the nudge; a real microphone is still untested |
+| M7-00 | Plan v2 in the repository | M6-08 | done | #152, PR #177 |
+| M7-A1 | Evaluation sets | M7-00 | todo | |
+| M7-A2 | Baselines | M7-A1 | todo | |
+| M7-A3 | A voice-diverse user side | M7-00 | todo | |
+| M7-A4 | Barge-in data | M7-00 | todo | |
+| M7-A5 | Mouth speed-up | M7-00 | todo | |
+| M7-A6 | Co-location of the head | M7-A5 | todo | |
+| M7-A7 | Gate 1: is the head worth it? | M7-A1 | todo | |
+| M7-A9 | Real conversations for timing and backchannels | M7-00 | todo | |
+| M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | todo | |
+| M7-B2 | Distill the ear from ear D | M7-B1 | todo | |
+| M7-B3 | Gate 2: how much J-CHAT | M7-B2 | todo | |
+| M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B3, M7-A3, M7-A2 | todo | |
+| M7-C1 | Short runs of stages 3b-4b | M7-B4, M7-A4 | todo | |
+| M7-C2 | The run: stages 2 to 4b | M7-C1 | todo | |
+| M7-C3 | Control: the new ear with the data of M4-03 | M7-B4 | todo | |
+| M7-C4 | Evaluation and the nudge | M7-C2, M7-C3 | todo | |
+| M7-C5 | Release preparation | M7-C2 | todo | |
+| M7-C6 | Gate 3: release 1 | M7-C4, M7-C5 | todo | |
+| M7-D1 | The head's runtime | M7-A6, M7-A7 | todo | |
+| M7-D2 | Head data | M7-A3, M7-A7 | todo | |
+| M7-D3 | The head LoRA | M7-D1, M7-D2, M7-C2 | todo | |
+| M7-D4 | The page's switch | M7-D3 | todo | |
+| M7-D5 | Gate 4: release 2 | M7-D4 | todo | |
+| M7-E1 | Final comparison | M7-C4 | todo | |

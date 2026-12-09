@@ -1,0 +1,354 @@
+# saplex-ja Plan v2: robustness to voices, the ear, and the head
+
+Owner: Saki (s4piru). Written 2026-12-08. The owner keeps the same plan in Japanese ("saplex-ja 改善計画 v2").
+This plan replaces the "Plan for after M6" and the retraining plan in `docs/reports/M6-06-turns.md`.
+
+## 0. How to run this plan
+
+**Work on your own judgment and keep moving.** The durations in this plan are rough guides, not deadlines: ignore
+them. When a task is done, start the next one. Run independent tasks in parallel. Do not wait for the owner except
+for the items listed under "Owner only" below, and never let one of those block other work.
+
+**Budget.** The total for this plan is **$800 of GPU** in the Modal runs workspace (the public demo's serving cost,
+capped at $40 a month, is separate). The stage estimates in section 9 are a guide: move money between stages as the
+results call for. Before each job, estimate its cost; after it, record the billed cost in `docs/reports/costs.md`.
+Stop and ask the owner only when the plan's total spend would pass $800, or when the workspace cap blocks a job
+(then say how much you need). Keep jobs lean: load the engine once per container and run every conversation of a
+task in it; pilot with a small set before scaling up; do on CPU everything that does not load the engine; stop
+every temporary app when its run ends.
+
+**Decide these yourself** (record each in the task's report, and in `docs/decisions` when it departs from the
+paper): gates 1 and 2; recipes, data mixes and hyperparameters; the fallbacks listed under each task; whether to
+go to 16,000 h of J-CHAT; the GPU layout for experiments; whether to drop the nudge (C4); whether to mix the Basis
+records into 4b (C1); how to split work into PRs.
+
+**Owner only** (report what you need and carry on with everything else):
+
+- accepting the terms of a dataset (Basis Conversations 1500; J-CHAT is already approved, see below);
+- recordings of her own voice (optional) and an OpenAI API key for M3-DuplexBench (optional);
+- the text of the public page;
+- anything public: deploying release 1 or release 2, and the demo's GPU layout at release 2.
+
+**Process.**
+
+- A new milestone file with one issue per task (A1 to E1). Branches and PRs; merge your own PR into main once CI
+  is green and its report is in the PR (nothing deploys from main by itself; the owner can revert). Stack
+  branches when needed.
+- A report per task in `docs/reports/` with every run ID and its billed cost; a decision in `docs/decisions` for
+  every departure from the paper; the design in `docs/spec`. Keep the Notion track in Japanese and the repo in
+  English.
+- Never deploy the public demo, and never touch the Modal app or profile `saplex-demo`. Use temporary servers in
+  the runs workspace (for example `modal serve` of the app under another name).
+- Report to the owner at the end of each stage and at each gate, and whenever a result changes the direction of
+  the plan. Otherwise keep going.
+
+**Data and licenses.**
+
+- J-CHAT: approved by the owner on 2026-12-08 under its terms (CC BY-NC 4.0, use for the purposes of Article
+  30-4 of the Japanese Copyright Act). Record this in spec 08 and keep the demo non-commercial.
+- Basis Conversations 1500: gated, custom license (`basis-data-license-1.0`). Use it only after the owner has
+  accepted it (A9). Never identify, contact or imitate a speaker.
+- Never use Emilia or Emilia-YODAS from the amphion repository: clause 6 of its access terms binds the user's
+  employer. YODAS2 (`espnet/yodas2`, CC BY 3.0, not gated) could stand in later; it is not in this plan.
+- Never re-host a dataset, never commit audio, and keep the owner's recordings local.
+- Recordings in the volume `saplex-debug` of the runs workspace are not pruned there: delete each one 14 days
+  after it was made.
+
+## 1. What we know
+
+- **The engine seldom takes the floor in voices it has not heard** (M6-06). Every user voice in training comes
+  from one generator: Qwen3-TTS, 200 designed voices (157 train, 10 dev, 33 sealed). In another voice, SE loses to
+  PAD by 1 to 2 logits. E11 offline, no nudge: dev voices 28/30, Open JTalk 12/30, Common Voice 18/60. It is not
+  the room-tone floor (M6-05) and not the number of turns.
+- **The nudge** (decision 0072, +4 on SE from 0.64 s to 2 s behind the user's turn while silent) is a stopgap: Open
+  JTalk 38/40, but p50 latency rises to about 1.0 s, E1 to 0.25 and E3 turns inside the speech to 9 of 40.
+- **Conversation checks with the nudge** (M6-08): every turn answered at levels 2 and 3, p50 0.48 to 0.96 s. Answers
+  on topic: dev voices 45/45, unheard voices 12/35 (7 more partly). Interruptions mid-question in dev voices: 10 of
+  80. A real microphone, room, loudspeakers and human voices are still untested.
+- **The ear is the limit on real speech.** Common Voice CER: our ear (D, after 1b) 50.9%, the native ear 15.9%.
+  Facts of the 28-item probe: the engine 4/28 (8/28 after stage 2), the native-mode thinker 19 to 23 of 28.
+- **Barge-in** (E4): 44 of 60 stopped (0.73), median stop latency 1.44 s, because the 4a records cut the answer
+  after 0.88 to 1.36 s of overlap (`overlap_s = [0.8, 1.3]` in `configs/data/timeline.toml`). With the nudge: 13/15.
+- **1b.** The 1b of M2-05 went 2.8 passes over 3,364 questions and reached a loss of 0.08 (memorization is
+  suspected). The 1b of M4-03 is one pass over 16,000 `teach` utterances (1,000 updates of 16).
+- **Timing data.** ReazonSpeech and Common Voice (one speaker per clip) and J-CHAT (mixed, not separated by
+  speaker) widen the voices but teach no timing. LLM-jp-Moshi finished on 344 h of two-channel Japanese dialogue
+  for that reason (arXiv 2506.02979).
+- **Serving.** The mouth's step: p50 63 to 69 ms, p99 about 70 to 72 ms, frame 80 ms. The M6-03 load test passed
+  18 of 20 sessions; the two failures were network jitter (an uplink gap of 0.93 s; a downlink packet 1.3 s late).
+
+## 2. Targets
+
+| Measure | Now (M4-03) | Target | Judged in |
+| --- | --- | --- | --- |
+| E11 in unheard voices (5 turns), answered | Open JTalk 12/30, Common Voice 18/60 (nudge: 38/40, 10/15) | >= 0.9 at every turn | C |
+| E11 in dev voices | 28/30 | >= 0.9 | C |
+| Response latency p50 | 0.56 s (nudge: about 1.0 s) | <= 1.0 s | C |
+| E3 turns taken behind the speech | 0.978 | >= 0.95 | C |
+| E1 turns taken in a thinking pause | 0.15 (nudge: 0.25) | <= 0.30 | C |
+| E4 stopped; median stop latency | 0.73; 1.44 s | >= 0.90; <= 1.0 s | C |
+| E5 continued behind a backchannel | 0.62 | >= 0.50 | C |
+| E2 backchannels | dev voices: 0.089 a second, 0.94 of them 0.2-1.0 s behind a clause end; unheard voices not measured | unheard voices: at least half the rate, >= 0.9 placed | C |
+| Answers on topic, level 2 | dev 45/45, unheard 12/35 | unheard: clearly above 12/35 (paired) | C |
+| Common Voice CER | ours 50.9%, native 15.9% | at least 5 points lower after 1,000 h | B |
+| Facts (fact test v2) | to be measured in A | C: not worse than M4-03; D: numbers, times and names >= 80% of native | A, C, D |
+| Mouth step p99 (frame 80 ms) | about 70-72 ms | < 64 ms alone; < 80 ms with the head running | A, D |
+| Load test (60 s x 20) | 18/20 | 20/20 | C |
+
+## 3. Stage A: preparation (in parallel; about $70-150)
+
+### A1 Evaluation sets
+
+- **E11** (5-turn conversations): 40 conversations (200 turns) per voice group: dev voices; the 33 sealed voices
+  (used only at gates 3 and 4); Open JTalk; held-out speakers of Common Voice, ReazonSpeech and J-CHAT (J-CHAT held
+  out by show); the owner's recordings if she makes them. For her recordings, write a script of about 80 lines
+  (questions, and sentences with numbers, times and names); keep the audio local.
+- **Fact test v2**: about 200 items, tagged by type (topic word, number, time, name) and by distance (right after
+  the fact, 10-60 s later, next turn), in synthetic and real voices.
+- **Real speech**: CER and facts on the held-out real speakers.
+- **Browser-path variants** of each set: Opus at 12-32 kbps and noise-suppression-like processing.
+- **E4 items**: rebuild the 13 of 60 that have no interruptible answer and so count as failures.
+- **E2 in unheard voices**: backchannel rate and placement.
+- **Real timing** (reported, not gated): the model's gaps, overlaps and backchannels against the humans' on the 6
+  held-out Japanese conversations of A9 (once Basis is available).
+- **Leak check**: held-out voices are split by speaker (by show for J-CHAT) and never enter training. Add a check
+  that fails a data build if one does, and run it at every build.
+
+### A2 Baselines
+
+M4-03 with the nudge on and off, on all of A1 and on E1, E3, E4 and E5. Every later comparison is paired against
+these.
+
+### A3 A voice-diverse user side
+
+A reusable part of the data pipeline: the 1b data of B4, stage C and the head data of D all use it.
+
+- **Real speech as user turns**: Common Voice, ReazonSpeech, J-CHAT (J-CHAT transcribed by the native-ear
+  Qwen3-Omni and filtered by confidence), with replies written by Gemma 4.
+- **Processed synthetic voices**: the Qwen3-TTS voices with pitch, speed and band changes (phone band included) and
+  Opus at 12-32 kbps.
+- **Backgrounds**: from digital silence to -55 dBFS, noise-suppression-like processing, levels of -35 to -10 dBFS.
+- **Starting mix**: real 40-50%, processed synthetic 30%, plain synthetic 20-30%; settle it in C1.
+
+### A4 Barge-in data
+
+Cut the agent's answer 0.3-0.8 s after the user starts (now 0.8-1.3 s). Keep the backchannel records of M4-02 so
+that E5 does not suffer.
+
+### A5 Mouth speed-up (no training)
+
+1. Profile the step: time per part, host-device syncs, the share of the step the GPU sits idle, and why paced runs
+   are slower than unpaced ones.
+2. Remove per-step host syncs (`.item()`, CPU-side token checks), preallocate tensors, disable Python GC in the loop.
+3. CUDA Graphs for Mimi's streaming encode and decode.
+4. A fused MoE kernel in place of the per-expert loop; then a static KV cache and CUDA Graphs (or `torch.compile`,
+   reduce-overhead) for the thinker step and the talker's depth loop.
+5. Thinker and talker on separate CUDA streams (the talker reads text 3 frames behind).
+6. Only if still short: a lighter talker, then FP8 weights.
+
+After each change, the outputs (timing tokens and words) must match on a fixed set of sessions. Build it so that a
+LoRA can be attached or removed per session (the head switch needs it). Target: p99 under 64 ms with the mouth
+alone. Do not change GPUs before the profile shows the step is bound by kernel time.
+
+### A6 Co-location
+
+The head (the same weights, LoRA off, native ear) on the GPU of the sped-up mouth. Measure the mouth's p50, p90 and
+p99 and the memory while the head writes. If p99 reaches 80 ms, report the options for the demo (2 GPUs, open hours)
+with their costs, and carry on with whatever layout works for the experiments.
+
+### A7 Gate 1: is the head worth it?
+
+The native-mode thinker on the real-speech part of fact test v2. Go on to the head (stage D) only if native mode
+beats the mouth on numbers, times and names (paired test). Otherwise hold stage D and report.
+
+### A8 Conversation checks (done in M6-08, PR #151)
+
+Reuse levels 2 and 3 as they are. Level 2: a headless client speaking the page's WebSocket protocol in real time,
+closed loop (the next question 1.5 s after the agent's audio stops, or 7 s after the question if it does not
+answer). Level 3: the real page in headless Chrome with a fake audio capture file and the page's getUserMedia
+constraints. Use the debug recording (M6-07) in a closed deployment to confirm what the engine heard.
+
+### A9 Real conversations for timing and backchannels (after the owner accepts the license)
+
+- **Data**: the Japanese part of Basis Conversations 1500 (`basis-ai/basis-conversations-1500`): 42.7 h, 51
+  conversations, 62 speakers, one 48 kHz track per speaker, with labels for backchannels, overlaps and pauses.
+- **Do not wait for it.** Everything else goes ahead. If access has not come by stage C, run C without these
+  records and add them later with a re-run of 4b alone and its evaluations (about $15-25).
+- **Two-party stretches**: one speaker is the agent, the other the user. In stretches with more speakers, mix the
+  rest into the user's channel or skip them.
+- **The agent's text**: do not train on the bundled transcripts (automatic and noisy). Transcribe the agent's track
+  again with the native-ear Qwen3-Omni, align it to 80 ms frames, and turn its turns, backchannels and overlaps into
+  the SE/SS/pause grammar of the stream.
+- **Content**: human chit-chat does not fit the persona. Down-weight the word loss of long agent turns so that these
+  records mainly teach timing and backchannels.
+- **Held out**: 6 conversations for the real-timing check of A1.
+
+## 4. Stage B: the ear (about $175-280)
+
+### B1 J-CHAT
+
+1,000 h first, cut into 5-30 s windows and filtered (heavy noise, overlapping speakers, music), with the held-out
+shows removed. Store the Mimi codes and the teacher's representation (the native-ear thinker).
+
+### B2 Distill from ear D
+
+- **Matching**: our ear is causal and hears one frame at a time, so never match frame by frame. Match at the end of
+  a window, or with a delay of a few frames. The replies after an utterance (backchannels, clarifying questions,
+  summaries, answers) are causal already.
+- **Mix**: J-CHAT 70-80%, Common Voice and ReazonSpeech 20-30% with their read-out loss kept.
+- **Measure**: real-speech CER; whether the answer words are readable from the ear (fact test v2); that synthetic
+  voices do not get worse.
+
+### B3 Gate 2: how much J-CHAT
+
+If 1,000 h lowers Common Voice CER by 5 points or more without hurting synthetic voices, go to 4,000 h. If it
+still improves and the budget allows, you may go to 16,000 h. If 1,000 h does not help, change the matching once
+(delay window, layer); if it still does not, keep ear D and go on to C.
+
+### B4 Re-run 1b on the new ear, guarded against memorization and shortcuts
+
+- **Fresh audio**: 2-3x more unique questions (about 30,000-50,000) and 2-3x the updates (about 2,000-3,000 of 16),
+  so that each question is used about once. Build the user side from A3 (processed synthetic voices, backgrounds,
+  and real speakers of Common Voice and ReazonSpeech, with the teacher answering their transcripts). Give a repeated
+  text a new voice and new processing.
+- **Weight the details**: 2-3x the loss on answer tokens that copy a number, time or name from the question.
+- **Minimal pairs**: 10-20% of the questions in pairs that differ only in a number, time or name, read in the same
+  voice.
+- **Early stopping**: save checkpoints at fixed intervals, keep the best on dev fact test v2 (synthetic and real
+  voices), and stop when it has not improved at two checkpoints in a row, however low the training loss goes.
+- **No overlap with the evaluation**: no 1b question may share a name, number set or template with fact test v2.
+  Check it at every data build.
+- **Shortcut checks on dev**: how often the original answer still comes out when the audio is swapped for another
+  question's (memorization); how often both members of a minimal pair are right (details); the gap between training
+  and dev loss.
+- Keep the read-out loss of 1a as now. Compare with the current 1b on ear D, paired. The new 1b's fact accuracy is
+  the reference for the KL of stage C.
+
+## 5. Stage C: one re-run of stages 2-4, and release 1 (about $110-170)
+
+### C1 Short runs
+
+Stages 3b-4b with about a quarter of the updates, with 2-3 voice mixes from A3, and with and without the Basis
+records of A9 if they are available. Pick by E11 in unheard voices, E11 dev, E3, E2, E5, E1 and drift of the
+persona.
+
+### C2 The run
+
+Stages 2, 3a, 3b, 4a and 4b on the new ear and 1b, with the training settings of M4-03 and only these changes:
+
+| Stage | Data | Change |
+| --- | --- | --- |
+| 2 | 8,952 single turns | user side of A3; 10-20% of 1a/1b batches mixed in |
+| 3a | the same | the same |
+| 3b | 5,077 dialogues | the same; about 10% of user gaps of 2-10 s after the agent's turn |
+| 4a | the dialogues of 3b and the barge-in records | the overlap of A4 |
+| 4b | the data of 4a and the 2,133 backchannel records | user side of A3; the Basis records at 10-20% of batches if C1 favours them |
+
+Hold answer tokens with a KL to the 1b model. Split the LoRA into content and timing only if facts still drop.
+
+### C3 Control (about $35)
+
+Stages 2-4 on the new ear with the data of M4-03, to separate the effect of the ear from that of the voices.
+
+### C4 Evaluation and the nudge
+
+Evaluate as in A2 with the nudge on and off. Drop the nudge if the model meets the targets without it.
+
+### C5 Release preparation
+
+- The gateway and the worker in the same region (`SAPLEX_GATEWAY_REGION`, `SAPLEX_WORKER_REGION`).
+- Review `STALE_S` (1 s) against the two failed sessions of the M6-03 load test, and run the load test of 20
+  sessions again (in a temporary app of the runs workspace, not `saplex-demo`).
+- Levels 2 and 3 of A8 on the new model.
+- Move the release script (`deploy7`) to the new commit; prepare the checks for iPhone and Android.
+
+### Gate 3: release 1 (the mouth alone)
+
+E11 in unheard voices (sealed, Open JTalk, real speech) at least 0.9 at every turn with p50 latency at most 1.0 s;
+E11 dev at least 0.9; E3 >= 0.95; E1 <= 0.30; E4 >= 0.90 with a median of at most 1.0 s; E5 >= 0.50; fact test v2
+not worse than M4-03 (paired); E2 in unheard voices at least half the rate of M4-03 in dev voices (0.089 a second),
+with at least 0.9 of them 0.2-1.0 s behind a clause end; answers on topic in unheard voices (level 2) clearly above
+12 of 35 (paired); load test 20/20; levels 2 and 3 pass.
+
+Report the gate to the owner. She checks with her own voice and decides on release 1 (if only E4 misses, she
+decides whether to release). **Do not wait for her: go on to stage D.**
+
+## 6. Stage D: the head, and release 2 (about $80-160; only if gate 1 passed)
+
+**Design.** The mouth runs the conversation and delegates content answers to the head: the same frozen Qwen3-Omni,
+LoRA off, its own audio encoder, turn-based. The head prefills while the user speaks, starts writing at "delegate"
+or at a likely end of turn (whichever comes first), and marks its answer confirmed when the turn has ended. The
+mouth fills ("えーと") and reads only a confirmed script, in spoken style, copying numbers, times and names verbatim.
+New tokens: delegate, script-start, confirmed. Feed the script as text between markers (option B), a few tokens per
+frame while the mouth fills. Try a fourth stream (option A, as in KAME, arXiv 2510.02327) only if B copies badly or
+breaks the step time.
+
+- **D1** The head's runtime and the end-of-turn confirmation, on one or two GPUs as A6 found.
+- **D2** Head data with the user side of A3: short reactions the mouth handles itself; delegated turns where the
+  script arrives 0.3-1.5 s after the turn while the mouth fills; some barge-in while reading; spoken-style reading
+  with verbatim numbers, times and names; self/delegate labels where the head's script lowers the mouth's loss on
+  the reference by a clear margin (as in Toolformer).
+- **D3** One head LoRA on top of the new 4b, with a KL to 4b. The safety net (never let the mouth answer itself when
+  the head's transcript has a number, time or name) is a switch: report with it on and off. Put a bias on the
+  delegate token and measure accuracy, head-call rate and latency over it.
+- **D4** The page's switch: chosen before a conversation starts and sent in the first message (bump the protocol
+  version). Off = the head LoRA removed and the delegate token banned, which is the mouth of stage C. No switching
+  mid-conversation. The per-conversation numbers log records the mode. Draft one or two lines for the page's notice
+  for the owner to approve.
+
+### Gate 4: release 2 (the head, switchable)
+
+On real speech, accuracy on numbers, times and names at least 80% of native mode; median response latency at most
+1.0 s, delegated turns included; the mouth's p99 under 80 ms with the head running; E1, E3, E4, E5 and E11 not
+worse than stage C; a copy-error rate for numbers and names under a bound you propose from the baselines of A;
+levels 2 and 3 with the head on and off. Report the gate; the owner checks it herself, picks the demo's GPU layout,
+approves the page text and decides on release 2.
+
+## 7. Stage E: final comparison (about $20-40)
+
+On the same evaluations: M4-03; the stage-C mouth with the nudge off and on; the control of C3; mouth and head with
+the safety net on and off; LLM-jp-Moshi; Haru-4B. M3-DuplexBench (Japanese part) only if the owner gives an OpenAI
+API key. Write the final report: what each change bought, with paired comparisons.
+
+## 8. Evaluation rules
+
+- **Three voice splits**: train; dev (decisions during training, gates 1 and 2, checkpoint choice); sealed (gates 3
+  and 4 only, each used once). Sealed = the 33 sealed Qwen3-TTS voices, Open JTalk, the held-out real speakers
+  (J-CHAT by show) and the owner's recordings.
+- **Paired comparisons** on the same items (McNemar or a paired bootstrap) with 95% CIs. No clear difference is a
+  tie: take the simpler or cheaper option.
+- **Size**: E11 has 200 turns per voice group (about ±4 points at 0.9).
+- **Break down**: facts by type, E11 by turn.
+- **Record**: every run's ID and billed cost in the reports.
+
+## 9. Budget guide
+
+| Stage | GPU estimate | Main items |
+| --- | --- | --- |
+| A preparation | $70-150 | baselines, speed-up, data pipeline, co-location, native ear, Basis records |
+| B the ear | $175-280 | J-CHAT codes and teacher representations, 1,000 -> 4,000 h, 1b (more questions, 2-3x updates, checks) |
+| C re-run and release 1 | $110-170 | data, short runs, the run, control ($35), Basis with and without, evaluation, checks |
+| D the head and release 2 | $80-160 | head data, head LoRA, evaluation, checks |
+| E final comparison | $20-40 | six systems |
+| **Total** | **$455-800** | the plan's cap is $800 |
+
+## 10. Risks and fallbacks
+
+| Risk | Fallback |
+| --- | --- |
+| Diverse voices do not make the model take the floor in unheard voices | settle the mix in C1; keep the nudge; read SE-PAD margins in the frame logs |
+| Dev voices get worse | E11 dev >= 0.9 is part of gate 3 |
+| Held-out voices leak into training | split by speaker (J-CHAT by show); the leak check fails the build; never train on Open JTalk |
+| The distilled ear does not help | change the matching once at gate 2; else keep ear D |
+| 1b memorizes or learns shortcuts | fresh audio, weighted details, minimal pairs, early stopping on dev, the swap test |
+| Facts drop in stages 2-4 | 1a/1b batches and a KL to 1b; split the LoRA only if needed |
+| Shorter barge-in overlap makes E5 worse | E5 is in gate 3; widen the overlap again if it drops |
+| The speed-up changes the outputs | match outputs on fixed sessions after each change |
+| Head and mouth do not fit one GPU in 80 ms | experiments on any working layout; the owner picks the demo's layout |
+| Waiting for confirmation makes delegated turns slow | prefill, early start at "delegate", fillers |
+| Scripts are copied with wrong numbers or names | copy-error rate in gate 4; option A if B is bad |
+| J-CHAT noise, overlapping speakers, teacher errors | 5-30 s windows, quality filters, mixing with other data |
+| Basis is multi-party chit-chat that does not fit the persona | two-party stretches, down-weighted word loss on long turns, C1 with and without |
+| Basis Japanese is small (42.7 h) | at most 10-20% of 4b batches |
+| Network jitter in the demo | same region, review `STALE_S`, load test again |
+| Spend | reallocate within $800; stop and ask only before passing it |

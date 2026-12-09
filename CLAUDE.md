@@ -110,5 +110,6 @@ make lint     # ruff check + format check
 | `docs/logs/` | One file per task, one line per commit |
 | `docs/reports/` | Measurements and gate reviews |
 | `docs/decisions/` | Short decision records |
+| `docs/plans/` | The owner's plans; `plan-v2.md` is the current one (milestone M7) |
 | `tasks/tasks.json` | Machine-readable task list (source for GitHub issues) |
 | `reference/` | Tested reference code written with the design plan; ported into `src/` by M0 tasks |
