@@ -234,6 +234,10 @@ def main(action, args):
         visit(**args)
     elif action == "questions":
         questions(**args)
+    elif action == "profile":
+        from saplex.cloud import profile_step
+
+        profile_step.main(**args)
     else:
         answer(**args)
 

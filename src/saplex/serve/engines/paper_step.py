@@ -1,0 +1,179 @@
+"""Our step in the authors' session, for the paper engine (docs/spec/07-serving.md, "Engine interface").
+
+Three parts of a frame of the authors' runtime, written again so that the host does less between two launches of the
+GPU and never waits for it before the frame's token is sampled: `machine` in the place of their state machine under
+our wrappers, `think` in the place of the step of their runner, `tick` in the place of the tick of their session.
+Each feeds, samples and sounds what theirs does, to the bit: every value goes through the same operations
+(docs/reports/M7-A5-step.md; `saplex.serve.engines.paper_ja.PaperJaEngine.tune` puts theirs back for a comparison).
+They read private state of the authors' classes, at the commit of the submodule `third_party/awaken`.
+"""
+
+import time
+
+import numpy as np
+
+
+def machine(content, ear, spec, device):
+    """The authors' `apply_state_machine` for one conversation at a time, under the content mask `content` and the
+    nudge of `ear` (`paper_ja.masked`, `paper_ja.nudged`), as one function with their arguments and their result.
+
+    A silent agent samples among SE and PAD alone, so nothing else of its logits is touched; one that speaks gets
+    the mask, the repetition rule, the bias on SS and the legal rows in place on one copy. The tokens that would
+    repeat an n-gram come from an index that grows with the history, where the authors loop over all of it.
+    """
+    import torch
+    from duplexaudio.inference.thinker import state_machine as theirs
+
+    resume = [spec.sil_end_id, spec.pad_id]  # what a silent agent may sample (`EventFeed.legal_ids`)
+    quiet = torch.tensor(resume, device=device)
+    illegal = torch.tensor([spec.pad_id, spec.epad_id, spec.sil_end_id], device=device)  # for one that speaks
+    index = {"of": None}
+
+    def repeats(history, n):
+        """The tokens that followed the last n - 1 tokens of `history` before."""
+        if index["of"] is not history or index["n"] != n:
+            index.update(of=history, n=n, read=n - 1, after={})
+        for end in range(index["read"], len(history)):
+            index["after"].setdefault(tuple(history[end - n + 1 : end]), set()).add(history[end])
+        index["read"] = max(index["read"], len(history))
+        return index["after"].get(tuple(history[len(history) - n + 1 :]))
+
+    def sample(logits, temperature, chance):
+        if temperature <= 0:
+            return int(logits.argmax(-1))
+        return int(torch.multinomial(torch.softmax(logits / temperature, -1), 1, generator=chance))
+
+    def apply(
+        *,
+        content_logits,
+        feeds,
+        hist,
+        spec,
+        in_user,
+        bargein=None,
+        temperature=0.0,
+        silence_temperature=None,
+        speech_temperature=None,
+        ss_bias=None,
+        se_bias=None,
+        rep_control=None,
+        generators=None,
+    ):
+        (feed,), (history,) = feeds, hist
+        if ear.ended(feed.silent) and ear.bias:  # asked at every frame: the ear counts them
+            se_bias = [(se_bias[0] if se_bias else 0.0) + ear.bias]
+        if not feed.sampling_now():
+            token = int(feed.next_pending())
+            return [token], ["pend"], [token]
+        logits, chance = content_logits[0], generators[0] if generators is not None else None
+        if feed.silent:
+            logits = logits[quiet]
+            if se_bias is not None:
+                logits[0] += float(se_bias[0])
+            token = resume[sample(logits, temperature if silence_temperature is None else silence_temperature, chance)]
+        else:
+            minus = float("-inf")
+            logits = logits.masked_fill(content.banned(), minus) if content.on else logits.clone()
+            if rep_control:
+                penalty = float(rep_control.get("rep_penalty", theirs._REP_PENALTY))
+                n = int(rep_control.get("no_repeat_ngram", theirs._NO_REPEAT_NGRAM))
+                if history and penalty != 1.0:
+                    window = int(rep_control.get("rep_window", theirs._REP_WINDOW))
+                    rows = torch.tensor(sorted(set(history[-window:])), device=logits.device)
+                    seen = logits[rows]
+                    logits[rows] = torch.where(seen > 0, seen / penalty, seen * penalty)
+                if n > 1 and len(history) >= n - 1 and (again := repeats(history, n)):
+                    logits[torch.tensor(sorted(again), device=logits.device)] = minus
+            if ss_bias is not None:
+                logits[spec.sil_start_id] += float(ss_bias[0])
+            logits[illegal] = minus
+            token = sample(logits, temperature if speech_temperature is None else speech_temperature, chance)
+        fed, kind = feed.commit(token)
+        if kind == "content":
+            history.append(token)
+            if content.on:
+                content.push(token)
+        return [int(fed)], [kind], [token]
+
+    return apply
+
+
+def think(runner, codes):
+    """One frame of the authors' runner `runner` (`ThinkerRunner.step` and the `step_masked` of their engine): the
+    user's codes `codes`, a tensor of 8, give the token that is fed, its kind and the sampled token. What the
+    thinker reads is built from the token of the last frame as the host knows it, without a question to the GPU."""
+    import torch
+    from duplexaudio.inference.thinker import engine as theirs
+    from duplexaudio.inference.thinker.trainer_line_loader import NROWS, ROW0
+
+    if runner._g is None:
+        raise RuntimeError("begin() before step()")
+    engine = runner.eng
+    model, (last,) = engine.model, engine._fed
+    user = model.codes_to_uemb(codes.view(1, 8)).view(1, 1, -1)
+    if ROW0 <= last < ROW0 + NROWS:  # a control token: its trained row
+        own = model._pin[last - ROW0].to(user.dtype).view(1, 1, -1)
+    else:
+        own = model.embed_tokens(torch.tensor([[last]], device=user.device))
+    hidden = engine._ct.step(model._proj(torch.cat([user, own], -1).float()).to(user.dtype))
+    logits = model.agent_head(hidden).float()
+    if engine._force_frame0_ss and engine._frame == 0:
+        fed, kind, sampled = engine.spec.sil_start_id, "ss", engine.spec.sil_start_id
+    else:
+        (fed,), (kind,), (sampled,) = theirs.apply_state_machine(
+            content_logits=logits,
+            feeds=engine._feeds,
+            hist=engine._hist,
+            spec=engine.spec,
+            generators=[runner._g],
+            **runner.step_kwargs(runner._prev_silent),
+        )
+    engine._fed = [fed]
+    engine._frame += 1
+    runner._prev_silent = engine._feeds[0].silent
+    runner.frames += 1
+    return fed, kind, sampled
+
+
+def tick(session, frame):
+    """One frame of the authors' session `session` (`DuplexSession.tick`), of the user's audio `frame`. The codes
+    of both sides are read for the record once, behind the agent's audio, when the GPU has nothing left to do; the
+    text of the token is left to `PaperJaEngine.token_text`."""
+    import torch
+    from duplexaudio.serving.realtime import session as theirs
+
+    session._guard(theirs.OPEN)
+    if session.k >= session.cap_frames:
+        raise theirs.SessionCapReached(f"session cap of {session.cap_frames} frames reached")
+    core, record, timer = session.eng, session.rec, session.timer
+    try:
+        with torch.no_grad():
+            timer.resolve()
+            began = time.perf_counter()
+            marks = [timer.mark()]
+            heard = (np.asarray(frame, np.float32) + session.floor.take(theirs.SPF)).astype(np.float32)
+            codes = core.encoder.encode(heard)
+            marks.append(timer.mark())
+            fed, kind, sampled = core.thinker.step(codes)
+            marks.append(timer.mark())
+            ch0 = core.feeder(fed)
+            at, agent = core.talker.step(ch0)
+            marks.append(timer.mark())
+            pcm = core.decoder.decode(agent)
+            marks.append(timer.mark())
+    except Exception as error:
+        record.errors.append({"frame": session.k, "type": type(error).__name__, "msg": str(error)[:300]})
+        session.state = theirs.FAILED
+        raise
+    ms = 1000 * (time.perf_counter() - began)
+    user, voice = torch.stack((codes, agent)).tolist()
+    for kept, value in ((record.user, heard), (record.user_codes, user), (record.fed, fed), (record.kinds, kind)):
+        kept.append(value)
+    for kept, value in ((record.sampled, sampled), (record.ch0, ch0), (record.tick_ms, ms)):
+        kept.append(value)
+    record.agent_codes[at], record.agent_pcm[at] = voice, pcm
+    timer.push(tuple(marks))
+    session.n_audio += 1
+    session.k += 1
+    left = session.cap_frames - session.k
+    return theirs.TickOut(session.k - 1, fed, kind, sampled, "", at, pcm, voice == session.sil, ms, left)

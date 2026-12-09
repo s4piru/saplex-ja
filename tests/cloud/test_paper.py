@@ -172,6 +172,13 @@ def test_the_child_packs_with_the_system_turn_as_the_prompt(monkeypatch, capsys)
     assert capsys.readouterr().out == paper.MARK + '{"a": "0f"}\n'
 
 
+def test_the_child_profiles_the_step(monkeypatch):
+    ran = []
+    monkeypatch.setattr("saplex.cloud.profile_step.main", lambda **args: ran.append(args))
+    paper.main("profile", {"out": "/runs/M7-A5/x", "variants": [{"name": "theirs"}]})
+    assert ran == [{"out": "/runs/M7-A5/x", "variants": [{"name": "theirs"}]}]
+
+
 def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, monkeypatch):
     def run(command, env, log, deadline):
         child.append(json.loads(command[-1]))
