@@ -8,6 +8,7 @@
     modal run --detach scripts/train_thinker.py::train --stage 1b --data M7-B4/<run id>/train-000,... --dev
         M7-B4/<run id>/dev-000 --heard jchat:<parts>,read:<corpus> --against <task>/<run id>/hear/<pack>/clip ...
     modal run --detach scripts/train_thinker.py::facts --start <task>/<run id> --against <task>/<run id>/dev/<step>.json
+    modal run --detach scripts/train_thinker.py::facts --start <1b>,<2>,<3a> --probe M3-03/<run id>
     modal run --detach scripts/train_thinker.py::train --stage 2 --data M1-10/<run id>,... --start M2-05/<run id>
     modal run --detach scripts/train_thinker.py::train --stage 3a --data M1-10/<run id>,... --start M2-06/<run id>
     modal run --detach scripts/train_thinker.py::train --stage 3b --data M2-04/<run id>,... --start M3-02/<run id>
@@ -81,7 +82,8 @@ paired with these rows of step 0, names the pack that 1b starts from (`pick`) an
 Stage 1b on it reads the fresh questions (docs/spec/04-thinker-training.md, "Guards of stage 1b"): the leak
 checks of its folders, the weights of the details, the longest micro-batches tried with their read-out, and with
 `--dev` the dev measure of the start pack and of every pack (`dev/<step>.json` of the run, made once), the early
-stopping and what the kept pack hears; `facts` measures dev fact test v2 through a pack of either ear.
+stopping and what the kept pack hears; `facts` measures dev fact test v2 through a pack of either ear, and with
+`--probe` the fact probe; of several packs (`--start a,b,c`) in turn, each paired with the first.
 `hear --sets` on it writes every clip of the sets through the trainer's path in the batches of the native runner
 and keeps each set as `<task>/<run id>/clip/<set>.json` when it is done; `--rows <sets>` also hears each clip of
 these sets through `ear.down` (the row `down`) and at the end of the streams of STREAMS (the ear hears the stream,
@@ -126,6 +128,7 @@ from saplex.train import guards
 ROOT = Path(__file__).resolve().parents[1]
 HELD = ROOT / "configs" / "eval" / "heldout.json"  # the rules of the leak check, where the package looks for them
 V2 = ROOT / "configs" / "eval" / "facts_v2.json"  # fact test v2: what no question of stage 1b may share (`checked`)
+PROBE = ROOT / "configs" / "eval" / "facts.json"  # the fact probe, whose answers `probed` scores
 TASK = os.environ.get("SAPLEX_TASK", "M2-05")
 SPEC = Spec.from_first_id()
 EAR = ("Transcribe the speech to text.\nSpeech:", "\nText:")  # around the audio of stage 1a
@@ -171,6 +174,7 @@ image = (
     .add_local_file(ROOT / "locks" / "models.json", "/root/locks/models.json")
     .add_local_file(HELD, "/configs/eval/heldout.json")
     .add_local_file(V2, "/configs/eval/facts_v2.json")
+    .add_local_file(PROBE, "/configs/eval/facts.json")
 )
 codec = (
     base.uv_pip_install("torch==2.8.0", "moshi==0.2.13", "soundfile==0.14.0", "soxr==1.2.0")
@@ -1216,6 +1220,31 @@ def facts_of(model, tok, tokens, persona, name, deadline) -> dict:
     return native.facts(reply, index["items"], talks, WATCH)
 
 
+def probed(model, tok, tokens, persona, records, deadline) -> dict:
+    """The fact probe (spec 04, "Checks") through the thinker with the trained parts it has, either ear: its answer
+    to the turn of each of `records`, the records of the probe, written turn by turn as `answer` asks the new ear
+    (`question`). The right ones (`scoring.facts`: the answer writes the fact) and a row for each record."""
+    from saplex.eval import scoring, tasks
+    from saplex.train import duplex_data, thinker_train
+
+    head, tail = turn_parts(tok, persona)
+    student, traces = model.ear is not None, []
+    for at in range(0, len(records), 8):
+        volume.check_deadline(deadline)
+        part = records[at : at + 8]
+        if student:
+            for one in part:
+                duplex_data.audio_checked(one)
+        asked = [question(one, head, tail, False, student) for one in part]
+        written = thinker_train.write(model, asked, japanese.NEW_TOKENS, japanese.END, japanese.PAD)
+        traces += [
+            {"id": one["meta"].id, "text": japanese.text(tokens, ids)} for one, ids in zip(part, written, strict=True)
+        ]
+    right = scoring.facts(traces, json.loads(PROBE.read_text(encoding="utf-8")), tasks.FACT)["ids"]
+    rows = [{"id": one["id"], "right": one["id"] in right, "reply": one["text"]} for one in traces]
+    return {"right": len(right), "rows": rows}
+
+
 def losses(model, example, chosen, base, deadline) -> list[float]:
     """The loss of the answers of stage 1b (`tutored`, `thinker_loss.distill`, no weights) per id of the answer,
     for each of the examples `chosen` of `example` (`uttered`), without dropout and without a gradient."""
@@ -1743,30 +1772,52 @@ def hear_sets_job(run_id: str, deadline: float, start: str, names: list, more: l
 
 
 @app.function(gpu="H200", **HOST)
-def facts_job(run_id: str, deadline: float, start: str, persona: str, against: str) -> dict:
+def facts_job(run_id: str, deadline: float, start: str, persona: str, against: str, probe: str = "") -> dict:
     """Dev fact test v2 (FACTS, `facts_of`) through the thinker with the trained parts of `start`, of either ear,
     kept as `<task>/<run id>/facts.json`. With `against`, the dev measure of a pack of stage 1b on the volume of the
     runs (`<task>/<run>/dev/<step>.json`): the facts of that pack less these, paired item by item
-    (`paired.table`), for each set and under `all` for both."""
+    (`paired.table`), for each set and under `all` for both. With `probe`, the records of the fact probe, the pack
+    also answers it, as one more set `probe` (`probed`). `start` may name several packs of one ear, with commas:
+    the thinker is loaded once and takes them in turn; `facts` are those of the first, and `later` has for each
+    other pack its facts and, paired the same way, these less those of the first. The file is kept after each."""
     from saplex.eval import paired
+    from saplex.model.thinker import load_trainable
 
     began = time.time()
-    model, tok, _ = loaded(False, start)
+    first, *others = start.split(",")
+    model, tok, _ = loaded(False, first)
     tokens = japanese.vocabulary()
-    found = {name: facts_of(model, tok, tokens, persona, name, deadline) for name in FACTS}
-    result = {"run": run_id, "start": start, "against": against, "facts": found, "seconds": time.time() - began}
-    if against:
-        theirs = json.loads(Path(volume.RUNS_MOUNT, against).read_text(encoding="utf-8"))["facts"]
-        mine, new = (
-            {name: [row | {"id": f"{name}/{row['id']}"} for row in facts[name]["rows"]] for name in FACTS}
-            for facts in (found, theirs)
-        )
-        result["paired"] = {name: paired.table(mine[name], new[name]) for name in FACTS}
-        result["paired"]["all"] = paired.table(sum(mine.values(), []), sum(new.values(), []))
+    records = single_turns([probe], "dev") if probe else []
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "facts.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    runs.commit()
+
+    def measured() -> dict:
+        found = {name: facts_of(model, tok, tokens, persona, name, deadline) for name in FACTS}
+        return found | ({"probe": probed(model, tok, tokens, persona, records, deadline)} if probe else {})
+
+    def less(new, old) -> dict:
+        mine, theirs = (
+            {name: [row | {"id": f"{name}/{row['id']}"} for row in facts[name]["rows"]] for name in old if name in new}
+            for facts in (old, new)
+        )
+        tables = {name: paired.table(mine[name], theirs[name]) for name in mine}
+        return tables | {"all": paired.table(sum(mine.values(), []), sum(theirs.values(), []))}
+
+    def kept() -> None:
+        result["seconds"] = time.time() - began
+        (out / "facts.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+        runs.commit()
+
+    result = {"run": run_id, "start": start, "against": against, "facts": measured()}
+    if against:
+        theirs = json.loads(Path(volume.RUNS_MOUNT, against).read_text(encoding="utf-8"))["facts"]
+        result["paired"] = less(theirs, result["facts"])
+    kept()
+    for pack in others:
+        load_trainable(model, pack_file(pack))  # ValueError for a pack of the other ear
+        found = measured()
+        result.setdefault("later", {})[pack] = {"facts": found, "paired": less(found, result["facts"])}
+        kept()
     return result
 
 
@@ -2261,16 +2312,19 @@ def hear(
 
 
 @app.local_entrypoint()
-def facts(start: str, against: str = "", minutes: int = 30):
+def facts(start: str, against: str = "", minutes: int = 30, probe: str = ""):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     set_codes_job.with_options(timeout=60 * minutes).spawn(FACTS).get()  # what the audio adapter reads of the clips
     job = facts_job.with_options(timeout=60 * minutes)
-    result = job.spawn(run_id, time.time() + 60 * minutes, start, persona(), against).get()
+    asked = (start, persona(), against, *([probe] if probe else []))
+    result = job.spawn(run_id, time.time() + 60 * minutes, *asked).get()
     print(f"run {run_id}, {start}: {result['seconds']:.0f} s, ${result['seconds'] * usd('H200'):.2f}; facts right")
-    for name, one in result["facts"].items():
-        print(f"{name:28} {one['right']:4} of {len(one['rows'])}; by distance {json.dumps(one['distance'])}")
-    for row in result.get("paired", {}).get("all", []):
-        print(json.dumps(row, ensure_ascii=False))
+    first, *others = start.split(",")
+    for pack, found in [(first, result), *((pack, result["later"][pack]) for pack in others)]:
+        for name, one in found["facts"].items():
+            print(f"{pack} {name:28} {one['right']:4} of {len(one['rows'])}; {json.dumps(one.get('distance'))}")
+        for row in found.get("paired", {}).get("all", []):
+            print(json.dumps(row, ensure_ascii=False))
 
 
 @app.local_entrypoint()

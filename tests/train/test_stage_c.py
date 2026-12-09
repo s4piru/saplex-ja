@@ -490,3 +490,76 @@ def test_the_real_conversations_are_a_share_of_the_draws_only_when_their_folders
     assert seen == [3, 5] and result["pools"] == settings["pools"] == [[0, 3, 750], [3, 2, 250]]
     drawn = [thinker_train.picks(5, 8, 0, step, settings["pools"]) for step in range(125)]
     assert sum(index >= 3 for step in drawn for index in step) == 250  # a quarter of the 1,000 draws
+
+
+def test_the_fact_probe_is_answered_turn_by_turn_through_the_ear_of_the_pack(script, tmp_path, monkeypatch):
+    records = [turn(index) for index in range(10)]
+    for k, one in enumerate(records):
+        one["meta"].id = f"d3b-{471 + k:06d}"  # as `records --each 3` numbers the scripts of the probe
+    probe = {"facts": [{"answer": [str(k % 3)]} for k in range(10)]}
+    (tmp_path / "facts.json").write_text(json.dumps(probe), encoding="utf-8")
+    monkeypatch.setattr(script, "PROBE", tmp_path / "facts.json")
+    asked, checked = [], []
+    monkeypatch.setattr(script, "question", lambda one, head, tail, answer, student: (one["meta"].id, answer, student))
+    monkeypatch.setattr(duplex_data, "audio_checked", lambda one: checked.append(one["meta"].id))
+    write = lambda model, prompts, limit, end, pad: asked.append(prompts) or [[1, 2]] * len(prompts)  # noqa: E731
+    monkeypatch.setattr(thinker_train, "write", write)
+    found = script.probed(model(), Tok(), {1: b"1", 2: b" kg"}, "p", records, time.time() + 60)
+    assert [len(part) for part in asked] == [8, 2] and asked[1][1] == ("d3b-000480", False, False) and not checked
+    assert found["right"] == 3 and [row["id"][-3:] for row in found["rows"] if row["right"]] == ["472", "475", "478"]
+    assert found["rows"][0] == {"id": "d3b-000471", "right": False, "reply": "1 kg"}
+    script.probed(student(), Tok(), {}, "p", records[:2], time.time() + 60)  # the streaming ear reads the audio
+    assert asked[2] == [("d3b-000471", False, True), ("d3b-000472", False, True)] and len(checked) == 2
+    with pytest.raises(TimeoutError):
+        script.probed(model(), Tok(), {}, "p", records, time.time() - 1)
+
+
+def test_the_facts_of_several_packs_are_measured_with_one_thinker_and_paired_with_the_first(
+    script, tmp_path, monkeypatch
+):
+    tiny, loads = model(), []
+    job(script, tmp_path, monkeypatch, tiny)
+    monkeypatch.setattr(script.japanese, "vocabulary", lambda: {})
+    monkeypatch.setattr(script, "single_turns", lambda folders, split: folders + [split])
+    for name, pack in (("M4-03/b", tiny), ("M7-C1/two", model(1)), ("M7-C1/heard", student())):
+        (tmp_path / name).mkdir(parents=True)
+        thinker.save_trainable(pack, tmp_path / name / "model.pt")
+
+    def loaded(stand_in, start):
+        loads.append(start)
+        thinker.load_trainable(tiny, tmp_path / start / "model.pt")
+        return tiny, Tok(), None
+
+    monkeypatch.setattr(script, "loaded", loaded)
+
+    def right(count, size):  # the facts of a set: the first `count` of `size` items right
+        rows = [{"id": f"i{at}", "right": at < count, "reply": "r"} for at in range(size)]
+        return {"right": count, "rows": rows}
+
+    def pack():  # 0 for the pack the thinker was loaded with, 1 for the pack that was put into it
+        return int(not torch.equal(thinker.trainable_state(tiny)["pin"], thinker.trainable_state(model())["pin"]))
+
+    monkeypatch.setattr(script, "facts_of", lambda model, tok, tokens, persona, name, deadline: right(3 - pack(), 6))
+    monkeypatch.setattr(script, "probed", lambda model, tok, tokens, persona, records, deadline: right(2 + pack(), 4))
+    monkeypatch.setattr(script, "FACTS", ["facts-a"])
+    result = script.facts_job.local("f", 9.0, "M4-03/b,M7-C1/two", "p", "", "M3-03/probe")
+    assert loads == ["M4-03/b"] and result["facts"]["facts-a"]["right"] == 3 and result["facts"]["probe"]["right"] == 2
+    later = result["later"]["M7-C1/two"]
+    assert (later["facts"]["facts-a"]["right"], later["facts"]["probe"]["right"]) == (2, 3)
+    whole = {name: next(row for row in rows if row["outcome"] == "right") for name, rows in later["paired"].items()}
+    assert {name: (row["first"], row["second"]) for name, row in whole.items()} == {
+        "facts-a": (0.5, 2 / 6),  # the later pack less the first, item by item
+        "probe": (0.5, 0.75),
+        "all": (0.5, 0.5),
+    }
+    assert json.loads((tmp_path / "M7-C1/f/facts.json").read_text(encoding="utf-8"))["later"].keys() == {"M7-C1/two"}
+    # One pack and no probe: as before, with the dev measure of a pack of 1b it is paired with.
+    (tmp_path / "M7-B4").mkdir()
+    (tmp_path / "M7-B4/dev.json").write_text(json.dumps({"facts": {"facts-a": right(5, 6)}}), encoding="utf-8")
+    alone = script.facts_job.local("g", 9.0, "M4-03/b", "p", "M7-B4/dev.json")
+    assert set(alone) == {"run", "start", "against", "facts", "paired", "seconds"} and set(alone["facts"]) == {
+        "facts-a"
+    }
+    assert next(row for row in alone["paired"]["all"] if row["outcome"] == "right")["diff"] == pytest.approx(2 / 6)
+    with pytest.raises(ValueError, match="does not hold the trained parts of this thinker"):
+        script.facts_job.local("h", 9.0, "M4-03/b,M7-C1/heard", "p", "")  # a pack of the other ear

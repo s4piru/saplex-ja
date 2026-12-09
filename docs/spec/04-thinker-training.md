@@ -315,7 +315,10 @@ Stage 1b of a pack of the streaming ear trains on the fresh questions (spec 03, 
   `model.pt` of a run that reached its last step is the pack of that step; the kept pack is `model-<kept>.pt`.
 - `facts --start <pack> --against <task>/<run>/dev/<step>.json` measures dev fact test v2 through a pack of either
   ear (the audio adapter reads the codes of `set_codes_job`) and pairs the facts of that dev measure with it,
-  item by item (`paired.table`).
+  item by item (`paired.table`). `facts --start <1b>,<2>,<3a> --probe <records of the fact probe>` loads the
+  thinker once and measures the packs in turn (task M7-C1: where content is lost stage by stage): each also
+  answers the 28 records of the fact probe turn by turn, as `answer` asks the new ear (`probed`), and `later` in
+  `facts.json` has each later pack's facts and their difference to the first pack's, paired item by item.
 
 ## Stage C of plan v2 (task M7-C1)
 
