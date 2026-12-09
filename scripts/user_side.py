@@ -413,6 +413,31 @@ def real_job(
     return {"sets": results, "exchanges": len(usable), "seconds": {"job": time.time() - began}, "device": where}
 
 
+@app.function(image=codec, **(PRIVATE | {"cpu": bake.CPU, "memory": 1024 * bake.CPU[1], "timeout": 3600}))
+def audio_job(folders: list, every: int) -> dict:
+    """For each of `folders` (on the volume of the runs, or below /data): its training records, and of every
+    `every`-th of them what `saplex.cloud.user_side.kept_audio` finds, as counts."""
+    import soundfile
+
+    def unpack(audio):
+        samples, rate = soundfile.read(io.BytesIO(audio), dtype="float32", always_2d=True)
+        return rate, samples
+
+    found = {}
+    for folder in folders:
+        counts = {"records": 0, "audio": 0, "read": 0, "rate": 0, "length": 0, "user": 0}
+        for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar")):
+            for one in shards.read_shard(shard):
+                counts["records"] += 1
+                counts["audio"] += bool(one["audio"])
+                if counts["records"] % every == 1 or every == 1:
+                    kept = builds.kept_audio(one, unpack)
+                    counts["read"] += 1
+                    counts |= {key: counts[key] + kept[key] for key in ("rate", "length", "user")}
+        found[folder] = counts
+    return found
+
+
 def begin() -> str:
     """The id of a new run. The task is named: a run is billed to it and lies below its folder."""
     if TASK == "M1-03":
@@ -608,3 +633,14 @@ def manifest(processed: str, real: str, seed: int = 0, out: str = str(CONFIGS / 
     Path(out).write_text(json.dumps(made, indent=1) + "\n", encoding="utf-8")
     print(json.dumps(made["pools"], indent=1))
     print(json.dumps({stage: one["read"] for stage, one in made["stages"].items()}, indent=1))
+
+
+@app.local_entrypoint()
+def audio(folders: str = "", manifest: str = "", every: int = 10):
+    """Whether the records keep the user's audio: `folders`, or every folder of the stages of `manifest`."""
+    named = folders.split(",") if folders else []
+    if manifest:
+        stages = json.loads(Path(manifest).read_text(encoding="utf-8"))["stages"]
+        named += sorted({folder for one in stages.values() for folder in one["data"].split(",")} - set(named))
+    found = audio_job.spawn(named, every).get()
+    print(json.dumps(found, indent=1))

@@ -19,11 +19,13 @@ import zlib
 from collections import ChainMap, Counter
 from pathlib import Path
 
+import numpy as np
+
 from saplex.cloud import commonvoice, real_sets, reazon
 from saplex.cloud import records as real_records
 from saplex.datagen import augment, heldout, shards
 from saplex.datagen.quality import check_record
-from saplex.datagen.timeline import RATE
+from saplex.datagen.timeline import RATE, SAMPLES
 from saplex.datagen.user_side import refuse, reworked, spans
 from saplex.text import charset
 from saplex.text.cer import cer, normalize
@@ -251,3 +253,20 @@ def real(
             records.append(one)
             kept += [turn.row for turn in said if turn.role == "agent"]
     return records, dropped, kept
+
+
+def kept_audio(one, unpack) -> dict:
+    """What a training record keeps of the user's audio: `audio` (an `audio.flac`), `rate` (24 kHz), `length`
+    (two channels of the record's frames) and `user` (channel 0 louder than channel 1 where the user speaks, as it
+    is when the user is on channel 0). `unpack(audio)` gives the rate and the samples [n, channels]."""
+    if not one["audio"]:
+        return {"audio": False, "rate": False, "length": False, "user": False}
+    rate, samples = unpack(one["audio"])
+    frames = one["meta"].frames * SAMPLES
+    said = [slice(*span) for span in spans(one["meta"].events)]
+    loud = (
+        [float(np.sqrt(np.mean(np.concatenate([samples[s, k] for s in said]) ** 2))) for k in (0, 1)]
+        if said
+        else [1, 0]
+    )
+    return {"audio": True, "rate": rate == RATE, "length": samples.shape == (frames, 2), "user": loud[0] > loud[1]}

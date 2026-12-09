@@ -347,3 +347,21 @@ def test_real_numbers_the_dialogues_of_a_part_after_those_before_it():
         400,
     )[0]
     assert found[0]["meta"].id == "d3b-000000" and later[0]["meta"].id == "d3b-000400"
+
+
+def test_kept_audio_finds_the_user_on_channel_0_at_24_khz():
+    from test_shards import record
+
+    one = record("d1b-000000", 10)
+    one["meta"] = dataclasses.replace(
+        one["meta"], events=[{"type": "user_turn", "start_f": 2, "end_f": 5}], heard_tokens={}
+    )
+    samples = np.zeros((10 * SAMPLES, 2), np.float32)
+    samples[2 * SAMPLES : 6 * SAMPLES, 0] = 0.1
+    one["audio"] = b"flac"
+    assert user_side.kept_audio(one, lambda audio: (24000, samples)) == dict.fromkeys(
+        ("audio", "rate", "length", "user"), True
+    )
+    swapped = user_side.kept_audio(one, lambda audio: (16000, samples[:, ::-1][:-1]))
+    assert swapped == {"audio": True, "rate": False, "length": False, "user": False}
+    assert not user_side.kept_audio(one | {"audio": None}, None)["audio"]
