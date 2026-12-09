@@ -89,7 +89,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-B12 | The causal 24 to 16 kHz filter of the ear | M7-B5 | done | #213, PR #220 |
 | M7-B6 | The thinker hears through the student | M7-B5 | doing | #214 |
 | M7-B7 | Window audio of ReazonSpeech, then Common Voice | M7-B5 | doing | #215, PR #221: 26.9 h of ReazonSpeech windows with audio; the owner allowed about 15 h of Common Voice window audio until the end of the stage C run (decision 0102); its build follows the day's download limit |
-| M7-B9 | Record stages and their measures on the student | M7-B6, M7-B12 | todo | #216 |
+| M7-B9 | Record stages and their measures on the student | M7-B6, M7-B12 | doing | #216 |
 | M7-B10 | The engine runs the student | M7-B6, M7-B12 | todo | #217 |
 | M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | todo | #218 |
 | M7-B8 | The student once more, with read speech | M7-B11, M7-B7 | todo | #219: runs only if no 1a pack beats step 0 on cv-dev |

@@ -47,3 +47,15 @@ task: $2.37 (check and rows $0.80, the run with 40 samples $0.48, 1a $0.62, the 
   codes only; `thinker_loss.user` is where a wave becomes vectors. `hear --rows` gives B4 its stream rows.
   Until then `hear --data`, `pauses` and `train` of the record stages refuse a student pack before the load
   (`loaded(codes=True)`, to take away there).
+
+## M7-B9: stage 3b on the student, 10 updates (run `M7-B9/20261209T180950Z`, H200, from the pack of step 0)
+| | student ear | Mimi ear (M3-03, `M3-03-3b.md`) |
+|---|---|---|
+| Dialogues | 351 of M2-04 (`073125Z`, `073136Z`), the user's wave through `ear.down` | 5,077 |
+| Longest micro-batch with the optimizer's state (`fits`) | 93.5 GiB of 140 | - |
+| Peak over the run | 91.9 GiB | 93.5 GiB |
+| Seconds per update (2 x 6 dialogues of 2,048 frames) | 5.12 | 3.4 |
+
+- Load 109 s, `fits` and the 10 updates 59 s; billed $0.32 with the CPU `check`. Loss 13.9: nothing of the
+  duplex stages is trained in this pack. No read-ahead: the loader was not timed on the GPU; on a laptop
+  `user_wave` takes 0.08 s for a dialogue of 2,048 frames, at most about 0.9 s of an update of 12.
