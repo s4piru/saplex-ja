@@ -13,7 +13,8 @@ imports without them. Their code is not changed: `open` puts things of ours in t
   outputs for less work of the host (`saplex.serve.engines.paper_step`); their codec and their talker step as
   they are.
 - The head, if the engine is given one: the thinker without its LoRA beside the mouth, which writes the answers
-  that the mouth delegates (`saplex.serve.engines.head`). Without one, nothing here is different.
+  that the mouth delegates (`saplex.serve.engines.head`). Without one, nothing here is different. `head_pack`
+  writes the file of the thinker with a head LoRA (spec 04, "The head LoRA") that the engine's `head_pack` names.
 - The ear, if the thinker of the profile has the streaming ear (`ear.*` in its file, which `pack` writes): the
   student in the place of their encoder of the user's audio (`paper_step.Hearing`). A thinker with the audio
   adapter hears through their Mimi encoder, as before.
@@ -40,6 +41,7 @@ NAME = "saplex-ja"  # of the engine and of every conversation: the authors' seed
 DRY = 25  # frames of the conversation that `open` runs before the engine is ready
 PARTS = ("tick", "machine", "step")  # of a step, those of `saplex.serve.engines.paper_step`: ours unless `tune` says
 BARE = "bare"  # for `start`: the trained parts of the profile's thinker without their LoRA
+DENSE = ("pin", "pout", "proj.weight")  # what a head LoRA leaves as its pack has it, whatever the ear (`head_pack`)
 KINDS = {"pad": "none"}  # the kind of the authors' session that the engine interface names otherwise
 MOSHI = "llm-jp/llm-jp-moshi-v1"
 QWEN = ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "model-00001-of-00015.safetensors")  # the shard with the embedding table
@@ -74,27 +76,39 @@ class Mask:
             banned = torch.ones(rows, dtype=torch.bool)
             banned[ids + (list(pauses) if end in ids else [])] = False
             self._rows[tail] = banned.to(device)
-        self._end, self._asking = end, {}
+        self._end, self._asking, self._only = end, {}, {}
         self.reset()
 
     on = True  # off for a comparison (`PaperJaEngine.tune`): then nothing is banned
-    asks = False  # set for a conversation with a head (`PaperJaEngine.start`)
+    asks = False  # the mouth may delegate now: in a conversation with a head, once in a turn (`PaperJaEngine.step`)
+    must = False  # and may sample nothing else where it may: the safety net (`script.must`)
+    row = None  # the row of `delegate`
+    lean = 0.0  # what the logit of that row gains where the mouth may delegate (`PaperJaEngine.tune`)
 
     def reset(self):
         self._tail = b""
 
     def delegate(self, row) -> None:
         """The row `row`, a token without bytes with which the mouth asks its head for the answer, is allowed
-        where the turn may end, in a conversation that `asks` alone. For the engine once its head is built: until
+        where the turn may end, while the mouth `asks` alone. For the engine once its head is built: until
         then it is the engine without a head to the last tensor (one more on the device before the thinker is
         compiled, and the mouth sampled other tokens: runs M7-D1/20261209T162705Z and 20261209T165915Z)."""
+        self.row = row
         for tail, banned in self._rows.items():
             if not banned[self._end]:
                 self._asking[tail] = banned.clone()
                 self._asking[tail][row] = False
+                self._only[tail] = ~banned.new_zeros(banned.shape)
+                self._only[tail][row] = False
 
     def banned(self):
-        return (self._asking if self.asks and self._tail in self._asking else self._rows)[self._tail]
+        if self.asks and self._tail in self._asking:
+            return (self._only if self.must else self._asking)[self._tail]
+        return self._rows[self._tail]
+
+    def leans(self) -> bool:
+        """Whether the row of `delegate` gains `lean` now."""
+        return bool(self.asks and self.lean and self._tail in self._asking)
 
     def push(self, token):
         self._tail = mask.split(self._tail + self._tokens.get(token, b""))[1]
@@ -141,15 +155,21 @@ def nudged(apply, ear):
 
 def masked(apply, content):
     """The authors' `apply_state_machine` under the content mask `content`, for one conversation: where the agent
-    speaks and samples, the banned rows cannot be sampled, and a word piece that is sampled moves the mask on."""
+    speaks and samples, the banned rows cannot be sampled, and a word piece that is sampled moves the mask on.
+    Where the mouth may delegate, the row of that token gains the mask's `lean`; the token is no word piece of
+    what the mouth says, so it does not stay in the history that the repetition rules read."""
 
-    def under(*, content_logits, feeds, **rest):
+    def under(*, content_logits, feeds, hist, **rest):
         (feed,) = feeds
         if content.on and feed.sampling_now() and not feed.silent:
             content_logits = content_logits.masked_fill(content.banned(), float("-inf"))
-        fed, kinds, sampled = apply(content_logits=content_logits, feeds=feeds, **rest)
+            if content.leans():
+                content_logits[0, content.row] += content.lean
+        fed, kinds, sampled = apply(content_logits=content_logits, feeds=feeds, hist=hist, **rest)
         if content.on and kinds[0] == "content":
             content.push(sampled[0])
+            if sampled[0] == content.row:
+                hist[0].pop()
         return fed, kinds, sampled
 
     return under
@@ -223,7 +243,9 @@ class PaperJaEngine:
     is given one (`saplex.serve.paper_worker`).
     With `head`, the system message of the head, `beside` is the head beside the mouth
     (`saplex.serve.engines.head.Beside`): the mouth may delegate (`script.DELEGATE`, which is no token of `step`),
-    the head hears every frame of the user, and `rest` gives it the time between two steps.
+    once in a turn of its own, the head hears every frame of the user, and `rest` gives it the time between two
+    steps. `fed` has every position of text that the mouth was fed in the conversation, with the number of the
+    frame it stands before.
     `hearing` is the streaming ear of a thinker that has one (`paper_step.Hearing`), else None. What it keeps of
     the user's audio is emptied when a conversation ends and when one starts.
     """
@@ -240,6 +262,7 @@ class PaperJaEngine:
         self.record = None  # set behind the conversation of `open`, which is not kept
         self._record = record
         self._persona, self.beside, self._headed = head, None, False  # `_headed`: this conversation has the head
+        self.net = False  # the safety net is on (`tune`)
         self.hearing = None
         self._session, self._seen = None, [] if watch else None
         self._deltas, self._sets = None, {}  # the trained parts of the thinker that are in place; those read so far
@@ -272,9 +295,12 @@ class PaperJaEngine:
         self.record = self._record
 
     def _head(self):
-        """The head beside the open mouth, which may delegate from now on; on the thread of the GPU."""
+        """The head beside the open mouth, which may delegate from now on; on the thread of the GPU. The talker
+        reads PAD for the token that delegates: the table of a pack that was written before the token has no row
+        for it (`data/talker_canon_ja.json`), and gets it here."""
         self.beside, self._merge = heads.beside(self, self._persona)
         self._engine.thinker.content.delegate(script.DELEGATE)
+        self._engine.canon_table["c1"].setdefault(script.DELEGATE, ("PAD", self._engine.spec.pad_id))
 
     def _encoder(self, theirs):
         """What hears the user in the place of the authors' encoder `theirs`, once the thinker is loaded: `theirs`
@@ -344,13 +370,19 @@ class PaperJaEngine:
         self._finish("end")
         return {"floor": floor}
 
-    def tune(self, floor=True, mask=True, nudge=Ear.bias, after=Ear.AFTER, ours=PARTS, **decode) -> None:
+    def tune(
+        self, floor=True, mask=True, nudge=Ear.bias, after=Ear.AFTER, ours=PARTS, delegate=0.0, net=False, **decode
+    ) -> None:
         """For a comparison, from the next conversation on: the profile as it was loaded, without its room tone
         (`floor` False), without the content mask (`mask` False), with another bias `nudge` on SE where the user
         has just ended a turn, or `after` other quiet frames behind it (`Ear`), with the authors' code for the
         parts of the step that `ours` leaves out (PARTS), with other values of its decoding (`se_bias=2.0`). The
         authors' engine reads these for every conversation, so one open engine measures them all. ValueError for
-        the authors' tick or step with the streaming ear: they read Mimi's codes."""
+        the authors' tick or step with the streaming ear: they read Mimi's codes.
+
+        For a conversation with the head: `delegate` is what the logit of the token that delegates gains where
+        the mouth may delegate, and with `net` the safety net is on: the mouth may sample nothing else there
+        while the head's script of the turn has a number, a time or a name (`script.must`)."""
         from duplexaudio.serving.realtime.profile import with_overrides
 
         if self.hearing is not None and not {"tick", "step"} <= set(ours):
@@ -361,6 +393,7 @@ class PaperJaEngine:
         self._engine.thinker.p, self._engine.thinker.content.on = self._engine.prof.thinker, mask
         self._engine.thinker.ear.bias, self._engine.thinker.ear.AFTER = nudge, after
         self._engine.thinker.ours = ours
+        self._engine.thinker.content.lean, self.net = delegate, net
 
     def _swap(self, deltas):
         """Copy the trained parts `deltas` of a thinker over those in place (`start`), on the thread of the GPU.
@@ -395,7 +428,8 @@ class PaperJaEngine:
         """A new conversation: the authors' engine prefills the prompt again and resets both models and the codec.
         An engine with a head holds it with the head unless `head` is False: then the mouth cannot delegate and
         is fed nothing, as in an engine without one. With the head and a `head_pack`, `deltas` None is the head pack:
-        the visitor's head on; head off is the profile's thinker, the start pack, alone.
+        the visitor's head on; head off is the profile's thinker, the start pack, alone. With the head, the mouth
+        may delegate once in each turn of its own.
 
         `deltas` are the trained parts of the thinker that it runs on: None, those of the profile; BARE, those
         without their LoRA, the attention of the base model; or the file of another checkpoint of the trainer, with
@@ -419,6 +453,7 @@ class PaperJaEngine:
         if self.beside is not None:
             thinker = self._engine.thinker
             self._headed = thinker.content.asks = bool(head)
+            thinker.content.must = False
             # The cache of the thinker has room for the prompt, the frames of the conversation and two spare.
             room = thinker.p.max_cache_len - thinker.prompt_len - 2 - self._session.cap_frames
             self._engine.run(self.beside.start, room)
@@ -435,14 +470,27 @@ class PaperJaEngine:
         ear.loud, ear.due = bool(np.abs(pcm).max() > MIC_PEAK), False
         if self._headed:
             self.beside.hear(pcm, ear.loud)
+            thinker.content.must = self.net and script.must(self.beside.turn, self._written())
         out = self._engine.run(*(paper_step.tick, session) if "tick" in thinker.ours else (session.tick,), pcm)
         if self._seen is not None:
             seen = self._seen or [True, None, None, None, None, None]
             self.frames.append([out.kind, out.sampled, *seen, int(ear.due)])
         token = out.fed if out.kind == "content" else None
+        if self._headed and out.kind == "se":
+            thinker.content.asks = True  # a new turn of the mouth: it may delegate again
         if self._headed and token == script.DELEGATE:
-            self.beside.asked, token = True, None
+            self.beside.asked, thinker.content.asks, token = True, False, None
         return StepOut(pcm=out.pcm.astype(np.float32) / 32768, token=token, kind=KINDS.get(out.kind, out.kind))
+
+    def _written(self) -> str:
+        """What the head has written of its script so far, as text."""
+        return b"".join(self.tokens.get(token, b"") for token in self.beside.head.written).decode(errors="ignore")
+
+    @property
+    def fed(self) -> list:
+        """Every position of text of the conversation, (the frame it stands before, the token); none without
+        the head."""
+        return list(self.beside.fed) if self._headed else []
 
     def rest(self, seconds: float) -> None:
         """The next step is due in `seconds`: until then the head works, on the thread of the GPU."""
@@ -477,6 +525,35 @@ class PaperJaEngine:
         del self._engine
         gc.collect()
         torch.cuda.empty_cache()
+
+
+def head_pack(profile, run) -> Path:
+    """The file that an engine's `head_pack` names for the head LoRA of the run in the folder `run`
+    (`scripts/train_thinker.py::train --stage head`), `pack.pt` there: the trained parts of the thinker of the
+    profile `profile`, the pack that the LoRA started from, with the LoRA of the run in the place of theirs. The
+    stage trains nothing else, so this is the whole of it for either ear. Written once. ValueError unless the
+    run has the rows and `proj` of the profile (DENSE): then it is a LoRA of another pack."""
+    import torch
+    from duplexaudio.serving.realtime.profile import load_profile
+
+    file = Path(run, "pack.pt")
+    if not file.exists():
+        parts = torch.load(load_profile(Path(profile)).thinker.ckpt, map_location="cpu")
+        trained = torch.load(Path(run, "model.pt"), map_location="cpu")
+        if not all(torch.equal(trained[key], parts[key]) for key in DENSE):
+            raise ValueError(f"{run}: not a head LoRA of the thinker of {profile}")
+        torch.save(parts | {key: part for key, part in trained.items() if key.startswith("lora.")}, file)
+    return file
+
+
+def released(head_pack, environ) -> None:
+    """ValueError for an open deployment (`SAPLEX_OPEN=1` in `environ`) with the head pack `head_pack` of a head
+    LoRA that is provisional: one trained on a provisional mouth, for testing alone. A pack is provisional
+    unless the `result.json` beside it says `"provisional": false` (`train --stage head --final`)."""
+    if head_pack and environ.get("SAPLEX_OPEN", "0") == "1":
+        result = Path(head_pack).with_name("result.json")
+        if not result.exists() or json.loads(result.read_text(encoding="utf-8")).get("provisional", True):
+            raise ValueError(f"{head_pack}: a provisional head LoRA is never served by an open deployment")
 
 
 def served(profile, watch=False, record=None, head=None):

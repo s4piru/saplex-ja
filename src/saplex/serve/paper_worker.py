@@ -13,6 +13,7 @@ names, as `<task>/<run id>` on the volume of the runs.
 With SAPLEX_HEAD, the file of the thinker with the head LoRA (on the volume of the runs), the engine has its head
 with the persona beside the profile (`configs/persona_ja.txt`) and offers the visitor the head: on is that file
 and the head, off the thinker of the profile alone (`paper_ja.PaperJaEngine.start`). Without it there is no head.
+The worker does not start if the deployment is open and the head LoRA is provisional (`paper_ja.released`).
 
 With SAPLEX_RECORD=1 the engine keeps every conversation below `saplex.serve.recordings.MOUNT`, with its frame
 log. The worker does not start if the deployment is open too (`saplex.serve.gateway.recording`).
@@ -40,6 +41,7 @@ def main(profile: str, port: str) -> None:
     revision = re.search(PACK, Path(profile).read_text(encoding="utf-8")).group(1)
     gateway.log_to(sys.stdout)
     head_pack = os.environ.get("SAPLEX_HEAD") or None
+    paper_ja.released(head_pack, os.environ)  # Limit: no provisional head LoRA in an open deployment
     persona = head_pack and (Path(profile).parents[1] / "persona_ja.txt").read_text(encoding="utf-8").strip()
     engine = paper_ja.served(profile, watch=record, record=recordings.MOUNT if record else None, head=persona)
     engine.head_pack = head_pack

@@ -204,6 +204,7 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         "3b": (1000, 2, 6, {"lora": 1e-5, "rows": 1e-4, "proj": 1e-4, "adapter": 5e-5}),  # 12 dialogues an update
         "4a": (1000, 2, 6, {"lora": 1e-5, "rows": 1e-4, "proj": 1e-4, "adapter": 5e-5}),
         "4b": (1000, 2, 6, {"lora": 1e-5, "rows": 1e-4, "proj": 1e-4, "adapter": 5e-5}),
+        "head": (1000, 2, 6, {"lora": 5e-5}),  # the head LoRA: nothing but the LoRA (decision 0111)
     }
     # Eq. 9: beta, and the weights of no target, PAD, a word piece, a pause, SS and SE.
     assert (read["3a"]["beta"], read["3a"]["weights"]) == (0.8, [0.0, 0.3, 1.5, 1.0, 1.5, 1.5])
@@ -213,9 +214,12 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         "4a": (2048, 0.4, read["3b"]["weights"]),
         "4b": (2560, 0.4, read["3b"]["weights"]),
     }
+    # The head LoRA: the cuts of 4b, the KL as heavy as the cross-entropy, a weight for the token that delegates.
+    assert (read["head"]["frames"], read["head"]["beta"], read["head"]["every"]) == (2560, 1.0, 100)
+    assert read["head"]["weights"] == [*read["3b"]["weights"], 1.5] and "student" not in read["head"]
     for stage, settings in read.items():
         assert set(settings["rates"]) == set(thinker.STAGES[stage]) and ("warm" in settings) == (
-            stage in ("3b", "4a", "4b")
+            stage in ("3b", "4a", "4b", "head")
         )
 
 
@@ -517,6 +521,14 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys, tmp_path):
     job.asked.clear()
     script.train.info.raw_f(stage="1b", data="M4-03/taught", start="M4-03/run", heard="w,M2-05/turns")
     assert job.asked[1][2] == "1b" and job.asked[1][-1] == "w,M2-05/turns"  # the windows of the read-out
+    # A head LoRA is provisional, for testing alone, unless the run is the final one: of the mouth that is released.
+    for final in (False, True):
+        job.asked.clear()
+        script.train.info.raw_f(stage="head", data="M7-D2/a,M4-02/a", start="M4-03/run/model.pt", final=final)
+        assert job.asked[1][2] == "head" and job.asked[1][3]["provisional"] == (not final)
+        assert job.asked[1][3]["rates"] == {"lora": 5e-5} and job.asked[1][3]["beta"] == 1.0
+    with pytest.raises(ValueError, match="--final is for the stage head only, not 4b"):
+        script.train.info.raw_f(stage="4b", data="M4-02/a", start="M4-03/run", final=True)
 
     job = Job({"windows": 3, "seconds": {"fetch": 60.0, "encode": 60.0}})
     monkeypatch.setattr(script, "windows_job", job)

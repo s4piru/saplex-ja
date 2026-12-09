@@ -90,3 +90,12 @@ def test_evaluate_runs_the_plan_of_a_file_and_prints_its_scores_without_the_rows
     monkeypatch.setattr(run_paper, "evaluate_job", sealed)
     run_paper.evaluate.info.raw_f(data="", plan=str(tmp_path / "plan.json"), gate=4)  # a sealed set, at gate 4
     assert sealed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, 4)
+    # With the head LoRA of a run, on the engine with its head; on the thinker of another pack.
+    headed = Job({"engine": "saplex-ja", "runs": [], "seconds": 360.0})
+    monkeypatch.setattr(run_paper, "evaluate_job", headed)
+    run_paper.evaluate.info.raw_f(plan=str(tmp_path / "plan.json"), head="M7-D3/20261210T000000Z", minutes=60)
+    run_paper.evaluate.info.raw_f(plan=str(tmp_path / "plan.json"), pack="M7-C1/20261210T000000Z")
+    assert headed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, None, "M7-D3/20261210T000000Z", "")
+    assert headed.spawned[1][11:] == (None, "", "M7-C1/20261210T000000Z") and headed.timeout == 7500
+    with pytest.raises(ValueError, match="--head and --pack are for a plan"):
+        run_paper.evaluate.info.raw_f(data="M1-10/a", head="M7-D3/20261210T000000Z")

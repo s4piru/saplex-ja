@@ -249,6 +249,26 @@ def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, m
     assert child[2] == asked | {"count": 0, "paused": 0, "plan": plan, "gate": 4}
     paper.main("evaluate", child[2])
     assert ran[2] == (("profile_ja_live.yaml", True), child[2])
+    # With the head LoRA of a run: the engine with its head and the head pack of that LoRA, at real-time pace;
+    # with a pack, on the profile that is written for its thinker.
+    from saplex.eval.headed import Paced
+
+    (tmp_path / "persona.txt").write_text("話し相手です。\n", encoding="utf-8")
+    more = {"head": "M7-D3/run", "pack": "M7-C1/run", "persona": str(tmp_path / "persona.txt")}
+    paper.evaluate(tmp_path, [], 0, 0, 99.0, plan=plan, **more)
+    assert child[3] == asked | {"folders": [], "count": 0, "paused": 0, "plan": plan, "gate": None} | more
+    monkeypatch.setattr(paper, "profile", lambda pack, out: f"the profile of {pack} in {out}")
+    monkeypatch.setattr("saplex.serve.engines.paper_ja.head_pack", lambda profile, run: f"{run}/pack.pt of {profile}")
+    served = lambda profile, watch, head=None: types.SimpleNamespace(profile=profile, watch=watch, head=head)  # noqa: E731
+    monkeypatch.setattr("saplex.serve.engines.paper_ja.served", served)
+    paper.main("evaluate", dict(child[3]))
+    engine, args = ran[3]
+    file = f"the profile of /runs/M7-C1/run in {tmp_path}"
+    assert isinstance(engine, Paced) and (engine.profile, engine.watch, engine.head) == (file, True, True)
+    assert engine.engine.head == "話し相手です。" and engine.head_pack == f"/runs/M7-D3/run/pack.pt of {file}"
+    assert args == asked | {"folders": [], "count": 0, "paused": 0, "plan": plan, "gate": None}
+    paper.main("evaluate", {key: value for key, value in child[3].items() if key != "head"} | {"head": ""})
+    assert ran[4][0].profile == file and ran[4][0].head is None  # another pack alone: no head
 
 
 def test_live_starts_the_worker_visits_it_and_returns_its_lines_and_the_seconds_until_it_listened(monkeypatch):

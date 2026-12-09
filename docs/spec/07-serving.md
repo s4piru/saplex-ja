@@ -300,7 +300,10 @@ head for the conversation, logged; the mouth goes on.
 - **The three tokens** (`saplex.serve.engines.script`, `docs/decisions/0101-the-script-as-text-between-two-frames.md`):
   delegate `<tool_call>` 151657, script-start `<tool_response>` 151665, confirmed `</tool_response>` 151666. The
   mouth emits delegate as a word piece of its channel: the content mask allows it where the turn may end, in a
-  conversation with a head alone (`Mask.asks`); the engine returns no token for it and tells the head. The mask
+  conversation with a head alone and once in each turn of the mouth (`Mask.asks`: set when the mouth takes the
+  floor, cleared when it delegates); the engine returns no token for it and tells the head. The token is no
+  word piece of the reply: the repetition rules do not remember it, and the talker reads PAD for it (the row
+  of the canonicalizer's table, which `_head` adds to a table without it). The mask
   gets the row once the head is built (`Mask.delegate`, `PaperJaEngine._head`): until then the engine is the one
   without a head to the last tensor on the device, which the mouth's sampled tokens depend on.
 - **The turn and the rule** (`script.advance`, `script.feed`, pure). A frame is loud above `MIC_PEAK`. The head
@@ -321,6 +324,16 @@ head for the conversation, logged; the mouth goes on.
   fit their budget. A script takes at most 42 positions (`MOST` 40 tokens and the two markers); the
   conversation's frames are counted without them, and a script is not begun when the cache has no room for it:
   the head is then off until the conversation ends.
+
+- **The bias and the safety net** (settings of `tune`, off unless set; decisions 0116 and 0117).
+  `delegate=<bias>` is added to the logit of the delegate token wherever the mouth may delegate. With `net=True`
+  the mouth may sample nothing but that token there while `script.must` holds: the head's script of the whole
+  turn so far (it writes one for every turn, from the third quiet frame) has a number, a time or a name by the
+  rule `script.FACT` (digits, numerals, a numeral before a counter, katakana, a title behind a name; no
+  dictionary, so loan words count), and the turn is not delegated and was not. The head has no transcript: the
+  net reads what the head would answer. Neither acts without the head.
+- **What was fed.** `PaperJaEngine.fed` has every position of text of the conversation, (the frame it stands
+  before, the token), for the measures (`06-evaluation.md`).
 
 Measured (`docs/reports/M7-A6-co-location.md`, `docs/reports/M7-D1-head.md`), not guaranteed by the rule: without
 the head, and with a head that hears and writes but is never asked, the mouth leaves what it leaves alone; with
@@ -348,6 +361,13 @@ as ever for `head: false`, and closes a `hello` with `head: true` with `protocol
 in the log: the page offers what the worker lacks (`HEAD` of `app.js` is true and `SAPLEX_HEAD` is empty). The page
 shows the choice only where `HEAD` says that the server offers it. The line `conversation` of the log says
 `the head on` or `the head off`.
+
+The head pack of a head LoRA is `paper_ja.head_pack(profile, run)`: the file of the profile's thinker with the
+`lora.*` of the run's `model.pt` in the place of its own, written once as `<run>/pack.pt` (the measures of
+`06-evaluation.md` write it); a run whose rows or `proj` are not the profile's is refused. A head LoRA is
+**provisional** unless the `result.json` beside its pack says `"provisional": false` (`04-thinker-training.md`):
+`paper_worker` does not start with a provisional one in an open deployment (`SAPLEX_OPEN=1`,
+`paper_ja.released`; decision 0118). The code has no other notion of a release candidate.
 
 ## Wire protocol v2 (browser <-> relay)
 

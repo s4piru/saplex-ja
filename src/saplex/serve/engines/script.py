@@ -3,13 +3,15 @@
 
 The mouth delegates an answer with the token DELEGATE. The head (`saplex.serve.engines.head`) writes its answer
 to the user's turn, the script, and the mouth is fed it between two of its frames as positions of text: SCRIPT,
-the tokens of the script, then CONFIRMED. CONFIRMED is fed only behind a whole script that was written from the
-whole turn, once the turn has ended: the mouth reads a script that ends with it, and no other.
+the tokens of the script, then CONFIRMED. Nothing is fed before the turn has ended, so every token that the
+mouth is fed is of a script written from the whole turn: the mouth reads from the first tokens and never says
+what it was not fed yet (issue #172), and CONFIRMED, behind the last token, says that the script is whole.
 
 The turn is followed on the level of the user's channel alone (`saplex.serve.relay.MIC_PEAK`), a frame at a time.
 The functions here are pure: `saplex.serve.engines.head.Beside` holds the turn of a conversation.
 """
 
+import re
 from typing import NamedTuple
 
 DELEGATE, SCRIPT, CONFIRMED = 151_657, 151_665, 151_666  # <tool_call>, <tool_response>, </tool_response>
@@ -19,6 +21,13 @@ LATE = 100  # frames that a delegated turn which has ended waits for CONFIRMED (
 # position every other frame, the slowest pace measured. After them its script is given up
 CAP = 400  # frames of a turn that the head hears, four windows of its ear (32 s): a longer turn gets no script.
 # They include the quiet frames before the script is written: 1 of a delegated turn, LIKELY of any other
+# What the safety net takes for a number, a time or a name in a script, without a dictionary (the engine's Python
+# has none): a digit, two numerals or more, a numeral before a counter; two katakana or more, or a title behind
+# two characters or more. Loan words in katakana are taken too: the net delegates too often, never too seldom.
+FACT = re.compile(
+    "[0-9０-９]|[〇一二三四五六七八九十百千万]{2}|[〇一二三四五六七八九十百千万][人個枚本冊台匹回階歳才円年月日時分秒番号]"
+    "|[ァ-ヴー]{2}|[一-鿿ァ-ヴー]{2}(?:さん|くん|ちゃん|先生|様|氏)"
+)
 
 
 class Turn(NamedTuple):
@@ -75,3 +84,10 @@ def feed(turn, written, done):
     if done:
         return turn._replace(asked=False, waited=LATE + 1), CONFIRMED
     return turn, None
+
+
+def must(turn, text) -> bool:
+    """The safety net: whether the mouth may not answer the turn by itself. `text` is what the head has written
+    of its script so far, which it writes for every turn: True while the script is of all of the turn so far, has
+    a number, a time or a name (FACT), and the turn is not delegated, nor was (its script fed, or given up)."""
+    return turn.script and not (turn.asked or turn.sent or turn.waited > LATE) and bool(FACT.search(text))
