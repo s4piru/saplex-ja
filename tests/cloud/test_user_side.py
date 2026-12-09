@@ -193,6 +193,12 @@ def test_processed_encodes_the_channels_in_calls_of_a_batch(tmp_path):
 
     made = list(user_side.processed(plain, "M1-08/run", 0, PROCESSED, lambda a: a, lambda *pcm: b"", counted))
     assert len(made) == 19 and calls == [8, 8, 3]
+    calls.clear()
+    assert (
+        len(list(user_side.processed(plain[:16], "M1-08/run", 0, PROCESSED, lambda a: a, lambda *pcm: b"", counted)))
+        == 16
+    )
+    assert calls == [8, 8]  # no empty call behind whole batches
 
 
 def exchanges(count, source="common-voice", voice="cv-00007"):

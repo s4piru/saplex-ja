@@ -169,7 +169,8 @@ def processed(records, source, seed, cfg, unpack, pack, codes):
         part.append((one, wave, agent, reworked(one["meta"], chain, source), (user[first], wave[first])))
         if len(part) == BATCH:
             yield from flush()
-    yield from flush()
+    if part:  # a last batch, smaller
+        yield from flush()
 
 
 def part(shard, done, make, test) -> dict:
