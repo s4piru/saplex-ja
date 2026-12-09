@@ -280,7 +280,8 @@ def test_the_dev_set_spreads_windows_over_the_held_out_parts_with_the_texts_of_t
         frames = np.arange(1, len(texts) + 1)  # a window of one, two, ... frames
         np.savez(folder / "train.npz", codes=np.zeros((frames.sum(), 8), np.int16), ends=np.cumsum(frames))
         (folder / "train.json").write_text(json.dumps(texts), encoding="utf-8")
-        (folder / "meta.json").write_text("{}", encoding="utf-8")
+        meta = {"sentences_rule": 2, "cuts": ["d1", "d1", "d2", "d1"][: len(texts)]}
+        (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
         wave = (np.arange(frames.sum() * jchat.FRAME) / 10**6).astype(np.float32)
         soundfile.write(folder / "audio.flac", wave, R, format="FLAC", subtype="PCM_24")
     index, clips = jchat.dev_set(tmp_path, 3, lambda wave: wave[::2])  # a stand-in for the resampling
@@ -294,16 +295,48 @@ def test_the_dev_set_spreads_windows_over_the_held_out_parts_with_the_texts_of_t
         2 * jchat.FRAME,
         jchat.FRAME,
     ]
+    assert [item["dialogue"] for item in index["items"]] == ["podcast-00018/0", "podcast-00018/0", "youtube-00341/0"]
+    assert index["sentences_rule"] == 2
     assert jchat.dev_set(tmp_path, 100, lambda wave: wave)[0]["items"][-1]["clips"][0]["text"] == "お"
-    assert len(jchat.dev_set(tmp_path, 100, lambda wave: wave)[0]["items"]) == 5
+    whole = jchat.dev_set(tmp_path, 100, lambda wave: wave)[0]["items"]
+    assert [item["dialogue"][-7:] for item in whole] == ["00018/0", "00018/1", "00018/0", "00341/0", "00341/0"]
     folder = tmp_path / "heldout/dev/youtube-00999"  # audio of another run: one frame short of its codes
     folder.mkdir()
     np.savez(folder / "train.npz", codes=np.zeros((2, 8), np.int16), ends=np.array([2]))
     (folder / "train.json").write_text(json.dumps(["か"]), encoding="utf-8")
-    (folder / "meta.json").write_text("{}", encoding="utf-8")
+    (folder / "meta.json").write_text(json.dumps({"sentences_rule": 2, "cuts": ["d1"]}), encoding="utf-8")
     soundfile.write(folder / "audio.flac", np.zeros(jchat.FRAME, np.float32), R, format="FLAC", subtype="PCM_24")
-    with pytest.raises(ValueError, match="youtube-00999"):
+    with pytest.raises(ValueError, match="youtube-00999.*not as long"):
         jchat.dev_set(tmp_path, 100, lambda wave: wave)
+
+
+def test_the_stored_dev_set_gets_the_texts_of_the_second_rule_for_the_windows_it_has(tmp_path):
+    folder = tmp_path / "heldout/dev/podcast-00018"
+    folder.mkdir(parents=True)
+    (folder / "train.json").write_text(json.dumps(["あ", "い", "", "。", "え"]), encoding="utf-8")
+    # As `retext` leaves a part: the first window had no text, the third and the fourth have no character now.
+    (folder / "train.v1.json").write_text(json.dumps(["", "い、", "う", "え", "え"]), encoding="utf-8")
+    meta = {"cuts": ["d1", "d1", "d2", "d2", "d3"]}
+    (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    items = [
+        {"id": f"jc-00{k}", "voice": f"jc-00{k}", "clips": [{"file": f"clips/jc-00{k}-0.wav", "text": text}]}
+        for k, text in enumerate(["い、", "う", "え", "え"])
+    ]
+    index = {"name": "cer-jchat-dev", "note": "relative", "items": items}
+    with pytest.raises(ValueError, match="podcast-00018.*first rule"):
+        jchat.dev_texts(tmp_path, index)
+    (folder / "meta.json").write_text(json.dumps(meta | {"sentences_rule": 2}), encoding="utf-8")
+    found = jchat.dev_texts(tmp_path, index)
+    assert [(item["id"], item["clips"][0]["text"], item["dialogue"]) for item in found["items"]] == [
+        ("jc-000", "い", "podcast-00018/0"),
+        ("jc-003", "え", "podcast-00018/2"),
+    ]
+    assert found["items"][0]["clips"][0]["file"] == "clips/jc-000-0.wav" and found["items"][0]["voice"] == "jc-000"
+    assert found["unscored"] == ["jc-001", "jc-002"] and found["sentences_rule"] == 2
+    assert (found["name"], found["note"]) == ("cer-jchat-dev", "relative") and len(index["items"]) == 4
+    for other in (found, index | {"items": items[:3]}, index | {"items": items[::-1]}):  # done before; other windows
+        with pytest.raises(ValueError, match="windows with a text under the first rule"):
+            jchat.dev_texts(tmp_path, other)
 
 
 def test_retext_gives_a_stored_part_the_sentences_by_the_start_of_each_word_and_keeps_the_old_ones(tmp_path):

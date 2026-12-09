@@ -50,3 +50,16 @@ def test_table_pairs_a_measure_run_with_an_arm_of_the_mimi_ear(monkeypatch, caps
     assert json.loads(capsys.readouterr().out) == {"cer-a: after less the arm": {"diff": -0.3}}
     streaming_ear.table.info.raw_f(run="20261209T141844Z", sets="cer-a")
     assert calls[1] == ("20261209T141844Z", ["cer-a"], "")
+
+
+def test_shift_scores_the_kept_rows_of_two_runs_again(monkeypatch, capsys):
+    calls = []
+
+    def remote(*arguments):
+        calls.append(arguments)
+        return {"cer-a": {"diff": 0.02}}
+
+    monkeypatch.setattr(streaming_ear, "shift_job", SimpleNamespace(remote=remote))
+    streaming_ear.shift.info.raw_f(rows="M7-B11/a/hear/model-000750/clip", against="M7-B6/b/clip")
+    assert calls == [("M7-B11/a/hear/model-000750/clip", "M7-B6/b/clip", ["cer-common-voice-dev", "cer-jchat-dev"])]
+    assert json.loads(capsys.readouterr().out) == {"cer-a": {"diff": 0.02}}
