@@ -68,11 +68,16 @@ class Redirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(file, dest, token):
-    """Download the file `file` of the copy to the path `dest` with the token `token`. A dropped connection, an
-    answer that is shorter than its length or a failure of the server (a status from 500) is tried again from the
-    start, TRIES times at most; any other answer (the file is not there, or not for this token) is final. No error
-    text holds the token."""
-    request = urllib.request.Request(BASE + file, headers={"Authorization": f"Bearer {token}"})
+    """Download the file `file` of the copy to the path `dest` with the token `token` (see `download`)."""
+    download(BASE + file, dest, token)
+
+
+def download(url, dest, token):
+    """Download `url` to the path `dest`, with the token `token` if there is one. A dropped connection, an answer
+    that is shorter than its length or a failure of the server (a status from 500) is tried again from the start,
+    TRIES times at most; any other answer (the file is not there, or not for this token) is final. No error text
+    holds the token."""
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
     for attempt in range(TRIES):
         try:
             with urllib.request.build_opener(Redirect).open(request, timeout=60) as response, open(dest, "wb") as out:
@@ -82,7 +87,7 @@ def fetch(file, dest, token):
             return
         except urllib.error.HTTPError as error:  # its own text goes to the caller: the error holds the open answer
             if error.code < 500 or attempt == TRIES - 1:
-                raise RuntimeError(f"{file}: HTTP {error.code}") from None
+                raise RuntimeError(f"{url}: HTTP {error.code}") from None
         except (OSError, http.client.HTTPException):
             if attempt == TRIES - 1:
                 raise

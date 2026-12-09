@@ -370,6 +370,25 @@ numbers of training records, into the list for `--data` of `scripts/train_thinke
 an order drawn with the seed, a folder again when its pool is short for its share (`scripts/user_side.py::mix`
 prints it).
 
+## J-CHAT windows (plan v2, B1)
+
+`saplex.cloud.jchat`, run by `scripts/jchat.py` (app `saplex-jchat`, one L4 call per archive, three at a time). The
+repository `sarulab-speech/J-CHAT` (gated; the owner accepted it) holds lists only; `transcribed_jchat/<subset>_train.json`
+names, on the authors' storage `s3ds.mdx.jp` (read with no token), the archives of a lhotse Shar: `cuts.<n>.jsonl.gz`
+(per dialogue: the words of reazonspeech-nemo-v2 with times, diarizer turns that are never read, `custom.shard_origin`)
+and `recording.<n>.tar` (mono FLAC, 22.05 kHz, one per dialogue). A job streams an archive (at most `hours` of it) and
+keeps, under `/data/jchat/windows/<subset>-<n>/` of the private volume `saplex-data`, the files of the windows of
+stage 1a (`train.npz` with Mimi `codes` of 8 codebooks and `ends`; `train.json` with the words of the recognizer in
+each window as its sentence), `audio.flac` (16 kHz mono, the windows one after the other) and `meta.json` (shard,
+dialogue and start of every window, the counts, the revision); `meta.json` is written last, so a part without it is cut
+again after a preemption.
+
+| Rule | Value |
+|---|---|
+| Window | 5 to 30 s in whole frames of 80 ms, cut at the widest pause of 0.2 s or more, 0.1 s of the pause kept at each end |
+| Filters | `noise`: range of levels under 13 dB; `music`: change of the spectral shape under 0.18; `voices`: under 30% of loud moments with a clear voice period; `empty`: no word of the recognizer. Values from the pilot (`docs/reports/M7-B1-jchat.md`) |
+| Hold-out | `held(show)` of the shard of origin (the corpus names no show): SHA-256 mod 100, 0 is "dev", 1 is "sealed"; held-out windows go to `/data/jchat/heldout/<split>/<part>/`, and `store` raises on a shard in a folder of another split |
+
 ## Manifest and rights register
 
 `saplex.datagen.manifest` has the two rows. Both are records like the three above: one line of JSON per row, the
