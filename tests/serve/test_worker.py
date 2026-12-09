@@ -166,7 +166,7 @@ async def test_a_token_of_the_engine_goes_out_with_its_text():
 
 async def stalls(peer):
     await peer.speak(mic(True)[: 2 * PACKET])
-    await asyncio.sleep(0.95)  # the fourth packet of the frame would arrive at 1.01
+    await asyncio.sleep(1.45)  # the fourth packet of the frame would arrive at 1.51
     await peer.speak(mic(True)[2 * PACKET :])
 
 
@@ -185,7 +185,7 @@ async def skips_a_packet(peer):
 @pytest.mark.parametrize(
     ("does", "reason", "closes_at"),
     [
-        (stalls, "stale", 1.0),
+        (stalls, "stale", 1.5),
         (stays_quiet, "silence", 45.0),
         (sends_a_long_packet, "protocol", 0.0),
         (skips_a_packet, "sequence", 0.0),

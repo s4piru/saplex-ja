@@ -6,6 +6,7 @@ the connections are objects that answer as the worker and the relay do.
 
 import io
 import json
+import runpy
 import sqlite3
 import sys
 import types
@@ -191,6 +192,17 @@ def test_containers_are_those_of_the_app_that_the_modal_command_lists(monkeypatc
     monkeypatch.setattr(smoke_deploy.subprocess, "run", run)
     assert smoke_deploy.containers() == {"ta-1", "ta-3"}
     assert ran == [(["modal", "container", "list", "--json"], {"capture_output": True, "text": True, "check": True})]
+
+
+def test_containers_are_those_of_the_app_that_saplex_app_names(monkeypatch):
+    rows = [{"container_id": "ta-1", "app_name": "saplex-demo"}, {"container_id": "ta-2", "app_name": "saplex-load"}]
+    listed = types.SimpleNamespace(stdout=json.dumps(rows))
+    monkeypatch.setattr(smoke_deploy.subprocess, "run", lambda *_, **how: listed)
+    monkeypatch.setenv("SAPLEX_APP", "saplex-load")
+    script = runpy.run_path(smoke_deploy.__file__)  # the script as it starts for a deployment under that name
+    assert (script["APP"], script["containers"]()) == ("saplex-load", {"ta-2"})
+    monkeypatch.delenv("SAPLEX_APP")
+    assert runpy.run_path(smoke_deploy.__file__)["APP"] == "saplex-demo"
 
 
 def test_dial_connects_with_the_headers_and_the_waits_of_the_gateway(monkeypatch):
