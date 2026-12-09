@@ -76,9 +76,33 @@ def guard(texts, found):
         raise ValueError(f"{len(bad)} training texts share {bad[0][1]} with the evaluation, as {bad[0][0]!r}")
 
 
+def digits(text) -> str:
+    """`text` with its numbers in digits (`saplex.eval.sets.numbers`) and no comma of thousands: 4,200円 is 4200円."""
+    return re.sub(r"(?<=\d),(?=\d{3})", "", sets.numbers(text))
+
+
+def says(text, one) -> bool:
+    """Whether `text` says the detail `one`: a name in one of its spellings (`right`); a number or a time as that
+    number with its counter, in kanji or in digits, so 17箱 is not in 77箱 or 117箱 and 3時 not in 13時 or 3時半.
+    The bare numeral of a number does not count."""
+    if one["type"] == "name":
+        return sets.right(text, one["forms"])
+    whole, ways = digits(text), {digits(way) for way in one["forms"]}
+    return any(re.search(rf"(?<!\d){re.escape(way)}(?![\d半])", whole) for way in ways if not way.isdecimal())
+
+
+def heard(transcript, found) -> bool:
+    """Whether the recognizer's `transcript` of a clip has every detail of `found`: a name also by its kana reading
+    (`saplex.eval.factsets.carries`), a number or a time as `says` takes it."""
+    return all(
+        factsets.carries(transcript, one["forms"]) if one["type"] == "name" else says(transcript, one) for one in found
+    )
+
+
 def covers(reply, found) -> bool:
-    """Whether `reply` repeats every detail of `found` (`right`: a number or a time in kanji or in digits)."""
-    return all(sets.right(reply, one["forms"]) for one in found)
+    """Whether `reply` repeats every detail of `found` (`says`): a number stands as that number with its counter,
+    in kanji or in digits; the bare numeral does not count."""
+    return all(says(reply, one) for one in found)
 
 
 def train_voices(path, count, seed) -> list[str]:
