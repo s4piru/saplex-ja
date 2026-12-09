@@ -8,6 +8,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 from test_ear import OUT, Encoder, mel_frames  # noqa: E402
+from test_ear import extractor as whisper  # noqa: E402
 
 from saplex.cloud.japanese import audio_tokens  # noqa: E402
 from saplex.model import ear, lora  # noqa: E402
@@ -148,11 +149,13 @@ def test_the_thinker_hears_through_an_ear_inside_the_block_only(tmp_path):
         "offline",
         "before",
     ]
-    own, wave = thinker.audio_tower, torch.ones(100).numpy()
-    with jobs.through(thinker, None) as prepare:
-        assert thinker.audio_tower is own and prepare(wave) is wave
-    with pytest.raises(KeyError), jobs.through(thinker, found["before"]) as prepare:
+    own, wave, extractor = thinker.audio_tower, torch.ones(100).numpy(), whisper()
+    with jobs.through(thinker, None, extractor) as (prepare, mel):
+        assert thinker.audio_tower is own and prepare(wave) is wave and mel is extractor  # the clip's own floor
+    with pytest.raises(KeyError), jobs.through(thinker, found["before"], extractor) as (prepare, mel):
         assert thinker.audio_tower is found["before"] and len(prepare(wave)) == ear.STEP
+        late = torch.cat((torch.zeros(4000), torch.ones(1000))).numpy()  # no later sound lifts the silence
+        assert mel([prepare(late)])["input_features"][0, :, :20].eq(-1.5).all()
         raise KeyError
     assert thinker.audio_tower is own
 

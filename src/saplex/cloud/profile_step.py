@@ -228,10 +228,10 @@ def converse(engine, pcm, seed, variant, wait=None, probe=None, deltas=None):
 def hearing(device):
     """The streaming ear as a part of the engine's step: a function of the samples of a frame (24 kHz, on the
     GPU) that gives the vector that the thinker would read, as one CUDA graph: the frame at 16 kHz, the log-mel of
-    its 8 mel frames as Whisper's extractor computes it, and `saplex.model.ear.step` on the ear's state. Two parts
-    stand in for what a served ear needs and cost as much: linear interpolation for a streaming resampler, and no
-    floor under the largest value, which the extractor takes over a whole clip. The weights are the offline
-    encoder's: the time of a step does not depend on them."""
+    its 8 mel frames (`saplex.model.ear.mel`: the floor under the largest value so far), and
+    `saplex.model.ear.step` on the ear's state. Linear interpolation stands in for the streaming resampler that a
+    served ear needs, and costs as much. The weights are the offline encoder's: the time of a step does not depend
+    on them."""
     import torch
     from moshi.utils.compile import CUDAGraphed
     from transformers import WhisperFeatureExtractor
@@ -242,18 +242,16 @@ def hearing(device):
 
     extractor = WhisperFeatureExtractor.from_pretrained(str(japanese.snapshot()))
     filters = torch.from_numpy(extractor.mel_filters).to(device, torch.float32)
-    window = torch.hann_window(extractor.n_fft, device=device)
     encoder = cloud.tower().to(device, torch.bfloat16)
     state = ear.empty(encoder)
-    tail = torch.zeros(extractor.n_fft - extractor.hop_length, device=device)  # the samples before the frame
+    tail = torch.zeros(1, ear.FFT - ear.HOP, device=device)  # the samples before the frame
+    peak = torch.full((1,), -torch.inf, device=device)  # the largest log-mel value so far
 
     def hear(frame):
-        wave = torch.nn.functional.interpolate(frame.view(1, 1, -1), size=ear.STEP, mode="linear").view(-1)
-        samples = torch.cat((tail, wave))
-        tail.copy_(samples[-tail.numel() :])
-        power = torch.fft.rfft(samples.unfold(0, extractor.n_fft, extractor.hop_length) * window).abs() ** 2
-        mel = ((power @ filters).clamp(min=1e-10).log10() + 4) / 4
-        return ear.step(encoder, mel.T[None].to(torch.bfloat16), state)
+        wave = torch.nn.functional.interpolate(frame.view(1, 1, -1), size=ear.STEP, mode="linear").view(1, -1)
+        samples = torch.cat((tail, wave), 1)
+        tail.copy_(samples[:, -tail.shape[1] :])
+        return ear.step(encoder, ear.mel(filters, samples, peak).to(torch.bfloat16), state)
 
     return CUDAGraphed(hear)
 

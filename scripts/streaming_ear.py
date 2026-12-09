@@ -14,7 +14,8 @@ deadline, `--minutes` after the command, with a checkpoint; the same command wit
 checkpoint, and so does a start that the provider repeats. The longest windows are the first batch.
 
 `measure` loads the frozen thinker once on one H200 and hears, through each ear in the thinker's place (`offline`:
-its own encoder, `before`: the student with the teacher's weights, `after`: the trained student of `--model`), the
+its own encoder, `before`: the student with the teacher's weights, `after`: the trained student of `--model`; a
+student on the mel frames of a stream, `saplex.model.ear.causal`), the
 stored sets `--sets` with the runners of the native mode (kind `cer` or `facts`, the first `--count` items of
 each), and answers the fact probe (the records `--probe` of the split `dev`, as `train_thinker.py::answer` asks
 them of the thinker's own ear). Every ear and set is kept as `<task>/<run id>/<ear>/<set>.json` when it is done;
@@ -70,29 +71,29 @@ def measure_job(run_id: str, deadline: float, model: str, sets: list, probe: str
             base.runs.commit()
         return json.loads(file.read_text(encoding="utf-8"))
 
-    def answers(prepare):
+    def answers(prepare, mel):
         texts = []
         for at in range(0, len(asked), SIZE):
             volume.check_deadline(deadline)
             part = asked[at : at + SIZE]
-            counts, audio = japanese.features(thinker, extractor, [prepare(one["wave"]) for one in part])
+            counts, audio = japanese.features(thinker, mel, [prepare(one["wave"]) for one in part])
             written = japanese.generate(thinker, tok, base.own_prompts(part, counts), audio)
             texts += [japanese.text(tokens, ids) for ids in written]
         traces = [{"id": name, "text": text} for name, text in zip(names, texts, strict=True)]
         return scoring.facts(traces, facts, tasks.FACT) | {"rows": traces}
 
     for name, tower in ear.ears(thinker, model and str(Path(volume.RUNS_MOUNT, model))).items():
-        with ear.through(thinker, tower) as prepare:
+        with ear.through(thinker, tower, extractor) as (prepare, mel):
             found = {}
             for one in sets:
                 folder = str(base.set_folder(one))
                 found[one] = kept(
                     out / name / f"{one}.json",
-                    lambda folder=folder, prepare=prepare: ear.alone(
-                        thinker, tok, extractor, tokens, folder, persona, SIZE, count, prepare, deadline
+                    lambda folder=folder, prepare=prepare, mel=mel: ear.alone(
+                        thinker, tok, mel, tokens, folder, persona, SIZE, count, prepare, deadline
                     ),
                 )
-            found["probe"] = kept(out / name / "probe.json", lambda prepare=prepare: answers(prepare))
+            found["probe"] = kept(out / name / "probe.json", lambda prepare=prepare, mel=mel: answers(prepare, mel))
         result["ears"][name] = {
             one: {key: value for key, value in numbers.items() if key != "rows"} for one, numbers in found.items()
         }

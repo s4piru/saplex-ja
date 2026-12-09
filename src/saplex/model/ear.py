@@ -35,6 +35,7 @@ MEL = 8  # mel frames of one frame of the stream: the convolutions take 8 mel fr
 BLOCK = 104  # positions that a layer reads at most: the block of the offline encoder, 8 chunks of 13
 CHUNK, PER = 100, 13  # mel frames of a chunk of the offline encoder, and its positions
 STEP, LEAD = 1280, 40  # samples at 16 kHz of one frame of the stream, and those the stream is delayed by
+FFT, HOP, FLOOR = 400, 160, 8.0  # samples of a mel frame and from one to the next; the floor under the largest log
 
 
 def stream(wave, k=1):
@@ -42,6 +43,35 @@ def stream(wave, k=1):
     whole chunks of k frames. Its mel frames are 8 k for every chunk."""
     rest = -(LEAD + len(wave)) % (STEP * k)
     return np.concatenate([np.zeros(LEAD, np.float32), wave, np.zeros(rest, np.float32)]).astype(np.float32)
+
+
+def mel(filters, samples, peak):
+    """The log-mel frames [B, bins, frames] of `samples` [B, FFT - HOP + HOP * frames], the first FFT - HOP of them
+    before the first frame, with the mel `filters` [FFT // 2 + 1, bins] of Whisper's extractor: its numbers but for
+    the floor. The extractor lifts every value to the largest one of the whole clip less FLOOR, which a stream does
+    not know yet; here it is the largest one up to the mel frame, held in `peak` [B] from call to call (changed in
+    place; -inf before a stream)."""
+    spectrum = torch.fft.rfft(samples.unfold(-1, FFT, HOP) * torch.hann_window(FFT, device=samples.device))
+    log = (spectrum.abs() ** 2 @ filters).clamp(min=1e-10).log10()  # [B, frames, bins]
+    top = torch.maximum(log.amax(-1).cummax(-1).values, peak[:, None])
+    peak.copy_(top[:, -1])
+    return ((torch.maximum(log, top[..., None] - FLOOR) + 4) / 4).transpose(1, 2)
+
+
+def causal(extractor):
+    """In the place of Whisper's `extractor` for a student, called as it is on clips of `stream`: the mel frames
+    of `mel` and which of them are a clip's, each clip as if it were alone. Before the stream is silence, where
+    the extractor mirrors the clip (in its first two mel frames)."""
+    filters = torch.from_numpy(extractor.mel_filters).float()
+
+    def extract(waves, device="cpu", **_):
+        lengths = torch.tensor([len(wave) // HOP for wave in waves])
+        clips = [torch.as_tensor(wave, dtype=torch.float32) for wave in waves]
+        samples = F.pad(nn.utils.rnn.pad_sequence(clips, batch_first=True).to(device), (FFT // 2, FFT // 2 - HOP))
+        found = mel(filters.to(device), samples, torch.full((len(waves),), -torch.inf, device=device))
+        return {"input_features": found, "attention_mask": (torch.arange(found.shape[2]) < lengths[:, None]).int()}
+
+    return extract
 
 
 def target(frames):

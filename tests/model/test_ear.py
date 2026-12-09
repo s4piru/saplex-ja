@@ -1,5 +1,7 @@
 """The streaming ear on a tiny random encoder (docs/spec/04-thinker-training.md, "Streaming ear"), on the CPU."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -172,6 +174,72 @@ def test_the_tower_hears_every_clip_alone(encoder):
     assert torch.allclose(found[5:], ear.hear(encoder, two[None])[0], atol=1e-5)
     with pytest.raises(ValueError, match="whole chunks"):
         ear.Tower(encoder, 2)(torch.cat((one, two), 1), torch.tensor([40, 72]))
+
+
+def extractor(seed=0):
+    """In the place of Whisper's extractor: its mel filters, random and of BINS bins."""
+    filters = torch.rand(ear.FFT // 2 + 1, BINS, generator=torch.Generator().manual_seed(seed))
+    return SimpleNamespace(mel_filters=filters.numpy())
+
+
+def noise(samples, level, seed):
+    return (level * torch.randn(samples, generator=torch.Generator().manual_seed(seed))).numpy()
+
+
+def whisper(wave, filters):
+    """The log-mel [bins, frames] of Whisper's extractor (transformers 5.12.1) for the clip `wave`: frames around
+    their centre, the clip mirrored at its ends, and the floor at the largest value of the whole clip less 8."""
+    window = torch.hann_window(ear.FFT)
+    power = torch.stft(torch.from_numpy(wave), ear.FFT, ear.HOP, window=window, return_complex=True)[:, :-1].abs() ** 2
+    log = (torch.from_numpy(filters).T @ power).clamp(min=1e-10).log10()
+    return (torch.maximum(log, log.max() - 8) + 4) / 4
+
+
+def test_no_later_sample_reaches_an_earlier_mel_frame_or_vector(encoder):
+    quiet = np.concatenate([np.zeros(4000, np.float32), noise(44000, 1e-3, 1)])  # 3 s that begin with silence
+    loud = quiet.copy()
+    loud[32000:] *= 300  # the same first two seconds
+    mel = ear.causal(extractor())([ear.stream(quiet), ear.stream(loud)], sampling_rate=16000, padding=True)
+    first, second = mel["input_features"]
+    assert mel["attention_mask"].sum(-1).tolist() == [304, 304] and first.shape == (BINS, 304)
+    assert torch.equal(first[:, :200], second[:, :200]) and not torch.equal(first[:, 200:], second[:, 200:])
+    assert first[:, :16].eq(-1.5).all()  # silence before any sound stays silence: no floor from behind it
+    heard = ear.hear(encoder, mel["input_features"])
+    assert torch.equal(heard[0, :25], heard[1, :25]) and not torch.isclose(heard[0, 25:], heard[1, 25:]).all()
+    theirs = [whisper(ear.stream(one), extractor().mel_filters) for one in (quiet, loud)]  # the extractor's does
+    assert not torch.isclose(theirs[0][:, :200], theirs[1][:, :200], atol=1e-3).all(0)[:25].any()
+
+
+def test_the_mel_of_a_stream_is_that_of_the_extractor_but_for_the_floor():
+    wave = np.concatenate([noise(400, 1.0, 2), noise(20000, 1e-6, 3), np.zeros(8000, np.float32)])  # loudest first
+    found = ear.causal(extractor())([ear.stream(wave)])["input_features"][0]
+    theirs = whisper(ear.stream(wave), extractor().mel_filters)  # mirrored where the stream has silence before it
+    assert found.shape == theirs.shape and torch.allclose(found[:, 2:], theirs[:, 2:], atol=1e-4)
+    assert found[:, -8:].min() > -1.5 and found[:, -8:].min() == found[:, -8:].max()  # the floor of the loud start
+    late = np.concatenate([np.zeros(8000, np.float32), noise(400, 1.0, 2)])  # the extractor knows it at the start
+    found, theirs = (
+        ear.causal(extractor())([ear.stream(late)])["input_features"][0],
+        whisper(ear.stream(late), extractor().mel_filters),
+    )
+    assert found[:, 2:40].eq(-1.5).all() and theirs[:, 2:40].min() > -1.0
+
+
+def test_the_mel_of_the_steps_is_that_of_the_clip_and_of_a_clip_in_a_batch():
+    waves = [noise(3000, 0.1, 4) * np.linspace(0.01, 1, 3000, dtype=np.float32), noise(9000, 0.5, 5)]
+    made = ear.causal(extractor())
+    both = made([ear.stream(wave) for wave in waves])
+    assert both["attention_mask"].sum(-1).tolist() == [24, 64] and both["input_features"].shape == (2, BINS, 64)
+    filters, alone = torch.from_numpy(extractor().mel_filters), made([ear.stream(waves[0])])["input_features"][0]
+    assert torch.allclose(both["input_features"][0, :, :24], alone, atol=1e-6)
+    samples = F.pad(torch.from_numpy(waves[0]), (0, 3 * ear.STEP - 3000))  # as the engine gets them: no delay
+    tail, peak, steps = torch.zeros(1, ear.FFT - ear.HOP), torch.full((1,), -torch.inf), []
+    for step in samples.split(ear.STEP):
+        window = torch.cat((tail, step[None]), 1)
+        tail = window[:, -tail.shape[1] :]
+        steps.append(ear.mel(filters, window, peak))
+    assert torch.allclose(torch.cat(steps, 2)[0], alone, atol=1e-6) and peak.item() == pytest.approx(
+        4 * alone.max() - 4
+    )
 
 
 def test_one_chunk_is_the_encoder_of_transformers():

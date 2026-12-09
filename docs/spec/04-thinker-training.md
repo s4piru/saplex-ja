@@ -206,6 +206,10 @@ and appendix B.1). Whether it replaces the Mimi ear is decided in `docs/reports/
 - The stream is the audio behind 40 samples of silence at 16 kHz (`ear.stream`), so that the last mel frame of a
   step ends with the last sample of the step: the frame of step t has heard the audio up to the end of step t and
   nothing behind it, as the frame of the Mimi ear has.
+- The student's mel frames are `ear.mel`: Whisper's log-mel with silence before the stream (the extractor mirrors
+  the clip there) and its floor under the largest value so far less 8, kept from step to step; the extractor's
+  floor is under the largest value of the whole clip, later audio too. `ear.causal` stands in the extractor's place
+  for whole clips of a student (training, measures); the offline encoder keeps the extractor.
 - Training (`saplex.train.ear_train`): the teacher is the offline encoder, frozen, on the same mel frames. The
   loss is D2's Eq. 4 on the output of the encoder (the vectors that the thinker reads): the mean absolute
   difference plus the mean negative log-sigmoid of the cosine. The frame t is taught the teacher's position at or
@@ -224,4 +228,5 @@ and appendix B.1). Whether it replaces the Mimi ear is decided in `docs/reports/
   (variants with `ear`).
 - Tests (CPU, a tiny random encoder): the steps give what all steps at once give; one chunk over the whole input
   is the offline encoder (also against the encoder class of transformers, where it is installed); a later chunk
-  changes no earlier frame; a run goes on from its checkpoint with the optimizer's state.
+  changes no earlier frame; no later sample changes an earlier mel frame or vector, and the mel of the steps is
+  that of the clip; a run goes on from its checkpoint with the optimizer's state.

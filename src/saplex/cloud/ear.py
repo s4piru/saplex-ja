@@ -2,8 +2,8 @@
 scripts/streaming_ear.py run.
 
 `train` teaches the student (`saplex.model.ear`, `saplex.train.ear_train`) on windows of the J-CHAT training parts
-on the private data volume, with the offline encoder as the teacher on the same audio. `ears`, `through` and
-`alone` put an ear in the place of the frozen thinker's own, for the runners of the native mode
+on the private data volume, with the offline encoder as the teacher on the same mel frames (`ear.causal`). `ears`,
+`through` and `alone` put an ear in the place of the frozen thinker's own, for the runners of the native mode
 (`saplex.eval.native`); `gap` compares two ears on the same clips.
 
 Torch, transformers, safetensors and soundfile are imported inside the functions that run in a container, and so
@@ -85,8 +85,8 @@ def clip(window):
 
 
 def mels(extractor, waves, device):
-    """The mel frames [B, bins, frames] of the clips `waves` as the student hears them (`ear.stream`), and the
-    mel frames of each clip."""
+    """The mel frames [B, bins, frames] of the clips `waves` as the student hears them (`ear.stream`; `extractor`
+    is `ear.causal` of Whisper's), and the mel frames of each clip."""
     from saplex.model import ear
 
     found = extractor(
@@ -111,11 +111,14 @@ def train(out, commit, deadline, names, hours, steps, seed, every, keep) -> dict
     import torch
     from transformers import WhisperFeatureExtractor
 
+    from saplex.model import ear
     from saplex.train import ear_train, thinker_train
 
     began, out = time.time(), Path(out)
     japanese.verify("/root/locks/models.json", weights=False)
-    extractor = WhisperFeatureExtractor.from_pretrained(japanese.REPO, revision=volume.MODELS[japanese.REPO])
+    extractor = ear.causal(
+        WhisperFeatureExtractor.from_pretrained(japanese.REPO, revision=volume.MODELS[japanese.REPO])
+    )
     teacher, encoder = tower().to("cuda", torch.bfloat16), tower().to("cuda")
     named = ear_train.student(encoder)
     encoder.train()
@@ -213,16 +216,20 @@ def ears(thinker, model=None) -> dict:
 
 
 @contextlib.contextmanager
-def through(thinker, tower):
+def through(thinker, tower, extractor):
     """Inside the block the thinker hears through `tower` (None: its own encoder). The block gets what a clip
-    (mono, 16 kHz) is made before it is heard: `ear.stream` for a student."""
+    (mono, 16 kHz) is made before it is heard, and what makes its mel frames: for a student `ear.stream` and the
+    mel of a stream (`ear.causal`: no later sample in a mel frame), for its own encoder the clip and `extractor`."""
     from saplex.model import ear
 
     own = thinker.audio_tower
     if tower is not None:
         thinker.audio_tower = tower
     try:
-        yield (lambda wave: wave) if tower is None else (lambda wave: ear.stream(wave, tower.k))
+        if tower is None:
+            yield (lambda wave: wave), extractor
+        else:
+            yield (lambda wave: ear.stream(wave, tower.k)), ear.causal(extractor)
     finally:
         thinker.audio_tower = own
 
