@@ -268,13 +268,16 @@ def parts(root, names=None) -> list[Path]:
     if wrong := sorted(apart.intersection(names or ())):
         raise ValueError(f"held-out J-CHAT parts named for training: {', '.join(wrong)}")
     heldout.check_parts("jchat", names or ())
-    found = [one.parent for one in sorted((root / "windows").glob("*/meta.json"))]
-    chosen = [one for one in found if names is None or one.name in names]
+    found = {
+        meta.parent: set(json.loads(meta.read_text(encoding="utf-8"))["shows"])
+        for meta in sorted((root / "windows").glob("*/meta.json"))
+    }
+    # all parts leave out the empty training part of an archive of held-out shows only
+    chosen = [one for one, shows in found.items() if (one.name in names if names is not None else shows)]
     if missing := sorted(set(names or ()) - {one.name for one in chosen}):
         raise FileNotFoundError(f"no finished J-CHAT part: {', '.join(missing)}")
     for one in chosen:
-        shows = set(json.loads((one / "meta.json").read_text(encoding="utf-8"))["shows"])
-        if leaked := sorted(name for name in shows if held(name)):
+        if leaked := sorted(name for name in found[one] if held(name)):
             raise ValueError(f"the part {one.name} has {len(leaked)} held-out shows")
     return chosen
 
