@@ -224,8 +224,9 @@ writes the recording of the conversation there at that moment ("Debug recording"
 The step is ours too (`saplex.serve.engines.paper_step`: the tick of their session, the step of their thinker runner
 and the state machine with the content mask and the nudge, in one function). It gives the same fed tokens, kinds,
 sampled tokens, codes and PCM as theirs, bit for bit, with fewer waits of the host for the GPU
-(`docs/reports/M7-A5-step.md`); `tune(ours=())` brings theirs back, part by part (`PARTS`). Mimi runs under CUDA
-graphs where the profile key `frontend.mimi_cuda_graph` says so, and the garbage collector rests from `start` to
+(`docs/reports/M7-A5-step.md`); `tune(ours=())` brings theirs back, part by part (`PARTS`); the thinker step is theirs while their graph is not
+compiled. Mimi runs under CUDA
+graphs where the profile key `frontend.mimi_cuda_graph` says so (both served profiles do), and the garbage collector rests from `start` to
 the end of the conversation. `start(seed, deltas)` runs a conversation on other trained parts of the thinker: None
 (the profile's), `"bare"` (without their LoRA) or the file of a checkpoint of the trainer; they are copied in place
 by the authors' `swap_deltas` (about 20 ms once read, 0.4 s the first time), the compiled graph stays.

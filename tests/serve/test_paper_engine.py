@@ -681,3 +681,12 @@ def test_a_swap_of_the_trained_parts_and_a_swap_back_reproduce_the_tokens(tiny, 
     with pytest.raises(ValueError, match="rank 3 > allocated rank 2"):
         ours.start(3, str(wide))
     assert held(ours) == first  # a refused set changes nothing
+
+
+def test_both_served_profiles_run_mimi_under_cuda_graphs(torch):
+    pytest.importorskip("yaml")
+    from duplexaudio.serving.realtime.profile import load_profile
+
+    serve = Path(__file__).parents[2] / "configs" / "serve"
+    for name in ("profile_ja_live.yaml", "profile_ja.yaml"):
+        assert load_profile(serve / name).frontend.mimi_cuda_graph

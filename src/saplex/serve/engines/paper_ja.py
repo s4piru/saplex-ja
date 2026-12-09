@@ -177,7 +177,7 @@ def duplex(base, tokens, seen=None):
             return loaded
 
         def step(self, codes):
-            return paper_step.think(self, codes) if "step" in self.ours else super().step(codes)
+            return paper_step.think(self, codes) if "step" in self.ours and self.eng._ct else super().step(codes)
 
         def begin(self, name, seed):
             self.content.reset()
