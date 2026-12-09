@@ -1,0 +1,9 @@
+[
+ {"set": "facts-common-voice-dev", "how": {}, "count": 60},
+ {"set": "facts-dev-voices", "how": {}, "count": 120},
+ {"set": "facts-ojt-dev", "how": {}, "count": 120},
+ {"set": "e4-dev-voices", "how": {}, "count": 60},
+ {"set": "e4-ojt-dev", "how": {}, "count": 60},
+ {"set": "e2-dev-voices", "how": {}, "count": 40},
+ {"set": "e2-ojt-dev", "how": {}, "count": 40}
+]
