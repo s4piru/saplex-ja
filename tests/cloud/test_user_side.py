@@ -71,7 +71,7 @@ def test_utterances_come_from_the_archive_that_training_has_read_and_never_from_
         label.startswith("rs-") and len(label) == 13 for label in labels.values()
     )
     assert len(user_side.utterances(texts, 99, 0)) == 8
-    monkeypatch.setattr(user_side, "HELD_ARCHIVES", (0, 7))
+    monkeypatch.setattr(user_side.reazon, "HELD", (0, 7))
     with pytest.raises(ValueError, match="1 archives of the evaluation in a training build"):
         user_side.utterances(texts, 5, 0)
 
