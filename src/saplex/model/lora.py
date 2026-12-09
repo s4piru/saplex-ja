@@ -51,6 +51,24 @@ def inject(root, targets=TARGETS, rank=RANK) -> int:
     return len(found)
 
 
+def merge(root) -> int:
+    """Put the frozen layer back in the place of every wrapped one below `root`, with the LoRA in its weights:
+    `base` plus `ALPHA / RANK * B A`, summed in float32 and kept in the type of `base`. What `root` computes stays
+    the same, but for the rounding of that type and without dropout. Returns how many layers there were."""
+    found = [
+        (module, name, child)
+        for module in list(root.modules())
+        for name, child in module.named_children()
+        if isinstance(child, LoRALinear)
+    ]
+    for module, name, child in found:
+        weight = child.base.weight
+        delta = ALPHA / RANK * child.B.weight.float() @ child.A.weight.float()
+        weight.data = (weight.float() + delta).to(weight.dtype)
+        setattr(module, name, child.base)
+    return len(found)
+
+
 @contextlib.contextmanager
 def without(root):
     """Inside the block every wrapped layer below `root` computes what `base` does: the frozen thinker."""

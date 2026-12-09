@@ -284,7 +284,8 @@ def run(out, model, stage, settings, count, example, pad, seed, manifest, deadli
 
     `settings` are those of `configs/stages/<stage>.toml`: `steps`, `batch`, `accumulate` (micro-batches of an
     update), `rates` (a learning rate for each group of the stage) and, unless the rate is constant, `warm`;
-    and, if set, `every` (steps between two checkpoints, 250 if not) and `pools` (see `picks`).
+    and, if set, `every` (steps between two checkpoints, 250 if not), `pools` (see `picks`) and `streams`: every
+    second micro-batch of an update is a stream batch, its examples made by `example(index, stream=True)`.
     `example(index)` makes example `index` of `count` (`saplex.train.thinker_data`), and `update(model, window)`
     back-propagates the loss of an accumulation window and returns it, None without a target: `one_stream()`
     unless one is given. Before the first step the model is checked to be causal; after every
@@ -297,7 +298,11 @@ def run(out, model, stage, settings, count, example, pad, seed, manifest, deadli
     def batches(step):
         torch.manual_seed(seed * 1_000_003 + step)
         chosen = picks(count, size * parts, seed, step, settings.get("pools"))
-        return [thinker_data.batch([example(i) for i in chosen[k * size : (k + 1) * size]], pad) for k in range(parts)]
+        kinds = [{}, {"stream": True}] if settings.get("streams") else [{}]
+        return [
+            thinker_data.batch([example(i, **kinds[k % len(kinds)]) for i in chosen[k * size : (k + 1) * size]], pad)
+            for k in range(parts)
+        ]
 
     def learn(window):
         value = update(model, window)

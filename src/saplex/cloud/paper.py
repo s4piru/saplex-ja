@@ -65,6 +65,32 @@ def pack_models(out, thinker, talker, voices, persona, config, canon, deadline) 
     return json.loads(next(line for line in reversed(printed.splitlines()) if line.startswith(MARK))[len(MARK) :])
 
 
+def student():
+    """The thinker's audio encoder alone, made the ear that a thinker with the streaming ear starts from: what
+    `pack` folds the trained parts of such a thinker into."""
+    from saplex.cloud import ear
+    from saplex.train import ear_train
+
+    encoder = ear.tower()
+    ear_train.adopt(encoder, Path(volume.RUNS_MOUNT, ear_train.BASE))
+    return encoder
+
+
+def profile(pack, out) -> Path:
+    """The profile that is served with the thinker of the pack in the folder `pack` in the place of its own, as a
+    file below `out`: for a measure of a pack that no profile of the repository names."""
+    import hashlib
+
+    import replay
+    import yaml
+
+    file = Path(pack, "checkpoints", "thinker", "model.pt")
+    found = yaml.safe_load(replay.LIVE.read_text(encoding="utf-8"))
+    found["thinker"] |= {"ckpt": str(file), "ckpt_md5": hashlib.md5(file.read_bytes()).hexdigest()}
+    Path(out, "profile.yaml").write_text(yaml.safe_dump(found, allow_unicode=True), encoding="utf-8")
+    return Path(out, "profile.yaml")
+
+
 def measure(out, folders, count, seconds, deadline) -> dict:
     """`answer` on the GPU for `count` questions of the single turns in `folders`, each a conversation of `seconds`
     seconds at real-time pace. Returns its result with `device_mib`, the largest sample of the memory in use on
@@ -238,7 +264,7 @@ def main(action, args):
         from saplex.train.thinker_data import PERSONA  # numpy, which the Python of the job has not
 
         args["prompt"] = PERSONA.format(args.pop("persona"))  # the system turn alone: two channels
-        print(MARK + json.dumps(pack(**args)), flush=True)
+        print(MARK + json.dumps(pack(**args, ear=student)), flush=True)
     elif action == "evaluate":
         import replay
 

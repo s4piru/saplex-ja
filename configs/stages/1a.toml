@@ -9,10 +9,12 @@ accumulate = 4
 adapter = 1e-4
 lora = 1e-4
 
-# A pack of the streaming ear (decision 0099): the ear alone, at most 1,000 updates, a pack every 250.
+# A pack of the streaming ear (decision 0099): the ear alone, at most 1,000 updates, a pack every 250. Every second
+# micro-batch is a stream batch of at most `streams` seconds (docs/reports/M7-B11-1a-student.md).
 [student]
 steps = 1000
 every = 250
+streams = 60
 
 [student.rates]
 adapter = 5e-5

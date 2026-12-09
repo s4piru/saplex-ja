@@ -353,9 +353,63 @@ def test_hear_keeps_every_row_of_a_set_and_pairs_the_streams_with_the_clips_alon
     (tmp_path / "M7-B5/run/after/cer-b.json").write_text(json.dumps(theirs), encoding="utf-8")
     with pytest.raises(ValueError, match="in their order"):
         script.heard_sets("model", "tok", {}, ["cer-b"], out, later, (), "M7-B5/run/after")
+    # A kept row is scored again against the references of the set as they are now; other items raise.
+    items[0]["clips"][0]["text"] = "あいうえおかきくけこ"
+    calls.clear()
+    found = script.heard_sets("model", "tok", {}, ["cer-b"], out, later)
+    assert found["cer-b"]["clip"]["cer"] == pytest.approx(0.25) and not calls  # 5 errors in 20 characters
+    assert json.loads((out / "clip" / "cer-b.json").read_text(encoding="utf-8"))["cer"] == 0.0  # as it was heard
+    items.pop(1)
+    with pytest.raises(ValueError, match="clip/cer-b.json are not of the items of the set"):
+        script.heard_sets("model", "tok", {}, ["cer-b"], out, later)
+    assert not calls
     monkeypatch.setattr(script.eval_sets, "load", lambda folder: {"kind": "facts", "items": items})
     with pytest.raises(ValueError, match="not of the kind cer"):
         script.heard_sets("model", "tok", {}, ["facts-a"], out, later)
+
+
+def test_hear_pairs_the_kept_rows_of_a_set_whose_texts_were_written_again_and_hears_nothing(
+    script, tmp_path, monkeypatch
+):
+    """As `cer-jchat-dev` is stored: both runs kept a row of each of six windows, and the index now has other
+    texts, the dialogue of each item, and two of the windows as `unscored`, no items any more."""
+
+    def kept(folder, texts):  # a row file as `native.heard` wrote it against the old texts
+        rows = [{"id": f"jc-{n}", "reference_chars": 4, "errors": 9, "heard": text} for n, text in enumerate(texts)]
+        folder.mkdir(parents=True)
+        (folder / "cer-jchat-dev.json").write_text(json.dumps({"cer": 0.9, "rows": rows}), encoding="utf-8")
+        return rows
+
+    right, on = "あいうえお", "あいうえお" + "ん" * 20  # heard right, and with 20 characters written beyond it
+    out = tmp_path / "M7-B11/run/hear/model-000750"
+    ours = kept(out / "clip", [on, right, "ん", right, "ん", on])
+    theirs = kept(tmp_path / "M7-B6/run/clip", [right, right, "んん", right, "", right])
+    items = [
+        {
+            "id": f"jc-{n}",
+            "dialogue": f"podcast/{n // 3}",
+            "clips": [{"file": f"clips/jc-{n}.wav", "text": right, "pcm": np.zeros(4800, np.float32)}],
+        }
+        for n in (0, 1, 3, 5)
+    ]
+    index = {"kind": "cer", "items": items, "unscored": ["jc-2", "jc-4"]}
+    monkeypatch.setattr(script.eval_sets, "load", lambda folder: index)
+    monkeypatch.setattr(script, "set_folder", lambda name: name)
+    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(script, "listen", lambda *given: pytest.fail("a kept row was heard again"))
+    found = script.heard_sets(None, "tok", {}, ["cer-jchat-dev"], out, time.time() + 60, (), "M7-B6/run/clip")
+    row = found["cer-jchat-dev"]["clip"]
+    assert row["shift"] == script.gap(index, ours, theirs)  # as `streaming_ear.py::shift` pairs the same rows
+    assert row["cer"] == row["shift"]["second"] == pytest.approx(2.0)  # 40 errors in the 20 characters of 4 items
+    # Each dialogue has one clip written on and on: drawn together, every draw has the same gap, capped too.
+    assert row["shift"]["low"] == row["shift"]["high"] == pytest.approx(2.0)
+    capped = row["shift"]["capped"]
+    assert capped["diff"] == capped["low"] == capped["high"] == pytest.approx(0.5)
+    alone = {"kind": "cer", "unscored": index["unscored"], "items": [dict(item, dialogue=item["id"]) for item in items]}
+    assert script.gap(alone, ours, theirs)["low"] < 2.0  # clips drawn alone would not agree
+    index["unscored"].pop()  # a window that was heard and is neither an item nor left out
+    with pytest.raises(ValueError, match="clip/cer-jchat-dev.json are not of the items of the set"):
+        script.heard_sets(None, "tok", {}, ["cer-jchat-dev"], out, time.time() + 60)
 
 
 def test_every_job_builds_the_thinker_that_its_pack_is_of(script, monkeypatch):
@@ -431,3 +485,203 @@ def test_the_windows_of_read_speech_are_checked_for_held_clips_and_recorded(scri
     (root / "held.json").write_text(json.dumps(["c"]), encoding="utf-8")
     with pytest.raises(ValueError, match="1 held-out clips"):
         script.window_groups("read:reazonspeech", recorded)
+
+
+FRAMES = [40, 90, 30, 250, 60, 20, 10]  # of the windows of the stream batches below
+
+
+def digits(text):
+    """In the place of the tokenizer for sentences that are joined: every digit of a text is that id."""
+    return SimpleNamespace(input_ids=[int(one) for one in text if one.isdecimal()])
+
+
+def test_a_stream_batch_is_windows_behind_room_tone_with_their_sentences_joined(script, tmp_path):
+    for index in range(7):
+        found = script.chain(FRAMES, index, 400)
+        assert found == script.chain(FRAMES, index, 400) and len(found) > 1
+        assert [at for _, at in found] == [(index + k) % 7 for k in range(len(found))]  # those that follow it
+        assert all(0 <= quiet <= script.QUIET for quiet, _ in found)
+        assert sum(quiet + FRAMES[at] for quiet, at in found) <= 400
+        assert 2 <= len(script.chain(FRAMES, index, 10**6)) <= 6
+    assert script.chain(FRAMES, 3, 250) == [(0, 3)] == script.chain(FRAMES, 3, 100)  # no room for tone; too long
+    assert script.chain(FRAMES, 0, 100) == [(60, 0)]  # less tone before the first window, and no second one
+    audio = windows(script, tmp_path, ["6", "7", "8", "9", "7", "8", "9"], FRAMES)
+    starts = np.cumsum([0, *FRAMES]) * STEP
+    texts, clips = script.audible([tmp_path], "train")
+    made = script.listened(texts, clips, digits, 400)
+    (lead, _), (gap, _), (last, _) = script.chain(FRAMES, 4, 400)
+    one = made(4, stream=True)
+    assert len(one["wave"]) == STEP * (lead + 60 + gap + 20 + last + 10) and one["wave"].dtype == np.float32
+    assert one["audio"].sum() == len(one["wave"]) // STEP  # every frame of the stream is read
+    quiet, first, between, second = np.split(one["wave"], np.cumsum([lead, 60, gap, 20]) * STEP)[:4]
+    assert np.array_equal(first, audio[starts[4] : starts[5]]) and np.array_equal(second, audio[starts[5] : starts[6]])
+    level = 20 * np.log10(np.sqrt(np.mean(np.concatenate([quiet, between]) ** 2)))
+    assert script.LIVE[0] - 1 < level < script.LIVE[1] + 1  # the room tone of the live profile, before and between
+    assert one["targets"][-5:].tolist() == [script.IGNORE, 7, 8, 9, END]  # the three sentences as one
+    assert np.array_equal(made(4, stream=True)["wave"], one["wave"])
+    assert np.array_equal(made(4)["wave"], first) and made(4)["targets"][-2:].tolist() == [7, END]  # as before
+    assert made(4, written=False, stream=True)["targets"][-2:].tolist() == [script.IGNORE, END]
+
+
+def test_stage_1a_tries_its_longest_stream_batch_and_every_second_micro_batch_is_of_streams(
+    script, tmp_path, monkeypatch
+):
+    windows(script, tmp_path / "a", ["6", "7\n8", "9", "6\n6"], FRAMES[:4])
+    windows(script, tmp_path / "b", ["7", "8", "9"], FRAMES[4:], seed=1)
+    groups = {"x": [tmp_path / "a"], "y": [tmp_path / "b"]}
+    settings = {"batch": 2, "accumulate": 4, "steps": 1, "rates": {"adapter": 1e-3}, "streams": 32}  # 400 frames
+    texts, made, update = script.staged("1a", [], groups, digits, "p", settings, student=True)
+    # The longest streams start with the last two windows of the second source and stay in it, around its end.
+    assert settings["worst"] == [3, 1] and settings["worst_stream"] == [6, 5]
+    chosen = script.chain(FRAMES[4:], 2, 400)
+    long = made(6, stream=True)
+    assert [at for _, at in chosen] == [2, 0, 1, 2, 0] and long["targets"][-6:].tolist() == [9, 7, 8, 9, 7, END]
+    assert len(long["wave"]) == STEP * sum(quiet + FRAMES[4 + at] for quiet, at in chosen) == STEP * 396
+    tiny, asked = student(), []
+
+    def tried(model, window):
+        asked.append([len(wave) for wave in window[0]["wave"]])
+        return update(model, window)
+
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda: 2**30)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda: (0, 140 * 2**30))
+    monkeypatch.setattr(torch.cuda, "reset_peak_memory_stats", lambda: None)
+    script.fits(tiny, "1a", (texts, made, tried), settings["worst_stream"], True)
+    assert asked == [[396 * STEP, 392 * STEP]]
+    seen = []
+
+    def example(index, **how):
+        seen.append(how)
+        return made(index, **how)
+
+    late = time.time() + 600
+    result = script.run(tmp_path / "run", tiny, "1a", settings, (texts, example, update), 0, 0, late, lambda: None)
+    assert result["reached"] == 1 and result["skipped"] == 0
+    assert seen[-8:] == [*[{}] * 2, *[{"stream": True}] * 2] * 2  # of the update; the check before it reads the same
+    with pytest.raises(ValueError, match="is of the run"):  # a run with other streams is another run
+        script.run(
+            tmp_path / "run", tiny, "1a", settings | {"streams": 30}, (texts, example, update), 0, 0, late, print
+        )
+    plain = {"batch": 2}
+    script.staged("1a", [], groups, digits, "p", plain, student=True)
+    assert plain["worst"] == [3, 1] and "worst_stream" not in plain
+
+
+def test_an_update_that_the_memory_fails_is_left_out_and_counted(script, tmp_path):
+    windows(script, tmp_path / "w", ["6", "7", "8", "9"], [4, 5, 3, 6])
+    settings = {"batch": 2, "accumulate": 2, "steps": 3, "rates": {"adapter": 1e-3}}
+    texts, made, update = script.staged("1a", [], [tmp_path / "w"], Tok(), "p", settings, student=True)
+    tiny, calls = student(), []
+
+    def failing(model, window):
+        calls.append(len(window))
+        if len(calls) == 2:
+            update(model, window)  # the gradients of a window that then fails
+            raise torch.OutOfMemoryError("out of memory")
+        return update(model, window)
+
+    before = tiny.ear.conv_out.weight.detach().clone()
+    late, steps = time.time() + 600, []
+    result = script.run(
+        tmp_path / "run", tiny, "1a", settings, (texts, made, failing), 0, 0, late, lambda: steps.append(1)
+    )
+    assert result["reached"] == 3 and result["skipped"] == 1 and calls == [2, 2, 2]
+    assert (tmp_path / "run/skipped.txt").read_text(encoding="utf-8") == "out of memory\n"
+    assert not torch.equal(tiny.ear.conv_out.weight, before)  # the other two updates were made
+    spared = script.spared(failing, tmp_path / "run")
+    calls[:] = [1]
+    assert spared(tiny, [thinker_data.batch([made(0), made(1)], PAD)]) is None
+    assert all(parameter.grad is None for parameter in tiny.parameters())  # nothing of it reaches the next update
+
+    # Updates that the memory fails one after the other end the run: the last of them raises.
+    def never(model, window):
+        raise torch.OutOfMemoryError("out of memory")
+
+    (tmp_path / "run/skipped.txt").unlink()
+    spared, window = script.spared(lambda model, window: calls.pop() and never(model, window), tmp_path / "run"), []
+    calls[:] = [1, 0, 1, 1, 1, 1]  # four failures, an update, a failure: none of them the ROW-th in a row
+    assert script.ROW == 5 and [spared(tiny, window) for _ in range(6)] == [None, None, None, None, 0, None]
+    with pytest.raises(torch.OutOfMemoryError):
+        script.run(tmp_path / "all", tiny, "1a", settings | {"steps": 9}, (texts, made, never), 0, 0, late, print)
+    assert (tmp_path / "all/skipped.txt").read_text(encoding="utf-8") == "out of memory\n" * script.ROW
+
+
+def test_stage_1a_hears_its_packs_and_names_the_one_that_1b_starts_from(script, tmp_path, monkeypatch):
+    def heard(cv, diff, plain, capped):  # the first set: CER and its shift; the second: the low ends of both intervals
+        other = {"low": plain, "capped": {"low": capped}}
+        return {
+            script.DEV[0]: {"clip": {"cer": cv, "shift": {"diff": diff}}},
+            script.DEV[1]: {"clip": {"shift": other}},
+        }
+
+    found = {
+        "model-000250": heard(0.15, -0.05, 0.01, 0.02),  # the lowest, but worse on the second set: both above 0
+        "model-000500": heard(0.17, -0.03, 0.01, -0.02),  # written beyond the references, heard no worse
+        "model-000750": heard(0.18, -0.02, -0.01, 0.01),
+    }
+    assert script.pick(found, *script.DEV) == "model-000500"
+    assert script.pick(found | {"model-000500": heard(0.21, 0.01, 0.01, -0.02)}, *script.DEV) == "model-000750"
+    # No pack that is not worse has a lower CER than step 0: step 0 is kept.
+    assert script.pick(found | {name: heard(0.2, 0.0, -0.01, -0.02) for name in list(found)[1:]}, *script.DEV) is None
+    assert script.pick({"model-000250": found["model-000250"]}, *script.DEV) is None
+    for name in script.DEV:  # a pack with a row that failed on the GPU is not kept, and the others are picked from
+        failed = heard(0.10, -0.10, -0.01, -0.01) | {name: {"clip": {"error": "out of memory"}}}
+        assert script.pick(found | {"model-000250": failed, "model-000500": found["model-000750"]}, *script.DEV) == (
+            "model-000500"
+        )
+        assert script.pick({"model-000250": failed}, *script.DEV) is None
+    # The packs of the run M7-B11/20261209T181846Z, scored again (docs/reports/M7-B11-1a-student.md): none is worse.
+    stored = {
+        "model-000250": heard(0.1875, -0.0120, -0.0003, -0.0242),
+        "model-000500": heard(0.1834, -0.0161, 0.0016, -0.0282),
+        "model-000750": heard(0.1806, -0.0188, -0.0029, -0.0128),
+        "model-001000": heard(0.1882, -0.0113, 0.0091, -0.0157),
+    }
+    assert script.pick(stored, *script.DEV) == "model-000750"
+    out, loads, asked = tmp_path / "run", [], []
+    out.mkdir()
+    for name in found:
+        (out / f"{name}.pt").write_bytes(b"")
+    (out / "model.pt").write_bytes(b"")  # the last pack once more: not heard twice
+    monkeypatch.setattr(script.japanese, "vocabulary", lambda: {})
+    monkeypatch.setattr(thinker, "load_trainable", lambda model, file: loads.append(file.name))
+
+    def sets(model, tok, tokens, names, folder, deadline, more, against):
+        asked.append((names, folder.relative_to(out).as_posix(), deadline, list(more), against))
+        return found[folder.name] | ({"streams": True} if more else {})
+
+    monkeypatch.setattr(script, "heard_sets", sets)
+    result = script.heard_packs(out, "model", "tok", 9.0, "M7-B6/run/clip")
+    assert result["kept"] == "model-000500" and result["heard"]["model-000500"]["streams"]
+    assert list(result["heard"]) == sorted(found) and "streams" not in result["heard"]["model-000250"]
+    assert loads == ["model-000250.pt", "model-000500.pt", "model-000750.pt", "model-000500.pt"]
+    assert asked[:3] == [(script.DEV, f"hear/{name}", 9.0, [], "M7-B6/run/clip") for name in sorted(found)]
+    assert asked[3] == (script.DEV, "hear/model-000500", 9.0, script.DEV[:1], "M7-B6/run/clip")  # its streams
+    found["model-000500"], found["model-000750"] = found["model-000250"], found["model-000250"]
+    asked.clear()
+    assert script.heard_packs(out, "model", "tok", 9.0, "M7-B6/run/clip")["kept"] is None and len(asked) == 3
+    # Only stage 1a of a pack of the streaming ear hears its packs.
+    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
+    for ear_, stage in ((None, "1a"), (object(), "1b")):
+        monkeypatch.setattr(script, "loaded", lambda *given, ear_=ear_, **named: (SimpleNamespace(ear=ear_), "tok", 0))
+        with pytest.raises(ValueError, match="--against is for stage 1a of a pack of the streaming ear"):
+            script.train_job.local("run", 0.0, stage, {}, "w", "M/s", "p", 0, 0, "", "M7-B6/run/clip")
+    from test_tts_bakeoff import Job
+
+    job = Job(
+        {"reached": 1, "steps": 1, "seconds": {"load": 1.0}, "log": None, "allocated": 0, "heard": {}, "kept": None}
+    )
+    monkeypatch.setattr(script, "train_job", job)
+    script.train.info.raw_f(stage="1a", data="w", start="M7-B6/s", against="M7-B6/run/clip")
+    assert job.asked[1][-2:] == ("", "M7-B6/run/clip") and job.asked[1][3]["student"]["streams"] == 60
+
+
+def test_the_read_out_of_stage_1b_has_stream_batches_too(script, tmp_path):
+    windows(script, tmp_path, ["6", "7"], [4, 5])
+    (tmp_path / "answers.json").write_text(json.dumps([[7, END], [9, END]]), encoding="utf-8")
+    settings = {"streams": 16}  # 200 frames
+    _, made, _ = script.staged("1b", [], [tmp_path], digits, "p", settings, state={}, taught=[tmp_path], student=True)
+    (lead, _), (gap, _) = script.chain([4, 5], 1, 200)
+    one = made(1, stream=True)
+    assert len(one["heard"]["wave"]) == STEP * (lead + 5 + gap + 4) and len(one["wave"]) == 5 * STEP  # the read-out
+    assert one["heard"]["targets"][-3:].tolist() == [7, 6, END] and len(made(1)["heard"]["wave"]) == 5 * STEP

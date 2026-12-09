@@ -148,19 +148,20 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   the same format, the line of the script as the sentence; `--data <task>/<run id>` reads them (decision 0055).
 - 1a also reads J-CHAT (`jchat` in `--data`: every finished part under `/data/jchat/windows`, or `jchat:<part>+<part>`;
   windows of 5 to 30 s with the words of the corpus recognizer as sentence, decisions 0081 and 0086). A part of a
-  held-out shard, named or with a held-out show, fails the run (`configs/eval/heldout.json`, `jchat`). Windows longer
+  held-out shard, named or with a held-out show, fails the run (`configs/eval/heldout.json`, `jchat`), and so does a
+  part whose `meta.json` is without `sentences_rule` 2 (`jchat.check_sentences`; spec 03, `retext`). Windows longer
   than `--longest` frames and windows without a sentence are dropped when the folder is read; only what is kept is held
   in memory. `--shares jchat=0.75` sets the share of an entry among the windows drawn (the entries without a share
   divide the rest by their number of windows): in each 1,000 draws a fixed, seeded pattern gives every source its share
   and each source goes through its own windows in passes; the shares are part of the manifest, so a resume with other
   shares is refused (`--shares` is for stage 1a only and does not go with `--overfit`: ValueError). The run
   records the J-CHAT parts it reads in `parts.json` of its folder, a resume reads exactly those (a part added by the
-  build since is not read), and `result.json` has their `count` and `sha256`. `--every N` (all stages) saves `model-<step>.pt` every N updates in the run folder, and the loop's
+  build since is not read), and `result.json` has their `count`, `sha256` and `sentences_rule`. `--every N` (all stages) saves `model-<step>.pt` every N updates in the run folder, and the loop's
   checkpoint with it; `--start <task>/<run>/model-<step>.pt` starts from one. `hear`, `answer` and `pauses` write their result in the run folder, for a file `model-<step>.pt` as `hear-<step>.json`;
   `hear --start <run or file> --sets a,b`
   prints the CER of both ears on stored sets of kind cer (decision 0087); `cer-jchat-dev` (`scripts/jchat.py::devset`)
   has the corpus transcript as reference, so its numbers are relative.
-  `scripts/measure_ear.py::measure --models <file>,...` writes, beside each model file, `measure-<step>.json`: the clips of these sets by id with what the new ear writes, and its answers to the fact probe; `::table --models label=<file>,... --pairs a:b` gives the CER, the facts, and each pair's difference with a paired interval over the clips.
+  `scripts/measure_ear.py::measure --models <file>,...` writes, beside each model file, `measure-<step>.json`: the clips of these sets by id with what the new ear writes, and its answers to the fact probe (it ends if the Mimi codes kept of a set are not of the set's clips and texts as they are now: `train_thinker.py::hear --sets` makes them again); `::table --models label=<file>,... --pairs a:b` gives the CER, the facts, and each pair's difference with a paired interval over the clips.
 - 2 reads the records with one turn of the split `train`, 1b the utterances of `teach` or, for the 1b of plan v2, the folders of `scripts/fresh_questions.py` (spec 03, "Fresh questions for stage 1b"; the same three files, and `meta.json` with the details to weight). Their stream is
   `<|im_start|>system`, the persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE (1b: of the
   utterance), `<|audio_end|>`, `<|im_start|>assistant`, then for 1b the answer that the teacher wrote and
@@ -174,6 +175,25 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   the read-speech windows under `/data/read-windows/<corpus>` (`saplex.cloud.read_windows`), after
   `heldout.check_clips` on that root. The prompt of 1a is the model card's (`japanese.asr_prompt`), which the
   read-out of 1b uses too. The base of 1b's teacher has the B of every `lora.` key at zero and the ear as it is.
+- Stream batches (the streaming ear, decision 0103): with `streams` in the table `[student]` of the stage, seconds
+  (60 in 1a), every second micro-batch of an update is of streams. The example of a window is then a stream that
+  starts with it (`chain`, drawn with the number of the window): 0 to 10 s of room tone at the level of the live
+  profile, the window, and the windows that follow it in its source, each behind 0 to 10 s more of that tone; one to
+  six windows: the first one always, each next one only while `streams` seconds hold it behind its tone. The target is their sentences joined,
+  the decoder reads every frame of the stream, and the gradient reaches the ear through all of them. The read-out
+  of 1b makes its stream batches the same way when its table has `streams`. `streams` is part of the manifest.
+- `train --stage 1a --against <task>/<run>/clip` (a pack of the streaming ear) goes on in the same container when
+  the last update is made: every `model-<step>.pt` of the run hears `cer-common-voice-dev` and `cer-jchat-dev`
+  (the rows of `hear`, kept under `hear/<pack>/` of the run and not made again by `--run`), paired with the rows
+  of step 0 in that folder. A kept row is scored again from its transcripts against the set as it is now (`scored`,
+  through `saplex.cloud.ear.pairs` as `gap` does: the texts of the index, what was heard of an `unscored` window
+  left out); a set with other items, or the same in another order, raises: the clip of an id is taken to be the
+  one that was heard. `pick` names the pack that 1b starts from, `kept` in `result.json`: the lowest CER on the
+  first set among the packs that are not worse than step 0 on the second, if that CER is lower than that of step
+  0; else none, which is step 0. A pack is worse only if its paired interval on the second set and its capped one
+  (the dialogues drawn together) both lie wholly above 0: text written on and on beyond a reference is no worse
+  hearing. A pack with a row that failed on the GPU (`error`) is never the one. The kept pack also hears the rows
+  of `hear --rows` on the first set.
   `hear --start <pack> --sets a,b` writes what the thinker hears of each clip alone (soxr to 16 kHz) as
   `clip/<set>.json`; `--against <task>/<run>/<folder>` pairs it clip by clip with rows kept there
   (`saplex.cloud.ear.gap`); `--rows a` adds for the set a the row `down` (the clip through `ear.down`) and the
@@ -223,8 +243,12 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   frame from that position on are drawn anew, loud, and the vectors of the ear before it may not change either:
   a mel frame around its centre, as the offline extractor has it, fails the check.
 - Memory, with the streaming ear in 1a: the micro-batch of the longest windows (frames plus the characters of
-  the sentence, which stand in for its tokens) goes forward and backward before the first update (`fits`);
-  more than 0.8 of the GPU's memory with the optimizer's state fails the run.
+  the sentence, which stand in for its tokens) goes forward and backward before the first update (`fits`), and
+  with `streams` the micro-batch of the longest streams too; more than 0.8 of the GPU's memory with the
+  optimizer's state fails the run. In every stage an update that runs out of memory later makes no update, and a
+  line of `skipped.txt` in the run folder counts it (`skipped` in `result.json`; an update that fails again after
+  a restart is counted again, so the number is at least the updates left out). The fifth such update in a row
+  fails the run, which goes on from its last checkpoint when it is started again.
 - State reset between examples: KV cache, codec state, grammar state. The trainer has none of them: a step is one
   teacher-forced pass without a cache. Streaming and its state are checked where the engine is (M2-07).
 - `proj = [0, I]` makes the user-audio contribution vanish (the paper's failure case, kept as a test).
@@ -294,7 +318,14 @@ padding of `ear.causal`: the same mel frames.
   trained one, with the runners of the native mode (`saplex.eval.native`). `scripts/streaming_ear.py::table --run
   <run id> --arm <measure file of measure_ear.py>` (a CPU) pairs the kept rows clip by clip (`saplex.cloud.ear.gap`,
   `paired.cer_shift`): every student less the offline encoder and less the arm of the Mimi ear, refused unless the
-  clips are the same in the same order. `scripts/profile_step.py` times the engine's step with the student in it
+  clips are the same in the same order. The reference of a clip is its text in the index of the set as it is now,
+  the bootstrap draws the clips of one `dialogue` of the index together (`cer-jchat-dev`; a clip without one is
+  drawn alone), and what was heard of a window that the index lists as `unscored` is left out. Beside the gap,
+  `capped` is the same gap with the errors of a clip counted up to the length of its reference: a gap that is in
+  the first alone comes from text written beyond the references, not from what was heard of them. `::shift --rows
+  <task>/<run id>/<row> --against <such a folder, or a measure file of an arm>` (a CPU) scores the kept transcripts
+  of any two runs again in this way; `train_thinker.py::hear --against` pairs through the same `gap`.
+  `scripts/profile_step.py` times the engine's step with the student in it
   (variants with `ear`): the offline encoder's weights in bf16, which is a student with its LoRA folded into the
   weights (the folding is not written).
 - Tests (CPU, a tiny random encoder): the steps give what all steps at once give; one chunk over the whole input

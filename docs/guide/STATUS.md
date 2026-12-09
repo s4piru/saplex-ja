@@ -83,16 +83,16 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-A6 | Co-location of the head | M7-A5 | done | #158, PR #211: head and mouth fit one H200 inside 80 ms, the head in slices between the mouth's steps (decision 0100) |
 | M7-A7 | Gate 1: is the head worth it? | M7-A1 | done | #159: native mode 39/51 against the mouth's 0/51 on real speech after the recheck; gate 1 passes (decision 0082) |
 | M7-A9 | Real conversations for timing and backchannels | M7-00 | doing | #160, PR #188: the converter, the hold-out and the talker bar; the dataset's authors have not yet approved the access request |
-| M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | done | #161, PRs #184, #194, #201: 981.7 h of training windows; their sentences rewritten by `retext` on 2026-12-09 (96,046 of 194,349 changed); cer-jchat-dev is rebuilt later |
+| M7-B1 | J-CHAT windows, codes and teacher representations | M7-A1 | done | #161, PRs #184, #194, #201: 981.7 h of training windows; their sentences rewritten by `retext` on 2026-12-09 (96,046 of 194,349 changed); cer-jchat-dev has the rule-2 texts of the same 270 windows (268 scored, 122 dialogues; old index kept as `index.v1.json`); the re-cut of the two mixed held-out parts (podcast-00018, podcast-00736) is still open |
 | M7-B2 | Distill the ear from ear D | M7-B1 | done | #162, PRs #190, #209, #212: closed by decision 0098 (the ear comparison adopts nothing); the run of 16,000 updates is the Mimi-ear reference |
 | M7-B5 | A streaming version of the native ear | M7-A7, M7-A5 | done | #202, PRs #204, #205, #206, #210: adopted, the ear is the student (decision 0099) |
 | M7-B12 | The causal 24 to 16 kHz filter of the ear | M7-B5 | done | #213, PR #220 |
 | M7-B6 | The thinker hears through the student | M7-B5 | done | #214, PR #224: step 0 through the trainer 19.9% / 29.6%; 120 s of room tone before a clip costs +5.8 points, so 1a and 1b read stream batches |
 | M7-B7 | Window audio of ReazonSpeech, then Common Voice | M7-B5 | doing | #215, PR #221: 26.9 h of ReazonSpeech windows with audio; the owner allowed about 15 h of Common Voice window audio until the end of the stage C run (decision 0102); its build follows the day's download limit |
 | M7-B9 | Record stages and their measures on the student | M7-B6, M7-B12 | done | #216, PR #226: stages 2 to 4b and their measures run on a student pack; 3b 5.12 s an update (Mimi 3.4 s), 92 GiB |
-| M7-B10 | The engine runs the student | M7-B6, M7-B12 | doing | #217 |
-| M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | doing | #218 |
-| M7-B8 | The student once more, with read speech | M7-B11, M7-B7 | todo | #219: runs only if no 1a pack beats step 0 on cv-dev |
+| M7-B10 | The engine runs the student | M7-B6, M7-B12 | done | #217, PR #229: step p99 51.5 ms (58.4 at worst, alone), 53.4 with the head; serving equals training within bf16 rounding, also after 10 minutes; Mimi packs bitwise unchanged |
+| M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | done | #218, PR #228: 1,000 updates with stream batches; no pack is worse on jchat-dev (rule 2, capped) and the pack of 750 is the lowest on cv-dev, so 1b starts from it unless M7-B8's base passes its own rule (decision 0103); the pull request waits for the merge |
+| M7-B8 | The student once more, with read speech | M7-B11, M7-B7 | done | #219, PR #233 (code on branch `exp/M7-B8-student-read-speech`, PR #232 closed): neither file is lower on cv-dev (+1.74, +3.11); the base student stays (decision 0105) |
 | M7-B3 | Gate 2: how much J-CHAT | M7-B2, M7-B5 | done | #163: closed without a run, decision 0099 is gate 2 |
 | M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B11, M7-B9, M7-A3, M7-A2, M7-B5 | doing | #164: the build of 34,000 questions resumed after the out-of-memory repair (PR #207); training waits for M7-B11 and M7-B9 |
 | M7-C1 | Short runs of stages 3b-4b | M7-A4, M7-A3, M7-B4, M7-B10 | todo | |

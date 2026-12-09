@@ -7,7 +7,8 @@ M7-B2; docs/reports/M7-B2-ear-comparison.md).
 
 `measure` loads the thinker once and writes, beside each model file, what its ear writes for the clips of the stored
 sets and its answers to the fact probe: `measure.json`, for a file `model-<step>.pt` `measure-<step>.json`, with
-`ids` (the clips of each set), `rows` (reference and written text of each clip, in that order) and `answers`.
+`ids` (the clips of each set), `rows` (reference and written text of each clip, in that order) and `answers`. The
+codes of the clips are those kept by `train_thinker.py::hear --sets`; kept of a set as it was before, they end it.
 `table` reads these files on a CPU: the CER of each set and the facts of each model, and for each pair the second
 less the first with the 95% interval of a paired bootstrap over the clips (`saplex.eval.paired.cer_shift`).
 """
@@ -43,7 +44,7 @@ def measure_job(deadline: float, models: list, sets: list, persona: str) -> dict
     records = T.single_turns([PROBE], "dev")
     asked = [T.question(one, head, tail, answer=False) for one in records]
     clips = {name: T.ear([T.set_codes(name)], "test", tok) for name in sets}
-    ids = {name: clip_ids(T.eval_sets.read(T.set_folder(name))) for name in sets}
+    ids = {name: clip_ids(T.eval_sets.read(T.set_folder(name)), clips[name][0]) for name in sets}
 
     def write(prompts, size):
         written = []
@@ -74,10 +75,15 @@ def measure_job(deadline: float, models: list, sets: list, persona: str) -> dict
     return found
 
 
-def clip_ids(index) -> list:
+def clip_ids(index, texts) -> list:
     """The ids of the clips of the set index `index`, in the order of the rows of `measure_job` (that of
-    `set_codes_job`): with them the rows of two models pair clip by clip."""
-    return [Path(clip["file"]).stem for item in index["items"] for clip in item["clips"]]
+    `set_codes_job`): with them the rows of two models pair clip by clip. `texts` are those kept with the codes of
+    the set. ValueError unless they are the texts of these clips: codes kept of a set that was written again since
+    are of other clips or references (`train_thinker.py::hear --sets` makes them again)."""
+    clips = [clip for item in index["items"] for clip in item["clips"]]
+    if texts != [clip["text"] for clip in clips]:
+        raise ValueError(f"the codes kept of the set {index['name']} are not of its clips and texts as they are now")
+    return [Path(clip["file"]).stem for clip in clips]
 
 
 def compared(measured, pairs, probe) -> dict:

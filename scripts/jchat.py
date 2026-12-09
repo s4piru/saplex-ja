@@ -390,6 +390,34 @@ def devset(count: int = 300):
     print(devset_job.remote(count))
 
 
+@app.function(cpu=1, memory=1024, timeout=300, volumes={commonvoice.MOUNT: data})
+def devtexts_job() -> dict:
+    """Give the stored set `cer-jchat-dev`, built under the first sentence rule, the texts of the second
+    (`jchat.dev_texts`, which refuses a set that has them): `index.json` is written again and the old one is kept
+    as `index.v1.json`; no clip is touched. The counts of the set, and how many texts of its items changed."""
+    from saplex.cloud import jchat
+    from saplex.eval import sets
+
+    file = Path(commonvoice.MOUNT, "sets", "cer-jchat-dev", "index.json")
+    texts = {item["id"]: item["clips"][0]["text"] for item in sets.read(file.parent)["items"]}
+    index = jchat.dev_texts(jchat.ROOT, json.loads(file.read_text(encoding="utf-8")))
+    sets.check(index)
+    file.with_name("index.v1.json").write_text(file.read_text(encoding="utf-8"), encoding="utf-8")
+    file.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+    data.commit()
+    return {
+        "items": len(index["items"]),
+        "unscored": len(index["unscored"]),
+        "dialogues": len({item["dialogue"] for item in index["items"]}),
+        "changed": sum(texts[item["id"]] != item["clips"][0]["text"] for item in index["items"]),
+    }
+
+
+@app.local_entrypoint()
+def devtexts():
+    print(devtexts_job.remote())
+
+
 PUNCT = set("。、?!？！,.")  # what a sentence that begins or ends with a mark is counted by in the summary
 
 

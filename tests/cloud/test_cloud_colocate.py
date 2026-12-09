@@ -147,6 +147,42 @@ def test_main_goes_on_behind_what_fails_and_leaves_out_what_passes_the_deadline(
     assert result["rows"]["idle"] == {"error": "RuntimeError: CUDA out of memory"} and "step" in result["rows"]["one"]
     assert result["library"] == {"error": "ZeroDivisionError: division by zero"}
     assert result["thread_error"].startswith("AttributeError") and result["rows"]["thread"]["head"]["answers"] == 0
-    colocate.main(tmp_path, "/runs/M6-06/inputs/ojt", 1, 0.25, "サプです。", time.time() + 1)
-    rows = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["rows"]
+    (tmp_path / "late").mkdir()
+    colocate.main(tmp_path / "late", "/runs/M6-06/inputs/ojt", 1, 0.25, "サプです。", time.time() + 1)
+    rows = json.loads((tmp_path / "late" / "result.json").read_text(encoding="utf-8"))["rows"]
     assert {row.get("error") for row in rows.values()} == {"left out: the deadline"}
+    # A run that ended early goes on in its folder: the rows it measured are kept, the failed one is measured.
+    for name in ("alone", "one"):
+        result["rows"][name]["step"] = f"kept: {name}"
+    (tmp_path / "result.json").write_text(json.dumps(result), encoding="utf-8")
+    monkeypatch.setattr(colocate, "held", held)
+    head.graph = True  # as a new process builds it
+    colocate.main(tmp_path, "/runs/M6-06/inputs/ojt", 1, 0.25, "サプです。", time.time() + 600)
+    rows = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["rows"]
+    assert rows["alone"]["step"] == "kept: alone" and rows["one"]["step"] == "kept: one"
+    assert rows["idle"]["differs"] == [] and rows["idle"]["step"]["max"] > 0  # against the outputs that were stored
+
+
+def test_main_serves_a_pack_and_measures_the_ways_it_is_asked_for(tmp_path, monkeypatch, engine):
+    head, opened = Head(), []
+    clips = [np.full(100, 0.5, np.float32)] * 5
+    monkeypatch.setitem(sys.modules, "replay", types.SimpleNamespace(LIVE="profile_ja_live.yaml"))
+    monkeypatch.setattr(paper_ja, "served", lambda profile: opened.append(profile) or engine)
+    monkeypatch.setattr(colocate.paper, "profile", lambda pack, out: f"the profile of {pack} in {out.name}")
+    monkeypatch.setattr(engine, "open", lambda: None, raising=False)
+    monkeypatch.setattr("saplex.eval.run.heard_items", lambda folder, count, turns: [{"clips": clips}] * count)
+    monkeypatch.setattr(colocate, "speech", lambda folder, seconds: np.zeros(int(16000 * seconds), np.float32))
+    monkeypatch.setattr(colocate, "build", lambda engine, persona, graph: (head, {}))
+    monkeypatch.setattr(colocate, "library", lambda head, wave, ids: 1 / 0)  # of the head without the graph alone
+    monkeypatch.setattr("saplex.cloud.japanese.text", lambda tokens, ids: "")
+    monkeypatch.setattr(colocate, "WARM", 3)
+    monkeypatch.setattr(colocate, "STORED_S", 0.25)
+    monkeypatch.setattr(colocate, "STORED", str(tmp_path / "result.json"))  # of the thinker of the profile: not held to
+    given = (tmp_path, "/runs/M6-06/inputs/ojt", 1, 0.25, "サプです。", time.time() + 600)
+    colocate.main(*given, pack="/runs/M7-B10/pack", ways=["fit"])
+    result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert opened == [f"the profile of /runs/M7-B10/pack in {tmp_path.name}"] and engine.calls[-1] == "close"
+    assert list(result["rows"]) == ["alone", "idle", "fit"] and "differs_stored" not in result["rows"]["alone"]
+    assert list(result["budgets_ms"]) == ["graph"] and "library" not in result and "thread_error" not in result
+    assert "answers_same" not in result  # of the head with the graph and without: one of them was not asked for
+    assert result["rows"]["fit"]["head"]["same"] is True

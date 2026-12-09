@@ -53,6 +53,13 @@ pack of `--start` is of. `student` writes the first such pack below `<task>/<run
 `ear_train.BASE`, nothing else trained. Stage 1a and 1b on it read the audio of their windows (`audio.flac` of a
 folder, 16 kHz; a folder without it ends the job), 1a with the prompt of the model card around it, and 1a first
 puts its longest micro-batch through the backward pass: a run that the memory of the GPU does not hold ends there.
+With `streams` in their table `[student]` (seconds), every second micro-batch of an update of 1a, and of the
+read-out of 1b, is a stream batch: each window with room tone of the live level before it and the windows that
+follow it behind more of that tone (`chain`), the sentences joined; 1a tries the longest of them too. An update
+that the memory fails later is left out and counted (`skipped` in `result.json`). `train --stage 1a --against
+<task>/<run id>/clip` then hears, in the same container, every pack `model-<step>.pt` of the run on the sets DEV,
+paired with these rows of step 0, names the pack that 1b starts from (`pick`) and hears the streams of `hear
+--rows` with it; the rows are kept below `hear/<pack>/` of the run and `--run` makes only the missing ones.
 `hear --sets` on it writes every clip of the sets through the trainer's path in the batches of the native runner
 and keeps each set as `<task>/<run id>/clip/<set>.json` when it is done; `--rows <sets>` also hears each clip of
 these sets through `ear.down` (the row `down`) and at the end of the streams of STREAMS (the ear hears the stream,
@@ -84,7 +91,7 @@ import modal
 import tomllib
 
 from saplex.cloud import commonvoice, japanese, jchat, read_windows, reazon, volume
-from saplex.cloud.ear import MARGIN, clip, gap
+from saplex.cloud.ear import MARGIN, clip, gap, pairs
 from saplex.datagen import encode, heldout
 from saplex.datagen.shards import read_shard
 from saplex.datagen.user_side import refuse, stage_data
@@ -101,6 +108,9 @@ ASR = japanese.asr_prompt(1).split("<|audio_pad|>")  # the same for the streamin
 FRESH = f"{commonvoice.MOUNT}/fresh"  # `<task>/<run>/<folder>/audio.flac`: the audio of the fresh questions of 1b
 LIVE = (-78.0, -63.0)  # dBFS of the room tone that the live profile lays under the user (`floor_bands`)
 GAP = 10  # seconds of room tone between the other clip of a stream and its last one
+QUIET = 125  # frames (10 s): the most room tone before a stream of a stream batch and between two of its windows
+ROW = 5  # updates in a row that the memory of the GPU fails: the last of them ends the run (`spared`)
+DEV = ["cer-common-voice-dev", "cer-jchat-dev"]  # the sets that every pack of stage 1a of the streaming ear hears
 # The streams of `hear`: seconds, and whether another clip of the set is in it.
 STREAMS = {"tone-20": (20, False), "tone-120": (120, False), "talk-20": (20, True), "talk-120": (120, True)}
 SAME = "Do these two replies to one question say the same thing? Answer yes or no.\nFirst: {}\nSecond: {}"
@@ -212,17 +222,58 @@ def audible(folders, name, keep=None) -> tuple[list[str], list[tuple[str, int, i
     return texts, clips
 
 
-def listened(texts, clips, tok):
+def chain(frames, index, most) -> list[tuple[int, int]]:
+    """The stream of a stream batch that starts with window `index` of windows of `frames` frames, drawn with
+    `index`: of each of its windows the frames of room tone before it (at most QUIET) and its number. One to six
+    windows that follow each other (two to six are drawn): the first one always, with less tone before it if `most`
+    asks for that, and each next one only while `most` frames hold it behind its tone."""
+    import numpy as np
+
+    rng = np.random.default_rng(index)
+    found, used = [], 0
+    for k, quiet in enumerate(rng.integers(0, QUIET + 1, size=rng.integers(2, 7)).tolist()):
+        at = (index + k) % len(frames)
+        if not k:
+            quiet = max(0, min(quiet, most - frames[at]))
+        elif used + quiet + frames[at] > most:
+            break
+        found.append((quiet, at))
+        used += quiet + frames[at]
+    return found
+
+
+def joined(texts, clips, chosen, seed) -> tuple:
+    """The stream of the windows `chosen` (`chain`) of `clips` (`audible`): each behind its frames of one room tone
+    (`tone`, drawn with `seed`), and their sentences `texts` joined."""
+    import numpy as np
+
+    from saplex.train.thinker_data import STEP
+
+    quiet, pieces, used = tone(STEP * sum(frames for frames, _ in chosen), np.random.default_rng(seed)), [], 0
+    for frames, at in chosen:
+        pieces += [quiet[used : used + STEP * frames], clip(clips[at])]
+        used += STEP * frames
+    return np.concatenate(pieces), "".join(texts[at] for _, at in chosen)
+
+
+def listened(texts, clips, tok, most=0):
     """The windows `clips` of `audible` with the sentences `texts` as examples of stage 1a for the streaming ear:
     the function from the number of a window to its example, the audio of the window between the two parts of the
-    prompt of the model card (ASR), then its sentence; without `written`, the prompt that its transcript follows."""
+    prompt of the model card (ASR), then its sentence; without `written`, the prompt that its transcript follows.
+    With `stream` the example is of a stream batch: the stream of at most `most` frames that starts with the
+    window (`chain`, `joined`) in the place of the window, and the sentences of its windows as one."""
     from saplex.train import thinker_data
 
     head, tail = (tok(part).input_ids for part in ASR)
+    frames = [(last - first) // thinker_data.STEP for _, first, last in clips]
 
-    def example(index, written=True):
-        ids = tok(texts[index]).input_ids if written else []
-        return thinker_data.heard(head, clip(clips[index]), tail, [*ids, japanese.END])
+    def example(index, written=True, stream=False):
+        if stream:
+            wave, text = joined(texts, clips, chain(frames, index, most), index)
+        else:
+            wave, text = clip(clips[index]), texts[index]
+        ids = tok(text).input_ids if written else []
+        return thinker_data.heard(head, wave, tail, [*ids, japanese.END])
 
     return example
 
@@ -273,7 +324,8 @@ def uttered(folders, tok, head, tail, persona, student=False):
 def window_groups(named, recorded=None) -> dict[str, list[Path]]:
     """The folders of windows named `named`, by the name that each source has in it. A name with a `/` is a folder
     on the volume of the runs; `jchat` is every finished part of J-CHAT, `jchat:<part>+<part>` the named parts
-    (never a held-out one: `saplex.cloud.jchat.parts`); `read:<corpus>` is every finished part of the window audio
+    (never a held-out one: `saplex.cloud.jchat.parts`; nor one with the sentences of the old rule:
+    `jchat.check_sentences`); `read:<corpus>` is every finished part of the window audio
     of read speech of that corpus (`saplex.cloud.read_windows`, for the streaming ear; a held-out clip in a window
     raises: `heldout.check_clips`); any other is a folder of `windows` of Common Voice. With `recorded` (the parts
     of a run, by name as in `named`), `jchat` and `read:<corpus>` are exactly the parts recorded, not those found."""
@@ -287,6 +339,7 @@ def window_groups(named, recorded=None) -> dict[str, list[Path]]:
         elif one.partition(":")[0] == "jchat":
             names = (recorded or {}).get(one) or (one.partition(":")[2].split("+") if ":" in one else None)
             found = jchat.parts(jchat.ROOT, names)
+            jchat.check_sentences(found)
         else:
             found = [Path(volume.RUNS_MOUNT if "/" in one else commonvoice.WINDOWS, one)]
         groups[one] = groups.get(one, []) + found
@@ -413,24 +466,33 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
 
     With `student` the examples of 1a and 1b are for the streaming ear (`audible`, `listened`), and for 1a
     `settings` gets `worst`: the windows of its longest micro-batch (`fits`), those with the most frames and
-    characters of the sentence, which stand in for its tokens. From stage 2 on a record has with `student` its
-    `wave` (`duplex_data.user_wave`), cut and made quiet as its codes are; a record without the audio of its
-    frames (`duplex_data.audio_checked`) raises before any example is made."""
+    characters of the sentence, which stand in for its tokens. With `streams` in `settings`, the seconds of the
+    longest stream, the windows of 1a and of the read-out of 1b also give the examples of stream batches
+    (`listened`), and for 1a `settings` gets `worst_stream`, the windows that start the longest of them. From
+    stage 2 on a record has with `student` its `wave` (`duplex_data.user_wave`), cut and made quiet as its codes
+    are; a record without the audio of its frames (`duplex_data.audio_checked`) raises before any example is made."""
     from saplex.train import duplex_data, duplex_loss, thinker_data, thinker_loss, thinker_train
 
     settings = settings or {}
+    most = 16000 * settings.get("streams", 0) // thinker_data.STEP  # frames of the longest stream of a stream batch
     if stage == "1a":
         groups = windows if isinstance(windows, dict) else {"": windows}
         if student:
             kept = wanted(settings.get("longest", 0), DENSE, True)
             read = [audible(folders, "train", kept) for folders in groups.values()]
-            made = [(texts, listened(texts, clips, tok)) for texts, clips in read]
-            sizes = [
-                (last - first) // thinker_data.STEP + len(text)
-                for texts, clips in read
-                for text, (_, first, last) in zip(texts, clips, strict=True)
-            ]
-            settings["worst"] = sorted(range(len(sizes)), key=lambda at: -sizes[at])[: settings["batch"]]
+            made = [(texts, listened(texts, clips, tok, most)) for texts, clips in read]
+            sizes = {"worst": [], "worst_stream": []}
+            for texts, clips in read:
+                frames = [(last - first) // thinker_data.STEP for _, first, last in clips]
+                alone = [size + len(text) for size, text in zip(frames, texts, strict=True)]
+                sizes["worst"] += alone
+                sizes["worst_stream"] += [
+                    sum(quiet + alone[at] for quiet, at in chain(frames, index, most))
+                    for index in range(len(frames) if most else 0)
+                ]
+            for name, found in sizes.items():
+                if found:
+                    settings[name] = sorted(range(len(found)), key=lambda at: -found[at])[: settings["batch"]]
         else:
             made = [ear(folders, "train", tok, settings.get("longest", 0), DENSE, True) for folders in groups.values()]
         counts = [len(texts) for texts, _ in made]
@@ -438,9 +500,9 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
         if shares := settings.get("shares"):
             settings["pools"] = thinker_train.pools(list(groups), counts, shares)
 
-        def example(index, written=True):
+        def example(index, *how, **named):
             at = bisect.bisect_right(bounds, index)
-            return made[at][1](index - sum(counts[:at]), written)
+            return made[at][1](index - sum(counts[:at]), *how, **named)
 
         return [text for texts, _ in made for text in texts], example, thinker_train.one_stream()
     head, tail = turn_parts(tok, persona)
@@ -458,11 +520,11 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
         lines, ask = uttered(taught, tok, head, tail, persona, student)
         if student:
             texts, clips = audible(windows, "train", wanted(dense=DENSE))
-            heard = listened(texts, clips, tok)
+            heard = listened(texts, clips, tok, most)
         else:
             texts, heard = ear(windows, "train", tok, dense=DENSE)  # utterance i goes with a window, spread over all
         update = thinker_train.one_stream(lambda m, b: distilled(m, b, base))
-        return lines, lambda i: ask(i) | {"heard": heard(i * len(texts) // len(lines))}, update
+        return lines, lambda i, **how: ask(i) | {"heard": heard(i * len(texts) // len(lines), **how)}, update
     if stage == "2":
         example = lambda i: thinker_data.single_turn(user(i), head, tail, SPEC, japanese.END)  # noqa: E731
         return lines, example, thinker_train.one_stream()
@@ -497,12 +559,39 @@ def reader(stage):
     return thinker_loss.inputs if stage in ("1a", "1b", "2") else duplex_loss.inputs
 
 
+def spared(update, out):
+    """The update `update` of an accumulation window (`staged`) that the memory of the GPU may fail: such a window
+    makes no update, and a line of `out`/skipped.txt counts it. The ROW-th failure in a row is raised, so that a
+    run does not go on without training. A window that fails again after a restart is counted again: the lines
+    are at least the updates that were left out."""
+    import torch
+
+    row = 0
+
+    def tried(model, window):
+        nonlocal row
+        try:
+            made, row = update(model, window), 0
+            return made
+        except torch.OutOfMemoryError:
+            with (Path(out) / "skipped.txt").open("a", encoding="utf-8") as noted:
+                noted.write("out of memory\n")
+            row += 1
+            if row == ROW:
+                raise
+        model.zero_grad(set_to_none=True)  # outside the handler, which holds the tensors of the failed window
+        torch.cuda.empty_cache()
+        return None
+
+    return tried
+
+
 def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> dict:
     """Train `model` in stage `stage` on the examples `made` (see `staged`), the first `overfit` of them if that
     is not 0, in the folder `out`; `commit` is called at every checkpoint, and with `every` in `settings` the trained
     parts are also saved as `model-<step>.pt` (six digits) in `out`, so that each can be evaluated. Returns the
-    step that was reached, the number of examples, the last line of the log and, for an overfit of the stages from
-    2 on, the numbers of `timed`."""
+    step that was reached, the number of examples, the last line of the log, the lines of `spared` (the updates
+    that the memory of the GPU failed, or more) and, for an overfit of the stages from 2 on, the numbers of `timed`."""
     from saplex.model.thinker import save_trainable
     from saplex.train import thinker_train
 
@@ -515,6 +604,7 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> d
 
     count = min(overfit or len(lines), len(lines))
     pooled = f"\n{settings['pools']}" if settings.get("pools") else ""  # a run with other shares is another run
+    pooled += f"\nstreams {settings['streams']}" if settings.get("streams") else ""  # and one with other streams
     manifest = hashlib.sha256(("\n".join(lines[:count]) + pooled).encode()).hexdigest()
     reached = thinker_train.run(
         out,
@@ -527,13 +617,15 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> d
         seed,
         manifest,
         deadline,
-        update,
+        spared(update, out),
         lambda step: snapshot(step),
     )
     log = (
         (Path(out) / "log.jsonl").read_text(encoding="utf-8").splitlines() if (Path(out) / "log.jsonl").exists() else []
     )
+    skipped = Path(out) / "skipped.txt"
     result = {"reached": reached, "examples": count, "log": json.loads(log[-1]) if log else None}
+    result["skipped"] = len(skipped.read_text(encoding="utf-8").splitlines()) if skipped.exists() else 0
     if overfit and stage not in ("1a", "1b"):
         result |= timed(model, example, count, settings["batch"], read=reader(stage))
     return result
@@ -579,11 +671,11 @@ def longest(stage, records) -> list:
     return sorted(range(len(records)), key=lambda at: -size(records[at]))
 
 
-def fits(model, stage, made, worst) -> int:
+def fits(model, stage, made, worst, stream=False) -> int:
     """The bytes of the memory of the GPU that the longest micro-batch of a run needs: the examples `worst` of
-    `made` (see `staged`) with the backward pass of stage `stage`, and the state of AdamW over what the stage
-    trains. RuntimeError, before any update, if that is more than MARGIN of the memory; the peak of the memory is
-    counted anew from here."""
+    `made` (see `staged`; with `stream`, as those of a stream batch) with the backward pass of stage `stage`, and
+    the state of AdamW over what the stage trains. RuntimeError, before any update, if that is more than MARGIN of
+    the memory; the peak of the memory is counted anew from here."""
     import torch
 
     from saplex.model.thinker import set_stage
@@ -591,7 +683,8 @@ def fits(model, stage, made, worst) -> int:
 
     _, example, update = made
     named = set_stage(model, stage)
-    update(model, [thinker_data.batch([example(index) for index in worst], japanese.PAD)])
+    how = {"stream": True} if stream else {}
+    update(model, [thinker_data.batch([example(index, **how) for index in worst], japanese.PAD)])
     model.zero_grad(set_to_none=True)
     needed = torch.cuda.max_memory_allocated() + 2 * sum(4 * parameter.numel() for parameter in named.values())
     total = torch.cuda.mem_get_info()[1]
@@ -601,23 +694,28 @@ def fits(model, stage, made, worst) -> int:
     return needed
 
 
+def tone(samples, rng):
+    """`samples` samples (mono, 16 kHz) of a room tone at the level of the live profile (LIVE), drawn with `rng`."""
+    import soxr
+
+    from saplex.datagen import timeline
+
+    return soxr.resample(timeline.room_tone(3 * samples // 2 + 3, rng, *LIVE)[0], timeline.RATE, 16000)[:samples]
+
+
 def stream(wave, seconds, seed, other=None) -> tuple:
     """A stream (mono, 16 kHz) of `seconds` seconds or more that ends with the clip `wave`, and its frames before
     the clip, which starts with a frame: room tone at the level of the live profile (LIVE, drawn with `seed`) and,
     with `other`, that clip in it, GAP seconds of the tone before `wave`."""
     import numpy as np
-    import soxr
 
-    from saplex.datagen import timeline
     from saplex.train.thinker_data import STEP
 
     talk = np.zeros(0, np.float32) if other is None else other
     lead = -(-max(16000 * seconds - len(wave), len(talk) + 16000 * GAP * (other is not None)) // STEP)
-    quiet = STEP * lead - len(talk)
-    made = timeline.room_tone(3 * quiet // 2 + 3, np.random.default_rng(seed), *LIVE)[0]
-    tone = soxr.resample(made, timeline.RATE, 16000)[:quiet]
-    first = quiet - 16000 * GAP * (other is not None)
-    return np.concatenate([tone[:first], talk, tone[first:], wave]).astype(np.float32), lead
+    quiet = tone(STEP * lead - len(talk), np.random.default_rng(seed))
+    first = len(quiet) - 16000 * GAP * (other is not None)
+    return np.concatenate([quiet[:first], talk, quiet[first:], wave]).astype(np.float32), lead
 
 
 def last(model, batch):
@@ -643,16 +741,28 @@ def listen(model, tok, tokens, clips) -> list[str]:
     return [japanese.text(tokens, ids) for ids in written]
 
 
+def scored(file, index) -> tuple[list[dict], float]:
+    """The rows that `heard_sets` kept in `file`, and their character error rate against the set as its index
+    `index` has it now (`saplex.cloud.ear.pairs`: the references of the index, what was heard of an `unscored`
+    clip left out). ValueError unless the other rows are those of its items in their order: the clip of an id is
+    taken to be the one that was heard, so a set that is built again must keep the id of every clip."""
+    rows = json.loads(Path(file).read_text(encoding="utf-8"))["rows"]
+    wrong = f"the rows kept in {file} are not of the items of the set as it is now, in their order"
+    return rows, cer(pairs(index, [row["id"] for row in rows], [row["heard"] for row in rows], wrong))["cer"]
+
+
 def heard_sets(model, tok, tokens, names, out, deadline, more=(), against="") -> dict:
     """What a thinker with the streaming ear writes (`listen`) for the clips of the stored sets `names` (kind cer,
     one clip an item), in the batches of the native runner (`native.heard`): by set and row, the numbers of the
     row. The row `clip` is each clip alone, taken to 16 kHz by soxr. A set of `more` also has the row `down`, the
     clip through `ear.down` in the place of soxr, as the engine takes it to 16 kHz, and a row for each of STREAMS,
     the clip at the end of that stream (`stream`, with the next clip of the set as the other one); each of them
-    has `shift`, its error rate less that of the clips alone (`saplex.cloud.ear.gap`). With `against`, a folder of
-    rows on the volume of the runs, `clip` has its `shift` from the rows of the same set there (other clips or
-    another order raise). Each row of a set is kept as `out`/<row>/<set>.json when it is done and not made again;
-    one that fails on the GPU is noted as `error` and the others go on."""
+    has `shift`, its error rate less that of the clips alone (`saplex.cloud.ear.gap`: the clips of a dialogue drawn
+    together, and `capped` in it). With `against`, a folder of rows on the volume of the runs, `clip` has its
+    `shift` from the rows of the same set there (other clips or another order raise). Each row of a set is kept as
+    `out`/<row>/<set>.json when it is done and not made again: its transcripts are scored again against the set as
+    it is now (`scored`), so the rows of a set whose texts were written again need no ear. One that fails on the
+    GPU is noted as `error` and the others go on."""
     import numpy as np
     import soxr
     import torch
@@ -697,14 +807,47 @@ def heard_sets(model, tok, tokens, names, out, deadline, more=(), against="") ->
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text(json.dumps(made, ensure_ascii=False, indent=1), encoding="utf-8")
                 runs.commit()
-            kept[row] = json.loads(file.read_text(encoding="utf-8"))
-            found[name][row] = {"cer": kept[row]["cer"]}
+            kept[row], rate = scored(file, index)
+            found[name][row] = {"cer": rate}
             if row != "clip" and "clip" in kept:
-                found[name][row]["shift"] = gap(index, kept[row]["rows"], kept["clip"]["rows"])
+                found[name][row]["shift"] = gap(index, kept[row], kept["clip"])
         if against and "clip" in kept:
             theirs = json.loads(Path(volume.RUNS_MOUNT, against, f"{name}.json").read_text(encoding="utf-8"))
-            found[name]["clip"]["shift"] = gap(index, kept["clip"]["rows"], theirs["rows"])
+            found[name]["clip"]["shift"] = gap(index, kept["clip"], theirs["rows"])
     return found
+
+
+def pick(found, first, second) -> str | None:
+    """The pack that stage 1b starts from, of the packs `found` (by name, the numbers of `heard_sets` against step
+    0): the one with the lowest error rate on the set `first` among those that are not worse than step 0 on the
+    set `second`, if that rate is lower than that of step 0; else None, which is step 0. A pack is worse only if
+    the paired interval of its shift and that of its capped shift both lie above 0: text written on and on beyond
+    a reference is no worse hearing. A pack with a row that failed (`error`) is not one of them."""
+
+    def worse(shift):
+        return shift["low"] > 0 and shift["capped"]["low"] > 0
+
+    whole = [name for name, sets in found.items() if all("shift" in sets[one]["clip"] for one in (first, second))]
+    fine = [name for name in whole if not worse(found[name][second]["clip"]["shift"])]
+    best = min(fine, key=lambda name: found[name][first]["clip"]["cer"], default=None)
+    return best if best and found[best][first]["clip"]["shift"]["diff"] < 0 else None
+
+
+def heard_packs(out, model, tok, deadline, against) -> dict:
+    """What every pack `model-<step>.pt` of the run in `out` hears of the sets DEV (`heard_sets`: the rows are kept
+    below `out`/hear/<pack> and not made again), paired with the rows of step 0 in `against`; the pack that `pick`
+    names; and for that pack the rows of `hear --rows` on the first set, its streams."""
+    from saplex.model.thinker import load_trainable
+
+    tokens, found = japanese.vocabulary(), {}
+    for file in sorted(Path(out).glob("model-*.pt")):
+        load_trainable(model, file)
+        found[file.stem] = heard_sets(model, tok, tokens, DEV, Path(out, "hear", file.stem), deadline, (), against)
+    best = pick(found, *DEV)
+    if best:
+        load_trainable(model, Path(out, f"{best}.pt"))
+        found[best] = heard_sets(model, tok, tokens, DEV, Path(out, "hear", best), deadline, DEV[:1], against)
+    return {"heard": found, "kept": best}
 
 
 def heard_rows(model, tok, extractor, tokens, example, clips) -> list[dict]:
@@ -850,6 +993,7 @@ def train_job(
     overfit: int,
     seed: int,
     heard: str,
+    against: str = "",
 ) -> dict:
     import torch
 
@@ -859,6 +1003,8 @@ def train_job(
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     model, tok, _ = loaded(False, start)
     student, own = model.ear is not None, settings.pop("student", {})
+    if against and not (student and stage == "1a"):
+        raise ValueError("--against is for stage 1a of a pack of the streaming ear")
     settings |= own if student else {}  # the table of the stage file for a pack of the streaming ear
     plain = stage in ("1a", "1b")  # their data are folders: windows, or the utterances of `teach`
     records = [] if plain else (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "train")
@@ -871,20 +1017,30 @@ def train_job(
     if student and records:  # the longest micro-batch of the records first (`fits`)
         settings["worst"] = longest(stage, records)[: settings["batch"]]
     made = staged(stage, records, windows, tok, persona, settings, state, taught, student)
-    worst = {"worst": fits(model, stage, made, settings["worst"])} if settings.get("worst") else {}
+    worst = {
+        name: fits(model, stage, made, settings[name], name == "worst_stream")
+        for name in ("worst", "worst_stream")
+        if settings.get(name)
+    }
     loaded_at = time.time()
     result = run(out, model, stage, settings, made, overfit, seed, deadline, runs.commit) | worst
     if result["reached"] == settings["steps"]:
         save_trainable(model, out / "model.pt")
     result |= {"run": run_id, "stage": stage, "steps": settings["steps"], "start": start, "data": where}
-    result |= {key: settings[key] for key in ("shares", "every", "pools") if key in settings}
+    result |= {key: settings[key] for key in ("shares", "every", "pools", "streams") if key in settings}
     if parts:
         names = sorted(name for found in parts.values() for name in found)
         result["parts"] = {"count": len(names), "sha256": hashlib.sha256("\n".join(names).encode()).hexdigest()}
+        result["parts"]["sentences_rule"] = 2  # of every J-CHAT part: `window_groups` raises for another
     result |= {"seconds": {"load": loaded_at - began, "train": time.time() - loaded_at}}
     result |= {"gpu": torch.cuda.get_device_name(), "allocated": torch.cuda.max_memory_allocated()}
     (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
     runs.commit()
+    if against and result["reached"] == settings["steps"]:  # in this container: the load is paid once
+        result |= heard_packs(out, model, tok, deadline, against)
+        result["seconds"]["hear"] = time.time() - loaded_at - result["seconds"]["train"]
+        (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
+        runs.commit()
     return result
 
 
@@ -1452,6 +1608,7 @@ def train(
     heard: str = "",
     shares: str = "",
     every: int = 0,
+    against: str = "",
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     data = stage_data(data)  # `<manifest>.json:<stage>`: the folders of the stage in a manifest of the user side
@@ -1476,13 +1633,15 @@ def train(
         }
     print(f"run {run_id} on {gpu}: at most ${60 * minutes * usd(gpu):.2f} at list price")
     job = train_job.with_options(gpu=gpu, timeout=60 * minutes + 300)  # the deadline ends the job, not the timeout
-    asked = (stage, settings, data, start, persona(), overfit, seed, heard)
+    asked = (stage, settings, data, start, persona(), overfit, seed, heard, *([against] if against else []))
     result = job.spawn(run_id, time.time() + 60 * minutes, *asked).get()
     seconds = sum(result["seconds"].values())
     print(f"{result['reached']} of {result['steps']} steps in {seconds:.0f} s, ${seconds * usd(gpu):.2f}")
     print(f"last line of the log: {result['log']}; {result['allocated'] / 2**30:.1f} GiB of the GPU")
     if "pause" in result:
         print(f"on the {result['examples']} examples: pauses {result['pause']}, word pieces {result['piece']}")
+    if "heard" in result:
+        print(f"kept: {result['kept'] or 'step 0'}; {json.dumps(result['heard'])}")
 
 
 @app.function(**HOST)
