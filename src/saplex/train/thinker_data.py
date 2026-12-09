@@ -4,7 +4,8 @@
 Plain numpy. An example is one sequence of positions, each a token or a frame of the user's audio: `ids` [L], the
 token that is read (0 at a frame of audio); `codes` [L, 8], the codes of a frame of audio (0 at a token); `audio`
 [L], True at a frame of audio; `targets` [L], the token to predict at a position, or IGNORE. A position predicts
-from what stands before it and from itself, as a language model does.
+from what stands before it and from itself, as a language model does. An example for the streaming ear also has
+`wave`, the user's audio itself: mono, 16 kHz, float32, STEP samples for each frame of audio.
 """
 
 import numpy as np
@@ -16,6 +17,7 @@ from saplex.stream import IGNORE
 PERSONA = "<|im_start|>system\n{}<|im_end|>\n"  # the system turn: all that stands before the frames of two channels
 HEAD = PERSONA + "<|im_start|>user\n<|audio_start|>"
 TAIL = "<|audio_end|><|im_end|>\n<|im_start|>assistant\n"
+STEP = 1280  # samples at 16 kHz of one frame of the user's audio (`saplex.model.ear.STEP`, which needs torch)
 
 
 def spoken(head, codes, tail, written) -> dict:
@@ -35,6 +37,13 @@ def spoken(head, codes, tail, written) -> dict:
     held[audio] = codes
     targets = [IGNORE] * (len(ids) - len(written)) + [int(token) for token in written]
     return {"ids": np.array(ids, np.int64), "codes": held, "audio": audio, "targets": np.array(targets, np.int64)}
+
+
+def heard(head, wave, tail, written) -> dict:
+    """The example of `spoken` for the streaming ear: `wave`, the user's audio (mono, 16 kHz), in the place of
+    the codes, filled up with silence to whole frames and never cut; the codes of its frames are zero."""
+    wave = np.pad(np.asarray(wave, np.float32), (0, -len(wave) % STEP))
+    return spoken(head, np.zeros((len(wave) // STEP, 8), np.int64), tail, written) | {"wave": wave}
 
 
 def single_turn(record, head, tail, spec, end) -> dict:

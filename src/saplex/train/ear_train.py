@@ -18,7 +18,8 @@ from saplex.cloud.japanese import audio_tokens
 from saplex.model import ear, lora
 from saplex.train import loop
 
-RANK = 32  # of the LoRA on MLP
+RANK = 32  # of the LoRA on MLP, and on the attention of the ear of a thinker
+BASE = "M7-B5/20261209T122543Z/model.pt"  # the student that every thinker's ear starts from (decision 0099)
 RATES = {"front": 5e-5, "attention": 2e-6, "lora": 1e-4}  # constant learning rates of the groups of `kind`
 DECAY, CLIP = 0.01, 1.0  # the weight decay of AdamW, and the norm that a gradient is cut to
 FRONT = ("conv2d1", "conv2d2", "conv2d3", "conv_out")
@@ -56,6 +57,23 @@ def load(encoder, file):
     with torch.no_grad():
         for name, parameter in named.items():
             parameter.copy_(saved[name])
+
+
+def adopt(encoder, file=None):
+    """Make `encoder`, a copy of the offline encoder, the ear of a thinker: the student of `file` (a new one
+    without), with LoRA of RANK on its attention projections too, whose weights as the student has them stay the
+    frozen base. A new ear hears what the student does."""
+    if file:
+        load(encoder, file)
+    else:
+        student(encoder)
+    lora.inject(encoder, ATTENTION, RANK)
+
+
+def trained(encoder) -> list[str]:
+    """The names of the parameters of the ear `encoder` (see `adopt`) that the stages of a thinker train (D2's
+    Table 7): the convolutions whole and every LoRA, on the MLPs, the projections and the attention."""
+    return [name for name, _ in encoder.named_parameters() if kind(name) in ("front", "lora")]
 
 
 def distance(heard, wanted):
