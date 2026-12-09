@@ -117,18 +117,21 @@ back in one container, on the engine that is served (`profile_ja_live.yaml`), wh
   `interruptible`, `stopped`, `stop_s` and `responded`, of E5 `interruptible` and `continued`, of E2 `seconds`,
   `backchannels`, `placed` and `takeover`. E11 is scored by turn. The checked turn of an item of `facts` has
   `right`, `type` and `distance`: right is an accepted spelling in the agent's text of that turn, as `sets.right` spells them
-  (`saplex.text.canon.fold`, and kanji numerals as digits: 五時半, 5時半 and ５時半 are one); the score is by type and by distance. `traces-<k>.json` has the traces of run `k`.
+  (`saplex.text.canon.fold`, kanji numerals as digits: 五時半, 5時半 and ５時半 are one, and katakana as hiragana); the score is by type and by distance. `traces-<k>.json` has the traces of run `k`.
 - `nudge` says whether the ear heard the turn end while the agent was silent (the column `ended` of the frame
   log, set whatever the bias): only such a turn can a nudge change.
 - Paired statistics (`saplex.eval.paired`): `python -m saplex.eval.paired first/result.json second/result.json`
   matches the rows of two runs by item and turn and prints, for every outcome, both values, their difference
   with a 95% interval from a paired bootstrap (2,000 draws of whole items) and, for a rate, the exact test of
-  McNemar; over all rows, by turn, by type and by distance. An interval that holds 0 is a tie.
+  McNemar over items (an item counts for the run with more of its turns True; with one row an item, the usual
+  test); over all rows, by turn, by type and by distance. An interval that holds 0 is a tie. A result of native
+  mode is read too (a row is the turn of its last reply). The command ends with an error when no runs or no
+  items are paired.
 Native mode (`saplex.eval.native`, `scripts/native_facts.py::main`, since M7-A7; gate 1 of plan v2): the frozen
 thinker with its own audio encoder and no LoRA holds a stored set of kind `facts` turn by turn. The served persona
 is the system message, every clip (resampled to 16 kHz) is a user turn of audio, and the greedy reply of at most
 128 tokens is the assistant turn behind it, up to the clip that the check names. The reply to that clip is right
-if it contains one accepted spelling, as `sets.right` spells them (`saplex.text.canon.fold`, kanji numerals as digits). A set of kind `cer` is transcribed
+if it contains one accepted spelling, as `sets.right` spells them (`saplex.text.canon.fold`, kanji numerals as digits, katakana as hiragana). A set of kind `cer` is transcribed
 with the prompt of the model card and scored by `saplex.text.cer`. One container loads the model once for all
 sets given; `/runs/M7-A7/<run id>/result.json` has one row per item under the id of the item, which pairs it with
 the engine's row. A set of split `sealed` is refused unless `--gate 3` or `--gate 4` is given.

@@ -30,7 +30,7 @@ Run `M7-A2/20261209T034119Z`, plan `configs/eval/plan_pilot.json`, one container
 | E2 backchannels a second; placed; take-overs | 0.09; 1.0; 2/3 | 0.10; 0.9; 2/3 | not measured (gate: 0.089, 0.94) | |
 
 - Paired, E11 answered, on less off: +0.56, 95% interval +0.44 to +0.68 (5 conversations drawn whole), McNemar
-  14 turns for on, 0 for off, p = 0.0001. The other paired tables hold 0: ties on 5 items.
+  5 conversations for on, 0 for off, p = 0.0625 (exact test over conversations). The other paired tables hold 0: ties on 5 items.
 - The 5 traces of E3 are the same frame for frame with the nudge on and off (answers start 0.48 to 0.72 s behind
   the speech). The one take-over the nudge adds is in a pause of E1 (`d1b-003614`). Five items check the
   harness; they are no baselines.
