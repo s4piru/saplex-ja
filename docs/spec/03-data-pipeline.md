@@ -369,6 +369,8 @@ every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<r
 label as `user_voice` and the row of its source as `rights_id`. The sets lie on the private data volume,
 `user-side/records/<set>/` (`saplex.cloud.user_side.RECORDS`; a trainer names them as `/data/user-side/records/<set>`),
 never on the volume of the runs; the talker's `prepare` refuses a set there (decision 0085).
+`clean` copies sets of single turns to `<set>-train` without the records whose clip an M7-B4 build holds in its
+split `dev` (`held_records`, `saplex.datagen.shards.without`).
 
 Builds are in parts that are written when done (`saplex.cloud.user_side.part`: the shard, read back, then its
 numbers; the leak check `saplex.datagen.heldout.check` sees every user voice first) and that a restart skips.

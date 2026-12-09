@@ -11,7 +11,7 @@ import tomllib
 from test_records import CFG, SPANS, SPEC, TOKENS, WORDS, read, run, stream
 
 from saplex.cloud import records, user_side
-from saplex.datagen import augment
+from saplex.datagen import augment, shards
 from saplex.datagen.encode import SAMPLES
 from saplex.stream import replay
 
@@ -365,3 +365,15 @@ def test_kept_audio_finds_the_user_on_channel_0_at_24_khz():
     swapped = user_side.kept_audio(one, lambda audio: (16000, samples[:, ::-1][:-1]))
     assert swapped == {"audio": True, "rate": False, "length": False, "user": False}
     assert not user_side.kept_audio(one | {"audio": None}, None)["audio"]
+
+
+def test_held_records_finds_the_single_turns_of_a_clip_that_an_evaluation_keeps(tmp_path):
+    from test_shards import TEST, record
+
+    stored = [{"file": f"clips/{n:06d}.wav"} for n in range(10)]
+    manifest = [["d1b-000000", "train", "rs-a"], ["d1b-000003", "train", "rs-b"], ["d1b-000004", "train", "rs-c"]]
+    held = {"clips/000005.wav", "clips/000003.wav"}
+    assert user_side.held_records(manifest, stored, 2, held) == {"d1b-000003"}  # the clip 2 + 3
+    shards.write_shard([record(row[0], 12) for row in manifest], tmp_path / "a.tar", TEST)
+    shards.without(tmp_path / "a.tar", tmp_path / "b.tar", {"d1b-000003"})
+    assert [one["meta"].id for one in shards.read_shard(tmp_path / "b.tar")] == ["d1b-000000", "d1b-000004"]

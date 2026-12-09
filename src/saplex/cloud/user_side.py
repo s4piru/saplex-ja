@@ -270,3 +270,10 @@ def kept_audio(one, unpack) -> dict:
         else [1, 0]
     )
     return {"audio": True, "rate": rate == RATE, "length": samples.shape == (frames, 2), "user": loud[0] > loud[1]}
+
+
+def held_records(manifest, stored, first, held) -> set[str]:
+    """The ids of the single turns of a set of `real` (the rows `manifest` of its `records.json`) whose recorded clip
+    is one of the files `held`, which an evaluation keeps: `stored` are the rows of the `clips.json` that its reply
+    run read from `first` on (a single turn `d1b-<n>` is the clip `first + n`)."""
+    return {row[0] for row in manifest if stored[first + int(row[0].rsplit("-", 1)[1])]["file"] in held}

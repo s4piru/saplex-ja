@@ -34,19 +34,21 @@ Manifest: `configs/data/user_side_mix.json` (seed 0); `--data configs/data/user_
 | processed, dialogues | `M7-A3/20261209T164425Z` (30 parts) | 5,077 | 125.22 |
 | processed, barge-in (of M7-A4) | `M7-A3/20261209T204506Z` (4 parts) | 675 | 15.65 |
 | processed, backchannel | `M7-A3/20261209T204424Z` (4 parts) | 2,133 | 32.27 |
-| real, single turns: ReazonSpeech clips of B4 (`user-side/20261209T083652Z`, the first 4,200) | `20261209T170037Z`, `…191325Z`, `…192944Z` | 3,670 | 16.08 |
+| real, single turns: ReazonSpeech clips of B4 (`user-side/20261209T083652Z`, the first 4,200), without B4's dev clips | `20261209T170037Z-train`, `…191325Z-train`, `…192944Z-train` | 3,612 | 15.82 |
 | real, single turns: Common Voice and ReazonSpeech of `user-side/20261209T054946Z`, `…034208Z` | `20261209T210743Z`, `…212245Z` | 253 | 1.00 |
-| real, dialogues (Common Voice speakers of those two fetches; not in the manifest, decision 0103) | `20261209T210743Z-3b`, `…212245Z-3b` | 96 | 1.22 |
+| real, dialogues (Common Voice speakers of those two fetches; not in the manifest, decision 0107) | `20261209T210743Z-3b`, `…212245Z-3b` | 96 | 1.22 |
 | plain | `[sets]` of `configs/data/user_side.toml` (M1-10, M1-11, M2-04, M7-A4, M4-02) | 17,612 | 220.7 |
 
 The single turns count M1-10's records of `train` with more than one turn (9,727; the trainer keeps 8,952).
-Yields: replies kept 4,092 of 4,200 ReazonSpeech clips, agent clips that pass 3,672 (90%), records 3,670.
+Yields: replies kept 4,092 of 4,200 ReazonSpeech clips, agent clips that pass 3,672 (90%), records 3,670. 58 of
+them speak a clip that B4's question build holds in its dev split: `clean` copied the three sets without them
+(`-train`; the full sets stay), and the manifest names the copies.
 Recognizer on processed samples (first user utterance before and after): kana CER 0.86% (32 single turns), 1.11%
 (60 dialogues), 0.94% (8 barge-in), 0.69% (8 backchannel); none above 0.20.
 
 | Stage (`--data …:<stage>`) | Folders | Records read | Hours | real / processed / plain |
 |---|---|---|---|---|
-| 2, 3a | 15 | 9,259 | 43.1 | 42% / 33% / 25% |
+| 2, 3a | 15 | 9,201 | 42.9 | 42% / 33% / 25% |
 | 3b | 30 | 5,139 | 126.2 | 0 / 54% / 46% (real dialogues to come) |
 | 4a (3b + 8 x barge-in) | 62 | 10,419 | 247.7 | 0 / 52% / 48% |
 | 4b (4a + backchannel) | 66 | 12,441 | 278.4 | 0 / 51% / 49% |
@@ -75,7 +77,7 @@ first `real` lost its recognition to the deadline while it waited for an L4 (now
   for each, and `manifest` with `--real "single=<sets>,dialogues=<sets>-3b+..."`. Estimate: about 5,100
   exchanges, 2,300 dialogues, about $11.
 - J-CHAT as a source of user turns is not built (plan v2 names it).
-- Real single turns are 3,923 of the 4,028 asked (97%). The leak check ran on every record written
+- Real single turns are 3,865 of the 4,028 asked (96%). The leak check ran on every record written
   (`heldout.check`); no Common Voice speaker of `test.tsv` or `dev.tsv` is in a fetch, `HELD_ARCHIVES` is empty.
 - Decision 0077 holds: ReazonSpeech gives single turns only; a reply whose clip fails is not made again; a dialogue
   of a recorded speaker is a row of independent exchanges; speed change reaches recorded clips only.

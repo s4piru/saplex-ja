@@ -7,7 +7,7 @@
  },
  "stages": {
   "2": {
-   "data": "M1-10/20261204T183544Z,M1-10/20261204T183654Z,M1-10/20261204T185023Z,M2-04/20261206T112529Z,M7-A3/20261209T190954Z/012,M7-A3/20261209T190954Z/005,M7-A3/20261209T190954Z/010,M7-A3/20261209T190954Z/015,M7-A3/20261209T190954Z/003,M7-A3/20261209T190954Z/006,/data/user-side/records/20261209T170037Z,/data/user-side/records/20261209T212245Z,/data/user-side/records/20261209T210743Z,/data/user-side/records/20261209T191325Z,/data/user-side/records/20261209T192944Z",
+   "data": "M1-10/20261204T183544Z,M1-10/20261204T183654Z,M1-10/20261204T185023Z,M2-04/20261206T112529Z,M7-A3/20261209T190954Z/012,M7-A3/20261209T190954Z/005,M7-A3/20261209T190954Z/010,M7-A3/20261209T190954Z/015,M7-A3/20261209T190954Z/003,M7-A3/20261209T190954Z/006,/data/user-side/records/20261209T170037Z-train,/data/user-side/records/20261209T212245Z,/data/user-side/records/20261209T210743Z,/data/user-side/records/20261209T191325Z-train,/data/user-side/records/20261209T192944Z-train",
    "read": {
     "plain single": {
      "records": 2280,
@@ -18,13 +18,13 @@
      "hours": 14.81
     },
     "real single": {
-     "records": 3923,
-     "hours": 17.08
+     "records": 3865,
+     "hours": 16.82
     }
    }
   },
   "3a": {
-   "data": "M1-10/20261204T183544Z,M1-10/20261204T183654Z,M1-10/20261204T185023Z,M2-04/20261206T112529Z,M7-A3/20261209T190954Z/012,M7-A3/20261209T190954Z/005,M7-A3/20261209T190954Z/010,M7-A3/20261209T190954Z/015,M7-A3/20261209T190954Z/003,M7-A3/20261209T190954Z/006,/data/user-side/records/20261209T170037Z,/data/user-side/records/20261209T212245Z,/data/user-side/records/20261209T210743Z,/data/user-side/records/20261209T191325Z,/data/user-side/records/20261209T192944Z",
+   "data": "M1-10/20261204T183544Z,M1-10/20261204T183654Z,M1-10/20261204T185023Z,M2-04/20261206T112529Z,M7-A3/20261209T190954Z/012,M7-A3/20261209T190954Z/005,M7-A3/20261209T190954Z/010,M7-A3/20261209T190954Z/015,M7-A3/20261209T190954Z/003,M7-A3/20261209T190954Z/006,/data/user-side/records/20261209T170037Z-train,/data/user-side/records/20261209T212245Z,/data/user-side/records/20261209T210743Z,/data/user-side/records/20261209T191325Z-train,/data/user-side/records/20261209T192944Z-train",
    "read": {
     "plain single": {
      "records": 2280,
@@ -35,8 +35,8 @@
      "hours": 14.81
     },
     "real single": {
-     "records": 3923,
-     "hours": 17.08
+     "records": 3865,
+     "hours": 16.82
     }
    }
   },
@@ -118,8 +118,8 @@
    },
    "real": {
     "folders": 5,
-    "records": 3923,
-    "hours": 17.08
+    "records": 3865,
+    "hours": 16.82
    }
   },
   "dialogues": {

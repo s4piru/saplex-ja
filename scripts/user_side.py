@@ -438,6 +438,32 @@ def audio_job(folders: list, every: int) -> dict:
     return found
 
 
+@app.function(image=codec, **(PRIVATE | {"cpu": bake.CPU, "memory": 1024 * bake.CPU[1], "timeout": 1800}))
+def clean_job(sets: list, uses: str) -> dict:
+    """For each `[set, reply run]` of single turns, the set `<set>-train` below RECORDS without the records whose
+    clip the build of `uses` (`uses.json` of an M7-B4 build, on the volume of the runs) put in its split `dev`."""
+    rows = json.loads(Path(volume.RUNS_MOUNT, uses).read_text(encoding="utf-8"))
+    found = {}
+    for name, reply in sets:
+        said = json.loads(Path(volume.RUNS_MOUNT, TASK, reply, "said.json").read_text(encoding="utf-8"))
+        root = f"{builds.ROOT}/{said['clips']}"
+        held = {row["file"] for row in rows if row["split"] == "dev" and row["root"] == root}
+        stored = json.loads(Path(root, "clips.json").read_text(encoding="utf-8"))
+        source, out = Path(builds.RECORDS, name), Path(builds.RECORDS, f"{name}-train")
+        made = json.loads((source / "records.json").read_text(encoding="utf-8"))
+        ids = builds.held_records(made["manifest"], stored, said["first"], held)
+        (out / "shards").mkdir(parents=True, exist_ok=True)
+        for shard in sorted((source / "shards").glob("*.tar")):
+            shards.without(shard, out / "shards" / shard.name, ids)
+        kept = [k for k, row in enumerate(made["manifest"]) if row[0] not in ids]
+        made |= {key: [made[key][k] for k in kept] for key in ("manifest", "frames")} | {"held out": len(ids)}
+        (out / "records.json").write_text(json.dumps(made), encoding="utf-8")
+        data.commit()
+        back = sum(1 for shard in sorted((out / "shards").glob("*.tar")) for _ in shards.read_shard(shard))
+        found[name] = {"records": len(made["manifest"]) + len(ids), "held out": len(ids), "read back": back}
+    return found
+
+
 def begin() -> str:
     """The id of a new run. The task is named: a run is billed to it and lies below its folder."""
     if TASK == "M1-03":
@@ -644,3 +670,9 @@ def audio(folders: str = "", manifest: str = "", every: int = 10):
         named += sorted({folder for one in stages.values() for folder in one["data"].split(",")} - set(named))
     found = audio_job.spawn(named, every).get()
     print(json.dumps(found, indent=1))
+
+
+@app.local_entrypoint()
+def clean(sets: str, uses: str):
+    """`sets`: `<set>=<reply run>,...`, sets of single turns of `real` and the runs of their replies."""
+    print(json.dumps(clean_job.remote([one.split("=") for one in sets.split(",")], uses), indent=1))
