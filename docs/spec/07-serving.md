@@ -221,6 +221,15 @@ that no first step is left for a served one; `start` re-arms the authors' sessio
 relay says that it is over, and returns the level of its room tone for the log; an engine that was given a folder
 writes the recording of the conversation there at that moment ("Debug recording" below).
 
+The step is ours too (`saplex.serve.engines.paper_step`: the tick of their session, the step of their thinker runner
+and the state machine with the content mask and the nudge, in one function). It gives the same fed tokens, kinds,
+sampled tokens, codes and PCM as theirs, bit for bit, with fewer waits of the host for the GPU
+(`docs/reports/M7-A5-step.md`); `tune(ours=())` brings theirs back, part by part (`PARTS`). Mimi runs under CUDA
+graphs where the profile key `frontend.mimi_cuda_graph` says so, and the garbage collector rests from `start` to
+the end of the conversation. `start(seed, deltas)` runs a conversation on other trained parts of the thinker: None
+(the profile's), `"bare"` (without their LoRA) or the file of a checkpoint of the trainer; they are copied in place
+by the authors' `swap_deltas` (about 20 ms once read, 0.4 s the first time), the compiled graph stays.
+
 ## Wire protocol v1 (browser <-> relay)
 
 - Binary audio: 16-byte little-endian header `<BBHIQ` = `version=1, kind (1 mic, 2 agent), flags=0, seq,

@@ -68,6 +68,27 @@ def test_compose_lets_the_user_speak_over_a_turn_and_the_agent_yield(seed):
     assert CFG["room_tone_dbfs"]["stage4a"][0] <= line.noise_dbfs <= CFG["room_tone_dbfs"]["stage4a"][1]
 
 
+@pytest.mark.parametrize("seed", range(20))
+def test_a_shorter_overlap_of_the_build_is_kept_and_none_is_under_five_frames(seed):
+    turns = dialogue()
+    turns[1] = dataclasses.replace(turns[1], heard=2)
+    spans = []  # frames from the one in which the user starts to the end of the agent's clip
+    for asked in ([0.3, 0.8], [0.3, 0.4], [0.0, 0.3]):
+        cfg = CFG | {"barge_in": {"overlap_s": asked}}
+        line = compose(turns, np.random.default_rng(seed), cfg, SPEC, "stage4a")
+        assert not replay(line.label, line.fed, SPEC)
+        over = line.events[2] if len(line.events) > 2 else None  # none: the answer is said to its end
+        spans.append(over and over["cut_f"] + LEAD - over["user_f"])
+        if over:
+            fed, heard = line.heard["1"]
+            assert fed - heard <= 2 and line.label[over["cut_f"]] == SPEC.ss and over["cut_f"] >= over["user_f"] + 2
+            assert np.all(line.agent[(over["cut_f"] + LEAD) * SAMPLES : line.events[4]["se_f"] * SAMPLES] == 0.0)
+    # 0.3 to 0.8 s are 4 to 10 frames. The SS is no earlier than two frames behind the user's start and the clip
+    # ends LEAD frames behind it: an overlap under 0.4 s becomes one of five frames (the agent says a token or two
+    # more), or the cut would leave more than two tokens unheard and nobody speaks over the answer.
+    assert 5 <= spans[0] <= 10 and spans[1] == 5 and spans[2] in (5, None)
+
+
 def test_compose_ends_the_dialogue_where_the_user_cannot_speak_over_the_turn():
     turns = dialogue()
     turns[1] = dataclasses.replace(turns[1], heard=6)  # no group starts behind the sixth token

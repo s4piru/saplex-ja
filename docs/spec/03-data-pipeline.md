@@ -75,8 +75,8 @@ finite, a list is no tuple, the keys of a dict are strings, and a NumPy number i
   is one of the five names; its other keys belong to the timeline composer (frames end in `_f`; `design-plan.md`
   section 5.7 shows them). `heard_tokens` has one item per agent turn that was cut: the index of the turn's
   `agent_turn` in `events`, written as a decimal string, gives `[fed, heard]` with `0 <= heard <= fed`. `gen`
-  maps a name (`tts`, `aligner`, `code_rev`, ...) to a revision. `rights_id` is the `id` of a row of the rights
-  register.
+  maps a name (`tts`, `aligner`, `code_rev`, ...) to a revision, and `overlap_s` to the overlap of a build that
+  was given one. `rights_id` is the `id` of a row of the rights register.
 
 ## Text generation
 
@@ -201,7 +201,7 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Response delay | `se_offset` drawn per ending type: clear median 2 (0..6), trailing median 6 (3..12) frames. Starting values, tuned in M3; in the replays of M0-10 the released English model waits 8 to 11 frames, median 10, while the agent of the authors' own recordings of the same conversations is about 7 frames earlier (M0-11, decision 0023) |
 | Next user turn | 0.3 to 1.5 s after the agent's audio ends; 5% long gaps of 2 to 4 s |
 | Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form; synthesize the whole utterance once, then cut and insert silence |
-| Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap |
+| Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap (M4-01), after 0.3 to 0.8 s in the records of M7-A4 |
 | Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01) |
 | User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged (in the records of 4b) |
 | Minimal pairs | 15% of 4a: same opening, different continuation ("うん" versus "うん、待って、..."); not built as pairs (decision 0059) |
@@ -236,7 +236,12 @@ As built (decision 0058): the text side plans, the audio side cuts, in `saplex.d
 3. **Audio facts** (`barge_in.place`). The whole dialogue is spoken as stage 4a (`records --stage 4a`). The
    cut time `c` is the sound of the first token of the first group at or behind the planned tokens, so that
    the tokens fed are the tokens heard; a group behind an `SS ... SE` silence is no place to yield. The user
-   starts at `u0 = c` minus 0.8 to 1.3 s (`barge_in.overlap_s` of the table).
+   starts at `u0 = c` minus 0.8 to 1.3 s (`barge_in.overlap_s` of the table). `records --overlap
+   <lowest>,<highest>` gives one build another range, and `gen.overlap_s` of its records has it (`"0.3,0.8"` in
+   the records of M7-A4, composed again from the clips of M4-01: `SAPLEX_SOURCE=M4-01` and `--resume` with the
+   runs of all tries). An overlap under 0.4 s is not kept: the SS is no earlier than 2 frames behind the frame in
+   which the user starts and the clip ends LEAD frames behind the SS, so the two speak together for more than
+   0.32 s, and the agent may say a token behind `c` (`docs/reports/M7-A4-barge-in.md`, decision 0078).
 4. **Cut** (`barge_in.cut`). `rows, kept_tokens, ss_frame = cut_for_barge_in(rows, u0_f, c_f, spec)` with
    `c_f = round(c / 0.08) - LEAD`; the agent's clip ends at `(ss_frame + LEAD) x 0.08` in a fade of 30 ms. A
    token is heard if the sound behind it starts no later than the clip ends (half a frame is allowed for the
@@ -312,6 +317,58 @@ of its script>` and lists the stages that train on it (`--stage`).
 The user voices take the dialogues in the order of the registry and begin again after the last one. The number of
 the user voice gives the split (`voices.split`): below `u180` train, `u180` to `u189` dev, `u190` and above sealed,
 which are 157, 10 and 33 of the 200 voices (`docs/decisions/0039-splits-as-built.md`). A record without a user's speech has the voice that its number gives it, for its split alone.
+
+## User side (plan v2, A3)
+
+Every user voice of the sets above is one generator on a clean line. A build of stages 1b to 4b (and the head
+data) reads three pools, at the shares of `[mix]` in `configs/data/user_side.toml` (real 0.45, processed 0.30,
+plain 0.25; starting values, settled in C1):
+
+| Pool | What it is | Made by |
+|---|---|---|
+| plain | a synthetic record as the sets above make it | `scripts/tts_bakeoff.py::records` |
+| processed | a synthetic training record whose user channel went through a drawn chain and was encoded again; labels, agent codes, events and split are those of the record | `scripts/user_side.py::process` |
+| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT plugs in at `saplex.cloud.user_side.RIGHTS`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch`, `::reply`, `::real` |
+
+`saplex.datagen.augment` has the steps. Each keeps the length of the channel and the place of every sound (tests:
+within 12 ms), so the frames keep their labels. A chain has them in this order, each with the probability and
+the range of its table (`[processed]`, `[real]`):
+
+| Step | What it does | Range |
+|---|---|---|
+| `voice` | pitch and vocal tract (formants), each without the other and without a change of duration: phase vocoder, resampling, cepstral envelope | -2 to +2 semitones, 0.92 to 1.08 (synthetic voices only) |
+| `level` | the speech (frames within 30 dB of the loudest) at a drawn level; peaks above full scale clip | -35 to -10 dBFS, in every chain |
+| `silence` | digital silence outside the user's speech (0.1 s around it stay) | - |
+| `tone` | a room tone more (`timeline.room_tone`) | -75 to -55 dBFS |
+| `gate` | what a noise suppressor leaves: a spectral gate on the noise floor of every frequency | at most 12 to 30 dB down |
+| `band` | band limit without a shift in time | telephone 300 to 3,400 Hz, 4, 7 or 8 kHz |
+| `opus` | a round trip through Opus (ffmpeg, libopus, `voip`) | 12 to 32 kbit/s |
+
+`augment.process(wave, spans, seed, table)` draws the chain (`draw`) and applies it (`apply`); the chain is kept as
+JSON in `meta.gen["user_side"]`, and a processed record names its source run in `meta.gen["source"]`.
+`meta.noise_dbfs` stays the level of the tone as composed. `augment.speed` changes the length of a clip: it is
+applied to a recorded clip before its timeline is composed (`[real]`: 30% of the clips, 0.9 to 1.1), never to a
+record; its rates stand first in the chain.
+
+Real speech. `fetch` keeps a clip if its sentence is 8 to 60 characters of the scripts' character set, its
+speech lasts 1.5 to 12 s by the forced aligner, and Qwen3-ASR hears the sentence (kana CER <= 0.20). The clip is
+stored cut to its speech (0.15 s around it) at -23 dBFS on the private data volume, `user-side/<run id>/clips/`,
+with `clips.json` (`file`, `source`, `voice`, `text`, `speech`). `voice` is an opaque label: `cv-` and the place of
+the speaker in an order drawn with the seed, or `rs-` and a hash of the clip's name (ReazonSpeech names no
+speaker: a clip is a voice of its own and enters single turns only). `reply` has the frozen thinker answer
+every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<run id>`, single turns for stages
+1b, 2 and 3a, and `<run id>-3b`, dialogues of one speaker each out of 3 to 6 of those exchanges, with the gaps of
+"Timeline rules" and no new synthesis (`saplex.datagen.user_side.dialogues`). Every record is `train`, has the
+label as `user_voice` and the row of its source as `rights_id`.
+
+The leak rule (`saplex.datagen.user_side.refuse`) fails a build that would take anything of an evaluation voice:
+a processed record must be `train` and of a voice below `u180`; no Common Voice speaker of `test.tsv` or
+`dev.tsv` is chosen; no ReazonSpeech archive of `saplex.cloud.user_side.HELD_ARCHIVES` is read.
+
+`saplex.datagen.user_side.mix(pools, shares, seed, size)` turns the folders of the three pools, with their
+numbers of training records, into the list for `--data` of `scripts/train_thinker.py::train`: whole folders in
+an order drawn with the seed, a folder again when its pool is short for its share (`scripts/user_side.py::mix`
+prints it).
 
 ## Manifest and rights register
 

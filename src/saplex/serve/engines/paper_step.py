@@ -60,7 +60,8 @@ def machine(content, ear, spec, device):
         generators=None,
     ):
         (feed,), (history,) = feeds, hist
-        if ear.ended(feed.silent) and ear.bias:  # asked at every frame: the ear counts them
+        ear.due = ear.ended(feed.silent)  # asked at every frame: the ear counts them
+        if ear.due and ear.bias:
             se_bias = [(se_bias[0] if se_bias else 0.0) + ear.bias]
         if not feed.sampling_now():
             token = int(feed.next_pending())

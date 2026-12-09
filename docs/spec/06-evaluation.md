@@ -78,6 +78,61 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
   the page of `web/site` runs in headless Chromium with a fake microphone, through a gateway on the loopback
   interface. Both are scored from the debug recording of the worker, which has what the engine heard.
 
+Stored sets (`saplex.eval.sets`, since M7-A1): a set is written once and read by every run, so that two runs
+have the same items. It is a folder with `index.json` and `clips/`, on the runs volume below `M7-A1/sets/<name>/`
+or, with audio of real people, on the private data volume below `sets/<name>/` (`/voices/sets/<name>/` in
+`scripts/run_paper.py`).
+
+- `index.json`: `name`, `kind` (`e11`, `facts`, `e4`, `e2`, `cer`), `group` (`dev-voices`, `sealed-voices`,
+  `open-jtalk`, `common-voice`, `reazonspeech`, `jchat`, `owner`), `split` (`dev`, `sealed`), `variant` (`plain`;
+  later the browser paths) and `items`. An item has `id`, `voice` (a voice id, or an opaque label for real
+  speech, never a dataset's speaker id), `clips`, each `{"file": "clips/<id>-<k>.wav", "text", "role"}` with the
+  role `question`, `fact`, `filler`, `statement`, `barge` or `monologue` (a monologue has `clauses`, the seconds
+  at which its clauses end), and `checks`, each `{"turn", "type", "answer", "distance"}`: the clip behind which
+  the answer is scored, `topic`, `number`, `time` or `name`, the accepted spellings, and `same`, `next` or `later`.
+- A clip is mono, 24 kHz, 16 bits, clean, with at most 0.1 s of silence at each end. `e11`: 5 clips of one voice.
+  `facts`: 1 to 5 clips and one check. `e4`: a question that draws a long answer, then the barge-in. `e2`: one
+  monologue. `cer`: one clip with its text.
+- `sets.check` rejects any other index, and `sets.load` reads the clips. A set of the split `sealed` is read only
+  when the caller names gate 3 or 4; every such use adds a line (set, gate, time, run) to one file on the runs
+  volume, `/runs/M7-A1/used.jsonl` (`sets.USED`), whichever volume holds the set, so that no job mounts the data
+  volume to write. `native.read` reads by the same function.
+
+Plans (`saplex.eval.plan`, since M7-A2): `run_paper.py::evaluate --plan <file>` runs a JSON list of runs back to
+back in one container, on the engine that is served (`profile_ja_live.yaml`), which is opened once.
+
+- A run is `{"set": <name or folder>, "how": {...}, "count": n}` for a stored set, or
+  `{"mode": "E1" | "E2" | "E3" | "E4" | "E5" | "E11", "how": {...}, "count": n, "data": [folders]}` for the items
+  that the records of `dev` give (above; `data` defaults to `--data`). `how` is what `PaperJaEngine.tune` takes:
+  `{"nudge": 0}` switches the nudge off, for every kind. A run over records has `"floor": false` unless its
+  `how` says otherwise, because the records have their own room tone (the profile of the evaluations has none).
+- `e11` and `facts`: the closed loop of E11. `e4`: the question in digital silence (1 s before, 8 s behind), as
+  it is and then with the barge-in from the frame on at which the answer has been audible for 13 frames, by the
+  rules of E4; an item whose answer is too short is a failure. `e2`: the monologue with its clause ends, 12
+  frames of silence before and 4 s behind, by the rules of E2. E4 and E5 over records run each item as it is in
+  the same container; runs of E3, E4 and E5 with one `how` share those traces.
+- `result.json` has for every run its scores, the seconds it took, the audio it stepped, and `rows`, the outcome
+  of every item (`saplex.eval.outcomes`): per turn of a conversation `answered`, `delay_s`, `early`, the agent's
+  `text` and `nudge`; per item of E3 the same without `nudge`, of E1 `taken` and `never`, of E4 `answered`,
+  `interruptible`, `stopped`, `stop_s` and `responded`, of E5 `interruptible` and `continued`, of E2 `seconds`,
+  `backchannels`, `placed` and `takeover`. E11 is scored by turn. The checked turn of an item of `facts` has
+  `right`, `type` and `distance`: right is an accepted spelling in the agent's text of that turn, as `sets.right` spells them
+  (`saplex.text.canon.fold`, and kanji numerals as digits: 五時半, 5時半 and ５時半 are one); the score is by type and by distance. `traces-<k>.json` has the traces of run `k`.
+- `nudge` says whether the ear heard the turn end while the agent was silent (the column `ended` of the frame
+  log, set whatever the bias): only such a turn can a nudge change.
+- Paired statistics (`saplex.eval.paired`): `python -m saplex.eval.paired first/result.json second/result.json`
+  matches the rows of two runs by item and turn and prints, for every outcome, both values, their difference
+  with a 95% interval from a paired bootstrap (2,000 draws of whole items) and, for a rate, the exact test of
+  McNemar; over all rows, by turn, by type and by distance. An interval that holds 0 is a tie.
+Native mode (`saplex.eval.native`, `scripts/native_facts.py::main`, since M7-A7; gate 1 of plan v2): the frozen
+thinker with its own audio encoder and no LoRA holds a stored set of kind `facts` turn by turn. The served persona
+is the system message, every clip (resampled to 16 kHz) is a user turn of audio, and the greedy reply of at most
+128 tokens is the assistant turn behind it, up to the clip that the check names. The reply to that clip is right
+if it contains one accepted spelling, as `sets.right` spells them (`saplex.text.canon.fold`, kanji numerals as digits). A set of kind `cer` is transcribed
+with the prompt of the model card and scored by `saplex.text.cer`. One container loads the model once for all
+sets given; `/runs/M7-A7/<run id>/result.json` has one row per item under the id of the item, which pairs it with
+the engine's row. A set of split `sealed` is refused unless `--gate 3` or `--gate 4` is given.
+
 Sets: recordings, scripts and voice families are assigned from the start to training, development or the
 sealed final set. Development gates and release gates are separate. The sealed set is opened only after
 thresholds, the candidate revision and the order of comparisons are fixed; items exposed by a change move to

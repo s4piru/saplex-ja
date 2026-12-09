@@ -32,6 +32,8 @@ that makes the voices and the backchannel bank (task M1-04).
         --stage 4b --variants 3 --minutes 240                                        monologues with backchannels
     SAPLEX_TASK=M1-10 modal run --detach scripts/tts_bakeoff.py::records <the same options> --resume <run id>
                                                                                      go on after a command that ended
+    SAPLEX_TASK=M7-A4 SAPLEX_SOURCE=M4-01 modal run --detach scripts/tts_bakeoff.py::records <the same options>
+        --resume <run id>,<run id>,<run id> --overlap 0.3,0.8                        the records again, shorter overlap
 
 `<folder>` holds `scripts/` and `readings.jsonl` of a text generation run (`modal volume get saplex-runs
 M1-02/<run id>`). `bank` writes `configs/voices.jsonl` and `configs/backchannels.json`: the smoke run tries five
@@ -46,7 +48,13 @@ fails its gates (`saplex.datagen.quality`) again in a run of its own, up to thre
 the dialogues, encodes the two channels with Mimi and writes `shards/000000.tar` and `records.json`, which
 `scripts/quality_report.py` reads (`saplex.cloud.records`). `--resume` names the first run of a command with the
 same options that ended early: the clips that it left are not made again (a clip that a run did not reach is
-made in a later run and keeps its tries), and neither is what its recognition and its third job left.
+made in a later run and keeps its tries), and neither is what its recognition and its third job left. The runs
+of its later tries may follow it, in their order and with commas between them: with all of them nothing is made
+again, and the last job alone runs. `--overlap <lowest>,<highest>` composes the barge-ins of stage 4a with that
+overlap in seconds, in the place of `barge_in.overlap_s` of `configs/data/timeline.toml`; `gen` of the records
+says so. With `SAPLEX_SOURCE=<task>` the runs that `--resume` names are those of a finished command of that task:
+its clips are composed again, and the shard and `records.json` go to the folder of this task, under the id of
+the first run.
 
 `bakeoff` runs two jobs one after the other, `saplex.cloud.tts_bakeoff.synthesize` and `recognize`, and prints the
 tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `<task>/<run id>/`, with
@@ -82,6 +90,7 @@ SENTENCES = ROOT / "tests" / "fixtures" / "tts_sentences.tsv"
 CONFIGS = ROOT / "configs"
 # The folder of the runs on the volume and the tag of the bill. The images carry it to the jobs.
 TASK = os.environ.get("SAPLEX_TASK", "M1-03")
+SOURCE = os.environ.get("SAPLEX_SOURCE", "")  # the task of the runs that `records --resume` names, if another
 CORES, GIB = 4, 16  # the host of the GPU: the request and the limit. The two checkpoints are 9 GB in bf16
 CPU = 8, 32  # the host of a run without a GPU, which holds them in float32
 
@@ -95,9 +104,10 @@ def image(*packages):
         modal.Image.debian_slim(python_version="3.12")
         .uv_pip_install(*packages, "fugashi>=1.3", "unidic-lite>=1.0.8")
         .env(
-            {"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK}
+            {"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK, "SAPLEX_SOURCE": SOURCE}
         )  # no job asks the hub for anything
-        .add_local_python_source("saplex", "replay")
+        # This file too: scripts/user_side.py includes the app, and its jobs then import it by name.
+        .add_local_python_source("saplex", "replay", "tts_bakeoff")
         .add_local_file(LOCK, "/root/locks/models.json")
         .add_local_file(CONFIGS / "data" / "timeline.toml", "/root/timeline.toml")
     )
@@ -191,6 +201,7 @@ def records_job(
     stage: list,
     bank: dict | None = None,
     variants: int = 1,
+    overlap: list | None = None,
 ) -> dict:
     import numpy as np
     import soundfile
@@ -212,7 +223,7 @@ def records_job(
         return encode.streaming(volume.snapshot(encode.REPO) / encode.FILE, device)
 
     def read(file):  # the clips of a later try are in the folder of its run
-        return replay.read_wav(out.parent / file)
+        return replay.read_wav(Path(volume.RUNS_MOUNT, SOURCE or TASK, file))
 
     def said(found):  # the clips of the bank, which lie below the folders of their own runs
         return [(*row[:-1], replay.read_wav(Path(volume.RUNS_MOUNT, row[-1]))) for row in found]
@@ -220,7 +231,7 @@ def records_job(
     users = {user for user, _ in dialogues.values()}
     clips = bank and {"a": said(bank["a"]), "u": {who: said(bank["u"].get(who, [])) for who in users}}
     cfg = tomllib.loads(Path("/root/timeline.toml").read_text(encoding="utf-8"))
-    gen = {"audio": f"{TASK}/{run_id}", "moshi": "0.2.13"}
+    cfg, gen = real.overlapping(cfg, {"audio": f"{SOURCE or TASK}/{run_id}", "moshi": "0.2.13"}, overlap)
     made, test, rows, dropped, kept = real.build(
         dialogues,
         agent,
@@ -283,7 +294,7 @@ def unsettled(tries) -> bool:
 
 def stored(run, name) -> dict:
     """What a job of the run `run` left on the volume of the runs: `synthesis` or `recognition`."""
-    return json.loads(b"".join(runs.read_file(f"{TASK}/{run}/{name}.json")))
+    return json.loads(b"".join(runs.read_file(f"{SOURCE or TASK}/{run}/{name}.json")))
 
 
 def left(run, name):
@@ -413,6 +424,7 @@ def records(
     stage: str = "3b",
     resume: str = "",
     variants: int = 1,
+    overlap: str = "",
 ):
     if TASK == "M1-03":
         sys.exit("the records are task M1-08: run it with SAPLEX_TASK=M1-08")
@@ -428,10 +440,12 @@ def records(
     # A clip that fails its gates is made again in a run with the next seed, TRIES times in all; a run that was cut
     # short is no try of the clips it did not reach, and there are at most STARTS runs more for them.
     for seed in range(1, quality.TRIES + STARTS + 1):
-        started, old = time.time(), resume if seed == 1 else ""
+        started, old = time.time(), dict(enumerate(resume.split(","), 1)).get(seed, "")
         if old:
             clips, usd = stored(old, "synthesis"), host(gpu, 60)[1]
             heard = left(old, "recognition") or hear(rows, clips, gpu, batch, started + 60 * minutes)[0]
+        elif SOURCE:
+            sys.exit(f"clips are left to make: name the runs of all tries of the command of {SOURCE} with --resume")
         else:
             clips, heard, usd = both(rows, made, cells, gpu, batch, minutes)
         found = [clip for clip in tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"]) if clip["cell"] == "line"]
@@ -453,10 +467,11 @@ def records(
     items = [[row["id"], row["kind"], speaker[row["id"]], tried[row["id"]]] for row in rows]
     job = records_job.with_options(**host(gpu, 60 * minutes)[0])
     spent = [sum(one["seconds"]["job"] for one in jobs), usd]
-    last = time.time() + 60 * minutes
+    last, stages = time.time() + 60 * minutes, stage.split(",")
+    over = [float(second) for second in overlap.split(",")] if overlap else None
     packed = patient(
         lambda attempt: job.spawn(
-            run, attempt, last, dialogues, agent, by_row, words, spans, items, spent, stage.split(","), backs, variants
+            run, attempt, last, dialogues, agent, by_row, words, spans, items, spent, stages, backs, variants, over
         )
     )
     seconds = packed["spent"][0]

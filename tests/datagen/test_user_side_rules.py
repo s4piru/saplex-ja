@@ -1,0 +1,92 @@
+import dataclasses
+import json
+from pathlib import Path
+
+import pytest
+import tomllib
+from test_schema import META
+
+from saplex.datagen import user_side
+from saplex.datagen.timeline import SAMPLES
+
+SHARES = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "user_side.toml").read_text("utf-8"))["mix"]
+
+
+def test_spans_are_the_samples_of_what_the_user_says():
+    events = [
+        {"type": "user_turn", "start_f": 10, "end_f": 30},
+        {"type": "agent_turn", "se_f": 32, "ss_f": 70},
+        {"type": "user_aizuchi", "start_f": 50, "end_f": 55},
+        {"type": "agent_backchannel", "se_f": 80, "ss_f": 84},
+    ]
+    assert user_side.spans(events) == [(10 * SAMPLES, 31 * SAMPLES), (50 * SAMPLES, 56 * SAMPLES)]
+
+
+def test_refuse_fails_a_build_with_anything_of_the_evaluation_and_names_nobody():
+    user_side.refuse(["u000", "u179"], user_side.HELD_VOICES, "voices")
+    for voice in ("u180", "u189", "u190", "u228"):  # the dev and the sealed voices
+        with pytest.raises(ValueError, match="1 voices of the evaluation in a training build"):
+            user_side.refuse(["u000", voice], user_side.HELD_VOICES, "voices")
+    with pytest.raises(ValueError) as error:
+        user_side.refuse(["speaker-a", "speaker-b", "speaker-c"], {"speaker-b", "speaker-c"}, "speakers")
+    assert str(error.value) == "2 speakers of the evaluation in a training build"  # a count, no speaker
+
+
+def test_reworked_keeps_everything_but_gen_and_refuses_what_is_not_for_training():
+    meta = dataclasses.replace(META, split="train", user_voice="u017")
+    chain = [{"step": "level", "dbfs": -20.0}, {"step": "opus", "kbps": 16}]
+    made = user_side.reworked(meta, chain, "M2-04/run")
+    assert made.gen == meta.gen | {"user_side": json.dumps(chain), "source": "M2-04/run"}
+    assert dataclasses.replace(made, gen=meta.gen) == meta
+    assert made.from_json(made.to_json()) == made
+    with pytest.raises(ValueError, match="only training records"):
+        user_side.reworked(dataclasses.replace(meta, split="dev"), chain, "M2-04/run")
+    with pytest.raises(ValueError, match="voices of the evaluation"):
+        user_side.reworked(dataclasses.replace(meta, user_voice="u185"), chain, "M2-04/run")
+
+
+def test_dialogues_are_of_one_speaker_and_use_an_exchange_once_a_cut():
+    exchanges = {"cv-00001": [f"{n:04d}" for n in range(11)], "cv-00002": ["0020", "0021", "0022"], "rs-ab": ["0030"]}
+    made = user_side.dialogues(exchanges, 0, (3, 6))
+    assert made == user_side.dialogues(exchanges, 0, (3, 6)) != user_side.dialogues(exchanges, 1, (3, 6))
+    assert all(3 <= len(one) <= 6 for one in made)
+    owners = [{name for name, mine in exchanges.items() if number in mine} for one in made for number in one]
+    assert all(len(owner) == 1 for owner in owners)
+    assert all(len({name for name, mine in exchanges.items() if set(one) & set(mine)}) == 1 for one in made)
+    used = [number for one in made for number in one]
+    assert len(used) == len(set(used)) and set(exchanges["cv-00002"]) <= set(used) and "0030" not in used
+    assert len(set(exchanges["cv-00001"]) - set(used)) < 3  # only what is too short for a dialogue is left
+    twice = user_side.dialogues(exchanges, 0, (3, 6), times=2)
+    assert all(sum(number in one for one in twice) == 2 for number in exchanges["cv-00002"])
+    assert len({tuple(one) for one in twice}) == len(twice) > len(made)
+
+
+def test_mix_reads_the_pools_at_their_shares_and_no_pool_twice_by_itself():
+    pools = {
+        "real": {f"M7-A3/real{n}": 450 for n in range(4)},
+        "processed": {f"M7-A3/processed{n}": 100 for n in range(40)},
+        "plain": {f"M2-04/plain{n}": 180 for n in range(30)},
+    }
+    folders, read = user_side.mix(pools, SHARES, 0)
+    assert (folders, read) == user_side.mix(pools, SHARES, 0)
+    assert read == pytest.approx(SHARES, abs=0.03) and sum(read.values()) == pytest.approx(1.0)
+    assert len(folders) == len(set(folders))  # the real pool is the scarce one: every folder of it once, no other twice
+    assert sum(name.startswith("M7-A3/real") for name in folders) == 4
+    other, _ = user_side.mix(pools, SHARES, 1)
+    assert sorted(other) != sorted(folders)  # another seed takes other folders of the larger pools
+
+
+def test_mix_reads_a_small_pool_again_for_a_given_size():
+    pools = {"real": {"a": 100}, "processed": {"b": 300, "c": 300}, "plain": {"d": 500, "e": 500, "f": 500}}
+    folders, read = user_side.mix(pools, SHARES, 0, size=2000)
+    assert folders.count("a") == 9 and folders.count("b") == folders.count("c") == 1  # 900, 600 and 500 records
+    assert sum(name in "def" for name in folders) == 1
+    assert read == pytest.approx(SHARES, abs=0.01)
+    small = {"real": {"a": 26}, "processed": {"b": 200}, "plain": {"d": 172, "e": 180}}  # a pilot: one folder each
+    folders, read = user_side.mix(small, SHARES, 0)
+    assert folders.count("a") == 12 and folders.count("b") == 1 and read == pytest.approx(SHARES, abs=0.03)
+    for shares in ({"real": 1.0}, SHARES | {"real": 0.5}, SHARES | {"plain": 0.0, "real": 0.7}):
+        with pytest.raises(ValueError, match="must be above 0"):
+            user_side.mix(pools, shares, 0)
+    with pytest.raises(ValueError, match="every pool needs a folder"):
+        user_side.mix(pools | {"real": {}}, SHARES, 0)

@@ -1,0 +1,283 @@
+"""The user side: the choice of recorded clips, what is kept of them, synthetic records with a processed user
+channel, and records whose user is a recorded clip. A made-up codec stands for Mimi, typed rows for the corpora."""
+
+import dataclasses
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+import tomllib
+from test_records import CFG, SPANS, SPEC, TOKENS, WORDS, read, run, stream
+
+from saplex.cloud import records, user_side
+from saplex.datagen import augment
+from saplex.datagen.encode import SAMPLES
+from saplex.stream import replay
+
+TABLES = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "user_side.toml").read_text("utf-8"))
+PROCESSED = TABLES["processed"] | {"opus": 0.0}  # the tests of `saplex.datagen.augment` have Opus
+REAL = TABLES["real"] | {"opus": 0.0}
+SENTENCE = "きのうは朝から雨が降っていました。"
+
+
+def validated() -> tuple[list, list, dict]:
+    """A corpus: the speakers s00 to s11 with 6 clips each, s12 with 2; s03 is in the test set, s07 in dev."""
+    rows = [
+        {"client_id": f"s{speaker:02d}", "path": f"common_voice_ja_{100 * speaker + clip}.mp3", "sentence": SENTENCE}
+        for speaker in range(13)
+        for clip in range(2 if speaker == 12 else 6)
+    ]
+    rows[0]["sentence"] = "ABCを教えて"  # a letter: no user's turn
+    held = [row for row in rows if row["client_id"] in ("s03", "s07")][::3]
+    durations = {row["path"]: 4000 for row in rows} | {rows[1]["path"]: 900, rows[2]["path"]: 15000}
+    return rows, held, durations
+
+
+def test_fits_takes_a_sentence_of_the_scripts_charset_and_of_a_turns_length():
+    assert user_side.fits(SENTENCE) and user_side.fits("今日は三日です。")
+    assert not user_side.fits("はい。") and not user_side.fits("あ" * 61)
+    assert not user_side.fits("今日は3日です。") and not user_side.fits("ABCを教えてください")
+
+
+def test_speakers_takes_no_held_out_speaker_and_writes_a_label_for_the_speaker_field():
+    rows, held, durations = validated()
+    chosen, counts = user_side.speakers(rows, held, durations, 4, 5, 0)
+    assert (chosen, counts) == user_side.speakers(rows[::-1], held, durations, 4, 5, 0)  # the order does not matter
+    by_path = {row["path"]: row["client_id"] for row in rows}
+    assert all(set(row) == {"path", "sentence", "voice"} for row in chosen)
+    speakers = {}
+    for row in chosen:
+        speakers.setdefault(row["voice"], set()).add(by_path[row["path"]])
+    assert len(speakers) == 4 and all(len(names) == 1 for names in speakers.values())  # a label is one speaker
+    assert not {"s03", "s07"} & {by_path[row["path"]] for row in chosen}
+    assert all(sum(row["voice"] == voice for row in chosen) == 5 for voice in speakers)
+    assert all(voice.startswith("cv-") and voice[3:].isdecimal() and len(voice) == 8 for voice in speakers)
+    assert "s0" not in json.dumps(chosen)  # nothing of the speaker field
+    # s00 has three usable clips (a letter, a short and a long one are left out), s12 two: 9 speakers have five.
+    assert counts == {"speakers": 11, "enough": 9, "clips": 54}
+    assert not {by_path[row["path"]] for row in chosen} & {"s00", "s12"}
+    more, _ = user_side.speakers(rows, held, durations, 6, 5, 0)
+    assert more[: len(chosen)] == chosen  # a larger build goes on in the same order, with the same labels
+    assert user_side.speakers(rows, held, durations, 4, 5, 1)[0] != chosen
+
+
+def test_utterances_come_from_the_archive_that_training_has_read_and_never_from_a_held_out_one(monkeypatch):
+    texts = {f"000/clip{n}.flac": SENTENCE for n in range(8)} | {"000/short.flac": "はい", "001/other.flac": SENTENCE}
+    labels = user_side.utterances(texts, 5, 0)
+    assert len(labels) == 5 and all(name.startswith("000/clip") for name in labels)
+    assert labels == user_side.utterances(texts, 5, 0) != user_side.utterances(texts, 5, 1)
+    assert len(set(labels.values())) == 5 and all(
+        label.startswith("rs-") and len(label) == 13 for label in labels.values()
+    )
+    assert len(user_side.utterances(texts, 99, 0)) == 8
+    monkeypatch.setattr(user_side, "HELD_ARCHIVES", (0, 7))
+    with pytest.raises(ValueError, match="1 archives of the evaluation in a training build"):
+        user_side.utterances(texts, 5, 0)
+
+
+def test_gather_keeps_what_the_recognizer_hears_cut_to_its_speech_at_one_level():
+    rng = np.random.default_rng(0)
+    wave = np.concatenate([np.zeros(24000), 0.02 * rng.standard_normal(72000), np.zeros(24000)]).astype(np.float32)
+    words = [["きのう", 1.0, 2.0], ["降っていました", 2.0, 4.0]]
+    candidates = [
+        ("common-voice", "cv-00003", SENTENCE, wave),
+        ("common-voice", "cv-00003", SENTENCE, wave),
+        ("reazonspeech", "rs-0123456789", SENTENCE, wave),
+        ("reazonspeech", "rs-9876543210", SENTENCE, wave),
+    ]
+    heard = [
+        {"heard": "昨日は朝から雨が降っていました", "words": words},  # the same in kana
+        {"heard": "今日は晴れです", "words": words},
+        {"heard": SENTENCE, "words": [["きのう", 1.0, 2.0]]},  # a second of speech
+        {"heard": SENTENCE, "words": words},
+    ]
+    written = {}
+    rows, counts = user_side.gather(candidates, heard, written.__setitem__)
+    assert counts == {
+        "common-voice, kept": 1,
+        "common-voice, not heard": 1,
+        "reazonspeech, kept": 1,
+        "reazonspeech, length": 1,
+    }
+    assert rows == [
+        {"file": "clips/000000.wav", "source": "common-voice", "voice": "cv-00003", "text": SENTENCE}
+        | {"speech": [0.15, 3.15]},
+        {"file": "clips/000001.wav", "source": "reazonspeech", "voice": "rs-9876543210", "text": SENTENCE}
+        | {"speech": [0.15, 3.15]},
+    ]
+    clip = written["clips/000000.wav"]
+    assert list(written) == ["clips/000000.wav", "clips/000001.wav"] and len(clip) == round(3.3 * 24000)
+    assert augment.speech_dbfs(clip) == pytest.approx(user_side.LEVEL, abs=0.01)
+    early = [{"heard": SENTENCE, "words": [["きのう", 0.05, 3.0]]}]  # speech from the start of the clip
+    rows, _ = user_side.gather(candidates[:1], early, written.__setitem__)
+    assert rows[0]["speech"] == [0.05, 3.0] and len(written["clips/000000.wav"]) == round(3.15 * 24000)
+
+
+def codes(waves) -> list[np.ndarray]:
+    """In the place of the codec: the code of a frame grows with its largest sample."""
+    return [
+        np.repeat(np.rint(1000 * np.abs(wave).reshape(-1, SAMPLES).max(axis=1))[:, None], 8, axis=1) for wave in waves
+    ]
+
+
+def synthetic(tmp_path) -> list[dict]:
+    """Two records of the synthetic pipeline with their two channels as `audio`."""
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    args = (dialogues, "a000", found, words, spans, read, CFG, SPEC, stream)
+    return records.build(*args, lambda user, agent: (user, agent), {"audio": "M1-08/run"}, TOKENS)[0]
+
+
+def test_processed_changes_the_users_channel_and_nothing_else(tmp_path):
+    plain = synthetic(tmp_path)
+    args = ("M1-08/run", 0, PROCESSED, lambda audio: audio, lambda user, agent: (user, agent), codes)
+    made = list(user_side.processed(plain, *args))
+    assert len(made) == len(plain) == 2
+    for (new, (before, after)), old in zip(made, plain, strict=True):
+        assert all(np.array_equal(new[name], old[name]) for name in ("agent_codes", "fed", "label", "cls"))
+        assert new["user_codes"].shape == old["user_codes"].shape and not np.array_equal(
+            new["user_codes"], old["user_codes"]
+        )
+        chain = json.loads(new["meta"].gen["user_side"])
+        assert chain == augment.draw(user_side.number_of(0, "M1-08/run", old["meta"].id), PROCESSED)
+        assert new["meta"] == dataclasses.replace(
+            old["meta"], gen=old["meta"].gen | {"user_side": json.dumps(chain), "source": "M1-08/run"}
+        )
+        user, agent = new["audio"]
+        assert np.array_equal(agent, old["audio"][1]) and len(user) == len(old["audio"][0])
+        assert np.array_equal(new["user_codes"], codes([user])[0])  # the codes are those of the stored channel
+        first = old["meta"].events[0]
+        assert len(before) == len(after) == (first["end_f"] + 1 - first["start_f"]) * SAMPLES
+        assert np.array_equal(before, old["audio"][0][first["start_f"] * SAMPLES :][: len(before)])
+        assert not replay(new["label"], new["fed"], SPEC)
+    again = list(user_side.processed(plain, *args))
+    assert all(np.array_equal(one[0]["user_codes"], two[0]["user_codes"]) for one, two in zip(made, again, strict=True))
+    other = list(user_side.processed(plain, "M1-08/run", 1, *args[2:]))
+    assert other[0][0]["meta"].gen["user_side"] != made[0][0]["meta"].gen["user_side"]
+    held = [plain[0] | {"meta": dataclasses.replace(plain[0]["meta"], user_voice="u185")}]
+    with pytest.raises(ValueError, match="voices of the evaluation in a training build"):
+        list(user_side.processed(held, *args))
+    dev = [plain[0] | {"meta": dataclasses.replace(plain[0]["meta"], split="dev")}]
+    with pytest.raises(ValueError, match="only training records"):
+        list(user_side.processed(dev, *args))
+
+
+def test_processed_encodes_the_channels_in_calls_of_a_batch(tmp_path):
+    plain, calls = synthetic(tmp_path)[:1] * 19, []
+
+    def counted(waves):
+        calls.append(len(waves))
+        return codes(waves)
+
+    made = list(user_side.processed(plain, "M1-08/run", 0, PROCESSED, lambda a: a, lambda *pcm: b"", counted))
+    assert len(made) == 19 and calls == [8, 8, 3]
+
+
+def exchanges(count, source="common-voice", voice="cv-00007"):
+    """`count` exchanges of a recorded speaker: the sentence of a clip, and the reply that the agent's voice said."""
+    scripts, clips, found, words, spans = {}, {}, {}, {}, {}
+    for number in (f"{n:04d}" for n in range(count)):
+        ask = {
+            "id": f"{number}-00",
+            "role": "user",
+            "kind": "statement",
+            "display": SENTENCE,
+            "reading": "",
+            "ids": None,
+        }
+        reply = {"id": f"{number}-01", "role": "agent", "kind": "statement", "display": "はい、こんにちは。"}
+        scripts[number] = [ask, reply | {"reading": "ハイコンニチワ", "ids": [1, 2]}]
+        clips[number] = {"file": f"clips/00{number}.wav", "source": source, "voice": voice, "text": SENTENCE}
+        clips[number]["speech"] = [0.15, 1.0]
+        file = f"run/line/a000/{number}-01.wav"
+        found[f"{number}-01"] = {"file": file, "voice": "a000", "passes": True}
+        words[file], spans[file] = WORDS["はい、こんにちは。"], SPANS["はい、こんにちは。"]
+    return scripts, clips, found, words, spans
+
+
+def heard(file):
+    """A recorded clip of 1.15 s that sounds from 0.15 to 1.0 s, or a reply of the agent (`test_records.read`)."""
+    if not file.startswith("clips/"):
+        return read(file)
+    return np.concatenate([np.zeros(3600), np.full(20400, 0.1), np.zeros(3600)]).astype(np.float32)
+
+
+def built(groups, made, table=REAL, stage=("1b", "2", "3a")):
+    scripts, clips, found, words, spans = made
+    pack, gen = lambda user, agent: user, {"audio": "M7-A3/run"}  # noqa: E731
+    return user_side.real(
+        groups, scripts, clips, "a000", found, words, spans, heard, CFG, table, SPEC, stream, pack, gen, TOKENS, stage
+    )
+
+
+def test_real_makes_a_training_record_of_a_recorded_clip_and_the_thinkers_reply():
+    made = exchanges(3)
+    del made[2]["0001-01"]  # the reply of the second exchange did not pass its gates
+    found, dropped, kept = built([["0000"], ["0001"], ["0002"]], made, REAL | {"speed": 0.0})
+    assert [one["meta"].id for one in found] == ["d1b-000000", "d1b-000002"] and dropped == {}
+    assert kept == ["0000-01", "0002-01"]
+    one = found[0]
+    meta = one["meta"]
+    assert (meta.split, meta.user_voice, meta.agent_voice, meta.stage) == (
+        "train",
+        "cv-00007",
+        "a000",
+        ["1b", "2", "3a"],
+    )
+    assert meta.rights_id == "common-voice-27.0-ja" and meta.gen["audio"] == "M7-A3/run"
+    chain = json.loads(meta.gen["user_side"])
+    assert chain == augment.draw(user_side.number_of(0, "d1b-000000"), REAL) and chain[0]["step"] == "level"
+    assert [event["type"] for event in meta.events] == ["user_turn", "agent_turn"]
+    turn = meta.events[0]
+    assert turn["end_f"] - turn["start_f"] == pytest.approx(0.85 / 0.08, abs=1)  # the speech of the clip
+    assert meta.events[1]["se_f"] >= turn["end_f"] and not replay(one["label"], one["fed"], SPEC)
+    assert one["user_codes"].shape == one["agent_codes"].shape == (meta.frames, 8)
+    assert len(one["audio"]) == meta.frames * SAMPLES and np.abs(one["audio"]).max() <= 1.0
+    half = dict(TOKENS) | {2: "い".encode()[:2]}  # a token that ends inside a character
+    scripts, clips, replies, words, spans = made
+    args = (scripts, clips, "a000", replies, words, spans, heard, CFG, REAL, SPEC, stream, lambda *pcm: b"", {}, half)
+    assert user_side.real([["0000"]], *args, ("1b",))[1] == {"d1b-000000": ["its tokens do not spell UTF-8"]}
+    reazon = built([["0000"]], exchanges(1, "reazonspeech", "rs-0123456789"))[0][0]["meta"]
+    assert (reazon.rights_id, reazon.user_voice, reazon.split) == ("reazonspeech-v2-medium", "rs-0123456789", "train")
+
+
+def test_real_composes_a_dialogue_of_one_speaker_and_says_a_clip_faster_before_that():
+    made = exchanges(4)
+    found, dropped, kept = built([["0002", "0000", "0003"], ["0001"]], made, REAL | {"speed": 1.0}, ("3b",))
+    assert [one["meta"].id for one in found] == ["d3b-000000", "d3b-000001"] and dropped == {}
+    assert kept == ["0002-01", "0000-01", "0003-01", "0001-01"]
+    meta = found[0]["meta"]
+    assert [event["type"] for event in meta.events] == ["user_turn", "agent_turn"] * 3
+    assert (meta.stage, meta.split, meta.user_voice) == (["3b"], "train", "cv-00007")
+    speed, *chain = json.loads(meta.gen["user_side"])
+    low, high = REAL["speed_rate"]
+    assert speed["step"] == "speed" and len(speed["rates"]) == 3 and all(low <= rate <= high for rate in speed["rates"])
+    assert chain == augment.draw(user_side.number_of(0, "d3b-000000"), REAL)
+    turns = [event for event in meta.events if event["type"] == "user_turn"]
+    for turn, rate in zip(turns, speed["rates"], strict=True):
+        assert turn["end_f"] - turn["start_f"] == pytest.approx(0.85 / rate / 0.08, abs=1)
+    assert not replay(found[0]["label"], found[0]["fed"], SPEC)
+    same = built([["0002", "0000", "0003"], ["0001"]], made, REAL | {"speed": 1.0}, ("3b",))[0]
+    assert all(np.array_equal(one["user_codes"], two["user_codes"]) for one, two in zip(found, same, strict=True))
+    del made[2]["0000-01"]  # a dialogue ends before the first exchange that cannot be used
+    short = built([["0002", "0000", "0003"]], made, REAL, ("3b",))[0][0]["meta"]
+    assert [event["type"] for event in short.events] == ["user_turn", "agent_turn"]
+
+
+def test_a_record_of_a_designed_voice_keeps_its_split_and_its_rights(tmp_path):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    said = records.turns(dialogues["0000"][1], found, words, spans, read, SPEC)
+    with stream() as step:
+        args = ("d3b-000000", said, 0, ("a000", "u185"), CFG, SPEC, step, lambda *pcm: b"", {"audio": "run"})
+        plain = records.record(*args)
+        quiet = records.record(*args, line=lambda wave, events: (0.5 * wave, [{"step": "half"}]))
+        other = records.record(*args, recorded=("train", "common-voice-27.0-ja"))
+    assert (plain["meta"].split, plain["meta"].rights_id, plain["meta"].gen) == (
+        "dev",
+        records.RIGHTS,
+        {"audio": "run"},
+    )
+    assert quiet["meta"].gen == {"audio": "run", "user_side": '[{"step": "half"}]'}
+    assert np.array_equal(quiet["agent_codes"], plain["agent_codes"])
+    assert not np.array_equal(quiet["user_codes"], plain["user_codes"])
+    assert (other["meta"].split, other["meta"].rights_id) == ("train", "common-voice-27.0-ja")
