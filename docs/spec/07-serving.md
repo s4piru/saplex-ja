@@ -281,14 +281,18 @@ head for the conversation, logged; the mouth goes on.
   stepped (`position`: a twin of the mouth's tree with the token's 8 routed experts and each LoRA merged into
   its projection, 1.8 GB of weights that are made again when `start` swaps the trained parts, and a compiled
   graph of its own; the mouth's own graph computes all 128 experts and each LoRA beside its layer, 31 ms a
-  position). As many positions are fed between two steps as fit their budget. A script takes at most 42 positions (`MOST` 40 tokens and the two markers); the
-  conversation's frames are counted without them, and a script is not begun when the cache has no room for it.
+  position, the thinker's graph in `docs/reports/M7-A5-step.md`). As many positions are fed between two steps as
+  fit their budget. A script takes at most 42 positions (`MOST` 40 tokens and the two markers); the
+  conversation's frames are counted without them, and a script is not begun when the cache has no room for it:
+  the head is then off until the conversation ends.
 
 Measured (`docs/reports/M7-A6-co-location.md`, `docs/reports/M7-D1-head.md`), not guaranteed by the rule: without
 the head, and with a head that hears and writes but is never asked, the mouth leaves what it leaves alone; with
 scripts its step p99 stays under 57 ms, and the rare steps of 80 ms or more are as frequent without a head. A
-script's first token is fed 0.7 s behind the turn and CONFIRMED 0.7 s + 0.12 s a token behind it (3.2 s at the
-median, 20 tokens): a frame holds two tokens of the head or one position (16 ms), not both. The head adds 2 GB
+script's first token is fed 0.7 to 0.8 s behind the turn and CONFIRMED 0.12 s a token behind that (3.2 s at the
+median, 20 tokens) on the fastest of three containers, up to 18% later on the others (about 0.14 s a token, a
+median near 3.8 s): a frame holds two tokens of the head or one position (16 ms), not both. The table of the
+report is from before the last fix of the mask; only its 3 s row was run again behind it. The head adds 2 GB
 and 130 to 175 s to `open`. On a slower container (the mouth's step at 54 ms) a position is at the edge of what
 a frame leaves, and the head may feed nothing.
 

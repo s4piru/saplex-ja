@@ -32,11 +32,12 @@ says behind a script is not judged. No human listened.
   asked 3 of 6,750 (to 100.7 ms, all in run `174707Z`); the mouth alone 1 of 4,500 (96.6 ms, the same run) and 1
   of 2,250 in M7-A6. They come with the container: none is shown to be the head's.
 - **The mouth's outputs** (run `174707Z`; the 3 x 60 s conversations of M7-A5: fed, kinds, sampled, codes, words,
-  PCM): the mouth alone, before the head is built, leaves what M7-A5 stored; conversations without the head
-  (`start(head=False)`) and with a head that hears, writes and is never asked leave what the mouth alone leaves.
-  Before the last fix they did not (one tensor more on the device before the thinker is compiled, the mask's
-  delegate row: other tokens from frame 122 on, runs `162705Z`, `165915Z`). The table is from before that fix;
-  its times do not depend on it (run `174707Z`: 3 s turns, CONFIRMED at 3.5 s).
+  PCM): the mouth alone, before the head is built, leaves what M7-A5 stored; without the head (`start(head=False)`)
+  and with a head that hears, writes and is never asked it leaves the same. Before the last fix it did not (the
+  mask's delegate row, one tensor more before the thinker is compiled: other tokens from frame 122 on, runs
+  `162705Z`, `165915Z`). The table, fit, prefill and history above are from before it; only the 3 s row was run
+  again. Other containers confirmed the same scripts later (the job's middle of 4): 3 s row 3.27 -> 3.51 s (+7%,
+  `174707Z`), full-cache row 3.59 -> 4.23 s (+18%, first token 0.79 s, `165915Z`). No GPU run: `Head.clear`.
 - **Slices**, ms at `open` p50 / budget / most in a conversation: `mel` (features of a window, on the host) 5.7 /
   10.4 / 9.3; `hear` (a window of the ear) 15.3 / 20.3 / 17.7; `read` (12 layers) 15.0 / 20.3 / 23.7; `step` (a
   token of the script) 11.3 / 16.3 / 13.2; `feed` (a position in the mouth's cache) 16.1 / 22.2 / 19.9.
@@ -58,10 +59,9 @@ says behind a script is not judged. No human listened.
   gap: `embed_tokens(id)` alone, no user frame, no label, no talker step, the LoRA on. 151665 (`<tool_response>`)
   in the first gap where the turn has ended (8 quiet frames) and is delegated; the tokens, about two gaps in
   three; 151666 (`</tool_response>`) behind the last. At most 40 tokens. While it waits the mouth fills.
-- **Latencies to imitate (D2).** First token 0.7 s behind the turn, CONFIRMED at 0.7 + 0.12 x tokens s (median
-  3.2 s), never later than 8 s (`LATE`). Also: a script cut by the user speaking again (no CONFIRMED; the next
-  starts with a new 151665), a turn with no script (head failed, turn over 32 s), a delegate while the user
-  speaks. Shorter waits: shorter scripts (the head's prompt), reading from the first tokens, or a second GPU.
+- **Latencies to imitate (D2).** The first bullet's fit, up to 18% later by the container (about 0.14 s a token,
+  median 3.8 s), never later than 8 s (`LATE`). Also: a script cut by the user (no CONFIRMED; the next starts with a
+  new 151665), no script (head failed, turn over 32 s), a delegate while the user speaks. Shorter waits: shorter
+  scripts, reading from the first tokens, a second GPU.
 
-Cost at list price: 8 runs, $13.86 (three pilots and the slow container, the table's run, four runs for the
-mouth's outputs).
+Cost at list price: 8 runs, $13.86 (three pilots and the slow container, the table's run, four for the outputs).
