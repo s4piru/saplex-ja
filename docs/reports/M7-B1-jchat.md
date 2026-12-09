@@ -1,60 +1,52 @@
 # M7-B1 J-CHAT: fetching and cutting into windows (first part)
 
-**Status: the gate is accepted and the lists are readable (200). The repository holds only lists of URLs, no audio; the
-pilot is stopped there for a decision (see below).** Code and tests are done against made-up archives.
+Pilot on the real corpus (2026-12-08): 12 archives, 8 of them with the final rules. The gate is accepted; the
+repository holds lists only, the audio is read from the authors' storage `s3ds.mdx.jp` with no token (decision 0081).
 
-## Found after the gate (2026-12-08, inside Modal)
-
-| Item | Found |
-|---|---|
-| Lists | `filelists/<subset>_<split>.txt`: addresses of webdataset shards, e.g. `https://s3ds.mdx.jp/jchat/wds/podcast/train/data-00-000000.tar.gz`; podcast train 1,432 shards, youtube train 396 |
-| Shar | `transcribed_jchat/<subset>_train.json` has `cuts`, `features`, `recording`: 4,226 (podcast) and 1,281 (youtube) addresses each, like `https://s3ds.mdx.jp/jchat-transcribed/podcast_train/00000-of-01432/recording.000000.tar` |
-| Where the audio is | not on Hugging Face; on the authors' own storage `s3ds.mdx.jp` (mdx). Nothing was requested from it, and nothing from YouTube or podcast hosts |
-| Basis `basis-ai/basis-conversations-1500` | readable |
-| Still unknown | audio format, rate, manifest fields, show id, archive sizes: they are in the archives on mdx |
-
-Decision for the lead: the code fetches `cuts`/`recording` from mdx with no token (it sends the token to
-huggingface.co only). If the lead allows reading the dataset's own storage, `main` runs the pilot unchanged apart
-from fixing `jchat.show` to the real manifest field.
-
-## What the owner must do
-
-Open https://huggingface.co/datasets/sarulab-speech/J-CHAT while logged in to the account that made the secret
-`huggingface`, and accept the gate (automatic approval; the terms: use solely for the purpose of Article 30-4 of the
-Japanese Copyright Act). Then run `SAPLEX_TASK=M7-B1 modal run --detach scripts/jchat.py::main` (podcast and
-youtube, archive 0 each); the printed line has the windows and seconds by filter and the cost.
-
-## The dataset as found (card and paper arXiv:2407.15828, public parts)
+## The dataset as found
 
 | Item | Found |
 |---|---|
-| Size | 76,000 h of Japanese dialogue: YouTube 11 k h, podcast 65 k h; train/valid/test/other = 10872.5/108.7/1.2/(rest) h (YouTube), 57291.5/575/1.3 h (podcast) |
-| Gate | `gated: auto` (accept the terms on the page); card license "other", CC BY-NC 4.0; revision `c1976b48` of 2025-02-09 pinned in `jchat.REVISION` |
-| Repository | lists only: `filelists/<subset>_<split>.txt` (urls of webdataset shards) and `transcribed_jchat/<subset>_<split>.json` (lhotse Shar fields); both 403 for our token |
-| Transcripts | by reazonspeech-nemo-v2 (card) |
-| Making | Whisper language id (p > 0.8), pyannote diarization, dialogues split at gaps of 5 s or more, dialogues with one speaker over 80% dropped, Demucs on everything (paper); audio is mono per dialogue |
-| Not known | file format and sampling rate, the manifest fields (so which field is a show or channel), archive sizes: the files were unreadable |
+| Size | 76,000 h: YouTube 11 k h, podcast 65 k h (paper arXiv:2407.15828); train split of 57,291 h and 10,872 h |
+| Lists | `filelists/<subset>_<split>.txt` (webdataset shards: podcast train 1,432, youtube 396) and `transcribed_jchat/<subset>_train.json` (Shar: `cuts`, `features`, `recording`: 4,226 and 1,281 addresses, 3 per shard) |
+| Archive | `recording.<n>.tar` about 1.0 GB (about 11 h) of mono FLAC 16 bit at 22.05 kHz, one file per dialogue (8 to 90 s seen), named by an id; `cuts.<n>.jsonl.gz` about 1.9 MB; `features` unused |
+| Manifest | per dialogue: `id` (a hash, the same ids occur in both subsets), `duration`, `custom.shard_origin` (the shard of the original corpus), `supervisions`: diarizer turns (a speaker label, never read) and the words of reazonspeech-nemo-v2 with start and duration |
+| Show or channel | none. The only source named is `shard_origin`; the hold-out groups by it (archive dir i of a subset is shard i of the list, checked at 3 places each) |
+| Transcripts as the sentence of a window | usable and stored: the words of a window by their middle, 4.4 chars/s in kept windows (the 1a loader reads one string per window). They are recognizer output, not a reference; 11% of the cut windows have no word and are dropped |
 
-## What is built
+## Pilot
 
-| Part | Where |
+| Number | Value |
 |---|---|
-| Windows 5 to 30 s at pauses, three filters, `held(show)`, `store`, `part` (resumable per archive) | `src/saplex/cloud/jchat.py` |
-| Modal app `saplex-jchat`: `main` (archives, 3 L4 at a time, prints the filter counts and the list-price cost), `probe` | `scripts/jchat.py` |
-| 10 tests on made-up speech, noise, notes, bursts, a tar and a gzip list | `tests/cloud/test_jchat.py` |
-| Spec | `docs/spec/03-data-pipeline.md` "J-CHAT windows" |
+| Archives, final rules | podcast 4002, 1501, youtube 202, 1102: 8.03 h read, 2 h each |
+| Kept for training | 6.43 h in 1,249 windows (80.1% of the audio read); 17 s on average |
+| Dropped | empty 10.9%, music 1.2%, noise 0.5%, voices 0.15%; 7.1% lies outside any window (pauses, dialogues under 5 s) |
+| Chars/s of dropped windows | music 0.7, voices 1.4, noise 4.4 (9 windows), kept 4.0 |
+| Held out apart | `/data/jchat/heldout/dev/` podcast-00018 (0.48 h), youtube-00341 (1.36 h); `heldout/sealed/` podcast-00736 (0.49 h), youtube-00024 (1.39 h); each archive is one shard, so all of it is held out; 0 windows of a held-out shard in a training part, 0 of a training shard in a held-out part (`summary`) |
+| Earlier rules (thresholds 20 dB and 0.25), 4 archives, 8.0 h | kept 68%, music 16.9%, noise 2.6%, empty 8.3% |
 
-## Runs
+Filter thresholds: windows with at least 3 chars/s ("speech", 340 windows) and with under 1 (151) have the same
+measures (median range 34 and 32 dB, change 0.30 and 0.28), so the measures do not tell speech from the rest. The
+old thresholds dropped 21% of the clear speech by `change` and 9% by `range`; they are now at the 2nd percentile of
+the speech windows (range 13 dB, change 0.18). Demucs had cleaned the corpus, so the filters drop little; `voices`
+(0.3) has not dropped a window with clear speech. The words of the recognizer do the real work (filter `empty`).
+No human listened to any window and no recognizer was run on the audio.
 
-| Run | What | List-price cost |
+## Cost and size
+
+| Run | What | List price |
 |---|---|---|
-| 7 CPU probes of `probe_job` | status of the gate (README 200, lists 403) | under $0.01 |
-| GPU | none | $0 |
-| Total | | under $0.01 of $8 |
+| podcast 0 and 1 | first tries (one failed on a name clash in the entry point) | $0.02 |
+| 8 archives (first rules) | a bug of an all-held-out archive, 4 of them repeated | $0.17 |
+| 4 archives, earlier rules; 4 archives, final rules | 8 h each | $0.08 + $0.09 |
+| Probes, measure (3 archives, CPU) | | under $0.05 |
+| Total | | about $0.45 of $8 |
 
-## Not done (after the gate is accepted)
+An L4 container reads, cuts and encodes 2 h in 55 to 95 s, with 15 to 25 s of start: 80 to 130 times real time.
+Per hour of audio read: $0.011. For 1,000 h: about $11 and 11 L4 container-hours; at 3 containers 4 h of wall time
+(1,000 h are 90 archives of 11 h, read in full). Codes are 0.7 MB per hour; the FLAC size was not measured.
 
-Pilot of 5 to 10 h; yields of the filters on real audio and their thresholds (first values only); throughput, cost per
-hour and the estimate for 1,000 h; the held-out shows of the pilot under `/data/jchat/heldout/`; the check of the
-show id (if the manifest has a channel field, use it in `jchat.show`); the sanity check of 50 windows by a recognizer.
-The format of the archives is an assumption (lhotse Shar), and `scripts/jchat.py` has never run on real data.
+## Not done
+
+A listening or recognizer check of the windows; shows (the corpus has none: a show may cross two shards, and the
+held-out unit is a shard of about 3,000 dialogues); the speaker overlap of the diarizer turns as a filter.

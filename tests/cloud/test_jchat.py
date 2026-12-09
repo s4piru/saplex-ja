@@ -9,6 +9,7 @@ import pytest
 from saplex.cloud import jchat
 
 R = jchat.RATE
+TALK = [(n / 2, n / 2 + 0.3, "あ") for n in range(400)]  # a word every half second
 ROOM = np.random.default_rng(0)
 
 
@@ -66,16 +67,17 @@ def test_each_filter_drops_what_it_is_for_and_none_drops_speech():
     noisy = wave + ROOM.normal(0, 0.05, len(wave)).astype(np.float32)
     notes = [
         part
-        for n in range(6)
+        for n in range(3)
         for part in (
             sum(
-                a * np.sin(2 * np.pi * (220, 277, 330, 440)[n % 4] * m * np.arange(R) / R)
+                a * np.sin(2 * np.pi * (220, 277, 330, 440)[n % 4] * m * np.arange(2 * R) / R)
                 for m, a in ((1, 0.1), (1.5, 0.05))
             ),
             np.zeros(R // 2),
         )
     ]
-    music = (np.concatenate(notes) + ROOM.normal(0, 1e-4, 9 * R)).astype(np.float32)
+    music = np.concatenate(notes)
+    music = (music + ROOM.normal(0, 1e-4, len(music))).astype(np.float32)
     bursts = (ROOM.normal(0, 0.05, len(wave)) * np.convolve(np.abs(wave) > 0.002, np.ones(400) / 400, "same")).astype(
         np.float32
     )
@@ -83,7 +85,7 @@ def test_each_filter_drops_what_it_is_for_and_none_drops_speech():
 
 
 def test_the_archive_gives_each_dialogue_with_its_audio_in_order(tmp_path):
-    cuts = [{"id": name, "recording": {"id": f"show-{name}"}} for name in ("a", "b", "c")]
+    cuts = [{"id": name, "custom": {"shard_origin": f"origin-{name}"}} for name in ("a", "b", "c")]
     with gzip.open(tmp_path / "cuts.jsonl.gz", "wt", encoding="utf-8") as out:
         out.writelines(json.dumps(cut) + "\n" for cut in cuts)
     with tarfile.open(tmp_path / "recording.tar", "w") as tar:
@@ -96,14 +98,17 @@ def test_the_archive_gives_each_dialogue_with_its_audio_in_order(tmp_path):
             member = tarfile.TarInfo(f"./{name}.{kind}")
             member.size = len(content)
             tar.addfile(member, io.BytesIO(content))
-    found = [(cut["id"], blob) for cut, blob in jchat.dialogues(tmp_path / "cuts.jsonl.gz", tmp_path / "recording.tar")]
-    assert found == [("a", b"1"), ("c", b"3")] and jchat.show(cuts[0]) == "show-a"
+    found = [
+        (cut["id"], blob)
+        for cut, blob in jchat.dialogues(tmp_path / "cuts.jsonl.gz", (tmp_path / "recording.tar").open("rb"))
+    ]
+    assert found == [("a", b"1"), ("c", b"3")] and jchat.show(cuts[0]) == "origin-a"
     with tarfile.open(tmp_path / "wrong.tar", "w") as tar:
         member = tarfile.TarInfo("z.flac")
         member.size = 1
         tar.addfile(member, io.BytesIO(b"1"))
     with pytest.raises(ValueError, match="z where its list has a"):
-        list(jchat.dialogues(tmp_path / "cuts.jsonl.gz", tmp_path / "wrong.tar"))
+        list(jchat.dialogues(tmp_path / "cuts.jsonl.gz", (tmp_path / "wrong.tar").open("rb")))
 
 
 def test_the_listing_names_the_pinned_files_of_every_archive():
@@ -140,7 +145,14 @@ def test_a_held_out_show_goes_to_its_own_folder_and_never_into_the_training_wind
     written = {}
     stats = cut_part(
         tmp_path,
-        lambda: iter([(train[0], "d1", wave), (dev, "d2", wave), (train[1], "d3", wave), (sealed, "d4", wave)]),
+        lambda: iter(
+            [
+                (train[0], "d1", wave, TALK),
+                (dev, "d2", wave, TALK),
+                (train[1], "d3", wave, TALK),
+                (sealed, "d4", wave, TALK),
+            ]
+        ),
         written,
     )
     assert set(stats["windows"]) == {"train", "dev", "sealed"} and stats["seconds"]["heard"] == 4 * len(wave) / R
@@ -163,7 +175,7 @@ def test_a_finished_part_is_not_cut_again_and_a_started_one_is_cut_from_its_star
     started = tmp_path / "windows/podcast-00000"
     started.mkdir(parents=True)
     (started / "audio.flac").write_bytes(b"half")  # of a start that the provider took away: no `meta.json` yet
-    first = cut_part(tmp_path, lambda: iter([(train, "d1", wave)]), {})
+    first = cut_part(tmp_path, lambda: iter([(train, "d1", wave, TALK)]), {})
 
     def never():
         raise AssertionError("the archive was read again")
@@ -174,9 +186,9 @@ def test_a_finished_part_is_not_cut_again_and_a_started_one_is_cut_from_its_star
 def test_storing_a_show_in_the_wrong_split_fails(tmp_path):
     codes = [np.zeros((4, 8), np.int16)]
     with pytest.raises(ValueError, match="belong to another split"):
-        jchat.store(tmp_path, None, codes, shows("dev"), ["d"], [0.0])
+        jchat.store(tmp_path, None, codes, shows("dev"), ["d"], [0.0], [""])
     with pytest.raises(ValueError, match="belong to another split"):
-        jchat.store(tmp_path, "dev", codes, shows(None), ["d"], [0.0])
+        jchat.store(tmp_path, "dev", codes, shows(None), ["d"], [0.0], [""])
 
 
 def test_the_token_goes_to_hugging_face_only(monkeypatch):
@@ -188,3 +200,30 @@ def test_the_token_goes_to_hugging_face_only(monkeypatch):
         ("https://huggingface.co/datasets/x/resolve/r/a.tar", "secret"),
         ("https://cdn.example.org/a.tar", None),
     ]
+
+
+def test_a_window_has_the_words_of_the_recognizer_that_lie_in_it():
+    cut = {
+        "supervisions": [
+            {"start": 1.0, "duration": 0.5, "speaker": "S0"},
+            {"start": 1.0, "duration": 0.5, "text": "あ"},
+        ]
+    }
+    heard = jchat.words(cut)
+    assert heard == [(1.0, 1.5, "あ")] and jchat.sentence(heard, 0, 5) == "あ" and jchat.sentence(heard, 1.3, 5) == ""
+    assert jchat.sentence(TALK, 0, 2) == "あああ あ".replace(" ", "") and jchat.sentence(TALK, 300, 400) == ""
+
+
+def test_an_archive_of_held_out_shows_only_has_an_empty_training_part(tmp_path):
+    wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])
+    stats = cut_part(tmp_path, lambda: iter([(shows("dev")[0], "d1", wave, TALK)]), {})
+    assert set(stats["windows"]) == {"dev"}
+    assert json.loads((tmp_path / "windows/podcast-00000/meta.json").read_text(encoding="utf-8"))["shows"] == []
+    assert len(np.load(tmp_path / "windows/podcast-00000/train.npz")["ends"]) == 0
+    assert (tmp_path / "heldout/dev/podcast-00000/meta.json").exists()
+
+
+def test_a_window_without_a_word_of_the_recognizer_is_dropped(tmp_path):
+    wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])
+    stats = cut_part(tmp_path, lambda: iter([(shows(None)[0], "d1", wave, [])]), {})
+    assert set(stats["windows"]) == {"empty"} and stats["chars"] == {"empty": 0}

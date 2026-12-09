@@ -3,11 +3,12 @@
 
 CC BY-NC 4.0, to be used solely for the purpose of Article 30-4 of the Japanese Copyright Act; the owner approved
 the use on 2026-12-08. The repository `sarulab-speech/J-CHAT` on Hugging Face holds lists only, behind a gate that
-the owner's account has to pass on the page of the dataset: its card names `transcribed_jchat/<subset>_<split>.json`
-as the fields of a Shar of lhotse, that is the addresses of `cuts.<n>.jsonl.gz` (a line of JSON for every dialogue)
-and of `recording.<n>.tar` (the audio file of every dialogue, named by its id). A job reads the archives it needs
-in its container and keeps, on the private data volume, the windows it cuts from them: their Mimi codes and their
-audio at 16 kHz. Nothing here reads the speakers of a dialogue.
+the owner's account has passed. `transcribed_jchat/<subset>_train.json` holds the fields of a Shar of lhotse: the
+addresses, on the authors' own storage (s3ds.mdx.jp, read without a token), of `cuts.<n>.jsonl.gz` (a line of
+JSON for every dialogue: its words with their times, as the recognizer reazonspeech-nemo-v2 wrote them, and the
+turns of a diarizer) and of `recording.<n>.tar` (a mono FLAC of 22.05 kHz for every dialogue, named by its id).
+A job streams the archives it needs and keeps, on the private data volume, the windows it cuts from them: their
+Mimi codes, their words and their audio at 16 kHz. The speaker labels are never read.
 """
 
 import gzip
@@ -37,7 +38,7 @@ LAG = 12  # spectra between two moments that music holds and speech does not: 0.
 PITCH = range(40, 229)  # samples of a period of a voice: 400 Hz down to 70 Hz
 CLEAR = 0.5  # of the level of a moment, what its strongest period has to hold to count as one voice
 # What a window is dropped for, in this order: the measure of `measures`, and the value it has to reach.
-FILTERS = (("noise", "range", 20.0), ("music", "change", 0.25), ("voices", "voiced", 0.3))
+FILTERS = (("noise", "range", 13.0), ("music", "change", 0.18), ("voices", "voiced", 0.3))
 
 
 def listing(subset) -> str:
@@ -60,8 +61,8 @@ def fetch(url, dest, token):
 
 def dialogues(cuts, archive):
     """The manifest and the audio file of every dialogue of one archive: the lines of `cuts` and the files of
-    `archive` in one pass, in their common order. A dialogue without audio is left out."""
-    with gzip.open(cuts, "rt", encoding="utf-8") as lines, tarfile.open(archive, mode="r|") as tar:
+    `archive` (a file object) in one pass, in their common order. A dialogue without audio is left out."""
+    with gzip.open(cuts, "rt", encoding="utf-8") as lines, tarfile.open(fileobj=archive, mode="r|") as tar:
         for member in tar:  # a stream: nothing is unpacked, no member name becomes a path
             name, _, kind = member.name.removeprefix("./").rpartition(".")
             if member.isfile() and kind not in ("json", "nometa"):  # those describe the file before them
@@ -74,9 +75,21 @@ def dialogues(cuts, archive):
 
 
 def show(cut) -> str:
-    """The show of the dialogue `cut`: the recording it was cut from (an episode or a video), the widest source
-    that its manifest names."""
-    return cut["recording"]["id"]
+    """What the hold-out groups by for the dialogue `cut`. The corpus names no show, channel or episode (the ids
+    are hashes, the same id is in both subsets); the only source it names is the shard of the original corpus
+    that the dialogue came from (`custom.shard_origin`, an address that holds a subset and a number): about 3,000
+    dialogues of many shows, so a show is never in two splits unless it spans two shards."""
+    return cut["custom"]["shard_origin"]
+
+
+def words(cut) -> list[tuple[float, float, str]]:
+    """The start, the end and the text of every word that the recognizer found in the dialogue `cut`."""
+    return [(one["start"], one["start"] + one["duration"], one["text"]) for one in cut["supervisions"] if "text" in one]
+
+
+def sentence(heard, start, stop) -> str:
+    """The words of `heard` (see `words`) that lie in the window from `start` to `stop` seconds, by their middle."""
+    return "".join(text for first, last, text in heard if start <= (first + last) / 2 < stop)
 
 
 def held(show) -> str | None:
@@ -150,18 +163,18 @@ def dropped(wave) -> str | None:
     return next((name for name, measure, least in FILTERS if heard[measure] < least), None)
 
 
-def store(folder, split, codes, shows, cuts, starts, stats=None):
+def store(folder, split, codes, shows, cuts, starts, sentences, stats=None):
     """Write the windows of one part to `folder` in the format of the windows of stage 1a: `train.npz` (`codes`
-    [T, 8] of all windows and `ends`, the frame behind each), `train.json` (a sentence for each, empty until
-    the teacher has heard them) and, last, `meta.json` (the show, the dialogue and the first second in it of each
-    window, and `stats`). `split` is None for training windows, or the evaluation split of the part: a show
-    that belongs elsewhere raises."""
+    [T, 8] of all windows and `ends`, the frame behind each), `train.json` (the sentence of each: the words of the
+    recognizer of the corpus, so a label of a recognizer and not a reference) and, last, `meta.json` (the show, the
+    dialogue and the first second in it of each window, and `stats`). `split` is None for training windows, or the
+    evaluation split of the part: a show that belongs elsewhere raises."""
     if wrong := sorted({name for name in shows if held(name) != split}):
         raise ValueError(f"{len(wrong)} shows of the split {split or 'train'} belong to another split")
     folder = Path(folder)
     lengths = [len(one) for one in codes]
     np.savez(folder / "train.npz", codes=np.concatenate([np.zeros((0, 8), np.int16), *codes]), ends=np.cumsum(lengths))
-    (folder / "train.json").write_text(json.dumps([""] * len(codes)), encoding="utf-8")
+    (folder / "train.json").write_text(json.dumps(sentences, ensure_ascii=False), encoding="utf-8")
     meta = {"revision": REVISION, "shows": shows, "cuts": cuts, "starts": starts, "stats": stats}
     (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
@@ -169,16 +182,17 @@ def store(folder, split, codes, shows, cuts, starts, stats=None):
 def part(root, name, found, encode, sink, batch=32) -> dict:
     """Cut one archive into the part `name` below `root`, unless a start before this one finished it, and return
     its counts: windows and seconds by what became of them ("train", "dev", "sealed", or the filter that dropped
-    them), and `heard`, the seconds read. `found()` gives the show, the id and the wave (at RATE) of each
-    dialogue; `encode` gives the codes [T, 8] of each of a list of windows; `sink(path)` opens the audio file of
-    a part, in which the windows follow each other as in `train.npz` (FRAME samples for a frame). The windows of
-    a held-out show go to `heldout/<split>/<name>/`, never to `windows/<name>/`."""
+    them, or "empty": no word of the recognizer), and `heard`, the seconds read. `found()` gives the show, the id,
+    the wave (at RATE) and the words (see `words`) of each dialogue; `encode` gives the codes [T, 8] of each of a
+    list of windows; `sink(path)` opens the audio file of a part, in which the windows follow each other as in
+    `train.npz` (FRAME samples for a frame). The windows of a held-out show go to `heldout/<split>/<name>/`,
+    never to `windows/<name>/`."""
     folders = {None: Path(root, "windows", name), **{split: Path(root, "heldout", split, name) for split in SPLITS}}
     done = folders[None] / "meta.json"
     if done.exists():
         return json.loads(done.read_text(encoding="utf-8"))["stats"]
-    kept = {split: {"codes": [], "shows": [], "cuts": [], "starts": [], "wait": []} for split in folders}
-    audio, count, seconds = {}, Counter(), Counter()
+    kept = {split: {"codes": [], "shows": [], "cuts": [], "starts": [], "texts": [], "wait": []} for split in folders}
+    audio, count, seconds, chars = {}, Counter(), Counter(), Counter()
 
     def flush(split):
         rows = kept[split]
@@ -192,27 +206,38 @@ def part(root, name, found, encode, sink, batch=32) -> dict:
             audio[split].write(wave)
         rows["wait"].clear()
 
-    for source, cut, wave in found():
+    for source, cut, wave, heard in found():
         split = held(source)
         seconds["heard"] += len(wave) / RATE
         for start, stop in windows(wave):
-            what = dropped(wave[start:stop]) or split or "train"
+            text = sentence(heard, start / RATE, stop / RATE)
+            what = dropped(wave[start:stop]) or ("empty" if not text else None) or split or "train"
             count[what] += 1
             seconds[what] += (stop - start) / RATE
+            chars[what] += len(text)
             if what in ("train", *SPLITS):
                 rows = kept[split]
                 rows["shows"].append(source)
                 rows["cuts"].append(cut)
                 rows["starts"].append(start / RATE)
+                rows["texts"].append(text)
                 rows["wait"].append(wave[start:stop])
                 if len(rows["wait"]) == batch:
                     flush(split)
-    stats = {"windows": dict(count), "seconds": {what: round(length, 2) for what, length in seconds.items()}}
+    stats = {
+        "windows": dict(count),
+        "seconds": {what: round(length, 2) for what, length in seconds.items()},
+        "chars": dict(chars),  # of the words of the recognizer in the windows of each kind: speech has some
+    }
     for split in (*SPLITS, None):  # the training part last: its `meta.json` says that the archive is done
         rows = kept[split]
-        if rows["wait"] or split is None:
+        if rows["wait"]:
             flush(split)
         if split in audio:
             audio[split].close()
-            store(folders[split], split, rows["codes"], rows["shows"], rows["cuts"], rows["starts"], stats)
+        if split in audio or split is None:  # an archive of held-out shows only has an empty training part
+            folders[split].mkdir(parents=True, exist_ok=True)
+            store(
+                folders[split], split, rows["codes"], rows["shows"], rows["cuts"], rows["starts"], rows["texts"], stats
+            )
     return stats
