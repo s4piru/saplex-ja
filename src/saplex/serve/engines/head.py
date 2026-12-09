@@ -14,6 +14,7 @@ is stopped by closing it, at any slice.
 """
 
 import copy
+import logging
 import time
 from functools import partial
 
@@ -26,15 +27,22 @@ LAYERS = 12  # layers of the thinker in one slice `read` or `part`: two such sli
 WARM = 24  # steps of the graph before it is used, as the authors warm theirs
 MARGIN = 1.25  # of a budget over what a slice of its kind was measured to take
 
+log = logging.getLogger(__name__)
+
 
 def fill(job, kind, due, costs, clock=time.perf_counter):
     """Give the head its slices until the next step of the mouth is due at `due`, on the clock `clock`.
 
     `job` is the work of the head, a generator that yields the kind of its next slice and does it when it is
     resumed; `kind` is the one it waits with (`next(job)` for a new job). `costs` has the seconds that a slice of
-    each kind may take (`budgets`). Returns the kind that waits now: None once the job has ended."""
+    each kind may take (`budgets`). Returns the kind that waits now: None once the job has ended. A slice that
+    raises ends the job: the error is logged and stays with the head, the thread is the mouth's."""
     while kind is not None and clock() + costs[kind] <= due:
-        kind = next(job, None)
+        try:
+            kind = next(job, None)
+        except Exception:
+            log.exception("the head failed in a slice %s", kind)
+            return None
     return kind
 
 

@@ -98,6 +98,21 @@ def test_stopping_the_head_inside_an_answer_leaves_the_mouth_as_it_was():
     assert head.fill(job, "step", 100.0, COSTS, clock) is None  # a closed answer has no slice left
 
 
+def test_a_slice_that_raises_ends_the_job_and_leaves_the_mouth_its_steps(caplog):
+    def broken(clock):
+        yield "read"
+        clock.now += COSTS["read"]
+        yield "step"
+        raise RuntimeError("a slice of the head")
+
+    clock = Clock()
+    job = broken(clock)
+    _, late = converse(30, clock, job)
+    assert late == [0.0] * 30
+    assert [record.message for record in caplog.records] == ["the head failed in a slice step"]
+    assert head.fill(job, "step", 100.0, COSTS, clock) is None  # a job that raised has no slice left
+
+
 def test_a_budget_is_a_margin_over_what_99_of_100_slices_took():
     assert head.budgets({"read": [0.008, 0.01], "step": [0.004]}) == pytest.approx({"read": 0.0125, "step": 0.005})
     assert head.budgets({"step": [0.004] * 99 + [0.05]}) == pytest.approx({"step": 0.005})  # one slow slice of 100

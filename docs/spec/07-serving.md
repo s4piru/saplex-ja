@@ -240,7 +240,8 @@ ear), `read` (12 layers over the turn), `step` (one token); closing it stops the
 the 2,048 slots hold behind the persona and the turn (about 13 tokens a second of turn), and a turn that does not
 fit (from about 150 s) gets none. `fill(job, kind, due,
 costs)` runs slices on the mouth's GPU thread between two steps and starts one only if its budget ends before the
-next step is due (`budgets`: 1.25 times the 99th percentile measured). The mouth's outputs do not change, its step
+next step is due (`budgets`: 1.25 times the 99th percentile measured). A slice that raises ends the job: `fill`
+logs the error and returns None. The mouth's outputs do not change, its step
 p99 stays under 56 ms, and the head writes 12 to 24 tokens/s (`docs/reports/M7-A6-co-location.md`,
 `docs/decisions/0100-the-head-in-slices-on-the-mouths-thread.md`).
 
