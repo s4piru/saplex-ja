@@ -1,0 +1,35 @@
+# The user side of the training data (docs/spec/03-data-pipeline.md, "User side"). Starting values of plan v2, A3.
+
+[mix]  # the share of the records that a training run reads from each pool (settled in C1)
+real = 0.45  # the user is a recorded clip
+processed = 0.30  # a synthetic record whose user channel went through a chain of [processed]
+plain = 0.25  # a synthetic record as it was made
+
+[processed]  # the chain of a synthetic record: the probability of each step, and the range of its numbers
+voice = 0.7
+pitch_semitones = [-2.0, 2.0]
+tract = [0.92, 1.08]  # times the frequency of the formants
+level_dbfs = [-35.0, -10.0]  # of the speech; in every chain
+silence = 0.25  # digital silence outside the user's speech
+tone = 0.25  # a room tone more
+tone_dbfs = [-75.0, -55.0]
+gate = 0.3  # what a noise suppressor leaves
+gate_db = [-30.0, -12.0]  # the most by which it lowers a bin
+band = 0.5
+bands_hz = [[300, 3400], [300, 3400], [100, 4000], [50, 7000], [50, 8000]]  # the telephone twice as often
+opus = 0.5
+opus_kbps = [12, 32]
+
+[real]  # the chain of a record whose user is a recorded clip: the voice stays as it is
+level_dbfs = [-35.0, -10.0]
+silence = 0.25
+tone = 0.25
+tone_dbfs = [-75.0, -55.0]
+gate = 0.2
+gate_db = [-30.0, -12.0]
+band = 0.3
+bands_hz = [[300, 3400], [300, 3400], [100, 4000], [50, 7000], [50, 8000]]
+opus = 0.4
+opus_kbps = [12, 32]
+speed = 0.3  # of the clips are said faster or slower, before the timeline is composed
+speed_rate = [0.9, 1.1]
