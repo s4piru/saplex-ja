@@ -158,7 +158,7 @@ def main(archives: str, hours: float = 1.0, minutes: int = 60):
     for result in archive_job.starmap(calls):
         spent += result["took"] * rate
         for kind in ("windows", "seconds", "chars"):
-            total.update({f"{kind}:{what}": value for what, value in result[kind].items()})
+            total.update({f"{kind}:{what}": value for what, value in result.get(kind, {}).items()})
         print(f"{result['archive']}: {result['took']:.0f} s, ${result['took'] * rate:.2f}")
     print(json.dumps(dict(sorted(total.items()))), f"${spent:.2f}")
 
@@ -355,3 +355,31 @@ def measure(archives: str, hours: float = 1.0):
             values = np.array([row[name] for row in rows])[mask]
             q = np.percentile(values, [2, 5, 10, 50, 90])
             print(kind, name, "q2/5/10/50/90", np.round(q, 2).tolist(), f"below {least}: {np.mean(values < least):.2f}")
+
+
+@app.function(cpu=2, memory=1024 * 8, timeout=600, volumes={commonvoice.MOUNT: data})
+def devset_job(count: int) -> dict:
+    """Write the stored set `cer-jchat-dev` to `/data/sets` from `count` windows of the held-out dev parts."""
+    import shutil
+
+    import soxr
+
+    from saplex.cloud import jchat
+    from saplex.eval import sets
+
+    index, clips = jchat.dev_set(jchat.ROOT, count, lambda wave: soxr.resample(wave, jchat.RATE, sets.RATE))
+    folder = Path(commonvoice.MOUNT, "sets", index["name"])
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.parent.mkdir(exist_ok=True)
+    sets.write(folder, index, clips)
+    data.commit()
+    return {
+        "set": index["name"],
+        "items": len(index["items"]),
+        "seconds": sum(len(w) for w in clips.values()) / sets.RATE,
+    }
+
+
+@app.local_entrypoint()
+def devset(count: int = 300):
+    print(devset_job.remote(count))

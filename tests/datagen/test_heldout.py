@@ -33,3 +33,9 @@ def test_check_raises_for_a_held_out_voice_and_passes_the_training_voices(tmp_pa
         heldout.check(["u001"], tmp_path / "heldout.json")
     with pytest.raises(FileNotFoundError):  # a build that cannot read the rules fails
         heldout.check(["u000"], tmp_path / "none.json")
+
+
+def test_a_held_out_part_of_jchat_is_refused_by_name():
+    heldout.check_parts("jchat", ["podcast-00001", "youtube-00002"])
+    with pytest.raises(ValueError, match="held-out parts in training data: podcast-00018, youtube-00024"):
+        heldout.check_parts("jchat", ["podcast-00018", "youtube-00024", "podcast-00001"])

@@ -56,8 +56,10 @@ channels PAD, SE and SS with the F1 of SE and SS within two frames. With `--stag
 split `dev`, whole dialogues too, and writes `dialogues.json`. Each writes a JSON file beside `model.pt`.
 """
 
+import bisect
 import hashlib
 import io
+import itertools
 import json
 import os
 import tempfile
@@ -69,10 +71,11 @@ from pathlib import Path
 import modal
 import tomllib
 
-from saplex.cloud import commonvoice, japanese, reazon, volume
+from saplex.cloud import commonvoice, japanese, jchat, reazon, volume
 from saplex.datagen import encode, heldout
 from saplex.datagen.shards import read_shard
 from saplex.datagen.user_side import refuse
+from saplex.eval import sets as eval_sets
 from saplex.stream import IGNORE, Spec
 from saplex.text.cer import cer
 
@@ -92,6 +95,7 @@ TEACH = 48  # the longest answer, in tokens, that the teacher of `teach` writes 
 DENSE = 1.5
 # Of a pause target and what the model gives for it (-1: no pause token): any, the same, at most one step away.
 CHECKS = (lambda gold, got: True, lambda gold, got: got == gold, lambda gold, got: got >= 0 and abs(got - gold) <= 1)
+SETS = ("/runs/M7-A1/sets", f"{commonvoice.MOUNT}/sets")  # where a stored set is, on the volumes that the jobs mount
 PART, TRIES = 50, 3  # calls of the codec between two saves of `windows`, and the starts that a run of it may have
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
@@ -102,6 +106,7 @@ env = {"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK}  #
 image = (
     base.uv_pip_install("torch==2.8.0", "transformers==5.12.1", "huggingface_hub==1.14.0", "tokenizers==0.22.2")
     .uv_pip_install("safetensors==0.7.0", "soundfile==0.14.0", "soxr==1.2.0")
+    .uv_pip_install("fugashi==1.5.2", "unidic-lite==1.0.8")  # what `saplex.text` imports, through the stored sets
     .env(env)
     .add_local_python_source("saplex")
     .add_local_file(ROOT / "locks" / "models.json", "/root/locks/models.json")
@@ -109,6 +114,7 @@ image = (
 )
 codec = (
     base.uv_pip_install("torch==2.8.0", "moshi==0.2.13", "soundfile==0.14.0", "soxr==1.2.0")
+    .uv_pip_install("fugashi==1.5.2", "unidic-lite==1.0.8")
     .env(env)
     .add_local_python_source("saplex")
     .add_local_file(ROOT / "locks" / "models.json", "/root/locks/models.json")
@@ -136,39 +142,47 @@ def turn_parts(tok, persona) -> tuple[list[int], list[int]]:
     return tok(thinker_data.HEAD.format(persona)).input_ids, tok(thinker_data.TAIL).input_ids
 
 
-def ear(folders, name, tok, longest=0, dense=0.0):
+def ear(folders, name, tok, longest=0, dense=0.0, filled=False):
     """The windows `name` of the folders `folders`, one after the other, as examples of stage 1a: their sentences,
     and a function from the number of a window to its example; without `written`, to the prompt that its
     transcript follows. With `longest`, only the windows of at most so many frames; with `dense`, only those whose
-    sentence has at most so many characters per frame."""
+    sentence has at most so many characters per frame; with `filled`, only those that have a sentence."""
     from saplex.train import thinker_data
 
-    texts, codes, starts, ends = stored(folders, name)
+    def keep(text, size):
+        return (
+            (not longest or size <= longest)
+            and (not dense or len(text) <= dense * size)
+            and (text.strip() or not filled)
+        )
+
+    texts, codes, starts, ends = stored(folders, name, keep)
     head, tail = tok(EAR[0]).input_ids, tok(EAR[1]).input_ids
-    sizes = [end - start for start, end in zip(starts, ends, strict=True)]
-    kept = [
-        at
-        for at, size in enumerate(sizes)
-        if (not longest or size <= longest) and (not dense or len(texts[at]) <= dense * size)
-    ]
 
     def example(index, written=True):
-        at = kept[index]
-        ids = tok(texts[at]).input_ids if written else []
-        return thinker_data.spoken(head, codes[starts[at] : ends[at]], tail, [*ids, japanese.END])
+        ids = tok(texts[index]).input_ids if written else []
+        return thinker_data.spoken(head, codes[starts[index] : ends[index]], tail, [*ids, japanese.END])
 
-    return [texts[at] for at in kept], example
+    return texts, example
 
 
-def stored(folders, name) -> tuple:
+def stored(folders, name, keep=None) -> tuple:
     """The windows `name` of the folders `folders`, one after the other: their sentences, their codes [T, 8] in
-    one array, and the frames in it at which each window starts and ends."""
+    one array, and the frames in it at which each window starts and ends. With `keep(sentence, frames)`, only the
+    windows for which it is true; one folder at a time is in memory beside what is kept."""
     import numpy as np
 
-    texts = [text for folder in folders for text in json.loads(Path(folder, f"{name}.json").read_text("utf-8"))]
-    kept = [np.load(Path(folder, f"{name}.npz")) for folder in folders]
-    ends = np.cumsum(np.concatenate([np.diff(one["ends"], prepend=0) for one in kept])).tolist()
-    return texts, np.concatenate([one["codes"] for one in kept]), [0, *ends[:-1]], ends
+    texts, pieces, sizes = [], [], []
+    for folder in folders:
+        found = np.load(Path(folder, f"{name}.npz"))
+        words, codes, ends = json.loads(Path(folder, f"{name}.json").read_text("utf-8")), found["codes"], found["ends"]
+        window = [(a, b) for a, b in zip([0, *ends[:-1].tolist()], ends.tolist(), strict=True)]
+        chosen = [at for at, (a, b) in enumerate(window) if keep is None or keep(words[at], b - a)]
+        texts += [words[at] for at in chosen]
+        pieces += [codes[window[at][0] : window[at][1]] for at in chosen]
+        sizes += [window[at][1] - window[at][0] for at in chosen]
+    ends = np.cumsum(sizes).tolist()
+    return texts, np.concatenate(pieces or [np.zeros((0, 8), np.int16)]), [0, *ends[:-1]], ends
 
 
 def uttered(folders, tok, head, tail, persona):
@@ -187,11 +201,23 @@ def uttered(folders, tok, head, tail, persona):
     return texts, example
 
 
+def window_groups(named) -> dict[str, list[Path]]:
+    """The folders of windows named `named`, by the name that each source has in it. A name with a `/` is a folder
+    on the volume of the runs; `jchat` is every finished part of J-CHAT, `jchat:<part>+<part>` the named parts
+    (never a held-out one: `saplex.cloud.jchat.parts`); any other is a folder of `windows` of Common Voice."""
+    groups = {}
+    for one in filter(None, named.split(",")):
+        if one.partition(":")[0] == "jchat":
+            found = jchat.parts(jchat.ROOT, one.partition(":")[2].split("+") if ":" in one else None)
+        else:
+            found = [Path(volume.RUNS_MOUNT if "/" in one else commonvoice.WINDOWS, one)]
+        groups[one] = groups.get(one, []) + found
+    return groups
+
+
 def window_folders(named) -> list[Path]:
-    """The folders of windows named `named`: on the volume of the runs if a name has a task, else of `windows`."""
-    return [
-        Path(volume.RUNS_MOUNT if "/" in one else commonvoice.WINDOWS, one) for one in filter(None, named.split(","))
-    ]
+    """The folders of the windows named `named` (see `window_groups`), one after the other."""
+    return [folder for found in window_groups(named).values() for folder in found]
 
 
 def dialogues(folders, split) -> list:
@@ -276,7 +302,9 @@ def distilled(model, batch, base):
 def staged(stage, records, windows, tok, persona, settings=None, state=None, taught=None):
     """The examples of stage `stage`: a line for each (the manifest), the function that makes one, and the update
     of an accumulation window (`thinker_train.run`). `records` are single turns, `windows` the folders of the
-    windows, of which stage 1a takes those of at most `longest` frames of `settings` if that is not 0. Stage 1b
+    windows (for stage 1a also a dict of the folders of each source, to which the `shares` of `settings` apply and
+    for which `settings` gets `pools`), of which stage 1a takes those of at most `longest` frames of `settings` if
+    that is not 0 and that have a sentence. Stage 1b
     takes the utterances of the folders `taught` (`teach`), each with one of the windows for the read-out. The stages
     3a and 3b take their class weights and their beta from `settings`; `state` are the trained parts of their
     reference model. With `quiet` in `settings` the two channels of 3a have digital silence outside the question
@@ -286,7 +314,18 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
 
     settings = settings or {}
     if stage == "1a":
-        return *ear(windows, "train", tok, settings.get("longest", 0), DENSE), thinker_train.one_stream()
+        groups = windows if isinstance(windows, dict) else {"": windows}
+        made = [ear(folders, "train", tok, settings.get("longest", 0), DENSE, True) for folders in groups.values()]
+        counts = [len(texts) for texts, _ in made]
+        bounds = list(itertools.accumulate(counts))
+        if shares := settings.get("shares"):
+            settings["pools"] = thinker_train.pools(list(groups), counts, shares)
+
+        def example(index, written=True):
+            at = bisect.bisect_right(bounds, index)
+            return made[at][1](index - sum(counts[:at]), written)
+
+        return [text for texts, _ in made for text in texts], example, thinker_train.one_stream()
     head, tail = turn_parts(tok, persona)
     lines = [f"{one['meta'].id} {one['meta'].frames}" for one in records]
     if stage == "1b":
@@ -330,14 +369,23 @@ def reader(stage):
 
 def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> dict:
     """Train `model` in stage `stage` on the examples `made` (see `staged`), the first `overfit` of them if that
-    is not 0, in the folder `out`; `commit` is called at every checkpoint. Returns the step that was reached, the
-    number of examples, the last line of the log and, for an overfit of the stages from 2 on, the numbers of
-    `timed`."""
+    is not 0, in the folder `out`; `commit` is called at every checkpoint, and with `every` in `settings` the trained
+    parts are also saved as `model-<step>.pt` (six digits) in `out`, so that each can be evaluated. Returns the
+    step that was reached, the number of examples, the last line of the log and, for an overfit of the stages from
+    2 on, the numbers of `timed`."""
+    from saplex.model.thinker import save_trainable
     from saplex.train import thinker_train
 
     lines, example, update = made
+
+    def snapshot(step):
+        if settings.get("every"):
+            save_trainable(model, Path(out) / f"model-{step:06d}.pt")
+        commit()
+
     count = min(overfit or len(lines), len(lines))
-    manifest = hashlib.sha256("\n".join(lines[:count]).encode()).hexdigest()
+    pooled = f"\n{settings['pools']}" if settings.get("pools") else ""  # a run with other shares is another run
+    manifest = hashlib.sha256(("\n".join(lines[:count]) + pooled).encode()).hexdigest()
     reached = thinker_train.run(
         out,
         model,
@@ -350,7 +398,7 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> d
         manifest,
         deadline,
         update,
-        lambda step: commit(),
+        lambda step: snapshot(step),
     )
     log = (
         (Path(out) / "log.jsonl").read_text(encoding="utf-8").splitlines() if (Path(out) / "log.jsonl").exists() else []
@@ -460,15 +508,16 @@ def keep_part(folder, name, tag, made):
 
 
 def loaded(stand_in, start=""):
-    """The thinker with its trained parts (those of the run `start`, if one is named), its tokenizer and its
-    feature extractor."""
+    """The thinker with its trained parts (those of the run `start`, or of the file of a run that `start` names, if
+    one is named), its tokenizer and its feature extractor."""
     from saplex.model.thinker import Thinker, load_trainable
 
     japanese.verify("/root/locks/models.json", weights=not stand_in)
     lm, tok, extractor = japanese.load(stand_in)
     model = Thinker(lm, range(SPEC.pad, SPEC.se + 1))
     if start:
-        load_trainable(model, Path(volume.RUNS_MOUNT, start, "model.pt"))
+        file = Path(volume.RUNS_MOUNT, start)  # a run's `model.pt`, or a file `model-<step>.pt` of it that is named
+        load_trainable(model, file if file.suffix == ".pt" else file / "model.pt")
     return model, tok, extractor
 
 
@@ -495,7 +544,9 @@ def train_job(
     plain = stage in ("1a", "1b")  # their data are folders: windows, or the utterances of `teach`
     records = [] if plain else (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "train")
     state = {key: value.detach().clone() for key, value in trainable_state(model).items()}  # the reference of 3a, 3b
-    windows = window_folders(where if stage == "1a" else heard)  # of stage 1a, and of the read-out of 1b
+    windows = window_groups(where) if stage == "1a" else window_folders(heard)  # of 1a, and of the read-out of 1b
+    if stage == "1a" and not settings.get("shares"):
+        windows = [folder for found in windows.values() for folder in found]
     taught = window_folders(where) if stage == "1b" else None
     made = staged(stage, records, windows, tok, persona, settings, state, taught)
     loaded_at = time.time()
@@ -503,6 +554,7 @@ def train_job(
     if result["reached"] == settings["steps"]:
         save_trainable(model, out / "model.pt")
     result |= {"run": run_id, "stage": stage, "steps": settings["steps"], "start": start, "data": where}
+    result |= {key: settings[key] for key in ("shares", "every", "pools") if key in settings}
     result |= {"seconds": {"load": loaded_at - began, "train": time.time() - loaded_at}}
     result |= {"gpu": torch.cuda.get_device_name(), "allocated": torch.cuda.max_memory_allocated()}
     (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
@@ -610,6 +662,99 @@ def hear_job(run_id: str, deadline: float, start: str, where: str, excluded: lis
     Path(volume.RUNS_MOUNT, start, "hear.json").write_text(
         json.dumps(result | {"rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8"
     )
+    runs.commit()
+    return result
+
+
+def set_folder(name) -> Path:
+    """The folder of the stored set `name` on a volume that a job mounts (`SETS`), or an error."""
+    found = [Path(home, name) for home in SETS if Path(home, name, "index.json").exists()]
+    if not found:
+        raise FileNotFoundError(f"no set {name!r} below {' or '.join(SETS)}")
+    return found[0]
+
+
+def set_codes(name) -> Path:
+    """The folder of the Mimi codes of the clips of the stored set `name` that `set_codes_job` made, in the format
+    of the windows `test` of `hear`."""
+    return Path(volume.RUNS_MOUNT, TASK, "set-codes", name)
+
+
+@app.function(
+    image=codec,
+    gpu="L4",
+    cpu=4,
+    memory=1024 * 24,
+    retries=0,
+    timeout=900,
+    volumes={
+        volume.MOUNT: models,
+        volume.RUNS_MOUNT: runs,
+        commonvoice.MOUNT: data.with_mount_options(read_only=True),
+    },
+)
+def set_codes_job(names: list) -> dict:
+    """Mimi codes of every clip of the stored sets `names` (kind cer) as windows `test`, for `hear_sets_job`: the
+    thinker's image has no codec."""
+    import numpy as np
+    from moshi.models import loaders
+
+    file = volume.snapshot(encode.REPO) / encode.FILE
+    volume.verify("/root/locks/models.json", {"of the codec": {str(file.relative_to(volume.MOUNT))}.__contains__})
+    mimi = loaders.get_mimi(str(file), device="cuda")
+    mimi.set_num_codebooks(encode.CODEBOOKS)
+    found = {}
+    for name in names:
+        index = eval_sets.load(set_folder(name))
+        if index["kind"] != "cer":
+            raise ValueError(f"the set {name} is of the kind {index['kind']}, not cer")
+        clips = [clip for item in index["items"] for clip in item["clips"]]
+        waves = [np.pad(clip["pcm"], (0, -len(clip["pcm"]) % encode.SAMPLES)) for clip in clips]
+        order = sorted(range(len(waves)), key=lambda at: -len(waves[at]))  # one length in a call
+        coded = {}
+        for at in range(0, len(order), BATCH):
+            rows = order[at : at + BATCH]
+            coded |= dict(zip(rows, encode.encode_many(mimi, [waves[row] for row in rows], "cuda"), strict=True))
+        out = set_codes(name)
+        out.mkdir(parents=True, exist_ok=True)
+        codes = [coded[at] for at in range(len(waves))]
+        np.savez(out / "test.npz", codes=np.concatenate(codes), ends=np.cumsum([len(one) for one in codes]))
+        (out / "test.json").write_text(json.dumps([clip["text"] for clip in clips], ensure_ascii=False), "utf-8")
+        found[name] = len(clips)
+    runs.commit()
+    return found
+
+
+@app.function(gpu="H200", **HOST)
+def hear_sets_job(run_id: str, deadline: float, start: str, names: list) -> dict:
+    """The character error rate of both ears on every clip of the stored sets `names` (kind cer; the codes are
+    those of `set_codes_job`), with the trained parts of `start` (a run, or a file `model-<step>.pt` of one)."""
+    import soxr
+
+    began = time.time()
+    model, tok, extractor = loaded(False, start)
+    tokens, found, every = japanese.vocabulary(), {}, {}
+    for name in names:
+        index = eval_sets.load(set_folder(name))
+        clips = [(item["id"], clip["pcm"]) for item in index["items"] for clip in item["clips"]]
+        waves = [soxr.resample(pcm, eval_sets.RATE, 16000) for _, pcm in clips]
+        texts, example = ear([set_codes(name)], "test", tok)
+        rows = []
+        for at in range(0, len(waves), BATCH):
+            volume.check_deadline(deadline)
+            part = list(range(at, min(at + BATCH, len(waves))))
+            heard = heard_rows(model, tok, extractor, tokens, example, [(one, waves[one]) for one in part])
+            rows += [
+                {"clip": clips[one][0], "reference": texts[one]} | row for one, row in zip(part, heard, strict=True)
+            ]
+        every[name] = rows
+        found[name] = {"clips": len(rows)} | {
+            who: cer([(row["reference"], row[who]) for row in rows]) for who in ("own", "new")
+        }
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    out.mkdir(parents=True, exist_ok=True)
+    result = {"run": run_id, "start": start, "sets": found, "seconds": time.time() - began}
+    (out / "hear.json").write_text(json.dumps(result | {"rows": every}, ensure_ascii=False, indent=1), "utf-8")
     runs.commit()
     return result
 
@@ -929,6 +1074,8 @@ def train(
     longest: int = 0,
     quiet: bool = False,
     heard: str = "",
+    shares: str = "",
+    every: int = 0,
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     settings = tomllib.loads((ROOT / "configs" / "stages" / f"{stage}.toml").read_text(encoding="utf-8"))
@@ -938,6 +1085,12 @@ def train(
         settings["longest"] = longest
     if quiet:
         settings["quiet"] = True
+    if shares:
+        settings["shares"] = {
+            name: float(share) for name, _, share in map(lambda one: one.partition("="), shares.split(","))
+        }
+    if every:
+        settings["every"] = every
     print(f"run {run_id} on {gpu}: at most ${60 * minutes * usd(gpu):.2f} at list price")
     job = train_job.with_options(gpu=gpu, timeout=60 * minutes + 300)  # the deadline ends the job, not the timeout
     asked = (stage, settings, data, start, persona(), overfit, seed, heard)
@@ -989,14 +1142,26 @@ def reazonspeech(first: int = 0, count: int = 29, minutes: int = 180):
 
 
 @app.local_entrypoint()
-def hear(start: str, data: str, minutes: int = 30):
+def hear(start: str, data: str = "", minutes: int = 30, sets: str = ""):
+    """The character error rate of both ears: on the clips of the windows `data` of Common Voice, and on each stored
+    set of kind cer in `sets` (`a,b`). `start` is a run, or one of its files `<task>/<run>/model-<step>.pt`."""
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    excluded = json.loads((ROOT / "docs" / "reports" / "M0-12-clips.json").read_text(encoding="utf-8"))["excluded"][
-        "clips"
-    ]
-    job = hear_job.with_options(timeout=60 * minutes)
-    result = job.spawn(run_id, time.time() + 60 * minutes, start, data, excluded).get()
-    print(f"{result}, ${result['seconds'] * usd('H200'):.2f}")
+    if data:
+        excluded = json.loads((ROOT / "docs" / "reports" / "M0-12-clips.json").read_text(encoding="utf-8"))["excluded"][
+            "clips"
+        ]
+        job = hear_job.with_options(timeout=60 * minutes)
+        result = job.spawn(run_id, time.time() + 60 * minutes, start, data, excluded).get()
+        print(f"{result}, ${result['seconds'] * usd('H200'):.2f}")
+    if sets:
+        names = sets.split(",")
+        set_codes_job.with_options(timeout=60 * minutes).spawn(names).get()
+        job = hear_sets_job.with_options(timeout=60 * minutes)
+        result = job.spawn(run_id, time.time() + 60 * minutes, start, names).get()
+        print(f"{start}: {result['seconds']:.0f} s, ${result['seconds'] * usd('H200'):.2f}; CER of the sets, %")
+        print("set                          clips    own    new")
+        for name, one in result["sets"].items():
+            print(f"{name:28} {one['clips']:5} {100 * one['own']:6.1f} {100 * one['new']:6.1f}")
 
 
 @app.local_entrypoint()

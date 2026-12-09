@@ -119,6 +119,17 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   `<|im_end|>`. It trains on single clips (`--most 1`, run `20261205T215042Z`): on windows of several clips the
   adapter does not start to hear (decision 0042). `turns` writes the user's turns of the records of audio runs in
   the same format, the line of the script as the sentence; `--data <task>/<run id>` reads them (decision 0055).
+- 1a also reads J-CHAT (`jchat` in `--data`: every finished part under `/data/jchat/windows`, or `jchat:<part>+<part>`;
+  windows of 5 to 30 s with the words of the corpus recognizer as sentence, decisions 0081 and 0086). A part of a
+  held-out shard, named or with a held-out show, fails the run (`configs/eval/heldout.json`, `jchat`). Windows longer
+  than `--longest` frames and windows without a sentence are dropped when the folder is read; only what is kept is held
+  in memory. `--shares jchat=0.75` sets the share of an entry among the windows drawn (the entries without a share
+  divide the rest by their number of windows): in each 1,000 draws a fixed, seeded pattern gives every source its share
+  and each source goes through its own windows in passes; the shares are part of the manifest, so a resume with other
+  shares is refused. `--every N` (all stages) saves `model-<step>.pt` every N updates in the run folder, and the loop's
+  checkpoint with it; `--start <task>/<run>/model-<step>.pt` starts from one. `hear --start <run or file> --sets a,b`
+  prints the CER of both ears on stored sets of kind cer (decision 0087); `cer-jchat-dev` (`scripts/jchat.py::devset`)
+  has the corpus transcript as reference, so its numbers are relative.
 - 2 reads the records with one turn of the split `train`, 1b the utterances of `teach`. Their stream is
   `<|im_start|>system`, the persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE (1b: of the
   utterance), `<|audio_end|>`, `<|im_start|>assistant`, then for 1b the answer that the teacher wrote and

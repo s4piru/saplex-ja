@@ -25,6 +25,7 @@ pytestmark = pytest.mark.torch
 ROOT = Path(__file__).parents[2]
 SPEC = Spec.from_first_id(40)
 HEAD, TAIL, END, PAD = [1, 2, 3], [4, 5], 9, 0
+HOLD = "225"  # a show of J-CHAT that is held out for the split dev
 SETTINGS = {"steps": 400, "batch": 8, "accumulate": 1, "rates": {"lora": 1e-2, "rows": 3e-2}}
 
 
@@ -523,3 +524,92 @@ def test_the_entries_ask_for_one_job_each(monkeypatch, capsys):
         and job.asked[1][5:] == (8, "2", False)  # one stream unless a stage is named
         and "'near': 5" in capsys.readouterr().out
     )
+
+
+def test_pools_give_each_source_its_share_in_a_pass_over_its_own_examples():
+    pooled = thinker_train.pools(["jchat", "cv", "reazon"], [30, 10, 30], {"jchat": 0.75})
+    assert pooled == [[0, 30, 750], [30, 10, 62], [40, 30, 188]]  # the rest goes by the number of examples
+    drawn = [thinker_train.picks(70, 16, 3, step, pooled) for step in range(125)]  # 2,000 draws: two periods
+    flat = [index for step in drawn for index in step]
+    assert [sum(a <= index < a + n for index in flat) for a, n, _ in pooled] == [1500, 124, 376]
+    assert flat[:1000] != flat[1000:] and all(0 <= index < 70 for index in flat)
+    assert drawn[7] == thinker_train.picks(70, 16, 3, 7, pooled) != thinker_train.picks(70, 16, 4, 7, pooled)
+    first = [index for index in flat[:1000] if index < 30]  # 750 draws of 30 examples: whole passes and a rest
+    assert sorted(first[:30]) == list(range(30))
+    for shares, names in (({"a": 0.5}, ["a"]), ({"a": 0.5, "b": 0.5}, ["a", "b", "c"]), ({"x": 0.5}, ["a", "b"])):
+        with pytest.raises(ValueError):
+            thinker_train.pools(names, [5] * len(names), shares)
+    with pytest.raises(ValueError, match="no example in b"):
+        thinker_train.pools(["a", "b"], [5, 0], {"a": 0.5})
+    assert thinker_train.pools(["a", "b"], [5, 5], {"a": 0.4, "b": 0.6}) == [[0, 5, 400], [5, 5, 600]]
+
+
+def windows_folder(folder, sentences, sizes):
+    folder.mkdir(parents=True)
+    np.savez(folder / "train.npz", codes=np.arange(8 * sum(sizes)).reshape(-1, 8), ends=np.cumsum(sizes))
+    (folder / "train.json").write_text(json.dumps(sentences), encoding="utf-8")
+    return folder
+
+
+def test_stage_1a_drops_windows_that_are_too_long_or_have_no_sentence_and_mixes_by_source(script, tmp_path):
+    first = windows_folder(tmp_path / "a", ["6", "", "7 7", "8"], [4, 3, 40, 5])
+    second = windows_folder(tmp_path / "b", ["9", "5"], [2, 6])
+    texts, made, _ = script.staged("1a", [], [first], Tok(), "persona", {"longest": 10})
+    assert texts == ["6", "8"] and made(1)["targets"][-2:].tolist() == [8, END]  # no empty one, none of 40 frames
+    stored = script.stored([first, second], "train", lambda text, size: size <= 10 and text)
+    assert stored[0] == ["6", "8", "9", "5"] and stored[2:] == ([0, 4, 9, 11], [4, 9, 11, 17])
+    assert len(stored[1]) == 17 and stored[1][4:9].tolist() == np.arange(8 * 47, 8 * 52).reshape(-1, 8).tolist()
+    settings = {"longest": 10, "shares": {"a": 0.75}}
+    texts, made, _ = script.staged("1a", [], {"a": [first], "b": [second]}, Tok(), "persona", settings)
+    assert texts == ["6", "8", "9", "5"] and settings["pools"] == [[0, 2, 750], [2, 2, 250]]
+    assert made(1)["targets"][-2:].tolist() == [8, END] and made(2)["targets"][-2:].tolist() == [9, END]
+
+
+def test_a_run_with_other_shares_is_another_run_and_every_saves_the_trained_parts(script, tmp_path):
+    records, late = [turn(index) for index in range(8)], time.time() + 600
+    made = script.staged("2", records, None, Tok(), "persona")
+    settings = SETTINGS | {"steps": 4, "every": 2}
+    script.run(tmp_path, model(), "2", settings, made, 0, 0, late, lambda: None)
+    assert sorted(file.name for file in tmp_path.glob("model-*.pt")) == ["model-000002.pt", "model-000004.pt"]
+    thinker.load_trainable(model(1), tmp_path / "model-000002.pt")  # a file that a later stage or a job can load
+    with pytest.raises(ValueError, match="is of the run"):
+        script.run(tmp_path, model(), "2", settings | {"pools": [[0, 4, 500], [4, 4, 500]]}, made, 0, 0, late, print)
+
+
+def test_the_data_of_jchat_are_all_finished_parts_or_named_ones_and_never_a_held_out_one(script, tmp_path, monkeypatch):
+    monkeypatch.setattr(script.jchat, "ROOT", str(tmp_path))
+    for folder, shows in (("windows/podcast-00001", ["s1"]), ("windows/youtube-00002", ["s2"])):
+        windows_folder(tmp_path / folder, ["a"], [3])
+        (tmp_path / folder / "meta.json").write_text(json.dumps({"shows": shows}), encoding="utf-8")
+    (tmp_path / "windows/youtube-00003").mkdir()  # not finished: no meta.json
+    (tmp_path / "heldout/dev/podcast-00018").mkdir(parents=True)
+    groups = script.window_groups("jchat,jchat:youtube-00002,M4-03/run,cv")
+    assert [folder.name for folder in groups["jchat"]] == ["podcast-00001", "youtube-00002"]
+    assert [folder.name for folder in groups["jchat:youtube-00002"]] == ["youtube-00002"]
+    assert groups["M4-03/run"] == [Path(script.volume.RUNS_MOUNT, "M4-03/run")]
+    assert groups["cv"] == [Path(script.commonvoice.WINDOWS, "cv")]
+    for named in ("jchat:podcast-00018", "jchat:podcast-00001+youtube-00024"):
+        with pytest.raises(ValueError, match="held-out"):
+            script.window_folders(named)
+    with pytest.raises(FileNotFoundError, match="youtube-00003"):
+        script.window_folders("jchat:youtube-00003")
+    (tmp_path / "windows/podcast-00001/meta.json").write_text(json.dumps({"shows": [HOLD]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="1 held-out shows"):
+        script.window_folders("jchat")
+
+
+def test_hear_reads_the_stored_sets_after_their_codes_are_made_and_prints_one_table(monkeypatch, capsys):
+    script = pytest.importorskip("train_thinker")
+    from test_tts_bakeoff import Job
+
+    codes = Job({"cer-a": 3})
+    monkeypatch.setattr(script, "set_codes_job", codes)
+    job = Job({"seconds": 60.0, "sets": {"cer-a": {"clips": 3, "own": 0.1, "new": 0.5}}})
+    monkeypatch.setattr(script, "hear_sets_job", job)
+    script.hear.info.raw_f(start="M7-B2/run/model-001000.pt", sets="cer-a,cer-b", minutes=10)
+    assert job.asked[1][2:] == ("M7-B2/run/model-001000.pt", ["cer-a", "cer-b"]) and codes.asked[0] == {"timeout": 600}
+    assert "cer-a                            3   10.0   50.0" in capsys.readouterr().out
+    train = Job({"reached": 1, "seconds": {"load": 1.0, "train": 1.0}, "log": None, "allocated": 2**30})
+    monkeypatch.setattr(script, "train_job", train)
+    script.train.info.raw_f(stage="1a", data="jchat,M4-03/a", shares="jchat=0.75", every=500, minutes=5)
+    assert train.asked[1][3]["shares"] == {"jchat": 0.75} and train.asked[1][3]["every"] == 500

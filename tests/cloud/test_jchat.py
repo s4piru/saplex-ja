@@ -227,3 +227,29 @@ def test_a_window_without_a_word_of_the_recognizer_is_dropped(tmp_path):
     wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])
     stats = cut_part(tmp_path, lambda: iter([(shows(None)[0], "d1", wave, [])]), {})
     assert set(stats["windows"]) == {"empty"} and stats["chars"] == {"empty": 0}
+
+
+def test_the_dev_set_spreads_windows_over_the_held_out_parts_with_the_texts_of_the_corpus(tmp_path):
+    soundfile = pytest.importorskip("soundfile")
+    for name, texts in (("podcast-00018", ["あ", "い", "う"]), ("youtube-00341", ["え", "お"])):
+        folder = tmp_path / "heldout/dev" / name
+        folder.mkdir(parents=True)
+        frames = np.arange(1, len(texts) + 1)  # a window of one, two, ... frames
+        np.savez(folder / "train.npz", codes=np.zeros((frames.sum(), 8), np.int16), ends=np.cumsum(frames))
+        (folder / "train.json").write_text(json.dumps(texts), encoding="utf-8")
+        (folder / "meta.json").write_text("{}", encoding="utf-8")
+        wave = (np.arange(frames.sum() * jchat.FRAME) / 10**6).astype(np.float32)
+        soundfile.write(folder / "audio.flac", wave, R, format="FLAC", subtype="PCM_24")
+    index, clips = jchat.dev_set(tmp_path, 3, lambda wave: wave[::2])  # a stand-in for the resampling
+    from saplex.eval import sets
+
+    sets.check(index)
+    assert (index["name"], index["kind"], index["group"], index["split"]) == ("cer-jchat-dev", "cer", "jchat", "dev")
+    assert [item["clips"][0]["text"] for item in index["items"]] == ["あ", "う", "お"] and "relative" in index["note"]
+    assert [len(clips[f"clips/jc-00{n}-0.wav"]) for n in range(3)] == [
+        jchat.FRAME // 2,
+        3 * jchat.FRAME // 2,
+        jchat.FRAME,
+    ]
+    assert jchat.dev_set(tmp_path, 100, lambda wave: wave)[0]["items"][-1]["clips"][0]["text"] == "お"
+    assert len(jchat.dev_set(tmp_path, 100, lambda wave: wave)[0]["items"]) == 5
