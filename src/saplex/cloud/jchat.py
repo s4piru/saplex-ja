@@ -22,6 +22,7 @@ from urllib.parse import urljoin, urlsplit
 import numpy as np
 
 from saplex.cloud import reazon
+from saplex.datagen import heldout
 
 REVISION = "c1976b48a28a4b3e76f7de6df4fdbffb2e5f13ea"  # of 2025-02-09, read from the Hugging Face API on 2026-12-08
 BASE = f"https://huggingface.co/datasets/sarulab-speech/J-CHAT/resolve/{REVISION}/"
@@ -241,3 +242,50 @@ def part(root, name, found, encode, sink, batch=32) -> dict:
                 folders[split], split, rows["codes"], rows["shows"], rows["cuts"], rows["starts"], rows["texts"], stats
             )
     return stats
+
+
+def parts(root, names=None) -> list[Path]:
+    """The finished parts below `root`/windows that a trainer reads: those `names` (a list of part names, as
+    `podcast-00001`), or all of them. ValueError for a name that the rules of `configs/eval/heldout.json` or the
+    folder `root`/heldout hold out, and for a part with a show that `held` holds out."""
+    root = Path(root)
+    apart = {one.name for split in SPLITS for one in (root / "heldout" / split).glob("*")}
+    if wrong := sorted(apart.intersection(names or ())):
+        raise ValueError(f"held-out J-CHAT parts named for training: {', '.join(wrong)}")
+    heldout.check_parts("jchat", names or ())
+    found = [one.parent for one in sorted((root / "windows").glob("*/meta.json"))]
+    chosen = [one for one in found if names is None or one.name in names]
+    if missing := sorted(set(names or ()) - {one.name for one in chosen}):
+        raise FileNotFoundError(f"no finished J-CHAT part: {', '.join(missing)}")
+    for one in chosen:
+        shows = set(json.loads((one / "meta.json").read_text(encoding="utf-8"))["shows"])
+        if leaked := sorted(name for name in shows if held(name)):
+            raise ValueError(f"the part {one.name} has {len(leaked)} held-out shows")
+    return chosen
+
+
+def dev_set(root, count, resample) -> tuple[dict, dict]:
+    """The index and the clips (by file, mono floats at 24 kHz) of the stored set `cer-jchat-dev`: `count`
+    windows with a text, spread evenly over the held-out parts of the split dev below `root`, each with the words of the
+    recognizer of the corpus as its text. `resample(wave)` takes a wave from RATE to 24 kHz. The text is
+    recognizer output and no reference: a number against it is relative."""
+    import soundfile
+
+    folders = sorted(Path(root, "heldout", "dev").glob("*/meta.json"))
+    rows = []
+    for meta in folders:
+        texts = json.loads((meta.parent / "train.json").read_text(encoding="utf-8"))
+        ends = np.load(meta.parent / "train.npz")["ends"] * FRAME
+        found = zip(texts, [0, *ends[:-1]], ends, strict=True)
+        rows += [(meta.parent, text, first, last) for text, first, last in found if text.strip()]
+    chosen = [rows[int(at)] for at in np.linspace(0, len(rows) - 1, min(count, len(rows)))]
+    items, clips = [], {}
+    for number, (folder, text, first, last) in enumerate(chosen):
+        wave, _ = soundfile.read(folder / "audio.flac", start=int(first), stop=int(last), dtype="float32")
+        name = f"jc-{number:03d}"
+        clips[f"clips/{name}-0.wav"] = resample(wave)
+        clip = {"file": f"clips/{name}-0.wav", "text": text, "role": "statement"}
+        items.append({"id": name, "voice": name, "clips": [clip], "checks": []})
+    index = {"name": "cer-jchat-dev", "kind": "cer", "group": "jchat", "split": "dev", "variant": "plain"}
+    note = "the texts are the output of reazonspeech-nemo-v2 in the corpus, no human reference: a CER is relative"
+    return index | {"note": note, "items": items}, clips

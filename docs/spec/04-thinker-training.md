@@ -119,13 +119,28 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   `<|im_end|>`. It trains on single clips (`--most 1`, run `20261205T215042Z`): on windows of several clips the
   adapter does not start to hear (decision 0042). `turns` writes the user's turns of the records of audio runs in
   the same format, the line of the script as the sentence; `--data <task>/<run id>` reads them (decision 0055).
+- 1a also reads J-CHAT (`jchat` in `--data`: every finished part under `/data/jchat/windows`, or `jchat:<part>+<part>`;
+  windows of 5 to 30 s with the words of the corpus recognizer as sentence, decisions 0081 and 0086). A part of a
+  held-out shard, named or with a held-out show, fails the run (`configs/eval/heldout.json`, `jchat`). Windows longer
+  than `--longest` frames and windows without a sentence are dropped when the folder is read; only what is kept is held
+  in memory. `--shares jchat=0.75` sets the share of an entry among the windows drawn (the entries without a share
+  divide the rest by their number of windows): in each 1,000 draws a fixed, seeded pattern gives every source its share
+  and each source goes through its own windows in passes; the shares are part of the manifest, so a resume with other
+  shares is refused (`--shares` is for stage 1a only and does not go with `--overfit`: ValueError). The run
+  records the J-CHAT parts it reads in `parts.json` of its folder, a resume reads exactly those (a part added by the
+  build since is not read), and `result.json` has their `count` and `sha256`. `--every N` (all stages) saves `model-<step>.pt` every N updates in the run folder, and the loop's
+  checkpoint with it; `--start <task>/<run>/model-<step>.pt` starts from one. `hear`, `answer` and `pauses` write their result in the run folder, for a file `model-<step>.pt` as `hear-<step>.json`;
+  `hear --start <run or file> --sets a,b`
+  prints the CER of both ears on stored sets of kind cer (decision 0087); `cer-jchat-dev` (`scripts/jchat.py::devset`)
+  has the corpus transcript as reference, so its numbers are relative.
 - 2 reads the records with one turn of the split `train`, 1b the utterances of `teach`. Their stream is
   `<|im_start|>system`, the persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE (1b: of the
   utterance), `<|audio_end|>`, `<|im_start|>assistant`, then for 1b the answer that the teacher wrote and
   `<|im_end|>`, for 2 the turn with `<|im_end|>` in the place of SS [Inferred]. The teacher of 1b is the same LLM
   without the LoRA, reading the sentence as text (`saplex.cloud.japanese.written_logits` on `chat_prompt`),
   computed at every step.
-- `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches. In
+- `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches; the thinker's own ear is read with the LoRA switched
+  off (`lora.without`), so it is the frozen thinker whatever `--start` is. In
   `answer` the thinker itself says whether two answers say the same thing, and the audio of the next question
   is the negative control.
 - 3a reads the same records as two channels: `<|im_start|>system`, the persona, `<|im_end|>`, then every frame
