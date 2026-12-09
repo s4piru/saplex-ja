@@ -185,7 +185,7 @@ def statistics(rows) -> dict:
 @app.local_entrypoint()
 def texts(count: int = 40000, seed: int = 0, check: bool = True):
     """The statistics of `count` questions, and with `check` their overlap with the evaluation."""
-    found = evaluation() if check else {"keys": [], "frames": []}
+    found = evaluation() if check else {"keys": [], "frames": [], "whole": set()}
     rows, numbers = details.questions(count, seed, lambda text: bool(fresh.overlaps(text, found)))
     fresh.guard([row["text"] for row in rows], found)
     print(json.dumps(statistics(rows) | {"redrawn": numbers}, ensure_ascii=False))
