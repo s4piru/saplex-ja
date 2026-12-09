@@ -353,6 +353,16 @@ def test_hear_keeps_every_row_of_a_set_and_pairs_the_streams_with_the_clips_alon
     (tmp_path / "M7-B5/run/after/cer-b.json").write_text(json.dumps(theirs), encoding="utf-8")
     with pytest.raises(ValueError, match="in their order"):
         script.heard_sets("model", "tok", {}, ["cer-b"], out, later, (), "M7-B5/run/after")
+    # A kept row is scored again against the references of the set as they are now; other items raise.
+    items[0]["clips"][0]["text"] = "あいうえおかきくけこ"
+    calls.clear()
+    found = script.heard_sets("model", "tok", {}, ["cer-b"], out, later)
+    assert found["cer-b"]["clip"]["cer"] == pytest.approx(0.25) and not calls  # 5 errors in 20 characters
+    assert json.loads((out / "clip" / "cer-b.json").read_text(encoding="utf-8"))["cer"] == 0.0  # as it was heard
+    items.pop(1)
+    with pytest.raises(ValueError, match="clip/cer-b.json are not of the items of the set"):
+        script.heard_sets("model", "tok", {}, ["cer-b"], out, later)
+    assert not calls
     monkeypatch.setattr(script.eval_sets, "load", lambda folder: {"kind": "facts", "items": items})
     with pytest.raises(ValueError, match="not of the kind cer"):
         script.heard_sets("model", "tok", {}, ["facts-a"], out, later)

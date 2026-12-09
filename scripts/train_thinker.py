@@ -741,6 +741,19 @@ def listen(model, tok, tokens, clips) -> list[str]:
     return [japanese.text(tokens, ids) for ids in written]
 
 
+def scored(file, items) -> dict:
+    """The kept row `file` of `heard_sets` with its transcripts scored against the references of `items`, the set
+    as it is now (`native.heard`). ValueError unless its rows are those of the items in their order: the clip of
+    an id is taken to be the one that was heard, so a set that is built again must keep the id of every clip."""
+    from saplex.eval import native
+
+    rows = json.loads(Path(file).read_text(encoding="utf-8"))["rows"]
+    if [row["id"] for row in rows] != [item["id"] for item in items]:
+        raise ValueError(f"the rows kept in {file} are not of the items of the set as it is now, in their order")
+    texts = iter([row["heard"] for row in rows])
+    return native.heard(lambda clips: [next(texts) for _ in clips], items, [(item["id"],) for item in items])
+
+
 def heard_sets(model, tok, tokens, names, out, deadline, more=(), against="") -> dict:
     """What a thinker with the streaming ear writes (`listen`) for the clips of the stored sets `names` (kind cer,
     one clip an item), in the batches of the native runner (`native.heard`): by set and row, the numbers of the
@@ -749,8 +762,9 @@ def heard_sets(model, tok, tokens, names, out, deadline, more=(), against="") ->
     the clip at the end of that stream (`stream`, with the next clip of the set as the other one); each of them
     has `shift`, its error rate less that of the clips alone (`saplex.cloud.ear.gap`). With `against`, a folder of
     rows on the volume of the runs, `clip` has its `shift` from the rows of the same set there (other clips or
-    another order raise). Each row of a set is kept as `out`/<row>/<set>.json when it is done and not made again;
-    one that fails on the GPU is noted as `error` and the others go on."""
+    another order raise). Each row of a set is kept as `out`/<row>/<set>.json when it is done and not made again:
+    its transcripts are scored again against the references of the set as they are now (`scored`). One that fails
+    on the GPU is noted as `error` and the others go on."""
     import numpy as np
     import soxr
     import torch
@@ -795,7 +809,7 @@ def heard_sets(model, tok, tokens, names, out, deadline, more=(), against="") ->
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text(json.dumps(made, ensure_ascii=False, indent=1), encoding="utf-8")
                 runs.commit()
-            kept[row] = json.loads(file.read_text(encoding="utf-8"))
+            kept[row] = scored(file, items)
             found[name][row] = {"cer": kept[row]["cer"]}
             if row != "clip" and "clip" in kept:
                 found[name][row]["shift"] = gap(index, kept[row]["rows"], kept["clip"]["rows"])

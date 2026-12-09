@@ -185,7 +185,9 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
 - `train --stage 1a --against <task>/<run>/clip` (a pack of the streaming ear) goes on in the same container when
   the last update is made: every `model-<step>.pt` of the run hears `cer-common-voice-dev` and `cer-jchat-dev`
   (the rows of `hear`, kept under `hear/<pack>/` of the run and not made again by `--run`), paired with the rows
-  of step 0 in that folder. `pick` names the pack that 1b starts from, `kept` in `result.json`: the lowest CER on
+  of step 0 in that folder. A kept row is scored again from its transcripts against the references of the set as
+  they are now (`scored`); a set with other items, or the same in another order, raises: the clip of an id is taken
+  to be the one that was heard. `pick` names the pack that 1b starts from, `kept` in `result.json`: the lowest CER on
   the first set among the packs whose second set is not worse than step 0 (the paired interval is not above 0),
   if its own interval on the first set is below 0; else none, which is step 0. A pack with a row that failed on the
   GPU (`error`) is never the one. The kept pack also hears the rows
