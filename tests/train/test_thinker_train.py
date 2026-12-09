@@ -654,3 +654,19 @@ def test_shares_are_for_stage_1a_and_not_with_an_overfit(monkeypatch):
         script.train.info.raw_f(stage="2", data="a", shares="a=0.5")
     with pytest.raises(ValueError, match="--overfit"):
         script.train.info.raw_f(stage="1a", data="a,b", shares="a=0.5", overfit=8)
+
+
+def test_all_jchat_parts_leave_out_the_empty_training_part_of_an_archive_of_held_out_shows(
+    script, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(script.jchat, "ROOT", str(tmp_path / "jchat"))
+    monkeypatch.setattr(script.runs, "commit", lambda: None)
+    for folder, shows in (
+        ("windows/podcast-00001", ["s"]),
+        ("windows/podcast-00018", []),
+        ("heldout/dev/podcast-00018", ["d"]),
+    ):
+        (tmp_path / "jchat" / folder).mkdir(parents=True)
+        (tmp_path / "jchat" / folder / "meta.json").write_text(json.dumps({"shows": shows}), encoding="utf-8")
+    groups = script.window_groups("jchat", script.recorded_parts(tmp_path / "run", "jchat"))
+    assert [folder.name for folder in groups["jchat"]] == ["podcast-00001"]

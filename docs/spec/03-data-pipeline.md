@@ -411,15 +411,17 @@ names, on the authors' storage `s3ds.mdx.jp` (read with no token), the archives 
 (per dialogue: the words of reazonspeech-nemo-v2 with times, diarizer turns that are never read, `custom.shard_origin`)
 and `recording.<n>.tar` (mono FLAC, 22.05 kHz, one per dialogue). A job streams an archive (at most `hours` of it) and
 keeps, under `/data/jchat/windows/<subset>-<n>/` of the private volume `saplex-data`, the files of the windows of
-stage 1a (`train.npz` with Mimi `codes` of 8 codebooks and `ends`; `train.json` with the words of the recognizer in
-each window as its sentence), `audio.flac` (16 kHz mono, the windows one after the other) and `meta.json` (shard,
-dialogue and start of every window, the counts, the revision); `meta.json` is written last, so a part without it is cut
-again after a preemption.
+stage 1a (`train.npz` with Mimi `codes` of 8 codebooks, made from the dialogue resampled straight from 22.05 to 24 kHz,
+and `ends`; `train.json` with the words of the recognizer in each window as its sentence), `audio.flac` (16 kHz mono, the
+windows one after the other) and `meta.json` (shard, dialogue and start of every window, the counts, the revision,
+`sentences_rule` 2 and `codes_rule` 2; a part without these keys has sentences by the middle of each word and codes
+made through 16 kHz); `meta.json` is written last, so a part without it is cut again after a preemption.
 
 | Rule | Value |
 |---|---|
 | Window | 5 to 30 s in whole frames of 80 ms, cut at the widest pause of 0.2 s or more, 0.1 s of the pause kept at each end |
 | Filters | `noise`: range of levels under 13 dB; `music`: change of the spectral shape under 0.18; `voices`: under 30% of loud moments with a clear voice period; `empty`: no word of the recognizer. Values from the pilot (`docs/reports/M7-B1-jchat.md`) |
+| Sentence | a word belongs to the window in which it starts, else to the window that begins at most `LEAD` = 0.2 s after its start, else to none; its end is not used (the corpus gives the time to the next word as a word's duration) |
 | Hold-out | `held(show)` of the shard of origin (the corpus names no show): SHA-256 mod 100, 0 is "dev", 1 is "sealed"; held-out windows go to `/data/jchat/heldout/<split>/<part>/`, and `store` raises on a shard in a folder of another split |
 
 ## Fresh questions for stage 1b (plan v2, B4)
@@ -440,15 +442,20 @@ The 1b of M4-03 learned its 8,952 questions by heart. Its data now is built by `
   such as 日本, are not held. A drawn question that overlaps is drawn again. Voices are those of the training split (`heldout.check`); recorded turns
   come from training speakers only (`saplex.cloud.user_side.speakers`).
 - **Answers.** The frozen thinker's greedy answer (at most 48 tokens) to the text, as `teach` writes it, kept only if it
-  repeats every detail (`fresh.covers`).
-- **Audio.** Questions: designed voices of the training split (Qwen3-TTS, the recognizer must hear every detail),
+  repeats every detail (`fresh.covers`): a number or a time must stand as that number with its counter, in kanji or
+  in digits (17箱 is not in 77箱 or 117箱, 3時 not in 13時 or 3時半; the bare numeral does not count; 4,200円 is
+  4200円).
+- **Audio.** Questions: designed voices of the training split (Qwen3-TTS, the recognizer must hear every detail:
+  `fresh.heard`, a number or a time as in the answers, a name also by its kana reading; `regate --run <run>` gates the
+  clips of a stored run again and the next `build --run` with the options of its first call packs them anew),
   plain or through a chain of `[processed]`, per the shares of `[mix]` (real 0.45, processed 0.30, plain 0.25 of the
   utterances; the build aims at `--real 0.30`). Recorded turns: Common Voice (speakers take up to the smallest cap of
   `user_side.CAPS` that gives the clips wanted) and ReazonSpeech (`--archives`, in turn) sentences with a detail
   (`real_sets.details`; `fetch --detail`), the answer to the transcript, a chain of `[real]`. The fetched clips stay
   on the private volume (`user-side/<run>`): `--clips <run>` builds from them without a download. 0.3 s of silence stand
   before and behind each utterance. A text used again (`--times`) has another voice and another chain every time.
-- **Folders.** `train-NNN` and `dev-NNN` (2% of the units, same voices) of at most 2,000 utterances below
+- **Folders.** `train-NNN` and `dev-NNN` (2% of the units, same voices; a recorded turn's split is drawn from its text, so a sentence read by several
+  speakers lands in one split) of at most 2,000 utterances below
   `M7-B4/<run>/`: `train.npz`, `train.json`, `answers.json` as `teach` writes them, and `meta.json` (id, text, source,
   kind, voice, chain, details, pair, frame, topic, split, use). Stage 1b names the folders in `--data`.
 

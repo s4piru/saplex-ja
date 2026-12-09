@@ -73,3 +73,4 @@ with 8, about 9 h. Not tried: a larger TTS batch.
 | TTS batch on the L4 | A3 pilot 4.59 s a clip at 16; now 16: 1.96 s, 24: 1.48 s, 32: out of memory. Gate pass 125/138 (16) vs 126/138 (24): same. Adopted 24 (`SPEAK`) |
 | Speech cost | 1.48 s speech + 0.5 s recognizer a clip on an L4: about $0.58 per 1,000 clips (was about $1.4) |
 | Downloads | fetched clips stay on the private volume (`user-side/<run>`); `--clips <run>` builds from them with no download |
+| Number gate (recheck) | 1 of 607 gate-passing clips of the four pilots stated another number (17箱 heard as 77箱); with `fresh.heard` `regate` keeps 193 of 194 clips of pilot 20261209T054946Z |

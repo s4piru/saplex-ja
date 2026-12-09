@@ -83,6 +83,31 @@ def test_an_answer_must_repeat_every_detail_in_any_spelling():
     assert not fresh.covers("四時半に山本さんと会うんですね。", found)
 
 
+BOX = {"type": "number", "surface": "17箱", "forms": ["十七箱", "17箱", "１７箱", "十七", "17", "１７"]}
+THREE = {"type": "time", "surface": "三時", "forms": ["三時", "3時", "３時"]}
+DAY = {"type": "time", "surface": "1月2日", "forms": ["一月二日", "1月2日", "１月２日"]}
+PRICE = {
+    "type": "number",
+    "surface": "4200円",
+    "forms": ["四千二百円", "4200円", "４２００円", "四千二百", "4200", "４２００"],
+}
+PEOPLE = {"type": "number", "surface": "3人", "forms": ["三人", "3人", "３人", "三", "3", "３"]}
+OTA = {"type": "name", "surface": "太田", "forms": ["太田", "おおた", "オオタ"]}
+
+
+def test_a_number_or_a_time_stands_as_that_number_with_its_counter():
+    assert not fresh.covers("十三人が来るんですね。", [PEOPLE])
+    assert not fresh.covers("百十七箱ですね。", [BOX])
+    assert not fresh.covers("17個ですね。", [BOX])
+    assert not fresh.heard("引っ越しの荷物はダンボール77箱になりました。", [BOX])
+    assert fresh.says("段ボール十七箱ですね。", BOX) and fresh.says("ダンボール１７箱です。", BOX)
+    assert not fresh.says("13時ですね。", THREE) and not fresh.says("三時半ですね。", THREE)
+    assert not fresh.says("3時15分", THREE) and fresh.says("午後3時に出ます。", THREE)
+    assert not fresh.says("十一月二日ですね。", DAY)
+    assert fresh.says("4,200円までです。", PRICE)
+    assert fresh.heard("来月から大田先生が担任で、予算は4,200円までです。", [OTA, PRICE])  # the name by its reading
+
+
 def test_a_pair_has_one_voice_kind_and_chain_and_a_repeated_text_a_new_voice_and_chain_each_time():
     rows, _ = details.questions(400, 0)
     names = [f"u{n:03d}" for n in range(10)]
@@ -143,3 +168,19 @@ def test_the_folder_of_a_shard_is_read_by_the_loader_of_stage_1b(tmp_path):
     assert np.array_equal(made["codes"][made["audio"]], codes[1])
     meta = json.loads((tmp_path / "meta.json").read_text("utf-8"))
     assert [m["id"] for m in meta] == ["q000000-0", "r000001-0"] and meta[1]["kind"] == "real"
+
+
+def test_a_recorded_sentence_read_by_two_speakers_lands_in_one_split():
+    rows = [
+        {"id": "r000000", "text": "明日の三時に来てください。", "voice": "cv-001"},
+        {"id": "r000001", "text": "明日の三時に来てください。", "voice": "cv-002"},
+    ]
+    for seed in range(50):
+        one, two = fresh.recorded(rows, 1, seed, dev=0.5)
+        assert one["split"] == two["split"] and one["seed"] != two["seed"]
+
+
+def test_a_resumed_run_names_the_uses_spoken_in_another_voice():
+    said = {"q000001-0": {"run": "x", "file": "line/u094/q000001-0.wav"}}
+    assert fresh.strangers([{"id": "q000001-0", "voice": "u010"}], said) == ["q000001-0"]
+    assert fresh.strangers([{"id": "q000001-0", "voice": "u094"}], said) == []
