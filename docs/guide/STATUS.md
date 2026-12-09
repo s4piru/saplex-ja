@@ -91,7 +91,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-B7 | Window audio of ReazonSpeech, then Common Voice | M7-B5 | doing | #215, PR #221: 26.9 h of ReazonSpeech windows with audio; the owner allowed about 15 h of Common Voice window audio until the end of the stage C run (decision 0102); its build follows the day's download limit |
 | M7-B9 | Record stages and their measures on the student | M7-B6, M7-B12 | todo | #216 |
 | M7-B10 | The engine runs the student | M7-B6, M7-B12 | todo | #217 |
-| M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | todo | #218 |
+| M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | doing | #218: 1,000 updates with stream batches; no pack beats step 0, so 1b starts from step 0 (decision 0103) and M7-B8 runs; the pull request waits for the review |
 | M7-B8 | The student once more, with read speech | M7-B11, M7-B7 | todo | #219: runs only if no 1a pack beats step 0 on cv-dev |
 | M7-B3 | Gate 2: how much J-CHAT | M7-B2, M7-B5 | done | #163: closed without a run, decision 0099 is gate 2 |
 | M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B11, M7-B9, M7-A3, M7-A2, M7-B5 | doing | #164: the build of 34,000 questions resumed after the out-of-memory repair (PR #207); training waits for M7-B11 and M7-B9 |
