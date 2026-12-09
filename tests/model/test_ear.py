@@ -28,10 +28,17 @@ def test_an_ear_with_new_layers_hears_what_the_ear_without_them_does_and_a_file_
     thinker.save_trainable(model, tmp_path / "thin.pt")
     model.thicken(4)
     assert torch.equal(model.hear(codes), before) and torch.equal(model.hear(codes, heard.expand(2, -1)), before)
+    assert model.added(codes, heard.expand(2, -1)) == 0
+    zero = {name for name, value in model.user_layers.named_parameters() if not value.any()}
+    assert zero == {"leave.weight", "leave.bias"} | {  # the last projection alone, and the biases as torch starts them
+        name
+        for name, _ in model.user_layers.named_parameters()
+        if name.endswith(("before.bias", "after.bias", "norm.bias"))
+    }
     assert sum(p.numel() for p in model.user_layers.parameters()) == 58_780_672
     torch.nn.init.normal_(model.user_layers.leave.weight, std=0.1)  # trained: the ear hears something else
     after = model.hear(codes)
-    assert not torch.equal(after, before)
+    assert not torch.equal(after, before) and model.added(codes, heard.expand(2, -1)) > 0
     thinker.save_trainable(model, tmp_path / "thick.pt")
     thinker.load_trainable(model, tmp_path / "thin.pt")  # a model saved without the layers loads unchanged
     assert model.user_layers is None and torch.equal(model.hear(codes), before)

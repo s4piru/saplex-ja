@@ -1,8 +1,9 @@
 """The layers of the thicker ear (docs/plans/plan-v2.md, amendment 1; docs/spec/04-thinker-training.md,
 "Components"): a small causal Transformer between the summed code embeddings and `user_in_proj`.
 
-Its output is a residual that is added to the summed embeddings, and its last layer starts at zero: an ear with new
-layers hears what the ear without them does. A frame attends to itself and to the SPAN - 1 frames before it, with
+Its output is a residual that is added to the summed embeddings, and its last projection alone starts at zero (every
+other weight has its usual start, and nothing scales the output): an ear with new layers hears what the ear without
+them does. A frame attends to itself and to the SPAN - 1 frames before it, with
 rotary positions inside that window, so nothing depends on the number of a frame in the stream.
 
 Needs torch.
@@ -14,9 +15,6 @@ from torch.nn.functional import scaled_dot_product_attention
 
 WIDTH, HEADS = 1024, 8
 SPAN = 125  # frames that a frame attends over, itself among them: the last 10 s
-# What the layers add is counted in this unit: the summed embeddings have an rms of 0.07, and an update of 1e-4 of
-# the last layer in one direction moves a sum of 1024 values by 0.08. Without the unit ten updates cost 0.6 of loss.
-UNIT = 0.03
 
 
 def rotated(x, at):
@@ -77,4 +75,4 @@ class Layers(nn.Module):
             x, past[at] = block(x, heard, past[at])
         if cache is not None:
             cache[:] = past
-        return UNIT * self.leave(self.norm(x))
+        return self.leave(self.norm(x))

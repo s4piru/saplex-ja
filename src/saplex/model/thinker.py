@@ -97,6 +97,12 @@ class Thinker(nn.Module):
             summed = summed + self.user_layers(summed, heard)
         return self.user_in_proj(summed)
 
+    def added(self, codes, heard) -> float:
+        """How much the new layers of the ear are used: the length of what they add to the summed embeddings over
+        the length of these, a mean over the frames of `codes` [B, T, 8], the places where `heard` [B, T] is True."""
+        summed = self.user_codebook_emb(codes + self.offsets).sum(-2)
+        return (self.user_layers(summed, heard).float().norm(dim=-1) / summed.norm(dim=-1))[heard].mean().item()
+
     def fuse(self, user, tokens):
         """The input of a frame: `proj` of the user's audio and of the row of the token that was fed before it."""
         return self.proj(torch.cat([user, tokens], dim=-1).float())

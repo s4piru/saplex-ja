@@ -48,7 +48,8 @@ frames. `--quiet` gives the two channels of stage 3a digital silence outside the
 `pauses`. For stage 1a, `--distill W` adds W times the frame distillation (the ear against the vectors of the
 thinker's own ear for the same 80 ms, over the windows whose folder keeps their audio: the parts of J-CHAT; the
 log has the transcript loss, `frames.jsonl` the frame loss), and `--layers N` gives the ear N new layers
-(`saplex.model.ear`), which are trained and saved with the adapter. A run of stage 1a goes on to a larger `--steps`.
+(`saplex.model.ear`), which are trained and saved with the adapter; `layers.jsonl` has how much they add. A run
+of stage 1a goes on to a larger `--steps`.
 
 `hear` writes the test clips through the new ear and through the thinker's own, in the same batches, and `answer`
 answers the questions of the split `dev` (`--split` names another) through both ears and through the new ear with the
@@ -100,7 +101,7 @@ DENSE = 1.5
 CHECKS = (lambda gold, got: True, lambda gold, got: got == gold, lambda gold, got: got >= 0 and abs(got - gold) <= 1)
 SETS = ("/runs/M7-A1/sets", f"{commonvoice.MOUNT}/sets")  # where a stored set is, on the volumes that the jobs mount
 PART, TRIES = 50, 3  # calls of the codec between two saves of `windows`, and the starts that a run of it may have
-LAYERS = 1e-4  # the learning rate of the new layers of the ear, that of the adapter in stage 1a
+LAYERS = 1e-3  # the learning rate of the new layers of the ear: ten times that of the adapter in stage 1a
 
 models = modal.Volume.from_name(volume.NAME).with_mount_options(read_only=True)
 runs = modal.Volume.from_name(volume.RUNS, create_if_missing=True)
@@ -458,12 +459,15 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> d
     """Train `model` in stage `stage` on the examples `made` (see `staged`), the first `overfit` of them if that
     is not 0, in the folder `out`; `commit` is called at every checkpoint, and with `every` in `settings` the trained
     parts are also saved as `model-<step>.pt` (six digits) in `out`, so that each can be evaluated; the mean frame
-    loss of the updates since the checkpoint before goes to `frames.jsonl` (`framed`). A run with another weight of
-    the distillation or other new layers of the ear is another run. Returns the
-    step that was reached, the number of examples, the last line of the log and, for an overfit of the stages from
-    2 on, the numbers of `timed`."""
+    loss of the updates since the checkpoint before goes to `frames.jsonl` (`framed`), and for an ear with new
+    layers how much they add on the first micro-batch of the run goes to `layers.jsonl` (`Thinker.added`). A run
+    with another weight of the distillation or other new layers of the ear is another run. Returns the step that
+    was reached, the number of examples, the last line of the log and, for an overfit of the stages from 2 on, the
+    numbers of `timed`."""
+    import torch
+
     from saplex.model.thinker import save_trainable
-    from saplex.train import thinker_train
+    from saplex.train import thinker_data, thinker_train
 
     lines, example, update = made
     seen = getattr(update, "seen", None)
@@ -471,6 +475,14 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> d
     def snapshot(step):
         if settings.get("every"):
             save_trainable(model, Path(out) / f"model-{step:06d}.pt")
+        if model.user_layers is not None:
+            first = thinker_train.picks(count, settings["batch"], seed, 0, settings.get("pools"))
+            fixed = thinker_data.batch([example(index) for index in first], japanese.PAD)
+            codes, heard = (torch.as_tensor(fixed[name], device=model.pin.device) for name in ("codes", "audio"))
+            with torch.no_grad(), cast(model):
+                added = model.added(codes, heard)
+            with (Path(out) / "layers.jsonl").open("a", encoding="utf-8") as log:
+                log.write(json.dumps({"step": step, "added": added}) + "\n")
         if seen:
             with (Path(out) / "frames.jsonl").open("a", encoding="utf-8") as log:
                 log.write(json.dumps({"step": step, "frame": sum(seen) / len(seen)}) + "\n")

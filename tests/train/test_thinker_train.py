@@ -781,13 +781,13 @@ def test_the_new_options_of_stage_1a_go_into_the_settings_with_the_rate_of_the_l
     assert script.chosen("1a") == plain and script.chosen("1a", steps=7, every=3) == plain | {"steps": 7, "every": 3}
     made = script.chosen("1a", scale=2.0, distill=0.5, layers=4)
     assert made["distill"] == 0.5 and made["layers"] == 4
-    assert made["rates"] == {"adapter": 2e-4, "lora": 2e-4, "layers": 2e-4}
+    assert made["rates"] == {"adapter": 2e-4, "lora": 2e-4, "layers": 2e-3}  # ten times the adapter's
     with pytest.raises(ValueError, match="stage 1a only"):
         script.chosen("2", layers=4)
     train = Job({"reached": 1, "seconds": {"load": 1.0, "train": 1.0}, "log": None, "allocated": 2**30})
     monkeypatch.setattr(script, "train_job", train)
     script.train.info.raw_f(stage="1a", data="a", distill=0.5, layers=4, minutes=5)
-    assert train.asked[1][3]["distill"] == 0.5 and train.asked[1][3]["rates"]["layers"] == 1e-4
+    assert train.asked[1][3]["distill"] == 0.5 and train.asked[1][3]["rates"]["layers"] == 1e-3
 
 
 def test_a_run_of_stage_1a_trains_the_new_layers_of_the_ear_and_saves_them_with_the_model(script, tmp_path):
@@ -797,6 +797,11 @@ def test_a_run_of_stage_1a_trains_the_new_layers_of_the_ear_and_saves_them_with_
     rates = {"adapter": 1e-2, "lora": 1e-2, "layers": 1e-2}
     settings = {"steps": 2, "batch": 2, "accumulate": 1, "every": 2, "layers": 1, "rates": rates}
     assert script.run(tmp_path / "run", tiny, "1a", settings, made, 0, 0, late, print)["reached"] == 2
+    used = [json.loads(line) for line in (tmp_path / "run" / "layers.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [line["step"] for line in used] == [2] and 0 < used[0]["added"]  # how much the layers add by now
+    first = thinker_data.batch([made[1](i) for i in thinker_train.picks(3, 2, 0, 0)], PAD)
+    with torch.no_grad():
+        assert used[0]["added"] == tiny.added(torch.as_tensor(first["codes"]), torch.as_tensor(first["audio"]))
     other, codes = model(1), torch.randint(thinker.CARD, (1, 9, 8))
     thinker.load_trainable(other, tmp_path / "run" / "model-000002.pt")  # as `hear` and `answer` load a model
     assert other.user_layers.leave.weight.any() and torch.equal(other.hear(codes), tiny.hear(codes))

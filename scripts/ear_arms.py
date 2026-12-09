@@ -246,7 +246,7 @@ def table_job(models: dict, pairs: list) -> dict:
         folder = Path(volume.RUNS_MOUNT, file).parent
         logs[label] = {
             name: [json.loads(line) for line in (folder / name).read_text(encoding="utf-8").splitlines()]
-            for name in ("log.jsonl", "frames.jsonl")
+            for name in ("log.jsonl", "frames.jsonl", "layers.jsonl")
             if (folder / name).exists()
         }
     probe = json.loads(Path("/configs/eval/facts.json").read_text(encoding="utf-8"))
