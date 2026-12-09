@@ -34,26 +34,16 @@ says behind a script is not judged. No human listened.
 - **The mouth's outputs** (run `174707Z`; the 3 x 60 s conversations of M7-A5: fed, kinds, sampled, codes, words,
   PCM): the mouth alone, before the head is built, leaves what M7-A5 stored; conversations without the head
   (`start(head=False)`) and with a head that hears, writes and is never asked leave what the mouth alone leaves.
-  Before the last fix they did not: one tensor more on the device before the thinker is compiled (the mask's
-  delegate row), and the mouth sampled other tokens from frame 122 on (runs `162705Z`, `165915Z`; main and this
-  branch without a head: the stored ones, `172308Z`, `173558Z`). The table is from before that fix; its times do
-  not depend on it (run `174707Z`: 3 s turns, CONFIRMED at 3.5 s).
-
-## Slices (ms; run `162705Z`: at `open` on noise, then in the conversations) and memory
-
-| kind | what | at open p50 (p99) | budget | in conversations p50 (max) |
-|---|---|---|---|---|
-| `mel` | features of one window, 24 -> 16 kHz, on the host | 5.7 (8.3) | 10.4 | 2.7 to 5.3 (9.3) |
-| `hear` | one window of the ear, 8 s or less | 15.3 (16.2) | 20.3 | 15.5 to 16.6 (17.7) |
-| `read` | 12 layers over a window or the rest of the turn | 15.0 (16.2) | 20.3 | 15.4 to 15.9 (23.7) |
-| `step` | one token of the script | 11.3 (13.0) | 16.3 | 11.4 to 11.5 (13.2) |
-| `feed` | one position of text in the mouth's cache | 16.1 (17.7) | 22.2 | 16.5 (19.9) |
-
-84.3 GB allocated at open (the mouth alone 82.3; 1.8 GB are the merged projections), peak 106.8 GB allocated and
-111.2 GB reserved behind the full cache, 38.1 of 150.1 GB free; `open` takes 279 to 325 s (the mouth alone 150 s).
-A position leaves the keys and values of the mouth's own graph at cosine 0.97 to 0.99, least over the layers (the
-mouth's graph against its own tree: 0.93 to 0.97; bfloat16). The earlier runs and what they changed:
-`docs/logs/M7-D1.md`.
+  Before the last fix they did not (one tensor more on the device before the thinker is compiled, the mask's
+  delegate row: other tokens from frame 122 on, runs `162705Z`, `165915Z`). The table is from before that fix;
+  its times do not depend on it (run `174707Z`: 3 s turns, CONFIRMED at 3.5 s).
+- **Slices**, ms at `open` p50 / budget / most in a conversation: `mel` (features of a window, on the host) 5.7 /
+  10.4 / 9.3; `hear` (a window of the ear) 15.3 / 20.3 / 17.7; `read` (12 layers) 15.0 / 20.3 / 23.7; `step` (a
+  token of the script) 11.3 / 16.3 / 13.2; `feed` (a position in the mouth's cache) 16.1 / 22.2 / 19.9.
+- **Memory**: 84.3 GB allocated at open (the mouth alone 82.3; 1.8 GB are the merged projections), peak 111.2 GB
+  reserved behind the full cache, 38.1 of 150.1 GB free; `open` takes 279 to 325 s (the mouth alone 150 s). A
+  position leaves the keys and values of the mouth's own graph at cosine 0.97 to 0.99, least over the layers
+  (the mouth's graph against its own tree: 0.93 to 0.97; bfloat16).
 
 ## M7-A6's open points, and what D2 and D3 need
 
