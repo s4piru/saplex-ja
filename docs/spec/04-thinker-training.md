@@ -188,3 +188,50 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   (`run_paper.py::evaluate`), and a fact is right if the answer writes it in one of its ways
   (`saplex.eval.scoring.facts`). It passes with 0.85 of the facts that the thinker has right turn by turn through
   its own ear (`answer`), the rule of E7.
+
+## Streaming ear (task M7-B5)
+
+A student of the thinker's own audio encoder that hears the stream frame by frame (D2, arXiv:2610.17124, Stage I
+and appendix B.1). Whether it replaces the Mimi ear is decided in `docs/reports/M7-B5-streaming-ear.md`.
+
+- The offline encoder turns chunks of 100 mel frames into 13 positions each (13 vectors a second) and lets a
+  position read its whole block of 104, later positions too. The student (`saplex.model.ear`) is the same layers,
+  from the same weights: a chunk is k frames of the stream (k = 1: 80 ms, 8 mel frames); the convolutions run over
+  the latest 8 k + 8 mel frames and their last k positions are kept, with the positions 13 - k to 12 added (the last
+  k positions of the 104 mel frames that D2 convolves, which depend on no others); a layer reads its chunk and at
+  most 104 - k positions before it. One vector per frame of the stream: 12.5 a second.
+- `ear.hear` is all steps of a clip at once (training, offline measures); `ear.step` is one step on a state of a
+  fixed size, changed in place (the engine, in a CUDA graph): the last mel frames and of every layer the keys and
+  values of the last 104 - k positions. `ear.Tower` stands in the place of the thinker's `audio_tower`.
+- The stream is the audio behind 40 samples of silence at 16 kHz (`ear.stream`), so that the last mel frame of a
+  step ends with the last sample of the step: the frame of step t has heard the audio up to the end of step t and
+  nothing behind it, as the frame of the Mimi ear has.
+- The student's mel frames are `ear.mel`: Whisper's log-mel with silence before the stream (the extractor mirrors
+  the clip there) and its floor under the largest value so far less 8, kept from step to step; the extractor's
+  floor is under the largest value of the whole clip, later audio too. `ear.causal` stands in the extractor's place
+  for whole clips of a student (training, measures); the offline encoder keeps the extractor.
+- Training (`saplex.train.ear_train`): the teacher is the offline encoder, frozen, on the same mel frames. The
+  loss is D2's Eq. 4 on the output of the encoder (the vectors that the thinker reads): the mean absolute
+  difference plus the mean negative log-sigmoid of the cosine. The frame t is taught the teacher's position at or
+  just before its centre (`ear.target`: of every two seconds, 25 of the teacher's 26 positions). Trained: the
+  convolutions and `conv_out` whole (5e-5), the attention projections whole (2e-6), LoRA of rank 32, scaled by 2
+  as the thinker's (alpha 64), on the MLPs and the two projections into the thinker (1e-4); AdamW, weight decay
+  0.01, constant rates, gradients cut to 1.
+- `scripts/streaming_ear.py::train --parts <J-CHAT parts> --hours 400 --steps 30000` (one L40S): updates of 4
+  windows; a held-out part or show ends the job (`saplex.cloud.jchat.parts`). The longest windows are the first
+  batch, and their memory with the backward pass is checked before the first update; a batch that the memory does
+  not hold is left out and noted; `checkpoint.pt` every `--every` updates, taken up by `--run <run id>` (the LoRA's
+  start and the dropout of a step are drawn from the seed: the run that goes on is the run that never stopped);
+  `dev.jsonl` has the distance on training windows and on windows of the held-out parts of `dev`.
+- `scripts/streaming_ear.py::measure --model <task>/<run>/model.pt` (one H200): the frozen thinker, no LoRA, hears
+  stored sets and the fact probe through its own encoder, through the student before training and through the
+  trained one, with the runners of the native mode (`saplex.eval.native`). `scripts/streaming_ear.py::table --run
+  <run id> --arm <measure file of measure_ear.py>` (a CPU) pairs the kept rows clip by clip (`saplex.cloud.ear.gap`,
+  `paired.cer_shift`): every student less the offline encoder and less the arm of the Mimi ear, refused unless the
+  clips are the same in the same order. `scripts/profile_step.py` times the engine's step with the student in it
+  (variants with `ear`): the offline encoder's weights in bf16, which is a student with its LoRA folded into the
+  weights (the folding is not written).
+- Tests (CPU, a tiny random encoder): the steps give what all steps at once give; one chunk over the whole input
+  is the offline encoder (also against the encoder class of transformers, where it is installed); a later chunk
+  changes no earlier frame; no later sample changes an earlier mel frame or vector, and the mel of the steps is
+  that of the clip; a run goes on from its checkpoint with the optimizer's state.

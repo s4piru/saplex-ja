@@ -325,6 +325,13 @@ def parts(root, names=None) -> list[Path]:
     return chosen
 
 
+def stored(folder) -> list[tuple[int, int]]:
+    """The windows of the stored part in `folder`: of each its first sample in `audio.flac` and the one behind its
+    last."""
+    ends = (np.load(Path(folder, "train.npz"))["ends"] * FRAME).tolist()
+    return list(zip([0, *ends[:-1]], ends, strict=True))
+
+
 def dev_set(root, count, resample) -> tuple[dict, dict]:
     """The index and the clips (by file, mono floats at 24 kHz) of the stored set `cer-jchat-dev`: `count`
     windows with a text, spread evenly over the held-out parts of the split dev below `root`, each with the words of the
@@ -336,15 +343,14 @@ def dev_set(root, count, resample) -> tuple[dict, dict]:
     rows = []
     for meta in folders:
         texts = json.loads((meta.parent / "train.json").read_text(encoding="utf-8"))
-        ends = np.load(meta.parent / "train.npz")["ends"] * FRAME
-        if len(ends) and soundfile.info(meta.parent / "audio.flac").frames != ends[-1]:
+        found = stored(meta.parent)
+        if found and soundfile.info(meta.parent / "audio.flac").frames != found[-1][1]:
             raise ValueError(f"the audio of the part {meta.parent.name} is not as long as its codes")
-        found = zip(texts, [0, *ends[:-1]], ends, strict=True)
-        rows += [(meta.parent, text, first, last) for text, first, last in found if text.strip()]
+        rows += [(meta.parent, text, *one) for text, one in zip(texts, found, strict=True) if text.strip()]
     chosen = [rows[int(at)] for at in np.linspace(0, len(rows) - 1, min(count, len(rows)))]
     items, clips = [], {}
     for number, (folder, text, first, last) in enumerate(chosen):
-        wave, _ = soundfile.read(folder / "audio.flac", start=int(first), stop=int(last), dtype="float32")
+        wave, _ = soundfile.read(folder / "audio.flac", start=first, stop=last, dtype="float32")
         name = f"jc-{number:03d}"
         clips[f"clips/{name}-0.wav"] = resample(wave)
         clip = {"file": f"clips/{name}-0.wav", "text": text, "role": "statement"}

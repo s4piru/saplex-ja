@@ -188,11 +188,13 @@ def generate(thinker, tok, prompts, audio=None, banned=None, **settings) -> list
 
 def features(thinker, extractor, waves) -> tuple[list[int], dict]:
     """What the thinker's own ear needs for `waves` (mono, 16 kHz): the placeholders of each clip, and the features
-    of all of them as the arguments of the model."""
+    of all of them as the arguments of the model. An ear in the place of the thinker's encoder says how many
+    vectors it gives for the mel frames of a clip (`saplex.model.ear.Tower.tokens`)."""
     found = extractor(
         waves, sampling_rate=16000, padding=True, truncation=False, return_attention_mask=True, return_tensors="pt"
     )
-    counts = [audio_tokens(frames) for frames in found["attention_mask"].sum(-1).tolist()]
+    count = getattr(thinker.audio_tower, "tokens", audio_tokens)
+    counts = [count(frames) for frames in found["attention_mask"].sum(-1).tolist()]
     audio = {
         "input_features": found["input_features"].to(thinker.device, thinker.dtype),
         "feature_attention_mask": found["attention_mask"].to(thinker.device),
