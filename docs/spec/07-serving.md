@@ -234,6 +234,40 @@ the end of the conversation. `start(seed, deltas)` runs a conversation on other 
 (the profile's), `"bare"` (without their LoRA) or the file of a checkpoint of the trainer; they are copied in place
 by the authors' `swap_deltas` (about 20 ms once read, 0.4 s the first time), the compiled graph stays.
 
+### The streaming ear
+
+A thinker whose file has `ear.*` hears through the streaming ear (decision 0099, spec 04 "Streaming ear"); one
+with `user_in_proj.*` hears through the authors' Mimi encoder, and for it nothing below exists.
+
+- **The pack.** `pack` writes such a thinker as `paper_ja.folded` gives it: the whole ear in bf16 under `ear.*`,
+  every LoRA of the ear in the weights of its layer (`lora.merge`), and the three keys of the audio adapter as
+  zeros of one byte (the authors' loader asks for them). The trainer's checkpoint itself is not a file of the
+  engine: `start(seed, deltas)` takes the `model.pt` of another pack of the same ear, and copies its ear in place
+  too. A set of the other ear raises ValueError, changes nothing and does not stay on the device.
+- **The step.** `paper_step.Hearing` stands in the place of the authors' encoder and gives the thinker a vector a
+  frame where Mimi gives codes: `ear.down` to 16 kHz, `ear.mel` behind the 240 samples before the frame with the
+  floor under the largest value so far, `ear.step` under the autocast of training, as one CUDA graph. These are
+  the functions that training calls, in its order (`duplex_data.user_wave`, `thinker_loss.user`), and the tests
+  hold the engine's vectors against `thinker_loss.user` on the whole wave. The room tone of the profile is laid
+  under the frame before the ear, as before Mimi. Our tick and our step are needed (`tune(ours=())` raises); the
+  record of a conversation has zeros for the user's codes. `report()["ear"]` is `student` or `mimi`.
+- **State.** `Hearing.kept`, on the GPU, of fixed sizes however long the conversation is: the last 48 samples at
+  24 kHz and 240 at 16 kHz, 8 mel frames, the largest log-mel value, and the keys and values of every layer for
+  the last 103 frames (8.3 s). The thinker's offline encoder stays beside the ear, for the head.
+- **Reset.** The authors' `new_session` resets it when a conversation starts, and the engine empties it when one
+  ends (`end`, `report`, the next `start`), on the GPU thread. A reset empties `kept`, steps once on silence and
+  empties `kept` again: the step writes over what the CUDA graph holds of the last frame (its own copy of the
+  1,920 samples, the vector, and what is between them). It is written nowhere: not to a file, not to a log. What
+  the thinker itself read of a conversation stays in the authors' engine until the next `start`, as with Mimi.
+
+Measured (`docs/reports/M7-B10-engine-student.md`): the ear is 3.2 ms of a step of 49 to 51 ms (p99 51 to 58 by
+the container, 53 with the head in slices); in the mean its vectors are 1.0% of the mean value from training's on
+dev audio, as far as training's own bf16 is from float32 in the mean (1.03%), and the worst frame is 5.1% from it
+where training's own worst is 2.7%. Over 10 minutes its time and its memory do not move and the mean stays (0.97%
+in the first minute, 1.03% in the last); the worst frame is 2.1% in the first minute and 6.6% in the last, and
+training's own worst in those minutes was not measured. `profile_step` passes the ear when the mean and the worst
+frame are both at most twice training's own on the same frames (`within`).
+
 ### The head
 
 The head (`saplex.serve.engines.head`, an engine built with `head=<persona>`; without it nothing below exists and
@@ -288,11 +322,11 @@ head for the conversation, logged; the mouth goes on.
 
 Measured (`docs/reports/M7-A6-co-location.md`, `docs/reports/M7-D1-head.md`), not guaranteed by the rule: without
 the head, and with a head that hears and writes but is never asked, the mouth leaves what it leaves alone; with
-scripts its step p99 stays under 57 ms, and the rare steps of 80 ms or more are as frequent without a head. A
+scripts its step p99 stays under 61 ms, and the rare steps of 80 ms or more are as frequent without a head. A
 script's first token is fed 0.7 to 0.8 s behind the turn and CONFIRMED 0.12 s a token behind that (3.2 s at the
 median, 20 tokens) on the fastest of three containers, up to 18% later on the others (about 0.14 s a token, a
 median near 3.8 s): a frame holds two tokens of the head or one position (16 ms), not both. The table of the
-report is from before the last fix of the mask; only its 3 s row was run again behind it. The head adds 2 GB
+report is of the code of M7-B10 (0.136 s a token on its container). The head adds 2 GB
 and 130 to 175 s to `open`. On a slower container (the mouth's step at 54 ms) a position is at the edge of what
 a frame leaves, and the head may feed nothing.
 

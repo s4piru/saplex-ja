@@ -11,6 +11,15 @@ and the seed of a conversation is fixed. It writes `result.json`, `outputs.json`
 steps and of their parts, and where the outputs differ from those of the first variant. `--swap` adds what a swap
 of the thinker's trained parts costs between two conversations. The job ends at its deadline, `--minutes` after
 the command.
+
+    SAPLEX_TASK=M7-B10 modal run --detach scripts/profile_step.py --variants '[{"name": "student"}]' \
+        --pack M7-B10/<run id> --thinker M7-B6/<run id> --spoken e11-common-voice-dev --conversations 3
+
+`--pack` names a pack on the volume of the runs (`scripts/run_paper.py::pack`) whose thinker the engine serves in
+the place of the profile's. For a thinker with the streaming ear, `--thinker` is the run of the trainer that the
+pack was made from and `--spoken` a stored dev set: the result then begins with `equal` and `long`, the engine's
+ear against what training hears (`saplex.cloud.profile_step`). `--run` names a run that ended early: its rows
+are kept and the rest is measured.
 """
 
 import json
@@ -30,7 +39,7 @@ app = modal.App("saplex-profile-step", image=image.add_local_python_source("run_
 @app.function(**host, **machine)
 def profile_job(run_id: str, deadline: float, args: dict) -> dict:
     began, out = time.time(), Path(volume.RUNS_MOUNT, TASK, run_id)
-    out.mkdir(parents=True)
+    out.mkdir(parents=True, exist_ok=True)  # a run that ended early goes on
     try:
         paper.call("profile", args | {"out": str(out)}, deadline)  # `saplex.cloud.profile_step.main`
     finally:
@@ -46,10 +55,17 @@ def main(
     seconds: float = 60.0,
     swap: bool = False,
     minutes: int = 40,
+    pack: str = "",
+    thinker: str = "",
+    spoken: str = "",
+    run: str = "",
 ):
-    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id}: at most ${usd(60 * minutes, CORES[1], GIB[1]):.2f} at list price")
     args = {"variants": json.loads(variants), "folder": questions, "conversations": conversations}
+    if pack:
+        args |= {"pack": str(Path(volume.RUNS_MOUNT, pack)), "spoken": spoken}
+        args |= {"trained": str(Path(volume.RUNS_MOUNT, thinker, "model.pt"))}
     job = profile_job.with_options(timeout=60 * minutes + 300)
     result = job.spawn(run_id, time.time() + 60 * minutes, args | {"seconds": seconds, "swap": swap}).get()
     print(json.dumps(result, ensure_ascii=False, indent=1))

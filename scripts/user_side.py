@@ -60,6 +60,7 @@ CONFIGS = ROOT / "configs"
 TASK = bake.TASK  # SAPLEX_TASK: the folder of the runs on the volume and the tag of the bill
 LOCK = "/root/locks/models.json"
 SINGLE, DIALOGUE = ["1b", "2", "3a"], ["3b"]  # the stages of the two sets of `real`
+HEARD = 200  # replies that `hear_job` writes at once
 
 data = modal.Volume.from_name(commonvoice.NAME)
 runs = bake.runs
@@ -76,6 +77,7 @@ def image(*packages, **env):
         .add_local_file(bake.LOCK, LOCK)
         .add_local_file(CONFIGS / "data" / "timeline.toml", "/root/timeline.toml")
         .add_local_file(CONFIGS / "data" / "user_side.toml", "/root/user_side.toml")
+        .add_local_file(CONFIGS / "eval" / "heldout.json", "/configs/eval/heldout.json")  # the leak check
     )
 
 
@@ -117,13 +119,13 @@ def table(name) -> dict:
 
 
 @app.function(image=codec, **bake.HOST)
-def process_job(run_id: str, deadline: float, sources: list, count: int, seed: int, sample: int) -> dict:
+def process_job(run_id: str, deadline: float, sources: list, count: int, longest: int, seed: int, sample: int) -> dict:
     import soundfile
+    import torch
     from moshi.models import loaders
 
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    volume.claim(out / "attempt-process", runs.commit)
     volume.check_deadline(deadline)
     where = device()
     mimi = loaders.get_mimi(str(volume.snapshot(encode.REPO) / encode.FILE), device=where)
@@ -134,70 +136,67 @@ def process_job(run_id: str, deadline: float, sources: list, count: int, seed: i
         samples, _ = soundfile.read(io.BytesIO(audio), dtype="float32")
         return samples[:, 0], samples[:, 1]
 
-    def codes(waves):
-        return encode.encode_many(mimi, waves, where)
-
-    test, rows, sampled = codes(list(encode.tone())), [], []
-    for folder in ("shards", "heard"):
-        (out / folder).mkdir()
-    for number, source in enumerate(sources):
-        volume.check_deadline(deadline)
-        found = (
-            one
-            for shard in sorted(Path(volume.RUNS_MOUNT, source, "shards").glob("*.tar"))
-            for one in shards.read_shard(shard)
-            if one["meta"].split == "train"
+    def codes(waves):  # a batch that the GPU does not hold is encoded in halves
+        return tts_bakeoff.halving(
+            lambda at, size: encode.encode_many(mimi, waves[at : at + size], where), 0, len(waves)
         )
-        last = len(sampled) + -(-sample // len(sources))  # the sample is spread over the sources
 
-        def made(source=source, found=found, last=last):
-            for one, clips in builds.processed(islice(found, count or None), source, seed, cfg, unpack, flac, codes):
+    test, parts = codes(list(encode.tone())), {}
+    for number, source in sources:  # a part for each source, which a restart of the run skips once it is done
+        volume.check_deadline(deadline)
+
+        def make(numbers, number=number, source=source):
+            found = (
+                one
+                for shard in sorted(Path(volume.RUNS_MOUNT, source, "shards").glob("*.tar"))
+                for one in shards.read_shard(shard)
+                if one["meta"].split == "train"
+            )
+            found = (
+                sorted(found, key=lambda one: one["meta"].frames)[-longest:]
+                if longest
+                else islice(found, count or None)
+            )
+            rows, sampled = [], []
+            for one, clips in builds.processed(found, source, seed, cfg, unpack, flac, codes):
                 meta = one["meta"]
-                rows.append([source, meta.id, meta.split, meta.user_voice, meta.frames, meta.gen["user_side"]])
-                if len(sampled) < last and len(clips[0]) >= encode.RATE // 2:  # the recognizer takes no shorter one
+                rows.append([meta.id, meta.split, meta.user_voice, meta.frames, meta.gen["user_side"]])
+                if len(sampled) < sample and len(clips[0]) >= encode.RATE // 2:  # the recognizer takes no shorter one
+                    name = f"{number:03d}-{len(sampled):02d}"
                     for kind, clip in zip(("plain", "processed"), clips, strict=True):
-                        replay.write_wav(out / "heard" / f"{len(sampled):04d}-{kind}.wav", clip)
-                    sampled.append([source, meta.id, meta.gen["user_side"]])
+                        replay.write_wav(out / "heard" / f"{name}-{kind}.wav", clip)
+                    sampled.append([source, meta.id, meta.gen["user_side"], name])
                 yield one
+            numbers |= {"source": source, "manifest": [row[:3] for row in rows], "frames": [row[3] for row in rows]}
+            numbers |= {"chains": [row[4] for row in rows], "sampled": sampled}
 
-        shard = out / "shards" / f"{number:06d}.tar"
-        shards.write_shard(made(), shard, test)
+        (out / "heard").mkdir(parents=True, exist_ok=True)
+        folder = out / f"{number:03d}"
+        parts[source] = builds.part(folder / "shards" / "000000.tar", folder / "records.json", make, test)
         runs.commit()
-        print(f"{source}: {len(rows)} records after {time.time() - began:.0f} s", flush=True)
-    back = sum(1 for shard in sorted((out / "shards").glob("*.tar")) for _ in shards.read_shard(shard))
-    result = {
-        "run": run_id,
-        "sources": sources,
-        "rows": rows,
-        "manifest": [row[1:4] for row in rows],
-        "sampled": sampled,
-        "back": back,
-        "bytes": sum(shard.stat().st_size for shard in (out / "shards").glob("*.tar")),
-        "seconds": {"job": time.time() - began},
-        "device": where,
-    }
-    (out / "records.json").write_text(json.dumps(result), encoding="utf-8")
-    runs.commit()
-    return result
+        print(f"{source}: {len(parts[source]['frames'])} records after {time.time() - began:.0f} s", flush=True)
+    peak = torch.cuda.max_memory_allocated() if where == "cuda" else 0
+    return {"run": run_id, "parts": parts, "seconds": {"job": time.time() - began}, "device": where, "peak": peak}
 
 
 @app.function(image=ears, **bake.HOST)
 def heard_job(run_id: str, deadline: float) -> dict:
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    volume.claim(out / "attempt-heard", runs.commit)
+    volume.claim(out / f"attempt-heard-{begin()}", runs.commit)
     volume.check_deadline(deadline)
     tts_bakeoff.verify(LOCK, (tts_bakeoff.ASR, tts_bakeoff.ALIGNER))
     asr, _, where = tts_bakeoff.load_ears()
-    sampled = json.loads((out / "records.json").read_text(encoding="utf-8"))["sampled"]
+    parts = sorted(out.glob("*/records.json"))
+    sampled = [row for one in parts for row in json.loads(one.read_text(encoding="utf-8"))["sampled"]]
     texts = {"plain": [], "processed": []}
     for kind, heard in texts.items():
         for at in range(0, len(sampled), 16):
-            clips = [out / "heard" / f"{number:04d}-{kind}.wav" for number in range(at, min(at + 16, len(sampled)))]
+            clips = [out / "heard" / f"{row[3]}-{kind}.wav" for row in sampled[at : at + 16]]
             found = asr.transcribe(audio=[(replay.read_wav(clip), tts.RATE) for clip in clips], language=tts.LANGUAGE)
             heard += [normalize(to_kana(numerals(one.text))) for one in found]
     pairs = list(zip(texts["plain"], texts["processed"], strict=True))
-    rows = [[*one, cer([pair])["distance"], len(pair[0])] for one, pair in zip(sampled, pairs, strict=True)]
+    rows = [[*one[:3], cer([pair])["distance"], len(pair[0])] for one, pair in zip(sampled, pairs, strict=True)]
     result = {"run": run_id, "rows": rows, "seconds": {"job": time.time() - began}} | where
     (out / "heard.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
     runs.commit()
@@ -299,6 +298,31 @@ def reply_job(run_id: str, deadline: float, persona: str, code: str, clips: str,
     return textgen.run(out, runs.commit, deadline, LOCK, persona, code, 0, 0, False, said=said)
 
 
+@app.function(image=ears, **bake.HOST)
+def hear_job(run_id: str, attempt: str, deadline: float, clips: list, batch: int) -> dict:
+    """`saplex.cloud.tts_bakeoff.recognize` in parts of HEARD clips: a part is written when done, and a later
+    attempt of the run skips it."""
+    began = time.time()
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    volume.claim(out / f"attempt-hear-{attempt}", runs.commit)
+    volume.check_deadline(deadline)
+    tts_bakeoff.verify(LOCK, (tts_bakeoff.ASR, tts_bakeoff.ALIGNER))
+    asr, aligner, where = tts_bakeoff.load_ears()
+    rows = []
+    for at in range(0, len(clips), HEARD):
+        done = out / "recognition" / f"{at // HEARD:04d}.json"
+        if not done.exists():
+            part = tts_bakeoff.recognize(out, deadline, asr, aligner, clips[at : at + HEARD], batch, replay.read_wav)
+            done.parent.mkdir(exist_ok=True)
+            done.write_text(json.dumps(part, ensure_ascii=False), encoding="utf-8")
+            runs.commit()
+        rows += json.loads(done.read_text(encoding="utf-8"))
+    result = {"run": run_id, "seconds": {"job": time.time() - began}, "rows": rows} | where
+    (out / "recognition.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    runs.commit()
+    return result
+
+
 @app.function(image=codec, **PRIVATE)
 def real_job(
     run_id: str,
@@ -313,8 +337,6 @@ def real_job(
     times: int,
     seed: int,
 ) -> dict:
-    import numpy as np
-
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / f"attempt-real-{attempt}", runs.commit)
@@ -342,48 +364,104 @@ def real_job(
     sets = {"": ([[number] for number in usable], SINGLE)}
     sets["-3b"] = (rules.dialogues(by_voice, seed, builds.SIZES, times), DIALOGUE)
     for suffix, (groups, stage) in sets.items():
-        volume.check_deadline(deadline)
-        made, dropped, kept = builds.real(
-            groups,
-            scripts,
-            clips,
-            agent,
-            found,
-            heard,
-            seen,
-            read,
-            table("timeline"),
-            table("user_side")["real"],
-            Spec.from_first_id(),
-            stream,
-            flac,
-            gen,
-            japanese.vocabulary(),
-            stage,
-        )
-        folder = Path(f"{out}{suffix}")
-        (folder / "shards").mkdir(parents=True, exist_ok=True)
-        shards.write_shard(made, folder / "shards" / "000000.tar", test)
-        back = list(shards.read_shard(folder / "shards" / "000000.tar"))
-        same = [
-            one["meta"] == two["meta"] and all(np.array_equal(one[name], two[name]) for name in shards.ARRAYS)
-            for one, two in zip(made, back, strict=True)
-        ]
-        metas = [one["meta"] for one in made]
-        results[f"{run_id}{suffix}"] = {
-            "groups": len(groups),
-            "dropped": dropped,
-            "kept": kept,
-            "manifest": [[meta.id, meta.split, meta.user_voice] for meta in metas],
-            "rights": sorted({meta.rights_id for meta in metas}),
-            "chains": {meta.id: meta.gen["user_side"] for meta in metas},
-            "frames": [meta.frames for meta in metas],
-            "same": sum(same),
-            "bytes": (folder / "shards" / "000000.tar").stat().st_size,
-        }
-        (folder / "records.json").write_text(json.dumps(results[f"{run_id}{suffix}"]), encoding="utf-8")
-        runs.commit()
+        folder, done = Path(f"{builds.RECORDS}/{run_id}{suffix}"), []
+        for at in range(0, len(groups), builds.PART):  # parts of PART records: a restart skips the finished ones
+            volume.check_deadline(deadline)
+
+            def make(numbers, chunk=groups[at : at + builds.PART], at=at, stage=stage):
+                made, dropped, kept = builds.real(
+                    chunk,
+                    scripts,
+                    clips,
+                    agent,
+                    found,
+                    heard,
+                    seen,
+                    read,
+                    table("timeline"),
+                    table("user_side")["real"],
+                    Spec.from_first_id(),
+                    stream,
+                    flac,
+                    gen,
+                    japanese.vocabulary(),
+                    stage,
+                    at,
+                )
+                metas = [one["meta"] for one in made]
+                numbers |= {"groups": len(chunk), "dropped": dropped, "kept": kept, "frames": [m.frames for m in metas]}
+                numbers |= {
+                    "manifest": [[m.id, m.split, m.user_voice] for m in metas],
+                    "rights": [m.rights_id for m in metas],
+                }
+                numbers |= {"chains": {meta.id: meta.gen["user_side"] for meta in metas}}
+                yield from made
+
+            shard = folder / "shards" / f"{at // builds.PART:06d}.tar"
+            done.append(builds.part(shard, shard.with_suffix(".json"), make, test))
+            data.commit()
+        if not done:  # no group: no set
+            continue
+        merged = {key: [item for one in done for item in one[key]] for key in ("kept", "frames", "manifest")}
+        merged |= {key: sum(one[key] for one in done) for key in ("groups", "back")}
+        merged |= {key: {k: v for one in done for k, v in one[key].items()} for key in ("dropped", "chains")}
+        merged |= {"rights": sorted({r for one in done for r in one["rights"]})}
+        merged["bytes"] = sum(shard.stat().st_size for shard in (folder / "shards").glob("*.tar"))
+        (folder / "records.json").write_text(json.dumps(merged), encoding="utf-8")
+        data.commit()
+        results[f"{run_id}{suffix}"] = merged
     return {"sets": results, "exchanges": len(usable), "seconds": {"job": time.time() - began}, "device": where}
+
+
+@app.function(image=codec, **(PRIVATE | {"cpu": bake.CPU, "memory": 1024 * bake.CPU[1], "timeout": 3600}))
+def audio_job(folders: list, every: int) -> dict:
+    """For each of `folders` (on the volume of the runs, or below /data): its training records, and of every
+    `every`-th of them what `saplex.cloud.user_side.kept_audio` finds, as counts."""
+    import soundfile
+
+    def unpack(audio):
+        samples, rate = soundfile.read(io.BytesIO(audio), dtype="float32", always_2d=True)
+        return rate, samples
+
+    found = {}
+    for folder in folders:
+        counts = {"records": 0, "audio": 0, "read": 0, "rate": 0, "length": 0, "user": 0}
+        for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar")):
+            for one in shards.read_shard(shard):
+                counts["records"] += 1
+                counts["audio"] += bool(one["audio"])
+                if counts["records"] % every == 1 or every == 1:
+                    kept = builds.kept_audio(one, unpack)
+                    counts["read"] += 1
+                    counts |= {key: counts[key] + kept[key] for key in ("rate", "length", "user")}
+        found[folder] = counts
+    return found
+
+
+@app.function(image=codec, **(PRIVATE | {"cpu": bake.CPU, "memory": 1024 * bake.CPU[1], "timeout": 1800}))
+def clean_job(sets: list, uses: str) -> dict:
+    """For each `[set, reply run]` of single turns, the set `<set>-train` below RECORDS without the records whose
+    clip the build of `uses` (`uses.json` of an M7-B4 build, on the volume of the runs) put in its split `dev`."""
+    rows = json.loads(Path(volume.RUNS_MOUNT, uses).read_text(encoding="utf-8"))
+    found = {}
+    for name, reply in sets:
+        said = json.loads(Path(volume.RUNS_MOUNT, TASK, reply, "said.json").read_text(encoding="utf-8"))
+        root = f"{builds.ROOT}/{said['clips']}"
+        held = {row["file"] for row in rows if row["split"] == "dev" and row["root"] == root}
+        stored = json.loads(Path(root, "clips.json").read_text(encoding="utf-8"))
+        source, out = Path(builds.RECORDS, name), Path(builds.RECORDS, f"{name}-train")
+        made = json.loads((source / "records.json").read_text(encoding="utf-8"))
+        ids = builds.held_records(made["manifest"], stored, said["first"], held)
+        (out / "shards").mkdir(parents=True, exist_ok=True)
+        for shard in sorted((source / "shards").glob("*.tar")):
+            shards.without(shard, out / "shards" / shard.name, ids)
+        kept = [k for k, row in enumerate(made["manifest"]) if row[0] not in ids]
+        made |= {key: [made[key][k] for k in kept] for key in ("manifest", "frames")} | {"held out": len(ids)}
+        (out / "records.json").write_text(json.dumps(made), encoding="utf-8")
+        data.commit()
+        back = sum(1 for shard in sorted((out / "shards").glob("*.tar")) for _ in shards.read_shard(shard))
+        found[name] = {"records": len(made["manifest"]) + len(ids), "held out": len(ids), "read back": back}
+    return found
 
 
 def begin() -> str:
@@ -411,19 +489,51 @@ def summary(rows) -> dict:
 
 
 @app.local_entrypoint()
-def process(data: str, count: int = 0, seed: int = 0, sample: int = 40, gpu: str = "L4", minutes: int = 30):
-    run, deadline = begin(), time.time() + 60 * minutes
-    options, usd = bake.host(gpu, 60 * minutes)
-    print(f"run {run}: at most ${60 * minutes * usd:.2f} at list price")
-    made = process_job.with_options(**options).spawn(run, deadline, data.split(","), count, seed, sample).get()
-    hours = encode.SAMPLES * sum(row[4] for row in made["rows"]) / encode.RATE / 3600
-    seconds = made["seconds"]["job"]
-    print(
-        f"Run `{run}` on `{made['device']}`: {len(made['rows'])} records ({made['back']} read back), {hours:.2f} h "
-        f"of audio, {made['bytes'] / 1e6:.0f} MB, {seconds:.0f} s, ${seconds * usd:.2f}: "
-        f"${seconds * usd / hours:.3f} an hour of audio, ${seconds * usd / len(made['rows']):.5f} a record"
+def process(
+    data: str = "",
+    kind: str = "",
+    run: str = "",
+    jobs: int = 1,
+    count: int = 0,
+    longest: int = 0,
+    seed: int = 0,
+    sample: int = 2,
+    gpu: str = "L4",
+    minutes: int = 30,
+):
+    sources = (
+        data.split(",")
+        if data
+        else tomllib.loads((CONFIGS / "data" / "user_side.toml").read_text("utf-8"))["sets"][kind]
     )
-    if made["sampled"]:
+    run, deadline = run or begin(), time.time() + 60 * minutes
+    options, usd = bake.host(gpu, 60 * minutes)
+    numbered = list(enumerate(sources))
+    print(f"run {run}: {len(sources)} sources in {jobs} jobs, at most ${jobs * 60 * minutes * usd:.2f} at list price")
+    calls = [
+        process_job.with_options(**options).spawn(run, deadline, numbered[k::jobs], count, longest, seed, sample)
+        for k in range(jobs)
+    ]
+    made, failed = [], 0
+    for call in calls:  # a job that fails leaves the parts it finished: `--run` starts the others again
+        try:
+            made.append(call.get())
+        except Exception as error:
+            failed += 1
+            print(f"a job failed: {error!r}")
+    parts = [one for job in made for one in job["parts"].values()]
+    frames = [n for one in parts for n in one["frames"]]
+    hours = encode.SAMPLES * sum(frames) / encode.RATE / 3600
+    seconds = sum(job["seconds"]["job"] for job in made)
+    peak = max((job["peak"] for job in made), default=0) / 2**30
+    print(
+        f"Run `{run}`: {len(parts)} of {len(sources)} parts, {len(frames)} records "
+        f"({sum(one['back'] for one in parts)} read back), {hours:.2f} h of audio, {seconds:.0f} s, "
+        f"${seconds * usd:.2f}, {peak:.1f} GiB of the GPU at most"
+    )
+    if hours:
+        print(f"${seconds * usd / hours:.3f} an hour of audio, ${seconds * usd / len(frames):.5f} a record")
+    if sample and not failed:
         heard = heard_job.with_options(**options).spawn(run, deadline).get()
         print(f"heard in {heard['seconds']['job']:.0f} s, ${heard['seconds']['job'] * usd:.2f}:")
         print(json.dumps(summary(heard["rows"]), indent=1))
@@ -464,7 +574,9 @@ def reply(clips: str, first: int = 0, count: int = 10_000, minutes: int = 20):
 
 
 @app.local_entrypoint()
-def real(scripts: str, times: int = 1, seed: int = 0, gpu: str = "L4", batch: int = 16, minutes: int = 30):
+def real(
+    scripts: str, times: int = 1, seed: int = 0, gpu: str = "L4", batch: int = 16, minutes: int = 30, run: str = ""
+):
     begin()
     said = json.loads(Path(scripts, "said.json").read_text(encoding="utf-8"))
     who = next(iter(voices.load(CONFIGS / "voices.jsonl").values()))
@@ -473,14 +585,21 @@ def real(scripts: str, times: int = 1, seed: int = 0, gpu: str = "L4", batch: in
     replies = [row for row in rows if row["role"] == "agent"]
     started = time.time()
     cells = [voice_bank.cell("line", agent, 1, replies)]
-    clips, heard, usd = bake.both(rows, [agent], cells, gpu, batch, minutes)
-    run, last = clips["run"], started + 60 * minutes
+    options, usd = bake.host(gpu, 60 * minutes)
+    run, last = run or begin(), started + 60 * minutes
+    print(f"run {run}: {len(replies)} replies, at most ${60 * minutes * usd:.2f} a job at list price")
+    # Each job goes on from what an earlier start of the run (`--run`) wrote. The synthesis stops after four
+    # fifths of the time, and the clips it made are heard.
+    clips = bake.synthesize_job.with_options(**options).spawn(run, started + 48 * minutes, [agent], cells, batch)
+    clips = clips.get()
+    asked = tts_bakeoff.asked(rows, clips["clips"])
+    heard = bake.patient(lambda attempt: hear_job.with_options(**options).spawn(run, attempt, last, asked, batch))
     passed = [
         clip
         for clip in tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"])
         if clip["cell"] == "line" and clip["passes"]
     ]
-    second = bake.again(replies, passed, run, gpu, batch, last)
+    second = bake.left(run, "alignment") or bake.again(replies, passed, run, gpu, batch, last)
     found = {clip["row"]: clip | {"file": f"{run}/{clip['file']}"} for clip in passed}
     words = {f"{run}/{row['file']}": row["words"] for row in heard["rows"]}
     spans = {f"{run}/{row['file']}": row["spans"] for row in second["rows"]}
@@ -493,19 +612,67 @@ def real(scripts: str, times: int = 1, seed: int = 0, gpu: str = "L4", batch: in
     print(f"{made['exchanges']} exchanges; {seconds:.0f} s for the four jobs, ${seconds * usd:.2f} at list price.")
     for name, one in made["sets"].items():
         hours = encode.SAMPLES * sum(one["frames"]) / encode.RATE / 3600
-        print(f"{name}: {len(one['frames'])} records of {one['groups']} ({one['same']} read back), {hours:.2f} h")
+        print(f"{name}: {len(one['frames'])} records of {one['groups']} ({one['back']} read back), {hours:.2f} h")
         print(f"  dropped {one['dropped']}, rights {one['rights']}, {one['bytes'] / 1e6:.0f} MB")
 
 
-@app.local_entrypoint()
-def mix(real: str, processed: str, plain: str, seed: int = 0, size: int = 0):
-    def trained(folder) -> int:
-        manifest = json.loads(b"".join(runs.read_file(f"{folder}/records.json")))["manifest"]
-        return sum(split == "train" for _, split, _ in manifest)
+def trained(store, folder) -> tuple[int, float]:
+    """The training records of the folder `folder` of a volume and their hours, by its `records.json`."""
+    found = json.loads(b"".join(store.read_file(f"{folder}/records.json")))
+    frames = [
+        count for (_, split, _), count in zip(found["manifest"], found["frames"], strict=True) if split == "train"
+    ]
+    return len(frames), encode.SAMPLES * sum(frames) / encode.RATE / 3600
 
-    named = {"real": real, "processed": processed, "plain": plain}
-    pools = {name: {folder: trained(folder) for folder in folders.split(",")} for name, folders in named.items()}
-    shares = tomllib.loads((CONFIGS / "data" / "user_side.toml").read_text(encoding="utf-8"))["mix"]
-    folders, read = rules.mix(pools, shares, seed, size or None)
-    print(",".join(folders))
-    print(json.dumps({name: round(share, 3) for name, share in read.items()}))
+
+@app.local_entrypoint()
+def manifest(processed: str, real: str, seed: int = 0, out: str = str(CONFIGS / "data" / "user_side_mix.json")):
+    """`processed`: `<kind>=<run>,...`, the runs of `process`; `real`: `<kind>=<set>+<set>,...`, the sets of
+    `real` (a run id, `-3b` for its dialogues) below `saplex.cloud.user_side.RECORDS`."""
+    tables = tomllib.loads((CONFIGS / "data" / "user_side.toml").read_text(encoding="utf-8"))
+    kinds = {
+        kind: {"plain": {folder: trained(runs, folder) for folder in found}} for kind, found in tables["sets"].items()
+    }
+    for kind, run in (one.split("=") for one in processed.split(",")):
+        parts = sorted(entry.path for entry in runs.listdir(f"{TASK}/{run}") if entry.path.rsplit("/", 1)[-1].isdigit())
+        kinds[kind]["processed"] = {folder: trained(runs, folder) for folder in parts}
+    on_data = builds.RECORDS.removeprefix(f"{commonvoice.MOUNT}/")
+    for kind, sets in (one.split("=") for one in filter(None, real.split(","))):
+        found = {f"{builds.RECORDS}/{name}": trained(data, f"{on_data}/{name}") for name in sets.split("+")}
+        kinds[kind]["real"] = found
+    kinds = {
+        kind: {pool: {f: one for f, one in folders.items() if one[0]} for pool, folders in pools.items()}
+        for kind, pools in kinds.items()
+    }
+    made = {"seed": seed, "shares": tables["mix"], "stages": rules.stages(kinds, tables["mix"], seed)}
+    made["pools"] = {
+        kind: {
+            pool: {
+                "folders": len(f),
+                "records": sum(n for n, _ in f.values()),
+                "hours": round(sum(h for _, h in f.values()), 2),
+            }
+            for pool, f in pools.items()
+        }
+        for kind, pools in kinds.items()
+    }
+    Path(out).write_text(json.dumps(made, indent=1) + "\n", encoding="utf-8")
+    print(json.dumps(made["pools"], indent=1))
+    print(json.dumps({stage: one["read"] for stage, one in made["stages"].items()}, indent=1))
+
+
+@app.local_entrypoint()
+def audio(folders: str = "", manifest: str = "", every: int = 10):
+    """Whether the records keep the user's audio: `folders`, or every folder of the stages of `manifest`."""
+    named = folders.split(",") if folders else []
+    if manifest:
+        stages = json.loads(Path(manifest).read_text(encoding="utf-8"))["stages"]
+        named += sorted({folder for one in stages.values() for folder in one["data"].split(",")} - set(named))
+    found = audio_job.spawn(named, every).get()
+    print(json.dumps(found, indent=1))
+
+
+@app.local_entrypoint()
+def clean(sets: str, uses: str):
+    """`sets`: `<set>=<reply run>,...`, sets of single turns of `real` and the runs of their replies."""
+    print(json.dumps(clean_job.remote([one.split("=") for one in sets.split(",")], uses), indent=1))

@@ -101,7 +101,7 @@ from saplex.cloud import commonvoice, japanese, jchat, read_windows, reazon, vol
 from saplex.cloud.ear import MARGIN, clip, gap, pairs
 from saplex.datagen import encode, fresh, heldout
 from saplex.datagen.shards import read_shard
-from saplex.datagen.user_side import label, refuse
+from saplex.datagen.user_side import label, refuse, stage_data
 from saplex.eval import sets as eval_sets
 from saplex.stream import IGNORE, Spec
 from saplex.text.cer import cer
@@ -1977,6 +1977,7 @@ def train(
     dev: str = "",
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    data = stage_data(data)  # `<manifest>.json:<stage>`: the folders of the stage in a manifest of the user side
     settings = tomllib.loads((ROOT / "configs" / "stages" / f"{stage}.toml").read_text(encoding="utf-8"))
     # The first: over the second for the streaming ear; before it, so that what it lacks is scaled once.
     for one in (settings.get("student", {}), settings):

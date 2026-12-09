@@ -1,5 +1,6 @@
 """Tests of `saplex.cloud.paper` with stand-ins for the child process, the volume and the engine. CPU only."""
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -168,8 +169,42 @@ def test_the_child_packs_with_the_system_turn_as_the_prompt(monkeypatch, capsys)
     packed = []
     monkeypatch.setattr("saplex.serve.engines.paper_ja.pack", lambda **args: packed.append(args) or {"a": "0f"})
     paper.main("pack", {"folder": "/runs/x", "persona": "サプです。"})
-    assert packed == [{"folder": "/runs/x", "prompt": "<|im_start|>system\nサプです。<|im_end|>\n"}]
+    prompt = "<|im_start|>system\nサプです。<|im_end|>\n"
+    assert packed == [{"folder": "/runs/x", "prompt": prompt, "ear": paper.student}]
     assert capsys.readouterr().out == paper.MARK + '{"a": "0f"}\n'
+
+
+def test_the_ear_that_a_pack_is_folded_into_is_the_thinkers_encoder_made_the_student_of_the_runs(monkeypatch):
+    made = []
+    monkeypatch.setitem(sys.modules, "saplex.cloud.ear", types.SimpleNamespace(tower=lambda: "the encoder"))
+    adopt = lambda encoder, file: made.append((encoder, str(file)))  # noqa: E731
+    monkeypatch.setitem(
+        sys.modules, "saplex.train.ear_train", types.SimpleNamespace(adopt=adopt, BASE="M7-B5/run/a.pt")
+    )
+    monkeypatch.setattr("saplex.cloud.ear", sys.modules["saplex.cloud.ear"], raising=False)
+    monkeypatch.setattr("saplex.train.ear_train", sys.modules["saplex.train.ear_train"], raising=False)
+    assert paper.student() == "the encoder" and made == [("the encoder", "/runs/M7-B5/run/a.pt")]
+
+
+@pytest.mark.upstream  # with the authors' loader of profiles, and yaml
+def test_a_measured_pack_is_served_by_the_live_profile_with_its_thinker_and_the_md5_of_its_file(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(Path(__file__).parents[2] / "third_party" / "awaken" / "src")
+    yaml = pytest.importorskip("yaml")
+    from duplexaudio.serving.realtime.profile import load_profile
+
+    file = tmp_path / "pack" / "checkpoints" / "thinker" / "model.pt"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"the thinker of a pack")
+    (tmp_path / "run").mkdir()
+    found = paper.profile(tmp_path / "pack", tmp_path / "run")
+    assert found == tmp_path / "run" / "profile.yaml"
+    live, made = (yaml.safe_load(path.read_text(encoding="utf-8")) for path in (replay.LIVE, found))
+    assert made["thinker"].pop("ckpt") == str(file) and live["thinker"].pop("ckpt") != str(file)
+    assert made["thinker"].pop("ckpt_md5") == hashlib.md5(b"the thinker of a pack").hexdigest()
+    del live["thinker"]["ckpt_md5"]
+    assert made == live  # the room tone, the talker, the decoding and the cap of the profile that is served
+    loaded = load_profile(found)  # the authors' loader takes it: every key, every type
+    assert loaded.thinker.ckpt == str(file) and loaded.frontend == load_profile(replay.LIVE).frontend
 
 
 def test_the_child_profiles_the_step(monkeypatch):

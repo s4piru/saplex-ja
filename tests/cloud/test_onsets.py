@@ -1,5 +1,6 @@
 """The second hearing of the replies and the comparison of the two timings."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -51,6 +52,28 @@ def test_second_times_the_reading_in_hiragana_and_finds_the_characters_of_the_to
         onsets.second(tmp_path, 0, aligner, TOK, clips, 2, lambda path: [0.0])
     with pytest.raises(RuntimeError, match="spell '一人で', not '一人で行く。'"):
         onsets.second(tmp_path, 2e9, aligner, TOK, [clips[0] | {"ids": [1, 2]}], 2, lambda path: [0.0])
+
+
+def test_second_hears_a_batch_that_the_gpu_does_not_hold_in_halves(tmp_path, monkeypatch):
+    class Full(Exception):
+        pass
+
+    cuda = SimpleNamespace(empty_cache=lambda: None)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda, OutOfMemoryError=Full))
+    aligner = Aligner()
+    align = aligner.align
+
+    def small(audio, text, language):  # more than one clip does not fit
+        if len(audio) > 1:
+            raise Full
+        return align(audio, text, language)
+
+    aligner.align = small
+    clips = [REPLY | {"file": f"line/a000/{k}.wav"} for k in range(3)]
+    rows = onsets.second(tmp_path, 2e9, aligner, TOK, clips, 4, lambda path: [0.0])
+    assert [row["file"] for row in rows] == [clip["file"] for clip in clips] and [n for n, _ in aligner.calls] == [
+        1
+    ] * 3
 
 
 def test_timings_and_render_compare_the_two_hearings_of_the_replies_that_pass(tmp_path):

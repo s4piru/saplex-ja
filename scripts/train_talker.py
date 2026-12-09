@@ -36,7 +36,7 @@ from pathlib import Path
 
 import modal
 
-from saplex.cloud import format_diag, japanese, onsets, tts_bakeoff, volume
+from saplex.cloud import commonvoice, format_diag, japanese, onsets, tts_bakeoff, volume
 from saplex.datagen import encode, readings, rights, voices
 from saplex.datagen.schema import Utterance
 from saplex.datagen.shards import read_shard, write_shard
@@ -208,7 +208,10 @@ def decoder(path):
 
 def talker_records(sets, forbidden) -> list[list[dict]]:
     """The records, without their audio, of the shards of each run of `sets`; ValueError, before anything else is
-    done, if one has a rights row of `forbidden` (the recording of a real person's voice: `saplex.datagen.rights`)."""
+    done, if one has a rights row of `forbidden` (the recording of a real person's voice: `saplex.datagen.rights`)
+    or a set lies on the private data volume, where the records of recorded voices are (`saplex.cloud.user_side`)."""
+    if private := [source for source in sets if Path(volume.RUNS_MOUNT, source).is_relative_to(commonvoice.MOUNT)]:
+        raise ValueError(f"{', '.join(private)}: records of recorded voices must not train the talker")
     found = [
         [
             one | {"audio": None}
