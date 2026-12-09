@@ -15,8 +15,7 @@ billed under the tag M7-C1: $3.24 (seven jobs). Settings: spec 04, "Stage C of p
 | 3b (student) | `20261209T231421Z` | 94.0 / 77.5 / 87.6 | 4.02 / 8.05 | 8 / 2 | 0.000 (the model is the pack) |
 
 - The limit of `fits` is 0.8 of the GPU (112 GiB); no update was left out. A job loads in 138 to 285 s.
-- Seconds are of the update alone (`drawn`; 4a and 4b: the log); with the making of the batches an update takes
-  0.64 s in 2, 4.03 s in 3b and 5.64 s in the student's 3b. An update of 1b in 3b has six micro-batches.
+- Seconds: the update alone (4a, 4b: the log); with its batches 0.64 s in 2, 4.03 s in 3b, 5.64 s in the student's 3b.
 - With seed 1, steps 3 and 8 of the first ten are updates of 1b; of every 1,000 updates exactly 150 are (tested).
 - The KL of 3a and 3b is what ten updates before moved the answers; a run from the pack stops above 1e-4.
 - The student's run left out 48 windows of the read-out with a recording of a dev question. A first student run
