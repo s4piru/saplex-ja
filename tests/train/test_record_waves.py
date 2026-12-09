@@ -104,6 +104,18 @@ def test_one_stream_hears_the_wave_up_to_the_se_frame(script, sounds):  # noqa: 
     assert np.array_equal(asked["wave"], made["wave"]) and asked["ids"].tolist() == [*HEAD, *[0] * se, *TAIL]
 
 
+def test_the_longest_micro_batch_is_of_the_longest_examples_of_the_stage(script):  # noqa: F811
+    records = [record(index) for index in range(3)]
+    first = int(np.argmin([one["label"].index(SPEC.ss) for one in records]))
+    for name in ("fed", "label"):  # the turn that ends first gets the most frames, all behind its SS
+        records[first][name] += [SPEC.pad] * 30
+    records[first]["meta"].frames += 30
+    assert script.longest("3a", records)[0] == first and script.longest("3b", records)[0] == first
+    sizes = [len(thinker_data.single_turn(one, HEAD, TAIL, SPEC, END)["ids"]) for one in records]
+    assert script.longest("2", records) == sorted(range(3), key=lambda at: -sizes[at])
+    assert script.longest("2", records)[-1] == first and len(set(sizes)) == 3
+
+
 def test_the_mimi_ear_reads_two_channels_as_before():
     tiny, batch = model(), thinker_data.batch([duplex_data.two_channel(record(i), HEAD, SPEC) for i in (0, 1)], PAD)
     tokens = tiny.embed(torch.as_tensor(batch["ids"])).float()

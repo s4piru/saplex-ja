@@ -567,6 +567,18 @@ def timed(model, example, count, size, tokens=None, read=None) -> dict:
     return result
 
 
+def longest(stage, records) -> list:
+    """The indices of `records` by the length of their example of stage `stage`, the longest first: by their
+    frames, and in stage 2, whose example ends at the SS of the turn, by the frame of that SS."""
+
+    def size(one):
+        if stage != "2":
+            return one["meta"].frames
+        return list(one["label"]).index(SPEC.ss, list(one["fed"]).index(SPEC.se))
+
+    return sorted(range(len(records)), key=lambda at: -size(records[at]))
+
+
 def fits(model, stage, made, worst) -> int:
     """The bytes of the memory of the GPU that the longest micro-batch of a run needs: the examples `worst` of
     `made` (see `staged`) with the backward pass of stage `stage`, and the state of AdamW over what the stage
@@ -857,7 +869,7 @@ def train_job(
         windows = [folder for found in windows.values() for folder in found]
     taught = window_folders(where) if stage == "1b" else None
     if student and records:  # the longest micro-batch of the records first (`fits`)
-        settings["worst"] = sorted(range(len(records)), key=lambda i: -records[i]["meta"].frames)[: settings["batch"]]
+        settings["worst"] = longest(stage, records)[: settings["batch"]]
     made = staged(stage, records, windows, tok, persona, settings, state, taught, student)
     worst = {"worst": fits(model, stage, made, settings["worst"])} if settings.get("worst") else {}
     loaded_at = time.time()

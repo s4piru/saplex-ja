@@ -191,8 +191,9 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   stage 2 and its reference hear it up to the SE frame, `cropped` keeps the samples of the frames kept,
   `quiet_outside` puts zeros outside the question; `duplex_loss.inputs` reads it through `thinker_loss.user`.
   The ear is frozen from stage 2 on (the table `[student.rates]` of 3b, 4a and 4b leaves it out), and `train`
-  first puts the micro-batch of the records with the most frames through the backward pass (`fits`). `hear
-  --data` writes the new ear's text of each clip with the prompt of the model card (`listen`).
+  first puts the micro-batch of the longest examples through the backward pass (`fits`): the records with the
+  most frames, in stage 2 those with the latest SS. `hear --data` writes the new ear's text of each clip with
+  the prompt of the model card (`listen`).
 - `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches; the thinker's own ear is read with the LoRA switched
   off (`lora.without`), so it is the frozen thinker whatever `--start` is. In
   `answer` the thinker itself says whether two answers say the same thing, and the audio of the next question
