@@ -13,8 +13,9 @@ count against the monthly cap of $840, which still holds for work outside the pl
 $671.38). Its jobs carry the tag of a task `M7-*`, and this line is the sum of the bill over those tags
 (`modal billing report --tag-names task`), updated with every row of an M7 task below.
 
-**Plan v2: spent so far $15.98 of $800, left $784.02** (read 2026-12-09 08:10Z; by tag: M7-A1 3.26, M7-A2 3.20,
-M7-A3 0.79, M7-A4 1.14, M7-A5 4.77, M7-A7 0.38, M7-A9 0.15, M7-B1 2.29; tasks still running are billed further).
+**Plan v2: spent so far $150.28 of $800, left $649.72** (read 2026-12-09 11:58Z; by tag: M7-A1 4.83, M7-A2 63.97,
+M7-A3 0.79, M7-A4 1.14, M7-A5 4.77, M7-A7 0.77, M7-A9 0.15, M7-B1 14.26, M7-B2 43.29, M7-B4 16.32; tasks still
+running are billed further). The four baseline runs of M7-A2 cost $60.8; the J-CHAT build of M7-B1 $14.3.
 
 ## Rows by task
 
