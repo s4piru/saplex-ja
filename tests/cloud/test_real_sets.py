@@ -314,3 +314,64 @@ def test_a_stored_set_is_read_back_with_its_wrong_and_its_too_short_clips(tmp_pa
         out.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
         out.writeframes(bytes(2 * 1600))
     assert real_sets.stored(folder) == {"items": 3, "clips": 3, "wrong": 2, "fast": 1}
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "日本語の誤りを指摘する",  # 日本 inside a word
+        "万年筆",  # a numeral inside a word
+        "十分理由のある",  # 十分 is enough
+        "二度と会い得ない",
+        "私の名前は鈴木詩万です",  # a given name that the dictionary does not have
+        "千葉県には東京ディズニーリゾートなどの観光地があります",  # a second name in katakana
+        "ピットマンはニュージャージー州の自治区形式で管理されている。",
+    ],
+)
+def test_a_detail_in_doubt_is_kept_only_when_the_details_need_not_be_sure(sentence):
+    assert real_sets.details(sentence) != [] and real_sets.details(sentence, True) == []
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    ["千葉県に住んでいます。", "大野さん、警戒していますね。", "日本全体は温帯に属する", "気温が二度下がった。"]
+    + ["九時十分に出発します。", "りんごを七個買いました。"],
+)
+def test_a_sure_detail_is_the_same_either_way(sentence):
+    assert real_sets.details(sentence, True) == real_sets.details(sentence) != []
+
+
+def test_a_fact_item_takes_no_detail_in_doubt():
+    picked = real_sets.chosen([rows("a", ["日本語の誤りを指摘する", "大阪は遠い。"])], talks=0, facts=5, clips=0)
+    assert [row["sentence"] for _, row, _ in picked["facts"]] == ["大阪は遠い。"]
+
+
+QUESTIONS = {kind: [f"{kind}{k}は何でしたか。" for k in range(3)] for kind in real_sets.KINDS}
+
+
+def fact_index(name, sentences):
+    """A stored fact set of `sentences` (text, distance), each checked for its first detail."""
+    items = []
+    for k, (text, far) in enumerate(sentences):
+        detail, item = real_sets.details(text)[0], f"{name}-{k:03d}"
+        question = QUESTIONS[detail["type"]][k % 3]
+        said = [(text + question, "fact")] if far == "same" else [(text, "fact"), (question, "question")]
+        clips = [{"file": f"clips/{item}-{n}.wav", "text": one, "role": role} for n, (one, role) in enumerate(said)]
+        check = {"turn": len(clips) - 1, **detail, "distance": far}
+        items.append({"id": item, "voice": f"cv-d{k:03d}", "clips": clips, "checks": [check]})
+    return {"name": name, "kind": "facts", "group": "common-voice", "split": "dev", "variant": "plain", "items": items}
+
+
+FACTS = [("日本語の誤りを指摘する", "same"), ("集合は五時です。", "next"), ("大阪は遠い。", "same")]
+
+
+def test_a_stored_fact_set_is_pruned_of_the_items_in_doubt_and_keeps_its_ids():
+    index = fact_index("facts-common-voice-dev", FACTS)
+    kept = real_sets.pruned(index, QUESTIONS)
+    assert [item["id"] for item in kept["items"]] == ["facts-common-voice-dev-001", "facts-common-voice-dev-002"]
+    assert kept["items"] == index["items"][1:] and kept["name"] == index["name"]
+
+
+def test_a_sentence_with_a_reading_in_brackets_is_not_taken():
+    assert not real_sets.fits("宿は鎌倉でも辺鄙（へんぴ）な方角にあった。", 5000)
+    assert real_sets.fits("宿は鎌倉でも辺鄙な方角にあった。", 5000)

@@ -116,10 +116,10 @@ def filled(folder, found) -> dict:
 
 
 def arabic(run) -> str:
-    """The number that the run of kanji numerals `run` writes, in digits: 二十 is 20, 三百 300, 一万二千 12000, and
-    a run without a unit, as 二〇二四, is read digit by digit."""
+    """The number that the run of numerals `run` writes, in digits: 二十 is 20, 三百 300, 一万二千 12000, 100万
+    1000000, and a run without a unit, as 二〇二四 or 2024, is read digit by digit."""
     if not any(char in UNITS or char == "万" for char in run):
-        return "".join(str(DIGITS[char]) for char in run)
+        return "".join(str(DIGITS.get(char, char)) for char in run)
     total = section = digit = 0
     for char in run:
         if char in UNITS:
@@ -127,22 +127,31 @@ def arabic(run) -> str:
             digit = 0
         elif char == "万":
             total, section, digit = total + (section + digit or 1) * 10000, 0, 0
+        elif char in "0123456789":
+            digit = 10 * digit + int(char)
         else:
             digit = DIGITS[char]
     return str(total + section + digit)
 
 
 def numbers(text) -> str:
-    """`text` as `saplex.text.canon.fold` spells it, with every run of kanji numerals in digits (`arabic`), so that
-    五時半, 5時半 and ５時半 are one spelling."""
-    return re.sub(f"[{''.join(DIGITS)}十百千万]+", lambda found: arabic(found.group()), canon.fold(text))
+    """`text` as `saplex.text.canon.fold` spells it, without the commas that group thousands, with every run of
+    numerals in digits (`arabic`), so that 五時半, 5時半 and ５時半 are one spelling, and 1,500 and 千五百 too."""
+    grouped = re.sub(r"(?<=\d),(?=\d{3})", "", canon.fold(text))
+    return re.sub(f"[0-9{''.join(DIGITS)}十百千万]+", lambda found: arabic(found.group()), grouped)
 
 
 def right(reply, answers) -> bool:
     """Whether `reply` has one of the accepted spellings `answers` of a fact, both as `numbers` spells them, with
-    katakana as hiragana."""
+    katakana as hiragana. A spelling that starts or ends with a digit is not matched inside a longer number: 二 is
+    not in 二十."""
     text = numbers(reply).translate(HIRAGANA)
-    return any(numbers(way).translate(HIRAGANA) in text for way in answers)
+
+    def found(way):
+        before, after = r"(?<!\d)" * way[:1].isdigit(), r"(?!\d)" * way[-1:].isdigit()
+        return re.search(before + re.escape(way) + after, text)
+
+    return any(found(numbers(way).translate(HIRAGANA)) for way in answers)
 
 
 def write(folder, index, clips) -> None:

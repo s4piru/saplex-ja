@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pytest
 from test_streams import REPLY, SPEC
@@ -16,11 +18,59 @@ BY = {
 }
 
 
-def test_six_of_the_fifty_one_conversations_are_held_out_and_never_reach_the_builder():
-    assert [n for n in range(51) if basis.held(n)] == [3, 11, 19, 27, 35, 43]
-    basis.refuse(4)
+def name(folder, stem, key):
+    return f"ja/audio/{folder}/{stem}.spk_{key}.flac"
+
+
+# Made-up folders: f0 has two pieces of the same two persons, f1 two groups _c1 and _c2 of one range that share a
+# person, f5 shares a person with f6, and f6, f7, f8 share the person "hub".
+FOLDERS = {
+    "f0": [("x_0_600", "ka"), ("x_0_600", "kb"), ("x_700_900", "ka"), ("x_700_900", "kb")],
+    "f1": [("x_0_500_c1", "kc"), ("x_0_500_c1", "kd"), ("x_0_500_c2", "kc"), ("x_0_500_c2", "ke")],
+    "f2": [("x_0_400", "kf"), ("x_0_400", "kg")],
+    "f3": [("x_0_400", "kh"), ("x_0_400", "ki")],
+    "f4": [("x_0_400", "kj"), ("x_0_400", "kk")],
+    "f5": [("x_0_400", "kl"), ("x_0_400", "km")],
+    "f6": [("x_0_400", "km"), ("x_0_400", "hub")],
+    "f7": [("x_0_400", "kn"), ("x_0_400", "hub")],
+    "f8": [("x_0_400", "ko"), ("x_0_400", "hub")],
+}
+NAMES = [name(folder, stem, key) for folder, files in FOLDERS.items() for stem, key in files]
+KEYS = {key for files in FOLDERS.values() for _, key in files}
+
+
+def test_the_index_numbers_pieces_and_persons_and_holds_out_the_folders_that_share_the_fewest_persons():
+    found = basis.index(NAMES)
+    entries = found["conversations"]
+    assert sorted(map(int, entries)) == list(range(11)) and basis.index(NAMES[::-1]) == found
+    assert sum(len(entry["tracks"]) for entry in entries.values()) == len(NAMES)
+    by_name = {track: int(who) for entry in entries.values() for who, track in entry["tracks"].items()}
+    numbers = {key: {by_name[n] for n in NAMES if n.endswith(f".spk_{key}.flac")} for key in KEYS}
+    assert all(len(found_) == 1 for found_ in numbers.values())  # one person, one number everywhere
+    number = {key: found_.pop() for key, found_ in numbers.items()}
+    assert sorted(number.values()) == list(range(len(KEYS)))
+    f0 = [entry for entry in entries.values() if entry["folder"] == "f0"]
+    assert len(f0) == 2 and set(f0[0]["tracks"]) == set(f0[1]["tracks"]) == {str(number["ka"]), str(number["kb"])}
+    assert sum(entry["folder"] == "f1" for entry in entries.values()) == 2  # _c1 and _c2 are two pieces
+    held = {entry["folder"] for entry in entries.values() if entry["held"]}
+    assert held == {"f0", "f1", "f2", "f3", "f4", "f5"} and basis.HELD == 6
+    assert all(entry["held"] == (entry["folder"] in held) for entry in entries.values())
+    assert basis.held_speakers(found) == sorted({number[key] for folder in held for _, key in FOLDERS[folder]})
+    plain = json.dumps([{**entry, "folder": None, "tracks": list(entry["tracks"])} for entry in entries.values()])
+    assert not [key for key in KEYS if key in plain]  # only the folder and the file names carry a key
+
+
+def test_the_index_refuses_a_file_without_a_key_and_a_person_twice_in_one_piece():
+    for names in ([*NAMES, "ja/audio/f9/x_0_400.flac"], [*NAMES, NAMES[0]], [*NAMES, name("f9", "x_0_1", "")]):
+        with pytest.raises(ValueError) as error:
+            basis.index(names)
+        assert "f9" not in str(error.value) and "ka" not in str(error.value)
+
+
+def test_a_held_out_conversation_never_reaches_the_builder():
+    basis.refuse({"held": False})
     with pytest.raises(ValueError, match="held out"):
-        basis.refuse(11)
+        basis.refuse({"held": True})
 
 
 def test_the_weight_is_one_for_short_turns_and_falls_for_long_ones():

@@ -9,6 +9,7 @@ Everything here is a pure function of seconds, samples and token times; the mode
 Speakers are small integers of the conversation, never a name of the dataset.
 """
 
+import hashlib
 import math
 
 import numpy as np
@@ -19,7 +20,7 @@ from saplex.datagen.timeline import RATE, SAMPLES
 from saplex.stream import IGNORE
 
 RIGHTS = "basis-conversations-1500-ja"  # the row of configs/rights.jsonl
-HELD_MODULUS, HELD_REMAINDER = 8, 3  # numbers n with n % 8 == 3 are held out: 6 of the 51 conversations 0..50
+HELD = 6  # folders held out for the evaluation (`index`)
 MERGE = 0.6  # s: segments of one speaker closer than this are one turn
 GUARD = 0.3  # s kept clear around the turn of a third speaker
 BACK_S = 1.2  # s: a turn up to this long is a backchannel candidate and never cuts the other's turn
@@ -35,15 +36,58 @@ REACT = 3  # frames from the first decision frame after the user's start to the 
 EDGE = 0.5  # s at the start and at the end of an agent's turn in which the user's start is no barge-in
 
 
-def held(conversation) -> bool:
-    """Whether the conversation with the opaque number `conversation` is held out for the evaluation."""
-    return conversation % HELD_MODULUS == HELD_REMAINDER
+def rank(items) -> dict:
+    """The position of each of `items` after sorting them by sha256: an order that says nothing of the names."""
+    return {
+        item: k
+        for k, item in enumerate(sorted(set(items), key=lambda i: hashlib.sha256(f"basis:{i}".encode()).hexdigest()))
+    }
 
 
-def refuse(conversation):
-    """Raise ValueError if `conversation` is held out: the training builder calls it for every conversation."""
-    if held(conversation):
-        raise ValueError(f"conversation {conversation} is held out of training")
+def index(names) -> dict:
+    """The conversations of the files `names` (`ja/audio/<folder>/<stem>.spk_<key>.flac`): the files of a folder that
+    share a stem are one piece, one timeline with one file per person. Each piece has the opaque number of its rank,
+    each person (`key`) one number in every piece, and the pieces of the HELD folders that share a person with the
+    fewest other folders (ties by the rank of the folder) are held out. Errors never name a file."""
+    pieces = {}
+    for name in names:
+        folder, file = name.split("/")[2:4]
+        stem, mark, key = file.partition(".spk_")
+        key = key.removesuffix(".flac")
+        if not mark or not key:
+            raise ValueError("a file of the dataset has no speaker key")
+        tracks = pieces.setdefault((folder, stem), {})
+        if key in tracks:
+            raise ValueError("a speaker has two files in one piece")
+        tracks[key] = name
+    speaker, number = rank(k for tracks in pieces.values() for k in tracks), rank(f"{f}/{s}" for f, s in pieces)
+    persons = {}
+    for (folder, _), tracks in pieces.items():
+        persons.setdefault(folder, set()).update(tracks)
+    shared = {f: sum(bool(keys & persons[g]) for g in persons if g != f) for f, keys in persons.items()}
+    place = rank(persons)
+    held = set(sorted(persons, key=lambda f: (shared[f], place[f]))[:HELD])
+    found = {
+        number[f"{folder}/{stem}"]: {
+            "folder": folder,
+            "held": folder in held,
+            "tracks": {str(speaker[k]): name for k, name in sorted(tracks.items(), key=lambda kv: speaker[kv[0]])},
+        }
+        for (folder, stem), tracks in pieces.items()
+    }
+    return {"conversations": {str(n): found[n] for n in sorted(found)}}
+
+
+def held_speakers(found) -> list[int]:
+    """The speaker numbers of the held-out conversations of the index `found`: never an agent or a user of training."""
+    return sorted({int(who) for one in found["conversations"].values() if one["held"] for who in one["tracks"]})
+
+
+def refuse(entry):
+    """Raise ValueError if the conversation `entry` of the index is held out: the training builder calls it for every
+    conversation."""
+    if entry["held"]:
+        raise ValueError("the conversation is held out of training")
 
 
 def weight(tokens) -> float:

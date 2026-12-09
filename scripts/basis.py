@@ -5,15 +5,18 @@
     SAPLEX_TASK=M7-A9 modal run --detach scripts/basis.py::convert --numbers 0,1     records of conversations
 
 `fetch` downloads only `ja/` (and the two documents of the labels) of the gated dataset, inside a Modal function, to
-`/data/basis/raw/` of the private data volume, and writes `/data/basis/index.json`: the opaque number of every
-conversation (the rank of sha256 of its folder name) with its folder and the file of each speaker. The rule
-`saplex.datagen.basis.held` holds 6 of the 51 out. Nothing of the data is printed, committed or left outside the
-private volume. `convert` runs the four steps of `saplex.cloud.basis` as four jobs, each in its own image, and writes
-the shard below `/data/basis/records/<run id>/`. Turns are read from `/data/basis/turns/<number>.json`,
-`{"segments": [[speaker, start_s, end_s], ...]}` with the speakers as 0, 1, ...
+`/data/basis/raw/` of the private data volume, and writes `/data/basis/index.json` (`saplex.datagen.basis.index`): a
+conversation is one piece of a folder (the files that share a stem), with its opaque number, whether it is held out,
+and the file of each speaker by the speaker's number in the dataset. It returns the labels of the held-out speakers,
+which go to `configs/eval/heldout.json` under `basis`; until they are there `build` raises. Nothing of the data is
+printed, committed or left outside the private volume. `convert` runs the four steps of `saplex.cloud.basis` as four
+jobs, each in its own image, and writes the shard below `/data/basis/records/<run id>/`. Turns are read from
+`/data/basis/turns/<number>.json`, `{"segments": [[speaker, start_s, end_s], ...]}` with the speakers as the speaker
+numbers of the conversation's tracks in index.json and the times in seconds from the start of the piece's files.
+For the step that will write the turns: the two numbers of a file name are the piece's seconds in the session; if the
+labels use session time, the first number is subtracted. FIELDS.md decides, and says what `_c<k>` in a stem means.
 """
 
-import hashlib
 import json
 import os
 import time
@@ -24,7 +27,7 @@ import modal
 
 from saplex.cloud import basis as work
 from saplex.cloud import commonvoice, format_diag, japanese, tts_bakeoff, volume
-from saplex.datagen import basis, encode
+from saplex.datagen import basis, encode, heldout
 from saplex.datagen.shards import write_shard
 from saplex.stream import Spec
 
@@ -54,6 +57,7 @@ def image(*packages, **env):
         .env({"HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1", "SAPLEX_TASK": TASK, "BASIS_ROOT": BASE} | env)
         .add_local_python_source("saplex")
         .add_local_file(ROOT / "locks" / "models.json", LOCK)
+        .add_local_file(ROOT / "configs" / "eval" / "heldout.json", "/configs/eval/heldout.json")
     )
 
 
@@ -86,8 +90,9 @@ def read_track(path):
 
 def conversation(number):
     """`(tracks, by_speaker)` of a conversation of the training: refused if it is held out."""
-    basis.refuse(number)
-    files = index()["conversations"][str(number)]["tracks"]
+    entry = index()["conversations"][str(number)]
+    basis.refuse(entry)
+    files = entry["tracks"]
     tracks = {int(who): read_track(Path(BASE, "raw", name)) for who, name in files.items()}
     rows = json.loads(Path(BASE, "turns", f"{number}.json").read_text(encoding="utf-8"))["segments"]
     return tracks, {who: basis.turns([(s, e) for k, s, e in rows if k == who]) for who in tracks}
@@ -108,18 +113,15 @@ def fetch_job() -> dict:
     files = [
         name for name in HfApi(token=token).list_repo_files(REPO, repo_type="dataset") if name.startswith("ja/audio/")
     ]
-    folders = {}
-    for name in files:
-        folders.setdefault(name.split("/")[2], []).append(name)
-    order = sorted(folders, key=lambda folder: hashlib.sha256(f"basis:{folder}".encode()).hexdigest())
-    found = {}
-    for number, folder in enumerate(order):
-        speakers = sorted(folders[folder], key=lambda name: hashlib.sha256(name.encode()).hexdigest())
-        found[str(number)] = {"folder": folder, "tracks": {str(k): name for k, name in enumerate(speakers)}}
-    Path(BASE, "index.json").write_text(json.dumps({"conversations": found}), encoding="utf-8")
+    found = basis.index(files)
+    Path(BASE, "index.json").write_text(json.dumps(found), encoding="utf-8")
     data.commit()
-    held = [number for number in map(int, found) if basis.held(number)]
-    return {"conversations": len(found), "tracks": len(files), "held out": held}
+    return {
+        "conversations": len(found["conversations"]),
+        "tracks": len(files),
+        "held out": [int(number) for number, one in found["conversations"].items() if one["held"]],
+        "held speakers": [work.label(who) for who in basis.held_speakers(found)],
+    }
 
 
 @app.function(image=plain, **(HOST | {"cpu": 2, "memory": 8192, "timeout": 900}))
@@ -158,10 +160,10 @@ def clips_job(run_id: str, numbers: list) -> dict:
 
     out = Path(BASE, "work", run_id)
     out.mkdir(parents=True)
-    clips, count = {}, Counter()
+    clips, count, banned = {}, Counter(), set(basis.held_speakers(index()))
     for number in numbers:
         tracks, by = conversation(number)
-        for who, turn in work.asked(by, len(next(iter(tracks.values()))) / encode.RATE):
+        for who, turn in work.asked(by, work.seconds(tracks), banned):
             first, last = basis.clip_range(turn)
             if turn[1] - turn[0] > LONG:
                 count["too long"] += 1
@@ -248,6 +250,9 @@ def build_job(run_id: str, numbers: list) -> dict:
     mimi.set_num_codebooks(encode.CODEBOOKS)
     placed = json.loads((out / "placed.json").read_text(encoding="utf-8"))
     tokens, gen, records, stats = japanese.vocabulary(), {"source": "basis-ja", "run": run_id}, [], {}
+    held = basis.held_speakers(index())
+    if [work.label(who) for who in held] != heldout.load()["basis"]:
+        raise ValueError("the held-out speakers of configs/eval/heldout.json are not those of index.json")
 
     def codes(user, agent):
         waves = encode.encode_many(mimi, [user, agent], "cuda")
@@ -260,8 +265,9 @@ def build_job(run_id: str, numbers: list) -> dict:
             n, who, start, end = name.split(":")
             if int(n) == number:
                 heard[int(who), (float(start), float(end))] = one
-        made, stats[number] = work.convert(number, tracks, by, heard, codes, SPEC, tokens, gen)
+        made, stats[number] = work.convert(number, tracks, by, heard, codes, SPEC, tokens, gen, set(held))
         records += made
+    heldout.check(voice for one in records for voice in (one["meta"].agent_voice, one["meta"].user_voice))
     folder = Path(BASE, "records", run_id)
     (folder / "shards").mkdir(parents=True)
     write_shard(records, folder / "shards" / "000000.tar", codes(*encode.tone()))
