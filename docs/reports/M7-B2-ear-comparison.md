@@ -58,8 +58,12 @@ Second less first in points, 95% interval (paired bootstrap over the clips, 2,00
 | 4,000 | 58.7 | 67.1 | 21 | 1.527 | −7.3 [−18.2, +0.5] | −19.5 [−27.9, −11.1] | +0.1 [−3.3, +3.7] |
 | 8,000 | 60.6 | 59.2 | 25 | 1.450 | −5.4 [−17.8, +5.4] | −27.4 [−35.1, −20.4] | +2.0 [−4.1, +10.0] |
 | 12,000 | 58.0 | 57.5 | 21 | 1.409 | −8.0 [−20.3, +2.8] | −29.2 [−36.6, −22.3] | −0.6 [−6.9, +7.4] |
+| 16,000, the end | 58.8 | 59.3 | 25 | 1.360 | −7.2 [−20.5, +5.6] | −27.3 [−35.0, −20.0] | +0.2 [−7.5, +10.7] |
 
-cer-common-voice-dev stands where A stood after 800 updates; cer-jchat-dev keeps falling.
+cer-common-voice-dev stands where A stood after 800 updates; cer-jchat-dev falls until 8,000 to 12,000 and then
+stands (16,000 less 12,000: +0.8 [−8.0, +11.2] and +1.9 [−2.8, +7.2]). Facts lost against the start: 7, 9, 23;
+9; 2, 9, 11, 25; 9, 14. **Lowest cer-common-voice-dev of every Mimi ear measured: the B2 run at 12,000** (58.0,
+57.5, facts 21; rows `M7-B2/20261209T083402Z/measure-012000.json`); the end of the run is inside its interval.
 
 ## Rows, cost, doubts
 
@@ -70,7 +74,7 @@ cer-common-voice-dev stands where A stood after 800 updates; cer-jchat-dev keeps
   `modal run scripts/ear_arms.py::table --models label=<file>,... --pairs first:second,...`.
 - Cost at list price (H200, wall time of the apps): probe and smoke runs $1.82, the four arms $6.87, the rerun
   $3.90, measurements and tables $4.80, an extension stopped after 50 s $0.17: **$17.56** of the $40 of step 1;
-  the measurement of the B2 run $1.24 of its own $6.
+  the measurement of the B2 run $1.91 of its own $6.
 - Doubts: one seed and 800 updates, with intervals of ±10 points on cer-common-voice-dev (a few clips with long
   insertions carry them); cer-jchat-dev rose from 400 to 800 in every arm; neither C tests the thicker ear fairly
   (one barely used, one diverged); the frame loss pulls the ear to a twelfth of the length the LoRA was trained
