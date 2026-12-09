@@ -181,6 +181,13 @@ def windows(validated, held, durations, count, most, seed) -> list[list[dict]]:
     return made
 
 
+def held_clips(validated, held) -> set[str]:
+    """The names of the clips of the rows `held` (the test and the development set) and of every clip of their
+    speakers in `validated`: what no training window may hold. The speaker field is read here and not returned."""
+    speakers = {row["client_id"] for row in held}
+    return {row["path"] for row in held} | {row["path"] for row in validated if row["client_id"] in speakers}
+
+
 def store(archive, root, commit) -> dict:
     """Choose the clips in `archive`, write them and their sentences below `root`, and return the manifest."""
     tables = read_members(archive, {"test.tsv", "clip_durations.tsv"})

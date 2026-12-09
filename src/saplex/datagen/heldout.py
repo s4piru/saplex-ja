@@ -40,3 +40,18 @@ def check_parts(kind, names, path=RULES):
     held = {name for split in load(path)[kind].values() for name in split}
     if leaked := sorted(held.intersection(names)):
         raise ValueError(f"held-out parts in training data: {', '.join(leaked)} ({path})")
+
+
+def check_clips(root, names=None):
+    """Raise ValueError if a window of read speech below `root` (`saplex.cloud.read_windows`) holds a clip that
+    `root/held.json` holds out: the clips that the corpus keeps for evaluation (of Common Voice every clip of its
+    dev and test sets and of their speakers). `names` are the clips a build is about to write; None: those of every
+    finished part below `root`, which a trainer checks before its first update. A root without `held.json` raises
+    too: the check could not be complete."""
+    root = Path(root)
+    held = set(json.loads((root / "held.json").read_text(encoding="utf-8")))
+    if names is None:
+        metas = sorted(root.glob("*/meta.json"))
+        names = [name for meta in metas for window in json.loads(meta.read_text("utf-8"))["clips"] for name in window]
+    if leaked := len(held.intersection(names)):
+        raise ValueError(f"{leaked} held-out clips in training windows below {root}")
