@@ -654,7 +654,7 @@ def beside(made, ears, share, settings, seed) -> tuple:
     of a run with the seed `seed`, `share` are of the examples `ears` (those of stage 1b), in passes over them,
     with the settings `settings` of stage 1b (its `batch`; with `streams`, every second micro-batch is a stream
     batch, in turn from one such update to the next). Also returns, by kind (`stage`, `ear`), the updates made
-    and their seconds, which grow with the run."""
+    and their seconds, which grow with the run: those of this start, as a run that is taken up counts anew."""
     from saplex.train import thinker_train
 
     (lines, example, update), (asked, both, taught) = made, ears
@@ -713,8 +713,8 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
     holds). With `streams` in `settings`, the seconds of the longest stream, the windows of 1a and of the read-out
     of 1b also give the examples of stream batches (`listened`), and `settings` gets `worst_stream`: the same with
     the windows that start the longest streams. With `details` in `settings`, the answers of 1b have the weights
-    of `uttered`. For the audio adapter `settings` gets the `worst` of 1b too (`spans`). With `hold` in `settings`,
-    stage 1b is read inside a later stage and its loss is `held`: `state` is then the pack of 1b. With `gaps`, the
+    of `uttered`. With `hold` in `settings`, stage 1b is read inside a later stage and its loss is `held`: `state`
+    is then the pack of 1b, and for the audio adapter `settings` gets the `worst` of 1b too (`spans`). With `gaps`, the
     dialogues of 3b have some gaps of `gap_s` seconds (`duplex_data.long_gaps`, drawn with the id of the record). From
     stage 2 on a record has with `student` its `wave` (`duplex_data.user_wave`), cut and made quiet as its codes
     are; a record without the audio of its frames (`duplex_data.audio_checked`) raises before any example is made."""
@@ -769,9 +769,10 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
                     settings[name] = list(zip(largest(sizes, count), largest(found, count), strict=False))
         else:
             texts, heard = ear(windows, "train", tok, dense=DENSE)
-            frames = spans(windows, "train", wanted(dense=DENSE))
-            found = [size + len(text) for size, text in zip(frames, texts, strict=True)]
-            settings["worst"] = list(zip(largest(sizes, count), largest(found, count), strict=False))
+            if "hold" in settings:  # the key: a hold of 0.0 has the checks of plan v2 too (`strayed`)
+                frames = spans(windows, "train", wanted(dense=DENSE))
+                found = [size + len(text) for size, text in zip(frames, texts, strict=True)]
+                settings["worst"] = list(zip(largest(sizes, count), largest(found, count), strict=False))
 
         def both(i, **how):  # utterance i goes with a window, spread over all; `fits` names the window too
             i, window = i if isinstance(i, tuple) else (i, i * len(texts) // len(lines))

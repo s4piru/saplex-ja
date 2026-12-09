@@ -342,7 +342,9 @@ over its settings; without it nothing of the table reaches the job, and a stage 
   `--dev`; windows of codes cannot leave one out, and such a recording among them stops the job. Its loss is that
   of stage 1b (the distillation of the thinker that reads, with the weights of the details for the streaming ear,
   and the read-out), and it trains what the stage trains: the LoRA in 2 and 3a, with the audio adapter from 3b
-  on; never the streaming ear, which is frozen, and never `proj`, which one stream does not read.
+  on, and the output rows `pout` of the control tokens (15 in stage 2, all 17 from 3a on), as the loss of 1b is
+  over the whole vocabulary; never `pin`, as the layout of 1b reads no control token, never the streaming ear,
+  which is frozen, and never `proj`, which one stream does not read.
 - **The hold** (`held`, `drift`). To that loss `hold` times KL(1b model || model) is added, a mean over the ids of
   the answers of the questions, over the vocabulary without the 17 control tokens as in Eq. 9: both hear the same
   audio of the question through their own ear, in the one-stream layout of 1b. The 1b model is the pack of
@@ -364,7 +366,8 @@ over its settings; without it nothing of the table reaches the job, and a stage 
   with the longest streams) goes through the backward pass before the first update, for both ears (`fits`:
   `worst`, `ear_worst`, `ear_worst_stream`); an update that the memory fails is left out and counted; the run keeps
   its arguments and settings as `call.json` and stops when it is taken up with others; `result.json` counts the
-  updates of each kind and their seconds (`drawn`).
+  updates of each kind and their seconds (`drawn`): those of the start that wrote it, as `seconds`, not of a
+  run that was taken up as a whole.
 - Not built: the split of the LoRA into content and timing; the updates of 1b and the long gaps in 4a and 4b (a
   line in their tables turns them on).
 

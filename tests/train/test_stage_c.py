@@ -270,9 +270,14 @@ def test_the_answers_of_a_1b_update_are_held_to_the_pack_of_1b_with_a_kl_for_bot
     first, tok = state_of(tiny), digits if heard else Tok()
     own = {"batch": 2, "accumulate": 1, "hold": 2.0} | ({"streams": 16} if heard else {})
     ears = script.staged("1b", [], read, tok, "p", own, first, asked, student=heard)
-    _, _, plain = script.staged("1b", [], read, tok, "p", {"batch": 2}, first, asked, student=heard)
+    alone = {"batch": 2}
+    _, _, plain = script.staged("1b", [], read, tok, "p", alone, first, asked, student=heard)
     # The longest micro-batch of the kind is named for both ears: the longest questions with the longest windows.
     assert [index for index, _ in own["worst"]] == [0, 1] and ("worst_stream" in own) == heard
+    assert ("worst" in alone) == heard  # stage 1b of the audio adapter by itself is what it was: no check (`fits`)
+    zero = {"batch": 2, "hold": 0.0}  # as the job gives it without a weight of the KL: the checks of plan v2 stay
+    script.staged("1b", [], read, tok, "p", zero, first, asked, student=heard)
+    assert zero["worst"] == own["worst"]
     assert script.spans(read, "train") == [3, 9, 6] if heard else [3, 6, 4]
     assert script.strayed(tiny, ears, own["worst"], first) == pytest.approx(0.0, abs=1e-6)  # the model is the pack
     for name, parameter in tiny.named_parameters():
@@ -290,7 +295,8 @@ def test_the_answers_of_a_1b_update_are_held_to_the_pack_of_1b_with_a_kl_for_bot
     assert apart / 5 == pytest.approx(away, rel=1e-5)  # 5 ids in the two answers
     assert ears[2](tiny, [batch]) - plain(tiny, [batch]) == pytest.approx(2.0 * apart / 5, rel=1e-4)
     # What such an update trains is what the stage trains: in 2 the LoRA, in 3b the audio adapter too, never the
-    # streaming ear, and never `proj`, which one stream does not read.
+    # streaming ear, and never `proj`, which one stream does not read. Of the rows of the control tokens those of
+    # the output that the stage trains, as the loss is over the whole vocabulary; none of the input, which is not read.
     tiny.train()
     for stage in ("2", "3b"):
         named, adam = thinker_train.optimizer(
@@ -303,6 +309,7 @@ def test_the_answers_of_a_1b_update_are_held_to_the_pack_of_1b_with_a_kl_for_bot
         assert any(thinker.is_lora(name) for name in moved) and "proj.weight" not in moved
         assert ("user_in_proj.weight" in moved) == (stage == "3b" and not heard)
         assert not any(name.startswith("ear.") for name in named)
+        assert int(named["pout"].grad.any(dim=1).sum()) == (15 if stage == "2" else 17) and "pin" not in moved
 
 
 def test_a_stage_makes_its_share_of_updates_of_stage_1b_and_a_run_that_resumes_is_the_same(
@@ -342,6 +349,9 @@ def test_a_stage_makes_its_share_of_updates_of_stage_1b_and_a_run_that_resumes_i
     stopped = trained(tmp_path / "b", itertools.count(90))  # the deadline passes on the way
     again = trained(tmp_path / "b", itertools.repeat(0))
     assert 0 < stopped[0]["reached"] < 20 and again[0]["reached"] == 20
+    # The counts are of a start: those of the run that is taken up are of the updates it still had to make.
+    made = [count["stage"][0] + count["ear"][0] for _, count, _ in (stopped, again)]
+    assert made == [stopped[0]["reached"], 20 - stopped[0]["reached"]]
     assert all(torch.equal(whole[key], again[2][key]) for key in whole)
     # For the streaming ear the stream batches come in turn from one such update to the next.
     heard = student()
