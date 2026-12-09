@@ -261,8 +261,10 @@ head for the conversation, logged; the mouth goes on.
   is forgotten.
 - **The three tokens** (`saplex.serve.engines.script`, `docs/decisions/0101-the-script-as-text-between-two-frames.md`):
   delegate `<tool_call>` 151657, script-start `<tool_response>` 151665, confirmed `</tool_response>` 151666. The
-  mouth emits delegate as a word piece of its channel: the content mask allows it where a pause is allowed, in a
-  conversation with a head alone (`Mask.asks`); the engine returns no token for it and tells the head.
+  mouth emits delegate as a word piece of its channel: the content mask allows it where the turn may end, in a
+  conversation with a head alone (`Mask.asks`); the engine returns no token for it and tells the head. The mask
+  gets the row once the head is built (`Mask.delegate`, `PaperJaEngine._head`): until then the engine is the one
+  without a head to the last tensor on the device, which the mouth's sampled tokens depend on.
 - **The turn and the rule** (`script.advance`, `script.feed`, pure). A frame is loud above `MIC_PEAK`. The head
   starts a script behind 3 quiet frames (`LIKELY`), or behind 1 if the mouth has delegated. A loud frame before
   8 quiet ones (`END`) throws the script away: it was written from half a turn. Behind 8 quiet frames the turn
@@ -279,7 +281,13 @@ head for the conversation, logged; the mouth goes on.
   position). As many positions are fed between two steps as fit their budget. A script takes at most 42 positions (`MOST` 40 tokens and the two markers); the
   conversation's frames are counted without them, and a script is not begun when the cache has no room for it.
 
-Measured (`docs/reports/M7-A6-co-location.md`, `docs/reports/M7-D1-head.md`), not guaranteed by the rule: MEASURED
+Measured (`docs/reports/M7-A6-co-location.md`, `docs/reports/M7-D1-head.md`), not guaranteed by the rule: without
+the head, and with a head that hears and writes but is never asked, the mouth leaves what it leaves alone; with
+scripts its step p99 stays under 57 ms, and the rare steps of 80 ms or more are as frequent without a head. A
+script's first token is fed 0.7 s behind the turn and CONFIRMED 0.7 s + 0.12 s a token behind it (3.2 s at the
+median, 20 tokens): a frame holds two tokens of the head or one position (16 ms), not both. The head adds 2 GB
+and 130 to 175 s to `open`. On a slower container (the mouth's step at 54 ms) a position is at the edge of what
+a frame leaves, and the head may feed nothing.
 
 ## Wire protocol v1 (browser <-> relay)
 
