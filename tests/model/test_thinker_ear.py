@@ -164,3 +164,32 @@ def test_a_frozen_ear_hears_without_dropout_and_one_that_trains_with_it():
     assert not torch.equal(model.hear(mel), model.hear(mel))
     assert not any(drops(model.eval())) and torch.equal(model.hear(mel), model.hear(mel))
     assert all(drops(model.train()))
+
+
+def test_a_folded_ear_hears_what_the_ear_with_its_lora_hears_and_has_no_lora_left():
+    model, mel = student().eval(), mel_frames(8)
+    with torch.no_grad():
+        for name, parameter in model.ear.named_parameters():
+            if name.endswith("B.weight"):
+                parameter.normal_(std=0.05)  # a LoRA that training moved
+    plain = ear.hear(encoder(), mel)  # another encoder: the fold is told from no LoRA at all
+    wanted = model.hear(mel)
+    names = set(model.ear.state_dict())
+    assert lora.merge(model.ear) == 6 * LAYERS + 2
+    assert not any(isinstance(module, lora.LoRALinear) for module in model.ear.modules())
+    assert set(model.ear.state_dict()) == {name.replace(".base.", ".") for name in names if ".base." in name} | {
+        name for name in names if not any(part in name for part in (".base.", ".A.", ".B."))
+    }
+    assert torch.allclose(model.hear(mel), wanted, atol=1e-5) and not torch.allclose(plain, wanted, atol=1e-2)
+    assert lora.merge(model.ear) == 0 and torch.allclose(model.hear(mel), wanted, atol=1e-5)
+
+
+def test_a_fold_sums_in_float32_and_keeps_the_type_of_the_frozen_layer():
+    torch.manual_seed(0)
+    root = nn.Sequential(nn.Linear(4, 3).to(torch.bfloat16))
+    lora.inject(root, ("0",), rank=2)
+    with torch.no_grad():
+        root[0].B.weight.normal_()
+    wanted = root[0].base.weight.float() + lora.ALPHA / lora.RANK * root[0].B.weight @ root[0].A.weight
+    assert lora.merge(root) == 1 and root[0].weight.dtype == torch.bfloat16
+    assert torch.equal(root[0].weight, wanted.to(torch.bfloat16))
