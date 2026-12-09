@@ -66,8 +66,9 @@ AdamW, betas (0.9, 0.95), no weight decay, gradient clip 1.0. Backbone bf16; `pr
 
 With the streaming ear (the table `[student]` of `configs/stages/1a.toml` and `1b.toml` replaces the settings of
 the same name): 1a trains the ear alone at 5e-5, at most 1,000 updates, a pack every 250, on windows with their
-audio; 1b the ear at 2e-5 and the LoRA at 1e-4, 3,000 updates; from stage 2 on the ear is frozen (3b, 4a and 4b
-train the LoRA, the rows and `proj`).
+audio; 1b the ear at 2e-5 and the LoRA at 1e-4 on the fresh questions, at most 2,000 updates, a pack every 250
+("Guards of stage 1b" below); from stage 2 on the ear is frozen (3b, 4a and 4b train the LoRA, the rows and
+`proj`).
 GPU-hour figures in the plan are projections; measure seconds per step on the first 100 to 200 steps.
 
 ## Layouts of one stream (stages 1a, 1b and 2) [Inferred]
@@ -182,6 +183,9 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   six windows: the first one always, each next one only while `streams` seconds hold it behind its tone. The target is their sentences joined,
   the decoder reads every frame of the stream, and the gradient reaches the ear through all of them. The read-out
   of 1b makes its stream batches the same way when its table has `streams`. `streams` is part of the manifest.
+- The loss of 1b is back-propagated in two parts for each micro-batch, the answers and then the read-out
+  (`distilled`, `thinker_loss.window`): one graph at a time. Its read-out reads the parts that the run recorded
+  at its start (`parts.json`), as 1a does.
 - `train --stage 1a --against <task>/<run>/clip` (a pack of the streaming ear) goes on in the same container when
   the last update is made: every `model-<step>.pt` of the run hears `cer-common-voice-dev` and `cer-jchat-dev`
   (the rows of `hear`, kept under `hear/<pack>/` of the run and not made again by `--run`), paired with the rows
@@ -245,7 +249,8 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
 - Memory, with the streaming ear in 1a: the micro-batch of the longest windows (frames plus the characters of
   the sentence, which stand in for its tokens) goes forward and backward before the first update (`fits`), and
   with `streams` the micro-batch of the longest streams too; more than 0.8 of the GPU's memory with the
-  optimizer's state fails the run. In every stage an update that runs out of memory later makes no update, and a
+  optimizer's state fails the run. 1b tries the longest utterances (frames plus the ids of the answer) with the
+  longest windows as their read-out, and with the longest streams: more than any micro-batch of the run holds. In every stage an update that runs out of memory later makes no update, and a
   line of `skipped.txt` in the run folder counts it (`skipped` in `result.json`; an update that fails again after
   a restart is counted again, so the number is at least the updates left out). The fifth such update in a row
   fails the run, which goes on from its last checkpoint when it is started again.
@@ -271,6 +276,35 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   (`run_paper.py::evaluate`), and a fact is right if the answer writes it in one of its ways
   (`saplex.eval.scoring.facts`). It passes with 0.85 of the facts that the thinker has right turn by turn through
   its own ear (`answer`), the rule of E7.
+
+## Guards of stage 1b (task M7-B4)
+
+Stage 1b of a pack of the streaming ear trains on the fresh questions (spec 03, "Fresh questions for stage 1b"):
+`train --stage 1b --data <train folders> --dev <dev folders> --heard <windows of the read-out> --against
+<task>/<run>/<rows of the start pack> --start <pack of 1a>`.
+
+- **Leak checks** before the first update (`checked`): an utterance of another split than `train`, a designed
+  voice that is held out, or a text that shares a name, a number set or a template with fact test v2 or a sentence
+  with a stored set of real speech raises (`fresh.guard`, as the build); so does a volume without such a set.
+- **Weights.** An id of the teacher's answer that copies a detail of the question counts `details` times (2.5) in
+  the distillation: `fresh.copied` marks, for each detail, every shortest run of ids that says it as the answer
+  check reads it (`fresh.says`); the loss is still divided by the plain count of the ids.
+- **Dev measure** of the start pack (step 0) and of every pack (`measured`, kept as `dev/<step>.json` in the run
+  and never made twice; a run that is taken up makes what it lacks): dev fact test v2 on `facts-dev-voices` and
+  `facts-common-voice-dev` through the trainer's path (`facts_of`: the conversation is the layout of 1b turn
+  after turn, every clip heard from an empty state, the reply behind the checked clip scored by `sets.right`);
+  the replies to the dev questions (`guards.answered`: every detail repeated; the swap test, the reply to the
+  audio of the question two places on, which should not repeat them; the minimal pairs with both members right);
+  the loss of the answers per id on the dev questions and on as many training questions; and
+  `cer-common-voice-dev` with the LoRA of the thinker off, paired with the rows of `--against`.
+- **Early stopping** (`guards.stalled`): the run stops at the second checkpoint in a row without a gain in the
+  facts right over both sets; the kept pack is the first with the most (`guards.best`). When the run has ended,
+  the kept pack hears both sets of DEV with the LoRA on (with the stream rows of the first) and off; `result.json`
+  has the numbers of every pack and what of it is worse than at step 0 (`guards.worse`: the hearing by the
+  interval of its shift, the swap test and the gap of the dev and training loss by a paired bootstrap).
+- `facts --start <pack> --against <task>/<run>/dev/<step>.json` measures dev fact test v2 through a pack of either
+  ear (the audio adapter reads the codes of `set_codes_job`) and pairs the facts of that dev measure with it,
+  item by item (`paired.table`).
 
 ## Streaming ear (task M7-B5)
 

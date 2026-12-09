@@ -107,6 +107,28 @@ def covers(reply, found) -> bool:
     return all(says(reply, one) for one in found)
 
 
+def copied(pieces, found) -> list[bool]:
+    """Which tokens of an answer copy a detail of `found`, for the loss weights of stage 1b: `pieces` is the text of
+    each token, and for each detail every shortest run of tokens that says it (`says`) where the answer says it is
+    marked. The token behind a run is read with it: 3時 is not said where 半 follows."""
+    marked = [False] * len(pieces)
+    for one in found:
+        start = 0
+        while start < len(pieces):
+
+            def said(first, end, one=one):
+                return says("".join(pieces[first:end]), one)
+
+            ends = range(start + 1, len(pieces) + 1)
+            end = next((end for end in ends if said(start, end) and said(start, min(end + 1, len(pieces)))), None)
+            if end is None:
+                break
+            first = next(first for first in range(end - 1, start - 1, -1) if said(first, end))
+            marked[first:end] = [True] * (end - first)
+            start = end
+    return marked
+
+
 def train_voices(path, count, seed) -> list[str]:
     """`count` user voices of the training split in the registry `path` (not the agent `a000`), in the order of a
     hash with `seed`; the leak check (`heldout.check`) refuses a held-out voice among them."""

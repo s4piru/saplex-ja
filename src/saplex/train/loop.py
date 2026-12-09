@@ -36,7 +36,8 @@ def train(
     step and of `seed` alone; `loss(batch)` back-propagates its loss and returns the value, or None for a batch
     with nothing to learn from: then the step makes no update. With `clip` the norm of the gradient is cut to it.
     `folder/checkpoint.pt` is written every `every` steps, at the end
-    and at the deadline, and `hook(step)` is called after each of the first two (the samples for listening);
+    and at the deadline, and `hook(step)` is called after each of the first two (the samples for listening); a
+    hook that returns True ends the training there (early stopping: the step reached is returned);
     `folder/log.jsonl` gets one line for each checkpoint: the step, and of the steps since the one before the mean
     loss and the mean seconds from the start of a step to the start of the next. A checkpoint in `folder` is taken
     up, unless it was made with another `seed`, `manifest` (the hash of the data) or `steps`: ValueError.
@@ -85,6 +86,6 @@ def train(
         step += 1
         if step % every == 0 or step == steps:
             save()
-            if hook:
-                hook(step)
+            if hook and hook(step):
+                break
     return step

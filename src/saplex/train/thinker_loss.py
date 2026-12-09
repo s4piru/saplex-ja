@@ -62,11 +62,13 @@ def nll(logits, targets):
     return cross_entropy(logits, targets, reduction="sum")
 
 
-def distill(student, teacher, tau=TAU):
+def distill(student, teacher, tau=TAU, weights=None):
     """`tau`^2 KL(teacher || student) at the temperature `tau`, summed over the positions [N, vocabulary] of the
-    teacher's answer: zero without a position. No gradient reaches the teacher."""
+    teacher's answer: zero without a position. No gradient reaches the teacher. With `weights` [N], a position
+    counts so many times."""
     wanted, given = log_softmax(teacher.detach().float() / tau, -1), log_softmax(student.float() / tau, -1)
-    return tau**2 * (wanted.exp() * (wanted - given)).sum()
+    apart = (wanted.exp() * (wanted - given)).sum(-1)
+    return tau**2 * (apart if weights is None else apart * weights).sum()
 
 
 def window(batches, numerator) -> float | None:
@@ -75,13 +77,17 @@ def window(batches, numerator) -> float | None:
 
     The count of the window is taken from the targets of all its micro-batches first; then each micro-batch
     back-propagates `numerator(batch)`, its summed loss, over that count, so only one graph is alive at a time.
+    A numerator may give its loss in parts, one after the other (a generator): each is back-propagated before the
+    next is made.
     """
     count = sum(int((np.asarray(one["targets"]) != IGNORE).sum()) for one in batches)
     if not count:
         return None
     value = 0.0
     for one in batches:
-        part = numerator(one) / count
-        part.backward()
-        value += part.item()
+        made = numerator(one)
+        for part in [made] if torch.is_tensor(made) else made:
+            part = part / count
+            part.backward()
+            value += part.item()
     return value
