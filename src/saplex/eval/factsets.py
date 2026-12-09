@@ -3,9 +3,9 @@
 The texts are the files of `configs/eval`: `questions.json` (E11: conversations of five questions),
 `facts_v2.json` (fact test v2), `long_questions.json` (E4: a request for a long answer and the question that
 interrupts it) and `monologues.json` (E2: monologues, clause by clause), each with the splits `dev` and `sealed`.
-`plan` turns them into the sets that `scripts/build_sets.py` has spoken, `rows` names the clips of a set,
-`problems` is the gate of a clip (`carries`: a clip that states a fact must be heard to state it), and `store`
-writes a set in the stored format. `marks` and `overlap` say
+`plan` turns them into the sets that `scripts/build_sets.py` has spoken, `rows` names the clips of a set, `retry`
+gives a clip that failed another reading, `problems` is the gate of a clip (`carries`: a clip that states a fact
+must be heard to state it), and `store` writes a set in the stored format. `marks` and `overlap` say
 what a training text shares with fact test v2 (stage B4 checks every question of a data build).
 """
 
@@ -98,6 +98,19 @@ def rows(one) -> list[dict]:
                 row = {"id": name, "voice": item["voice"], "kind": clip["role"], "display": text, "text": text}
                 made.append(row | {"reading": "", "target": "", "yomi": "", "answer": answer})
     return made
+
+
+def retry(row, k, ojt) -> dict:
+    """The row `row` (of `rows`) for its try number `k` (from 0) after the first: what the aligner is given to time
+    the clip, `display`, in turn one of three readings of the text: in katakana as the dictionary reads it, the
+    same with its first two kana in hiragana, and in katakana with a comma behind the fourth kana. The aligner is
+    flaky about the start of the first word, which it puts late whatever the text says (the gate "sound before
+    its first word"), and each form moves it. Open JTalk is given the katakana as the text to speak: it says a
+    reading that the dictionary has right, where a kanji it knows wrongly ends in a word of another sound."""
+    kana = to_kana(row["text"])
+    hira = "".join(chr(ord(char) - 0x60) if "ァ" <= char <= "ヶ" else char for char in kana[:2])
+    form = (kana, hira + kana[2:], kana[:4] + "、" + kana[4:])[k % 3]
+    return row | {"display": form} | ({"speak": kana} if ojt else {})
 
 
 def carries(heard, answer) -> bool:

@@ -272,3 +272,21 @@ def test_a_number_or_a_time_is_accepted_in_kanji_and_in_digits(split):
     for fact in (fact for fact in FACTS[split] if fact["type"] in ("number", "time")):
         assert any(re.search("[0-9]", way) for way in fact["answer"]), fact
         assert any(re.search("[〇一二三四五六七八九十百千万]", way) for way in fact["answer"]), fact
+
+
+def test_retry_gives_the_aligner_another_reading_at_each_try_and_open_jtalk_the_katakana():
+    row = {
+        "id": "x",
+        "voice": "ojt",
+        "text": "朝ごはんを抜くとどうなりますか。",
+        "display": "朝ごはんを抜くとどうなりますか。",
+    }
+    tries = [sets.retry(row, k, False) for k in range(4)]
+    assert [one["display"] for one in tries] == [
+        "アサゴハンオヌクトドーナリマスカ",
+        "あさゴハンオヌクトドーナリマスカ",
+        "アサゴハ、ンオヌクトドーナリマスカ",
+        "アサゴハンオヌクトドーナリマスカ",
+    ]
+    assert all(one["text"] == row["text"] and "speak" not in one for one in tries)
+    assert sets.retry(row, 0, True)["speak"] == "アサゴハンオヌクトドーナリマスカ"

@@ -45,7 +45,7 @@ def test_common_voice_starts_one_job_with_the_sizes_and_prints_its_numbers(monke
     monkeypatch.setattr(build_real_sets, "common_voice_job", job)
     build_real_sets.common_voice.info.raw_f(talks=2, facts=6, clips=5, root="sets-pilot", minutes=40)
     head, *body, last = capsys.readouterr().out.splitlines()
-    ((run_id, deadline, sizes, root),) = job.spawned
+    ((run_id, deadline, sizes, root, questions),) = job.spawned
     assert head == f"run {run_id}: at most $0.21 at list price" and job.timeout == 2400
     assert sizes == {"talks": 2, "facts": 6, "clips": 5} and root == "sets-pilot"
     assert time.time() + 2390 < deadline <= time.time() + 2400

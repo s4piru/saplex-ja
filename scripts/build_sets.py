@@ -3,17 +3,18 @@ designed voices (Qwen3-TTS) and by Open JTalk, as sets on the volume of the runs
 
     SAPLEX_TASK=M7-A1 modal run --detach scripts/build_sets.py --count 3 --out pilot    a pilot: 3 items a set
     SAPLEX_TASK=M7-A1 modal run --detach scripts/build_sets.py                           the sixteen sets
-    SAPLEX_TASK=M7-A1 modal run --detach scripts/build_sets.py --run <run id>            go on with a run
+    SAPLEX_TASK=M7-A1 modal run --detach scripts/build_sets.py --run <run id> --tries 8    go on with a run, more tries
 
 The sets are those of `saplex.eval.factsets.plan`: E11, fact test v2, E4 and E2, each in the dev voices, in the sealed
 voices and, for both splits, in Open JTalk (docs/spec/06-evaluation.md, "Stored sets"). The designed voices are
 made as the records of the training data make them (`saplex.cloud.tts_bakeoff.synthesize`, up to three parts on an
 L4 each), Open JTalk speaks through pyopenjtalk on CPUs with its default voice, and Qwen3-ASR hears every clip
 (`saplex.eval.factsets.problems`: the gates of a user's clip, and a clip that states a fact must be heard to state
-it). A designed clip that fails is made again with the next seed, `saplex.datagen.quality.TRIES` times in all;
-Open JTalk says a text one way, so its clip is made once. The last job writes the sets below `<task>/<out>/<name>/`
-(`saplex.eval.factsets.store`); an item with a clip that never passed is left out and printed. The clips of the run
-and `state.json`, the clips that passed, stay below `<task>/<run id>/`: `--run` goes on from them and makes
+it). A designed clip that fails is made again with the next seed (`--tries` of them in all, three by default); from the
+fourth try on, and for Open JTalk then too, the text is given in another reading (`saplex.eval.factsets.retry`),
+because the aligner times the first word late for some texts, whatever they say. The last job writes the sets
+below `<task>/<out>/<name>/` (`saplex.eval.factsets.store`); an item with a clip that never passed is left out and printed. The clips of
+the run and `state.json`, the clips that passed, stay below `<task>/<run id>/`: `--run` goes on from them and makes
 only what is missing or what has another text.
 """
 
@@ -88,7 +89,7 @@ def jtalk(run: str, rows: list) -> dict:
     began, clips = time.time(), []
     Path(volume.RUNS_MOUNT, TASK, run, "ojt").mkdir(parents=True, exist_ok=True)
     for row in rows:
-        wave, rate = pyopenjtalk.tts(row["text"])  # float64 on the scale of 16 bits, 48 kHz
+        wave, rate = pyopenjtalk.tts(row.get("speak", row["text"]))  # float64 on the scale of 16 bits, 48 kHz
         pcm = soxr.resample((wave / 32768).astype(np.float32), rate, tts.RATE)
         replay.write_wav(Path(volume.RUNS_MOUNT, TASK, run, "ojt", f"{row['id']}.wav"), pcm)
         # The gates judge it as a user's clip (`voice`); nothing caps it and it has no reference to be near to.
@@ -155,7 +156,7 @@ def missing(state, space, rows) -> list:
 
 
 @app.local_entrypoint()
-def main(count: int = 0, out: str = "sets", run: str = ""):
+def main(count: int = 0, out: str = "sets", run: str = "", tries: int = quality.TRIES):
     registry = voices.load(ROOT / "configs" / "voices.jsonl")
     planned = sets.plan(sets.load(ROOT / "configs" / "eval"), heldout.load()["qwen3_tts"], count or None)
     wanted = {"line": {}, "ojt": {}}
@@ -164,10 +165,20 @@ def main(count: int = 0, out: str = "sets", run: str = ""):
     run = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     state, tried, seconds = left(run), {}, {"L4": 0.0, "": 0.0}
     print(f"run {run}: " + ", ".join(f"{len(rows)} clips ({space})" for space, rows in wanted.items()))
-    todo = missing(state, "ojt", wanted["ojt"].values())
-    said = jtalk.spawn(run, todo) if todo else None
-    for seed in range(state["seed"] + 1, state["seed"] + 1 + quality.TRIES):
-        todo, made = missing(state, "line", wanted["line"].values()), {"line": [], "ojt": []}
+    for seed in range(state["seed"] + 1, state["seed"] + 1 + tries):
+        # From the try after TRIES on, a clip that failed is tried with another reading of its text (`retry`).
+        trying = {
+            space: {
+                row["id"]: sets.retry(row, seed - quality.TRIES - 1, space == "ojt") if seed > quality.TRIES else row
+                for row in missing(state, space, wanted[space].values())
+            }
+            for space in wanted
+        }
+        if seed in range(2, quality.TRIES + 1):  # Open JTalk says a text one way: once as it is
+            trying["ojt"] = {}
+        made = {"line": [], "ojt": []}
+        said = jtalk.spawn(run, list(trying["ojt"].values())) if trying["ojt"] else None
+        todo = list(trying["line"].values())
         if todo:
             names = list(dict.fromkeys(row["voice"] for row in todo))
             people = {name: voice_bank.voice("u", registry[name].seed, registry[name].description) for name in names}
@@ -180,12 +191,12 @@ def main(count: int = 0, out: str = "sets", run: str = ""):
             made["line"] = [clip for job in jobs for clip in job["clips"]]
             seconds["L4"] += sum(job["seconds"] for job in jobs)
         if said:
-            job, said = said.get(), None
+            job = said.get()
             made["ojt"], seconds[""] = job["clips"], seconds[""] + job["seconds"]
         if not made["line"] and not made["ojt"]:
             break
         asked = [
-            clip for space, clips in made.items() for clip in tts_bakeoff.asked(list(wanted[space].values()), clips)
+            clip for space, clips in made.items() for clip in tts_bakeoff.asked(list(trying[space].values()), clips)
         ]
         parts = min(PARTS, len(asked))
         jobs = list(hear.map([run] * parts, [asked[k::parts] for k in range(parts)]))
@@ -194,7 +205,7 @@ def main(count: int = 0, out: str = "sets", run: str = ""):
         texts = {row["file"]: row["heard"] for row in heard}
         for space, clips in made.items():
             files = {clip["row"]: clip["file"] for clip in clips}
-            for row, found in sets.problems(list(wanted[space].values()), clips, heard).items():
+            for row, found in sets.problems(list(trying[space].values()), clips, heard).items():
                 tried.setdefault((space, row), []).append([*found, texts.get(files[row], "")])
                 if not found:
                     state[space][row] = {"file": files[row], "text": wanted[space][row]["text"]}

@@ -43,16 +43,25 @@ def test_the_details_of_a_sentence_have_the_spellings_of_an_answer():
         {"type": "time", "answer": ["3時15分", "三時十五分", "３時１５分"]}
     ]
     assert real_sets.details("7時半に起きる。") == [{"type": "time", "answer": ["7時半", "七時半", "７時半"]}]
-    assert real_sets.details("りんごを七個買いました。") == [{"type": "number", "answer": ["七個", "7個", "７個"]}]
+    assert real_sets.details("りんごを七個買いました。") == [
+        {"type": "number", "answer": ["七個", "7個", "７個", "七", "7", "７"]}
+    ]
     assert real_sets.details("一九四五年に終わった。") == [
-        {"type": "number", "answer": ["一九四五年", "千九百四十五年", "1945年", "１９４５年"]}
+        {
+            "type": "number",
+            "answer": ["一九四五年", "千九百四十五年", "1945年", "１９４５年", "千九百四十五", "1945", "１９４５"],
+        }
     ]
     assert real_sets.details("山田太郎は元気だ。") == [
         {"type": "name", "answer": ["山田太郎", "やまだたろう", "ヤマダタロウ"]}
     ]
     assert [one["type"] for one in real_sets.details("2019年に東京で生まれた。")] == ["number", "name"]
     assert real_sets.details("今日は晴れです。") == []
+    # The bare numeral of a counted number is an answer too: 七 to 七日.
+    assert "七" in real_sets.details("七日に行く。")[0]["answer"]
     # A piece of a word in katakana that the dictionary does not have is no name.
+    # Only the proper names of persons and places are names.
+    assert real_sets.details("トヨタは休みだ。") == []  # a company
     assert real_sets.details("ウンバッハは解放された。") == [] and real_sets.details("バッハを聞いた。") != []
 
 
@@ -64,6 +73,8 @@ def test_the_details_of_a_sentence_have_the_spellings_of_an_answer():
         "二十世紀の話です。",
         "一つだけ教えてください。",
         "五六回、行ったり来たりした。",
+        "四重の非常線が張られた。",  # a counter that is no quantity
+        "相四つで組んだ。",
     ],
 )
 def test_a_number_that_cannot_be_asked_back_leaves_the_sentence_without_details(sentence):
@@ -174,7 +185,7 @@ def test_fact_rows_have_one_detail_and_the_types_take_turns():
         (3, "集合は五時です。", "time"),
         (4, "大阪は遠い。", "name"),
     ]
-    assert picked["facts"][0][2]["answer"] == ["七個", "7個", "７個"]
+    assert picked["facts"][0][2]["answer"] == ["七個", "7個", "７個", "七", "7", "７"]
     # The clips for the character error rate: the first free clip of every speaker, none of a fact item.
     assert [row["clip"] for _, row in picked["cer"]] == ["a-0.mp3", "b-0.mp3", "c-2.mp3"]
 
@@ -196,6 +207,7 @@ def test_no_clip_is_taken_twice_and_a_speaker_gives_two_single_clips_at_most():
 
 
 RATE = real_sets.RATE
+QUESTIONS = {kind: [f"{kind}の質問{k}です。" for k in range(3)] for kind in real_sets.KINDS}
 
 
 def test_a_stored_clip_keeps_a_tenth_of_a_second_around_its_sound():
@@ -213,8 +225,8 @@ def test_the_sets_are_stored_in_the_format_of_the_plan(tmp_path):
     picked = real_sets.chosen(GROUPS, talks=1, facts=4, clips=2)
     clips = sorted(row["clip"] for rows in real_sets.taken(picked).values() for row in rows)
     waves = {clip: np.full(RATE + 100 * k, 0.5, np.float32) for k, clip in enumerate(clips)}
-    asked = {text: np.full(RATE // 2, 0.25, np.float32) for texts in real_sets.QUESTIONS.values() for text in texts}
-    made = real_sets.sets(picked, waves, asked, "common-voice", "dev")
+    asked = {text: np.full(RATE // 2, 0.25, np.float32) for texts in QUESTIONS.values() for text in texts}
+    made = real_sets.sets(picked, waves, asked, QUESTIONS, "common-voice", "dev")
     assert list(made) == ["e11-common-voice-dev", "facts-common-voice-dev", "cer-common-voice-dev"]
     talks, files = made["e11-common-voice-dev"]
     head = {"name": "e11-common-voice-dev", "kind": "e11", "group": "common-voice", "split": "dev", "variant": "plain"}
@@ -228,8 +240,8 @@ def test_the_sets_are_stored_in_the_format_of_the_plan(tmp_path):
     assert [clip["text"] for clip in talk["clips"]] == [row["sentence"] for row in GROUPS[1][:5]]
 
     facts, files = made["facts-common-voice-dev"]
-    same, behind = facts["items"][0], facts["items"][2]
-    question = real_sets.QUESTIONS["number"][0]
+    same, behind = facts["items"][0], facts["items"][1]
+    question = QUESTIONS["number"][0]
     assert same["clips"] == [
         {
             "file": "clips/facts-common-voice-dev-000-0.wav",
@@ -237,17 +249,19 @@ def test_the_sets_are_stored_in_the_format_of_the_plan(tmp_path):
             "role": "fact",
         }
     ]
-    assert same["checks"] == [{"turn": 0, "type": "number", "answer": ["七個", "7個", "７個"], "distance": "same"}]
+    assert same["checks"] == [
+        {"turn": 0, "type": "number", "answer": ["七個", "7個", "７個", "七", "7", "７"], "distance": "same"}
+    ]
     joined = files["clips/facts-common-voice-dev-000-0.wav"]
     said = len(waves["c-1.mp3"])
     assert len(joined) == said + round(0.4 * RATE) + RATE // 2
     assert not joined[said : said + round(0.4 * RATE)].any() and joined[-1] == 0.25
     assert [(clip["text"], clip["role"]) for clip in behind["clips"]] == [
-        ("切符を四枚買った。", "fact"),
-        (real_sets.QUESTIONS["number"][1], "question"),  # the second fact of its type: the next question, the next turn
+        ("会議は三時からです。", "fact"),
+        (QUESTIONS["time"][0], "question"),  # the second item: the question as a second clip, in the next turn
     ]
-    assert behind["checks"] == [{"turn": 1, "type": "number", "answer": ["四枚", "4枚", "４枚"], "distance": "next"}]
-    assert [item["checks"][0]["distance"] for item in facts["items"]] == ["same", "same", "next", "next"]
+    assert behind["checks"] == [{"turn": 1, "type": "time", "answer": ["三時", "3時", "３時"], "distance": "next"}]
+    assert [item["checks"][0]["distance"] for item in facts["items"]] == ["same", "next", "same", "next"]
 
     # A voice is a counter, the same for a speaker in every set, and no name of a clip or of a speaker.
     voices = {item["id"]: item["voice"] for index, _ in made.values() for item in index["items"]}
@@ -267,10 +281,8 @@ def test_the_sets_are_stored_in_the_format_of_the_plan(tmp_path):
         "checks": {},
     }
     assert counts["facts-common-voice-dev"]["checks"] == {
-        "number same": 1,
-        "time same": 1,
-        "number next": 1,
-        "time next": 1,
+        "number same": 2,
+        "time next": 2,
     }
     assert counts["facts-common-voice-dev"]["clips"] == 6 and counts["cer-common-voice-dev"]["items"] == 2
     for name, (index, files) in made.items():
@@ -290,7 +302,7 @@ def test_the_sets_are_stored_in_the_format_of_the_plan(tmp_path):
 def test_a_stored_set_is_read_back_with_its_wrong_and_its_too_short_clips(tmp_path):
     picked = real_sets.chosen(GROUPS, talks=0, facts=0, clips=3)
     waves = {row["clip"]: np.full(2 * RATE, 0.5, np.float32) for _, row in picked["cer"]}
-    made = real_sets.sets(picked, waves, {}, "common-voice", "sealed")
+    made = real_sets.sets(picked, waves, {}, QUESTIONS, "common-voice", "sealed")
     real_sets.write(tmp_path, made)
     folder = tmp_path / "cer-common-voice-sealed"
     assert real_sets.stored(folder) == {"items": 3, "clips": 3, "wrong": 0, "fast": 0}

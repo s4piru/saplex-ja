@@ -156,3 +156,10 @@ voices through the synthesis and recognizer gates of the training data (a clip t
 state it), Open JTalk through pyopenjtalk. A fact is right when the agent's text has one accepted spelling after
 `saplex.text.canon.fold`; numbers and times list a kanji and a digit form. `saplex.eval.factsets.overlap` says what a
 training text shares with fact test v2 (a name, a number set or a template).
+
+Browser-path variants (`saplex.eval.variants`, `scripts/make_variants.py`): for every E11 and fact set, dev and sealed, synthetic
+and of real speech, a set `<name>-opus16` (a round trip through Opus at 16 kbit/s, `saplex.datagen.augment.opus`) and a
+set `<name>-ns` (the clip mixed with a room tone of about -60 dBFS and run through the spectral gate of `augment.gated`
+at -20 dB, as the noise suppression of a browser meets it) is written beside it, with the same items, ids, checks and
+clip lengths and the field `variant` set. The variants of a set of real speech stay on the private data volume. A
+variant is processed from the stored clips, not scored, so reading a sealed set for it leaves no line in `sets.USED`.

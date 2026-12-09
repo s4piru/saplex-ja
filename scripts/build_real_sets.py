@@ -74,7 +74,7 @@ def archives_job(tasks: list) -> dict:
     volumes={commonvoice.MOUNT: data},
     secrets=[modal.Secret.from_name("mdc", required_keys=["MDC_API_KEY"])],
 )
-def common_voice_job(run_id: str, deadline: float, sizes: dict, root: str) -> dict:
+def common_voice_job(run_id: str, deadline: float, sizes: dict, root: str, questions: dict) -> dict:
     began = time.time()
     out = Path(commonvoice.MOUNT, root)
     volume.claim(out / "runs" / run_id, data.commit)  # before the request that spends a download
@@ -95,10 +95,12 @@ def common_voice_job(run_id: str, deadline: float, sizes: dict, root: str) -> di
     waves = {name: real_sets.heard(blob) for name, blob in commonvoice.read_members(archive, wanted).items()}
     if len(waves) != len(wanted):
         raise RuntimeError(f"{len(wanted)} clips chosen, {len(waves)} of them are in the archive")
-    asked = {text: real_sets.spoken(text) for texts in real_sets.QUESTIONS.values() for text in texts}
+    asked = {text: real_sets.spoken(text) for texts in questions.values() for text in texts}
     result = {"run": run_id, "sets": {}, "free": {}, "seen": {}}
     for split, groups in free.items():
-        result["sets"] |= real_sets.write(out, real_sets.sets(picked[split], waves, asked, "common-voice", split))
+        result["sets"] |= real_sets.write(
+            out, real_sets.sets(picked[split], waves, asked, questions, "common-voice", split)
+        )
         whole = sum(len(group) >= real_sets.TURNS for group in groups)
         result["free"][split] = {"speakers": len(groups), "clips": sum(map(len, groups)), "of_five": whole}
         # Of the clips that each set takes, those whose sentence a speaker of training says too.
@@ -145,7 +147,8 @@ def common_voice(talks: int = 40, facts: int = 60, clips: int = 200, root: str =
     print(f"run {run_id}: at most ${usd(60 * minutes):.2f} at list price")
     job = common_voice_job.with_options(timeout=60 * minutes)
     sizes = {"talks": talks, "facts": facts, "clips": clips}
-    result = job.spawn(run_id, time.time() + 60 * minutes, sizes, root).get()
+    facts = json.loads((ROOT / "configs" / "eval" / "facts_v2.json").read_text(encoding="utf-8"))
+    result = job.spawn(run_id, time.time() + 60 * minutes, sizes, root, facts["real_questions"]).get()
     print(json.dumps(result, indent=1))
     print(f"${usd(result['seconds']):.2f}")
 
