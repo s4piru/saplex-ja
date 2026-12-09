@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
 
@@ -18,20 +16,27 @@ BY = {
 }
 
 
-def models():
-    rng = np.random.default_rng(0)
+def words(clips, texts):
+    return [[(text, 0.2, len(clip) / RATE - 0.2)] for clip, text in zip(clips, texts, strict=True)]
 
-    def words(clips, texts):
-        return [[(text, 0.2, len(clip) / RATE - 0.2)] for clip, text in zip(clips, texts, strict=True)]
 
-    def codes(user, agent):
-        frames = len(user) // SAMPLES
-        return (rng.integers(0, 2048, (frames, 8)).astype("int16"),) * 2
+def hear(clips):  # one token for each 0.4 s of a clip
+    return [list(range(1000, 1000 + max(1, round(len(clip) / RATE / 0.4)))) for clip in clips]
 
-    def hear(clips):  # one token for each 0.4 s of a clip
-        return [list(range(1000, 1000 + max(1, round(len(clip) / RATE / 0.4)))) for clip in clips]
 
-    return SimpleNamespace(hear=hear, words=words, spell=lambda ids: "あ" * len(ids), codes=codes)
+def codes(user, agent):
+    frames = len(user) // SAMPLES
+    return (np.zeros((frames, 8), "int16"),) * 2
+
+
+def spell(ids):
+    return "あ" * len(ids)
+
+
+def heard(tracks, by):
+    keys = cloud.asked(by, len(next(iter(tracks.values()))) / RATE)
+    clips = [tracks[who][slice(*basis.clip_range(turn))] for who, turn in keys]
+    return dict(zip(keys, cloud.place(spell, words, hear(clips), clips, SPEC, TOKENS), strict=True))
 
 
 def tracks(seconds=100):
@@ -41,13 +46,14 @@ def tracks(seconds=100):
 
 def test_the_held_out_conversations_are_refused_before_any_work():
     with pytest.raises(ValueError, match="held out"):
-        cloud.convert(11, {}, {}, models(), SPEC, TOKENS, {})
+        cloud.convert(11, {}, {}, {}, codes, SPEC, TOKENS, {})
 
 
 def test_a_conversation_gives_records_that_pass_the_grammar_checker(monkeypatch):
     monkeypatch.setattr(cloud, "SPEECH", 5.0)  # the made-up speakers talk for 10 s
     by = {who: basis.turns(rows) for who, rows in BY.items()}
-    records, stats = cloud.convert(12, tracks(), by, models(), SPEC, TOKENS, {"source": "test"})
+    tracks_ = tracks()
+    records, stats = cloud.convert(12, tracks_, by, heard(tracks_, by), codes, SPEC, TOKENS, {"source": "test"})
     assert records and stats["agent turns heard"] > 0 and stats["seconds in records"] > 0
     names = {one["meta"].id for one in records}
     assert all(name.startswith("bs-012-") for name in names) and len(names) == len(records)

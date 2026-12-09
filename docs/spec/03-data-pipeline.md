@@ -370,6 +370,34 @@ numbers of training records, into the list for `--data` of `scripts/train_thinke
 an order drawn with the seed, a folder again when its pool is short for its share (`scripts/user_side.py::mix`
 prints it).
 
+## Real conversations (plan v2, A9)
+
+`saplex.datagen.basis` and `saplex.cloud.basis` (`scripts/basis.py`, app `saplex-basis`) make records from the
+Japanese part of Basis Conversations 1500: one track for each speaker, 48 kHz, with labelled turns. The audio stays
+on the private data volume under `/data/basis/`; a conversation has an opaque number (the rank of sha256 of its
+folder name) and `saplex.datagen.basis.held(number)` holds out the numbers with `n % 8 == 3`, 6 of 51. A held-out
+conversation raises when it reaches the builder (`refuse`).
+
+- **Stretches.** For every ordered pair (agent, user) of speakers with at least 30 s of speech, a stretch is a run
+  of turns of these two only (a turn of a third speaker, a 1.5 s overlap of two long turns, or 3 s of silence ends
+  it), 10 to 60 s long, with 1 s of room on both sides. Two speakers give records for both choices of the agent.
+  Nothing of a third speaker enters the user's channel: such a stretch is skipped (`docs/decisions/0084-*.md`).
+- **The agent's text** is not the bundled transcript. The frozen thinker hears each agent turn's clip
+  (`japanese.transcribe`, greedy, 512 ids at most), its ids are the turn's tokens, the aligner times the text and
+  `token_onsets` and `build_stream` make the turn, as for every record. A turn whose transcript is empty, has a
+  character that the scripts do not allow, or whose alignment confidence is below 0.9 is not placed: a long one (over
+  `BACK_S` = 1.2 s) ends the stretch there, a short one is left out of the stream and the agent channel.
+- **Backchannels, overlaps.** A turn of at most two tokens and 1.2 s is an `agent_backchannel` event, the user's short
+  sounds over the agent are `user_aizuchi`. When a long user turn starts in the middle of a long agent turn, the agent
+  yields at the next group of its tokens that sounds at least 5 frames after the user's start, within 1.5 s, using
+  `saplex.datagen.barge_in.cut` (`barge_in` event, `heard_tokens`); the audio of the turn ends there with the same
+  30 ms fade. Both channels are the real tracks at 24 kHz; no room tone is added.
+- **Word-loss weight.** Every agent event has `weight` in its meta: 1 up to 8 tokens, 8 / tokens above, at least 0.1.
+  The records teach timing; human chit-chat does not fit the persona. The training loss does not read it yet.
+- **Rights.** `rights_id` is `basis-conversations-1500-ja`, whose row has `talker: false`:
+  `scripts/train_talker.py::prepare` raises for a run that holds such a record. The user and agent voices are
+  labels `bs-<conversation>-<speaker>` that say nothing of the dataset.
+
 ## J-CHAT windows (plan v2, B1)
 
 `saplex.cloud.jchat`, run by `scripts/jchat.py` (app `saplex-jchat`, one L4 call per archive, three at a time). The
