@@ -37,28 +37,24 @@ def answer(clock, written, tokens=40, took=COSTS):
 
 def converse(frames, clock, job=None, costs=COSTS, stop=None):
     """A stand-in mouth for `frames` frames with the slices of `job` between its steps; the job is closed after
-    frame `stop`. Returns what the mouth said, a number a step that follows from the ones before, and how late
-    each step began."""
-    said, late, state = [], [], 7
+    frame `stop`. Returns how late each step began."""
+    late = []
     kind = next(job) if job else None
     for k in range(frames):
         clock.now = max(clock.now, k * FRAME)
         late.append(clock.now - k * FRAME)
         clock.now += STEP
-        state = state * 31 % 997
-        said.append(state)
         if k == stop:
             job.close()
         kind = head.fill(job, kind, (k + 1) * FRAME, costs, clock)
-    return said, late
+    return late
 
 
 def test_no_step_of_the_mouth_is_late_and_the_head_writes_its_answer():
     clock, written = Clock(), []
-    said, late = converse(30, clock, answer(clock, written))
+    late = converse(30, clock, answer(clock, written))
     assert late == [0.0] * 30
     assert len(written) == 40  # two slices that read fit between two steps, or three tokens
-    assert said == converse(30, Clock())[0]
 
 
 def test_the_answer_between_the_steps_is_the_answer_of_the_head_alone():
@@ -78,23 +74,22 @@ def test_a_slice_that_would_end_after_the_step_is_due_does_not_start():
     assert head.fill(job, kind, 0.083, COSTS, clock) == "read" and clock.now == pytest.approx(0.082)  # one does
     slow = dict(COSTS, step=0.03)  # more than the 25 ms between two steps: no token is ever written
     clock, written = Clock(), []
-    _, late = converse(30, clock, answer(clock, written), slow)
+    late = converse(30, clock, answer(clock, written), slow)
     assert written == [] and late == [0.0] * 30
 
 
 def test_a_slice_that_takes_longer_than_its_budget_delays_a_step_by_no_more_than_the_excess():
     clock, written = Clock(), []
     took = dict(COSTS, step=0.0085)  # 1.5 ms more than `fill` allows
-    _, late = converse(30, clock, answer(clock, written, took=took))
+    late = converse(30, clock, answer(clock, written, took=took))
     assert 0 < max(late) <= 0.0015 + 1e-9 and len(written) == 40
 
 
-def test_stopping_the_head_inside_an_answer_leaves_the_mouth_as_it_was():
+def test_stopping_the_head_inside_an_answer_makes_no_step_late_and_leaves_it_no_slice():
     clock, written = Clock(), []
     job = answer(clock, written)
-    said, late = converse(30, clock, job, stop=5)
+    late = converse(30, clock, job, stop=5)
     assert 0 < len(written) < 40 and late == [0.0] * 30
-    assert said == converse(30, Clock())[0]
     assert head.fill(job, "step", 100.0, COSTS, clock) is None  # a closed answer has no slice left
 
 
@@ -107,7 +102,7 @@ def test_a_slice_that_raises_ends_the_job_and_leaves_the_mouth_its_steps(caplog)
 
     clock = Clock()
     job = broken(clock)
-    _, late = converse(30, clock, job)
+    late = converse(30, clock, job)
     assert late == [0.0] * 30
     assert [record.message for record in caplog.records] == ["the head failed in a slice step"]
     assert head.fill(job, "step", 100.0, COSTS, clock) is None  # a job that raised has no slice left
@@ -204,10 +199,12 @@ def library(model, extractor, wave, most):
 def test_the_head_writes_what_the_library_writes_without_the_lora(thinker, seconds):
     model, extractor, one = thinker
     wave = turn(seconds, 1)
+    mouth = library(model, extractor, wave, 12)
     kinds = list(one.answer(wave, 12))
     assert kinds == ["mel"] + ["hear"] * (2 if seconds > 8 else 1) + ["read"] * 2 + ["part"] * 22
     assert one.written == library(one.lm, extractor, wave, 12)
-    assert one.written != library(model, extractor, wave, 12)  # the mouth's own tree still has its LoRA
+    # The mouth's own tree still has its LoRA, and writes after the answer of the head what it wrote before.
+    assert library(model, extractor, wave, 12) == mouth != one.written
 
 
 @pytest.mark.torch

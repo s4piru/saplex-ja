@@ -17,6 +17,8 @@ jobs:
       # read-only) and torch (CPU wheel) both come after `make check`, so that the default run stays the one of a
       # fresh clone after `make setup`.
       - run: git submodule update --init
-      - run: python -m pip install -e ".[upstream]" --extra-index-url https://download.pytorch.org/whl/cpu
+      # transformers (the version of the extra `thinker`) is for the torch tests on a tiny thinker of the library
+      # (the head, tests/serve/test_head.py); it brings safetensors.
+      - run: python -m pip install -e ".[upstream]" "transformers==5.12.1" --extra-index-url https://download.pytorch.org/whl/cpu
       # With them the tests that need torch alone (the thinker on a tiny backbone).
       - run: pytest -m "upstream or torch"
