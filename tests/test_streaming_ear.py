@@ -2,6 +2,7 @@
 
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -34,3 +35,18 @@ def test_measure_starts_one_job_for_every_ear_and_set(monkeypatch, capsys):
     assert sets == ["cer-common-voice-dev", "cer-jchat-dev", "facts-common-voice-dev"] and count == 64
     assert (model, probe) == ("M7-B5/a/model.pt", "M3-03/20261206T150254Z")
     assert persona.startswith("あなたは音声で会話する") and json.loads(result) == job.result and last == "$1.02"
+
+
+def test_table_pairs_a_measure_run_with_an_arm_of_the_mimi_ear(monkeypatch, capsys):
+    calls = []
+
+    def remote(*arguments):
+        calls.append(arguments)
+        return {"cer-a: after less the arm": {"diff": -0.3}}
+
+    monkeypatch.setattr(streaming_ear, "table_job", SimpleNamespace(remote=remote))
+    streaming_ear.table.info.raw_f(run="20261209T141844Z", arm="M7-B2/a/measure-012000.json")
+    assert calls == [("20261209T141844Z", ["cer-common-voice-dev", "cer-jchat-dev"], "M7-B2/a/measure-012000.json")]
+    assert json.loads(capsys.readouterr().out) == {"cer-a: after less the arm": {"diff": -0.3}}
+    streaming_ear.table.info.raw_f(run="20261209T141844Z", sets="cer-a")
+    assert calls[1] == ("20261209T141844Z", ["cer-a"], "")

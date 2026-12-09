@@ -61,11 +61,44 @@ def test_the_watched_windows_are_spread_over_the_held_out_parts_of_dev(tmp_path)
     assert found[-1] == (str(tmp_path / "heldout/dev/youtube-00341/audio.flac"), 52 * 25600, 53 * 25600)
 
 
-def test_the_gap_of_two_ears_is_over_the_clips_that_both_heard():
-    first = [{"id": f"c{k}", "errors": 5, "reference_chars": 10} for k in range(40)]
-    second = [{"id": f"c{k}", "errors": k % 3, "reference_chars": 10} for k in range(30)]
-    found = ear.gap(first, second)
-    assert found["clips"] == 30 and found["first"] == 0.5 and found["second"] == pytest.approx(0.1)
-    low, high = found["interval"]
-    assert -0.45 < low < -0.4 < high < -0.35  # the second less the first
-    assert ear.gap(first, first)["interval"] == (0.0, 0.0)
+TEXT = "あいうえおかきくけこ"
+
+
+def measured(tmp_path):
+    """A set index of 30 clips, and a measure run that heard it through three ears, as `native.heard` keeps them."""
+    index = {"items": [{"id": f"c{k}", "clips": [{"file": f"clips/c{k}-0.wav", "text": TEXT}]} for k in range(30)]}
+    wrong = {"offline": lambda k: 0, "before": lambda k: 5, "after": lambda k: k % 3}
+    for name, count in wrong.items():
+        rows = [
+            {"id": f"c{k}", "errors": count(k), "reference_chars": 10, "heard": TEXT[count(k) :]} for k in range(30)
+        ]
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "cer-a.json").write_text(json.dumps({"cer": 0.0, "rows": rows}), encoding="utf-8")
+    return index, rows
+
+
+def test_the_gap_of_an_ear_is_paired_with_the_clips_of_another_ear_or_of_an_arm(tmp_path):
+    index, rows = measured(tmp_path)
+    offline = json.loads((tmp_path / "offline" / "cer-a.json").read_text(encoding="utf-8"))["rows"]
+    found = ear.gap(index, rows, offline)
+    assert found["first"] == 0 and found["second"] == found["diff"] == pytest.approx(0.1)
+    assert 0.05 < found["low"] < 0.1 < found["high"] < 0.15
+    arm = {"ids": {"cer-a": [f"c{k}-0" for k in range(30)]}, "rows": {"cer-a": [[TEXT, TEXT[5:]]] * 30}}
+    found = ear.gap(index, rows, arm["rows"]["cer-a"], arm["ids"]["cer-a"])  # as `measure_ear.py` writes an arm
+    assert found["first"] == 0.5 and found["second"] == pytest.approx(0.1)
+    assert -0.45 < found["low"] < -0.4 < found["high"] < -0.35  # the ear less the arm
+    with pytest.raises(ValueError, match="rows are not those of the items"):
+        ear.gap(index, rows[::-1], offline)
+    with pytest.raises(ValueError, match="rows are not those of the items"):
+        ear.gap(index, rows, offline[1:])
+    with pytest.raises(ValueError, match="rows are not those of the items"):
+        ear.gap(index, rows[:-1], arm["rows"]["cer-a"], arm["ids"]["cer-a"])
+    with pytest.raises(ValueError, match="arm is not measured on the clips"):
+        ear.gap(index, rows, arm["rows"]["cer-a"], arm["ids"]["cer-a"][::-1])
+    table = ear.table(tmp_path, {"cer-a": index, "cer-b": index}, arm)  # no ear heard cer-b
+    assert list(table) == ["cer-a: after less offline", "cer-a: after less the arm"] + [
+        "cer-a: before less offline",
+        "cer-a: before less the arm",
+    ]
+    assert table["cer-a: after less the arm"] == found and table["cer-a: before less the arm"]["diff"] == 0
+    assert list(ear.table(tmp_path, {"cer-a": index})) == ["cer-a: after less offline", "cer-a: before less offline"]

@@ -4,6 +4,7 @@ docs/spec/04-thinker-training.md, "Streaming ear").
     SAPLEX_TASK=M7-B5 modal run --detach scripts/streaming_ear.py::train --parts podcast-00000+podcast-00001
     SAPLEX_TASK=M7-B5 modal run --detach scripts/streaming_ear.py::train --parts ... --run <run id>     go on
     SAPLEX_TASK=M7-B5 modal run --detach scripts/streaming_ear.py::measure --model M7-B5/<run id>/model.pt
+    SAPLEX_TASK=M7-B5 modal run scripts/streaming_ear.py::table --run <run id> --arm M7-B2/<run id>/measure-012000.json
 
 `train` teaches the student for `--steps` updates of 4 windows on `--hours` hours of the J-CHAT training parts
 `--parts` (a held-out part or show ends the job), on one L40S: the teacher is the offline encoder on the same
@@ -20,6 +21,10 @@ stored sets `--sets` with the runners of the native mode (kind `cer` or `facts`,
 each), and answers the fact probe (the records `--probe` of the split `dev`, as `train_thinker.py::answer` asks
 them of the thinker's own ear). Every ear and set is kept as `<task>/<run id>/<ear>/<set>.json` when it is done;
 the same command with `--run` leaves out what is there.
+
+`table` (a CPU) pairs the kept rows of the measure run `--run` clip by clip: on each set of `--sets` every student
+less the offline encoder and, with the measure file `--arm` of an arm of the Mimi ear (`measure_ear.py`), less the
+arm, as `saplex.eval.paired.cer_shift` (a file of other clips or in another order ends it).
 """
 
 import json
@@ -35,6 +40,7 @@ from saplex.eval import scoring, tasks
 
 TASK = os.environ.get("SAPLEX_TASK", "M7-B5")
 SETS = "cer-common-voice-dev,cer-jchat-dev,facts-common-voice-dev"
+PAIRED = "cer-common-voice-dev,cer-jchat-dev"  # of SETS, those of the kind `cer`: what `table` pairs
 PROBE = "M3-03/20261206T150254Z"  # the records of the fact probe in the voices of `dev` (configs/eval/facts.json)
 GPU, CORES, GIB = "L40S", 8, 32  # of `train`: the cheapest GPU that holds teacher and student with a wide margin
 SIZE = 8  # conversations and questions in one batch of `measure`, as `native_facts.py` and `answer` have
@@ -103,6 +109,15 @@ def measure_job(run_id: str, deadline: float, model: str, sets: list, probe: str
     return result
 
 
+@app.function(**base.HOST | {"cpu": 2, "memory": 1024 * 4})
+def table_job(run_id: str, sets: list, arm: str) -> dict:
+    from saplex.eval import native
+
+    indexes = {one: native.read(str(base.set_folder(one)), 0) for one in sets}
+    measured = json.loads(Path(volume.RUNS_MOUNT, arm).read_text(encoding="utf-8")) if arm else None
+    return ear.table(Path(volume.RUNS_MOUNT, TASK, run_id), indexes, measured)
+
+
 @app.local_entrypoint()
 def train(
     parts: str,
@@ -128,3 +143,8 @@ def measure(model: str = "", sets: str = SETS, probe: str = PROBE, count: int = 
     result = job.spawn(run_id, time.time() + 60 * minutes, model, sets.split(","), probe, base.persona(), count).get()
     print(json.dumps(result, ensure_ascii=False))
     print(f"${result['seconds'] * base.usd('H200'):.2f}")
+
+
+@app.local_entrypoint()
+def table(run: str, sets: str = PAIRED, arm: str = ""):
+    print(json.dumps(table_job.remote(run, sets.split(","), arm), ensure_ascii=False))

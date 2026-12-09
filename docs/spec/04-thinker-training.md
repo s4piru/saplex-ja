@@ -223,8 +223,10 @@ and appendix B.1). Whether it replaces the Mimi ear is decided in `docs/reports/
   `dev.jsonl` has the distance on training windows and on windows of the held-out parts of `dev`.
 - `scripts/streaming_ear.py::measure --model <task>/<run>/model.pt` (one H200): the frozen thinker, no LoRA, hears
   stored sets and the fact probe through its own encoder, through the student before training and through the
-  trained one, with the runners of the native mode (`saplex.eval.native`); `saplex.cloud.ear.gap` is the paired
-  interval of two ears over the clips. `scripts/profile_step.py` times the engine's step with the student in it
+  trained one, with the runners of the native mode (`saplex.eval.native`). `scripts/streaming_ear.py::table --run
+  <run id> --arm <measure file of measure_ear.py>` (a CPU) pairs the kept rows clip by clip (`saplex.cloud.ear.gap`,
+  `paired.cer_shift`): every student less the offline encoder and less the arm of the Mimi ear, refused unless the
+  clips are the same in the same order. `scripts/profile_step.py` times the engine's step with the student in it
   (variants with `ear`).
 - Tests (CPU, a tiny random encoder): the steps give what all steps at once give; one chunk over the whole input
   is the offline encoder (also against the encoder class of transformers, where it is installed); a later chunk
