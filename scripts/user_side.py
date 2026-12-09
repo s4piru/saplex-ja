@@ -60,6 +60,7 @@ CONFIGS = ROOT / "configs"
 TASK = bake.TASK  # SAPLEX_TASK: the folder of the runs on the volume and the tag of the bill
 LOCK = "/root/locks/models.json"
 SINGLE, DIALOGUE = ["1b", "2", "3a"], ["3b"]  # the stages of the two sets of `real`
+HEARD = 200  # replies that `hear_job` writes at once
 
 data = modal.Volume.from_name(commonvoice.NAME)
 runs = bake.runs
@@ -297,6 +298,31 @@ def reply_job(run_id: str, deadline: float, persona: str, code: str, clips: str,
     return textgen.run(out, runs.commit, deadline, LOCK, persona, code, 0, 0, False, said=said)
 
 
+@app.function(image=ears, **bake.HOST)
+def hear_job(run_id: str, attempt: str, deadline: float, clips: list, batch: int) -> dict:
+    """`saplex.cloud.tts_bakeoff.recognize` in parts of HEARD clips: a part is written when done, and a later
+    attempt of the run skips it."""
+    began = time.time()
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    volume.claim(out / f"attempt-hear-{attempt}", runs.commit)
+    volume.check_deadline(deadline)
+    tts_bakeoff.verify(LOCK, (tts_bakeoff.ASR, tts_bakeoff.ALIGNER))
+    asr, aligner, where = tts_bakeoff.load_ears()
+    rows = []
+    for at in range(0, len(clips), HEARD):
+        done = out / "recognition" / f"{at // HEARD:04d}.json"
+        if not done.exists():
+            part = tts_bakeoff.recognize(out, deadline, asr, aligner, clips[at : at + HEARD], batch, replay.read_wav)
+            done.parent.mkdir(exist_ok=True)
+            done.write_text(json.dumps(part, ensure_ascii=False), encoding="utf-8")
+            runs.commit()
+        rows += json.loads(done.read_text(encoding="utf-8"))
+    result = {"run": run_id, "seconds": {"job": time.time() - began}, "rows": rows} | where
+    (out / "recognition.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    runs.commit()
+    return result
+
+
 @app.function(image=codec, **PRIVATE)
 def real_job(
     run_id: str,
@@ -497,7 +523,9 @@ def reply(clips: str, first: int = 0, count: int = 10_000, minutes: int = 20):
 
 
 @app.local_entrypoint()
-def real(scripts: str, times: int = 1, seed: int = 0, gpu: str = "L4", batch: int = 16, minutes: int = 30):
+def real(
+    scripts: str, times: int = 1, seed: int = 0, gpu: str = "L4", batch: int = 16, minutes: int = 30, run: str = ""
+):
     begin()
     said = json.loads(Path(scripts, "said.json").read_text(encoding="utf-8"))
     who = next(iter(voices.load(CONFIGS / "voices.jsonl").values()))
@@ -506,14 +534,21 @@ def real(scripts: str, times: int = 1, seed: int = 0, gpu: str = "L4", batch: in
     replies = [row for row in rows if row["role"] == "agent"]
     started = time.time()
     cells = [voice_bank.cell("line", agent, 1, replies)]
-    clips, heard, usd = bake.both(rows, [agent], cells, gpu, batch, minutes)
-    run, last = clips["run"], started + 60 * minutes
+    options, usd = bake.host(gpu, 60 * minutes)
+    run, last = run or begin(), started + 60 * minutes
+    print(f"run {run}: {len(replies)} replies, at most ${60 * minutes * usd:.2f} a job at list price")
+    # Each job goes on from what an earlier start of the run (`--run`) wrote. The synthesis stops after four
+    # fifths of the time, and the clips it made are heard.
+    clips = bake.synthesize_job.with_options(**options).spawn(run, started + 48 * minutes, [agent], cells, batch)
+    clips = clips.get()
+    asked = tts_bakeoff.asked(rows, clips["clips"])
+    heard = bake.patient(lambda attempt: hear_job.with_options(**options).spawn(run, attempt, last, asked, batch))
     passed = [
         clip
         for clip in tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"])
         if clip["cell"] == "line" and clip["passes"]
     ]
-    second = bake.again(replies, passed, run, gpu, batch, last)
+    second = bake.left(run, "alignment") or bake.again(replies, passed, run, gpu, batch, last)
     found = {clip["row"]: clip | {"file": f"{run}/{clip['file']}"} for clip in passed}
     words = {f"{run}/{row['file']}": row["words"] for row in heard["rows"]}
     spans = {f"{run}/{row['file']}": row["spans"] for row in second["rows"]}

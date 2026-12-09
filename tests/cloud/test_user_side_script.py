@@ -93,12 +93,16 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     one = {"groups": 5, "dropped": {}, "rights": ["common-voice-27.0-ja"], "frames": [250, 250], "back": 2}
     made = {"sets": {"run1": one | {"bytes": 2_000_000}}, "exchanges": 5, "seconds": {"job": 30.0}, "device": "cuda"}
     jobs = [Job(said), Job({"rows": found, "seconds": {"job": 20.0}}), Job(aligned), Job(made)]
-    for name, job in zip(("synthesize_job", "recognize_job", "second_job"), jobs, strict=False):
-        monkeypatch.setattr(user_side.bake, name, job)
+    monkeypatch.setattr(user_side.bake, "synthesize_job", jobs[0])
+    monkeypatch.setattr(user_side, "hear_job", jobs[1])
+    monkeypatch.setattr(user_side.bake, "second_job", jobs[2])
     monkeypatch.setattr(user_side, "real_job", jobs[3])
     monkeypatch.setattr(user_side, "TASK", "M7-A3")
+    monkeypatch.setattr(user_side.bake, "left", lambda run, name: None)
+    monkeypatch.setattr(user_side, "begin", lambda: "run1")
     user_side.real.info.raw_f(scripts=str(scripts), times=2, minutes=20)
     _, (_, _, spoke, planned, _) = jobs[0].asked
+    assert jobs[1].asked[1][0] == "run1" and jobs[1].asked[1][3] == user_side.tts_bakeoff.asked(rows, clips)
     assert [who["id"] for who in spoke] == ["a000"] and planned == cells  # the agent alone speaks: the users are clips
     assert sorted(clip["file"] for clip in jobs[2].asked[1][3]) == sorted(passing)
     options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed) = jobs[3].asked
@@ -110,6 +114,11 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     out = capsys.readouterr().out
     assert "6 replies, 5 clips pass their gates" in out and "120 s for the four jobs, $0.04 at list price" in out
     assert "run1: 2 records of 5 (2 read back), 0.01 h" in out
+    monkeypatch.setattr(user_side.bake, "left", lambda run, name: aligned)  # a run that was aligned before
+    for job in jobs:
+        job.asked.clear()
+    user_side.real.info.raw_f(scripts=str(scripts), run="run1")
+    assert jobs[0].asked[1][0] == jobs[1].asked[1][0] == jobs[3].asked[1][0] == "run1" and jobs[2].asked == []
 
 
 def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_data_takes(tmp_path, monkeypatch):
