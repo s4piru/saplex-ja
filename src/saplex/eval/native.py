@@ -148,8 +148,8 @@ def run(out, commit, deadline, lock, folders, gate, persona, size) -> dict:
 
 def store(folder, index, speak):
     """Write the stored set `index` to `folder`: every clip as a mono 16-bit file of what `speak` gives for its
-    text (the samples at RATE, as bytes), then the index."""
-    Path(folder, "clips").mkdir(parents=True)
+    text (the samples at RATE, as bytes), then the index. A set that is there is written again."""
+    Path(folder, "clips").mkdir(parents=True, exist_ok=True)
     for item in index["items"]:
         for clip in item["clips"]:
             with wave.open(str(Path(folder, clip["file"])), "wb") as file:

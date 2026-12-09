@@ -171,7 +171,8 @@ def test_run_scores_the_reply_to_the_checked_clip_and_keeps_a_row_per_item(think
 
 def test_store_writes_the_clips_as_mono_16_bit_files_and_the_index(tmp_path):
     index = {"name": "pilot", "kind": "facts", "items": [item("a", ["一", "二"], 1)]}
-    native.store(tmp_path / "pilot", index, lambda text: b"\x01\x00" * (10 * len(text)))
+    for _ in range(2):  # a second attempt of the job writes the same files again
+        native.store(tmp_path / "pilot", index, lambda text: b"\x01\x00" * (10 * len(text)))
     assert json.loads((tmp_path / "pilot" / "index.json").read_text(encoding="utf-8")) == index
     with wave.open(str(tmp_path / "pilot" / "clips" / "a-1.wav")) as clip:
         assert clip.getparams()[:4] == (1, 2, 24000, 10) and clip.readframes(10) == b"\x01\x00" * 10
