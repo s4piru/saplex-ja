@@ -1,9 +1,9 @@
 # M7-C1: the settings of stage C, their smoke and the projected arms (no arm has run)
 
 Smoke on one H200 on 2026-12-09: 10 updates of each stage with `--v2 --seed 1` on the data of
-`configs/data/user_side_mix.json`, one after the other from the Mimi pack of 1b `M4-03/20261208T060151Z` (also the
-`--anchor`); the student row from `M7-B11/20261209T181846Z/model-000750.pt`, which stands in for its 1b. Runs under
-`/runs/M7-C1/`. Billed under the tag M7-C1: $3.24 (seven jobs). Settings: spec 04, "Stage C of plan v2".
+`configs/data/user_side_mix.json`, in a chain from the Mimi pack of 1b `M4-03/20261208T060151Z` (also `--anchor`);
+the student row from `M7-B11/20261209T181846Z/model-000750.pt`, in the place of its 1b. Runs under `/runs/M7-C1/`;
+billed under the tag M7-C1: $3.24 (seven jobs). Settings: spec 04, "Stage C of plan v2".
 
 | Stage (ear) | Run | `fits` peak, GiB of 140: records / 1b questions / streams | Seconds an update: stage / 1b | Updates: stage / 1b | KL to the pack of 1b before the first update, nats an id |
 |---|---|---|---|---|---|
