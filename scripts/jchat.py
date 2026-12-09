@@ -86,10 +86,12 @@ def archive_job(deadline: float, subset: str, number: int, hours: float) -> dict
                     samples, rate = soundfile.read(io.BytesIO(blob), dtype="float32", always_2d=True)
                 except soundfile.LibsndfileError:
                     continue  # a file that does not decode is left out
+                mono = samples.mean(axis=1)
                 yield (
                     jchat.show(cut),
                     cut["id"],
-                    soxr.resample(samples.mean(axis=1), rate, jchat.RATE),
+                    soxr.resample(mono, rate, jchat.RATE),
+                    soxr.resample(mono, rate, encode.RATE),  # the codes are made from the corpus, not from 16 kHz
                     jchat.words(cut),
                 )
                 heard += cut["duration"]
@@ -97,7 +99,7 @@ def archive_job(deadline: float, subset: str, number: int, hours: float) -> dict
                     return
 
     def encode_windows(waves):
-        return encode.encode_many(mimi, [soxr.resample(wave, jchat.RATE, encode.RATE) for wave in waves], "cuda")
+        return encode.encode_many(mimi, waves, "cuda")
 
     def sink(path):
         return soundfile.SoundFile(path, "w", jchat.RATE, 1, format="FLAC")

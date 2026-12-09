@@ -181,16 +181,25 @@ def store(folder, split, codes, shows, cuts, starts, sentences, stats=None):
     """Write the windows of one part to `folder` in the format of the windows of stage 1a: `train.npz` (`codes`
     [T, 8] of all windows and `ends`, the frame behind each), `train.json` (the sentence of each: the words of the
     recognizer of the corpus, so a label of a recognizer and not a reference) and, last, `meta.json` (the show, the
-    dialogue and the first second in it of each window, `stats`, and `sentences_rule` 2: by `sentences`; a part without
-    it has rule 1, the words by their middle). `split` is None for training windows, or the
-    evaluation split of the part: a show that belongs elsewhere raises."""
+    dialogue and the first second in it of each window, `stats`, `sentences_rule` 2: by `sentences`, and
+    `codes_rule` 2: from the audio of the corpus at 24 kHz; a part without them has the words by their middle and
+    codes of its audio at 16 kHz). `split` is None for training windows, or the evaluation split of the part: a show
+    that belongs elsewhere raises."""
     if wrong := sorted({name for name in shows if held(name) != split}):
         raise ValueError(f"{len(wrong)} shows of the split {split or 'train'} belong to another split")
     folder = Path(folder)
     lengths = [len(one) for one in codes]
     np.savez(folder / "train.npz", codes=np.concatenate([np.zeros((0, 8), np.int16), *codes]), ends=np.cumsum(lengths))
     (folder / "train.json").write_text(json.dumps(sentences, ensure_ascii=False), encoding="utf-8")
-    meta = {"revision": REVISION, "shows": shows, "cuts": cuts, "starts": starts, "stats": stats, "sentences_rule": 2}
+    meta = {
+        "revision": REVISION,
+        "shows": shows,
+        "cuts": cuts,
+        "starts": starts,
+        "stats": stats,
+        "sentences_rule": 2,
+        "codes_rule": 2,
+    }
     (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
 
@@ -198,10 +207,10 @@ def part(root, name, found, encode, sink, batch=32) -> dict:
     """Cut one archive into the part `name` below `root`, unless a start before this one finished it, and return
     its counts: windows and seconds by what became of them ("train", "dev", "sealed", or the filter that dropped
     them, or "empty": no word of the recognizer), and `heard`, the seconds read. `found()` gives the show, the id,
-    the wave (at RATE) and the words (see `words`) of each dialogue; `encode` gives the codes [T, 8] of each of a
-    list of windows; `sink(path)` opens the audio file of a part, in which the windows follow each other as in
-    `train.npz` (FRAME samples for a frame). The windows of a held-out show go to `heldout/<split>/<name>/`,
-    never to `windows/<name>/`."""
+    the wave at RATE and at the 24 kHz of the codec, and the words (see `words`) of each dialogue; `encode` gives the
+    codes [T, 8] of each of a list of windows at 24 kHz; `sink(path)` opens the audio file of a part, in which the
+    windows follow each other as in `train.npz` (FRAME samples for a frame). The windows of a held-out show go to
+    `heldout/<split>/<name>/`, never to `windows/<name>/`."""
     folders = {None: Path(root, "windows", name), **{split: Path(root, "heldout", split, name) for split in SPLITS}}
     done = folders[None] / "meta.json"
     if done.exists():
@@ -214,14 +223,14 @@ def part(root, name, found, encode, sink, batch=32) -> dict:
         if split not in audio:
             folders[split].mkdir(parents=True, exist_ok=True)
             audio[split] = sink(folders[split] / "audio.flac")
-        order = sorted(range(len(rows["wait"])), key=lambda at: -len(rows["wait"][at]))  # one length in a call
-        codes = dict(zip(order, encode([rows["wait"][at] for at in order]), strict=True))
-        for at, wave in enumerate(rows["wait"]):
+        order = sorted(range(len(rows["wait"])), key=lambda at: -len(rows["wait"][at][0]))  # one length in a call
+        codes = dict(zip(order, encode([rows["wait"][at][1] for at in order]), strict=True))
+        for at, (wave, _) in enumerate(rows["wait"]):
             rows["codes"].append(codes[at])
             audio[split].write(wave)
         rows["wait"].clear()
 
-    for source, cut, wave, heard in found():
+    for source, cut, wave, full, heard in found():
         split = held(source)
         seconds["heard"] += len(wave) / RATE
         spans = windows(wave)
@@ -237,7 +246,9 @@ def part(root, name, found, encode, sink, batch=32) -> dict:
                 rows["cuts"].append(cut)
                 rows["starts"].append(start / RATE)
                 rows["texts"].append(text)
-                rows["wait"].append(wave[start:stop])
+                piece = full[start * 3 // 2 : stop * 3 // 2]  # whole frames of the codec at 24 kHz: starts are STEPs
+                piece = np.pad(piece, (0, (stop - start) * 3 // 2 - len(piece)))  # a resampled end may lack a sample
+                rows["wait"].append((wave[start:stop], piece))
                 if len(rows["wait"]) == batch:
                     flush(split)
     stats = {
