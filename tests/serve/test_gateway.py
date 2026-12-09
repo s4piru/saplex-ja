@@ -145,7 +145,12 @@ def visitor_hash(address):
 def test_spec_07_names_the_settings_and_the_secrets_that_the_gateway_reads():
     section = SPEC_07.read_text(encoding="utf-8").split("## Deployment\n")[1].split("\n## ")[0]
     named = [line.split("`")[1] for line in section.splitlines() if line.startswith("| `SAPLEX_")]
-    deployment = ["SAPLEX_ENGINE", "SAPLEX_GATEWAY_REGION", "SAPLEX_WORKER_REGION"]  # read by `cloud_app` alone
+    deployment = [
+        "SAPLEX_APP",
+        "SAPLEX_ENGINE",
+        "SAPLEX_GATEWAY_REGION",
+        "SAPLEX_WORKER_REGION",
+    ]  # read by `cloud_app` alone
     assert named == [*deployment, *gateway.SETTINGS, *gateway.SECRETS]
     assert set(ENV) == {*gateway.SETTINGS, *gateway.SECRETS}
 

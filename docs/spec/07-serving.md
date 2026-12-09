@@ -359,7 +359,7 @@ failed.
   first_sample`, then mono PCM16LE at 24 kHz. Uplink packets carry 480 samples (20 ms).
 - JSON control: client `hello{v, ticket, head}`, `end`; server `ready{engine, revision, frame_samples, deadline}`,
   `token{frame, id, kind, text}`, `closed{reason}`.
-- The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 1 s old,
+- The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 1.5 s old,
   at the deadline, after 45 s without user speech, and on any engine error. It never replays late input fast;
   late silence it leaves out.
 - The End button stops local playback and capture immediately, without waiting for the model.
@@ -411,7 +411,7 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 | `deadline` | the seconds of the session are over (the cap of 180 s) |
 | `silence` | 45 s have passed since the last mic packet with a sample beyond ±256, which is 1/128 of full scale or about -42 dBFS (since step 3 if there was none) |
 | `sequence` | a mic packet does not carry the next `seq` and the next `first_sample`: a gap or a duplicate |
-| `stale` | input is still unread 1 s after it was due (see Pacing) |
+| `stale` | input is still unread 1.5 s after it was due (see Pacing) |
 | `protocol` | a message has no place: a first message other than `hello` of version 2, or later anything but a mic packet of 480 samples and `end` (a second `hello` too: no switch of the head in mid-conversation), or a `hello` with `head: true` for an engine without a head pack |
 | `ticket` | no message came within the 10 s of step 2, the ticket is unknown, expired or used, or its lease has lost the slot |
 | `engine` | `start` or `step` of the engine raised, or the worker was not reached or went without a reason ("Worker link") |
@@ -420,11 +420,13 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 
 The mic stream is the clock of the session: sample `n` is due at `origin + n / 24000`, where `origin` is the
 smallest `arrival - first_sample / 24000` over the packets received so far (the packet that travelled fastest
-sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pacing.md` and, for the slack of 1 s
-and the silence that is left out, in `docs/decisions/0064-a-second-of-slack-and-quiet-speech.md`.
+sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pacing.md` and, for the slack and the
+silence that is left out, in `docs/decisions/0064-a-second-of-slack-and-quiet-speech.md` and
+`docs/decisions/0113-stale-after-one-and-a-half-seconds.md`.
 
-- **Stale input.** The relay closes when the oldest sample that the engine has not read was due 1 s ago (0.4 s
-  until decision 0064: one lost packet between Japan and the gateway holds the stream back for about 0.25 s). The
+- **Stale input.** The relay closes when the oldest sample that the engine has not read was due 1.5 s ago (0.4 s
+  until decision 0064: one lost packet between Japan and the gateway holds the stream back for about 0.25 s; 1 s
+  until decision 0113: an uplink gap of 0.93 s in the load test of M6-03 was within 10 ms of that limit). The
   delay counts wherever it arises: in the network, in a queue of the server, in an engine slower than real time.
   Time that the browser itself loses counts too: a capture that stalls, or a clock that runs slow (0.1 % is
   180 ms in 180 s).
@@ -433,15 +435,15 @@ and the silence that is left out, in `docs/decisions/0064-a-second-of-slack-and-
   take longer than a frame time, from the moment these are over: lost time is not made up by reading faster.
 - **Late silence is left out.** While a frame and 0.3 s wait unread and neither they nor the frame before them
   hold a mic packet with speech (the level of `silence`), the oldest frame of them is not read; the frames beside
-  speech are always read. Input that came up to 1 s late is so read about 0.3 s late again once the user pauses,
+  speech are always read. Input that came up to 1.5 s late is so read about 0.3 s late again once the user pauses,
   and the pause is that much shorter for the engine. The 0.3 s are kept on purpose: they carry the steps, and
   with them the audio of the agent, over the next hiccup of that size; a longer one makes a step wait. A step
   that is due first takes what has already arrived, so this also holds behind an engine whose steps take a frame
-  time or more. Input faster than real time is not late: once `origin` lies more than 1 s before the session,
+  time or more. Input faster than real time is not late: once `origin` lies more than 1.5 s before the session,
   nothing is left out and the input is stale as below. The packets and the tokens of the agent count the frames
   stepped, so its audio has no gap.
-- **Bounded buffer.** Unread input waits in a ring of 1 s and one packet (24 480 samples). A browser that sends
-  faster than real time moves `origin` back, so its input is stale as soon as more than 1 s is unread.
+- **Bounded buffer.** Unread input waits in a ring of 1.5 s and one packet (36 480 samples). A browser that sends
+  faster than real time moves `origin` back, so its input is stale as soon as more than 1.5 s are unread.
 - **Where the clock is read.** In a deployment the conversation is paced in the worker ("Worker link"), and
   `arrival` is the arrival there. The time of the way from the gateway to the worker delays every packet alike, so
   it is not counted: a session over a slow way runs late by the way there and back and is not stale. What varies
@@ -643,7 +645,7 @@ One WebSocket connection is one conversation.
   (nearest rank), the longest step and its frame, and the time beyond a frame time summed over the steps that
   took longer. In its second line: the seconds, whether the head ran, the mic packets, the largest gap between two of them and when, how much
   later than the earliest a packet came at most (on the clock of `stale`, which ends a session once that and the
-  up to 0.06 s of packets short of a frame reach 1 s: about 940 ms is the limit), the frames stepped and the late
+  up to 0.06 s of packets short of a frame reach 1.5 s: about 1440 ms is the limit), the frames stepped and the late
   frames of silence left out. The
   gateway: the seconds, the messages of the browser and of the worker with the largest gap between two of each and when,
   and the requests sent and answered. Besides that the gateway logs the class of an error of the connection.
@@ -741,9 +743,10 @@ that sets nothing runs the fake engine and admits nobody.
 
 | Setting | Unset | Meaning |
 |---|---|---|
+| `SAPLEX_APP` | `saplex-demo` | the name of the app: a test deploys under one of its own, and its gateway asks for the worker of that app; `scripts/smoke_deploy.py` counts the containers of the app it names |
 | `SAPLEX_ENGINE` | `fake` | the engine of the worker: `fake`, or `llm_jp_moshi` for the baseline |
 | `SAPLEX_GATEWAY_REGION` | `us-east` | the region of the container of the gateway: where the provider routes a server and where the store is. Empty pins none |
-| `SAPLEX_WORKER_REGION` | `us` | the region of the container of the worker; `us-east` puts it beside the gateway. Empty pins none |
+| `SAPLEX_WORKER_REGION` | that of the gateway | the region of the container of the worker: beside the gateway unless set; `us` lets it be anywhere in the US. Empty pins none. A pinned region of which neither it nor that of the gateway lies within the other deploys nothing |
 | `SAPLEX_OPEN` | `0` | the kill switch: admission is open only while this is `1` |
 | `SAPLEX_HOURS` | empty | the opening hours in Japan time, as `19:00-23:00` (from the first minute until just before the second, over midnight if the first is the later one); empty is the whole day |
 | `SAPLEX_ORIGINS` | empty | the origins of the page that may call the gateway, separated by commas; empty lets nobody in |
@@ -789,8 +792,8 @@ a day. `python scripts/fetch_recording.py` lists the folders and fetches one; it
   20 s for the end of the container, rounded up to a cent. The price is `saplex.locks.usd_per_second` of
   `locks/prices.json` times what the region of the worker costs ("Cost model"). A lease lasts the start of the
   worker, 60 s and 180 s, and the cap of a day is an hour of the host. The baseline on its host (1.31 USD an hour
-  at the list price, 1.50 in the region `us`, 180 s for the start): a lease of 420 s reserves 26 cents, and a day
-  has 151.
+  at the list price, 2.29 in the region `us-east`, 180 s for the start): a lease of 420 s reserves 40 cents, and a
+  day has 229.
 - **`warm`.** A GET to the worker with the proxy token, 2 s at most. 200 is ready. While the worker has no
   container the proxy answers 503, and that request has asked for one.
 - **Bot check.** Turnstile: the token goes to its `siteverify` with the secret key, and nothing of the visitor
@@ -819,7 +822,9 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   and no lease reserves those GPU seconds. Its 180 s are kept open by the requests of "Worker link".
 - **Regions.** A region is a name of the provider's table (`cloud_app.REGIONS`, with the factor that it puts on
   every price: 1.15 for a broad region as `us`, 1.75 for a narrow one as `us-east`); a deployment with any other
-  name stops before it deploys. Each container prints the region and the cloud in which it runs when it starts.
+  name stops before it deploys, and so does one that pins the worker and the gateway to two regions of which
+  neither lies within the other (`us-east` and `us-west`, `us` and `eu`). The worker is beside the gateway by
+  default: every packet of a conversation takes the way between them (plan v2, C5). Each container prints the region and the cloud in which it runs when it starts.
 
 - **Start of the worker.** It verifies the files of its model against `locks/models.json`
   (`saplex.cloud.volume.drift`), opens the engine, and listens only then: a 200 says that the engine is ready. It
@@ -861,7 +866,7 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 | Layer | Mechanism | Default |
 |---|---|---|
 | 1 | Provider workspace budget, separate workspaces for demo and training | $120 a month for the demo |
-| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents at the price of the region of the worker: 151 for the baseline in `us`) |
+| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents at the price of the region of the worker: 229 for the baseline in `us-east`) |
 | 3 | One GPU container; one conversation enforced by the slot and the engine | 1 |
 | 4 | Session | 180 s cap, 45 s without speech, GPU stops after 180 s idle |
 | 5 | Visitor | 2 sessions per visitor hash per day, bot check, Origin check, single-use ticket |
@@ -897,8 +902,8 @@ worker, so a day stays 60 GPU-minutes (`docs/decisions/0062-regions-and-servers-
 | Baseline worker (A10) in | Factor | P ($/h) | A lease of 420 s reserves | A day at most | Isolated visit |
 |---|---|---|---|---|---|
 | no region (`SAPLEX_WORKER_REGION=`) | 1.0 | 1.31 | 23 cents | 131 cents | $0.17 |
-| `us`, the default | 1.15 | 1.50 | 26 cents | 151 cents | $0.20 |
-| `us-east`, beside the gateway | 1.75 | 2.29 | 40 cents | 229 cents | $0.31 |
+| `us` | 1.15 | 1.50 | 26 cents | 151 cents | $0.20 |
+| `us-east`, beside the gateway, the default | 1.75 | 2.29 | 40 cents | 229 cents | $0.31 |
 
 `scripts/reconcile_billing.py` sets the leases of the store beside the provider's report, per UTC day. The ledger
 matches the bill when every lease is settled and the leases were billed at least what the provider billed for the
