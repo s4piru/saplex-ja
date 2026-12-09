@@ -117,7 +117,7 @@ back in one container, on the engine that is served (`profile_ja_live.yaml`), wh
   `interruptible`, `stopped`, `stop_s` and `responded`, of E5 `interruptible` and `continued`, of E2 `seconds`,
   `backchannels`, `placed` and `takeover`. E11 is scored by turn. The checked turn of an item of `facts` has
   `right`, `type` and `distance`: right is an accepted spelling in the agent's text of that turn, as `sets.right` spells them
-  (`saplex.text.canon.fold`, and kanji numerals as digits: 五時半, 5時半 and ５時半 are one); the score is by type and by distance. `traces-<k>.json` has the traces of run `k`.
+  (`saplex.text.canon.fold`, and kanji numerals as digits: 五時半, 5時半 and ５時半 are one; digits with 千 or 万 and thousands commas are read as one number, 100万 and 1,500; a numeral is not matched inside a longer number, 二 in 二十); the score is by type and by distance. `traces-<k>.json` has the traces of run `k`.
 - `nudge` says whether the ear heard the turn end while the agent was silent (the column `ended` of the frame
   log, set whatever the bias): only such a turn can a nudge change.
 - Paired statistics (`saplex.eval.paired`): `python -m saplex.eval.paired first/result.json second/result.json`
@@ -128,7 +128,7 @@ Native mode (`saplex.eval.native`, `scripts/native_facts.py::main`, since M7-A7;
 thinker with its own audio encoder and no LoRA holds a stored set of kind `facts` turn by turn. The served persona
 is the system message, every clip (resampled to 16 kHz) is a user turn of audio, and the greedy reply of at most
 128 tokens is the assistant turn behind it, up to the clip that the check names. The reply to that clip is right
-if it contains one accepted spelling, as `sets.right` spells them (`saplex.text.canon.fold`, kanji numerals as digits). A set of kind `cer` is transcribed
+if it contains one accepted spelling, as `sets.right` spells them (`saplex.text.canon.fold`, kanji numerals as digits, digits with 千 or 万 and thousands commas as one number, no numeral matched inside a longer number). A set of kind `cer` is transcribed
 with the prompt of the model card and scored by `saplex.text.cer`. One container loads the model once for all
 sets given; `/runs/M7-A7/<run id>/result.json` has one row per item under the id of the item, which pairs it with
 the engine's row. A set of split `sealed` is refused unless `--gate 3` or `--gate 4` is given.
@@ -154,7 +154,7 @@ The evaluation sets are stored (index.json and clips/, mono 24 kHz WAV) on the v
 at gates 3 and 4 (building one is allowed, scoring on it is not). `scripts/build_sets.py` builds them: designed
 voices through the synthesis and recognizer gates of the training data (a clip that states a fact must be heard to
 state it), Open JTalk through pyopenjtalk. A fact is right when the agent's text has one accepted spelling after
-`saplex.text.canon.fold`; numbers and times list a kanji and a digit form. `saplex.eval.factsets.overlap` says what a
+`saplex.text.canon.fold` (`sets.right`: no numeral matched inside a longer number; 100万 and 1,500 read as numbers); numbers and times list a kanji and a digit form. `saplex.eval.factsets.overlap` says what a
 training text shares with fact test v2 (a name, a number set or a template).
 
 Browser-path variants (`saplex.eval.variants`, `scripts/make_variants.py`): for every E11 and fact set, dev and sealed, synthetic

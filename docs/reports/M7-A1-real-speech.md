@@ -32,6 +32,24 @@ sign of a wrong transcript) were 7 to 8 of 200 in e11 and cer, 0 in facts.
   いまの文に出てきた数を教えてください). `same` = clip, 0.4 s, question in one clip; `next` = two clips; the distance
   alternates inside each type and in all (dev: number 13/12, time 5/5, name 12/13).
 
+## Recheck of the fact items (prune in place, no rebuild)
+- `details(sentence, sure=True)`, used by `chosen` and `pruned`, gives no detail when one is in doubt: a numeral that may be
+  a word (十分, 二度と, 万年筆), a name piece in katakana, a name followed by a kanji outside `ENDINGS` (日本 of 日本語, 鈴木詩
+  of 鈴木詩万), or one name beside other katakana of three characters or more (a second name the tagger does not know).
+- `modal run scripts/build_real_sets.py::prune` keeps the old index as `index-<run>.json`, deletes no clip, keeps ids;
+  same drops in the `-opus16` and `-ns` variants. Not run yet: `saplex-run-paper` was reading the sets (the lead runs it).
+
+| Set | Dropped ids | Left | By type | By distance |
+|---|---|---|---|---|
+| facts-common-voice-dev | 008 018 026 031 034 047 053 055 057 | 51 | number 23, time 10, name 18 | same 24, next 27 |
+| facts-common-voice-sealed | 002 005 008 010 011 012 013 014 030 035 036 038 040 048 052 | 45 | number 26, time 3, name 16 | same 21, next 24 |
+
+- Seven valid items go with the rules (dev 026 047 055 057, sealed 014 035 040). Sealed 018 (孟宗, taken as a person by
+  the dictionary) is a known flawed item that stays. Stored results are counted over the ids left: native run
+  M7-A7/20261209T070833Z becomes 39/51 (number 20/23, time 8/10, name 11/18).
+- The cer sets keep bracketed readings in a few references (`fits` refuses them in a later build only): the CER of
+  cer-common-voice-dev reads about 0.3 points and sealed about 0.4 points too high, the same in every run.
+
 ## Hold-out of ReazonSpeech archives
 None. The owner's rule of 2026-12-07 (spec 08) allows `medium` (archives 0 to 115) and more only by that rule, whose
 text for "more" is not in the repository. `build_real_sets.py::archives` read the runs of M2-05 and M4-03: the folders of
