@@ -33,7 +33,7 @@ from saplex.serve.protocol import (
 )
 
 HELLO_S = 10.0  # a connection has this long to say `hello`
-STALE_S = 1.0  # input is read within this time of the moment it was due
+STALE_S = 1.5  # input is read within this time of the moment it was due (decision 0113)
 KEEP_S = 0.3  # late silence is left out only beyond this much unread input and a frame: a hiccup of the way here
 SILENCE_S = 45.0  # a session ends after this long without user speech
 MIC_PEAK = 1 / 128  # a mic packet with a sample above this level (about -42 dBFS) is user speech
@@ -189,8 +189,8 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     """Hold the conversation of `_converse`, and note in `seen` how its input came."""
     loop = asyncio.get_running_loop()
     frame = engine.frame_samples
-    # Limit: the input buffer is a ring of fixed size, 1 s and one packet. A packet finds no room only when
-    # more than 1 s is unread, and then the oldest of it is stale: the session closes before the engine reads
+    # Limit: the input buffer is a ring of fixed size, 1.5 s and one packet. A packet finds no room only
+    # when more than 1.5 s are unread, and then the oldest of it is stale: the session closes before the engine reads
     # what the packet has overwritten.
     ring = np.zeros(int(STALE_S * SAMPLE_RATE) + MIC_SAMPLES, np.float32)
     received = read = 0  # samples that the browser has sent, samples that the engine has read or that were left out
@@ -211,7 +211,7 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     await _say(send, "ready", engine=engine.name, revision=revision, frame_samples=frame, deadline=left)
     while True:
         now = max(loop.time(), woke)  # a timer may run out a tick of the clock early: its time has come all the same
-        # Limits: 45 s without user speech, and input that has waited 1 s to be read.
+        # Limits: 45 s without user speech, and input that has waited 1.5 s to be read.
         stale = origin + read / SAMPLE_RATE + STALE_S if received > read else math.inf
         limit, reason = min((spoke + SILENCE_S, "silence"), (stale, "stale"))
         if now >= limit:

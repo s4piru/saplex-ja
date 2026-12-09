@@ -230,7 +230,7 @@ def test_check_serves_the_stack_on_the_loopback_interface_and_visits_it_four_tim
         "      a session of 40 s, the microphone in bursts of 0.50 s: inside the slack",
         "      conversation: end after 40.0 s",
         "ok    the relay closed the session with the reason end",
-        "      a session with the microphone in bursts of 1.20 s: `stale` is its end",
+        "      a session with the microphone in bursts of 1.80 s: `stale` is its end",
         "      conversation: stale after 40.0 s",
         "ok    the relay closed the session with the reason stale",
     ]
@@ -259,7 +259,7 @@ def test_check_serves_the_stack_on_the_loopback_interface_and_visits_it_four_tim
     assert len({visit[4] for visit in steps.visits}) == 4 and all(
         visit[4].startswith("198.18.") for visit in steps.visits
     )
-    assert [visit[5:] for visit in steps.visits] == [(0.0, "end"), (0.0, "end"), (0.5, "end"), (1.2, "stale")]
+    assert [visit[5:] for visit in steps.visits] == [(0.0, "end"), (0.0, "end"), (0.5, "end"), (1.8, "stale")]
 
 
 @pytest.mark.parametrize(

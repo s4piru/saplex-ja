@@ -75,7 +75,7 @@ def stand_in_for_modal():
     )
     modal.Period = lambda days: ("every", days, "days")
     address = types.SimpleNamespace(get_url=lambda: modal.worker)
-    modal.Server = types.SimpleNamespace(from_name=lambda app, name: {("saplex-demo", "Worker"): address}[app, name])
+    modal.Server = types.SimpleNamespace(from_name=lambda app, name: {(modal.app, "Worker"): address}[app, name])
     modal.worker = WORKER
     return modal
 
@@ -103,7 +103,7 @@ def deploy(monkeypatch):
     """Import the module as `modal deploy` does in an environment with the settings `env`, and return it."""
 
     def deploy(**env):
-        for name in ("SAPLEX_ENGINE", "SAPLEX_GATEWAY_REGION", "SAPLEX_WORKER_REGION", *gateway.SETTINGS):
+        for name in ("SAPLEX_APP", "SAPLEX_ENGINE", "SAPLEX_GATEWAY_REGION", "SAPLEX_WORKER_REGION", *gateway.SETTINGS):
             monkeypatch.delenv(name, raising=False)
         for name, value in env.items():
             monkeypatch.setenv(name, value)
@@ -181,16 +181,28 @@ def test_the_worker_is_one_container_on_the_host_of_its_engine_that_ends_180_s_a
 @pytest.mark.parametrize(
     ("setting", "regions", "times"),
     [
-        ({}, ("us", "us-east"), ("1.15", "1.75")),  # the worker in the broad region around that of the gateway
-        ({"SAPLEX_WORKER_REGION": "us-east"}, ("us-east", "us-east"), ("1.75", "1.75")),
+        ({}, ("us-east", "us-east"), ("1.75", "1.75")),  # the worker beside the gateway
+        ({"SAPLEX_GATEWAY_REGION": "eu-west"}, ("eu-west", "eu-west"), ("1.75", "1.75")),  # and so where it goes
+        ({"SAPLEX_WORKER_REGION": "us"}, ("us", "us-east"), ("1.15", "1.75")),  # in the broad region around it
         ({"SAPLEX_WORKER_REGION": "", "SAPLEX_GATEWAY_REGION": "eu"}, (None, "eu"), ("1", "1.15")),
-        ({"SAPLEX_GATEWAY_REGION": ""}, ("us", None), ("1.15", "1")),
+        ({"SAPLEX_GATEWAY_REGION": ""}, (None, None), ("1", "1")),
+        ({"SAPLEX_GATEWAY_REGION": "", "SAPLEX_WORKER_REGION": "us"}, ("us", None), ("1.15", "1")),
+        ({"SAPLEX_GATEWAY_REGION": "eu", "SAPLEX_WORKER_REGION": "eu-north"}, ("eu-north", "eu"), ("1.75", "1.15")),
     ],
 )
 def test_each_server_runs_in_the_region_of_its_setting_and_the_price_of_that_is_known(deploy, setting, regions, times):
     cloud = deploy(**setting)
     assert tuple(cloud.modal.servers[name]["compute_region"] for name in ("Worker", "Gateway")) == regions
     assert (cloud.WORKER_TIMES, cloud.GATEWAY_TIMES) == tuple(Fraction(factor) for factor in times)
+
+
+@pytest.mark.parametrize(
+    ("gateway", "worker"),
+    [("us-east", "us-west"), ("us-east", "eu"), ("us", "eu-west"), ("eu", "us"), ("ap-south", "ap-southeast")],
+)
+def test_a_worker_that_is_never_beside_the_gateway_deploys_nothing(deploy, gateway, worker):
+    with pytest.raises(ValueError, match=f"the worker in {worker} is never beside the gateway in {gateway}"):
+        deploy(SAPLEX_GATEWAY_REGION=gateway, SAPLEX_WORKER_REGION=worker)
 
 
 @pytest.mark.parametrize("name", ["SAPLEX_WORKER_REGION", "SAPLEX_GATEWAY_REGION"])
@@ -201,8 +213,14 @@ def test_a_region_without_a_price_in_the_table_deploys_nothing(deploy, name):
 
 def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy):
     servers = deploy().modal.servers
-    closed = {"SAPLEX_ENGINE": "fake", "SAPLEX_OPEN": "0", "SAPLEX_HOURS": "", "SAPLEX_ORIGINS": ""}
-    regions = {"SAPLEX_GATEWAY_REGION": "us-east", "SAPLEX_WORKER_REGION": "us"}
+    closed = {
+        "SAPLEX_APP": "saplex-demo",
+        "SAPLEX_ENGINE": "fake",
+        "SAPLEX_OPEN": "0",
+        "SAPLEX_HOURS": "",
+        "SAPLEX_ORIGINS": "",
+    }
+    regions = {"SAPLEX_GATEWAY_REGION": "us-east", "SAPLEX_WORKER_REGION": "us-east"}
     limits = dict.fromkeys(("SAPLEX_DAY_CENTS", "SAPLEX_MONTH_CENTS", "SAPLEX_VISITOR_SESSIONS"), "")
     limits["SAPLEX_RECORD"] = "0"
     assert servers["Gateway"]["env"] == {**closed, "SAPLEX_CLIENT_HEADER": "x-forwarded-for", **limits, **regions}
@@ -211,6 +229,7 @@ def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy
 
 def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(deploy):
     env = {
+        "SAPLEX_APP": "saplex-load",
         "SAPLEX_ENGINE": "llm_jp_moshi",
         "SAPLEX_OPEN": "1",
         "SAPLEX_HOURS": "19:00-23:00",
@@ -223,8 +242,10 @@ def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(dep
         "SAPLEX_GATEWAY_REGION": "eu-west",
         "SAPLEX_WORKER_REGION": "eu",
     }
-    servers = deploy(**env).modal.servers
+    cloud = deploy(**env)
+    servers = cloud.modal.servers
     assert servers["Gateway"]["env"] == env and servers["Gateway"]["env"].items() <= servers["Worker"]["env"].items()
+    assert cloud.modal.app == "saplex-load" and cloud.APP == "saplex-load"  # the gateway asks for this app's worker
     with pytest.raises(KeyError):
         deploy(SAPLEX_ENGINE="an engine that is not there")
 
@@ -409,9 +430,9 @@ async def test_a_visit_runs_through_the_apps_that_the_two_containers_serve(deplo
     ready = {"type": "ready", "engine": "fake", "revision": "none", "frame_samples": 1920, "deadline": 180.0}
     assert told(events)[0] == ready
     assert stack.dialled == [("wss://worker.example", {"Modal-Key": "wk-made-up", "Modal-Secret": "ws-made-up"})]
-    # The host of the fake engine is a core and a GiB: 5.53 cents an hour, and 1.15 times that in the region `us`.
-    # A lease reserves a cent of the 7 of a day.
-    assert [(lease[0], *lease[2:]) for lease in stack.leases()] == [("settled", 1, 1)]
+    # The host of the fake engine is a core and a GiB: 5.53 cents an hour, and 1.75 times that in the region
+    # `us-east`. A lease reserves 2 cents of the 10 of a day.
+    assert [(lease[0], *lease[2:]) for lease in stack.leases()] == [("settled", 2, 1)]
 
 
 def test_a_gateway_whose_worker_has_no_address_does_not_start(deploy, monkeypatch):
@@ -514,9 +535,9 @@ async def test_a_visit_to_the_baseline_runs_at_the_price_and_with_the_revision_o
 
     stack.net.worker = 200
     _, session = await stack.post()
-    # An A10, 4 cores and 16 GiB are 1.31 USD an hour, 1.50 in the region `us`, and the worker has 180 s to start:
-    # 620 s with the idle time are 26 cents (23 at the list price, 40 pinned to us-east).
-    assert [lease[2] for lease in stack.leases()] == [26]
+    # An A10, 4 cores and 16 GiB are 1.31 USD an hour, 2.29 in the region `us-east`, and the worker has 180 s to
+    # start: 620 s with the idle time are 40 cents (23 at the list price, 26 in `us`).
+    assert [lease[2] for lease in stack.leases()] == [40]
     browser = Browser(stack.app)
     browser.hello(session["ticket"])
     await browser.speak(mic(True, True))
