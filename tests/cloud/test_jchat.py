@@ -132,9 +132,15 @@ class Sink:
         pass
 
 
-def cut_part(root, found, written):
+def ramp(wave, short=0):
+    """The dialogue `wave` at 24 kHz as the corpus gives it: sample n is n, `short` samples are missing at its end."""
+    return np.arange(len(wave) * 3 // 2 - short, dtype=np.float32)
+
+
+def cut_part(root, found, written, encoded=None):
     def encode(waves):
-        return [np.full((len(wave) // jchat.FRAME, 8), len(wave) // jchat.FRAME, np.int16) for wave in waves]
+        (encoded if encoded is not None else []).extend(waves)
+        return [np.full((len(wave) // 1920, 8), len(wave) // 1920, np.int16) for wave in waves]
 
     return jchat.part(root, "podcast-00000", found, encode, lambda path: Sink(written, path), batch=2)
 
@@ -147,10 +153,10 @@ def test_a_held_out_show_goes_to_its_own_folder_and_never_into_the_training_wind
         tmp_path,
         lambda: iter(
             [
-                (train[0], "d1", wave, TALK),
-                (dev, "d2", wave, TALK),
-                (train[1], "d3", wave, TALK),
-                (sealed, "d4", wave, TALK),
+                (train[0], "d1", wave, ramp(wave), TALK),
+                (dev, "d2", wave, ramp(wave), TALK),
+                (train[1], "d3", wave, ramp(wave), TALK),
+                (sealed, "d4", wave, ramp(wave), TALK),
             ]
         ),
         written,
@@ -169,13 +175,40 @@ def test_a_held_out_show_goes_to_its_own_folder_and_never_into_the_training_wind
         assert sum(written[str(folder / "podcast-00000/audio.flac")]) == codes["ends"][-1] * jchat.FRAME
 
 
+def test_a_stored_window_keeps_its_last_word_although_the_corpus_lets_it_last_through_the_pause(tmp_path):
+    wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])
+    spans = [(start / R, stop / R) for start, stop in jchat.windows(wave)]
+    heard = [one for a, b in spans for one in ((a + 0.5, a + 0.6, "あ"), (b - 0.3, b + 29.7, "。"))]
+    cut_part(tmp_path, lambda: iter([(shows(None)[0], "d1", wave, ramp(wave), heard)]), {})
+    texts = json.loads((tmp_path / "windows/podcast-00000/train.json").read_text(encoding="utf-8"))
+    assert len(texts) == len(spans) >= 2 and set(texts) == {"あ。"}
+    assert json.loads((tmp_path / "windows/podcast-00000/meta.json").read_text(encoding="utf-8"))["sentences_rule"] == 2
+
+
+def test_the_codes_are_made_from_the_audio_of_the_corpus_at_24_khz_and_the_kept_audio_is_at_16_khz(tmp_path):
+    wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])
+    spans = jchat.windows(wave)
+    full = ramp(wave, len(wave) * 3 // 2 - spans[-1][1] * 3 // 2 + 1)  # one sample short of the last window
+    written, encoded = {}, []
+    cut_part(tmp_path, lambda: iter([(shows(None)[0], "d1", wave, full, TALK)]), written, encoded)
+    meta = json.loads((tmp_path / "windows/podcast-00000/meta.json").read_text(encoding="utf-8"))
+    frames = np.diff(np.load(tmp_path / "windows/podcast-00000/train.npz")["ends"], prepend=0)
+    assert meta["codes_rule"] == 2 and len(encoded) == len(spans) == len(frames) >= 2
+    for (start, stop), length in zip(spans, frames, strict=True):
+        got = next(one for one in encoded if one[0] == start * 3 // 2)
+        assert len(got) == length * 1920 == (stop - start) * 3 // 2
+        expected = np.arange(start * 3 // 2, stop * 3 // 2)
+        assert np.array_equal(got, np.where(expected < len(full), expected, 0))  # the missing sample is a zero
+    assert written[str(tmp_path / "windows/podcast-00000/audio.flac")] == [length * jchat.FRAME for length in frames]
+
+
 def test_a_finished_part_is_not_cut_again_and_a_started_one_is_cut_from_its_start(tmp_path):
     wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])
     train = shows(None)[0]
     started = tmp_path / "windows/podcast-00000"
     started.mkdir(parents=True)
     (started / "audio.flac").write_bytes(b"half")  # of a start that the provider took away: no `meta.json` yet
-    first = cut_part(tmp_path, lambda: iter([(train, "d1", wave, TALK)]), {})
+    first = cut_part(tmp_path, lambda: iter([(train, "d1", wave, ramp(wave), TALK)]), {})
 
     def never():
         raise AssertionError("the archive was read again")
@@ -209,14 +242,24 @@ def test_a_window_has_the_words_of_the_recognizer_that_lie_in_it():
             {"start": 1.0, "duration": 0.5, "text": "あ"},
         ]
     }
-    heard = jchat.words(cut)
-    assert heard == [(1.0, 1.5, "あ")] and jchat.sentence(heard, 0, 5) == "あ" and jchat.sentence(heard, 1.3, 5) == ""
-    assert jchat.sentence(TALK, 0, 2) == "あああ あ".replace(" ", "") and jchat.sentence(TALK, 300, 400) == ""
+    assert jchat.words(cut) == [(1.0, 1.5, "あ")]
+    heard = [
+        (0.9, 1.0, "え"),  # starts in the LEAD before the first window: its first word
+        (1.0, 1.2, "あ"),
+        (4.8, 9.0, "。"),  # lasts through the pause, as the corpus gives the time to the next word
+        (5.5, 8.7, "ね"),  # in the pause: in no window
+        (8.7, 8.75, "ん"),
+        (9.0, 9.3, "い"),
+        (10.0, 10.2, "う"),
+        (14.5, 40.0, "か"),
+    ]
+    assert jchat.sentences(heard, [(1.0, 5.0), (9.1, 15.0)]) == ["えあ。", "いうか"]
+    assert jchat.sentences(TALK, [(0, 2), (300, 400)]) == ["ああああ", ""]
 
 
 def test_an_archive_of_held_out_shows_only_has_an_empty_training_part(tmp_path):
     wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])
-    stats = cut_part(tmp_path, lambda: iter([(shows("dev")[0], "d1", wave, TALK)]), {})
+    stats = cut_part(tmp_path, lambda: iter([(shows("dev")[0], "d1", wave, ramp(wave), TALK)]), {})
     assert set(stats["windows"]) == {"dev"}
     assert json.loads((tmp_path / "windows/podcast-00000/meta.json").read_text(encoding="utf-8"))["shows"] == []
     assert len(np.load(tmp_path / "windows/podcast-00000/train.npz")["ends"]) == 0
@@ -225,7 +268,7 @@ def test_an_archive_of_held_out_shows_only_has_an_empty_training_part(tmp_path):
 
 def test_a_window_without_a_word_of_the_recognizer_is_dropped(tmp_path):
     wave = np.concatenate([speech(seed=n) for n in range(0, 48, 6)])
-    stats = cut_part(tmp_path, lambda: iter([(shows(None)[0], "d1", wave, [])]), {})
+    stats = cut_part(tmp_path, lambda: iter([(shows(None)[0], "d1", wave, ramp(wave), [])]), {})
     assert set(stats["windows"]) == {"empty"} and stats["chars"] == {"empty": 0}
 
 
@@ -253,3 +296,11 @@ def test_the_dev_set_spreads_windows_over_the_held_out_parts_with_the_texts_of_t
     ]
     assert jchat.dev_set(tmp_path, 100, lambda wave: wave)[0]["items"][-1]["clips"][0]["text"] == "お"
     assert len(jchat.dev_set(tmp_path, 100, lambda wave: wave)[0]["items"]) == 5
+    folder = tmp_path / "heldout/dev/youtube-00999"  # audio of another run: one frame short of its codes
+    folder.mkdir()
+    np.savez(folder / "train.npz", codes=np.zeros((2, 8), np.int16), ends=np.array([2]))
+    (folder / "train.json").write_text(json.dumps(["か"]), encoding="utf-8")
+    (folder / "meta.json").write_text("{}", encoding="utf-8")
+    soundfile.write(folder / "audio.flac", np.zeros(jchat.FRAME, np.float32), R, format="FLAC", subtype="PCM_24")
+    with pytest.raises(ValueError, match="youtube-00999"):
+        jchat.dev_set(tmp_path, 100, lambda wave: wave)
