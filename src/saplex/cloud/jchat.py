@@ -24,6 +24,7 @@ import numpy as np
 
 from saplex.cloud import reazon
 from saplex.datagen import heldout
+from saplex.text.cer import normalize
 
 REVISION = "c1976b48a28a4b3e76f7de6df4fdbffb2e5f13ea"  # of 2025-02-09, read from the Hugging Face API on 2026-12-08
 BASE = f"https://huggingface.co/datasets/sarulab-speech/J-CHAT/resolve/{REVISION}/"
@@ -332,29 +333,62 @@ def stored(folder) -> list[tuple[int, int]]:
     return list(zip([0, *ends[:-1]], ends, strict=True))
 
 
+def talks(part) -> tuple[list[str], list[str]]:
+    """The sentence of every window of the stored held-out part `part` and an id of its dialogue: the name of the
+    part and the number of the dialogue in it, no name of the corpus. ValueError for a part with the sentences of
+    the first rule."""
+    meta = json.loads((part / "meta.json").read_text(encoding="utf-8"))
+    if meta.get("sentences_rule") != 2:
+        raise ValueError(f"the part {part.name} has the sentences of the first rule: `retext` rewrites them")
+    numbers = {cut: number for number, cut in enumerate(dict.fromkeys(meta["cuts"]))}
+    texts = json.loads((part / "train.json").read_text(encoding="utf-8"))
+    return texts, [f"{part.name}/{numbers[cut]}" for cut in meta["cuts"]]
+
+
 def dev_set(root, count, resample) -> tuple[dict, dict]:
     """The index and the clips (by file, mono floats at 24 kHz) of the stored set `cer-jchat-dev`: `count`
-    windows with a text, spread evenly over the held-out parts of the split dev below `root`, each with the words of the
-    recognizer of the corpus as its text. `resample(wave)` takes a wave from RATE to 24 kHz. The text is
-    recognizer output and no reference: a number against it is relative."""
+    windows with a text, spread evenly over the held-out parts of the split dev below `root`, each with the words of
+    the recognizer of the corpus as its text (`sentences_rule` 2, see `talks`) and with its `dialogue`: the windows
+    of one dialogue are not independent. `resample(wave)` takes a wave from RATE to 24 kHz. The text is recognizer
+    output and no reference: a number against it is relative."""
     import soundfile
 
-    folders = sorted(Path(root, "heldout", "dev").glob("*/meta.json"))
     rows = []
-    for meta in folders:
-        texts = json.loads((meta.parent / "train.json").read_text(encoding="utf-8"))
-        found = stored(meta.parent)
-        if found and soundfile.info(meta.parent / "audio.flac").frames != found[-1][1]:
-            raise ValueError(f"the audio of the part {meta.parent.name} is not as long as its codes")
-        rows += [(meta.parent, text, *one) for text, one in zip(texts, found, strict=True) if text.strip()]
+    for part in sorted(one.parent for one in Path(root, "heldout", "dev").glob("*/meta.json")):
+        found = stored(part)
+        if found and soundfile.info(part / "audio.flac").frames != found[-1][1]:
+            raise ValueError(f"the audio of the part {part.name} is not as long as its codes")
+        rows += [(part, *row) for row in zip(*talks(part), found, strict=True) if normalize(row[0])]
     chosen = [rows[int(at)] for at in np.linspace(0, len(rows) - 1, min(count, len(rows)))]
     items, clips = [], {}
-    for number, (folder, text, first, last) in enumerate(chosen):
+    for number, (folder, text, talk, (first, last)) in enumerate(chosen):
         wave, _ = soundfile.read(folder / "audio.flac", start=first, stop=last, dtype="float32")
         name = f"jc-{number:03d}"
         clips[f"clips/{name}-0.wav"] = resample(wave)
         clip = {"file": f"clips/{name}-0.wav", "text": text, "role": "statement"}
-        items.append({"id": name, "voice": name, "clips": [clip], "checks": []})
+        items.append({"id": name, "voice": name, "dialogue": talk, "clips": [clip], "checks": []})
     index = {"name": "cer-jchat-dev", "kind": "cer", "group": "jchat", "split": "dev", "variant": "plain"}
     note = "the texts are the output of reazonspeech-nemo-v2 in the corpus, no human reference: a CER is relative"
-    return index | {"note": note, "items": items}, clips
+    return index | {"note": note, "sentences_rule": 2, "items": items}, clips
+
+
+def dev_texts(root, index) -> dict:
+    """The index `index` of the set `cer-jchat-dev` as it was built under the first sentence rule, from every
+    window with a text then, now with the texts and dialogues of `talks`: the same items and clips, so that what
+    was heard of them stays valid. A window whose text now has no character that a CER counts is no item any more:
+    its id is in `unscored`. ValueError unless the texts of the index are those that `retext` kept of the held-out
+    parts of the split dev below `root`, in their order."""
+    rows = []
+    for part in sorted(one.parent for one in Path(root, "heldout", "dev").glob("*/meta.json")):
+        first = json.loads((part / "train.v1.json").read_text(encoding="utf-8"))
+        rows += [row for row in zip(first, *talks(part), strict=True) if row[0].strip()]
+    items = index["items"]
+    if [item["clips"][0]["text"] for item in items] != [was for was, _, _ in rows]:
+        raise ValueError("the set does not have the windows with a text under the first rule, in their order")
+    new = [
+        item | {"dialogue": talk, "clips": [item["clips"][0] | {"text": text}]}
+        for item, (_, text, talk) in zip(items, rows, strict=True)
+    ]
+    unscored = [item["id"] for item in new if not normalize(item["clips"][0]["text"])]
+    kept = [item for item in new if item["id"] not in unscored]
+    return index | {"sentences_rule": 2, "unscored": unscored, "items": kept}

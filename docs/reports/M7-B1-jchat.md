@@ -50,3 +50,5 @@ Per hour of audio read: $0.011. For 1,000 h: about $11 and 11 L4 container-hours
 
 A listening or recognizer check of the windows; shows (the corpus has none: a show may cross two shards, and the
 held-out unit is a shard of about 3,000 dialogues); the speaker overlap of the diarizer turns as a filter.
+
+The stored set `cer-jchat-dev` under sentence rule 2 and what is scored against it: `M7-B1-jchat-dev.md`.
