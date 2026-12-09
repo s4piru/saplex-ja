@@ -55,11 +55,33 @@ def test_speakers_takes_no_held_out_speaker_and_writes_a_label_for_the_speaker_f
     assert all(voice.startswith("cv-") and voice[3:].isdecimal() and len(voice) == 8 for voice in speakers)
     assert "s0" not in json.dumps(chosen)  # nothing of the speaker field
     # s00 has three usable clips (a letter, a short and a long one are left out), s12 two: 9 speakers have five.
-    assert counts == {"speakers": 11, "enough": 9, "clips": 54}
+    assert {"speakers": 11, "enough": 9, "clips": 54, "usable": 59}.items() <= counts.items()
     assert not {by_path[row["path"]] for row in chosen} & {"s00", "s12"}
     more, _ = user_side.speakers(rows, held, durations, 6, 5, 0)
     assert more[: len(chosen)] == chosen  # a larger build goes on in the same order, with the same labels
     assert user_side.speakers(rows, held, durations, 4, 5, 1)[0] != chosen
+
+
+def test_a_task_that_wants_details_chooses_only_the_sentences_that_keep_says_fit():
+    rows, held, durations = validated()
+    ones = {row["sentence"] for row in rows}
+    chosen, counts = user_side.speakers(rows, held, durations, 4, 1, 0, keep=lambda sentence: False)
+    assert chosen == [] and counts["usable"] == 0
+    one = sorted(ones)[0]
+    kept, counts = user_side.speakers(rows, held, durations, 4, 1, 0, keep=lambda sentence: sentence == one)
+    assert {row["sentence"] for row in kept} == {one} and counts["usable"] >= len(kept) > 0
+    assert user_side.detailed("来週の三時に山本さんと会います。") and not user_side.detailed(SENTENCE)
+    assert not user_side.detailed("三と四と五が好きです。")  # a number without a counter is no detail
+
+
+def test_with_each_zero_count_is_clips_and_every_speaker_gives_up_to_the_smallest_cap_that_has_so_many():
+    rows, held, durations = validated()
+    _, counts = user_side.speakers(rows, held, durations, 4, 5, 0)
+    assert counts["by each"][4][0] >= counts["by each"][8][0]
+    clips, again = user_side.speakers(rows, held, durations, 30, 0, 0)
+    assert len(clips) == 30 and again["by each"] == counts["by each"]
+    assert len({row["voice"] for row in clips}) > 4
+    assert user_side.speakers(rows, held, durations, 30, 0, 0)[0] == clips
 
 
 def test_utterances_come_from_the_archive_that_training_has_read_and_never_from_a_held_out_one(monkeypatch):
