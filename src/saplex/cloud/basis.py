@@ -89,12 +89,15 @@ def place(spell, words, tok_ids, clips, spec, tokens) -> list[dict | str]:
     return out
 
 
-def convert(number, tracks, by_speaker, heard, codes, spec, tokens, gen, banned, seed=0) -> tuple[list[dict], dict]:
+def convert(
+    number, tracks, by_speaker, heard, codes, pack, spec, tokens, gen, banned, seed=0
+) -> tuple[list[dict], dict]:
     """The records of the conversation `number` and what became of its time and its turns. `tracks` maps a speaker
     to its track (float32, 24 kHz, as long as the conversation), `by_speaker` to its turns (`basis.turns`),
     `heard` a `(speaker, turn)` of `asked` to what `place` returned, `codes(user, agent)` gives the Mimi codes of
-    two channels, `tokens` are as for `place`, and `gen` goes to the meta of every record. The speakers `banned`
-    (held out) are never the agent or the user."""
+    two channels, `pack(user, agent)` the bytes of the record's `audio.flac` (the user's audio is always kept),
+    `tokens` are as for `place`, and `gen` goes to the meta of every record. The speakers `banned` (held out) are
+    never the agent or the user."""
     total, stats = seconds(tracks), Counter()
     stats["speakers held out"] = len(banned.intersection(tracks))
     stats["agent turns heard"] = len(heard)
@@ -143,7 +146,8 @@ def convert(number, tracks, by_speaker, heard, codes, spec, tokens, gen, banned,
                     gen=gen,
                     rights_id=basis.RIGHTS,
                 )
-                one = {"meta": meta, "user_codes": user_codes, "agent_codes": agent_codes, "audio": None}
+                one = {"meta": meta, "user_codes": user_codes, "agent_codes": agent_codes}
+                one |= {"audio": pack(lay["user"], lay["agent"])}
                 one |= {k: lay[k] for k in ("fed", "label", "cls")}
                 if problems := check_record(one, spec, tokens):
                     stats["records refused: " + problems[0][:20]] += 1
