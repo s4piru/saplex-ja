@@ -5,6 +5,7 @@ speech, the leak rule, the dialogues of one recorded speaker, and the mix of the
 import json
 import random
 from dataclasses import replace
+from pathlib import Path
 
 from saplex.datagen.timeline import SAMPLES
 from saplex.datagen.voices import DEV
@@ -77,3 +78,45 @@ def mix(pools, shares, seed, size=None) -> tuple[list[str], dict]:
             read[name] += pools[name][named[-1]]
             at += 1
     return named, {name: count / sum(read.values()) for name, count in read.items()}
+
+
+BARGE_IN = 8  # times that stage 4a reads the barge-in records over the dialogues of 3b, as in M4-03
+
+
+def stages(kinds, shares, seed) -> dict:
+    """For each stage of the run of plan v2 (2, 3a, 3b, 4a, 4b), the folders that its `--data` names and what it
+    then reads: training records and hours by pool and kind. `kinds` maps a kind of set (`single`, `dialogues`,
+    `bargein`, `backchannel`) to its pools, and a pool to its folders with the training records and hours of
+    each. Every kind is a `mix` of its pools at `shares` (a kind without one of the pools at the shares of the
+    others among themselves) of as many records as its plain pool has: a stage reads as much as before the user
+    side, a small pool more than once. 2 and 3a read the single turns, 3b the dialogues, 4a the dialogues and
+    BARGE_IN times the barge-in records, 4b what 4a reads and the backchannel records."""
+    where, mixed = {}, {}
+    for kind, pools in kinds.items():
+        total = sum(shares[pool] for pool in pools)
+        counts = {pool: {folder: count for folder, (count, _) in folders.items()} for pool, folders in pools.items()}
+        size = sum(counts["plain"].values())
+        mixed[kind] = mix(counts, {pool: shares[pool] / total for pool in pools}, seed, size)[0]
+        where |= {folder: (pool, kind, *one) for pool, folders in pools.items() for folder, one in folders.items()}
+    talks = mixed["dialogues"] + BARGE_IN * mixed["bargein"]
+    data = {"2": mixed["single"], "3a": mixed["single"], "3b": mixed["dialogues"], "4a": talks}
+    data["4b"] = talks + mixed["backchannel"]
+    out = {}
+    for stage, folders in data.items():
+        read = {}
+        for folder in folders:
+            pool, kind, count, hours = where[folder]
+            was = read.get(f"{pool} {kind}", {"records": 0, "hours": 0.0})
+            read[f"{pool} {kind}"] = {"records": was["records"] + count, "hours": was["hours"] + hours}
+        read = {name: one | {"hours": round(one["hours"], 2)} for name, one in sorted(read.items())}
+        out[stage] = {"data": ",".join(folders), "read": read}
+    return out
+
+
+def stage_data(data) -> str:
+    """What `--data` of a trainer names: `<file>.json:<stage>` the folders of the stage in a manifest of the user
+    side (`stages`, written by `scripts/user_side.py::manifest`), anything else the folders as they are."""
+    if ".json:" not in data:
+        return data
+    file, stage = data.rsplit(":", 1)
+    return json.loads(Path(file).read_text(encoding="utf-8"))["stages"][stage]["data"]

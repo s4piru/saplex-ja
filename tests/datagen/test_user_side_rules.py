@@ -90,3 +90,30 @@ def test_mix_reads_a_small_pool_again_for_a_given_size():
             user_side.mix(pools, shares, 0)
     with pytest.raises(ValueError, match="every pool needs a folder"):
         user_side.mix(pools | {"real": {}}, SHARES, 0)
+
+
+def test_stages_name_the_mix_of_every_kind_and_count_what_each_stage_reads(tmp_path):
+    kinds = {
+        "single": {"real": {"/data/r": (45, 1.0)}, "processed": {"p/1": (30, 2.0)}, "plain": {"s/1": (25, 3.0)}},
+        "dialogues": {"real": {"/data/r-3b": (9, 0.5)}, "processed": {"p/2": (6, 1.0)}, "plain": {"d/1": (5, 1.0)}},
+        "bargein": {"processed": {"p/3": (6, 0.25)}, "plain": {"b/1": (5, 0.25)}},
+        "backchannel": {"processed": {"p/4": (6, 0.5)}, "plain": {"c/1": (5, 0.5)}},
+    }
+    made = user_side.stages(kinds, SHARES, 0)
+    assert made["2"] == made["3a"] and sorted(made["2"]["data"].split(",")) == ["/data/r", "p/1", "s/1"]
+    talks = made["3b"]["data"].split(",") + 8 * ["b/1", "p/3"]
+    assert sorted(made["4a"]["data"].split(",")) == sorted(talks)
+    assert sorted(made["4b"]["data"].split(",")) == sorted([*talks, "c/1", "p/4"])
+    assert made["4a"]["read"]["processed bargein"] == {"records": 48, "hours": 2.0}
+    assert made["2"]["read"] == {
+        "plain single": {"records": 25, "hours": 3.0},
+        "processed single": {"records": 30, "hours": 2.0},
+        "real single": {"records": 45, "hours": 1.0},
+    }
+    assert user_side.stages(kinds, SHARES, 0) == made  # the same seed, the same manifest
+    kinds["single"]["real"] = {"/data/r": (5, 0.1)}  # a small pool is read again, up to the size of the plain one
+    assert user_side.stages(kinds, SHARES, 0)["2"]["read"]["real single"] == {"records": 10, "hours": 0.2}
+    file = tmp_path / "mix.json"
+    file.write_text(json.dumps({"stages": made}), encoding="utf-8")
+    assert user_side.stage_data(f"{file}:4b") == made["4b"]["data"]
+    assert user_side.stage_data("M2-04/a,jchat:podcast-00001") == "M2-04/a,jchat:podcast-00001"

@@ -2,6 +2,7 @@
 
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 from test_tts_bakeoff import Job
@@ -31,33 +32,36 @@ def test_summary_counts_the_utterances_that_are_heard_otherwise_by_step():
     }
 
 
-def test_process_starts_the_two_jobs_and_prints_the_cost_of_an_hour(monkeypatch, capsys):
-    rows = [["M2-04/a", f"d3b-{n:06d}", "train", "u001", 1125, CHAIN] for n in range(4)]  # 90 s each
-    made = {"rows": rows, "back": 4, "bytes": 9_000_000, "seconds": {"job": 360.0}, "device": "cuda"}
-    made["sampled"] = [["M2-04/a", "d3b-000000", CHAIN]]
+def test_process_spreads_the_sources_over_its_jobs_and_prints_the_cost_of_an_hour(monkeypatch, capsys):
+    part = {"frames": [1125, 1125], "back": 2}  # 90 s each
+    made = {"parts": {"M2-04/a": part}, "seconds": {"job": 180.0}, "device": "cuda", "peak": 2**31}
     first = Job(made)
     second = Job({"rows": [["M2-04/a", "d3b-000000", CHAIN, 1, 25]], "seconds": {"job": 60.0}})
     for name, job in (("TASK", "M7-A3"), ("process_job", first), ("heard_job", second)):
         monkeypatch.setattr(user_side, name, job)
     before = time.time()
-    user_side.process.info.raw_f(data="M2-04/a,M4-01/b", count=2, minutes=20)
-    options, (run, deadline, sources, count, seed, sample) = first.asked
-    assert (options["gpu"], options["timeout"], sources, count, seed, sample) == (
+    user_side.process.info.raw_f(data="M2-04/a,M4-01/b,M4-02/c", jobs=2, longest=8, minutes=20)
+    options, (run, deadline, sources, count, longest, seed, sample) = first.asked[:2]
+    assert (options["gpu"], options["timeout"], sources, count, longest, seed, sample) == (
         "L4",
         1200,
-        ["M2-04/a", "M4-01/b"],
-        2,
+        [(0, "M2-04/a"), (2, "M4-02/c")],
         0,
-        40,
+        8,
+        0,
+        2,
     )
+    assert first.asked[3][2] == [(1, "M4-01/b")] and first.asked[3][0] == run  # one run, the other job
     assert before + 1200 <= deadline <= time.time() + 1200 and second.asked[1] == (run, deadline)
     out = capsys.readouterr().out
-    # 360 s of an L4 for 0.1 h of audio: $0.106, which is $1.06 an hour of audio.
-    assert "4 records (4 read back), 0.10 h of audio, 9 MB, 360 s, $0.11: $1.057 an hour of audio" in out
-    assert '"cer": 0.04' in out and "heard in 60 s, $0.02" in out
-    first.result = made | {"sampled": []}  # nothing to hear: one job
+    # 360 s of an L4 for 0.1 h of audio in two parts: $0.106, which is $1.06 an hour of audio.
+    assert "2 of 3 parts, 4 records (4 read back), 0.10 h of audio, 360 s, $0.11, 2.0 GiB" in out
+    assert "$1.057 an hour of audio" in out and '"cer": 0.04' in out and "heard in 60 s, $0.02" in out
     second.asked.clear()
-    user_side.process.info.raw_f(data="M2-04/a", sample=0)
+    user_side.process.info.raw_f(kind="bargein", run="20261209T000000Z", sample=0)
+    assert (
+        first.asked[-1][0] == "20261209T000000Z" and [s for _, s in first.asked[-1][2]][0] == "M7-A4/20261207T033302Z"
+    )
     assert second.asked == []
 
 
@@ -86,15 +90,19 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     passing = [clip["file"] for clip in clips if clip["cell"] == "line" and "0001-03" not in clip["file"]]
     said = {"run": "run1", "clips": clips, "gpu": "NVIDIA L4", "seconds": {"job": 60.0}}
     aligned = {"rows": [{"file": file, "kana": [], "spans": [[0, 1]]} for file in passing], "seconds": {"job": 10.0}}
-    one = {"groups": 5, "dropped": {}, "rights": ["common-voice-27.0-ja"], "frames": [250, 250], "same": 2}
+    one = {"groups": 5, "dropped": {}, "rights": ["common-voice-27.0-ja"], "frames": [250, 250], "back": 2}
     made = {"sets": {"run1": one | {"bytes": 2_000_000}}, "exchanges": 5, "seconds": {"job": 30.0}, "device": "cuda"}
     jobs = [Job(said), Job({"rows": found, "seconds": {"job": 20.0}}), Job(aligned), Job(made)]
-    for name, job in zip(("synthesize_job", "recognize_job", "second_job"), jobs, strict=False):
-        monkeypatch.setattr(user_side.bake, name, job)
+    monkeypatch.setattr(user_side.bake, "synthesize_job", jobs[0])
+    monkeypatch.setattr(user_side, "hear_job", jobs[1])
+    monkeypatch.setattr(user_side.bake, "second_job", jobs[2])
     monkeypatch.setattr(user_side, "real_job", jobs[3])
     monkeypatch.setattr(user_side, "TASK", "M7-A3")
+    monkeypatch.setattr(user_side.bake, "left", lambda run, name: None)
+    monkeypatch.setattr(user_side, "begin", lambda: "run1")
     user_side.real.info.raw_f(scripts=str(scripts), times=2, minutes=20)
     _, (_, _, spoke, planned, _) = jobs[0].asked
+    assert jobs[1].asked[1][0] == "run1" and jobs[1].asked[1][3] == user_side.tts_bakeoff.asked(rows, clips)
     assert [who["id"] for who in spoke] == ["a000"] and planned == cells  # the agent alone speaks: the users are clips
     assert sorted(clip["file"] for clip in jobs[2].asked[1][3]) == sorted(passing)
     options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed) = jobs[3].asked
@@ -106,18 +114,28 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     out = capsys.readouterr().out
     assert "6 replies, 5 clips pass their gates" in out and "120 s for the four jobs, $0.04 at list price" in out
     assert "run1: 2 records of 5 (2 read back), 0.01 h" in out
+    monkeypatch.setattr(user_side.bake, "left", lambda run, name: aligned)  # a run that was aligned before
+    for job in jobs:
+        job.asked.clear()
+    user_side.real.info.raw_f(scripts=str(scripts), run="run1")
+    assert jobs[0].asked[1][0] == jobs[1].asked[1][0] == jobs[3].asked[1][0] == "run1" and jobs[2].asked == []
 
 
-def test_mix_counts_the_training_records_of_every_folder_and_prints_what_data_takes(monkeypatch, capsys):
-    counts = {"M7-A3/real": 90, "M7-A3/processed": 60, "M2-04/a": 50, "M2-04/b": 50}
-
+def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_data_takes(tmp_path, monkeypatch):
     def read_file(path):
-        folder = path.removesuffix("/records.json")
-        rows = [[f"d3b-{n:06d}", "train", "u001"] for n in range(counts[folder])] + [["d3b-900000", "dev", "u185"]]
-        return [json.dumps({"manifest": rows}).encode()]
+        rows = [[f"d3b-{n:06d}", "train", "u001"] for n in range(20)] + [["d3b-900000", "dev", "u185"]]
+        return [json.dumps({"manifest": rows, "frames": [450] * 21}).encode()]  # 36 s each
 
+    parts = [SimpleNamespace(path=f"M7-A3/{kind}/{n:03d}") for kind in ("p1", "p2", "p3", "p4") for n in range(2)]
+    monkeypatch.setattr(user_side, "TASK", "M7-A3")
     monkeypatch.setattr(user_side.runs, "read_file", read_file)
-    user_side.mix.info.raw_f(real="M7-A3/real", processed="M7-A3/processed", plain="M2-04/a,M2-04/b", seed=3)
-    named, shares = capsys.readouterr().out.splitlines()
-    assert sorted(named.split(",")) == sorted({"M7-A3/real", "M7-A3/processed"} | {named.split(",")[0]})
-    assert json.loads(shares) == {"plain": 0.25, "processed": 0.3, "real": 0.45}
+    monkeypatch.setattr(user_side.data, "read_file", read_file)
+    monkeypatch.setattr(user_side.runs, "listdir", lambda run: [p for p in parts if p.path.startswith(run + "/")])
+    out = tmp_path / "mix.json"
+    processed = "single=p1,dialogues=p2,bargein=p3,backchannel=p4"
+    user_side.manifest.info.raw_f(processed=processed, real="single=r1,dialogues=r1-3b+r2-3b", out=str(out))
+    made = json.loads(out.read_text(encoding="utf-8"))
+    assert made["pools"]["single"]["real"] == {"folders": 1, "records": 20, "hours": 0.2}
+    assert made["pools"]["single"]["processed"]["folders"] == 2 and "real" not in made["pools"]["bargein"]
+    assert "/data/user-side/records/r1" in made["stages"]["2"]["data"].split(",")
+    assert made["stages"]["4b"]["data"].startswith(made["stages"]["4a"]["data"])
