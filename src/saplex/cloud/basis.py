@@ -31,19 +31,31 @@ SPEECH = 30.0  # s of speech that a speaker needs to be taken as an agent or a u
 STAGE = ("4a",)  # the stage whose data these records are (plan v2, A9)
 
 
-def label(number, speaker) -> str:
-    """The label of a speaker of the conversation `number`: `bs-` and two numbers, nothing of the dataset."""
-    return f"bs-{number:03d}-{speaker}"
+def label(speaker) -> str:
+    """The label of the speaker number `speaker` (the same in every conversation): nothing of the dataset."""
+    return f"bs-{speaker:02d}"
 
 
-def speakers(by_speaker) -> list[int]:
-    """The speakers with at least SPEECH seconds of turns, in the order of their keys."""
-    return [who for who, rows in sorted(by_speaker.items()) if sum(e - s for s, e in rows) >= SPEECH]
+def seconds(tracks) -> float:
+    """The length in s of the shortest of `tracks`; ValueError if they differ by more than a frame: then they are
+    not one timeline."""
+    lengths = [len(track) for track in tracks.values()]
+    if max(lengths) - min(lengths) > SAMPLES:
+        raise ValueError("the tracks of a conversation differ in length")
+    return min(lengths) / RATE
 
 
-def asked(by_speaker, total) -> list[tuple[int, tuple[float, float]]]:
+def speakers(by_speaker, banned) -> list[int]:
+    """The speakers with at least SPEECH seconds of turns that are not in `banned` (held out), in the order of their
+    keys. A banned speaker stays in `by_speaker`: its turns still end a stretch as those of a third speaker."""
+    return [
+        who for who, rows in sorted(by_speaker.items()) if who not in banned and sum(e - s for s, e in rows) >= SPEECH
+    ]
+
+
+def asked(by_speaker, total, banned) -> list[tuple[int, tuple[float, float]]]:
     """`(speaker, turn)` of every agent turn inside a stretch of some ordered pair: the clips of steps 2 and 3."""
-    pairs = [(a, u) for a in speakers(by_speaker) for u in speakers(by_speaker) if a != u]
+    pairs = [(a, u) for a in speakers(by_speaker, banned) for u in speakers(by_speaker, banned) if a != u]
     found = set()
     for agent, user in pairs:
         for f0, f1 in basis.windows(by_speaker, agent, user, total)[0]:
@@ -77,23 +89,23 @@ def place(spell, words, tok_ids, clips, spec, tokens) -> list[dict | str]:
     return out
 
 
-def convert(number, tracks, by_speaker, heard, codes, spec, tokens, gen, seed=0) -> tuple[list[dict], dict]:
+def convert(number, tracks, by_speaker, heard, codes, spec, tokens, gen, banned, seed=0) -> tuple[list[dict], dict]:
     """The records of the conversation `number` and what became of its time and its turns. `tracks` maps a speaker
     to its track (float32, 24 kHz, as long as the conversation), `by_speaker` to its turns (`basis.turns`),
     `heard` a `(speaker, turn)` of `asked` to what `place` returned, `codes(user, agent)` gives the Mimi codes of
-    two channels, `tokens` are as for `place`, and `gen` goes to the meta of every record. A conversation that is
-    held out raises (`basis.refuse`)."""
-    basis.refuse(number)
-    total, stats = len(next(iter(tracks.values()))) / RATE, Counter()
+    two channels, `tokens` are as for `place`, and `gen` goes to the meta of every record. The speakers `banned`
+    (held out) are never the agent or the user."""
+    total, stats = seconds(tracks), Counter()
+    stats["speakers held out"] = len(banned.intersection(tracks))
     stats["agent turns heard"] = len(heard)
     for one in heard.values():
         stats["turns placed" if isinstance(one, dict) else f"turns lost: {one}"] += 1
     records = []
-    for agent in speakers(by_speaker):
+    for agent in speakers(by_speaker, banned):
         lost = [
             t for t in by_speaker[agent] if t[1] - t[0] > basis.BACK_S and not isinstance(heard.get((agent, t)), dict)
         ]
-        for user in (who for who in speakers(by_speaker) if who != agent):
+        for user in (who for who in speakers(by_speaker, banned) if who != agent):
             frames, used = basis.windows(by_speaker, agent, user, total, cuts=lost)
             stats.update({f"seconds: {why}": seconds for why, seconds in used.items()})
             for at, (f0, f1) in enumerate(frames):
@@ -117,14 +129,14 @@ def convert(number, tracks, by_speaker, heard, codes, spec, tokens, gen, seed=0)
                 stats["turns dropped: too close"] += len(lay["dropped"])
                 user_codes, agent_codes = codes(lay["user"], lay["agent"])
                 meta = DialogueMeta(
-                    id=f"bs-{number:03d}-{agent}{user}-{at:03d}",
+                    id=f"bs-{number:03d}-{agent:02d}-{user:02d}-{at:03d}",
                     split="train",
                     stage=list(STAGE),
                     seed=seed,
                     frames=f1 - f0,
                     persona="persona_ja",
-                    agent_voice=label(number, agent),
-                    user_voice=label(number, user),
+                    agent_voice=label(agent),
+                    user_voice=label(user),
                     noise_dbfs=0.0,
                     events=lay["events"],
                     heard_tokens=lay["heard"],

@@ -18,6 +18,7 @@ import numpy as np
 
 from saplex.cloud import tts_bakeoff
 from saplex.cloud.japanese import spread
+from saplex.eval.sets import right
 from saplex.text.canon import fold
 from saplex.text.cer import normalize
 from saplex.text.kana import numerals, to_kana
@@ -100,26 +101,27 @@ def rows(one) -> list[dict]:
     return made
 
 
-def retry(row, k, ojt) -> dict:
+def retry(row, k) -> dict:
     """The row `row` (of `rows`) for its try number `k` (from 0) after the first: what the aligner is given to time
     the clip, `display`, in turn one of three readings of the text: in katakana as the dictionary reads it, the
     same with its first two kana in hiragana, and in katakana with a comma behind the fourth kana. The aligner is
     flaky about the start of the first word, which it puts late whatever the text says (the gate "sound before
-    its first word"), and each form moves it. Open JTalk is given the katakana as the text to speak: it says a
-    reading that the dictionary has right, where a kanji it knows wrongly ends in a word of another sound."""
+    its first word"), and each form moves it."""
     kana = to_kana(row["text"])
     hira = "".join(chr(ord(char) - 0x60) if "ァ" <= char <= "ヶ" else char for char in kana[:2])
     form = (kana, hira + kana[2:], kana[:4] + "、" + kana[4:])[k % 3]
-    return row | {"display": form} | ({"speak": kana} if ojt else {})
+    return row | {"display": form}
 
 
 def carries(heard, answer) -> bool:
     """Whether the transcript `heard` of a clip has the fact that the clip states: one of the ways `answer` as
-    written, a number in digits being the number, or the reading of the first way in the kana of the transcript
-    (a recognizer writes a name with the kanji it likes). A clip that says another number or another name does
-    not pass."""
-    heard = numerals(fold(heard))
-    return any(numerals(fold(way)) in heard for way in answer) or to_kana(answer[0]) in to_kana(heard)
+    written (`saplex.eval.sets.right`; a number inside a longer one is another number). A fact with a way in digits
+    is a number or a time and must be written; any other fact also passes by the reading of its first way in the
+    kana of the transcript (a recognizer writes a name with the kanji it likes)."""
+    if right(heard, answer):
+        return True
+    number = any(char.isdigit() for way in answer for char in fold(way))
+    return not number and to_kana(answer[0]) in to_kana(heard)
 
 
 def problems(rows, clips, heard) -> dict:

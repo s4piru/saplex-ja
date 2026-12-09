@@ -121,6 +121,9 @@ def test_right_and_carries_find_a_fact_in_the_ways_it_is_written():
     assert not sets.carries("新しい上司は山田さんという人です。", ["山本", "やまもと"])
     assert sets.carries("歯医者の予約は10時15分なんです。", ["十時十五分", "10:15"])
     assert not sets.carries("歯医者の予約は10時50分なんです。", ["十時十五分", "10:15"])
+    assert not sets.carries("予約は十一時二十分です。", ["一時二十分", "1時20分", "1:20"])
+    assert not sets.carries("参加者は百二十三人になりました。", ["二十三", "23", "にじゅうさん"])
+    assert sets.carries("庭に牡蠣を植えました。", ["柿", "かき", "カキ"])
 
 
 def test_items_have_the_clips_and_the_checks_of_the_stored_format():
@@ -274,14 +277,14 @@ def test_a_number_or_a_time_is_accepted_in_kanji_and_in_digits(split):
         assert any(re.search("[〇一二三四五六七八九十百千万]", way) for way in fact["answer"]), fact
 
 
-def test_retry_gives_the_aligner_another_reading_at_each_try_and_open_jtalk_the_katakana():
+def test_retry_gives_the_aligner_another_reading_at_each_try():
     row = {
         "id": "x",
         "voice": "ojt",
         "text": "朝ごはんを抜くとどうなりますか。",
         "display": "朝ごはんを抜くとどうなりますか。",
     }
-    tries = [sets.retry(row, k, False) for k in range(4)]
+    tries = [sets.retry(row, k) for k in range(4)]
     assert [one["display"] for one in tries] == [
         "アサゴハンオヌクトドーナリマスカ",
         "あさゴハンオヌクトドーナリマスカ",
@@ -289,4 +292,4 @@ def test_retry_gives_the_aligner_another_reading_at_each_try_and_open_jtalk_the_
         "アサゴハンオヌクトドーナリマスカ",
     ]
     assert all(one["text"] == row["text"] and "speak" not in one for one in tries)
-    assert sets.retry(row, 0, True)["speak"] == "アサゴハンオヌクトドーナリマスカ"
+    assert all("speak" not in sets.retry(row, k) for k in range(3))

@@ -11,6 +11,7 @@ A job streams the archives it needs and keeps, on the private data volume, the w
 Mimi codes, their words and their audio at 16 kHz. The speaker labels are never read.
 """
 
+import bisect
 import gzip
 import hashlib
 import json
@@ -34,6 +35,7 @@ FRAME = 1280  # samples of one frame of the codec, 80 ms: a window is whole fram
 STEP = 320  # samples of the 20 ms whose level decides what a pause is
 SHORT, LONG = 5.0, 30.0  # seconds of the shortest and of the longest window
 PAUSE, EDGE = 0.2, 0.1  # seconds of the shortest pause a window is cut at, and of it that stay at each end
+LEAD = 0.2  # seconds before a window in which the recognizer starts the word that the window begins with
 SIZE, HOP = 1024, 256  # samples of the spectra of the filters: 64 ms, 16 ms apart
 LAG = 12  # spectra between two moments that music holds and speech does not: 0.19 s
 PITCH = range(40, 229)  # samples of a period of a voice: 400 Hz down to 70 Hz
@@ -88,9 +90,20 @@ def words(cut) -> list[tuple[float, float, str]]:
     return [(one["start"], one["start"] + one["duration"], one["text"]) for one in cut["supervisions"] if "text" in one]
 
 
-def sentence(heard, start, stop) -> str:
-    """The words of `heard` (see `words`) that lie in the window from `start` to `stop` seconds, by their middle."""
-    return "".join(text for first, last, text in heard if start <= (first + last) / 2 < stop)
+def sentences(heard, spans) -> list[str]:
+    """The words of `heard` (see `words`) of each window of one dialogue, `spans` (its first and last second, in
+    order). A word belongs to the window in which it starts, else to the window that begins at most LEAD after its
+    start, else to none. Its end says nothing: the corpus gives the time to the next word as a word's duration, so
+    the last word before a pause lasts through the pause."""
+    texts = [""] * len(spans)
+    starts = [first for first, _ in spans]
+    for first, _, text in heard:
+        at = bisect.bisect_right(starts, first) - 1  # the last window that begins at or before the word
+        if at >= 0 and first < spans[at][1]:
+            texts[at] += text
+        elif at + 1 < len(spans) and starts[at + 1] - LEAD <= first:
+            texts[at + 1] += text
+    return texts
 
 
 def held(show) -> str | None:
@@ -168,26 +181,68 @@ def store(folder, split, codes, shows, cuts, starts, sentences, stats=None):
     """Write the windows of one part to `folder` in the format of the windows of stage 1a: `train.npz` (`codes`
     [T, 8] of all windows and `ends`, the frame behind each), `train.json` (the sentence of each: the words of the
     recognizer of the corpus, so a label of a recognizer and not a reference) and, last, `meta.json` (the show, the
-    dialogue and the first second in it of each window, and `stats`). `split` is None for training windows, or the
-    evaluation split of the part: a show that belongs elsewhere raises."""
+    dialogue and the first second in it of each window, `stats`, `sentences_rule` 2: by `sentences`, and
+    `codes_rule` 2: from the audio of the corpus at 24 kHz; a part without them has the words by their middle and
+    codes of its audio at 16 kHz). `split` is None for training windows, or the evaluation split of the part: a show
+    that belongs elsewhere raises."""
     if wrong := sorted({name for name in shows if held(name) != split}):
         raise ValueError(f"{len(wrong)} shows of the split {split or 'train'} belong to another split")
     folder = Path(folder)
     lengths = [len(one) for one in codes]
     np.savez(folder / "train.npz", codes=np.concatenate([np.zeros((0, 8), np.int16), *codes]), ends=np.cumsum(lengths))
     (folder / "train.json").write_text(json.dumps(sentences, ensure_ascii=False), encoding="utf-8")
-    meta = {"revision": REVISION, "shows": shows, "cuts": cuts, "starts": starts, "stats": stats}
+    meta = {
+        "revision": REVISION,
+        "shows": shows,
+        "cuts": cuts,
+        "starts": starts,
+        "stats": stats,
+        "sentences_rule": 2,
+        "codes_rule": 2,
+    }
     (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+
+def retext(folder, cuts, write=True) -> tuple[int, list[str]]:
+    """Give the stored part `folder` the sentences of `sentences`, from `cuts` (the manifest line of each of its
+    dialogues, by id), and return how many sentences changed and the sentences now. A part whose `meta.json` has
+    `sentences_rule` 2 is left as it is. The first call keeps the old sentences as `train.v1.json` and writes
+    `train.json`, then `meta.json` with the rule, so a call that stopped halfway is done again in full; with `write`
+    False nothing is written."""
+    folder = Path(folder)
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    if meta.get("sentences_rule") == 2:
+        return 0, json.loads((folder / "train.json").read_text(encoding="utf-8"))
+    old = folder / "train.v1.json"
+    stored = (old if old.exists() else folder / "train.json").read_text(encoding="utf-8")
+    texts = json.loads(stored)
+    frames = np.diff(np.load(folder / "train.npz")["ends"], prepend=0)
+    rows = {}
+    for at, (cut, start, length) in enumerate(zip(meta["cuts"], meta["starts"], frames, strict=True)):
+        first = round(start * RATE)  # in samples, so that the span is the one `part` gives `sentences`
+        rows.setdefault(cut, []).append((at, (first / RATE, (first + int(length) * FRAME) / RATE)))
+    new = list(texts)
+    for cut, found in rows.items():
+        for (at, _), text in zip(found, sentences(words(cuts[cut]), [span for _, span in found]), strict=True):
+            new[at] = text
+    if write:
+        if not old.exists():
+            old.write_text(stored, encoding="utf-8")
+        (folder / "train.json").write_text(json.dumps(new, ensure_ascii=False), encoding="utf-8")
+        (folder / "meta.json").write_text(
+            json.dumps(meta | {"sentences_rule": 2}, ensure_ascii=False), encoding="utf-8"
+        )
+    return sum(a != b for a, b in zip(texts, new, strict=True)), new
 
 
 def part(root, name, found, encode, sink, batch=32) -> dict:
     """Cut one archive into the part `name` below `root`, unless a start before this one finished it, and return
     its counts: windows and seconds by what became of them ("train", "dev", "sealed", or the filter that dropped
     them, or "empty": no word of the recognizer), and `heard`, the seconds read. `found()` gives the show, the id,
-    the wave (at RATE) and the words (see `words`) of each dialogue; `encode` gives the codes [T, 8] of each of a
-    list of windows; `sink(path)` opens the audio file of a part, in which the windows follow each other as in
-    `train.npz` (FRAME samples for a frame). The windows of a held-out show go to `heldout/<split>/<name>/`,
-    never to `windows/<name>/`."""
+    the wave at RATE and at the 24 kHz of the codec, and the words (see `words`) of each dialogue; `encode` gives the
+    codes [T, 8] of each of a list of windows at 24 kHz; `sink(path)` opens the audio file of a part, in which the
+    windows follow each other as in `train.npz` (FRAME samples for a frame). The windows of a held-out show go to
+    `heldout/<split>/<name>/`, never to `windows/<name>/`."""
     folders = {None: Path(root, "windows", name), **{split: Path(root, "heldout", split, name) for split in SPLITS}}
     done = folders[None] / "meta.json"
     if done.exists():
@@ -200,18 +255,19 @@ def part(root, name, found, encode, sink, batch=32) -> dict:
         if split not in audio:
             folders[split].mkdir(parents=True, exist_ok=True)
             audio[split] = sink(folders[split] / "audio.flac")
-        order = sorted(range(len(rows["wait"])), key=lambda at: -len(rows["wait"][at]))  # one length in a call
-        codes = dict(zip(order, encode([rows["wait"][at] for at in order]), strict=True))
-        for at, wave in enumerate(rows["wait"]):
+        order = sorted(range(len(rows["wait"])), key=lambda at: -len(rows["wait"][at][0]))  # one length in a call
+        codes = dict(zip(order, encode([rows["wait"][at][1] for at in order]), strict=True))
+        for at, (wave, _) in enumerate(rows["wait"]):
             rows["codes"].append(codes[at])
             audio[split].write(wave)
         rows["wait"].clear()
 
-    for source, cut, wave, heard in found():
+    for source, cut, wave, full, heard in found():
         split = held(source)
         seconds["heard"] += len(wave) / RATE
-        for start, stop in windows(wave):
-            text = sentence(heard, start / RATE, stop / RATE)
+        spans = windows(wave)
+        texts = sentences(heard, [(start / RATE, stop / RATE) for start, stop in spans])
+        for (start, stop), text in zip(spans, texts, strict=True):
             what = dropped(wave[start:stop]) or ("empty" if not text else None) or split or "train"
             count[what] += 1
             seconds[what] += (stop - start) / RATE
@@ -222,7 +278,9 @@ def part(root, name, found, encode, sink, batch=32) -> dict:
                 rows["cuts"].append(cut)
                 rows["starts"].append(start / RATE)
                 rows["texts"].append(text)
-                rows["wait"].append(wave[start:stop])
+                piece = full[start * 3 // 2 : stop * 3 // 2]  # whole frames of the codec at 24 kHz: starts are STEPs
+                piece = np.pad(piece, (0, (stop - start) * 3 // 2 - len(piece)))  # a resampled end may lack a sample
+                rows["wait"].append((wave[start:stop], piece))
                 if len(rows["wait"]) == batch:
                     flush(split)
     stats = {
@@ -253,13 +311,16 @@ def parts(root, names=None) -> list[Path]:
     if wrong := sorted(apart.intersection(names or ())):
         raise ValueError(f"held-out J-CHAT parts named for training: {', '.join(wrong)}")
     heldout.check_parts("jchat", names or ())
-    found = [one.parent for one in sorted((root / "windows").glob("*/meta.json"))]
-    chosen = [one for one in found if names is None or one.name in names]
+    found = {
+        meta.parent: set(json.loads(meta.read_text(encoding="utf-8"))["shows"])
+        for meta in sorted((root / "windows").glob("*/meta.json"))
+    }
+    # all parts leave out the empty training part of an archive of held-out shows only
+    chosen = [one for one, shows in found.items() if (one.name in names if names is not None else shows)]
     if missing := sorted(set(names or ()) - {one.name for one in chosen}):
         raise FileNotFoundError(f"no finished J-CHAT part: {', '.join(missing)}")
     for one in chosen:
-        shows = set(json.loads((one / "meta.json").read_text(encoding="utf-8"))["shows"])
-        if leaked := sorted(name for name in shows if held(name)):
+        if leaked := sorted(name for name in found[one] if held(name)):
             raise ValueError(f"the part {one.name} has {len(leaked)} held-out shows")
     return chosen
 
@@ -276,6 +337,8 @@ def dev_set(root, count, resample) -> tuple[dict, dict]:
     for meta in folders:
         texts = json.loads((meta.parent / "train.json").read_text(encoding="utf-8"))
         ends = np.load(meta.parent / "train.npz")["ends"] * FRAME
+        if len(ends) and soundfile.info(meta.parent / "audio.flac").frames != ends[-1]:
+            raise ValueError(f"the audio of the part {meta.parent.name} is not as long as its codes")
         found = zip(texts, [0, *ends[:-1]], ends, strict=True)
         rows += [(meta.parent, text, first, last) for text, first, last in found if text.strip()]
     chosen = [rows[int(at)] for at in np.linspace(0, len(rows) - 1, min(count, len(rows)))]

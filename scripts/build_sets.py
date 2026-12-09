@@ -11,8 +11,9 @@ made as the records of the training data make them (`saplex.cloud.tts_bakeoff.sy
 L4 each), Open JTalk speaks through pyopenjtalk on CPUs with its default voice, and Qwen3-ASR hears every clip
 (`saplex.eval.factsets.problems`: the gates of a user's clip, and a clip that states a fact must be heard to state
 it). A designed clip that fails is made again with the next seed (`--tries` of them in all, three by default); from the
-fourth try on, and for Open JTalk then too, the text is given in another reading (`saplex.eval.factsets.retry`),
-because the aligner times the first word late for some texts, whatever they say. The last job writes the sets
+fourth try on, and for Open JTalk then too, the aligner is given the text in another reading
+(`saplex.eval.factsets.retry`), because it times the first word late for some texts, whatever they say; Open JTalk
+always speaks the text itself. The last job writes the sets
 below `<task>/<out>/<name>/` (`saplex.eval.factsets.store`); an item with a clip that never passed is left out and
 printed. The clips of the run and `state.json`, the clips that passed, stay below `<task>/<run id>/`: `--run` goes
 on from them and makes only what is missing or what has another text.
@@ -89,7 +90,7 @@ def jtalk(run: str, rows: list) -> dict:
     began, clips = time.time(), []
     Path(volume.RUNS_MOUNT, TASK, run, "ojt").mkdir(parents=True, exist_ok=True)
     for row in rows:
-        wave, rate = pyopenjtalk.tts(row.get("speak", row["text"]))  # float64 on the scale of 16 bits, 48 kHz
+        wave, rate = pyopenjtalk.tts(row["text"])  # float64 on the scale of 16 bits, 48 kHz
         pcm = soxr.resample((wave / 32768).astype(np.float32), rate, tts.RATE)
         replay.write_wav(Path(volume.RUNS_MOUNT, TASK, run, "ojt", f"{row['id']}.wav"), pcm)
         # The gates judge it as a user's clip (`voice`); nothing caps it and it has no reference to be near to.
@@ -169,7 +170,7 @@ def main(count: int = 0, out: str = "sets", run: str = "", tries: int = quality.
         # From the try after TRIES on, a clip that failed is tried with another reading of its text (`retry`).
         trying = {
             space: {
-                row["id"]: sets.retry(row, seed - quality.TRIES - 1, space == "ojt") if seed > quality.TRIES else row
+                row["id"]: sets.retry(row, seed - quality.TRIES - 1) if seed > quality.TRIES else row
                 for row in missing(state, space, wanted[space].values())
             }
             for space in wanted

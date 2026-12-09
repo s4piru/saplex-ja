@@ -1,0 +1,9 @@
+[
+ {"set": "e11-dev-voices", "how": {}, "count": 40},
+ {"set": "e11-ojt-dev", "how": {}, "count": 40},
+ {"set": "e11-common-voice-dev", "how": {}, "count": 40},
+ {"set": "e11-dev-voices-opus16", "how": {}, "count": 40},
+ {"set": "e11-dev-voices-ns", "how": {}, "count": 40},
+ {"set": "e11-common-voice-dev-opus16", "how": {}, "count": 40},
+ {"set": "e11-common-voice-dev-ns", "how": {}, "count": 40}
+]

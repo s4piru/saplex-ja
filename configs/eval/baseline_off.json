@@ -1,0 +1,7 @@
+[
+ {"set": "e11-dev-voices", "how": {"nudge": 0}, "count": 40},
+ {"set": "e11-ojt-dev", "how": {"nudge": 0}, "count": 40},
+ {"set": "e11-common-voice-dev", "how": {"nudge": 0}, "count": 40},
+ {"mode": "E3", "how": {"nudge": 0}, "count": 138},
+ {"mode": "E1", "how": {"nudge": 0}, "count": 100}
+]

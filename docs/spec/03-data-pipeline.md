@@ -374,9 +374,14 @@ prints it).
 
 `saplex.datagen.basis` and `saplex.cloud.basis` (`scripts/basis.py`, app `saplex-basis`) make records from the
 Japanese part of Basis Conversations 1500: one track for each speaker, 48 kHz, with labelled turns. The audio stays
-on the private data volume under `/data/basis/`; a conversation has an opaque number (the rank of sha256 of its
-folder name) and `saplex.datagen.basis.held(number)` holds out the numbers with `n % 8 == 3`, 6 of 51. A held-out
-conversation raises when it reaches the builder (`refuse`).
+on the private data volume under `/data/basis/`. A conversation is one piece of a folder: the files
+`<stem>.spk_<key>.flac` of a folder that share a stem, one timeline with one file per person (66 pieces in 51 folders,
+10 folders with several). `saplex.datagen.basis.index` gives each piece an opaque number and each person (key) one
+speaker number in every piece (62), labelled `bs-NN`. Hold-out is by person: the pieces of the 6 folders that share
+a person with the fewest other folders are held out and raise at the builder (`refuse`), and their persons
+(`held_speakers`, 13) are never the agent or the user of a training record, though their turns still end a stretch
+as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be equally long within a frame
+(`saplex.cloud.basis.seconds`), or the conversion raises.
 
 - **Stretches.** For every ordered pair (agent, user) of speakers with at least 30 s of speech, a stretch is a run
   of turns of these two only (a turn of a third speaker, a 1.5 s overlap of two long turns, or 3 s of silence ends
@@ -396,7 +401,7 @@ conversation raises when it reaches the builder (`refuse`).
   The records teach timing; human chit-chat does not fit the persona. The training loss does not read it yet.
 - **Rights.** `rights_id` is `basis-conversations-1500-ja`, whose row has `talker: false`:
   `scripts/train_talker.py::prepare` raises for a run that holds such a record. The user and agent voices are
-  labels `bs-<conversation>-<speaker>` that say nothing of the dataset.
+  labels `bs-NN` (the speaker number) that say nothing of the dataset.
 
 ## J-CHAT windows (plan v2, B1)
 
@@ -406,15 +411,19 @@ names, on the authors' storage `s3ds.mdx.jp` (read with no token), the archives 
 (per dialogue: the words of reazonspeech-nemo-v2 with times, diarizer turns that are never read, `custom.shard_origin`)
 and `recording.<n>.tar` (mono FLAC, 22.05 kHz, one per dialogue). A job streams an archive (at most `hours` of it) and
 keeps, under `/data/jchat/windows/<subset>-<n>/` of the private volume `saplex-data`, the files of the windows of
-stage 1a (`train.npz` with Mimi `codes` of 8 codebooks and `ends`; `train.json` with the words of the recognizer in
-each window as its sentence), `audio.flac` (16 kHz mono, the windows one after the other) and `meta.json` (shard,
-dialogue and start of every window, the counts, the revision); `meta.json` is written last, so a part without it is cut
-again after a preemption.
+stage 1a (`train.npz` with Mimi `codes` of 8 codebooks, made from the dialogue resampled straight from 22.05 to 24 kHz,
+and `ends`; `train.json` with the words of the recognizer in each window as its sentence), `audio.flac` (16 kHz mono, the
+windows one after the other) and `meta.json` (shard, dialogue and start of every window, the counts, the revision,
+`sentences_rule` 2 and `codes_rule` 2; a part without these keys has sentences by the middle of each word and codes
+made through 16 kHz); `meta.json` is written last, so a part without it is cut again after a preemption.
+Parts stored before `sentences_rule` 2 are given its sentences by `jchat.retext` (`scripts/jchat.py::retext`, CPU,
+from the manifests read again; dry unless `--no-dry`), which keeps their old sentences beside them as `train.v1.json`.
 
 | Rule | Value |
 |---|---|
 | Window | 5 to 30 s in whole frames of 80 ms, cut at the widest pause of 0.2 s or more, 0.1 s of the pause kept at each end |
 | Filters | `noise`: range of levels under 13 dB; `music`: change of the spectral shape under 0.18; `voices`: under 30% of loud moments with a clear voice period; `empty`: no word of the recognizer. Values from the pilot (`docs/reports/M7-B1-jchat.md`) |
+| Sentence | a word belongs to the window in which it starts, else to the window that begins at most `LEAD` = 0.2 s after its start, else to none; its end is not used (the corpus gives the time to the next word as a word's duration) |
 | Hold-out | `held(show)` of the shard of origin (the corpus names no show): SHA-256 mod 100, 0 is "dev", 1 is "sealed"; held-out windows go to `/data/jchat/heldout/<split>/<part>/`, and `store` raises on a shard in a folder of another split |
 
 ## Fresh questions for stage 1b (plan v2, B4)
@@ -435,15 +444,20 @@ The 1b of M4-03 learned its 8,952 questions by heart. Its data now is built by `
   such as 日本, are not held. A drawn question that overlaps is drawn again. Voices are those of the training split (`heldout.check`); recorded turns
   come from training speakers only (`saplex.cloud.user_side.speakers`).
 - **Answers.** The frozen thinker's greedy answer (at most 48 tokens) to the text, as `teach` writes it, kept only if it
-  repeats every detail (`fresh.covers`).
-- **Audio.** Questions: designed voices of the training split (Qwen3-TTS, the recognizer must hear every detail),
+  repeats every detail (`fresh.covers`): a number or a time must stand as that number with its counter, in kanji or
+  in digits (17箱 is not in 77箱 or 117箱, 3時 not in 13時 or 3時半; the bare numeral does not count; 4,200円 is
+  4200円).
+- **Audio.** Questions: designed voices of the training split (Qwen3-TTS, the recognizer must hear every detail:
+  `fresh.heard`, a number or a time as in the answers, a name also by its kana reading; `regate --run <run>` gates the
+  clips of a stored run again and the next `build --run` with the options of its first call packs them anew),
   plain or through a chain of `[processed]`, per the shares of `[mix]` (real 0.45, processed 0.30, plain 0.25 of the
   utterances; the build aims at `--real 0.30`). Recorded turns: Common Voice (speakers take up to the smallest cap of
   `user_side.CAPS` that gives the clips wanted) and ReazonSpeech (`--archives`, in turn) sentences with a detail
   (`real_sets.details`; `fetch --detail`), the answer to the transcript, a chain of `[real]`. The fetched clips stay
   on the private volume (`user-side/<run>`): `--clips <run>` builds from them without a download. 0.3 s of silence stand
   before and behind each utterance. A text used again (`--times`) has another voice and another chain every time.
-- **Folders.** `train-NNN` and `dev-NNN` (2% of the units, same voices) of at most 2,000 utterances below
+- **Folders.** `train-NNN` and `dev-NNN` (2% of the units, same voices; a recorded turn's split is drawn from its text, so a sentence read by several
+  speakers lands in one split) of at most 2,000 utterances below
   `M7-B4/<run>/`: `train.npz`, `train.json`, `answers.json` as `teach` writes them, and `meta.json` (id, text, source,
   kind, voice, chain, details, pair, frame, topic, split, use). Stage 1b names the folders in `--data`.
 
@@ -507,7 +521,8 @@ with the first generated asset.
 
 `configs/eval/heldout.json` names the voices that evaluation sets are spoken in: the dev and sealed designed voices
 (`qwen3_tts`, the numbers of `saplex.datagen.voices.split`) and Open JTalk (`open_jtalk: never`). The places for
-Common Voice, ReazonSpeech and J-CHAT hold the rules of the tasks that hold out their speakers. `saplex.datagen.heldout.check`
+Common Voice, ReazonSpeech and J-CHAT hold the rules of the tasks that hold out their speakers; `basis` lists the
+labels of the held-out persons of the real conversations, which `heldout.check` refuses too. `saplex.datagen.heldout.check`
 raises when a record of the split `train` names a held-out voice. It is called where records are built
 (`saplex.cloud.records.record`) and where training data is loaded (the dialogue and single-turn loaders of
 `scripts/train_thinker.py`), so a build fails instead of noting the finding.
