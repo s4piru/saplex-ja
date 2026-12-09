@@ -6,6 +6,18 @@ These figures are estimates and no permission to spend: work in tranche 1 stops 
 (`docs/decisions/0025-m0-gate-approved.md`), and the owner sets the amounts of tranches 2 and 3 when opening them.
 A tranche opens only after the human approves the previous gate review.
 
+## Plan v2 (milestone M7)
+
+The owner's plan v2 (`docs/plans/plan-v2.md`) has its own budget of $800 of GPU, whatever the month. It does not
+count against the monthly cap of $840, which still holds for work outside the plan (December 2026 outside the plan:
+$671.38). Its jobs carry the tag of a task `M7-*`, and this line is the sum of the bill over those tags
+(`modal billing report --tag-names task`), updated with every row of an M7 task below.
+
+**Plan v2: spent so far $0.00 of $800, left $800.00** (read 2026-12-09 03:27Z; the first jobs of M7 are running
+and not billed yet).
+
+## Rows by task
+
 | Date | Task | Resource | Planned USD | Billed USD | Note |
 |---|---|---|---|---|---|
 | 2026-12-03 | M0-09 | Modal, CPU only (4 cores, 8 GiB): smoke runs, then the download of about 110 GB to the model volume | 5 | 0.14 | six smoke runs 0.002; download and `verify` 0.135 (CPU 0.042, memory 0.009, network egress 0.084) |
