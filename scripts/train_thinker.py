@@ -201,18 +201,34 @@ def uttered(folders, tok, head, tail, persona):
     return texts, example
 
 
-def window_groups(named) -> dict[str, list[Path]]:
+def window_groups(named, recorded=None) -> dict[str, list[Path]]:
     """The folders of windows named `named`, by the name that each source has in it. A name with a `/` is a folder
     on the volume of the runs; `jchat` is every finished part of J-CHAT, `jchat:<part>+<part>` the named parts
-    (never a held-out one: `saplex.cloud.jchat.parts`); any other is a folder of `windows` of Common Voice."""
+    (never a held-out one: `saplex.cloud.jchat.parts`); any other is a folder of `windows` of Common Voice. With
+    `recorded` (the parts of a run, by name as in `named`), `jchat` is exactly the parts recorded, not those found."""
     groups = {}
     for one in filter(None, named.split(",")):
         if one.partition(":")[0] == "jchat":
-            found = jchat.parts(jchat.ROOT, one.partition(":")[2].split("+") if ":" in one else None)
+            names = (recorded or {}).get(one) or (one.partition(":")[2].split("+") if ":" in one else None)
+            found = jchat.parts(jchat.ROOT, names)
         else:
             found = [Path(volume.RUNS_MOUNT if "/" in one else commonvoice.WINDOWS, one)]
         groups[one] = groups.get(one, []) + found
     return groups
+
+
+def recorded_parts(out, named) -> dict[str, list[str]]:
+    """The names of the J-CHAT parts that the run in `out` reads, by the name in `named`: those that the run
+    recorded in `parts.json` at its start, else the parts that are finished now (recorded then), so that a resume
+    reads the same parts even when the build of J-CHAT has added some."""
+    file = Path(out, "parts.json")
+    if not file.exists():
+        found = window_groups(named)
+        made = {one: [folder.name for folder in folders] for one, folders in found.items() if one.startswith("jchat")}
+        Path(out).mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(made), encoding="utf-8")
+        runs.commit()
+    return json.loads(file.read_text(encoding="utf-8"))
 
 
 def window_folders(named) -> list[Path]:
@@ -509,6 +525,15 @@ def keep_part(folder, name, tag, made):
     np.savez(Path(folder, f"{name}-part-{tag}.npz"), index=index, codes=np.concatenate(codes), ends=ends)
 
 
+def result_file(start, name):
+    """Where the result `name` (`hear.json`) of a model `start` goes: in its run folder; for a file `model-<step>.pt`
+    of the run under a name with the step (`hear-000020.json`), so that no result overwrites another."""
+    one = Path(volume.RUNS_MOUNT, start)
+    if one.suffix != ".pt":
+        return one / name
+    return one.parent / f"{Path(name).stem}{one.stem.removeprefix('model')}.json"
+
+
 def loaded(stand_in, start=""):
     """The thinker with its trained parts (those of the run `start`, or of the file of a run that `start` names, if
     one is named), its tokenizer and its feature extractor."""
@@ -546,7 +571,8 @@ def train_job(
     plain = stage in ("1a", "1b")  # their data are folders: windows, or the utterances of `teach`
     records = [] if plain else (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "train")
     state = {key: value.detach().clone() for key, value in trainable_state(model).items()}  # the reference of 3a, 3b
-    windows = window_groups(where) if stage == "1a" else window_folders(heard)  # of 1a, and of the read-out of 1b
+    parts = recorded_parts(out, where) if stage == "1a" else {}
+    windows = window_groups(where, parts) if stage == "1a" else window_folders(heard)  # of 1a, and of the 1b read-out
     if stage == "1a" and not settings.get("shares"):
         windows = [folder for found in windows.values() for folder in found]
     taught = window_folders(where) if stage == "1b" else None
@@ -557,6 +583,9 @@ def train_job(
         save_trainable(model, out / "model.pt")
     result |= {"run": run_id, "stage": stage, "steps": settings["steps"], "start": start, "data": where}
     result |= {key: settings[key] for key in ("shares", "every", "pools") if key in settings}
+    if parts:
+        names = sorted(name for found in parts.values() for name in found)
+        result["parts"] = {"count": len(names), "sha256": hashlib.sha256("\n".join(names).encode()).hexdigest()}
     result |= {"seconds": {"load": loaded_at - began, "train": time.time() - loaded_at}}
     result |= {"gpu": torch.cuda.get_device_name(), "allocated": torch.cuda.max_memory_allocated()}
     (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
@@ -661,7 +690,7 @@ def hear_job(run_id: str, deadline: float, start: str, where: str, excluded: lis
         ]
     result = {"run": run_id, "start": start, "clips": len(rows), "seconds": time.time() - began}
     result |= {ear: cer([(row["reference"], row[ear]) for row in rows]) for ear in ("own", "new")}
-    Path(volume.RUNS_MOUNT, start, "hear.json").write_text(
+    result_file(start, "hear.json").write_text(
         json.dumps(result | {"rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     runs.commit()
@@ -778,7 +807,7 @@ def answer_job(run_id: str, deadline: float, start: str, where: str, persona: st
     result = {"run": run_id, "start": start, "questions": len(rows), "seconds": time.time() - began}
     result |= {name: sum(row[name] for row in rows) for name in ("same_new", "same_other")}
     result |= {"equal_new": sum(row["own"] == row["new"] for row in rows)}
-    Path(volume.RUNS_MOUNT, start, "answer.json").write_text(
+    result_file(start, "answer.json").write_text(
         json.dumps(result | {"rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     runs.commit()
@@ -829,7 +858,7 @@ def pauses_job(
     result |= {"seconds": time.time() - began}
     # A model has both files: the model of 3a reads the dialogues too.
     name = "dialogues.json" if stage in DIALOGUES else "pauses.json"
-    Path(volume.RUNS_MOUNT, start, name).write_text(json.dumps(result), encoding="utf-8")
+    result_file(start, name).write_text(json.dumps(result), encoding="utf-8")
     runs.commit()
     return result
 
@@ -1087,6 +1116,10 @@ def train(
         settings["longest"] = longest
     if quiet:
         settings["quiet"] = True
+    if shares and stage != "1a":
+        raise ValueError(f"--shares is for stage 1a only, not {stage}")
+    if shares and overfit:
+        raise ValueError("--overfit cannot be used with --shares: the pools are drawn over all the windows")
     if shares:
         settings["shares"] = {
             name: float(share) for name, _, share in map(lambda one: one.partition("="), shares.split(","))

@@ -126,8 +126,11 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   in memory. `--shares jchat=0.75` sets the share of an entry among the windows drawn (the entries without a share
   divide the rest by their number of windows): in each 1,000 draws a fixed, seeded pattern gives every source its share
   and each source goes through its own windows in passes; the shares are part of the manifest, so a resume with other
-  shares is refused. `--every N` (all stages) saves `model-<step>.pt` every N updates in the run folder, and the loop's
-  checkpoint with it; `--start <task>/<run>/model-<step>.pt` starts from one. `hear --start <run or file> --sets a,b`
+  shares is refused (`--shares` is for stage 1a only and does not go with `--overfit`: ValueError). The run
+  records the J-CHAT parts it reads in `parts.json` of its folder, a resume reads exactly those (a part added by the
+  build since is not read), and `result.json` has their `count` and `sha256`. `--every N` (all stages) saves `model-<step>.pt` every N updates in the run folder, and the loop's
+  checkpoint with it; `--start <task>/<run>/model-<step>.pt` starts from one. `hear`, `answer` and `pauses` write their result in the run folder, for a file `model-<step>.pt` as `hear-<step>.json`;
+  `hear --start <run or file> --sets a,b`
   prints the CER of both ears on stored sets of kind cer (decision 0087); `cer-jchat-dev` (`scripts/jchat.py::devset`)
   has the corpus transcript as reference, so its numbers are relative.
 - 2 reads the records with one turn of the split `train`, 1b the utterances of `teach`. Their stream is

@@ -617,3 +617,40 @@ def test_hear_reads_the_stored_sets_after_their_codes_are_made_and_prints_one_ta
     monkeypatch.setattr(script, "train_job", train)
     script.train.info.raw_f(stage="1a", data="jchat,M4-03/a", shares="jchat=0.75", every=500, minutes=5)
     assert train.asked[1][3]["shares"] == {"jchat": 0.75} and train.asked[1][3]["every"] == 500
+
+
+def test_a_result_of_a_step_file_goes_to_the_run_folder_under_a_name_with_the_step(script):
+    base = Path(script.volume.RUNS_MOUNT)
+    assert script.result_file("M7-B2/r", "hear.json") == base / "M7-B2/r/hear.json"
+    assert script.result_file("M7-B2/r/model.pt", "hear.json") == base / "M7-B2/r/hear.json"
+    assert script.result_file("M7-B2/r/model-000020.pt", "answer.json") == base / "M7-B2/r/answer-000020.json"
+    assert script.result_file("M7-B2/r/model-000020.pt", "pauses.json") == base / "M7-B2/r/pauses-000020.json"
+
+
+def test_a_resume_reads_the_jchat_parts_that_the_run_recorded_and_not_those_added_since(script, tmp_path, monkeypatch):
+    monkeypatch.setattr(script.jchat, "ROOT", str(tmp_path / "jchat"))
+    monkeypatch.setattr(script.runs, "commit", lambda: None)
+    for name in ("podcast-00001", "youtube-00002"):
+        folder = tmp_path / "jchat/windows" / name
+        folder.mkdir(parents=True)
+        (folder / "meta.json").write_text(json.dumps({"shows": ["s"]}), encoding="utf-8")
+    out = tmp_path / "run"
+    assert script.recorded_parts(out, "jchat,M4-03/a") == {"jchat": ["podcast-00001", "youtube-00002"]}
+    new = tmp_path / "jchat/windows/youtube-00003"
+    new.mkdir()
+    (new / "meta.json").write_text(json.dumps({"shows": ["s"]}), encoding="utf-8")
+    again = script.recorded_parts(out, "jchat,M4-03/a")
+    assert [folder.name for folder in script.window_groups("jchat", again)["jchat"]] == [
+        "podcast-00001",
+        "youtube-00002",
+    ]
+    assert len(script.window_groups("jchat")["jchat"]) == 3  # a new run reads all three
+
+
+def test_shares_are_for_stage_1a_and_not_with_an_overfit(monkeypatch):
+    script = pytest.importorskip("train_thinker")
+    monkeypatch.setattr(script, "train_job", None)  # nothing may start
+    with pytest.raises(ValueError, match="stage 1a only"):
+        script.train.info.raw_f(stage="2", data="a", shares="a=0.5")
+    with pytest.raises(ValueError, match="--overfit"):
+        script.train.info.raw_f(stage="1a", data="a,b", shares="a=0.5", overfit=8)
