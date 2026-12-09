@@ -47,21 +47,28 @@ def interval(groups, measure, seed=0) -> tuple[float, float]:
     return scoring.quantile(found, 0.025), scoring.quantile(found, 0.975)
 
 
-def cer_shift(first, second, seed=0) -> dict:
+def cer_shift(first, second, groups=None, seed=0, cap=False) -> dict:
     """The character error rate of `second` less that of `first`, two transcripts of the same clips: each is the
     (reference, hypothesis) of every clip, in one order. `first` and `second` (the errors of all clips over their
     reference characters), `diff`, and its 95% interval `low` to `high` by the paired bootstrap of `interval` over
-    the clips: the errors of both and the reference characters of a clip are drawn together."""
+    the clips: the errors of both and the reference characters of a clip are drawn together. With `groups`, an id
+    for every clip, the clips of one id are drawn together (the windows of one dialogue are not independent). With
+    `cap`, a clip counts at most as many errors as its reference has characters: what an ear writes on and on
+    beyond a short reference then weighs no more than a clip of which it heard nothing."""
 
     def counted(pairs):
         texts = [(normalize(reference), normalize(written)) for reference, written in pairs]
-        return [(edit_distance(reference, written), len(reference)) for reference, written in texts]
+        errors = [(edit_distance(reference, written), len(reference)) for reference, written in texts]
+        return [(min(wrong, size), size) for wrong, size in errors] if cap else errors
 
     def rate(counts):
         return sum(errors for errors, _ in counts) / sum(size for _, size in counts)
 
     one, other = counted(first), counted(second)
-    low, high = interval([[pair] for pair in zip(one, other, strict=True)], rate, seed)
+    drawn = {}
+    for name, pair in zip(groups or range(len(one)), zip(one, other, strict=True), strict=True):
+        drawn.setdefault(name, []).append(pair)
+    low, high = interval(list(drawn.values()), rate, seed)
     return {"first": rate(one), "second": rate(other), "diff": rate(other) - rate(one), "low": low, "high": high}
 
 

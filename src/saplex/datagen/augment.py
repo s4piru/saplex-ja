@@ -46,6 +46,7 @@ def stretched(wave, rate) -> np.ndarray:
     """`wave` said `rate` times as fast at the same pitch (a phase vocoder), round(len(wave) / rate) samples."""
     spec = spectra(wave)
     steps = np.arange(0, len(spec) - 1, rate)
+    steps = steps[steps < len(spec) - 1]  # rounding can give `np.arange` one step more, on the last spectrum
     index, part = steps.astype(int), (steps % 1)[:, None]
     size = (1 - part) * np.abs(spec[index]) + part * np.abs(spec[index + 1])
     turn = 2 * np.pi * HOP * np.arange(spec.shape[1]) / WINDOW  # of the phase of a bin over one step

@@ -425,6 +425,12 @@ windows one after the other) and `meta.json` (shard, dialogue and start of every
 made through 16 kHz); `meta.json` is written last, so a part without it is cut again after a preemption.
 Parts stored before `sentences_rule` 2 are given its sentences by `jchat.retext` (`scripts/jchat.py::retext`, CPU,
 from the manifests read again; dry unless `--no-dry`), which keeps their old sentences beside them as `train.v1.json`.
+The stored set `cer-jchat-dev` (`/data/sets/cer-jchat-dev`, `scripts/jchat.py::devset`: the windows with a text of
+the held-out dev parts) has `sentences_rule` 2 in its index and in each item its `dialogue`, the part and the number
+of the dialogue in it (no id of the corpus). The set built under the first rule got the texts of the second by
+`jchat.dev_texts` (`scripts/jchat.py::devtexts`, a CPU): the same items and clips, the old index kept as
+`index.v1.json`, and in `unscored` the ids of the windows whose text now has no character that a CER counts; they
+are no items any more, so no reader of the set scores them.
 
 | Rule | Value |
 |---|---|

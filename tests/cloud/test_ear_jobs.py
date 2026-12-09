@@ -140,11 +140,39 @@ def test_the_gap_of_an_ear_is_paired_with_the_clips_of_another_ear_or_of_an_arm(
     ]
     assert table["cer-a: after less the arm"] == found and table["cer-a: before less the arm"]["diff"] == 0
     assert list(ear.table(tmp_path, {"cer-a": index})) == ["cer-a: after less offline", "cer-a: before less offline"]
-    other = tmp_path / "other"  # another measure run, whose student `after` is perfect
-    (other / "after").mkdir(parents=True)
-    rows = [{"id": f"c{k}", "heard": TEXT} for k in range(30)]
-    (other / "after" / "cer-a.json").write_text(json.dumps({"rows": rows}), encoding="utf-8")
-    table = ear.table(tmp_path, {"cer-a": index}, other=other)
-    after = json.loads((tmp_path / "after" / "cer-a.json").read_text(encoding="utf-8"))["rows"]
-    assert table["cer-a: after less the other after"] == ear.gap(index, after, rows)
-    assert table["cer-a: after less the other after"]["diff"] == pytest.approx(0.1)
+
+
+def test_the_gap_takes_the_texts_and_the_dialogues_of_the_index_and_leaves_out_what_it_no_longer_scores(tmp_path):
+    index, rows = measured(tmp_path)
+    offline = json.loads((tmp_path / "offline" / "cer-a.json").read_text(encoding="utf-8"))["rows"]
+    arm = {"ids": {"cer-a": [f"c{k}-0" for k in range(30)]}, "rows": {"cer-a": [["another text", TEXT]] * 30}}
+    alone = ear.gap(index, rows, offline)
+    assert ear.gap(index, rows, arm["rows"]["cer-a"], arm["ids"]["cer-a"]) == alone  # the arm's own text is not read
+    # Dialogues of three windows, which err alike in every dialogue: the draws of whole dialogues all agree.
+    talks = {"items": [item | {"dialogue": f"p/{k // 3}"} for k, item in enumerate(index["items"])]}
+    found = ear.gap(talks, rows, offline)
+    assert found["diff"] == alone["diff"] and found["low"] == found["high"] == pytest.approx(0.1)
+    # The set was written again: other texts, and two windows without a text that are no items any more.
+    again = {"unscored": ["c1", "c2"], "items": [item | {"clips": [{"text": TEXT[1:]}]} for item in index["items"]]}
+    again["items"] = again["items"][:1] + again["items"][3:]
+    found = ear.gap(again, rows, offline)
+    # 28 references of 9 characters; `offline` wrote one more in each, `after` in 10 clips, and one less in 9
+    assert found["first"] == pytest.approx(1 / 9) and found["second"] == pytest.approx(19 / (28 * 9))
+    assert ear.gap(again, rows, arm["rows"]["cer-a"], arm["ids"]["cer-a"])["first"] == found["first"]
+    with pytest.raises(ValueError, match="rows are not those of the items"):
+        ear.gap(again | {"unscored": ["c1"]}, rows, offline)  # c2 is heard and is neither an item nor left out
+    (tmp_path / "arm.json").write_text(json.dumps(arm), encoding="utf-8")
+    assert ear.shift(tmp_path, {"cer-a": again}, "after", "offline") == {"cer-a": found}
+    assert ear.shift(tmp_path, {"cer-a": again}, "after", "arm.json") == {"cer-a": found}
+
+
+def test_the_gap_is_also_given_with_the_errors_of_a_clip_capped_at_the_length_of_its_reference(tmp_path):
+    index, rows = measured(tmp_path)
+    offline = json.loads((tmp_path / "offline" / "cer-a.json").read_text(encoding="utf-8"))["rows"]
+    found = ear.gap(index, rows, offline)
+    assert found.pop("capped") == found  # no clip has more errors than its reference has characters
+    on = [rows[0] | {"heard": TEXT + "ん" * 40}] + rows[1:]  # c0 was heard right: now 40 characters follow it
+    found = ear.gap(index, on, offline)
+    assert found["second"] == pytest.approx(70 / 300) and found["capped"]["second"] == pytest.approx(40 / 300)
+    assert found["capped"]["first"] == 0 and found["capped"]["high"] < found["high"]
+    assert ear.shift(tmp_path, {"cer-a": index}, "after", "offline")["cer-a"]["capped"]["diff"] == pytest.approx(0.1)

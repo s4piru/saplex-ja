@@ -4,8 +4,8 @@ scripts/streaming_ear.py run.
 `train` teaches the student (`saplex.model.ear`, `saplex.train.ear_train`) on windows of the J-CHAT training parts
 and of read speech on the private data volume, with the offline encoder as the teacher on the same mel frames
 (`ear.causal`). `ears`, `through` and `alone` put an ear in the place of the frozen thinker's own, for the runners
-of the native mode (`saplex.eval.native`); `gap` and `table` pair an ear with another one, with the same ear of
-another measure, or with an arm of the Mimi ear, clip by clip.
+of the native mode (`saplex.eval.native`); `gap` and `table` pair an ear with another one or with an arm of the
+Mimi ear, clip by clip.
 
 Torch, transformers, safetensors and soundfile are imported inside the functions that run in a container, and so
 is what the engine's Python does not need for `tower`.
@@ -277,32 +277,42 @@ def alone(thinker, tok, extractor, tokens, folder, persona, size, count, prepare
 
 def gap(index, rows, other, clips=None) -> dict:
     """The character error rate of the ear with the rows `rows` (as `native.heard` gives them) on a stored set less
-    that of another measure of the same clips, with its 95% interval (`paired.cer_shift`, the other first).
+    that of another measure of the same clips, with its 95% interval (`paired.cer_shift`, the other first; the
+    clips of one `dialogue` of the index are drawn together), and as `capped` the same with the errors of a clip
+    counted up to the length of its reference (`cap`): a gap that is in `diff` alone comes from text written
+    beyond the references, not from what was heard of them. The reference of a clip is its text in the index; what
+    was heard of a clip that is `unscored` in the index, no item any more, is left out.
     `other` is the rows of another ear, or with `clips` the (reference, transcript) of every clip of an arm of the
     Mimi ear and the names of its clips (`rows` and `ids` of the set in a measure file of `scripts/measure_ear.py`).
     ValueError unless rows are those of the items of the set index `index` in their order, and `clips` their
     clips."""
     from saplex.eval import paired
 
-    items = index["items"]
+    items, left = index["items"], set(index.get("unscored", ()))
+
+    def heard(names, texts, wrong):
+        found = [(name, text) for name, text in zip(names, texts, strict=True) if name not in left]
+        if [name for name, _ in found] != [item["id"] for item in items]:
+            raise ValueError(wrong)
+        return [(item["clips"][0]["text"], text) for item, (_, text) in zip(items, found, strict=True)]
 
     def checked(rows):
-        if [row["id"] for row in rows] != [item["id"] for item in items]:
-            raise ValueError("the rows are not those of the items of the set in their order")
-        return rows
+        wrong = "the rows are not those of the items of the set in their order"
+        return heard([row["id"] for row in rows], [row["heard"] for row in rows], wrong)
 
     if clips is None:
-        other = [(item["clips"][0]["text"], row["heard"]) for item, row in zip(items, checked(other), strict=True)]
-    elif clips != [Path(item["clips"][0]["file"]).stem for item in items]:
-        raise ValueError("the arm is not measured on the clips of the set in their order")
-    return paired.cer_shift(other, [(pair[0], row["heard"]) for pair, row in zip(other, checked(rows), strict=True)])
+        first = checked(other)
+    else:  # a clip of a set of the kind cer is named by its item and the number 0
+        wrong = "the arm is not measured on the clips of the set in their order"
+        first = heard([name.removesuffix("-0") for name in clips], [text for _, text in other], wrong)
+    second, talks = checked(rows), [item.get("dialogue", item["id"]) for item in items]
+    return paired.cer_shift(first, second, talks) | {"capped": paired.cer_shift(first, second, talks, cap=True)}
 
 
-def table(out, sets, arm=None, other=None) -> dict:
+def table(out, sets, arm=None) -> dict:
     """For each stored set of `sets` (its index by name) that the measure run in the folder `out` kept: `gap` of
-    every student less the offline encoder; with the content `arm` of a measure file of an arm of the Mimi ear
-    (`scripts/measure_ear.py`), less the arm; with the folder `other` of another measure run, less its student
-    `after`."""
+    every student less the offline encoder and, with the content `arm` of a measure file of an arm of the Mimi ear
+    (`scripts/measure_ear.py`), less the arm."""
     found = {}
     for name, index in sets.items():
         files = sorted(Path(out).glob(f"*/{name}.json"))
@@ -311,7 +321,18 @@ def table(out, sets, arm=None, other=None) -> dict:
             found[f"{name}: {one} less offline"] = gap(index, rows[one], rows["offline"])
             if arm:
                 found[f"{name}: {one} less the arm"] = gap(index, rows[one], arm["rows"][name], arm["ids"][name])
-            if other:
-                before = json.loads(Path(other, "after", f"{name}.json").read_text(encoding="utf-8"))["rows"]
-                found[f"{name}: {one} less the other after"] = gap(index, rows[one], before)
     return found
+
+
+def shift(root, sets, rows, against) -> dict:
+    """For each stored set of `sets` (its index by name): `gap` of the rows kept in the folder `rows` below `root`
+    (as `M7-B11/<run id>/hear/model-000750/clip`) less those kept in the folder `against`, or less the arm of the
+    Mimi ear whose measure file `against` is. No ear hears anything: the kept transcripts are scored again."""
+
+    def kept(folder, name):
+        return json.loads(Path(root, folder, f"{name}.json").read_text(encoding="utf-8"))["rows"]
+
+    if not against.endswith(".json"):
+        return {name: gap(index, kept(rows, name), kept(against, name)) for name, index in sets.items()}
+    arm = json.loads(Path(root, against).read_text(encoding="utf-8"))
+    return {name: gap(index, kept(rows, name), arm["rows"][name], arm["ids"][name]) for name, index in sets.items()}

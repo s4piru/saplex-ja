@@ -160,7 +160,7 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   `hear --start <run or file> --sets a,b`
   prints the CER of both ears on stored sets of kind cer (decision 0087); `cer-jchat-dev` (`scripts/jchat.py::devset`)
   has the corpus transcript as reference, so its numbers are relative.
-  `scripts/measure_ear.py::measure --models <file>,...` writes, beside each model file, `measure-<step>.json`: the clips of these sets by id with what the new ear writes, and its answers to the fact probe; `::table --models label=<file>,... --pairs a:b` gives the CER, the facts, and each pair's difference with a paired interval over the clips.
+  `scripts/measure_ear.py::measure --models <file>,...` writes, beside each model file, `measure-<step>.json`: the clips of these sets by id with what the new ear writes, and its answers to the fact probe (it ends if the Mimi codes kept of a set are not of the set's clips and texts as they are now: `train_thinker.py::hear --sets` makes them again); `::table --models label=<file>,... --pairs a:b` gives the CER, the facts, and each pair's difference with a paired interval over the clips.
 - 2 reads the records with one turn of the split `train`, 1b the utterances of `teach` or, for the 1b of plan v2, the folders of `scripts/fresh_questions.py` (spec 03, "Fresh questions for stage 1b"; the same three files, and `meta.json` with the details to weight). Their stream is
   `<|im_start|>system`, the persona, `<|im_start|>user`, `<|audio_start|>`, the frames before the SE (1b: of the
   utterance), `<|audio_end|>`, `<|im_start|>assistant`, then for 1b the answer that the teacher wrote and
@@ -298,9 +298,15 @@ padding of `ear.causal`: the same mel frames.
   stored sets and the fact probe through its own encoder, through the student before training and through the
   trained one, with the runners of the native mode (`saplex.eval.native`). `scripts/streaming_ear.py::table --run
   <run id> --arm <measure file of measure_ear.py>` (a CPU) pairs the kept rows clip by clip (`saplex.cloud.ear.gap`,
-  `paired.cer_shift`): every student less the offline encoder, less the arm of the Mimi ear and, with `--other
-  <task>/<run id>`, less the student `after` of another measure run, refused unless the clips are the same in the
-  same order. `scripts/profile_step.py` times the engine's step with the student in it
+  `paired.cer_shift`): every student less the offline encoder and less the arm of the Mimi ear, refused unless the
+  clips are the same in the same order. The reference of a clip is its text in the index of the set as it is now,
+  the bootstrap draws the clips of one `dialogue` of the index together (`cer-jchat-dev`; a clip without one is
+  drawn alone), and what was heard of a window that the index lists as `unscored` is left out. Beside the gap,
+  `capped` is the same gap with the errors of a clip counted up to the length of its reference: a gap that is in
+  the first alone comes from text written beyond the references, not from what was heard of them. `::shift --rows
+  <task>/<run id>/<row> --against <such a folder, or a measure file of an arm>` (a CPU) scores the kept transcripts
+  of any two runs again in this way; `train_thinker.py::hear --against` pairs through the same `gap`.
+  `scripts/profile_step.py` times the engine's step with the student in it
   (variants with `ear`): the offline encoder's weights in bf16, which is a student with its LoRA folded into the
   weights (the folding is not written).
 - Tests (CPU, a tiny random encoder): the steps give what all steps at once give; one chunk over the whole input

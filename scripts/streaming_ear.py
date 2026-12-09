@@ -28,9 +28,11 @@ them of the thinker's own ear). Every ear and set is kept as `<task>/<run id>/<e
 the same command with `--run` leaves out what is there.
 
 `table` (a CPU) pairs the kept rows of the measure run `--run` clip by clip: on each set of `--sets` every student
-less the offline encoder, with the measure file `--arm` of an arm of the Mimi ear (`measure_ear.py`) less the arm,
-and with `--other <task>/<run id>` of another measure run less its student `after`, as
-`saplex.eval.paired.cer_shift` (a file of other clips or in another order ends it).
+less the offline encoder and, with the measure file `--arm` of an arm of the Mimi ear (`measure_ear.py`), less the
+arm, as `saplex.eval.paired.cer_shift` (a file of other clips or in another order ends it).
+
+`shift` (a CPU) scores kept transcripts again, against the texts that the sets have now: the rows of any run
+`--rows <task>/<run id>/<row>` less those of `--against` (such a folder, or the measure file of an arm).
 """
 
 import json
@@ -121,12 +123,20 @@ def measure_job(run_id: str, deadline: float, model: str, sets: list, probe: str
 
 
 @app.function(**base.HOST | {"cpu": 2, "memory": 1024 * 4})
-def table_job(run_id: str, sets: list, arm: str, other: str) -> dict:
+def table_job(run_id: str, sets: list, arm: str) -> dict:
     from saplex.eval import native
 
     indexes = {one: native.read(str(base.set_folder(one)), 0) for one in sets}
     measured = json.loads(Path(volume.RUNS_MOUNT, arm).read_text(encoding="utf-8")) if arm else None
-    return ear.table(Path(volume.RUNS_MOUNT, TASK, run_id), indexes, measured, other and Path(volume.RUNS_MOUNT, other))
+    return ear.table(Path(volume.RUNS_MOUNT, TASK, run_id), indexes, measured)
+
+
+@app.function(**base.HOST | {"cpu": 2, "memory": 1024 * 4})
+def shift_job(rows: str, against: str, sets: list) -> dict:
+    from saplex.eval import native
+
+    indexes = {one: native.read(str(base.set_folder(one)), 0) for one in sets}
+    return ear.shift(volume.RUNS_MOUNT, indexes, rows, against)
 
 
 @app.local_entrypoint()
@@ -161,5 +171,10 @@ def measure(model: str = "", sets: str = SETS, probe: str = PROBE, count: int = 
 
 
 @app.local_entrypoint()
-def table(run: str, sets: str = PAIRED, arm: str = "", other: str = ""):
-    print(json.dumps(table_job.remote(run, sets.split(","), arm, other), ensure_ascii=False))
+def table(run: str, sets: str = PAIRED, arm: str = ""):
+    print(json.dumps(table_job.remote(run, sets.split(","), arm), ensure_ascii=False))
+
+
+@app.local_entrypoint()
+def shift(rows: str, against: str, sets: str = PAIRED):
+    print(json.dumps(shift_job.remote(rows, against, sets.split(","))))
