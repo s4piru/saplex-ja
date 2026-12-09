@@ -261,7 +261,7 @@ def test_the_sets_are_stored_in_the_format_of_the_plan(tmp_path):
         (QUESTIONS["time"][0], "question"),  # the second item: the question as a second clip, in the next turn
     ]
     assert behind["checks"] == [{"turn": 1, "type": "time", "answer": ["三時", "3時", "３時"], "distance": "next"}]
-    assert [item["checks"][0]["distance"] for item in facts["items"]] == ["same", "next", "same", "next"]
+    assert [item["checks"][0]["distance"] for item in facts["items"]] == ["same", "next", "next", "same"]
 
     # A voice is a counter, the same for a speaker in every set, and no name of a clip or of a speaker.
     voices = {item["id"]: item["voice"] for index, _ in made.values() for item in index["items"]}
@@ -281,8 +281,10 @@ def test_the_sets_are_stored_in_the_format_of_the_plan(tmp_path):
         "checks": {},
     }
     assert counts["facts-common-voice-dev"]["checks"] == {
-        "number same": 2,
-        "time next": 2,
+        "number same": 1,
+        "number next": 1,
+        "time same": 1,
+        "time next": 1,
     }
     assert counts["facts-common-voice-dev"]["clips"] == 6 and counts["cer-common-voice-dev"]["items"] == 2
     for name, (index, files) in made.items():

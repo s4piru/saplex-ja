@@ -235,10 +235,10 @@ def sets(picked, waves, asked, questions, group, split) -> dict[str, tuple[dict,
     """The three sets of `picked` (of `chosen`) in the stored format, by name: the index of each and the samples of
     its clips by their file. `waves` has the samples of a clip of the corpus by its name, `asked` those of a
     question of `questions` (the `real_questions` of fact test v2, three for each of KINDS) by its text. A voice is
-    a counter in the order in which the sets take the groups. The fact items are in turn of the distance `same`
-    (the clip, GAP of silence and the question as one clip) and `next` (the question as a second clip), and the
-    questions of a type take turns."""
-    voices, made, turns = {}, {}, Counter()
+    a counter in the order in which the sets take the groups. The fact items have the distance `same`
+    (the clip, GAP of silence and the question as one clip) or `next` (the question as a second clip), as even as
+    may be in each type and in all, and the questions of a type take turns."""
+    voices, made, turns, given = {}, {}, Counter(), Counter()
 
     def add(kind, number, clips, checks=()):
         name = f"{kind}-{group}-{split}"
@@ -258,9 +258,13 @@ def sets(picked, waves, asked, questions, group, split) -> dict[str, tuple[dict,
     for number, row, detail in picked["facts"]:
         at = turns[detail["type"]]
         turns[detail["type"]] += 1
+        # The distance that the type has used less, and of two equal, the one used less in all.
+        near = min(("same", "next"), key=lambda far: (given[detail["type"], far], given[far]))
+        given[detail["type"], near] += 1
+        given[near] += 1
         question = questions[detail["type"]][at % 3]
         check, said = {"type": detail["type"], "answer": detail["answer"]}, waves[row["clip"]]
-        if sum(turns.values()) % 2 == 0:
+        if near == "next":
             clips = [(row["sentence"], "fact", said), (question, "question", asked[question])]
             add("facts", number, clips, [{"turn": 1, **check, "distance": "next"}])
         else:

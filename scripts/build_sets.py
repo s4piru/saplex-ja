@@ -13,9 +13,9 @@ L4 each), Open JTalk speaks through pyopenjtalk on CPUs with its default voice, 
 it). A designed clip that fails is made again with the next seed (`--tries` of them in all, three by default); from the
 fourth try on, and for Open JTalk then too, the text is given in another reading (`saplex.eval.factsets.retry`),
 because the aligner times the first word late for some texts, whatever they say. The last job writes the sets
-below `<task>/<out>/<name>/` (`saplex.eval.factsets.store`); an item with a clip that never passed is left out and printed. The clips of
-the run and `state.json`, the clips that passed, stay below `<task>/<run id>/`: `--run` goes on from them and makes
-only what is missing or what has another text.
+below `<task>/<out>/<name>/` (`saplex.eval.factsets.store`); an item with a clip that never passed is left out and
+printed. The clips of the run and `state.json`, the clips that passed, stay below `<task>/<run id>/`: `--run` goes
+on from them and makes only what is missing or what has another text.
 """
 
 import io
