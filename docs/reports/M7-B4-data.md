@@ -61,3 +61,15 @@ with 8, about 9 h. Not tried: a larger TTS batch.
 
 - No 1b training, loss weights, early stopping or swap test (phase 2); no second hearing of processed audio (A3:
   1.2% CER). The limit of 7 Common Voice downloads a day stopped a pilot with recorded turns (run B has none).
+
+## Follow-up: real share 0.30, supply, speech cost (round 2, about $3.5)
+
+| Item | Value |
+|---|---|
+| Recorded survival (ReazonSpeech pilot, 2 archives, 112 asked) | heard as written 0.66, overlap 0.90, answer repeats details 0.87 (earlier run), about 0.52; `EXTRA` now 2.0 |
+| Why 0.51 before | the recognizer gate (not heard) is the main loss; the overlap check dropped 29%, mostly common words (日本, 横浜, 小林) that are keys of the real sets; now only whole sentences of real sets are held and a number inside a longer number is another number: 10% dropped |
+| Overlap on synthetic questions | 12% of draws refused (was 43%) |
+| Supply | Common Voice: 20,819 detail clips from 3,487 speakers (1,913 with 4 or more); `--each 0` picks the smallest of 4,8,16,32,64,128 that gives the clips wanted. ReazonSpeech: 75,426 of 620,052 table sentences have a detail; archives are read in turn (`--archives`, 0 = as many as needed); an archive that does not download is left out (archive 2 failed with IncompleteRead) |
+| TTS batch on the L4 | A3 pilot 4.59 s a clip at 16; now 16: 1.96 s, 24: 1.48 s, 32: out of memory. Gate pass 125/138 (16) vs 126/138 (24): same. Adopted 24 (`SPEAK`) |
+| Speech cost | 1.48 s speech + 0.5 s recognizer a clip on an L4: about $0.58 per 1,000 clips (was about $1.4) |
+| Downloads | fetched clips stay on the private volume (`user-side/<run>`); `--clips <run>` builds from them with no download |

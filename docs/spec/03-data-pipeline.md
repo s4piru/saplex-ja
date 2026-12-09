@@ -430,15 +430,18 @@ The 1b of M4-03 learned its 8,952 questions by heart. Its data now is built by `
   `changed` detail): the same question with one other detail, read in the same voice, kind and chain.
 - **No overlap with the evaluation.** At every build `fresh.guard` raises if a text shares a name, a number set or a
   template with fact test v2 (dev and sealed), a generic question of it, or a stored set of real speech
-  (`fresh.marks`: its checks and sentences, read from the private volume; a build that finds none stops). A drawn
-  question that overlaps is drawn again. Voices are those of the training split (`heldout.check`); recorded turns
+  (`fresh.marks`: the sentences of the real sets, read from the private volume; a build that finds none stops). A
+  number inside a longer number is another number (十分 is not in 二十分), and the facts of the real sets, common words
+  such as 日本, are not held. A drawn question that overlaps is drawn again. Voices are those of the training split (`heldout.check`); recorded turns
   come from training speakers only (`saplex.cloud.user_side.speakers`).
 - **Answers.** The frozen thinker's greedy answer (at most 48 tokens) to the text, as `teach` writes it, kept only if it
   repeats every detail (`fresh.covers`).
 - **Audio.** Questions: designed voices of the training split (Qwen3-TTS, the recognizer must hear every detail),
   plain or through a chain of `[processed]`, per the shares of `[mix]` (real 0.45, processed 0.30, plain 0.25 of the
-  utterances). Recorded turns: Common Voice and ReazonSpeech sentences with a detail
-  (`real_sets.details`; `fetch --detail`), the answer to the transcript, a chain of `[real]`. 0.3 s of silence stand
+  utterances; the build aims at `--real 0.30`). Recorded turns: Common Voice (speakers take up to the smallest cap of
+  `user_side.CAPS` that gives the clips wanted) and ReazonSpeech (`--archives`, in turn) sentences with a detail
+  (`real_sets.details`; `fetch --detail`), the answer to the transcript, a chain of `[real]`. The fetched clips stay
+  on the private volume (`user-side/<run>`): `--clips <run>` builds from them without a download. 0.3 s of silence stand
   before and behind each utterance. A text used again (`--times`) has another voice and another chain every time.
 - **Folders.** `train-NNN` and `dev-NNN` (2% of the units, same voices) of at most 2,000 utterances below
   `M7-B4/<run>/`: `train.npz`, `train.json`, `answers.json` as `teach` writes them, and `meta.json` (id, text, source,

@@ -31,6 +31,7 @@ but inside the records, on the volume of the runs.
 `configs/data/user_side.toml` (`saplex.datagen.user_side.mix`).
 """
 
+import http.client
 import io
 import json
 import os
@@ -264,7 +265,11 @@ def fetch_job(
         for archive in range(builds.ARCHIVE, builds.ARCHIVE + archives):  # the clips of each archive, in turn
             texts = reazon.sentences(listed, archive, 1)
             labels = builds.utterances(texts, -(-utterances // archives), seed, archive, keep)
-            reazon.fetch(reazon.shard(archive), folder / "shard.tar", os.environ["HF_TOKEN"])
+            try:
+                reazon.fetch(reazon.shard(archive), folder / "shard.tar", os.environ["HF_TOKEN"])
+            except (OSError, http.client.HTTPException) as error:  # an archive that does not come is left out
+                print(f"ReazonSpeech {archive}: not downloaded ({error!r})", flush=True)
+                continue
             found = reazon.clips(folder / "shard.tar", labels)
             candidates += [("reazonspeech", labels[name], texts[name], wave(blob)) for name, blob in found]
             (folder / "shard.tar").unlink()
