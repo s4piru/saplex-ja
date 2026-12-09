@@ -42,7 +42,7 @@ TEACH = 48  # the longest answer, in tokens, that the teacher writes (as `teach`
 SHARD = 2000  # utterances of a folder
 BATCH = 16  # windows of the codec
 SPEAK = 24  # clips in a batch of the speech: 1.48 s a clip against 1.96 s with 16; 32 does not fit an L4
-EXTRA = 2.0  # candidates asked for each recorded turn: 0.66 are heard as written (ReazonSpeech), 0.90 pass the overlap check
+EXTRA = 2.0  # candidates asked for each recorded turn: 0.66 heard as written, 0.90 pass the overlap check
 ANSWERED = 0.87  # of the recorded turns have an answer that repeats every detail
 PER_ARCHIVE = 400  # candidates that an archive of ReazonSpeech gives (not measured)
 
