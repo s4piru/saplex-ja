@@ -71,6 +71,17 @@ def test_the_prompt_of_the_streaming_ear_is_the_model_cards():
     assert f"floor_bands: [[{script.LIVE[0]}, {script.LIVE[1]}, 1.0]]" in live
 
 
+def test_the_pack_of_step_0_is_one_job(monkeypatch, capsys):
+    script = pytest.importorskip("train_thinker")
+    from test_tts_bakeoff import Job
+
+    job = Job({"run": "r", "keys": 5})
+    monkeypatch.setattr(script, "student_job", job)
+    script.student.info.raw_f()
+    assert job.asked[0] == {"timeout": 1200} and len(job.asked) == 2 and len(job.asked[1]) == 1  # the run id
+    assert "'keys': 5" in capsys.readouterr().out
+
+
 def test_window_i_is_its_samples_of_the_audio_of_its_folder(script, tmp_path, monkeypatch):
     first = windows(script, tmp_path / "a", ["6\n7", "", "8"], [4, 2, 5])
     second = windows(script, tmp_path / "b", ["9"], [3], seed=1)

@@ -1358,7 +1358,7 @@ def check():
 @app.local_entrypoint()
 def student():
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    print(student_job.with_options(timeout=1200).remote(run_id))
+    print(student_job.with_options(timeout=1200).spawn(run_id).get())
 
 
 @app.local_entrypoint()
