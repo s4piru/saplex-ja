@@ -241,7 +241,9 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   the sentence, which stand in for its tokens) goes forward and backward before the first update (`fits`), and
   with `streams` the micro-batch of the longest streams too; more than 0.8 of the GPU's memory with the
   optimizer's state fails the run. In every stage an update that runs out of memory later makes no update, and a
-  line of `skipped.txt` in the run folder counts it (`skipped` in `result.json`).
+  line of `skipped.txt` in the run folder counts it (`skipped` in `result.json`; an update that fails again after
+  a restart is counted again, so the number is at least the updates left out). The fifth such update in a row
+  fails the run, which goes on from its last checkpoint when it is started again.
 - State reset between examples: KV cache, codec state, grammar state. The trainer has none of them: a step is one
   teacher-forced pass without a cache. Streaming and its state are checked where the engine is (M2-07).
 - `proj = [0, I]` makes the user-audio contribution vanish (the paper's failure case, kept as a test).

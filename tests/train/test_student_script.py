@@ -539,6 +539,18 @@ def test_an_update_that_the_memory_fails_is_left_out_and_counted(script, tmp_pat
     assert spared(tiny, [thinker_data.batch([made(0), made(1)], PAD)]) is None
     assert all(parameter.grad is None for parameter in tiny.parameters())  # nothing of it reaches the next update
 
+    # Updates that the memory fails one after the other end the run: the last of them raises.
+    def never(model, window):
+        raise torch.OutOfMemoryError("out of memory")
+
+    (tmp_path / "run/skipped.txt").unlink()
+    spared, window = script.spared(lambda model, window: calls.pop() and never(model, window), tmp_path / "run"), []
+    calls[:] = [1, 0, 1, 1, 1, 1]  # four failures, an update, a failure: none of them the ROW-th in a row
+    assert script.ROW == 5 and [spared(tiny, window) for _ in range(6)] == [None, None, None, None, 0, None]
+    with pytest.raises(torch.OutOfMemoryError):
+        script.run(tmp_path / "all", tiny, "1a", settings | {"steps": 9}, (texts, made, never), 0, 0, late, print)
+    assert (tmp_path / "all/skipped.txt").read_text(encoding="utf-8") == "out of memory\n" * script.ROW
+
 
 def test_stage_1a_hears_its_packs_and_names_the_one_that_1b_starts_from(script, tmp_path, monkeypatch):
     def heard(cv, low, high, other):

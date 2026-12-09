@@ -109,6 +109,7 @@ FRESH = f"{commonvoice.MOUNT}/fresh"  # `<task>/<run>/<folder>/audio.flac`: the 
 LIVE = (-78.0, -63.0)  # dBFS of the room tone that the live profile lays under the user (`floor_bands`)
 GAP = 10  # seconds of room tone between the other clip of a stream and its last one
 QUIET = 125  # frames (10 s): the most room tone before a stream of a stream batch and between two of its windows
+ROW = 5  # updates in a row that the memory of the GPU fails: the last of them ends the run (`spared`)
 DEV = ["cer-common-voice-dev", "cer-jchat-dev"]  # the sets that every pack of stage 1a of the streaming ear hears
 # The streams of `hear`: seconds, and whether another clip of the set is in it.
 STREAMS = {"tone-20": (20, False), "tone-120": (120, False), "talk-20": (20, True), "talk-120": (120, True)}
@@ -560,15 +561,24 @@ def reader(stage):
 
 def spared(update, out):
     """The update `update` of an accumulation window (`staged`) that the memory of the GPU may fail: such a window
-    makes no update, and a line of `out`/skipped.txt counts it."""
+    makes no update, and a line of `out`/skipped.txt counts it. The ROW-th failure in a row is raised, so that a
+    run does not go on without training. A window that fails again after a restart is counted again: the lines
+    are at least the updates that were left out."""
     import torch
 
+    row = 0
+
     def tried(model, window):
+        nonlocal row
         try:
-            return update(model, window)
+            made, row = update(model, window), 0
+            return made
         except torch.OutOfMemoryError:
             with (Path(out) / "skipped.txt").open("a", encoding="utf-8") as noted:
                 noted.write("out of memory\n")
+            row += 1
+            if row == ROW:
+                raise
         model.zero_grad(set_to_none=True)  # outside the handler, which holds the tensors of the failed window
         torch.cuda.empty_cache()
         return None
@@ -580,8 +590,8 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> d
     """Train `model` in stage `stage` on the examples `made` (see `staged`), the first `overfit` of them if that
     is not 0, in the folder `out`; `commit` is called at every checkpoint, and with `every` in `settings` the trained
     parts are also saved as `model-<step>.pt` (six digits) in `out`, so that each can be evaluated. Returns the
-    step that was reached, the number of examples, the last line of the log, the updates that the memory of the
-    GPU failed (`spared`) and, for an overfit of the stages from 2 on, the numbers of `timed`."""
+    step that was reached, the number of examples, the last line of the log, the lines of `spared` (the updates
+    that the memory of the GPU failed, or more) and, for an overfit of the stages from 2 on, the numbers of `timed`."""
     from saplex.model.thinker import save_trainable
     from saplex.train import thinker_train
 
