@@ -360,6 +360,13 @@ New tokens: delegate, script-start, confirmed. Feed the script as text between m
 frame while the mouth fills. Try a fourth stream (option A, as in KAME, arXiv 2510.02327) only if B copies badly or
 breaks the step time.
 
+**Order (set by the owner on 2026-12-09).** Stage D runs alongside stage C wherever it does not need the C2 mouth.
+D2 and D4 start at once. D3's whole pipeline is built and tested now on a provisional mouth (the latest 4b of a C1
+short run, or the 4b of M4-03 while there is none), with a short pilot run and its measures, so that only the final
+D3 run remains when C2's 4b has passed C4; the provisional head LoRA is for testing only and is never released. The
+code parts of C5 (one region, `STALE_S`) are prepared now; its load test runs once, on the final engine, before the
+release gate. C2 keeps priority on GPUs; at most 10 GPU containers run in all.
+
 - **D1** The head's runtime and the end-of-turn confirmation, on one or two GPUs as A6 found.
 - **D2** Head data with the user side of A3: short reactions the mouth handles itself; delegated turns where the
   script arrives 0.3-1.5 s after the turn while the mouth fills; some barge-in while reading; spoken-style reading
@@ -373,8 +380,8 @@ breaks the step time.
   mid-conversation. The per-conversation numbers log records the mode. Draft one or two lines for the page's notice
   for the owner to approve.
 
-- **C5** Release preparation, once, on the final engine (the mouth with the head), after D4 and just before the
-  release gate (the task keeps its name):
+- **C5** Release preparation (the task keeps its name): the code parts now, the load test and levels 2 and 3 once,
+  on the final engine (the mouth with the head), after the final D3 run and just before the release gate:
   - the gateway and the worker in the same region (`SAPLEX_GATEWAY_REGION`, `SAPLEX_WORKER_REGION`);
   - review `STALE_S` (1 s) against the two failed sessions of the M6-03 load test, and run the load test of 20
     sessions again (in a temporary app of the runs workspace, not `saplex-demo`);

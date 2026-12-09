@@ -3180,6 +3180,8 @@
     "docs/reports/M7-D3-head-lora.md"
    ],
    "steps": [
+    "The whole pipeline first, on a provisional mouth (the latest 4b of a C1 short run, or the 4b of M4-03): a short pilot run and its measures; the provisional head LoRA is for testing only and is never released.",
+    "The final run on C2's 4b once it has passed C4.",
     "The safety net as a switch, reported on and off; a bias on the delegate token against accuracy, head-call rate and latency."
    ],
    "tests": [
@@ -3199,7 +3201,7 @@
    "budget_usd": 10,
    "human": false,
    "depends": [
-    "M7-D3"
+    "M7-D1"
    ],
    "spec": [
     "07-serving.md"
@@ -3217,7 +3219,7 @@
     "The first message, the mode in the numbers log, and off equal to the mouth of stage C."
    ],
    "done": [
-    "Levels 2 and 3 pass with the head on and off, on a temporary server"
+    "Levels 2 and 3 pass with the head on and off, on a temporary server (with the provisional head LoRA until the final one exists)"
    ],
    "branch": "feat/M7-D4-page-switch"
   },
@@ -3230,12 +3232,13 @@
    "budget_usd": 15,
    "human": false,
    "depends": [
+    "M7-D3",
     "M7-D4"
    ],
    "spec": [
     "07-serving.md"
    ],
-   "goal": "Prepare the one release without deploying it, once, on the final engine (the mouth with the head), after D4.",
+   "goal": "Prepare the one release without deploying it: the code parts now, the load test once on the final engine (the mouth with the head).",
    "files": [
     "src/saplex/serve/",
     "docs/reports/M7-C5-release.md"
@@ -3261,6 +3264,7 @@
    "budget_usd": 25,
    "human": true,
    "depends": [
+    "M7-D3",
     "M7-D4",
     "M7-C5"
    ],

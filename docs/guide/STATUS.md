@@ -101,9 +101,9 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-C4 | Evaluation of the stage-C mouth, and the nudge | M7-C2, M7-C3 | todo | #168: decides, without the owner, whether stage D builds on this mouth |
 | M7-C6 | Gate 3: release 1 | M7-C4 | skipped | #170: dropped by the owner on 2026-12-09 (one release, after stage D; the gate is M7-D5) |
 | M7-D1 | The head's runtime | M7-A6, M7-A7 | done | #171, PR #225: confirmation rule, script between frames (decision 0101); a whole script is there 1.7-5.9 s after the turn, the first token at 0.7 s (see #172) |
-| M7-D2 | Head data | M7-A3, M7-A7 | todo | |
-| M7-D3 | The head LoRA | M7-D1, M7-D2, M7-C2, M7-C4 | todo | |
-| M7-D4 | The page's switch | M7-D3 | todo | |
-| M7-C5 | Release preparation | M7-D4 | todo | #169: moved after D4 by the owner on 2026-12-09: once, on the final engine |
-| M7-D5 | The release gate | M7-D4, M7-C5 | todo | #175: the one release gate, the head behind its switch |
+| M7-D2 | Head data | M7-A3, M7-A7 | doing | #172 |
+| M7-D3 | The head LoRA | M7-D1, M7-D2, M7-C2, M7-C4 | doing | #173: the pipeline and a pilot on a provisional mouth now (never released); the final run waits for C2's 4b and C4 |
+| M7-D4 | The page's switch | M7-D1 | doing | #174 |
+| M7-C5 | Release preparation | M7-D3, M7-D4 | doing | #169: the code parts now (one region, `STALE_S`); the load test once, on the final engine |
+| M7-D5 | The release gate | M7-D3, M7-D4, M7-C5 | todo | #175: the one release gate, the head behind its switch |
 | M7-E1 | Final comparison | M7-C4 | todo | |
