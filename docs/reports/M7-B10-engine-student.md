@@ -47,4 +47,4 @@ For M7-C1: a student engine is a profile whose `thinker.ckpt` is the `model.pt` 
 one from the live profile); `start(seed, deltas)` takes the `model.pt` of another pack, not a trainer's
 checkpoint; `user_codes` of a record are zeros; `report()["ear"]` says which ear ran.
 
-Cost at list price: $6.03 of $12 (`192458Z` 1.11, `193626Z` 1.47, `195120Z` 3.45; the pack on a CPU, cents).
+Cost: $6.15 billed under the tag, of $12 (at list price `192458Z` 1.11, `193626Z` 1.47, `195120Z` 3.45; the pack on a CPU).
