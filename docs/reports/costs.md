@@ -10,12 +10,13 @@ A tranche opens only after the human approves the previous gate review.
 
 The owner's plan v2 (`docs/plans/plan-v2.md`) has its own budget of $800 of GPU, whatever the month. It does not
 count against the monthly cap of $840, which still holds for work outside the plan (December 2026 outside the plan:
-$671.38). Its jobs carry the tag of a task `M7-*`, and this line is the sum of the bill over those tags
+$671.45). Its jobs carry the tag of a task `M7-*`, and this line is the sum of the bill over those tags
 (`modal billing report --tag-names task`), updated with every row of an M7 task below.
 
-**Plan v2: spent so far $150.28 of $800, left $649.72** (read 2026-12-09 11:58Z; by tag: M7-A1 4.83, M7-A2 63.97,
-M7-A3 0.79, M7-A4 1.14, M7-A5 4.77, M7-A7 0.77, M7-A9 0.15, M7-B1 14.26, M7-B2 43.29, M7-B4 16.32; tasks still
-running are billed further). The four baseline runs of M7-A2 cost $60.8; the J-CHAT build of M7-B1 $14.3.
+**Plan v2: spent so far $200.38 of $800, left $599.62** (read 2026-12-09; by tag: M7-A1 4.83, M7-A2 63.97,
+M7-A3 0.79, M7-A4 1.14, M7-A5 4.77, M7-A6 5.61, M7-A7 0.77, M7-A9 0.15, M7-B1 14.28, M7-B2 49.94, M7-B4 35.29,
+M7-B5 13.65, M7-B7 0.03, M7-D1 5.15; tasks still running are billed further). The four baseline runs of M7-A2 cost
+$60.8; the J-CHAT build of M7-B1 $14.3.
 
 ## Rows by task
 
@@ -60,3 +61,9 @@ running are billed further). The four baseline runs of M7-A2 cost $60.8; the J-C
 | 2026-12-09 | M7-A2 | Modal: the harness on one H200 with 8 cores and 128 GiB ($6.39 an hour): a smoke run (`M7-A2/20261209T033430Z`) and the pilot of 12 runs (`M7-A2/20261209T034119Z`) | 30 | 3.20 | the baselines are still to run |
 | 2026-12-09 | M7-A5 | Modal: the step profile and four variants over 6 conversations of 60 s on one H200 (runs `M7-A5/20261209T034525Z`, `043428Z`) | 25 | 4.77 | step p99 86 to 59 ms with equal outputs (`docs/reports/M7-A5-step.md`) |
 | 2026-12-09 | M7-A7 | Modal: the native-mode thinker on `facts-common-voice-dev` and `cer-common-voice-dev` (one H200) | 5 | 0.23 | 30/60 facts, CER 13.1%; the fact items are being rebuilt before the gate is judged |
+| 2026-12-09 | M7-A6 | Modal: the head beside the mouth on one H200 (`scripts/colocate.py`, run `M7-A6/20261209T132936Z` and its checks) | 8 | 5.61 | head and mouth fit one H200 inside 80 ms (decision 0100) |
+| 2026-12-09 | M7-B2 | Modal: the run of 16,000 updates of stage 1a on J-CHAT and its checkpoint measures, then the four arms of the ear comparison (amendment 1) | 70 | 49.94 | the ear comparison 17.56, the run and its measures 32.38; nothing adopted (decision 0098) |
+| 2026-12-09 | M7-B4 | Modal: the build of the fresh 1b questions (34,000), resumed after the out-of-memory repair (PR #207) | 90 | 35.29 | the build is still running; training not started |
+| 2026-12-09 | M7-B5 | Modal: the streaming student on one L40S (run `M7-B5/20261209T122543Z`, 30,000 updates, 4.80), the ear-alone measures (`20261209T151016Z`) and the engine step on an H200 | 50 | 13.65 | adopted (decision 0099) |
+| 2026-12-09 | M7-B7 | Modal, CPU only: ReazonSpeech windows with audio, archives 001-004 | 2 | 0.03 | 26.9 h |
+| 2026-12-09 | M7-D1 | Modal: the jobs of the head's runtime so far | 15 | 5.15 | the task is still running |
