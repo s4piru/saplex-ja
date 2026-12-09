@@ -9,6 +9,7 @@ from saplex.align.aligner import align
 from saplex.align.mapping import FRAME, agreement, char_spans, phrased, token_onsets
 from saplex.cloud import volume
 from saplex.cloud.japanese import share, table
+from saplex.cloud.tts_bakeoff import halving
 from saplex.datagen import tts
 from saplex.datagen.readings import hiragana
 
@@ -23,7 +24,12 @@ def second(out, deadline, aligner, tok, clips, batch, read) -> list[dict]:
         part = clips[start : start + batch]
         audio = [(read(Path(out, clip["file"])), tts.RATE) for clip in part]
         texts = [hiragana(phrased(clip["display"], clip["reading"])) for clip in part]
-        for clip, words in zip(part, align(aligner, audio, texts), strict=True):
+
+        def hear(at, size, audio=audio, texts=texts):
+            return align(aligner, audio[at : at + size], texts[at : at + size])
+
+        heard = halving(hear, 0, len(part))
+        for clip, words in zip(part, heard, strict=True):  # a batch out of GPU memory: its halves
             prefixes = [tok.decode(clip["ids"][: k + 1]) for k in range(len(clip["ids"]))]
             if prefixes[-1] != clip["display"]:
                 raise RuntimeError(f"the tokens of {clip['file']} spell {prefixes[-1]!r}, not {clip['display']!r}")

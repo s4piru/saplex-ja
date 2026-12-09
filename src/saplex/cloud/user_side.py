@@ -13,13 +13,15 @@ volume. No clip of a speaker or an archive that the evaluation holds out is take
 """
 
 import hashlib
+import json
 import random
 import zlib
 from collections import ChainMap, Counter
+from pathlib import Path
 
 from saplex.cloud import commonvoice, real_sets, reazon
 from saplex.cloud import records as real_records
-from saplex.datagen import augment
+from saplex.datagen import augment, heldout, shards
 from saplex.datagen.quality import check_record
 from saplex.datagen.timeline import RATE
 from saplex.datagen.user_side import refuse, reworked, spans
@@ -28,6 +30,8 @@ from saplex.text.cer import cer, normalize
 from saplex.text.kana import numerals, to_kana
 
 ROOT = f"{commonvoice.MOUNT}/user-side"  # on the private data volume: `<run id>/clips/<number>.wav`, `clips.json`
+RECORDS = f"{ROOT}/records"  # records whose user is a recorded clip, on the private data volume: `<run id>[-3b]/`
+PART = 400  # records of a part of a set of `real`, which is written when it is done
 # The row of `configs/rights.jsonl` for the clips of each source. A third source (J-CHAT, plan v2 B1) plugs in
 # here and in `scripts/user_side.py::fetch_job`, which gives `gather` its candidates like those of these two.
 RIGHTS = {"common-voice": "common-voice-27.0-ja", "reazonspeech": "reazonspeech-v2-medium"}
@@ -168,7 +172,36 @@ def processed(records, source, seed, cfg, unpack, pack, codes):
     yield from flush()
 
 
-def real(groups, scripts, clips, agent, found, heard, seen, read, cfg, table, spec, stream, pack, gen, tokens, stage):
+def part(shard, done, make, test) -> dict:
+    """The numbers of the part of a build whose records are the shard `shard`: those that an earlier start wrote to
+    `done` (a restart skips a finished part), else what `make(numbers)` fills in while it yields the records, which
+    are written to `shard` (`test` as for `saplex.datagen.shards.write_shard`) and read back, and then `done`.
+    The leak check (`saplex.datagen.heldout.check`) sees every user voice before its record is written, and
+    `back` counts the records read back."""
+    done = Path(done)
+    if done.exists():
+        return json.loads(done.read_text(encoding="utf-8"))
+    numbers, ids = {}, []
+
+    def checked():
+        for one in make(numbers):
+            heldout.check([one["meta"].user_voice])
+            ids.append(one["meta"].id)
+            yield one
+
+    Path(shard).parent.mkdir(parents=True, exist_ok=True)
+    shards.write_shard(checked(), shard, test)
+    back = [one["meta"].id for one in shards.read_shard(shard)]
+    if back != ids:
+        raise RuntimeError(f"{shard} gives back {len(back)} records, not the {len(ids)} written")
+    numbers["back"] = len(back)
+    done.write_text(json.dumps(numbers), encoding="utf-8")
+    return numbers
+
+
+def real(
+    groups, scripts, clips, agent, found, heard, seen, read, cfg, table, spec, stream, pack, gen, tokens, stage, first=0
+):
     """Records whose user is a recorded clip: one for each of `groups`, the exchanges of a dialogue (one for a
     single turn) by their numbers. Returns the records, what `check_record` finds in those it drops by their id,
     and the ids of the replies in the records.
@@ -180,10 +213,11 @@ def real(groups, scripts, clips, agent, found, heard, seen, read, cfg, table, sp
     of `configs/data/user_side.toml`: `speed` of the clips are said `speed_rate` times as fast before the
     timeline is composed, and the user's channel of the record goes through a chain of the table. Every record
     is of the split `train`, has the label of its speaker as the user's voice and the rights row of its source.
+    A dialogue is numbered by its place in `groups` after `first`, the place of `groups` in the whole set.
     """
     records, dropped, kept = [], {}, []
     for index, group in enumerate(groups):
-        number = int(group[0]) if len(group) == 1 else index
+        number = int(group[0]) if len(group) == 1 else first + index
         name, source = f"d{stage[0]}-{number:06d}", clips[group[0]]["source"]
         rng = random.Random(f"{number}:{name}")
         rates = [round(rng.uniform(*table["speed_rate"]), 3) if rng.random() < table["speed"] else 1.0 for _ in group]

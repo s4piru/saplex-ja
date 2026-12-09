@@ -303,3 +303,41 @@ def test_a_record_of_a_designed_voice_keeps_its_split_and_its_rights(tmp_path):
     assert np.array_equal(quiet["agent_codes"], plain["agent_codes"])
     assert not np.array_equal(quiet["user_codes"], plain["user_codes"])
     assert (other["meta"].split, other["meta"].rights_id) == ("train", "common-voice-27.0-ja")
+
+
+def test_a_part_is_written_once_read_back_and_checked_for_held_out_voices(tmp_path):
+    from test_shards import TEST, record
+
+    def make(numbers, voice="u001"):
+        made = [record(f"d3b-{n:06d}", 12) for n in range(3)]
+        made = [one | {"meta": dataclasses.replace(one["meta"], user_voice=voice)} for one in made]
+        numbers["ids"] = [one["meta"].id for one in made]
+        yield from made
+
+    shard, done = tmp_path / "shards" / "000000.tar", tmp_path / "records.json"
+    assert user_side.part(shard, done, make, TEST) == {"ids": ["d3b-000000", "d3b-000001", "d3b-000002"], "back": 3}
+    assert user_side.part(shard, done, lambda numbers: 1 / 0, TEST)["back"] == 3  # a finished part is not made again
+    with pytest.raises(ValueError, match="held-out voices in training data: u185"):
+        user_side.part(tmp_path / "x.tar", tmp_path / "x.json", lambda numbers: make(numbers, "u185"), TEST)
+    assert not (tmp_path / "x.json").exists()
+
+
+def test_real_numbers_the_dialogues_of_a_part_after_those_before_it():
+    found = built([["0000", "0001", "0002"]], exchanges(3), REAL, ("3b",))[0]
+    later = user_side.real(
+        [["0000", "0001", "0002"]],
+        *exchanges(3)[:2],
+        "a000",
+        *exchanges(3)[2:],
+        heard,
+        CFG,
+        REAL,
+        SPEC,
+        stream,
+        lambda user, agent: user,
+        {},
+        TOKENS,
+        ("3b",),
+        400,
+    )[0]
+    assert found[0]["meta"].id == "d3b-000000" and later[0]["meta"].id == "d3b-000400"

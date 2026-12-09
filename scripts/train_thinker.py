@@ -74,7 +74,7 @@ import tomllib
 from saplex.cloud import commonvoice, japanese, jchat, reazon, volume
 from saplex.datagen import encode, heldout
 from saplex.datagen.shards import read_shard
-from saplex.datagen.user_side import refuse
+from saplex.datagen.user_side import refuse, stage_data
 from saplex.eval import sets as eval_sets
 from saplex.stream import IGNORE, Spec
 from saplex.text.cer import cer
@@ -1109,6 +1109,7 @@ def train(
     every: int = 0,
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    data = stage_data(data)  # `<manifest>.json:<stage>`: the folders of the stage in a manifest of the user side
     settings = tomllib.loads((ROOT / "configs" / "stages" / f"{stage}.toml").read_text(encoding="utf-8"))
     settings["steps"] = steps or settings["steps"]
     settings["rates"] = {group: scale * rate for group, rate in settings["rates"].items()}

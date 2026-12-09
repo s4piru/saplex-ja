@@ -434,3 +434,5 @@ def test_the_data_of_the_talker_refuses_records_of_a_real_voice(tmp_path, monkey
     assert [len(records) for records in script.talker_records(["synthetic"], forbidden)] == [1]
     with pytest.raises(ValueError, match="basis-conversations-1500-ja must not train the talker"):
         script.talker_records(["synthetic", "basis"], forbidden)
+    with pytest.raises(ValueError, match="records of recorded voices must not train the talker"):
+        script.talker_records(["synthetic", "/data/user-side/records/20261209T000000Z"], forbidden)
