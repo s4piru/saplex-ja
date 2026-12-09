@@ -300,15 +300,34 @@ class Head:
 
 
 def position(mouth, graph=True):
-    """What feeds the mouth a position of text: `feed(token)` puts the token behind the last frame in the cache
-    of `mouth`, the authors' thinker engine, as its prompt was read: the token's own embedding, no frame of the
-    user, nothing sampled. It is a step of the mouth's tree, LoRA and all, in which the token goes to its own
-    experts alone (`routed`): the mouth's graph computes all of them, and no position would fit between two
-    steps. With `graph`, that step is compiled and warmed on the cache as it is, so before a conversation."""
+    """What feeds the mouth a position of text, and what renews it: `feed(token)` puts the token behind the last
+    frame in the cache of `mouth`, the authors' thinker engine, as its prompt was read: the token's own
+    embedding, no frame of the user, nothing sampled. It is a step of the mouth's tree in which the token goes
+    to its own experts alone (`routed`) and every wrapped projection is one layer, the frozen weight and its
+    LoRA in one: the mouth's graph computes all the experts and each LoRA beside its layer, and no position
+    would fit between two steps. `merge()` makes those weights again, after the LoRA has changed in place. With
+    `graph`, the step is compiled and warmed on the cache as it is, so before a conversation."""
     import torch
 
-    model = mouth.model
-    step = text = twin(model.backbone, routed)
+    model, pairs = mouth.model, []
+
+    def merged(module):
+        if hasattr(module, "base") and hasattr(module, "A") and hasattr(module, "B"):  # a LoRA wrapper
+            one = copy.copy(module.base)
+            weight = torch.nn.Parameter(torch.empty_like(module.base.weight), requires_grad=False)
+            one._parameters = module.base._parameters | {"weight": weight}
+            pairs.append((module, one))
+            return one
+        return routed(module)
+
+    def merge():
+        with torch.no_grad():
+            for lora, one in pairs:  # summed in float32, then rounded as the frozen weight is
+                more = lora.scale * lora.B.weight.float() @ lora.A.weight.float()
+                one.weight.copy_(lora.base.weight.float() + more)
+
+    step = text = twin(model.backbone, merged)
+    merge()
     if graph:
         step = torch.compile(text, mode="reduce-overhead", dynamic=False)
 
@@ -323,7 +342,7 @@ def position(mouth, graph=True):
     if graph:
         for token in (torch.arange(WARM) * 6151 % japanese.IDS).tolist():
             feed(token)
-    return feed
+    return feed, merge
 
 
 class Beside:
@@ -454,7 +473,8 @@ class Beside:
 def beside(engine, persona, graph=True, prefill=True):
     """The head beside the open paper engine `engine` (`saplex.serve.engines.paper_ja.PaperJaEngine`), on the
     thread of its GPU: the head on its thinker with the system message `persona`, and the positions of text for
-    its mouth. Turns of noise are heard, answered and fed, so that every kind of slice has its cost before the
+    its mouth; returned with what renews those positions when the LoRA of the mouth has changed
+    (`position`). Turns of noise are heard, answered and fed, so that every kind of slice has its cost before the
     first conversation (`Beside.warm`); the cache of the mouth is read again when one starts."""
     from transformers import WhisperFeatureExtractor
 
@@ -464,6 +484,7 @@ def beside(engine, persona, graph=True, prefill=True):
     extractor = WhisperFeatureExtractor.from_pretrained(japanese.REPO, revision=volume.MODELS[japanese.REPO])
     head = Head(mouth.model._lm, japanese.tokenizer(), extractor, persona)
     head.open(graph)
-    one = Beside(head, position(mouth, graph), SAMPLE_RATE, prefill)
+    feed, merge = position(mouth, graph)
+    one = Beside(head, feed, SAMPLE_RATE, prefill)
     one.warm(np.random.default_rng(0).standard_normal(WINDOW * engine.frame_samples).astype(np.float32) / 8)
-    return one
+    return one, merge

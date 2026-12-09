@@ -247,7 +247,7 @@ class PaperJaEngine:
             self.step(np.zeros(self.frame_samples, np.float32))
         self._finish("open")
         if self._persona is not None:
-            self.beside = self._engine.run(heads.beside, self, self._persona)
+            self.beside, self._merge = self._engine.run(heads.beside, self, self._persona)
         self.record = self._record
 
     def _talker(self, ckpt, config, **_):
@@ -323,6 +323,8 @@ class PaperJaEngine:
             self._sets[BARE] = {key: torch.zeros_like(part) if key.startswith("lora.") else part for key, part in parts}
         self._engine.thinker.eng.swap_deltas(self._sets[deltas])
         self._deltas = deltas
+        if self.beside is not None:
+            self._merge()  # the positions of text of the head have the LoRA in their weights
 
     def start(self, seed: int, deltas=None, head=True) -> None:
         """A new conversation: the authors' engine prefills the prompt again and resets both models and the codec.

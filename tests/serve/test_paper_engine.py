@@ -311,7 +311,11 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
         def work(self, due):
             self.did.append("work")
 
-    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (engine, persona) and Beside())
+    def build(engine, persona):
+        one = Beside()
+        return one, lambda: one.did.append("merge")
+
+    monkeypatch.setattr(paper_ja.heads, "beside", build)
     plain = paper_ja.PaperJaEngine("profile_ja.yaml", {}, TOKENS, "cpu")
     plain.open()
     assert plain.beside is None and plain.rest(0.02) is None  # an engine without a head: nothing is different
@@ -344,6 +348,11 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
     assert not thinker.content.asks and beside.did == [("start", 1542)]
     ours._session.tick = lambda pcm: types.SimpleNamespace(**vars(tick(pcm)) | {"fed": 5, "kind": "content"})
     assert ours.step(QUIET).token == 5
+    del beside.did[:]
+    ours._sets |= {None: {}, "other": {"lora.x": 1}}
+    thinker.eng = types.SimpleNamespace(swap_deltas=lambda parts: beside.did.append(("swap", parts)))
+    ours.start(5, "other")  # other trained parts: the positions of text are made again behind the swap
+    assert beside.did == [("swap", {"lora.x": 1}), "merge", ("start", 1542)]
 
 
 def test_a_watched_engine_keeps_a_row_for_every_frame_of_the_conversation(monkeypatch, torch):

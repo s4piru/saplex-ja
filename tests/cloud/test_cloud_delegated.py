@@ -1,12 +1,17 @@
 """Tests of `saplex.cloud.delegated` with a stand-in for the engine. CPU only, no torch."""
 
+import json
+import sys
+import time
 import types
+from collections import deque
 
 import numpy as np
 import pytest
 from test_cloud_profile_step import Engine
 
-from saplex.cloud import delegated
+from saplex.cloud import colocate, delegated, profile_step
+from saplex.serve.engines import paper_ja
 from saplex.serve.engines.script import CONFIRMED, SCRIPT
 
 RATE, FRAME = delegated.RATE, delegated.FRAME
@@ -76,6 +81,7 @@ def test_the_scripts_of_a_conversation_are_timed_from_the_end_of_their_turns():
         {"first": 1.2, "confirmed": None, "ids": [8], "text": "い"},  # a script that was left open
         {"first": None, "confirmed": None, "ids": [], "text": ""},  # a turn without one
     ]
+    assert delegated.scripts(fed, [], tokens) == []  # a conversation in which no turn is delegated
     assert delegated.middle(rows, "first") == {"median": 1.2, "count": 2, "of": 3}
     assert delegated.middle(rows[2:], "confirmed") == {"median": None, "count": 0, "of": 1}
 
@@ -85,3 +91,93 @@ def test_the_numbers_of_the_steps_count_those_that_are_done_a_frame_late():
     found = delegated.numbers(times)
     assert found["steps"] == 3 and found["over_80"] == 1 and found["step"]["p50"] == 52.0
     assert found["done"]["max"] == pytest.approx(82.0) and found["late"]["max"] == 30.0
+
+
+@pytest.fixture
+def job(tmp_path, monkeypatch):
+    """What `main` runs on, as stand-ins: the engine with its head, the sets and a conversation (`held`), in
+    which every delegated turn gets a script of two tokens 0.8 s behind its end. Returns the arguments of `main`
+    and what was held."""
+    seen = {"hear": deque([0.016]), "step": deque()}
+    head = types.SimpleNamespace(prefix=298, graph=object())
+    beside = types.SimpleNamespace(head=head, costs={"hear": 0.02}, seen=seen, prefill=True)
+    core = types.SimpleNamespace(run=lambda call, *args: call(*args))
+    engine = types.SimpleNamespace(open=lambda: None, close=lambda: calls.append("close"), _engine=core, tokens={})
+    engine.beside, calls, left = beside, [], dict.fromkeys(profile_step.FIELDS, [1])
+
+    def held(engine, pcm, seed, asked=(), head=True):
+        calls.append((round(len(pcm) / RATE), seed, len(asked), head, beside.prefill))
+        if len(calls) == 3:
+            raise RuntimeError("no room")
+        seen["hear"].append(0.018)
+        ends = [(frame - delegated.ASKED + 1) * FRAME / RATE for frame in sorted(asked)]
+        fed = [(end + 0.8 + k / 10, token) for end in ends for k, token in enumerate((SCRIPT, 7, 8, CONFIRMED))]
+        return left, {"step": [50.0, 52.0], "late": [1.0, 1.0], "dead": False}, fed
+
+    def item(distance, clips):
+        check = {"turn": clips - 1, "type": "topic", "answer": ["書道"], "distance": distance}
+        return {"id": f"{distance}-{clips}", "clips": [{"pcm": clip(2.0)} for _ in range(clips)], "checks": [check]}
+
+    stored = {
+        "e11": {"items": [{"clips": [{"pcm": clip(2.0)} for _ in range(5)]} for _ in range(24)]},
+        "facts": {"items": [item("same", 1), item("next", 2), item("next", 2), item("later", 3)]},
+    }
+    (tmp_path / "outputs.json").write_text(json.dumps([left] * 3), encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "replay", types.SimpleNamespace(LIVE="profile_ja_live.yaml"))
+    monkeypatch.setattr(paper_ja, "served", lambda profile, head: engine)
+    monkeypatch.setattr(delegated, "held", held)
+    monkeypatch.setattr(delegated, "same_position", lambda engine: {"cosine": 1.0})
+    monkeypatch.setattr(delegated.sets, "find", lambda name: name)
+    monkeypatch.setattr(delegated.sets, "load", lambda name: stored[name])
+    monkeypatch.setattr(colocate, "memory", lambda: {"free": 30.0})
+    monkeypatch.setattr(colocate, "STORED", str(tmp_path / "outputs.json"))
+    monkeypatch.setattr("saplex.eval.run.heard_items", lambda folder, count, turns: [{"clips": [clip(1.0)]}] * count)
+    monkeypatch.setattr("saplex.cloud.japanese.text", lambda tokens, ids: "書道です" if ids else "")
+    tokenizer = types.SimpleNamespace(convert_ids_to_tokens=lambda ids: [str(one) for one in ids])
+    monkeypatch.setattr("saplex.cloud.japanese.tokenizer", lambda: tokenizer)
+    args = {"out": str(tmp_path), "questions": "/runs/ojt", "e11": "e11", "facts": "facts", "persona": "話し相手です。"}
+    return args, calls
+
+
+def test_main_writes_a_row_after_another_and_goes_on_behind_one_that_fails(tmp_path, job):
+    args, calls = job
+    delegated.main(**args, deadline=time.time() + 1e6)
+    result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    rows = result.pop("rows")
+    names = ["worst", "3s/prefill", "3s/late", "8s/prefill", "8s/late", "15s/prefill", "15s/late"]
+    assert list(rows) == [*names, "facts/next", "facts/later", "off", "unasked"]
+    # The worst case first: four turns that fill the cache. Then the lengths, each with the prefill and without.
+    assert calls[0] == (152, 1, 4, True, True) and calls[1][1:] == (1, 4, True, True)  # 2 + 3 x 31.5 + 20 + 4 x 9 s
+    assert [call[4] for call in calls[1:7]] == [True, False] * 3 and calls[-1] == "close"
+    assert rows["3s/late"] == {"error": "RuntimeError: no room"} and "3" not in result["same_ids"]
+    assert result["same_ids"] == {"8": True, "15": True} and result["turn_s"]["3"] == [2.0] * 4
+    worst = rows["worst"]
+    assert worst["first_s"] == {"median": 0.9, "count": 4, "of": 4} and worst["confirmed_s"]["median"] == 1.1
+    assert worst["tokens"] == [2] * 4 and worst["scripts"][0][0]["ids"] == [7, 8] and worst["dead"] == 0
+    assert worst["slice_ms"] == {"hear": {"p50": 18.0, "p90": 18.0, "p99": 18.0, "mean": 18.0, "max": 18.0, "count": 1}}
+    # A fact of an earlier turn: the last turn alone is delegated, and its script is checked.
+    assert calls[7:10] == [
+        (18, 1, 1, True, True),
+        (18, 2, 1, True, True),
+        (26, 1, 1, True, True),
+    ]  # 2 s, then 8 s a turn
+    assert rows["facts/next"]["items"] == [{"id": "next-2", "type": "topic", "right": True}] * 2
+    # The conversations of task M7-A5 without the head and with one that is never asked: what they left then.
+    assert calls[10:16] == [(60, 1 + k, 0, head, True) for head in (False, True) for k in range(3)]
+    assert rows["off"]["differs"] == [] and "first_s" not in rows["unasked"] and rows["off"]["steps"] == 6
+    assert result["delegated"]["steps"] == 2 * 9 and result["markers"] == ["151657", "151665", "151666"]
+    assert result["budgets_ms"] == {"hear": 20.0} and result["open_ms"]["hear"]["count"] == 1
+    assert result["position"] == {"cosine": 1.0} and result["prefix"] == 298 and result["graph"] is True
+
+
+def test_main_leaves_out_what_passes_the_deadline_and_stops_when_the_device_is_full(tmp_path, monkeypatch, job):
+    args, calls = job
+    delegated.main(**args, deadline=0.0)
+    result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert len(result["rows"]) == 11 and calls == ["close"] and result["delegated"] is None
+    assert all(row == {"error": "left out: the deadline"} for row in result["rows"].values())
+    monkeypatch.setattr(colocate, "memory", lambda: {"free": 3.0})
+    delegated.main(**args, deadline=time.time() + 1e6)
+    result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert list(result["rows"]) == ["worst"] and result["stopped"].startswith("3.0 GB are free")
+    assert calls[1:] == [(152, 1, 4, True, True), "close"]

@@ -83,7 +83,7 @@ def scripts(fed, ends, tokens) -> list[dict]:
     frame of every turn. For each turn, the seconds from its end to the first token of its script and to
     CONFIRMED (None: never), the ids of the script and its text by the vocabulary `tokens`."""
     rows = []
-    for end, after in zip(ends, [*ends[1:], float("inf")], strict=True):
+    for end, after in zip(ends, [*ends[1:], float("inf")], strict=False):
         at = (end + 1) * FRAME / RATE
         mine = [(when - at, token) for when, token in fed if at <= when < (after + 1) * FRAME / RATE]
         words = [(when, token) for when, token in mine if token not in (script.SCRIPT, script.CONFIRMED)]
@@ -163,6 +163,8 @@ def main(out, questions, e11, facts, persona, deadline):
     core, beside = engine._engine, engine.beside
     result |= {"open_s": round(time.perf_counter() - began, 1), "memory": core.run(colocate.memory)}
     result |= {"prefix": beside.head.prefix, "graph": beside.head.graph is not None}
+    markers = [script.DELEGATE, script.SCRIPT, script.CONFIRMED]
+    result["markers"] = japanese.tokenizer().convert_ids_to_tokens(markers)  # as the decision names them
     result["budgets_ms"] = {kind: round(1000 * cost, 2) for kind, cost in beside.costs.items()}
     seen = {kind: [1000 * one for one in seconds] for kind, seconds in beside.seen.items() if seconds}
     result["open_ms"] = {kind: profile_step.spread(ms) | {"count": len(ms)} for kind, ms in seen.items()}

@@ -142,9 +142,10 @@ def thinker():
             self.base = base
             self.A = torch.nn.Linear(base.in_features, 4, bias=False)
             self.B = torch.nn.Linear(4, base.out_features, bias=False)
+            self.scale = 2.0
 
         def forward(self, x):
-            return self.base(x) + 2.0 * self.B(self.A(x))
+            return self.base(x) + self.scale * self.B(self.A(x))
 
     torch.manual_seed(0)
     small = Qwen3OmniMoeThinkerConfig().to_dict()
@@ -369,15 +370,39 @@ def test_a_position_of_text_is_in_the_cache_of_the_mouth_what_its_own_tree_leave
         text(inputs_embeds=text.embed_tokens(torch.arange(5)[None]), past_key_values=ct.cache, use_cache=True)
         return types.SimpleNamespace(model=types.SimpleNamespace(backbone=text, embed_tokens=text.embed_tokens), _ct=ct)
 
+    def same(ours, theirs):
+        pairs = zip(ours._ct.cache.layers, theirs._ct.cache.layers, strict=True)
+        return all(
+            torch.allclose(one.keys, other.keys, atol=1e-5) and torch.allclose(one.values, other.values, atol=1e-5)
+            for one, other in pairs
+        )
+
     ours, theirs = mouth(), mouth()
-    feed = head.position(ours, graph=False)
-    for token in (script_ids := [151665, 7, 8, 151666]):
-        feed(token)
-        again = text.embed_tokens(torch.tensor([[token]]))
-        text(inputs_embeds=again, attention_mask=theirs._ct.full_mask, past_key_values=theirs._ct.cache, use_cache=True)
-    assert ours._ct.cache.get_seq_length() == 5 + len(script_ids)
-    for one, other in zip(ours._ct.cache.layers, theirs._ct.cache.layers, strict=True):
-        assert torch.allclose(one.keys, other.keys, atol=1e-5) and torch.allclose(one.values, other.values, atol=1e-5)
+    feed, merge = head.position(ours, graph=False)
+    weights = {name: weight.clone() for name, weight in text.state_dict().items()}
+
+    def both(tokens):
+        for token in tokens:
+            feed(token)
+            again, mask = text.embed_tokens(torch.tensor([[token]])), theirs._ct.full_mask
+            text(inputs_embeds=again, attention_mask=mask, past_key_values=theirs._ct.cache, use_cache=True)
+
+    both([151665, 7, 8, 151666])
+    assert ours._ct.cache.get_seq_length() == 9 and same(ours, theirs)
+    # Another LoRA is copied in place, as the authors' `swap_deltas` does: the positions follow once merged again.
+    with torch.no_grad():
+        for name, weight in text.named_parameters():
+            if name.endswith(".B.weight"):
+                weight.mul_(-3.0)
+    both([9])
+    assert not same(ours, theirs)
+    for one in (ours, theirs):
+        for layer in one._ct.cache.layers:
+            layer.cumulative_length.fill_(9)
+    merge()
+    both([9])
+    assert same(ours, theirs)
+    assert all(torch.equal(weight, weights[name]) or ".B." in name for name, weight in text.state_dict().items())
     # The LoRA of the mouth is in it: the head's tree leaves other keys.
     bare = head.twin(text, head.frozen)
     bare(

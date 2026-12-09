@@ -15,7 +15,8 @@ from typing import NamedTuple
 DELEGATE, SCRIPT, CONFIRMED = 151_657, 151_665, 151_666  # <tool_call>, <tool_response>, </tool_response>
 LIKELY = 3  # quiet frames behind speech after which the turn has likely ended: the head starts to write
 END = 8  # quiet frames after which the turn has ended, as for the nudge (`paper_ja.Ear.AFTER`)
-LATE = 50  # frames that a delegated turn which has ended waits for CONFIRMED: after 4 s its script is given up
+LATE = 100  # frames that a delegated turn which has ended waits for CONFIRMED (8 s): the longest script at a
+# position every other frame, the slowest pace measured. After them its script is given up
 CAP = 400  # frames of a turn that the head hears, four windows of its ear (32 s): a longer turn gets no script
 
 

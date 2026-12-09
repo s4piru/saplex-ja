@@ -170,7 +170,7 @@ def test_a_head_that_fails_feeds_nothing_and_holds_nobody_up(caplog):
 
 
 def test_a_script_that_is_not_confirmed_in_time_is_given_up():
-    slow = [0] * (4 + END + LATE) + [2] * 30  # no slice fits for the 50 frames that the mouth waits
+    slow = [0] * (4 + END + LATE) + [2] * 30  # no slice fits for the frames that the mouth waits
     one, fed = converse("SSSZ" + "." * (END + LATE + 29), slices=slow)
     assert fed == [] and one.turn.waited == LATE + 1 and not one.turn.asked
     # A slow head that had begun: the script stays open, and the next turn must be delegated again.
