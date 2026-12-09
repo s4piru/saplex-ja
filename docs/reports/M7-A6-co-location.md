@@ -17,9 +17,11 @@ Engine as served (pack `M4-03/20261208T112843Z`, `profile_ja_live.yaml`), one H2
 | the same, a token without its CUDA graph | 48.9 | 50.5 | 52.6 | 53.2 (54.6) | 0 | 3.0 | 0.40 / 0.48 | 14.0 / 13.0 |
 | no slices: head on its own thread and CUDA stream, no graph (750 steps) | 55.2 | 56.8 | 75.0 | 75.4 (79.9) | 0 | 12.1 | 0.09 / 0.12 | 3.40 / 3.20 |
 
-- In slices the mouth's p99 stays under 56 ms and no step starts 3 ms late. Three tokens a frame do not fit
-  (49.5 + 3 x 11.4 ms). On a slower container (run `20261209T130501Z`: mouth alone 53.8 / 55.0 / 57.1, a token
-  12.9 ms) one token a frame fits: 12.0 tokens/s, 40 tokens after 3.7 s, mouth p99 56.0, no step of 80 ms.
+- In slices the mouth's p99 stays under 56 ms and no step starts 3 ms late: measured, not a bound of the rule (a
+  slice over its budget delays the next step by the excess; `over` in `result.json` counts them, not read
+  here). Three tokens a frame do not fit (49.5 + 3 x 11.4 ms). On a slower container (run `20261209T130501Z`:
+  mouth alone 53.8 / 55.0 / 57.1, a token 12.9 ms) one token a frame fits: 12.0 tokens/s, 40 tokens after 3.7 s,
+  mouth p99 56.0, no step of 80 ms.
 - On its own thread the head takes the mouth's p99 to 75 ms (2 of 750 steps of 80 ms or more in run `130501Z`).
 - The mouth's outputs: the first row gives what M7-A5 stored (`M7-A5/20261209T043428Z`), and every row gives what
   the first gives (fed tokens, kinds, sampled tokens, codes, words, PCM hash), in all three runs. The one step of
@@ -34,8 +36,10 @@ Engine as served (pack `M4-03/20261208T112843Z`, `profile_ja_live.yaml`), one H2
 | mouth alone | 82.31 | 104.85 (the persona prefill at a conversation's start) | 111.2 | 38.09 |
 | with the head, every row in slices | 82.44 | 105.02 | 111.2 | 38.08 |
 
-The head adds 0.13 GB (a cache of 2,048 tokens, its graph), 48 to 51 s to `open` (the compilation) and no
-weights: the mouth's LoRA is not merged, and the head's tree has the frozen layers in the place of the wrappers.
+The two rows are read at the end of different rows of the run, not before and after the head is built: allocated
+is 0.13 GB higher with the head. Its cache alone is 0.20 GB by its shape (48 layers, keys and values, 4 heads x
+2,048 slots x 128, bf16), so the head adds about 0.2 GB and its graph, 48 to 51 s to `open` (the compilation) and
+no weights: the mouth's LoRA is not merged, and the head's tree has the frozen layers in the place of the wrappers.
 A second copy of the text model would be 60.47 GB (the whole thinker 63.47; the wrapped projections alone 1.92):
 with the 22.5 GB of the persona prefill it does not fit beside the mouth.
 
@@ -60,4 +64,5 @@ with the 22.5 GB of the persona prefill it does not fit beside the mouth.
   graph never wrote), run `132936Z` $2.28; $5.46 in all.
 - Left: the relay does not call `fill` (stage D1; one step blocks its event loop today); a turn is heard only
   once it has ended (the features are scaled over the whole turn); the head's cache holds one turn; speeds follow
-  the container (a token 11.4 to 12.9 ms, the mouth 49.5 to 53.8 ms).
+  the container (a token 11.4 to 12.9 ms, the mouth 49.5 to 53.8 ms); the `mel` budget holds up to 15 s (about
+  0.11 ms more a second of turn): stage D1 caps the turn it hands to `answer` and times `mel` at that cap.
