@@ -16,11 +16,13 @@ task: $2.37 (check and rows $0.80, the run with 40 samples $0.48, 1a $0.62, the 
 | `talk-120`: the same in 120 s | cv-dev | 21.4% | clip alone | +1.40 [-1.89, +4.98] | no |
 
 - Decision 0099's rows: run `M7-B5/20261209T151016Z` (`after`), same clips and order. No gap in the error rate,
-  but 23 and 129 clips are written differently. Not the input path: with the 40 samples of silence of M7-B5's
-  stream behind each clip (run `20261209T165306Z`, a line not in the code) 24 and 113 still differ (19.9%; 30.1%,
+  but 23 and 129 clips are written differently. The 40 samples of silence of M7-B5's stream behind each clip are
+  not the cause: with them (run `20261209T165306Z`, a line not in the code) 24 and 113 still differ (19.9%; 30.1%,
   +0.44 [-0.48, +1.49]), and that run and the first differ in 1 clip of 200 on cv-dev. The share grows with the
-  text (15 and 68 characters a clip), as for tokens near a tie: M7-B5 ran the LLM in bf16 without autocast, the
-  trainer under autocast (not isolated further).
+  text (15 and 68 characters a clip). Cause not isolated: on a CPU the vectors equal M7-B5's within 1e-5 (test);
+  on the GPU the two paths were not compared. There the trainer hears one clip at a time with the mel made on the
+  GPU in float32 and writes under autocast; M7-B5 heard a padded batch with the mel made on the CPU and cast to
+  bf16, and wrote in bf16 without autocast.
 - A stream row is worse, so stage 1a needs the stream batches of the plan (section 5): long room tone alone fails.
 
 ## Stage 1a on the student, 20 updates (run `20261209T165345Z`, H200; load 318 s, both checks and the updates 43 s)
@@ -31,6 +33,11 @@ task: $2.37 (check and rows $0.80, the run with 40 samples $0.48, 1a $0.62, the 
 | Peak over the run | 78.0 GiB | 72.3 GiB |
 | Seconds per update (16 windows) | 1.71 | 0.99 |
 
+- As this run was: `fits` tried the micro-batch with the most audio (since repaired: the most frames plus
+  characters, so M7-B11's `worst` in result.json may be another batch and number), and the loss made the mel
+  inside its autocast (on a CPU a bf16 matmul, not checked on the GPU; since repaired to float32, as `hear`
+  measures). Memory and time do not depend on the second; M7-B11 starts from the pack of step 0, not from here.
+
 ## For the next tasks
 
 - M7-B11: `train --stage 1a --data jchat:<parts>,read:reazonspeech --start M7-B6/20261209T163937Z` (1,000 updates,
@@ -38,3 +45,5 @@ task: $2.37 (check and rows $0.80, the run with 40 samples $0.48, 1a $0.62, the 
   pairs a pack with it. Still B11's: the stream batches, the `sentences_rule` check, the shares.
 - M7-B9: record stages, `duplex_loss.inputs`, `hear --data`, `answer`, `teach` and `measure_ear.py` read Mimi
   codes only; `thinker_loss.user` is where a wave becomes vectors. `hear --rows` gives B4 its stream rows.
+  Until then `hear --data`, `pauses` and `train` of the record stages refuse a student pack before the load
+  (`loaded(codes=True)`, to take away there).
