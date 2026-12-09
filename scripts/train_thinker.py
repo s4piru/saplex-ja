@@ -351,19 +351,23 @@ def single_turns(folders, split) -> list:
     return [one for one in dialogues(folders, split) if one["fed"].tolist().count(SPEC.se) == 1]
 
 
-def question(record, head, tail, answer=True) -> dict:
+def question(record, head, tail, answer=True, student=False) -> dict:
     """The example of stage 1b for a record with one turn: `head`, the frames of the user before the SE, `tail`,
     then the answer of the record and the end of a turn; without `answer`, the prompt that an answer follows.
-    `wave` is the same audio for the thinker's own ear: mono, 16 kHz."""
-    import soundfile
-    import soxr
-
-    from saplex.train import thinker_data
+    `wave` is the same audio for the thinker's own ear: mono, 16 kHz. With `student` the example is for the
+    streaming ear: the wave is that of `duplex_data.user_wave` up to the SE, which both ears hear."""
+    from saplex.train import duplex_data, thinker_data
 
     fed = record["fed"].tolist()
     se = fed.index(SPEC.se)
     stop = record["label"].tolist().index(SPEC.ss, se)
     written = [token for token in fed[se + 1 : stop] if token < SPEC.pad] if answer else []
+    if student:
+        wave = duplex_data.user_wave(record)[: thinker_data.STEP * se]
+        return thinker_data.heard(head, wave, tail, [*written, japanese.END])
+    import soundfile
+    import soxr
+
     both, rate = soundfile.read(io.BytesIO(record["audio"]), dtype="float32", always_2d=True)
     wave = soxr.resample(both[: se * encode.SAMPLES * rate // encode.RATE, 0], rate, 16000)
     return thinker_data.spoken(head, record["user_codes"][:se], tail, [*written, japanese.END]) | {"wave": wave}
@@ -409,7 +413,8 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
 
     With `student` the examples of 1a and 1b are for the streaming ear (`audible`, `listened`), and for 1a
     `settings` gets `worst`: the windows of its longest micro-batch (`fits`), those with the most frames and
-    characters of the sentence, which stand in for its tokens."""
+    characters of the sentence, which stand in for its tokens. From stage 2 on a record has with `student` its
+    `wave` (`duplex_data.user_wave`), cut and made quiet as its codes are; a record without audio raises first."""
     from saplex.train import duplex_data, duplex_loss, thinker_data, thinker_loss, thinker_train
 
     settings = settings or {}
@@ -439,6 +444,12 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
         return [text for texts, _ in made for text in texts], example, thinker_train.one_stream()
     head, tail = turn_parts(tok, persona)
     lines = [f"{one['meta'].id} {one['meta'].frames}" for one in records]
+    if student and (missing := [one["meta"].id for one in records if one.get("audio") is None]):
+        raise ValueError(f"{len(missing)} records have no audio for the streaming ear, the first {missing[0]}")
+
+    def user(i):  # record i, with the user's wave for the streaming ear
+        return records[i] | {"wave": duplex_data.user_wave(records[i])} if student else records[i]
+
     if stage == "1b":
         # The LoRA of the thinker with B at zero; the ear's own LoRA stays.
         base = {key: value * (key[:5] != "lora." or ".B." not in key) for key, value in (state or {}).items()}
@@ -451,15 +462,16 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
         update = thinker_train.one_stream(lambda m, b: distilled(m, b, base))
         return lines, lambda i: ask(i) | {"heard": heard(i * len(texts) // len(lines))}, update
     if stage == "2":
-        example = lambda i: thinker_data.single_turn(records[i], head, tail, SPEC, japanese.END)  # noqa: E731
+        example = lambda i: thinker_data.single_turn(user(i), head, tail, SPEC, japanese.END)  # noqa: E731
         return lines, example, thinker_train.one_stream()
     if stage == "3a":
         alone = tok(thinker_data.PERSONA.format(persona)).input_ids
 
         def both(i):
-            reference = duplex_data.one_stream(records[i], head, tail, SPEC, japanese.END)
-            heard = {"user_codes": duplex_data.quiet_outside(records[i])} if settings.get("quiet") else {}
-            return duplex_data.two_channel(records[i] | heard, alone, SPEC) | {"reference": reference}
+            record = user(i)
+            reference = duplex_data.one_stream(record, head, tail, SPEC, japanese.END)
+            heard = duplex_data.quiet_outside(record) if settings.get("quiet") else {}
+            return duplex_data.two_channel(record | heard, alone, SPEC) | {"reference": reference}
 
         weights, beta = settings.get("weights"), settings.get("beta")
         return lines, both, thinker_train.two_channels(state, weights, beta, japanese.PAD, thinker_loss.inputs)
@@ -467,7 +479,7 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
         alone = tok(thinker_data.PERSONA.format(persona)).input_ids
 
         def cut(i):
-            whole = duplex_data.two_channel(records[i], alone, SPEC)
+            whole = duplex_data.two_channel(user(i), alone, SPEC)
             example = duplex_data.cropped(whole, len(alone) + settings["frames"])
             return example | {"reference": example}
 
@@ -683,15 +695,20 @@ def heard_sets(model, tok, tokens, names, out, deadline, more=(), against="") ->
 
 def heard_rows(model, tok, extractor, tokens, example, clips) -> list[dict]:
     """What both ears write for the clips `clips` (number of the test window, mono wave at 16 kHz), which are one
-    batch: the thinker's own ear with the prompt of the model card, the new ear with the prompt of stage 1a."""
+    batch: the thinker's own ear with the prompt of the model card, the new ear with the prompt of stage 1a (the
+    streaming ear: the wave, with the prompt of the model card, `listen`)."""
     from saplex.model import lora
     from saplex.train import thinker_train
 
     with cast(model), lora.without(model.lm):
         own = japanese.transcribe(model.lm, tok, extractor, [wave for _, wave in clips])
-    prompts = [example(index, written=False) for index, _ in clips]
-    new = thinker_train.write(model, prompts, japanese.NEW_TOKENS, japanese.END, japanese.PAD)
-    return [{"own": japanese.text(tokens, a), "new": japanese.text(tokens, b)} for a, b in zip(own, new, strict=True)]
+    if model.ear is None:
+        prompts = [example(index, written=False) for index, _ in clips]
+        written = thinker_train.write(model, prompts, japanese.NEW_TOKENS, japanese.END, japanese.PAD)
+        new = [japanese.text(tokens, ids) for ids in written]
+    else:
+        new = listen(model, tok, tokens, [(wave, 0) for _, wave in clips])
+    return [{"own": japanese.text(tokens, a), "new": b} for a, b in zip(own, new, strict=True)]
 
 
 def answered_rows(model, tok, extractor, tokens, questions, others) -> list[dict]:
@@ -762,12 +779,11 @@ def result_file(start, name):
     return one.parent / f"{Path(name).stem}{one.stem.removeprefix('model')}.json"
 
 
-def loaded(stand_in, start="", student=False, codes=False):
+def loaded(stand_in, start="", student=False):
     """The thinker with its trained parts (those of the run `start`, or of the file of a run that `start` names, if
     one is named), its tokenizer and its feature extractor. The keys of the pack say which ear the thinker has:
     with `ear.*` the streaming ear, a copy of the thinker's audio encoder made the student of `ear_train.BASE`
-    (a new student for a stand-in), and so has a new thinker with `student`; else the audio adapter. With `codes`
-    the job reads Mimi codes: ValueError for a thinker with the streaming ear, before anything is loaded."""
+    (a new student for a stand-in), and so has a new thinker with `student`; else the audio adapter."""
     import copy
 
     import torch
@@ -779,8 +795,6 @@ def loaded(stand_in, start="", student=False, codes=False):
     file = file if file.suffix == ".pt" else file / "model.pt"
     if start:
         student = any(key.startswith("ear.") for key in torch.load(file, map_location="cpu", weights_only=True))
-    if student and codes:
-        raise ValueError("this job reads Mimi codes: a pack of the streaming ear has 1a, 1b and `hear --sets`")
     japanese.verify("/root/locks/models.json", weights=not stand_in)
     lm, tok, extractor = japanese.load(stand_in)
     own = []
@@ -829,7 +843,7 @@ def train_job(
 
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
-    model, tok, _ = loaded(False, start, codes=stage not in ("1a", "1b"))
+    model, tok, _ = loaded(False, start)
     student, own = model.ear is not None, settings.pop("student", {})
     settings |= own if student else {}  # the table of the stage file for a pack of the streaming ear
     plain = stage in ("1a", "1b")  # their data are folders: windows, or the utterances of `teach`
@@ -840,6 +854,8 @@ def train_job(
     if stage == "1a" and not settings.get("shares"):
         windows = [folder for found in windows.values() for folder in found]
     taught = window_folders(where) if stage == "1b" else None
+    if student and records:  # the longest micro-batch of the records first (`fits`)
+        settings["worst"] = sorted(range(len(records)), key=lambda i: -records[i]["meta"].frames)[: settings["batch"]]
     made = staged(stage, records, windows, tok, persona, settings, state, taught, student)
     worst = {"worst": fits(model, stage, made, settings["worst"])} if settings.get("worst") else {}
     loaded_at = time.time()
@@ -940,7 +956,7 @@ def reazon_job(run_id: str, deadline: float, first: int, count: int) -> dict:
 @app.function(gpu="H200", **HOST)
 def hear_job(run_id: str, deadline: float, start: str, where: str, excluded: list) -> dict:
     began = time.time()
-    model, tok, extractor = loaded(False, start, codes=True)
+    model, tok, extractor = loaded(False, start)
     folder, tokens = Path(commonvoice.WINDOWS, where), japanese.vocabulary()
     names = json.loads((folder / "names.json").read_text(encoding="utf-8"))
     texts, example = ear([folder], "test", tok)
@@ -1079,8 +1095,9 @@ def answer_job(run_id: str, deadline: float, start: str, where: str, persona: st
     for at in range(0, len(records), size):
         volume.check_deadline(deadline)
         part = range(at, min(at + size, len(records)))
-        questions = [question(records[index], head, tail, answer=False) for index in part]
-        others = [question(records[(index + 1) % len(records)], head, tail, answer=False) for index in part]
+        student = model.ear is not None
+        questions = [question(records[index], head, tail, False, student) for index in part]
+        others = [question(records[(index + 1) % len(records)], head, tail, False, student) for index in part]
         found = answered_rows(model, tok, extractor, tokens, questions, others)
         rows += [{"id": records[index]["meta"].id} | one for index, one in zip(part, found, strict=True)]
     result = {"run": run_id, "start": start, "questions": len(rows), "seconds": time.time() - began}
@@ -1127,9 +1144,9 @@ def pauses_job(
     run_id: str, deadline: float, start: str, where: str, persona: str, size: int, stage: str, quiet: bool
 ) -> dict:
     began = time.time()
-    model, tok, _ = loaded(False, start, codes=True)
+    model, tok, _ = loaded(False, start)
     records = (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "dev")
-    _, example, _ = staged(stage, records, None, tok, persona, {"quiet": quiet} | WHOLE)
+    _, example, _ = staged(stage, records, None, tok, persona, {"quiet": quiet} | WHOLE, student=model.ear is not None)
     result = {"run": run_id, "start": start, "stage": stage, "quiet": quiet, "turns": len(records)}
     # No text of a dialogue: `japanese.text` ends at the first END, which would drop the later turns.
     tokens = None if stage in DIALOGUES else japanese.vocabulary()
@@ -1267,7 +1284,7 @@ def check_job() -> dict:
     import torch
 
     from saplex.datagen.schema import DialogueMeta
-    from saplex.model.thinker import load_trainable, save_trainable, trainable_state
+    from saplex.model.thinker import STUDENT, load_trainable, save_trainable, trainable_state
 
     model, tok, extractor = loaded(True)
     rng, folder, tokens = np.random.default_rng(0), Path(tempfile.mkdtemp()), japanese.vocabulary()
@@ -1329,12 +1346,22 @@ def check_job() -> dict:
         result[out.name] = run(out, heard, stage, own, made, 4, 0, time.time() + 600, lambda: None)
         save_trainable(heard, out / "model.pt")
         start = str(out / "model.pt")  # a path from the root: `loaded` reads it as it is
+    for stage in ("2", "3a", "3b"):  # the records with their audio through `ear.down`, from the pack of 1b
+        state = {key: value.detach().clone() for key, value in trainable_state(heard).items()}
+        own = settings | {"rates": dict.fromkeys(STUDENT[stage], 1e-4)}
+        made = staged(stage, records, [folder], tok, "persona", own, state, student=True)
+        result[f"student-{stage}"] = run(
+            folder / f"student-{stage}", heard, stage, own, made, 4, 0, time.time() + 600, lambda: None
+        )
     streams = [(waves[0], 0), stream(waves[1], 4, 0), stream(waves[0], 4, 1, waves[1])]
     result["student-hear"] = listen(heard, tok, tokens, streams)
     head, tail = turn_parts(tok, "persona")
     questions = [question(one, head, tail, answer=False) for one in records[:2]]
     others = [question(one, head, tail, answer=False) for one in records[2:]]
     result["answer"] = answered_rows(model, tok, extractor, tokens, questions, others)
+    asked = [[question(one, head, tail, False, True) for one in part] for part in (records[:2], records[2:])]
+    result["student-answer"] = answered_rows(heard, tok, extractor, tokens, *asked)
+    result["student-hear-rows"] = heard_rows(heard, tok, extractor, tokens, None, list(enumerate(waves)))
     result["parameters"] = {key: list(value.shape) for key, value in list(trainable_state(model).items())[:8]}
     return result
 

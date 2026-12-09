@@ -3,8 +3,11 @@
 before it, and the mapping of the word pieces to those of the reference model.
 """
 
+import io
+
 import numpy as np
 
+from saplex.datagen import encode
 from saplex.datagen.streams import classes
 from saplex.stream import IGNORE
 from saplex.train import thinker_data
@@ -24,19 +27,25 @@ def two_channel(record, head, spec) -> dict:
     codes = np.zeros((len(ids), 8), np.int64)
     codes[audio] = record["user_codes"]
     targets = np.array([IGNORE] * len(head) + label, np.int64)
-    return {"ids": ids, "codes": codes, "audio": audio, "targets": targets, "cls": classified(targets, spec)}
+    made = {"ids": ids, "codes": codes, "audio": audio, "targets": targets, "cls": classified(targets, spec)}
+    return made | ({"wave": record["wave"]} if "wave" in record else {})
 
 
 def cropped(example, length) -> dict:
-    """The first `length` positions of an example of `two_channel`: stage 3b cuts a dialogue behind 2,048 frames."""
-    return {name: value[:length] for name, value in example.items()}
+    """The first `length` positions of an example of `two_channel`: stage 3b cuts a dialogue behind 2,048 frames.
+    Its `wave`, if it has one, keeps the samples of the frames kept."""
+    cut = {name: value[:length] for name, value in example.items()}
+    if "wave" in example:
+        cut["wave"] = example["wave"][: thinker_data.STEP * int(cut["audio"].sum())]
+    return cut
 
 
-def quiet_outside(record) -> np.ndarray:
-    """The user's codes [T, 8] of a record with one turn of each side, with digital silence outside the question,
-    as the plan has stage 3a: the frames before the user's turn and from its end on get the codes of the agent's
-    channel before its SE, which is digital silence there, as often as they are needed. The codes at the join
-    are not those of one pass of the codec, which has a state.
+def quiet_outside(record) -> dict:
+    """The user's side of a record with one turn of each side, with digital silence outside the question, as the
+    plan has stage 3a: `user_codes` [T, 8] and, if the record has it, `wave`. The frames before the user's turn
+    and from its end on get the codes of the agent's channel before its SE, which is digital silence there, as
+    often as they are needed, and the samples of the wave there are zero. The codes at the join are not those of
+    one pass of the codec, which has a state.
     """
     (user,), (agent,) = (
         [e for e in record["meta"].events if e["type"] == kind] for kind in ("user_turn", "agent_turn")
@@ -44,7 +53,40 @@ def quiet_outside(record) -> np.ndarray:
     codes, silent = np.array(record["user_codes"]), np.asarray(record["agent_codes"])[: agent["se_f"]]
     codes[: user["start_f"]] = silent[: user["start_f"]]
     codes[user["end_f"] :] = np.resize(silent, (len(codes) - user["end_f"], 8))
-    return codes
+    if "wave" not in record:
+        return {"user_codes": codes}
+    wave = np.array(record["wave"])
+    wave[: thinker_data.STEP * user["start_f"]] = 0
+    wave[thinker_data.STEP * user["end_f"] :] = 0
+    return {"user_codes": codes, "wave": wave}
+
+
+def user_wave(record) -> np.ndarray:
+    """The user's audio of a record as the streaming ear hears it: channel 0 of its `audio.flac`, mono, 16 kHz,
+    `thinker_data.STEP` samples for each frame of `user_codes`. Audio at 24 kHz (the records) goes through
+    `saplex.model.ear.down`, as the engine's stream does; audio at 16 kHz is taken as it is. ValueError, with the
+    id of the record, for a record without audio or with less audio than its frames: never silence in its place.
+    Needs torch and soundfile.
+    """
+    import soundfile
+    import torch
+
+    from saplex.model import ear
+
+    frames, name = len(record["user_codes"]), record["meta"].id
+    if record.get("audio") is None:
+        raise ValueError(f"{name}: the record has no audio for the streaming ear")
+    both, rate = soundfile.read(io.BytesIO(record["audio"]), dtype="float32", always_2d=True)
+    if rate == encode.RATE:
+        samples = torch.from_numpy(np.ascontiguousarray(both[: encode.SAMPLES * frames, 0]))[None]
+        wave = ear.down(samples, samples.new_zeros(1, ear.KEEP))[0].numpy()
+    elif rate == 16000:
+        wave = both[:, 0]
+    else:
+        raise ValueError(f"{name}: audio at {rate} Hz, not at 24 or 16 kHz")
+    if len(wave) < thinker_data.STEP * frames:
+        raise ValueError(f"{name}: {len(wave)} samples at 16 kHz for {frames} frames")
+    return wave[: thinker_data.STEP * frames]
 
 
 def one_stream(record, head, tail, spec, end) -> dict:

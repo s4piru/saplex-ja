@@ -12,16 +12,18 @@ import torch
 from torch.nn.functional import cross_entropy, log_softmax
 
 from saplex.model import thinker
+from saplex.train import thinker_loss
 from saplex.train.duplex_data import WORD
 
 
 def inputs(model, batch):
     """What the decoder of the thinker `model` reads for a batch of `duplex_data.two_channel`: the row of the token
-    in the head, and at a frame `fuse` of the user's audio and the row of the token fed before it."""
+    in the head, and at a frame `fuse` of the user's audio (`thinker_loss.user`: of the codes, or of the wave for
+    the streaming ear) and the row of the token fed before it."""
     device = model.pin.device
-    ids, codes, audio = (torch.as_tensor(batch[name], device=device) for name in ("ids", "codes", "audio"))
+    ids, audio = (torch.as_tensor(batch[name], device=device) for name in ("ids", "audio"))
     tokens = model.embed(ids).float()
-    return torch.where(audio[..., None], model.fuse(model.hear(codes).float(), tokens), tokens)
+    return torch.where(audio[..., None], model.fuse(thinker_loss.user(model, batch).float(), tokens), tokens)
 
 
 def kept(model):

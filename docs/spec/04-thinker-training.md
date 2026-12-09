@@ -182,9 +182,16 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   (`talk-20`, `talk-120`); the ear hears the whole stream from an empty state, the decoder reads the frames of
   the clip. A row is kept when it is done, `--run <run id>` makes only the missing ones (the run keeps its
   `--start` in the file `start`, and another pack under the same run id is refused before the load), and a row
-  that fails on the GPU is noted and the others go on. `hear --data`, `answer` and `scripts/measure_ear.py` are
-  for the audio adapter; `hear --data`, `pauses` and `train` of a stage other than 1a and 1b read Mimi codes and
-  refuse a pack of the streaming ear before the load.
+  that fails on the GPU is noted and the others go on. `scripts/measure_ear.py` is for the audio adapter.
+- The records of the stages 2 to 4b, `pauses` and `answer` on a pack of the streaming ear: a record has `wave`,
+  the user's audio as the ear hears it (`duplex_data.user_wave`): channel 0 of its `audio.flac`, through
+  `ear.down` at 24 kHz (as it is at 16 kHz), 1,280 samples for each frame of its codes; a record without audio,
+  or with less, stops the stage before its first example. The wave is cut and made quiet where the codes are:
+  stage 2 and its reference hear it up to the SE frame, `cropped` keeps the samples of the frames kept,
+  `quiet_outside` puts zeros outside the question; `duplex_loss.inputs` reads it through `thinker_loss.user`.
+  The ear is frozen from stage 2 on (the table `[student.rates]` of 3b, 4a and 4b leaves it out), and `train`
+  first puts the micro-batch of the records with the most frames through the backward pass (`fits`). `hear
+  --data` writes the new ear's text of each clip with the prompt of the model card (`listen`).
 - `hear` and `answer` are the checks of 1a and 1b below: both ears on the same items in the same batches; the thinker's own ear is read with the LoRA switched
   off (`lora.without`), so it is the frozen thinker whatever `--start` is. In
   `answer` the thinker itself says whether two answers say the same thing, and the audio of the next question
