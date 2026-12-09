@@ -62,6 +62,7 @@ RIGHTS = Rights(  # an invented asset, no row of the register
     hosted_inference=True,
     public_playback=False,
     weight_release=True,
+    talker=True,
 )
 ENTRY = Entry(id="d4a-000123", split="train", speaker="u137", family="s0123", parent="d3b-000123")
 RECORDS = [USER, AGENT, TIMING, META, RIGHTS, ENTRY]

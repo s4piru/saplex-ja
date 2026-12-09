@@ -1,0 +1,201 @@
+"""Records from real two-track conversations (task M7-A9; docs/spec/03-data-pipeline.md, "Real conversations").
+
+A conversation has one track and the speech segments of each speaker. Where only two speakers talk, one of them
+is the agent and the other the user; the agent's turns become turns of the stream (backchannels are turns of one or
+two tokens), the user's track is the user's channel. These records teach timing: the word loss of a long agent
+turn is weighted down (`weight`), and the recordings never train the voice model (`saplex.datagen.rights`).
+
+Everything here is a pure function of seconds, samples and token times; the models run in `saplex.cloud.basis`.
+Speakers are small integers of the conversation, never a name of the dataset.
+"""
+
+import math
+
+import numpy as np
+
+from saplex.datagen.barge_in import cut
+from saplex.datagen.streams import FRAME, LEAD, Rejection, classes
+from saplex.datagen.timeline import RATE, SAMPLES
+from saplex.stream import IGNORE
+
+RIGHTS = "basis-conversations-1500-ja"  # the row of configs/rights.jsonl
+HELD_MODULUS, HELD_REMAINDER = 8, 3  # numbers n with n % 8 == 3 are held out: 6 of the 51 conversations 0..50
+MERGE = 0.6  # s: segments of one speaker closer than this are one turn
+GUARD = 0.3  # s kept clear around the turn of a third speaker
+BACK_S = 1.2  # s: a turn up to this long is a backchannel candidate and never cuts the other's turn
+OVERLAP_MAX = 1.5  # s of two long turns at once: a stretch does not contain more (it is cut there)
+IDLE = 3.0  # s without speech of either: a stretch is cut there
+MARGIN = 1.0  # s of silence before the first and behind the last turn of a stretch
+MIN_S, MAX_S = 10.0, 60.0  # of a stretch
+PAD = 0.2  # s of the track that a clip of an agent's turn keeps before its start and behind its end
+BACK_TOKENS = 2  # at most this many tokens: a backchannel
+SHORT = 8  # tokens: a turn up to this long has weight 1
+FLOOR = 0.1  # lowest weight of a long turn
+REACT = 3  # frames from the first decision frame after the user's start to the earliest SS of a barge-in
+EDGE = 0.5  # s at the start and at the end of an agent's turn in which the user's start is no barge-in
+
+
+def held(conversation) -> bool:
+    """Whether the conversation with the opaque number `conversation` is held out for the evaluation."""
+    return conversation % HELD_MODULUS == HELD_REMAINDER
+
+
+def refuse(conversation):
+    """Raise ValueError if `conversation` is held out: the training builder calls it for every conversation."""
+    if held(conversation):
+        raise ValueError(f"conversation {conversation} is held out of training")
+
+
+def weight(tokens) -> float:
+    """The weight of the word loss of an agent turn of `tokens` tokens, kept in the event of the turn: 1 up to SHORT
+    tokens (backchannels and brief reactions), then SHORT / tokens, and at least FLOOR."""
+    return round(max(FLOOR, min(1.0, SHORT / tokens)), 3) if tokens else 1.0
+
+
+def turns(segments, gap=MERGE) -> list[tuple[float, float]]:
+    """The turns `(start_s, end_s)` of one speaker from the `segments` of its speech: those closer than `gap`
+    become one."""
+    out = []
+    for start, end in sorted(segments):
+        if out and start - out[-1][1] < gap:
+            out[-1] = (out[-1][0], max(out[-1][1], end))
+        else:
+            out.append((start, end))
+    return out
+
+
+def meets(one, other) -> float:
+    """The seconds for which the turns `one` and `other` overlap."""
+    return max(0.0, min(one[1], other[1]) - max(one[0], other[0]))
+
+
+def windows(by_speaker, agent, user, total, cuts=()) -> tuple[list[tuple[int, int]], dict]:
+    """The two-party stretches of a conversation of `total` seconds, `(first frame, end frame)`, with the agent
+    `agent` and the user `user` (keys of `by_speaker`, the turns of each speaker), and the seconds that were not used by
+    reason. A stretch holds turns of the two only: a turn that meets a turn of a third speaker (GUARD around it),
+    a long overlap of two long turns, or one of `cuts` (intervals in s) is left out and ends the stretch.
+    A stretch also ends at IDLE seconds without speech or when it would pass MAX_S, and has both speakers,
+    MARGIN s of room on both sides (as far as nothing forbidden lies there) and at least MIN_S."""
+    mine = sorted([(s, e, who) for who in (agent, user) for s, e in by_speaker[who]])
+    forbidden = [
+        (s - GUARD, e + GUARD) for who, rows in by_speaker.items() if who not in (agent, user) for s, e in rows
+    ]
+    forbidden += [tuple(c) for c in cuts]
+    for a in by_speaker[agent]:
+        for u in by_speaker[user]:
+            if min(a[1] - a[0], u[1] - u[0]) > BACK_S and meets(a, u) > OVERLAP_MAX:
+                forbidden.append((max(a[0], u[0]), min(a[1], u[1])))
+    used = {"three speakers or an overlap": 0.0, "too short or one-sided": 0.0, "used": 0.0}
+    bad = [(s, e) for s, e, _ in mine if any(meets((s, e), f) > 0 for f in forbidden)]
+    used["three speakers or an overlap"] = sum(e - s for s, e in bad)
+    forbidden += bad
+    good = [row for row in mine if (row[0], row[1]) not in bad]
+    runs, run = [], []
+    for row in good:
+        gap = (max((r[1] for r in run), default=0), row[0])
+        if run and (
+            any(meets(gap, f) > 0 for f in forbidden)
+            or row[0] - gap[0] > IDLE
+            or row[1] - run[0][0] + 2 * MARGIN > MAX_S
+        ):
+            runs.append(run)
+            run = []
+        run.append(row)
+    runs += [run] * bool(run)
+    out = []
+    for run in runs:
+        first, last = run[0][0], max(r[1] for r in run)
+        start = max([first - MARGIN, *(f[1] for f in forbidden if f[1] <= first)])
+        end = min([last + MARGIN, *(f[0] for f in forbidden if f[0] >= last)])
+        begin, stop = max(0, math.floor(start / FRAME)), min(int(total / FRAME), math.ceil(end / FRAME))
+        if {who for *_, who in run} == {agent, user} and (stop - begin) * FRAME >= MIN_S:
+            out.append((begin, stop))
+            used["used"] += (stop - begin) * FRAME
+        else:
+            used["too short or one-sided"] += sum(e - s for s, e, _ in run)
+    return out, {name: round(seconds, 1) for name, seconds in used.items()}
+
+
+def clip_range(turn) -> tuple[int, int]:
+    """The samples (24 kHz) of the clip of an agent's turn `(start_s, end_s)` of a track: PAD s around it, and a
+    start on a frame, so that the clip lies on frames of the stretch."""
+    first = max(0, math.floor((turn[0] - PAD) / FRAME)) * SAMPLES
+    return first, max(first + SAMPLES, math.ceil((turn[1] + PAD) * RATE))
+
+
+def lay(frames, user, spoken, user_turns, spec) -> dict:
+    """The agent's side of one stretch of `frames` frames. `user` is the user's channel (float32, frames x SAMPLES
+    samples). `spoken` are the agent's turns in order, each `{frame, pcm, stream, onsets, end}`: the frame of
+    the stretch at which its clip starts (a frame of `pcm`), the clip, what `build_stream` returned, the seconds
+    of its tokens in the clip and the second at which its speech ends. `user_turns` are `(start_s, end_s)` in the
+    stretch.
+
+    Returns `user`, `agent`, `label`, `fed`, `cls`, `events` (as `DialogueMeta.events`: the word-loss `weight` is in
+    the event of every agent turn), `heard` (`DialogueMeta.heard_tokens`) and `dropped`, the turns that did not
+    fit: one that begins before the previous one has ended (two frames of room), or too early.
+
+    A long turn of the user that starts in the middle of a long turn of the agent cuts it: the agent yields at the
+    next group of its tokens that sounds at least 2 + REACT frames after the user's start and at most OVERLAP_MAX
+    s (`saplex.datagen.barge_in.cut`, as in the synthetic records), and its clip ends there.
+    A short turn of the user over the agent's speech is an aizuchi and changes nothing."""
+    agent = np.zeros(frames * SAMPLES, np.float32)
+    label, fed, cls = [spec.pad] * frames, [spec.pad] * frames, [1] * frames
+    label[0], fed[0], cls[0] = IGNORE, spec.ss, 0
+    events, heard, dropped, floor = [], {}, [], 1
+    for turn in spoken:
+        label_s, fed_s, stream_cls, stats = turn["stream"]
+        se, clip = turn["frame"] - stats["clip"], turn["frame"] * SAMPLES
+        rows = [(se + k, y, x) for k, (y, x) in enumerate(zip(label_s, fed_s, strict=True))]
+        if se < floor or rows[-1][0] >= frames:
+            dropped.append(turn["frame"])
+            continue
+        first, last, onsets = turn["onsets"][0], turn["end"], turn["onsets"]
+        pieces = [k for k, kind in enumerate(stream_cls) if kind == 2]
+        starts = [k for k in stats["starts"] if k and label_s[pieces[k] - 2] != spec.se]  # no group behind an SS .. SE
+        over = None
+        for start, end in user_turns:
+            rel = start - clip / RATE
+            if first + EDGE < rel < last - EDGE and end - start > BACK_S and last - first > BACK_S:
+                at = next((k for k in starts if rel + (2 + REACT) * FRAME <= onsets[k] <= rel + OVERLAP_MAX), None)
+                if at is not None:
+                    over = (int(start / FRAME), round((clip + round(onsets[at] * RATE)) / SAMPLES) - LEAD)
+                    break
+        made = over and cut(rows, turn["pcm"], clip, onsets, last, spec, over)
+        if not made or isinstance(made, Rejection):
+            made, over = cut(rows, turn["pcm"], clip, onsets, last, spec), None
+        if isinstance(made, Rejection):
+            dropped.append(turn["frame"])
+            continue
+        placed, pcm, counts = made
+        part = pcm[: len(agent) - clip]
+        agent[clip : clip + len(part)] += part
+        for row, kind in zip(placed, classes([y for _, y, _ in placed], spec), strict=True):
+            label[row[0]], fed[row[0]], cls[row[0]] = *row[1:], kind
+        back = counts[0] <= BACK_TOKENS and over is None and (last - first) <= BACK_S
+        event = {"se_f": se, "ss_f": placed[-1][0], "weight": weight(counts[0])}
+        if back:
+            events.append({"type": "agent_backchannel", "item": "real"} | event)
+        else:
+            events.append({"type": "agent_turn", "first_tok_f": se + 2, "yielded": over is not None} | event)
+            events[-1] |= {"tokens": counts[0], "late": sum(o > 1 for o in stats["offset"][: counts[0]])}
+        if over is not None:
+            events[-1]["counts"] = counts
+            events.append({"type": "barge_in", "user_f": over[0], "cut_f": placed[-1][0]})
+        floor = placed[-1][0] + 2
+    for start, end in user_turns:
+        short = end - start <= BACK_S
+        under = short and any(e["se_f"] <= start / FRAME <= e["ss_f"] for e in events if e["type"] == "agent_turn")
+        span = {"start_f": int(start / FRAME), "end_f": min(frames, math.ceil(end / FRAME))}
+        events.append(
+            {"type": "user_aizuchi", "item": "real"} | span
+            if under
+            else {"type": "user_turn", "kind": "short" if short else "statement", "pause": []} | span
+        )
+    events.sort(key=lambda e: e.get("se_f", e.get("start_f", e.get("user_f"))))
+    for at, event in enumerate(events):
+        if "counts" in event:
+            heard[str(at)] = event.pop("counts")
+    return {"user": user, "agent": agent, "label": label, "fed": fed, "cls": cls, "events": events} | {
+        "heard": heard,
+        "dropped": dropped,
+    }

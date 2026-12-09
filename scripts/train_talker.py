@@ -37,7 +37,7 @@ from pathlib import Path
 import modal
 
 from saplex.cloud import format_diag, japanese, onsets, tts_bakeoff, volume
-from saplex.datagen import encode, readings, voices
+from saplex.datagen import encode, readings, rights, voices
 from saplex.datagen.schema import Utterance
 from saplex.datagen.shards import read_shard, write_shard
 from saplex.datagen.streams import LEAD, Rejection, build_stream
@@ -206,14 +206,30 @@ def decoder(path):
     return decode
 
 
+def talker_records(sets, forbidden) -> list[list[dict]]:
+    """The records, without their audio, of the shards of each run of `sets`; ValueError, before anything else is
+    done, if one has a rights row of `forbidden` (the recording of a real person's voice: `saplex.datagen.rights`)."""
+    found = [
+        [
+            one | {"audio": None}
+            for shard in sorted(Path(volume.RUNS_MOUNT, source, "shards").glob("*.tar"))
+            for one in read_shard(shard)
+        ]
+        for source in sets
+    ]
+    rights.check_talker([one for records in found for one in records], forbidden)
+    return found
+
+
 @app.function(**HOST | {"gpu": None, "cpu": 4, "memory": 1024 * 16})
-def prepare_job(run_id: str, deadline: float, sets: list, agents: list) -> dict:
+def prepare_job(run_id: str, deadline: float, sets: list, agents: list, forbidden: list) -> dict:
     import numpy as np
     import replay
 
     from saplex.align.mapping import token_onsets
 
     began = time.time()
+    found = talker_records(sets, forbidden)
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     format_diag.verify("/root/locks/models.json")
     tts_bakeoff.verify("/root/locks/models.json", (encode.REPO,))
@@ -244,10 +260,8 @@ def prepare_job(run_id: str, deadline: float, sets: list, agents: list) -> dict:
     for part in ("train", "dev"):
         (out / part / "shards").mkdir(parents=True, exist_ok=True)
         (out / part / "prefixes.json").write_text(json.dumps(prefixes), encoding="utf-8")
-    for number, source in enumerate(sets):
+    for number, (source, records) in enumerate(zip(sets, found, strict=True)):
         volume.check_deadline(deadline)
-        shards = sorted(Path(volume.RUNS_MOUNT, source, "shards").glob("*.tar"))
-        records = [one | {"audio": None} for shard in shards for one in read_shard(shard)]
         for part in ("train", "dev"):
             kept = [one for one in records if one["meta"].split == part]
             counts[f"{source} {part}"] = [len(kept), sum(one["meta"].frames for one in kept)]
@@ -419,7 +433,7 @@ def prepare(sets: str, minutes: int = 30):
     agents = [dataclasses.asdict(one) for one in voices.load(ROOT / "configs" / "voices.jsonl").values()]
     agents = [one for one in agents if one["id"].startswith("a")]
     job = prepare_job.with_options(timeout=60 * minutes)
-    result = job.spawn(run_id, time.time() + 60 * minutes, sets.split(","), agents).get()
+    result = job.spawn(run_id, time.time() + 60 * minutes, sets.split(","), agents, rights.no_talker()).get()
     print(f"run {run_id}: {result['records']} in {result['seconds']:.0f} s")
 
 

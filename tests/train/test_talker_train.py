@@ -404,9 +404,10 @@ def test_prepare_and_evaluate_ask_for_one_job_each(monkeypatch, capsys):
     job = Job({"records": {"M1-11/a train": [2, 80]}, "seconds": 60.0})
     monkeypatch.setattr(script, "prepare_job", job)
     script.prepare.info.raw_f(sets="M1-11/a,M1-10/b", minutes=20)
-    options, (run, deadline, sets, agents) = job.asked
+    options, (run, deadline, sets, agents, forbidden) = job.asked
     assert options == {"timeout": 1200} and time.time() + 1190 < deadline < time.time() + 1201
     assert sets == ["M1-11/a", "M1-10/b"] and [one["id"] for one in agents] == ["a000"]
+    assert forbidden == ["basis-conversations-1500-ja"]
     assert agents[0]["clip"].endswith("reference/a000/reference.wav") and agents[0]["text"]
     assert capsys.readouterr().out.startswith(f"run {run}: {{'M1-11/a train': [2, 80]}} in 60 s")
 
@@ -417,3 +418,19 @@ def test_prepare_and_evaluate_ask_for_one_job_each(monkeypatch, capsys):
     assert options == {"gpu": "H200", "timeout": 1500} and time.time() + 1190 < deadline < time.time() + 1201
     assert (run, data, count, frames) == ("20261205T000000Z", "M1-14/run/dev", 24, 500)
     assert '"cer": 0.1' in capsys.readouterr().out.splitlines()[1]
+
+
+def test_the_data_of_the_talker_refuses_records_of_a_real_voice(tmp_path, monkeypatch):
+    script = pytest.importorskip("train_talker")
+    from test_shards import TEST, record
+
+    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
+    for name, rights in (("synthetic", "synthetic-ja-v0"), ("basis", "basis-conversations-1500-ja")):
+        one = record(f"d4a-{name}", 12)
+        one["meta"] = dataclasses.replace(one["meta"], rights_id=rights)
+        (tmp_path / name / "shards").mkdir(parents=True)
+        script.write_shard([one], tmp_path / name / "shards" / "000000.tar", TEST)
+    forbidden = script.rights.no_talker()
+    assert [len(records) for records in script.talker_records(["synthetic"], forbidden)] == [1]
+    with pytest.raises(ValueError, match="basis-conversations-1500-ja must not train the talker"):
+        script.talker_records(["synthetic", "basis"], forbidden)

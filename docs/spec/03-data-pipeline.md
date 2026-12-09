@@ -414,6 +414,7 @@ class Rights:  # one row of the rights register: one asset
     hosted_inference: bool
     public_playback: bool
     weight_release: bool
+    talker: bool  # may the talker be trained on the agent channel: false where it is a real person's voice
 ```
 
 Splits are by group: no speaker, no script family and no parent has records in two splits.

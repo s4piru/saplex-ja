@@ -18,6 +18,7 @@ class Rights(Record):  # one row of the rights register: one asset
     hosted_inference: bool  # may a model trained on it answer on a server
     public_playback: bool  # may its audio be played to the public
     weight_release: bool  # may the weights of a model trained on it be published
+    talker: bool  # may the voice model (the talker) be trained on its agent channel: no for a real person's voice
 
 
 @dataclass
