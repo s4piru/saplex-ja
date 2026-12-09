@@ -296,7 +296,9 @@ padding of `ear.causal`: the same mel frames.
   `paired.cer_shift`): every student less the offline encoder and less the arm of the Mimi ear, refused unless the
   clips are the same in the same order. The reference of a clip is its text in the index of the set as it is now,
   the bootstrap draws the clips of one `dialogue` of the index together (`cer-jchat-dev`; a clip without one is
-  drawn alone), and what was heard of a window that the index lists as `unscored` is left out. `::shift --rows
+  drawn alone), and what was heard of a window that the index lists as `unscored` is left out. Beside the gap,
+  `capped` is the same gap with the errors of a clip counted up to the length of its reference: a gap that is in
+  the first alone comes from text written beyond the references, not from what was heard of them. `::shift --rows
   <task>/<run id>/<row> --against <such a folder, or a measure file of an arm>` (a CPU) scores the kept transcripts
   of any two runs again in this way; `train_thinker.py::hear --against` pairs through the same `gap`.
   `scripts/profile_step.py` times the engine's step with the student in it

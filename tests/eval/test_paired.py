@@ -205,3 +205,15 @@ def test_the_clips_of_one_group_are_drawn_together_which_widens_the_interval_of_
     assert grouped["high"] - grouped["low"] > 1.5 * (alone["high"] - alone["low"])
     with pytest.raises(ValueError):
         paired.cer_shift(first, second, [0] * 39)
+
+
+def test_capped_errors_leave_what_was_written_beyond_a_reference_out_of_the_gap():
+    # The first errs once in each of 20 clips. The second hears 19 right and writes 30 characters on in the last.
+    first = [("あいうえお", "あいうえ")] * 20
+    second = [("あいうえお", "あいうえお")] * 19 + [("あいうえお", "あいうえお" + "か" * 30)]
+    found = paired.cer_shift(first, second)
+    assert (found["first"], found["second"], found["diff"]) == (0.2, 0.3, pytest.approx(0.1))  # worse by one clip
+    capped = paired.cer_shift(first, second, cap=True)  # that clip counts as its 5 characters: 5 errors of 100
+    assert (capped["first"], capped["second"], capped["diff"]) == (0.2, 0.05, pytest.approx(-0.15))
+    assert capped["high"] < 0 < found["high"]
+    assert paired.cer_shift(first, first, cap=True) == paired.cer_shift(first, first)  # no clip beyond its length

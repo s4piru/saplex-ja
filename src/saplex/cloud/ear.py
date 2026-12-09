@@ -255,8 +255,10 @@ def alone(thinker, tok, extractor, tokens, folder, persona, size, count, prepare
 def gap(index, rows, other, clips=None) -> dict:
     """The character error rate of the ear with the rows `rows` (as `native.heard` gives them) on a stored set less
     that of another measure of the same clips, with its 95% interval (`paired.cer_shift`, the other first; the
-    clips of one `dialogue` of the index are drawn together). The reference of a clip is its text in the index;
-    what was heard of a clip that is `unscored` in the index, no item any more, is left out.
+    clips of one `dialogue` of the index are drawn together), and as `capped` the same with the errors of a clip
+    counted up to the length of its reference (`cap`): a gap that is in `diff` alone comes from text written
+    beyond the references, not from what was heard of them. The reference of a clip is its text in the index; what
+    was heard of a clip that is `unscored` in the index, no item any more, is left out.
     `other` is the rows of another ear, or with `clips` the (reference, transcript) of every clip of an arm of the
     Mimi ear and the names of its clips (`rows` and `ids` of the set in a measure file of `scripts/measure_ear.py`).
     ValueError unless rows are those of the items of the set index `index` in their order, and `clips` their
@@ -280,7 +282,8 @@ def gap(index, rows, other, clips=None) -> dict:
     else:  # a clip of a set of the kind cer is named by its item and the number 0
         wrong = "the arm is not measured on the clips of the set in their order"
         first = heard([name.removesuffix("-0") for name in clips], [text for _, text in other], wrong)
-    return paired.cer_shift(first, checked(rows), [item.get("dialogue", item["id"]) for item in items])
+    second, talks = checked(rows), [item.get("dialogue", item["id"]) for item in items]
+    return paired.cer_shift(first, second, talks) | {"capped": paired.cer_shift(first, second, talks, cap=True)}
 
 
 def table(out, sets, arm=None) -> dict:

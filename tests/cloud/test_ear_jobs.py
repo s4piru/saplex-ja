@@ -126,3 +126,15 @@ def test_the_gap_takes_the_texts_and_the_dialogues_of_the_index_and_leaves_out_w
     (tmp_path / "arm.json").write_text(json.dumps(arm), encoding="utf-8")
     assert ear.shift(tmp_path, {"cer-a": again}, "after", "offline") == {"cer-a": found}
     assert ear.shift(tmp_path, {"cer-a": again}, "after", "arm.json") == {"cer-a": found}
+
+
+def test_the_gap_is_also_given_with_the_errors_of_a_clip_capped_at_the_length_of_its_reference(tmp_path):
+    index, rows = measured(tmp_path)
+    offline = json.loads((tmp_path / "offline" / "cer-a.json").read_text(encoding="utf-8"))["rows"]
+    found = ear.gap(index, rows, offline)
+    assert found.pop("capped") == found  # no clip has more errors than its reference has characters
+    on = [rows[0] | {"heard": TEXT + "ん" * 40}] + rows[1:]  # c0 was heard right: now 40 characters follow it
+    found = ear.gap(index, on, offline)
+    assert found["second"] == pytest.approx(70 / 300) and found["capped"]["second"] == pytest.approx(40 / 300)
+    assert found["capped"]["first"] == 0 and found["capped"]["high"] < found["high"]
+    assert ear.shift(tmp_path, {"cer-a": index}, "after", "offline")["cer-a"]["capped"]["diff"] == pytest.approx(0.1)
