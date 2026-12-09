@@ -287,7 +287,9 @@ Stage 1b of a pack of the streaming ear trains on the fresh questions (spec 03, 
   voice that is held out, or a text that shares a name, a number set or a template with fact test v2 or a sentence
   with a stored set of real speech raises (`fresh.guard`, as the build); so does a volume without such a set.
   So does a dev question of another split than `dev`, or one that shares its text, its minimal pair or its
-  recording with a training question (`apart`).
+  recording with a training question (`apart`). The read-out leaves out every window that holds the recording of a
+  dev question (`recordings`: the clips of a read-speech window by the label of a recorded turn, `user_side.label`,
+  of ReazonSpeech; `unheard` in `result.json` counts them), and `apart` raises if one is left in.
 - **One run, one call.** The first start keeps `--start`, `--data`, `--dev`, `--against`, `--heard` and `details`
   as `call.json` in the run; a start of the run with another of them raises before anything is read or measured
   (`recalled`): the key of a checkpoint has the questions and `streams` alone, a kept dev measure none.

@@ -12,7 +12,8 @@
     modal run --detach scripts/train_thinker.py::train --stage 3a --data M1-10/<run id>,... --start M2-06/<run id>
     modal run --detach scripts/train_thinker.py::train --stage 3b --data M2-04/<run id>,... --start M3-02/<run id>
     modal run --detach scripts/train_thinker.py::train --stage 3b --data configs/data/user_side_mix.json:3b --v2
-        --fraction 0.25 --start <3a> --anchor <1b> --asked M7-B4/<run id>/train-000,... --heard <windows>
+        --fraction 0.25 --start <3a> --anchor <1b> --asked M7-B4/<run id>/train-000,... --dev M7-B4/<run id>/dev-000
+        --heard <windows>
     modal run --detach scripts/train_thinker.py::train ... --run <run id>                 go on from a checkpoint
     modal run --detach scripts/train_thinker.py::hear --start M2-05/<run id> --data <windows run id>
     modal run --detach scripts/train_thinker.py::answer --start M2-05/<run id> --data M1-10/<run id>,...
@@ -56,13 +57,14 @@ frames. `--quiet` gives the two channels of stage 3a digital silence outside the
 `--v2` reads the table `[v2]` of the stage file over its settings (stage C of plan v2; spec 04, "Stage C of plan
 v2"): the updates of M4-03; with `ear`, that share of the updates is of stage 1b (`beside`: the fresh questions of
 `--asked`, each with a read-out window of `--heard`, in the micro-batches of `1b.toml`, as many as the stage
-accumulates), whose answers `hold` times a KL holds to the pack of 1b, `--anchor` (`held`); with `gaps`, some gaps
-of the user are made longer (`duplex_data.long_gaps`); and `--basis <folders>` adds the real conversations of
-M7-A9 at the share `basis` of what is drawn. Such a run puts the longest micro-batch of every kind through the
-backward pass first (`fits`), checks that a model loaded from the pack of `--anchor` is that pack (`strayed`), keeps
-its arguments (`call.json`: taken up with others, it stops) and counts in `result.json` the updates of each kind
-with their seconds (`drawn`). `--fraction` runs that part of the updates of a stage, with the checkpoints as much
-closer (and a pack `model-<step>.pt` at each); the warm-up and the cosine are shares of the run.
+accumulates; the read-out leaves out the windows with a recording of a dev question of `--dev`, which a pack of
+the streaming ear needs), whose answers `hold` times a KL holds to the pack of 1b, `--anchor` (`held`); with
+`gaps`, some gaps of the user are made longer (`duplex_data.long_gaps`); and `--basis <folders>` adds the real
+conversations of M7-A9 at the share `basis` of what is drawn. Such a run puts the longest micro-batch of every
+kind through the backward pass first (`fits`), checks that a model loaded from the pack of `--anchor` is that pack
+(`strayed`), keeps its arguments (`call.json`: taken up with others, it stops) and counts in `result.json` the
+updates of each kind with their seconds (`drawn`). `--fraction` runs that part of the updates of a stage, with the
+checkpoints as much closer (and a pack `model-<step>.pt` at each); the warm-up and the cosine are shares of the run.
 
 A pack with keys `ear.*` is one of the streaming ear (decision 0099), and every job builds the thinker that the
 pack of `--start` is of. `student` writes the first such pack below `<task>/<run id>/`: the student of
@@ -115,7 +117,7 @@ from saplex.cloud import commonvoice, japanese, jchat, read_windows, reazon, vol
 from saplex.cloud.ear import MARGIN, clip, gap, pairs
 from saplex.datagen import encode, fresh, heldout
 from saplex.datagen.shards import read_shard
-from saplex.datagen.user_side import refuse, stage_data
+from saplex.datagen.user_side import label, refuse, stage_data
 from saplex.eval import sets as eval_sets
 from saplex.stream import IGNORE, Spec
 from saplex.text.cer import cer
@@ -224,13 +226,14 @@ def wanted(longest=0, dense=0.0, filled=False):
     )
 
 
-def audible(folders, name, keep=None) -> tuple[list[str], list[tuple[str, int, int]]]:
+def audible(folders, name, keep=None, without=()) -> tuple[list[str], list[tuple[str, int, int]]]:
     """The windows `name` of the folders `folders`, one after the other, for the streaming ear: their sentences,
     and of each the file of its audio, its first sample in it and the one behind its last (`saplex.cloud.ear.clip`
     reads it). The audio of a folder is mono at 16 kHz with the windows one after the other, STEP samples a frame:
     `audio.flac` in the folder, or for the fresh questions of stage 1b in the folder of the same name below
     FRESH. A folder without it, or whose audio is not as long as its windows, raises. With `keep(sentence,
-    frames)`, only the windows for which it is true."""
+    frames)`, only the windows for which it is true; never one of `without`, the folder (as text) and the number of
+    a window in it."""
     import numpy as np
     import soundfile
 
@@ -244,8 +247,8 @@ def audible(folders, name, keep=None) -> tuple[list[str], list[tuple[str, int, i
         ends = (STEP * np.load(Path(folder, f"{name}.npz"))["ends"]).tolist()
         if file is None or soundfile.info(file).frames != ([0] + ends)[-1]:
             raise ValueError(f"the windows {folder} have no audio of their length for the streaming ear")
-        for text, first, last in zip(words, [0, *ends], ends, strict=False):  # a part may have no window
-            if keep is None or keep(text, (last - first) // STEP):
+        for at, (text, first, last) in enumerate(zip(words, [0, *ends], ends, strict=False)):  # maybe no window
+            if (str(folder), at) not in without and (keep is None or keep(text, (last - first) // STEP)):
                 texts.append(text)
                 clips.append((file, first, last))
     return texts, clips
@@ -404,10 +407,23 @@ def checked(folders) -> list[dict]:
     return rows
 
 
-def apart(rows, seen) -> None:
+def recordings(folders) -> dict[tuple[str, int], set[str]]:
+    """The recordings in the windows of the folders `folders`, by the folder (as text) and the number of each
+    window: its clips, each by the label that a recorded turn of the fresh questions has for it (`label`, of
+    ReazonSpeech; `meta.json` of `read_windows.part` names the clips of a window, a part of J-CHAT names none)."""
+    found = {}
+    for folder in folders:
+        file = Path(folder, "meta.json")
+        clips = json.loads(file.read_text("utf-8")).get("clips", []) if file.exists() else []
+        found |= {(str(folder), at): {label(name) for name in names} for at, names in enumerate(clips)}
+    return found
+
+
+def apart(rows, seen, read=()) -> None:
     """The leak checks of the dev questions with the meta `rows`, against the training questions with the meta
     `seen`: ValueError for one of another split than `dev`, and for one that shares its text, its minimal pair or
-    its recording (the voice of a recorded turn names the clip) with a training question."""
+    its recording (the voice of a recorded turn names the clip) with a training question; and for one whose
+    recording is among `read`, the recordings in the windows that the read-out trains on (`recordings`)."""
     if strange := sum(row["split"] != "dev" for row in rows):
         raise ValueError(f"{strange} utterances of the dev folders are not of the split dev")
 
@@ -418,6 +434,8 @@ def apart(rows, seen) -> None:
 
     if shared := len(marks(rows) & marks(seen)):
         raise ValueError(f"{shared} texts, pairs or recordings of the dev folders are in the training folders")
+    if heard := len({row["voice"] for row in rows if row["kind"] == "real"}.intersection(read)):
+        raise ValueError(f"{heard} recordings of the dev folders are in the windows of the read-out")
 
 
 def recalled(out, call) -> None:
@@ -675,13 +693,14 @@ def largest(sizes, count) -> list[int]:
     return sorted(range(len(sizes)), key=lambda at: -sizes[at])[:count]
 
 
-def staged(stage, records, windows, tok, persona, settings=None, state=None, taught=None, student=False):
+def staged(stage, records, windows, tok, persona, settings=None, state=None, taught=None, student=False, unheard=()):
     """The examples of stage `stage`: a line for each (the manifest), the function that makes one, and the update
     of an accumulation window (`thinker_train.run`). `records` are single turns, `windows` the folders of the
     windows (for stage 1a also a dict of the folders of each source, to which the `shares` of `settings` apply and
     for which `settings` gets `pools`), of which stage 1a takes those of at most `longest` frames of `settings` if
     that is not 0 and that have a sentence. Stage 1b
-    takes the utterances of the folders `taught` (`teach`), each with one of the windows for the read-out. The stages
+    takes the utterances of the folders `taught` (`teach`), each with one of the windows for the read-out, of which
+    those of `unheard` are left out (`audible`: the windows that hold a recording of a dev question). The stages
     3a and 3b take their class weights and their beta from `settings`; `state` are the trained parts of their
     reference model. With `quiet` in `settings` the two channels of 3a have digital silence outside the question
     (`duplex_data.quiet_outside`); its reference reads the record as it is, as one stream. For 3b `records` are
@@ -743,7 +762,7 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
         lines, ask, sizes = uttered(taught, tok, head, tail, persona, student, heavy, tokens)
         count = settings.get("batch", 0)
         if student:
-            texts, clips = audible(windows, "train", wanted(dense=DENSE))
+            texts, clips = audible(windows, "train", wanted(dense=DENSE), unheard)
             heard = listened(texts, clips, tok, most)
             for name, found in zip(("worst", "worst_stream"), sized(texts, clips, most), strict=True):
                 if found:
@@ -1381,6 +1400,8 @@ def train_job(
     if against and not (student and stage == ("1b" if dev else "1a")) or dev and not against:
         raise ValueError("--against is for stage 1a of a pack of the streaming ear, and with --dev for its stage 1b")
     settings |= own if student else {}  # the table of the stage file for a pack of the streaming ear
+    if student and settings.get("ear") and not settings["unseen"]:
+        raise ValueError("--v2 of a pack of the streaming ear needs --dev: no dev recording is read out")
     if dev:
         call = {"start": start, "data": where, "dev": dev, "against": against, "heard": heard}
         recalled(out, call | {"details": settings.get("details")})
@@ -1397,10 +1418,13 @@ def train_job(
     taught = window_folders(where) if stage == "1b" else None
     fresh_ones = stage == "1b" and (dev or settings.get("details"))  # the fresh questions: the leak checks
     asked = checked(taught) if fresh_ones else []
+    unheard = set()
     if dev:
         unseen = window_folders(dev)
         rows = metas(unseen)
-        apart(rows, asked)
+        read, mine = recordings(windows), {row["voice"] for row in rows if row["kind"] == "real"}
+        unheard = {window for window, clips in read.items() if clips & mine}  # dev audio is not read out
+        apart(rows, asked, set().union(*(clips for window, clips in read.items() if window not in unheard)))
     if "basis" in settings:  # the real conversations of M7-A9, when there are any: their share of what is drawn
         share, named = settings["basis"]
         real = dialogues(named.split(","), "train")
@@ -1408,7 +1432,7 @@ def train_job(
         records += real
     if (student or settings.get("v2")) and records:  # the longest micro-batch of the records first (`fits`)
         settings["worst"] = longest(stage, records)[: settings["batch"]]
-    made = staged(stage, records, windows, tok, persona, settings, state, taught, student)
+    made = staged(stage, records, windows, tok, persona, settings, state, taught, student, unheard)
     worst = {
         name: fits(model, stage, made, settings[name], name == "worst_stream")
         for name in ("worst", "worst_stream")
@@ -1418,17 +1442,23 @@ def train_job(
     if settings.get("ear"):  # plan v2: updates of stage 1b on the fresh questions among those of the stage
         own = settings.pop("ears")  # the settings of stage 1b, with its table for the ear of the pack
         heard_through = own.pop("student", {})
-        own |= (heard_through if student else {}) | {"accumulate": settings["accumulate"], "hold": settings["hold"]}
+        own |= (heard_through if student else {}) | {
+            "accumulate": settings["accumulate"],
+            "hold": settings.get("hold", 0.0),
+        }
         folders = window_folders(settings["asked"])
-        checked(folders)
+        rows = metas(window_folders(settings["unseen"])) if settings["unseen"] else []
+        read, mine = recordings(windows), {row["voice"] for row in rows if row["kind"] == "real"}
+        unheard = {window for window, clips in read.items() if clips & mine}  # as stage 1b leaves them out
+        apart(rows, checked(folders), set().union(*(clips for window, clips in read.items() if window not in unheard)))
         first = torch.load(pack_file(settings["anchor"]), map_location=model.pin.device, weights_only=True)
         if set(first) != set(state):
             raise ValueError(f"the pack {settings['anchor']} of --anchor is not of the ear of {start}")
-        ears = staged("1b", [], windows, tok, persona, own, first, folders, student)
+        ears = staged("1b", [], windows, tok, persona, own, first, folders, student, unheard)
         for name in ("worst", "worst_stream"):
             if own.get(name):
                 worst[f"ear_{name}"] = fits(model, stage, ears, own[name], name == "worst_stream")
-        worst["strayed"] = strayed(model, ears, own["worst"], first)
+        worst |= {"strayed": strayed(model, ears, own["worst"], first), "unheard": len(unheard)}
         if settings["anchor"] == start and worst["strayed"] > STRAY:
             raise RuntimeError(f"the model differs from the pack it was loaded from: {worst['strayed']} nats an id")
         made, drawn = beside(made, ears, round(1000 * settings["ear"]), own, seed)
@@ -1462,6 +1492,8 @@ def train_job(
     if asked:
         kinds = Counter(row["kind"] for row in asked)
         result["questions"] = dict(kinds) | {"paired": sum(row["pair"] is not None for row in asked)}
+    if dev:
+        result["unheard"] = len(unheard)  # windows of the read-out left out: they hold a recording of a dev question
     result |= {key: settings[key] for key in ("shares", "every", "pools", "streams") if key in settings}
     result |= {"drawn": drawn} if drawn else {}
     if parts:
@@ -2112,7 +2144,8 @@ def train(
         if settings.get("ear"):
             if not (anchor and asked and heard):
                 raise ValueError(f"--v2 of stage {stage} needs --anchor, --asked and --heard")
-            settings |= {"anchor": anchor, "asked": asked}
+            settings |= {"anchor": anchor, "asked": asked, "unseen": dev}  # the dev questions: not read out
+            dev = ""  # not a run of stage 1b: no dev measure
             settings["ears"] = tomllib.loads((stages / "1b.toml").read_text(encoding="utf-8"))
         if basis:
             settings["basis"] = [settings["basis"], basis]
@@ -2149,6 +2182,7 @@ def train(
     if "pause" in result:
         print(f"on the {result['examples']} examples: pauses {result['pause']}, word pieces {result['piece']}")
     if "dev" in result:
+        print(f"{result['unheard']} windows of the read-out hold a recording of a dev question and were left out")
         print(f"the dev measure of each pack: {json.dumps(result['dev'])}")
     if "heard" in result:
         print(f"kept: {result['kept'] or 'step 0'}; {json.dumps(result['heard'])}")

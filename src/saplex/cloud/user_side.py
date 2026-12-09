@@ -26,7 +26,7 @@ from saplex.cloud import records as real_records
 from saplex.datagen import augment, heldout, shards
 from saplex.datagen.quality import check_record
 from saplex.datagen.timeline import RATE, SAMPLES
-from saplex.datagen.user_side import refuse, reworked, spans
+from saplex.datagen.user_side import label, refuse, reworked, spans
 from saplex.text import charset
 from saplex.text.cer import cer, normalize
 from saplex.text.kana import numerals, to_kana
@@ -111,7 +111,7 @@ def utterances(texts, count, seed, archive=ARCHIVE, keep=fits) -> dict[str, str]
     refuse([archive], reazon.HELD, "archives")
     names = [name for name in texts if int(name[:3], 16) == archive and keep(texts[name])]
     names.sort(key=lambda name: order(seed, name))
-    return {name: "rs-" + hashlib.sha256(name.encode()).hexdigest()[:10] for name in names[:count]}
+    return {name: label(name) for name in names[:count]}
 
 
 def gather(candidates, heard, write) -> tuple[list[dict], dict]:

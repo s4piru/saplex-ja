@@ -19,6 +19,7 @@ from test_thinker import VOCAB  # noqa: E402
 from test_thinker_ear import student  # noqa: E402
 from test_thinker_train import END, HEAD, PAD, TAIL, Tok, model  # noqa: E402
 
+from saplex.datagen import user_side  # noqa: E402
 from saplex.model import ear, lora, thinker  # noqa: E402
 from saplex.train import guards, thinker_data, thinker_loss  # noqa: E402
 
@@ -137,6 +138,29 @@ def test_the_dev_questions_are_of_the_split_dev_and_share_nothing_with_the_train
     ):
         with pytest.raises(ValueError, match=message):
             script.apart([*fine, wrong], seen)
+    script.apart(fine, seen, {"rs-0a1b2c3d4e"})  # a recording of the read-out that no dev question has
+    with pytest.raises(ValueError, match="1 recordings of the dev folders are in the windows of the read-out"):
+        script.apart(fine, seen, {"rs-ffffffffff"})
+
+
+def test_a_window_of_the_read_out_with_the_recording_of_a_dev_question_is_left_out(script, tmp_path):
+    windows(script, tmp_path / "w", ["6", "7", "8"], [3, 9, 6], seed=1)
+    windows(script, tmp_path / "j", ["9"], [4], seed=2)  # a part of J-CHAT names no clip
+    clips = {"clips": [["000/a.flac"], ["000/b.flac"], ["000/c.flac"]], "stats": {}}
+    (tmp_path / "w" / "meta.json").write_text(json.dumps(clips), encoding="utf-8")
+    (tmp_path / "j" / "meta.json").write_text(json.dumps({"show": "s"}), encoding="utf-8")
+    folders = [tmp_path / "w", tmp_path / "j"]
+    read = script.recordings(folders)
+    assert list(read) == [(str(tmp_path / "w"), at) for at in range(3)]
+    assert read[str(tmp_path / "w"), 1] == {user_side.label("000/b.flac")} and len(set().union(*read.values())) == 3
+    texts, kept = script.audible(folders, "train", without={(str(tmp_path / "w"), 1)})
+    assert texts == ["6", "8", "9"] and [(last - first) // STEP for _, first, last in kept] == [3, 6, 4]
+    settings = {"batch": 2}
+    folder_of(script, tmp_path / "q", [row("はい。")], [4], [[22, END]])
+    asked = ("1b", [], folders, digits, "p", settings)
+    _, made, _ = script.staged(*asked, taught=[tmp_path / "q"], student=True, unheard={(str(tmp_path / "w"), 1)})
+    assert settings["worst"] == [(0, 1)]  # the longest window left: 8, of 6 frames, the second of those kept
+    assert len(made((0, 1))["heard"]["wave"]) == 6 * STEP
 
 
 def facts_set(count):
@@ -341,9 +365,15 @@ def test_stage_1b_measures_its_packs_and_hears_the_kept_one_with_and_without_the
     monkeypatch.setattr(script, "window_groups", lambda named, parts=None: {named: [named]})
     seen = [row("a", [CUP], {"id": "p"}, frame="send"), row("b", kind="real")]
     monkeypatch.setattr(script, "checked", lambda folders: seen)
-    dev = [row("十七箱を送ります。", [BOX], frame="send", split="dev"), row("四杯です。", [CUP], split="dev")]
+    dev = [row("十七箱を送ります。", [BOX], frame="send", split="dev")]
+    dev += [row("四杯です。", [CUP], kind="real", voice="rs-1", split="dev")]  # a recording that the read-out has too
+    monkeypatch.setattr(
+        script, "recordings", lambda folders: {(one, at): {f"rs-{at}"} for one in folders for at in (0, 1)}
+    )
     monkeypatch.setattr(script, "metas", lambda folders: {"M7-B4/b/dev-000": dev}[folders[0]])
-    monkeypatch.setattr(script, "staged", lambda *given: calls.append(("staged", given[2], given[7])) or "made")
+    monkeypatch.setattr(
+        script, "staged", lambda *given: calls.append(("staged", given[2], given[7], given[9])) or "made"
+    )
     monkeypatch.setattr(script, "fits", lambda model, stage, made, worst, stream: 2**30)
     monkeypatch.setattr(
         script, "watched", lambda folder, model, start, measure: spend(7) or calls.append(("dev", start)) or found
@@ -380,8 +410,9 @@ def test_stage_1b_measures_its_packs_and_hears_the_kept_one_with_and_without_the
     start = tmp_path / "M7-B11/a/model-000750.pt"
     assert calls[:2] == [
         ("parts", "jchat"),
-        ("staged", ["jchat"], ["M7-B4/b/train-000"]),
-    ]  # the read-out, the questions
+        ("staged", ["jchat"], ["M7-B4/b/train-000"], {("jchat", 1)}),
+    ]  # the read-out, the questions, and the window of the read-out that is left out
+    assert result["unheard"] == 1
     assert calls[2:-3] == [("dev", start)] * 3  # in the run, for the numbers, and for whether the run has ended
     assert calls[-3:] == [
         ("load", "model-000250.pt"),
@@ -431,14 +462,16 @@ def test_the_entries_of_stage_1b_ask_for_the_dev_folders_and_for_the_facts_of_a_
 
     assert script.FACTS == ["facts-dev-voices", "facts-common-voice-dev"]
     done = {"reached": 250, "steps": 2000, "seconds": {"load": 1.0}, "log": None, "allocated": 0, "kept": 250}
-    job = Job(done | {"dev": {"250": {"swap": 0.0}}})
+    job = Job(done | {"dev": {"250": {"swap": 0.0}}, "unheard": 48})
     monkeypatch.setattr(script, "train_job", job)
     script.train.info.raw_f(stage="1b", data="q", start="M/s", heard="jchat", against="M/clip", dev="M/dev-000")
     assert job.asked[1][-3:] == ("jchat", "M/clip", "M/dev-000")
     student = job.asked[1][3]["student"]
     assert (student["streams"], student["details"], student["every"]) == (60, 2.5, 250)
     assert student["rates"] == {"adapter": 2e-5, "lora": 1e-4} and student["steps"] == 2000
-    assert 'the dev measure of each pack: {"250": {"swap": 0.0}}' in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "48 windows of the read-out hold a recording of a dev question and were left out" in shown
+    assert 'the dev measure of each pack: {"250": {"swap": 0.0}}' in shown
     codes = Job({})
     rows = [{"outcome": "right", "by": None, "diff": 0.1}]
     facts = {"right": 7, "rows": [{}] * 9, "distance": {"same": [3, 4]}}

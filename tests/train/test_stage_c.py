@@ -77,7 +77,7 @@ def test_the_entry_reads_the_table_with_its_flag_alone_and_a_fraction_scales_a_s
     assert asked(stage="3b") == file | {"student": own | {"steps": 1000}}
     assert asked(stage="2") == {"steps": 1125, "batch": 8, "accumulate": 1, "rates": {"lora": 1e-4, "rows": 1e-3}}
     # With it, the table lies over them, with the pack of 1b, its questions and the settings of its updates.
-    ears = {"anchor": "M4-03/b", "asked": "M7-B4/q/train-000", "heard": "w"}
+    ears = {"anchor": "M4-03/b", "asked": "M7-B4/q/train-000", "heard": "w", "dev": "M7-B4/q/dev-000"}
     found = asked(stage="3b", v2=True, fraction=0.25, **ears)
     lines = tomllib.loads((ROOT / "configs/stages/1b.toml").read_text("utf-8"))
     assert found == file | table | {
@@ -86,10 +86,13 @@ def test_the_entry_reads_the_table_with_its_flag_alone_and_a_fraction_scales_a_s
         "every": 62,
         "anchor": "M4-03/b",
         "asked": "M7-B4/q/train-000",
+        "unseen": "M7-B4/q/dev-000",  # the dev questions, whose recordings the read-out leaves out
         "ears": lines,
         "student": own | {"steps": 375, "every": 62},
     }
-    assert job.asked[1][-1] == "w" and found["warm"] == 0.03  # the warm-up and the cosine are shares of the run
+    assert (
+        job.asked[1][-1] == "w" and found["warm"] == 0.03
+    )  # no dev measure: the job is not given `dev`  # the warm-up and the cosine are shares of the run
     assert [asked(stage=s, v2=True, fraction=0.25, **ears)["steps"] for s in RECORDS] == [750, 844, 375, 250, 250]
     whole = asked(stage="2", v2=True, **ears)
     assert whole["steps"] == 3000 and "every" not in whole  # a whole run: the checkpoints of the loop
@@ -374,16 +377,17 @@ def test_the_job_of_a_stage_of_plan_v2_tries_every_kind_of_batch_and_checks_the_
     job(script, tmp_path, monkeypatch, tiny)
     questions(script, tmp_path / "M7-B4", tiny, monkeypatch)
     monkeypatch.setattr(script, "single_turns", lambda folders, split: [turn(index) for index in range(16)])
-    monkeypatch.setattr(script, "checked", lambda folders: checks.append([folder.name for folder in folders]))
+    monkeypatch.setattr(script, "checked", lambda folders: checks.append([folder.name for folder in folders]) or [])
     for name, pack in (("M4-03/b", tiny), ("M4-03/later", model(1)), ("M7-B4/heard", student())):
         (tmp_path / name).mkdir(parents=True)
         thinker.save_trainable(pack, tmp_path / name / "model.pt")
 
-    def asked(run, start="M4-03/b", anchor="M4-03/b", hold=1.0):
+    def asked(run, start="M4-03/b", anchor="M4-03/b", hold=1.0, unseen=""):
         settings = SETTINGS | {"steps": 6, "batch": 4, "v2": True, "ear": 0.3, "hold": hold}
         settings |= {
             "anchor": anchor,
             "asked": "M7-B4/q",
+            "unseen": unseen,
             "ears": {"batch": 2, "accumulate": 4, "student": {"streams": 9}},
         }
         return script.train_job.local(run, time.time() + 600, "2", settings, "M1-10/a", start, "p", 0, 0, "M7-B4/w")
@@ -395,7 +399,7 @@ def test_the_job_of_a_stage_of_plan_v2_tries_every_kind_of_batch_and_checks_the_
     # The longest micro-batch of the records and of the updates of 1b went through the backward pass first, and
     # the model is the pack it holds to.
     assert result["worst"] == result["ear_worst"] and result["worst"] > 2**30 and "ear_worst_stream" not in result
-    assert result["strayed"] == pytest.approx(0.0, abs=1e-6)
+    assert result["strayed"] == pytest.approx(0.0, abs=1e-6) and result["unheard"] == 0
     kept = json.loads((tmp_path / "M7-C1/a/call.json").read_text(encoding="utf-8"))
     assert kept["settings"]["ears"]["batch"] == 2 and kept["data"] == "M1-10/a" and kept["heard"] == "M7-B4/w"
     assert json.loads((tmp_path / "M7-C1/a/parts.json").read_text(encoding="utf-8")) == {}  # no part to record
@@ -407,6 +411,21 @@ def test_the_job_of_a_stage_of_plan_v2_tries_every_kind_of_batch_and_checks_the_
         asked("d")  # the model of the start is not the pack that `--anchor` and `--start` both name
     with pytest.raises(ValueError, match="M7-B4/heard of --anchor is not of the ear of M4-03/later"):
         asked("e", start="M4-03/later", anchor="M7-B4/heard")
+    # A window of the read-out with a recording of a dev question is left out, as in stage 1b; a pack of the
+    # streaming ear, which reads that audio, does not start without the dev questions.
+    dev, given = [row("四杯です。", kind="real", voice="rs-1", split="dev")], []
+    monkeypatch.setattr(script, "metas", lambda folders: {"d": dev}[folders[0].name])
+    monkeypatch.setattr(script, "recordings", lambda folders: {(str(folders[0]), at): {f"rs-{at}"} for at in (0, 1)})
+    staged = script.staged
+    monkeypatch.setattr(script, "staged", lambda *asked: given.append(asked[9:]) or staged(*asked))
+    assert asked("f", start="M4-03/later", unseen="M7-B4/d")["unheard"] == 1
+    assert given == [(set(),), ({(str(tmp_path / "M7-B4/w"), 1)},)]  # the stage; its updates of stage 1b
+    dev[0]["split"] = "train"
+    with pytest.raises(ValueError, match="1 utterances of the dev folders are not of the split dev"):
+        asked("g", start="M4-03/later", unseen="M7-B4/d")
+    monkeypatch.setattr(script, "loaded", lambda stand_in, start: (student(), digits, None))
+    with pytest.raises(ValueError, match="--v2 of a pack of the streaming ear needs --dev"):
+        asked("h", start="M7-B4/heard", anchor="M7-B4/heard")
 
 
 def test_the_real_conversations_are_a_share_of_the_draws_only_when_their_folders_are_named(
