@@ -809,8 +809,9 @@ def pick(found, first, second) -> str | None:
     """The pack that stage 1b starts from, of the packs `found` (by name, the numbers of `heard_sets` against step
     0): the one with the lowest error rate on the set `first` among those that are not worse than step 0 on the
     set `second` (the paired interval of the shift is not above 0), if it is better than step 0 on `first` (the
-    interval is below 0); else None, which is step 0."""
-    fine = [name for name, sets in found.items() if sets[second]["clip"]["shift"]["low"] <= 0]
+    interval is below 0); else None, which is step 0. A pack with a row that failed (`error`) is not one of them."""
+    whole = [name for name, sets in found.items() if all("shift" in sets[one]["clip"] for one in (first, second))]
+    fine = [name for name in whole if found[name][second]["clip"]["shift"]["low"] <= 0]
     best = min(fine, key=lambda name: found[name][first]["clip"]["cer"], default=None)
     return best if best and found[best][first]["clip"]["shift"]["high"] < 0 else None
 

@@ -567,6 +567,12 @@ def test_stage_1a_hears_its_packs_and_names_the_one_that_1b_starts_from(script, 
     found["model-000500"] = heard(0.17, -0.05, 0.0, same)  # not better than step 0: the interval reaches 0
     assert script.pick(found, *script.DEV) is None
     assert script.pick({"model-000250": heard(0.15, -0.07, -0.01, worse)}, *script.DEV) is None
+    for name in script.DEV:  # a pack with a row that failed on the GPU is not kept, and the others are picked from
+        failed = heard(0.10, -0.09, -0.01, same) | {name: {"clip": {"error": "out of memory"}}}
+        assert script.pick(found | {"model-000250": failed, "model-000500": found["model-000750"]}, *script.DEV) == (
+            "model-000500"
+        )
+        assert script.pick({"model-000250": failed}, *script.DEV) is None
     found["model-000500"] = heard(0.17, -0.05, -0.01, same)
     out, loads, asked = tmp_path / "run", [], []
     out.mkdir()
