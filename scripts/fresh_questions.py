@@ -3,7 +3,7 @@
     SAPLEX_TASK=M7-B4 modal run scripts/fresh_questions.py::texts --count 40000  statistics of the texts
     SAPLEX_TASK=M7-B4 modal run --detach scripts/fresh_questions.py::build --count 400  the pilot
     SAPLEX_TASK=M7-B4 modal run --detach scripts/fresh_questions.py::build --count 40000 --voices-count 157 --parts 3
-    SAPLEX_TASK=M7-B4 modal run --detach scripts/fresh_questions.py::build --run <run id>  go on with a run
+    SAPLEX_TASK=M7-B4 modal run --detach scripts/fresh_questions.py::build --run <run id> <options of its 1st call>
     SAPLEX_TASK=M7-B4 modal run scripts/fresh_questions.py::regate --run <run id>  the recognizer's gate again
 
 `build` makes `count` utterances, a share `real` of them recorded turns: questions with one to three details
@@ -384,12 +384,7 @@ def drive(
     registry_names = fresh.train_voices(CONFIGS / "voices.jsonl", voices_count, seed)
     synthetic = [row for row in kept if row["source"] == "synthetic"]
     uses = fresh.plan(synthetic, registry_names, shares, times, seed, dev)
-    for row in (r for r in kept if r["source"] != "synthetic"):
-        for use in range(times):
-            uses.append(
-                {"id": f"{row['id']}-{use}", "row": row["id"], "use": use, "kind": "real", "voice": row["voice"]}
-                | {"split": fresh.split_of(row["id"], seed, dev), "seed": fresh.number_of(seed, row["id"], use)}
-            )
+    uses += fresh.recorded([r for r in kept if r["source"] != "synthetic"], times, seed, dev)
     by_row = {row["id"]: row for row in rows}
     rows_by_use = {
         use["id"]: {"id": use["id"], "voice": use["voice"], "kind": "question", "display": by_row[use["row"]]["text"]}
@@ -420,6 +415,8 @@ def drive(
         state["speech"] = len(said)
         save(run, "state.json", state | {"spent": spent})
     said = load(run, "speech.json")
+    if strange := fresh.strangers(uses, said):
+        sys.exit(f"{len(strange)} clips were spoken in other voices: give the options the run was started with")
     uses = [use for use in uses if use["kind"] == "real" or use["id"] in said]
     yields["clips pass the recognizer"] = [len(said), len(rows_by_use)]
     pairs = Counter((by_row[use["row"]]["pair"] or {}).get("id") for use in uses if use["kind"] != "real")

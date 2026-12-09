@@ -168,3 +168,19 @@ def test_the_folder_of_a_shard_is_read_by_the_loader_of_stage_1b(tmp_path):
     assert np.array_equal(made["codes"][made["audio"]], codes[1])
     meta = json.loads((tmp_path / "meta.json").read_text("utf-8"))
     assert [m["id"] for m in meta] == ["q000000-0", "r000001-0"] and meta[1]["kind"] == "real"
+
+
+def test_a_recorded_sentence_read_by_two_speakers_lands_in_one_split():
+    rows = [
+        {"id": "r000000", "text": "明日の三時に来てください。", "voice": "cv-001"},
+        {"id": "r000001", "text": "明日の三時に来てください。", "voice": "cv-002"},
+    ]
+    for seed in range(50):
+        one, two = fresh.recorded(rows, 1, seed, dev=0.5)
+        assert one["split"] == two["split"] and one["seed"] != two["seed"]
+
+
+def test_a_resumed_run_names_the_uses_spoken_in_another_voice():
+    said = {"q000001-0": {"run": "x", "file": "line/u094/q000001-0.wav"}}
+    assert fresh.strangers([{"id": "q000001-0", "voice": "u010"}], said) == ["q000001-0"]
+    assert fresh.strangers([{"id": "q000001-0", "voice": "u094"}], said) == []

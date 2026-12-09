@@ -147,6 +147,26 @@ def plan(rows, names, shares, times, seed, dev=0.0) -> list[dict]:
     return made
 
 
+def recorded(rows, times, seed, dev=0.0) -> list[dict]:
+    """The uses of the recorded turns `rows`: `times` of each, of kind `real` in the voice of the clip. The split
+    is drawn from the text (`factsets.plain`), so a sentence read by several speakers lands in one split; the
+    chain seed is drawn from the row."""
+    return [
+        {"id": f"{row['id']}-{use}", "row": row["id"], "use": use, "kind": "real", "voice": row["voice"]}
+        | {"split": split_of(factsets.plain(row["text"]), seed, dev), "seed": number_of(seed, row["id"], use)}
+        for row in rows
+        for use in range(times)
+    ]
+
+
+def strangers(uses, said) -> list[str]:
+    """The ids of the uses of `uses` that have a clip in `said` (`{use id: {run, file}}`, the file
+    `line/<voice>/<use id>.wav`) spoken by another voice than theirs: a run resumed with other options."""
+    return [
+        use["id"] for use in uses if use["id"] in said and Path(said[use["id"]]["file"]).parent.name != use["voice"]
+    ]
+
+
 def reuse(made) -> bool:
     """Whether every text that is used more than once has a different voice and a different chain seed in each of
     its uses."""
