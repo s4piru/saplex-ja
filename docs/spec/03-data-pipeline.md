@@ -406,15 +406,17 @@ names, on the authors' storage `s3ds.mdx.jp` (read with no token), the archives 
 (per dialogue: the words of reazonspeech-nemo-v2 with times, diarizer turns that are never read, `custom.shard_origin`)
 and `recording.<n>.tar` (mono FLAC, 22.05 kHz, one per dialogue). A job streams an archive (at most `hours` of it) and
 keeps, under `/data/jchat/windows/<subset>-<n>/` of the private volume `saplex-data`, the files of the windows of
-stage 1a (`train.npz` with Mimi `codes` of 8 codebooks and `ends`; `train.json` with the words of the recognizer in
-each window as its sentence), `audio.flac` (16 kHz mono, the windows one after the other) and `meta.json` (shard,
-dialogue and start of every window, the counts, the revision); `meta.json` is written last, so a part without it is cut
-again after a preemption.
+stage 1a (`train.npz` with Mimi `codes` of 8 codebooks, made from the dialogue resampled straight from 22.05 to 24 kHz,
+and `ends`; `train.json` with the words of the recognizer in each window as its sentence), `audio.flac` (16 kHz mono, the
+windows one after the other) and `meta.json` (shard, dialogue and start of every window, the counts, the revision,
+`sentences_rule` 2 and `codes_rule` 2; a part without these keys has sentences by the middle of each word and codes
+made through 16 kHz); `meta.json` is written last, so a part without it is cut again after a preemption.
 
 | Rule | Value |
 |---|---|
 | Window | 5 to 30 s in whole frames of 80 ms, cut at the widest pause of 0.2 s or more, 0.1 s of the pause kept at each end |
 | Filters | `noise`: range of levels under 13 dB; `music`: change of the spectral shape under 0.18; `voices`: under 30% of loud moments with a clear voice period; `empty`: no word of the recognizer. Values from the pilot (`docs/reports/M7-B1-jchat.md`) |
+| Sentence | a word belongs to the window in which it starts, else to the window that begins at most `LEAD` = 0.2 s after its start, else to none; its end is not used (the corpus gives the time to the next word as a word's duration) |
 | Hold-out | `held(show)` of the shard of origin (the corpus names no show): SHA-256 mod 100, 0 is "dev", 1 is "sealed"; held-out windows go to `/data/jchat/heldout/<split>/<part>/`, and `store` raises on a shard in a folder of another split |
 
 ## Fresh questions for stage 1b (plan v2, B4)
