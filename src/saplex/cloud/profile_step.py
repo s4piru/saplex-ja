@@ -194,13 +194,13 @@ def waits(engine) -> dict:
     }
 
 
-def converse(engine, pcm, seed, variant, wait=None, probe=None, deltas=None):
+def converse(engine, pcm, seed, variant, wait=None, probe=None, deltas=None, **start):
     """One conversation of the open `engine` over the whole frames of `pcm`. With `wait`, frame k is given when
     it is due, k frame times after the first. `probe` is a block for the steps (`timed`, `counted`) that gets
     the engine. Returns what the conversation left (FIELDS), the milliseconds of every step (TIMES: `step`
     around the engine's step, `tick` inside the authors' session, then its four parts by CUDA events), and what
-    the probe noted."""
-    engine.start(seed) if deltas is None else engine.start(seed, deltas)
+    the probe noted. `deltas` and `start` are for the engine's `start`."""
+    engine.start(seed, **start) if deltas is None else engine.start(seed, deltas, **start)
     if "collect" in variant:
         (gc.enable if variant["collect"] else gc.disable)()
     record, steps, words = engine._session.rec, [], []

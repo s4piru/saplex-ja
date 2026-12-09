@@ -260,6 +260,10 @@ def main(action, args):
         from saplex.cloud import colocate
 
         colocate.main(**args)
+    elif action == "delegated":
+        from saplex.cloud import delegated
+
+        delegated.main(**args)
     else:
         answer(**args)
 

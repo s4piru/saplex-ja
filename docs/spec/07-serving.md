@@ -188,6 +188,9 @@ class StepOut:
     kind: str  # content | pause | ss | se | pend | none
 ```
 
+An engine may also have `rest(seconds)`: the relay calls it behind every step with the time that is left until
+the next frame is due, and the engine may use that time and no more (`paper_ja` gives it to its head).
+
 Adapters: `fake` (tests), `llm_jp_moshi` (baseline, M1b), `paper_ja` (offline since M2-07, served in M6: wraps the
 authors' engine with the Japanese profile). `start` must leave no state from the previous conversation (a test asserts it). What an engine
 does slowly once (a compilation, a lazy import, the first step of a kind), it does in `open` or `start`, before the
@@ -231,22 +234,67 @@ the end of the conversation. `start(seed, deltas)` runs a conversation on other 
 (the profile's), `"bare"` (without their LoRA) or the file of a checkpoint of the trainer; they are copied in place
 by the authors' `swap_deltas` (about 20 ms once read, 0.4 s the first time), the compiled graph stays.
 
-The head (`saplex.serve.engines.head`; measured in M7-A6, the relay does not call it yet) is the same thinker
-without its LoRA, behind the thinker's own offline ear, writing an answer to a user's turn. It has no weights of
-its own: `twin` is the thinker's tree again with the frozen layers in the place of the LoRA wrappers, and `Head`
-keeps a cache (2,048 tokens, the persona read once) and a compiled token step on it. `Head.answer(wave)` is a
-generator that names each slice before doing it: `mel` (the features, on the host), `hear` (one 8 s window of the
-ear), `read` (12 layers over the turn), `step` (one token); closing it stops the answer. Every answer starts
-behind the persona alone: no earlier turn or reply, unlike the runner of gate 1 (`saplex.eval.native`). An answer
-is cut to what the 2,048 slots hold behind the persona and the turn (about 13 tokens a second of turn), and a turn
-that does not fit (from about 150 s) gets none. `fill(job, kind, due, costs)` runs slices on the mouth's GPU
-thread between two steps and starts one only if its budget ends before the next step is due (`budgets`: 1.25
-times the 99th percentile measured, on turns of 5 s and 15 s). A slice that takes longer than its budget delays
-the next step by the excess, and a slice that raises ends the job: `fill` logs the error and returns None.
-Measured, not guaranteed by the rule: the mouth's outputs did not change, its step p99 stayed under 56 ms and no
-step started 3 ms late, and the head wrote 12 to 24 tokens/s; with the compiled step the head's ids can leave
-those of the library's `generate` (2 of 4 answers) (`docs/reports/M7-A6-co-location.md`,
-`docs/decisions/0100-the-head-in-slices-on-the-mouths-thread.md`).
+### The head
+
+The head (`saplex.serve.engines.head`, an engine built with `head=<persona>`; without it nothing below exists and
+the engine is as before) is the same thinker without its LoRA, behind the thinker's own offline ear, writing the
+answers that the mouth delegates. It has no weights of its own: `twin` is the thinker's tree again with the frozen
+layers in the place of the LoRA wrappers, and `Head` keeps a cache (2,048 tokens, the persona read once) and a
+compiled token step on it. Its work is cut into slices that a job names before doing each: `mel` (the features of
+one window, on the host), `hear` (one 8 s window of the ear), `read` and `part` (12 layers over a piece of
+prompt), `step` (one token). `fill(job, kind, due, costs)` runs slices on the mouth's GPU thread and starts one
+only if its budget ends before `due` (`budgets`: 1.25 times the 99th percentile measured). `Beside.warm`
+measures them once, at `open`, on 50 turns of noise, behind one pass over every length that the rest of a turn
+can have (a length that is new is slow once); they stay as they are, so a slice that is slow in a conversation
+delays the next step by the excess and does not keep its kind from starting again. A slice that raises ends the
+head for the conversation, logged; the mouth goes on.
+
+- **When the head works.** `PaperJaEngine.rest(seconds)`, which the relay calls behind every step, gives the head
+  the time until the next frame is due; `step` itself only tells it the frame and its level (`Beside.hear`).
+- **Hearing.** The ear attends inside windows of 8 s (100 frames), so a window that is whole is final: the head
+  hears it and reads it into its cache while the user speaks (`Head.listen`), never again. The rest of the turn
+  (under 8 s) is heard when a script is written, and again if the user goes on. A turn is capped at 4 windows
+  (`script.CAP`, 32 s, the quiet frames before the script is written included: 1 of a delegated turn, else 3): a
+  longer one gets no script, and its first 32 s stay in the cache as a turn.
+- **History.** The cache keeps the conversation in the layout of the native runner (`saplex.eval.native`): each
+  turn of the user and behind it the script that the head wrote for it, whole or as far as it got; a turn without
+  a script keeps its whole windows. When a new turn might not fit (`ROOM`, 512 slots), everything but the persona
+  is forgotten. When a conversation starts or ends, the slots behind the persona are zeroed and the last script
+  is dropped (`Head.clear`, on the GPU thread): nothing of a conversation stays in the head for the next one.
+- **The three tokens** (`saplex.serve.engines.script`, `docs/decisions/0101-the-script-as-text-between-two-frames.md`):
+  delegate `<tool_call>` 151657, script-start `<tool_response>` 151665, confirmed `</tool_response>` 151666. The
+  mouth emits delegate as a word piece of its channel: the content mask allows it where the turn may end, in a
+  conversation with a head alone (`Mask.asks`); the engine returns no token for it and tells the head. The mask
+  gets the row once the head is built (`Mask.delegate`, `PaperJaEngine._head`): until then the engine is the one
+  without a head to the last tensor on the device, which the mouth's sampled tokens depend on.
+- **The turn and the rule** (`script.advance`, `script.feed`, pure). A frame is loud above `MIC_PEAK`. The head
+  starts a script behind 3 quiet frames (`LIKELY`), or behind 1 if the mouth has delegated. A loud frame before
+  8 quiet ones (`END`) throws the script away: it was written from half a turn. Behind 8 quiet frames the turn
+  has ended, and a loud frame opens the next turn. The mouth is fed only if it has delegated, the script is of
+  the whole turn and the turn has ended: script-start, the tokens as they are written, and confirmed only behind
+  the last token of a whole script. A script that the next turn overtakes is never confirmed; the delegation
+  goes over to that turn. Behind 100 frames (`LATE`, 8 s: a whole script at a position every other frame) of
+  waiting the delegation is given up, and one made before anybody has spoken is dropped at once: there is no
+  turn to answer. The mouth is never held: with no script it goes on by itself.
+- **The feed.** A position of the script is text between two frames, as the prompt is read: the token's own
+  embedding through the mouth's layers into the mouth's cache, no user frame, nothing sampled, the talker not
+  stepped (`position`: a twin of the mouth's tree with the token's 8 routed experts and each LoRA merged into
+  its projection, 1.8 GB of weights that are made again when `start` swaps the trained parts, and a compiled
+  graph of its own; the mouth's own graph computes all 128 experts and each LoRA beside its layer, 31 ms a
+  position, the thinker's graph in `docs/reports/M7-A5-step.md`). As many positions are fed between two steps as
+  fit their budget. A script takes at most 42 positions (`MOST` 40 tokens and the two markers); the
+  conversation's frames are counted without them, and a script is not begun when the cache has no room for it:
+  the head is then off until the conversation ends.
+
+Measured (`docs/reports/M7-A6-co-location.md`, `docs/reports/M7-D1-head.md`), not guaranteed by the rule: without
+the head, and with a head that hears and writes but is never asked, the mouth leaves what it leaves alone; with
+scripts its step p99 stays under 57 ms, and the rare steps of 80 ms or more are as frequent without a head. A
+script's first token is fed 0.7 to 0.8 s behind the turn and CONFIRMED 0.12 s a token behind that (3.2 s at the
+median, 20 tokens) on the fastest of three containers, up to 18% later on the others (about 0.14 s a token, a
+median near 3.8 s): a frame holds two tokens of the head or one position (16 ms), not both. The table of the
+report is from before the last fix of the mask; only its 3 s row was run again behind it. The head adds 2 GB
+and 130 to 175 s to `open`. On a slower container (the mouth's step at 54 ms) a position is at the edge of what
+a frame leaves, and the head may feed nothing.
 
 ## Wire protocol v1 (browser <-> relay)
 

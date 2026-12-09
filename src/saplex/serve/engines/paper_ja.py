@@ -12,6 +12,8 @@ imports without them. Their code is not changed: `open` puts things of ours in t
 - The step: the tick of their session, the step of their runner and the state machine are ours, with the same
   outputs for less work of the host (`saplex.serve.engines.paper_step`); their codec and their talker step as
   they are.
+- The head, if the engine is given one: the thinker without its LoRA beside the mouth, which writes the answers
+  that the mouth delegates (`saplex.serve.engines.head`). Without one, nothing here is different.
 """
 
 import gc
@@ -24,7 +26,8 @@ from pathlib import Path
 import numpy as np
 
 from saplex.serve import recordings
-from saplex.serve.engines import paper_step
+from saplex.serve.engines import head as heads
+from saplex.serve.engines import paper_step, script
 from saplex.serve.engines.base import StepOut
 from saplex.serve.relay import MIC_PEAK
 from saplex.text import mask
@@ -66,18 +69,30 @@ class Mask:
             banned = torch.ones(rows, dtype=torch.bool)
             banned[ids + (list(pauses) if end in ids else [])] = False
             self._rows[tail] = banned.to(device)
+        self._end, self._asking = end, {}
         self.reset()
 
     on = True  # off for a comparison (`PaperJaEngine.tune`): then nothing is banned
+    asks = False  # set for a conversation with a head (`PaperJaEngine.start`)
 
     def reset(self):
         self._tail = b""
 
+    def delegate(self, row) -> None:
+        """The row `row`, a token without bytes with which the mouth asks its head for the answer, is allowed
+        where the turn may end, in a conversation that `asks` alone. For the engine once its head is built: until
+        then it is the engine without a head to the last tensor (one more on the device before the thinker is
+        compiled, and the mouth sampled other tokens: runs M7-D1/20261209T162705Z and 20261209T165915Z)."""
+        for tail, banned in self._rows.items():
+            if not banned[self._end]:
+                self._asking[tail] = banned.clone()
+                self._asking[tail][row] = False
+
     def banned(self):
-        return self._rows[self._tail]
+        return (self._asking if self.asks and self._tail in self._asking else self._rows)[self._tail]
 
     def push(self, token):
-        self._tail = mask.split(self._tail + self._tokens[token])[1]
+        self._tail = mask.split(self._tail + self._tokens.get(token, b""))[1]
 
 
 class Ear:
@@ -201,15 +216,19 @@ class PaperJaEngine:
     which `stereo.wav` has the user's channel as the encoder heard it, room tone included, on the left and the
     agent on the right, and with `frames.json`, the frame log (`watch`). Only a worker whose deployment is closed
     is given one (`saplex.serve.paper_worker`).
+    With `head`, the system message of the head, `beside` is the head beside the mouth
+    (`saplex.serve.engines.head.Beside`): the mouth may delegate (`script.DELEGATE`, which is no token of `step`),
+    the head hears every frame of the user, and `rest` gives it the time between two steps.
     """
 
     name = NAME
     frame_samples = 1920
 
-    def __init__(self, profile, base, tokens, device="cuda", watch=False, record=None):
+    def __init__(self, profile, base, tokens, device="cuda", watch=False, record=None, head=None):
         self.profile, self.base, self.tokens, self._device = Path(profile), base, tokens, device
         self.record = None  # set behind the conversation of `open`, which is not kept
         self._record = record
+        self._persona, self.beside, self._headed = head, None, False  # `_headed`: this conversation has the head
         self._session, self._seen = None, [] if watch else None
         self._deltas, self._sets = None, {}  # the trained parts of the thinker that are in place; those read so far
 
@@ -232,7 +251,14 @@ class PaperJaEngine:
         for _ in range(DRY):
             self.step(np.zeros(self.frame_samples, np.float32))
         self._finish("open")
+        if self._persona is not None:
+            self._engine.run(self._head)
         self.record = self._record
+
+    def _head(self):
+        """The head beside the open mouth, which may delegate from now on; on the thread of the GPU."""
+        self.beside, self._merge = heads.beside(self, self._persona)
+        self._engine.thinker.content.delegate(script.DELEGATE)
 
     def _talker(self, ckpt, config, **_):
         """Our talker in the place of the authors' loader: the candidate that `config` names, built from the files
@@ -260,6 +286,9 @@ class PaperJaEngine:
         records writes its files here, and the frame log goes beside them."""
         gc.enable()
         session, self._session = self._session, None
+        if self._headed:
+            self._engine.run(self.beside.start, 0)  # no frame of the user waits for the head behind a conversation
+            self._headed = False
         if session is None:
             return None
         meta = self._engine.run(session.finalize, reason)
@@ -304,9 +333,13 @@ class PaperJaEngine:
             self._sets[BARE] = {key: torch.zeros_like(part) if key.startswith("lora.") else part for key, part in parts}
         self._engine.thinker.eng.swap_deltas(self._sets[deltas])
         self._deltas = deltas
+        if self.beside is not None:
+            self._merge()  # the positions of text of the head have the LoRA in their weights
 
-    def start(self, seed: int, deltas=None) -> None:
+    def start(self, seed: int, deltas=None, head=True) -> None:
         """A new conversation: the authors' engine prefills the prompt again and resets both models and the codec.
+        An engine with a head holds it with the head unless `head` is False: then the mouth cannot delegate and
+        is fed nothing, as in an engine without one.
 
         `deltas` are the trained parts of the thinker that it runs on: None, those of the profile; BARE, those
         without their LoRA, the attention of the base model; or the file of another checkpoint of the trainer, with
@@ -320,6 +353,12 @@ class PaperJaEngine:
         new = self._engine.new_session
         self._session = self._engine.run(new, NAME, seed, record=kept is not None, rec_dir=kept)
         self._open, self.frames = b"", []
+        if self.beside is not None:
+            thinker = self._engine.thinker
+            self._headed = thinker.content.asks = bool(head)
+            # The cache of the thinker has room for the prompt, the frames of the conversation and two spare.
+            room = thinker.p.max_cache_len - thinker.prompt_len - 2 - self._session.cap_frames
+            self._engine.run(self.beside.start, room)
         if self._seen is not None:
             del self._seen[:]
         gc.disable()
@@ -331,12 +370,21 @@ class PaperJaEngine:
         session, thinker = self._session, self._engine.thinker
         ear = thinker.ear
         ear.loud, ear.due = bool(np.abs(pcm).max() > MIC_PEAK), False
+        if self._headed:
+            self.beside.hear(pcm, ear.loud)
         out = self._engine.run(*(paper_step.tick, session) if "tick" in thinker.ours else (session.tick,), pcm)
         if self._seen is not None:
             seen = self._seen or [True, None, None, None, None, None]
             self.frames.append([out.kind, out.sampled, *seen, int(ear.due)])
         token = out.fed if out.kind == "content" else None
+        if self._headed and token == script.DELEGATE:
+            self.beside.asked, token = True, None
         return StepOut(pcm=out.pcm.astype(np.float32) / 32768, token=token, kind=KINDS.get(out.kind, out.kind))
+
+    def rest(self, seconds: float) -> None:
+        """The next step is due in `seconds`: until then the head works, on the thread of the GPU."""
+        if self._headed and (self.beside.jobs or self.beside.turn.asked):
+            self._engine.run(self.beside.work, time.perf_counter() + seconds)
 
     def token_text(self, token: int) -> str:
         """The characters that a token of `step` completes, for display. A token may end inside a character, whose
@@ -365,13 +413,13 @@ class PaperJaEngine:
         torch.cuda.empty_cache()
 
 
-def served(profile, watch=False, record=None):
+def served(profile, watch=False, record=None, head=None):
     """The engine of `profile` on the pinned models of the model volume, not yet open, with its frame log if
-    `watch`, and with the folder `record` for its conversations."""
+    `watch`, with the folder `record` for its conversations, and with a head of the system message `head`."""
     from saplex.cloud import japanese, volume
 
     base = {"moshi": volume.snapshot(MOSHI) / "model.safetensors", "qwen": volume.snapshot(QWEN[0]) / QWEN[1]}
-    return PaperJaEngine(profile, base, japanese.vocabulary(), watch=watch, record=record)
+    return PaperJaEngine(profile, base, japanese.vocabulary(), watch=watch, record=record, head=head)
 
 
 def pack(folder, thinker, talker, prefix, prompt, config, canon) -> dict:
