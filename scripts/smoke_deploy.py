@@ -15,6 +15,9 @@ A session that ends without `closed` is named by its close code: 1006 is how a s
 
 Both say how long after the end of a frame of the tone its answer came: the time of the way there and back.
 
+`worker` and `refused` count the containers of the app `saplex-demo`: for a deployment under another name, set
+SAPLEX_APP as its `modal deploy` had it, or a container that starts there is not seen.
+
 A line begins with `ok` or `FAIL`, and the status of the command is 1 if any check failed. No secret, ticket or
 session ID is printed. The packages of the extra `serve` are needed.
 """
@@ -35,7 +38,7 @@ import numpy as np
 from saplex.serve import gateway, store
 from saplex.serve.protocol import MIC, MIC_SAMPLES, SAMPLE_RATE, VERSION, pack_audio, pack_control, unpack_audio
 
-APP = "saplex-demo"
+APP = os.environ.get("SAPLEX_APP", "saplex-demo")  # the app whose containers are counted
 WORKER_S = 4.0  # the conversation with the worker
 QUIET_S = 20  # between the refused requests and the second look at the containers
 START_S = 600  # a worker or a session that is not ready by then has failed
@@ -329,7 +332,7 @@ def visit(
 
         socket = dial(url.replace("http", "ws", 1) + "/ws", {"Origin": origin})
         try:
-            hello = pack_control("hello", v=VERSION, ticket=session["ticket"])
+            hello = pack_control("hello", v=VERSION, ticket=session["ticket"], head=False)
             found = summary(converse(socket, hello, seconds, hold))
         finally:
             socket.close()

@@ -3,9 +3,10 @@
 
     modal deploy -m saplex.serve.cloud_app                               the fake engine, admission closed
     SAPLEX_ENGINE=llm_jp_moshi modal deploy -m saplex.serve.cloud_app    the baseline on its GPU
-    SAPLEX_WORKER_REGION=us-east modal deploy -m saplex.serve.cloud_app  the worker pinned beside the gateway
+    SAPLEX_WORKER_REGION=us modal deploy -m saplex.serve.cloud_app       the worker anywhere in the US, not beside
     SAPLEX_ENGINE=paper_ja SAPLEX_RECORD=1 modal deploy -m saplex.serve.cloud_app
                                                                          closed, and the worker keeps its conversations
+    SAPLEX_APP=saplex-load modal deploy -m saplex.serve.cloud_app       an app of its own, beside that of the demo
 
 Deploying makes the gateway reachable from the internet: it is the owner's step. The workspace and the environment
 are those of the Modal profile of the command; the settings are read from its environment and travel into the
@@ -34,7 +35,7 @@ from saplex.serve.engines.llm_jp_moshi import LlmJpMoshiEngine
 from saplex.serve.protocol import MAX_CONTROL_BYTES
 from saplex.serve.worker import worker_app
 
-APP = "saplex-demo"
+APP = os.environ.get("SAPLEX_APP", "saplex-demo")  # a test deploys under a name of its own
 SECRET = "saplex-demo"  # the Modal Secret with the keys `saplex.serve.gateway.SECRETS`
 MODEL = "llm-jp/llm-jp-moshi-v1"
 LOCKS = "/root/locks"  # where the images hold the directory `locks` of the repository
@@ -60,7 +61,7 @@ VOLUMES = ((volume.MOUNT, volume.NAME), (volume.RUNS_MOUNT, volume.RUNS))[: bool
 # Region of the containers of a server -> what pinning them there multiplies every price by
 # (modal.com/docs/guide/region-selection, read on 2026-12-07: a broad region 1.15, a narrow one 1.75). Empty pins
 # nothing. The gateway is by default in the narrow region through which the provider routes a server and where the
-# store of the ledger is; the worker, whose GPU is what costs, in the broad region around it.
+# store of the ledger is, and the worker beside it: every packet of a conversation takes the way between them.
 BROAD, NARROW = Fraction("1.15"), Fraction("1.75")
 REGIONS = {"": Fraction(1), "us": BROAD, "eu": BROAD, "ap": BROAD} | dict.fromkeys(
     ("us-east", "us-central", "us-south", "us-west", "eu-west", "eu-north", "eu-south")
@@ -68,11 +69,17 @@ REGIONS = {"": Fraction(1), "us": BROAD, "eu": BROAD, "ap": BROAD} | dict.fromke
     NARROW,
 )
 GATEWAY_REGION = os.environ.get("SAPLEX_GATEWAY_REGION", "us-east")
-WORKER_REGION = os.environ.get("SAPLEX_WORKER_REGION", "us")
+WORKER_REGION = os.environ.get("SAPLEX_WORKER_REGION", GATEWAY_REGION)
 # A region that is not in the table has no known price: the deployment stops here.
 GATEWAY_TIMES, WORKER_TIMES = REGIONS[GATEWAY_REGION], REGIONS[WORKER_REGION]
+# Two pinned regions of which neither lies within the other keep the worker away from the gateway: it stops here too.
+# Empty is no pin, which the code cannot judge.
+WIDE, NARROWER = sorted((GATEWAY_REGION, WORKER_REGION), key=len)
+if WIDE and not f"{NARROWER}-".startswith(f"{WIDE}-"):
+    raise ValueError(f"the worker in {WORKER_REGION} is never beside the gateway in {GATEWAY_REGION}")
 SETTINGS = {name: os.environ.get(name, unset) for name, unset in gateway.SETTINGS.items()}
-SETTINGS |= {"SAPLEX_ENGINE": ENGINE, "SAPLEX_GATEWAY_REGION": GATEWAY_REGION, "SAPLEX_WORKER_REGION": WORKER_REGION}
+SETTINGS |= {"SAPLEX_APP": APP, "SAPLEX_ENGINE": ENGINE}
+SETTINGS |= {"SAPLEX_GATEWAY_REGION": GATEWAY_REGION, "SAPLEX_WORKER_REGION": WORKER_REGION}
 # Limit: a public visitor is never recorded. A deployment that records and is open stops here.
 RECORD = gateway.recording(SETTINGS) and ENGINE == "paper_ja"
 
@@ -87,8 +94,9 @@ checkout = Path(__file__).resolve().parents[3]  # of the command that deploys; a
 if ENGINE == "paper_ja":
     # The image of scripts/run_paper.py, layer for layer: the authors' checkout at the commit of the code lock and
     # their environment, which has the server too. Then numpy, which this module imports in the Python of the
-    # container, and the profile, where `PROFILE` is in a container. `worker_built` are the layers that are built:
-    # `scripts/check_live.py` puts a browser on them, below the files of the checkout.
+    # container, the profile, where `PROFILE` is in a container, and the persona, the head's system message.
+    # `worker_built` are the layers that are built: `scripts/check_live.py` puts a browser on them, below the files
+    # of the checkout.
     worker_built = (
         slim.apt_install("git", "ffmpeg")
         .pip_install("uv==0.13.12")
@@ -101,6 +109,7 @@ if ENGINE == "paper_ja":
         .uv_pip_install(NUMPY)
     )
     worker_image = worker_built.add_local_dir(checkout / "configs" / "serve", str(Path(PROFILE).parent))
+    worker_image = worker_image.add_local_file(checkout / "configs" / "persona_ja.txt", "/configs/persona_ja.txt")
 worker_image, gateway_image = (
     image.add_local_python_source("saplex").add_local_dir(checkout / "locks", LOCKS)
     for image in (worker_image, gateway_image)

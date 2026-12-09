@@ -189,7 +189,9 @@ class StepOut:
 ```
 
 An engine may also have `rest(seconds)`: the relay calls it behind every step with the time that is left until
-the next frame is due, and the engine may use that time and no more (`paper_ja` gives it to its head).
+the next frame is due, and the engine may use that time and no more (`paper_ja` gives it to its head). An engine
+whose `head_pack` is not None offers the visitor its head, and the relay starts it `start(seed, head=...)` (see
+"The head's switch").
 
 Adapters: `fake` (tests), `llm_jp_moshi` (baseline, M1b), `paper_ja` (offline since M2-07, served in M6: wraps the
 authors' engine with the Japanese profile). `start` must leave no state from the previous conversation (a test asserts it). What an engine
@@ -330,13 +332,34 @@ report is of the code of M7-B10 (0.136 s a token on its container). The head add
 and 130 to 175 s to `open`. On a slower container (the mouth's step at 54 ms) a position is at the edge of what
 a frame leaves, and the head may feed nothing.
 
-## Wire protocol v1 (browser <-> relay)
+### The head's switch
 
-- Binary audio: 16-byte little-endian header `<BBHIQ` = `version=1, kind (1 mic, 2 agent), flags=0, seq,
+The visitor chooses the head on or off before a conversation, in `hello` (`head`), and the choice holds for the
+whole conversation: a later `hello` is a message without a place and closes the session with `protocol`. The
+worker of the paper engine offers the choice only with a head pack (`SAPLEX_HEAD`, the file of the thinker with
+the head LoRA): `paper_worker` then opens the engine with its head (the persona of `configs/persona_ja.txt`) and
+sets `head_pack`; `open` reads the pack and swaps it in and back, so one that is missing, of the other ear or of
+another LoRA stops the worker at its start, and no conversation waits for the file. **On** is `start(seed, head=True)`: the head pack's trained parts over the base weights (swapped
+in place as other `deltas` are) and the head beside the mouth. **Off** is `start(seed, head=False)`: the profile's
+thinker, the start pack, alone, with the delegate token banned and the head fed nothing: the mouth of stage C, to
+the token (`tests/serve/test_paper_engine.py`). A swap that fails after its first copy leaves no set marked as in
+place: the next `start` copies its own whole. An engine without a head pack offers no choice: the relay starts it
+as ever for `head: false`, and closes a `hello` with `head: true` with `protocol` before any start, with an error
+in the log: the page offers what the worker lacks (`HEAD` of `app.js` is true and `SAPLEX_HEAD` is empty). The page
+shows the choice only where `HEAD` says that the server offers it. The line `conversation` of the log says
+`the head on` or `the head off`.
+
+## Wire protocol v2 (browser <-> relay)
+
+Version 2 adds the choice of the head to `hello`. A client of version 1 is refused as any other version is: its
+`hello` closes the session with `protocol`, and the page of that version tells the visitor that the connection
+failed.
+
+- Binary audio: 16-byte little-endian header `<BBHIQ` = `version=2, kind (1 mic, 2 agent), flags=0, seq,
   first_sample`, then mono PCM16LE at 24 kHz. Uplink packets carry 480 samples (20 ms).
-- JSON control: client `hello{v, ticket}`, `end`; server `ready{engine, revision, frame_samples, deadline}`,
+- JSON control: client `hello{v, ticket, head}`, `end`; server `ready{engine, revision, frame_samples, deadline}`,
   `token{frame, id, kind, text}`, `closed{reason}`.
-- The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 1 s old,
+- The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 1.5 s old,
   at the deadline, after 45 s without user speech, and on any engine error. It never replays late input fast;
   late silence it leaves out.
 - The End button stops local playback and capture immediately, without waiting for the model.
@@ -353,12 +376,12 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
   the wire as the integer nearest to `32768 * x`, limited to -32768..32767; a sample `s` of the wire is
   `s / 32768` for the engine.
 - **Control.** One JSON object: `type` names the message and the other keys are its fields, for example
-  `{"type": "hello", "v": 1, "ticket": "..."}`. The relay refuses a message of a client with a key missing or a
+  `{"type": "hello", "v": 2, "ticket": "...", "head": false}`. The relay refuses a message of a client with a key missing or a
   key too many.
 
   | Message | Fields |
   |---|---|
-  | `hello` | `v`: 1, the version of the protocol. `ticket`: the string that admission issued; it travels here, never in the URL |
+  | `hello` | `v`: 2, the version of the protocol. `ticket`: the string that admission issued; it travels here, never in the URL. `head`: true or false, the visitor's choice of the head for the whole conversation ("The head's switch") |
   | `end` | none |
   | `ready` | `engine`, `revision`: the name of the engine and the revision of its weights. `frame_samples`: of the engine. `deadline`: seconds from this message until the relay ends the session |
   | `token` | `frame`: the `seq` of the agent packet of the same step, which is sent just before. `id`, `kind`: `token` and `kind` of that step. `text`: the token as text, for display |
@@ -374,7 +397,8 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 2. **Hello.** The first message is `hello`, within 10 s of the handshake.
 3. **Ticket.** The relay redeems the ticket, which takes it out of use, and checks that the lease of the ticket
    still holds the slot: its epoch is the epoch of the slot. The seconds of the session count from here.
-4. **Start.** `engine.start(seed)` with the epoch of the lease as the seed, then `ready`.
+4. **Start.** `engine.start(seed)` with the epoch of the lease as the seed (`start(seed, head=...)` for an engine
+   that offers the head), then `ready`.
 5. **Conversation.** The browser sends mic packets from the moment it has `ready`, each one when its 20 ms are
    captured. Audio that was captured earlier and is sent in one go arrives late by its length (see Pacing). For
    every frame that the engine reads, the relay sends one agent packet and, if the step gave a token, one `token`.
@@ -387,8 +411,8 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 | `deadline` | the seconds of the session are over (the cap of 180 s) |
 | `silence` | 45 s have passed since the last mic packet with a sample beyond ±256, which is 1/128 of full scale or about -42 dBFS (since step 3 if there was none) |
 | `sequence` | a mic packet does not carry the next `seq` and the next `first_sample`: a gap or a duplicate |
-| `stale` | input is still unread 1 s after it was due (see Pacing) |
-| `protocol` | a message has no place: a first message other than `hello` of version 1, or later anything but a mic packet of 480 samples and `end` |
+| `stale` | input is still unread 1.5 s after it was due (see Pacing) |
+| `protocol` | a message has no place: a first message other than `hello` of version 2, or later anything but a mic packet of 480 samples and `end` (a second `hello` too: no switch of the head in mid-conversation), or a `hello` with `head: true` for an engine without a head pack |
 | `ticket` | no message came within the 10 s of step 2, the ticket is unknown, expired or used, or its lease has lost the slot |
 | `engine` | `start` or `step` of the engine raised, or the worker was not reached or went without a reason ("Worker link") |
 
@@ -396,11 +420,13 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 
 The mic stream is the clock of the session: sample `n` is due at `origin + n / 24000`, where `origin` is the
 smallest `arrival - first_sample / 24000` over the packets received so far (the packet that travelled fastest
-sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pacing.md` and, for the slack of 1 s
-and the silence that is left out, in `docs/decisions/0064-a-second-of-slack-and-quiet-speech.md`.
+sets it). The reasons and the consequences are in `docs/decisions/0006-relay-pacing.md` and, for the slack and the
+silence that is left out, in `docs/decisions/0064-a-second-of-slack-and-quiet-speech.md` and
+`docs/decisions/0113-stale-after-one-and-a-half-seconds.md`.
 
-- **Stale input.** The relay closes when the oldest sample that the engine has not read was due 1 s ago (0.4 s
-  until decision 0064: one lost packet between Japan and the gateway holds the stream back for about 0.25 s). The
+- **Stale input.** The relay closes when the oldest sample that the engine has not read was due 1.5 s ago (0.4 s
+  until decision 0064: one lost packet between Japan and the gateway holds the stream back for about 0.25 s; 1 s
+  until decision 0113: an uplink gap of 0.93 s in the load test of M6-03 was within 10 ms of that limit). The
   delay counts wherever it arises: in the network, in a queue of the server, in an engine slower than real time.
   Time that the browser itself loses counts too: a capture that stalls, or a clock that runs slow (0.1 % is
   180 ms in 180 s).
@@ -409,15 +435,15 @@ and the silence that is left out, in `docs/decisions/0064-a-second-of-slack-and-
   take longer than a frame time, from the moment these are over: lost time is not made up by reading faster.
 - **Late silence is left out.** While a frame and 0.3 s wait unread and neither they nor the frame before them
   hold a mic packet with speech (the level of `silence`), the oldest frame of them is not read; the frames beside
-  speech are always read. Input that came up to 1 s late is so read about 0.3 s late again once the user pauses,
+  speech are always read. Input that came up to 1.5 s late is so read about 0.3 s late again once the user pauses,
   and the pause is that much shorter for the engine. The 0.3 s are kept on purpose: they carry the steps, and
   with them the audio of the agent, over the next hiccup of that size; a longer one makes a step wait. A step
   that is due first takes what has already arrived, so this also holds behind an engine whose steps take a frame
-  time or more. Input faster than real time is not late: once `origin` lies more than 1 s before the session,
+  time or more. Input faster than real time is not late: once `origin` lies more than 1.5 s before the session,
   nothing is left out and the input is stale as below. The packets and the tokens of the agent count the frames
   stepped, so its audio has no gap.
-- **Bounded buffer.** Unread input waits in a ring of 1 s and one packet (24 480 samples). A browser that sends
-  faster than real time moves `origin` back, so its input is stale as soon as more than 1 s is unread.
+- **Bounded buffer.** Unread input waits in a ring of 1.5 s and one packet (36 480 samples). A browser that sends
+  faster than real time moves `origin` back, so its input is stale as soon as more than 1.5 s are unread.
 - **Where the clock is read.** In a deployment the conversation is paced in the worker ("Worker link"), and
   `arrival` is the arrival there. The time of the way from the gateway to the worker delays every packet alike, so
   it is not counted: a session over a slow way runs late by the way there and back and is not stale. What varies
@@ -456,6 +482,10 @@ check, and not before the visitor presses start (see "Bot check" below).
   does a relay that has not closed the session 3 s after the deadline of `ready`: the page keeps that time itself, so
   that the microphone does not stay open when the relay hangs.
 - **A hidden tab** ends nothing: the page goes on asking, sending and playing.
+- **The head.** Where `HEAD` of `app.js` (next to `SERVER`) is true, the server offers the head ("The head's
+  switch") and the page shows a check box for it before the start button, off until the visitor turns it on, with
+  a notice. The start button disables it, and `hello` says what it was then. While `HEAD` is false, as in the
+  repository, the page shows no choice and every `hello` says `head: false`.
 - **Bot check.** The bot check of a deployment is Turnstile of Cloudflare, and `bot` of the POST is the token of its
   widget. `SITE_KEY` of `app.js`, next to `SERVER`, is the site key of the widget that the owner makes for the host
   name of the page. When the visitor presses start, the page adds the script
@@ -520,6 +550,7 @@ class Grant:
     lease: str  # id of the lease, handed back to `ended`
     epoch: int  # epoch of the slot when the lease claimed it
     seconds: float  # the session ends this long after the ticket was redeemed
+    head: bool = False  # the visitor chose the head in `hello`, for the whole conversation
 
 
 def relay_app(
@@ -545,7 +576,9 @@ def relay_app(
 - The relay calls, in this order: `redeem(ticket)`, `slot_epoch()`, `converse(grant, began, receive, send)`,
   `ended(lease, reason, seconds)`. Only then does it tell the browser.
 - `conversation(engine, revision, token_text)` returns the `converse` of an engine of the same process, which the
-  caller opens and closes: `engine.start(grant.epoch)`, `ready`, `engine.step` once per frame, with the pacing
+  caller opens and closes: `engine.start(grant.epoch)` (with `head=grant.head` if the engine offers the head; if it does not and the grant
+  has the head, `protocol` and no start),
+  `ready`, `engine.step` once per frame, with the pacing
   above. `revision` is the revision of the weights, shown on the page next to `engine.name`, and `token_text`
   gives the text of a token for display. The worker of a deployment runs it, and the gateway passes
   `saplex.serve.gateway.forward` to `relay_app` (see "Worker link"). When a conversation ends, it calls
@@ -553,7 +586,7 @@ def relay_app(
   closed, and nothing else: no audio, no text, no token. The lines are the times of the engine's steps; `turns`,
   the turns of the user (stretches of speech of 0.5 s or more above -42 dBFS), which of them the agent answered
   before the next one (1 or 0, in their order), the audible delay of the answers, the counts of SS and SE and the
-  level of the room tone; and how the mic packets came.
+  level of the room tone; and how the mic packets came, with whether the head ran (`the head on` or `off`).
 - `ended` is called exactly once for every grant whose epoch is the epoch of the slot, whatever ends the session.
   `reason` is a reason of `closed`, or `disconnect` (the browser went away) or `error` (the relay itself failed;
   the exception goes on to the server), and `seconds` counts from the redemption. A grant with another epoch
@@ -581,9 +614,9 @@ One WebSocket connection is one conversation.
 
 | Direction | Message | Meaning |
 |---|---|---|
-| gateway to worker | text `{"epoch": n, "seconds": s}`, once, first | what the ticket grants: the seed of `engine.start`, and the seconds of the session that are left |
-| gateway to worker | every message of the browser, as it came | wire protocol v1: mic packets and `end` |
-| worker to gateway | every message for the browser | wire protocol v1: `ready`, agent packets, `token`, and `closed` last |
+| gateway to worker | text `{"epoch": n, "seconds": s, "head": h}`, once, first | what the ticket grants: the seed of `engine.start`, the seconds of the session that are left, and the visitor's choice of the head (missing: off) |
+| gateway to worker | every message of the browser, as it came | wire protocol v2: mic packets and `end` |
+| worker to gateway | every message for the browser | wire protocol v2: `ready`, agent packets, `token`, and `closed` last |
 
 - **Two pumps.** The gateway opens the connection when a ticket is redeemed, says what it grants, and then passes
   messages on in both directions, each as it comes: no direction waits for the other, and nothing is awaited per
@@ -610,9 +643,9 @@ One WebSocket connection is one conversation.
 - **Log.** Neither end logs or keeps a frame. Each writes when a conversation ends, numbers and the reason only.
   The worker, in a line of its own: the steps, what the engine took for one at the median, at p90, p95 and p99
   (nearest rank), the longest step and its frame, and the time beyond a frame time summed over the steps that
-  took longer. In its second line: the seconds, the mic packets, the largest gap between two of them and when, how much
+  took longer. In its second line: the seconds, whether the head ran, the mic packets, the largest gap between two of them and when, how much
   later than the earliest a packet came at most (on the clock of `stale`, which ends a session once that and the
-  up to 0.06 s of packets short of a frame reach 1 s: about 940 ms is the limit), the frames stepped and the late
+  up to 0.06 s of packets short of a frame reach 1.5 s: about 1440 ms is the limit), the frames stepped and the late
   frames of silence left out. The
   gateway: the seconds, the messages of the browser and of the worker with the largest gap between two of each and when,
   and the requests sent and answered. Besides that the gateway logs the class of an error of the connection.
@@ -710,9 +743,10 @@ that sets nothing runs the fake engine and admits nobody.
 
 | Setting | Unset | Meaning |
 |---|---|---|
+| `SAPLEX_APP` | `saplex-demo` | the name of the app: a test deploys under one of its own, and its gateway asks for the worker of that app; `scripts/smoke_deploy.py` counts the containers of the app it names |
 | `SAPLEX_ENGINE` | `fake` | the engine of the worker: `fake`, or `llm_jp_moshi` for the baseline |
 | `SAPLEX_GATEWAY_REGION` | `us-east` | the region of the container of the gateway: where the provider routes a server and where the store is. Empty pins none |
-| `SAPLEX_WORKER_REGION` | `us` | the region of the container of the worker; `us-east` puts it beside the gateway. Empty pins none |
+| `SAPLEX_WORKER_REGION` | that of the gateway | the region of the container of the worker: beside the gateway unless set; `us` lets it be anywhere in the US. Empty pins none. A pinned region of which neither it nor that of the gateway lies within the other deploys nothing |
 | `SAPLEX_OPEN` | `0` | the kill switch: admission is open only while this is `1` |
 | `SAPLEX_HOURS` | empty | the opening hours in Japan time, as `19:00-23:00` (from the first minute until just before the second, over midnight if the first is the later one); empty is the whole day |
 | `SAPLEX_ORIGINS` | empty | the origins of the page that may call the gateway, separated by commas; empty lets nobody in |
@@ -721,6 +755,7 @@ that sets nothing runs the fake engine and admits nobody.
 | `SAPLEX_MONTH_CENTS` | empty | for a test of the caps: the cap of a month in cents; empty is 10000 |
 | `SAPLEX_VISITOR_SESSIONS` | empty | for a load test: the sessions of one visitor a day; empty is 2 |
 | `SAPLEX_RECORD` | `0` | `1`: the worker of the paper engine keeps its conversations ("Debug recording"); refused together with `SAPLEX_OPEN=1` |
+| `SAPLEX_HEAD` | empty | the head pack: the file of the thinker with the head LoRA on the volume of the runs. The worker of the paper engine then has the head and offers the visitor the choice ("The head's switch"); empty offers none |
 
 A secret is read by its name from the secret store of the provider (the Modal Secret `saplex-demo`), and its value
 is never logged or printed. The gateway does not start with a secret that is empty, with a proxy token that has
@@ -757,8 +792,8 @@ a day. `python scripts/fetch_recording.py` lists the folders and fetches one; it
   20 s for the end of the container, rounded up to a cent. The price is `saplex.locks.usd_per_second` of
   `locks/prices.json` times what the region of the worker costs ("Cost model"). A lease lasts the start of the
   worker, 60 s and 180 s, and the cap of a day is an hour of the host. The baseline on its host (1.31 USD an hour
-  at the list price, 1.50 in the region `us`, 180 s for the start): a lease of 420 s reserves 26 cents, and a day
-  has 151.
+  at the list price, 2.29 in the region `us-east`, 180 s for the start): a lease of 420 s reserves 40 cents, and a
+  day has 229.
 - **`warm`.** A GET to the worker with the proxy token, 2 s at most. 200 is ready. While the worker has no
   container the proxy answers 503, and that request has asked for one.
 - **Bot check.** Turnstile: the token goes to its `siteverify` with the secret key, and nothing of the visitor
@@ -787,7 +822,9 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   and no lease reserves those GPU seconds. Its 180 s are kept open by the requests of "Worker link".
 - **Regions.** A region is a name of the provider's table (`cloud_app.REGIONS`, with the factor that it puts on
   every price: 1.15 for a broad region as `us`, 1.75 for a narrow one as `us-east`); a deployment with any other
-  name stops before it deploys. Each container prints the region and the cloud in which it runs when it starts.
+  name stops before it deploys, and so does one that pins the worker and the gateway to two regions of which
+  neither lies within the other (`us-east` and `us-west`, `us` and `eu`). The worker is beside the gateway by
+  default: every packet of a conversation takes the way between them (plan v2, C5). Each container prints the region and the cloud in which it runs when it starts.
 
 - **Start of the worker.** It verifies the files of its model against `locks/models.json`
   (`saplex.cloud.volume.drift`), opens the engine, and listens only then: a 200 says that the engine is ready. It
@@ -829,7 +866,7 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 | Layer | Mechanism | Default |
 |---|---|---|
 | 1 | Provider workspace budget, separate workspaces for demo and training | $120 a month for the demo |
-| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents at the price of the region of the worker: 151 for the baseline in `us`) |
+| 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents at the price of the region of the worker: 229 for the baseline in `us-east`) |
 | 3 | One GPU container; one conversation enforced by the slot and the engine | 1 |
 | 4 | Session | 180 s cap, 45 s without speech, GPU stops after 180 s idle |
 | 5 | Visitor | 2 sessions per visitor hash per day, bot check, Origin check, single-use ticket |
@@ -865,8 +902,8 @@ worker, so a day stays 60 GPU-minutes (`docs/decisions/0062-regions-and-servers-
 | Baseline worker (A10) in | Factor | P ($/h) | A lease of 420 s reserves | A day at most | Isolated visit |
 |---|---|---|---|---|---|
 | no region (`SAPLEX_WORKER_REGION=`) | 1.0 | 1.31 | 23 cents | 131 cents | $0.17 |
-| `us`, the default | 1.15 | 1.50 | 26 cents | 151 cents | $0.20 |
-| `us-east`, beside the gateway | 1.75 | 2.29 | 40 cents | 229 cents | $0.31 |
+| `us` | 1.15 | 1.50 | 26 cents | 151 cents | $0.20 |
+| `us-east`, beside the gateway, the default | 1.75 | 2.29 | 40 cents | 229 cents | $0.31 |
 
 `scripts/reconcile_billing.py` sets the leases of the store beside the provider's report, per UTC day. The ledger
 matches the bill when every lease is settled and the leases were billed at least what the provider billed for the

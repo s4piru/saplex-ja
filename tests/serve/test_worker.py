@@ -18,6 +18,7 @@ from test_relay import (
     FRAME,
     PACKET,
     Browser,
+    Headed,
     Scripted,
     Spy,
     audio,
@@ -153,6 +154,17 @@ async def test_the_worker_holds_the_conversation_that_the_gateway_grants():
     assert np.array_equal(np.concatenate([packet[3] for packet in audio(events)]), np.rint(answer * 32768))
 
 
+@pytest.mark.parametrize(("granted", "chosen"), [({"head": True}, True), ({"head": False}, False), ({}, False)])
+@fake_clock
+async def test_the_head_comes_with_the_grant_and_a_grant_without_it_is_head_off(granted, chosen):
+    engine = Headed()
+    peer = Peer(worker_app(engine, "r1", str))
+    peer.text(json.dumps({"epoch": 7, "seconds": 60.0} | granted))
+    await peer.speak(mic(True))
+    peer.text(pack_control("end"))
+    assert told(await peer.closed())[-1] == {"type": "closed", "reason": "end"} and engine.chosen == [chosen]
+
+
 @fake_clock
 async def test_a_token_of_the_engine_goes_out_with_its_text():
     peer = Peer(worker_app(Talker(), "r1", "<{}>".format))
@@ -166,7 +178,7 @@ async def test_a_token_of_the_engine_goes_out_with_its_text():
 
 async def stalls(peer):
     await peer.speak(mic(True)[: 2 * PACKET])
-    await asyncio.sleep(0.95)  # the fourth packet of the frame would arrive at 1.01
+    await asyncio.sleep(1.45)  # the fourth packet of the frame would arrive at 1.51
     await peer.speak(mic(True)[2 * PACKET :])
 
 
@@ -185,7 +197,7 @@ async def skips_a_packet(peer):
 @pytest.mark.parametrize(
     ("does", "reason", "closes_at"),
     [
-        (stalls, "stale", 1.0),
+        (stalls, "stale", 1.5),
         (stays_quiet, "silence", 45.0),
         (sends_a_long_packet, "protocol", 0.0),
         (skips_a_packet, "sequence", 0.0),

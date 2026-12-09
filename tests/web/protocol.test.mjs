@@ -1,4 +1,4 @@
-/** Tests of wire protocol v1 on the side of the browser (web/site/protocol.js), against the vectors that the relay
+/** Tests of wire protocol v2 on the side of the browser (web/site/protocol.js), against the vectors that the relay
  * is tested with (tests/serve/test_protocol.py). */
 
 import assert from "node:assert/strict";
@@ -49,8 +49,10 @@ for (const vector of VECTORS.malformed_audio) {
 }
 
 test("the control messages of a client are those of the shared vectors, key for key", () => {
-  const [helloVector, endVector] = VECTORS.client_control;
-  assert.deepEqual(JSON.parse(hello(helloVector.ticket)), helloVector);
+  const [on, off, endVector] = VECTORS.client_control;
+  assert.deepEqual(JSON.parse(hello(on.ticket, true)), on);
+  assert.deepEqual(JSON.parse(hello(off.ticket, false)), off);
+  assert.deepEqual(JSON.parse(hello(off.ticket)), off); // a page that offers no choice says no head
   assert.deepEqual(JSON.parse(END), endVector);
-  assert.equal(VECTORS.client_control.length, 2);
+  assert.equal(VECTORS.client_control.length, 3);
 });
