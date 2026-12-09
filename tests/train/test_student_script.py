@@ -368,6 +368,50 @@ def test_hear_keeps_every_row_of_a_set_and_pairs_the_streams_with_the_clips_alon
         script.heard_sets("model", "tok", {}, ["facts-a"], out, later)
 
 
+def test_hear_pairs_the_kept_rows_of_a_set_whose_texts_were_written_again_and_hears_nothing(
+    script, tmp_path, monkeypatch
+):
+    """As `cer-jchat-dev` is stored: both runs kept a row of each of six windows, and the index now has other
+    texts, the dialogue of each item, and two of the windows as `unscored`, no items any more."""
+
+    def kept(folder, texts):  # a row file as `native.heard` wrote it against the old texts
+        rows = [{"id": f"jc-{n}", "reference_chars": 4, "errors": 9, "heard": text} for n, text in enumerate(texts)]
+        folder.mkdir(parents=True)
+        (folder / "cer-jchat-dev.json").write_text(json.dumps({"cer": 0.9, "rows": rows}), encoding="utf-8")
+        return rows
+
+    right, on = "あいうえお", "あいうえお" + "ん" * 20  # heard right, and with 20 characters written beyond it
+    out = tmp_path / "M7-B11/run/hear/model-000750"
+    ours = kept(out / "clip", [on, right, "ん", right, "ん", on])
+    theirs = kept(tmp_path / "M7-B6/run/clip", [right, right, "んん", right, "", right])
+    items = [
+        {
+            "id": f"jc-{n}",
+            "dialogue": f"podcast/{n // 3}",
+            "clips": [{"file": f"clips/jc-{n}.wav", "text": right, "pcm": np.zeros(4800, np.float32)}],
+        }
+        for n in (0, 1, 3, 5)
+    ]
+    index = {"kind": "cer", "items": items, "unscored": ["jc-2", "jc-4"]}
+    monkeypatch.setattr(script.eval_sets, "load", lambda folder: index)
+    monkeypatch.setattr(script, "set_folder", lambda name: name)
+    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(script, "listen", lambda *given: pytest.fail("a kept row was heard again"))
+    found = script.heard_sets(None, "tok", {}, ["cer-jchat-dev"], out, time.time() + 60, (), "M7-B6/run/clip")
+    row = found["cer-jchat-dev"]["clip"]
+    assert row["shift"] == script.gap(index, ours, theirs)  # as `streaming_ear.py::shift` pairs the same rows
+    assert row["cer"] == row["shift"]["second"] == pytest.approx(2.0)  # 40 errors in the 20 characters of 4 items
+    # Each dialogue has one clip written on and on: drawn together, every draw has the same gap, capped too.
+    assert row["shift"]["low"] == row["shift"]["high"] == pytest.approx(2.0)
+    capped = row["shift"]["capped"]
+    assert capped["diff"] == capped["low"] == capped["high"] == pytest.approx(0.5)
+    alone = {"kind": "cer", "unscored": index["unscored"], "items": [dict(item, dialogue=item["id"]) for item in items]}
+    assert script.gap(alone, ours, theirs)["low"] < 2.0  # clips drawn alone would not agree
+    index["unscored"].pop()  # a window that was heard and is neither an item nor left out
+    with pytest.raises(ValueError, match="clip/cer-jchat-dev.json are not of the items of the set"):
+        script.heard_sets(None, "tok", {}, ["cer-jchat-dev"], out, time.time() + 60)
+
+
 def test_every_job_builds_the_thinker_that_its_pack_is_of(script, monkeypatch):
     asked = []
     monkeypatch.setattr(script, "loaded", lambda *given, **named: asked.append((given, named)) or 1 / 0)
@@ -563,27 +607,37 @@ def test_an_update_that_the_memory_fails_is_left_out_and_counted(script, tmp_pat
 
 
 def test_stage_1a_hears_its_packs_and_names_the_one_that_1b_starts_from(script, tmp_path, monkeypatch):
-    def heard(cv, low, high, other):
-        shift = {"low": low, "high": high}
-        return {script.DEV[0]: {"clip": {"cer": cv, "shift": shift}}, script.DEV[1]: {"clip": {"shift": other}}}
+    def heard(cv, diff, plain, capped):  # the first set: CER and its shift; the second: the low ends of both intervals
+        other = {"low": plain, "capped": {"low": capped}}
+        return {
+            script.DEV[0]: {"clip": {"cer": cv, "shift": {"diff": diff}}},
+            script.DEV[1]: {"clip": {"shift": other}},
+        }
 
-    same, worse = {"low": -0.01, "high": 0.02}, {"low": 0.01, "high": 0.03}
     found = {
-        "model-000250": heard(0.15, -0.07, -0.01, worse),  # the lowest, but worse on the second set
-        "model-000500": heard(0.17, -0.05, -0.01, same),
-        "model-000750": heard(0.18, -0.04, -0.01, same),
+        "model-000250": heard(0.15, -0.05, 0.01, 0.02),  # the lowest, but worse on the second set: both above 0
+        "model-000500": heard(0.17, -0.03, 0.01, -0.02),  # written beyond the references, heard no worse
+        "model-000750": heard(0.18, -0.02, -0.01, 0.01),
     }
     assert script.pick(found, *script.DEV) == "model-000500"
-    found["model-000500"] = heard(0.17, -0.05, 0.0, same)  # not better than step 0: the interval reaches 0
-    assert script.pick(found, *script.DEV) is None
-    assert script.pick({"model-000250": heard(0.15, -0.07, -0.01, worse)}, *script.DEV) is None
+    assert script.pick(found | {"model-000500": heard(0.21, 0.01, 0.01, -0.02)}, *script.DEV) == "model-000750"
+    # No pack that is not worse has a lower CER than step 0: step 0 is kept.
+    assert script.pick(found | {name: heard(0.2, 0.0, -0.01, -0.02) for name in list(found)[1:]}, *script.DEV) is None
+    assert script.pick({"model-000250": found["model-000250"]}, *script.DEV) is None
     for name in script.DEV:  # a pack with a row that failed on the GPU is not kept, and the others are picked from
-        failed = heard(0.10, -0.09, -0.01, same) | {name: {"clip": {"error": "out of memory"}}}
+        failed = heard(0.10, -0.10, -0.01, -0.01) | {name: {"clip": {"error": "out of memory"}}}
         assert script.pick(found | {"model-000250": failed, "model-000500": found["model-000750"]}, *script.DEV) == (
             "model-000500"
         )
         assert script.pick({"model-000250": failed}, *script.DEV) is None
-    found["model-000500"] = heard(0.17, -0.05, -0.01, same)
+    # The packs of the run M7-B11/20261209T181846Z, scored again (docs/reports/M7-B11-1a-student.md): none is worse.
+    stored = {
+        "model-000250": heard(0.1875, -0.0120, -0.0003, -0.0242),
+        "model-000500": heard(0.1834, -0.0161, 0.0016, -0.0282),
+        "model-000750": heard(0.1806, -0.0188, -0.0029, -0.0128),
+        "model-001000": heard(0.1882, -0.0113, 0.0091, -0.0157),
+    }
+    assert script.pick(stored, *script.DEV) == "model-000750"
     out, loads, asked = tmp_path / "run", [], []
     out.mkdir()
     for name in found:

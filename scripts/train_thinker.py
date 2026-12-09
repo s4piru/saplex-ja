@@ -91,7 +91,7 @@ import modal
 import tomllib
 
 from saplex.cloud import commonvoice, japanese, jchat, read_windows, reazon, volume
-from saplex.cloud.ear import MARGIN, clip, gap
+from saplex.cloud.ear import MARGIN, clip, gap, pairs
 from saplex.datagen import encode, heldout
 from saplex.datagen.shards import read_shard
 from saplex.datagen.user_side import refuse
@@ -741,17 +741,14 @@ def listen(model, tok, tokens, clips) -> list[str]:
     return [japanese.text(tokens, ids) for ids in written]
 
 
-def scored(file, items) -> dict:
-    """The kept row `file` of `heard_sets` with its transcripts scored against the references of `items`, the set
-    as it is now (`native.heard`). ValueError unless its rows are those of the items in their order: the clip of
-    an id is taken to be the one that was heard, so a set that is built again must keep the id of every clip."""
-    from saplex.eval import native
-
+def scored(file, index) -> tuple[list[dict], float]:
+    """The rows that `heard_sets` kept in `file`, and their character error rate against the set as its index
+    `index` has it now (`saplex.cloud.ear.pairs`: the references of the index, what was heard of an `unscored`
+    clip left out). ValueError unless the other rows are those of its items in their order: the clip of an id is
+    taken to be the one that was heard, so a set that is built again must keep the id of every clip."""
     rows = json.loads(Path(file).read_text(encoding="utf-8"))["rows"]
-    if [row["id"] for row in rows] != [item["id"] for item in items]:
-        raise ValueError(f"the rows kept in {file} are not of the items of the set as it is now, in their order")
-    texts = iter([row["heard"] for row in rows])
-    return native.heard(lambda clips: [next(texts) for _ in clips], items, [(item["id"],) for item in items])
+    wrong = f"the rows kept in {file} are not of the items of the set as it is now, in their order"
+    return rows, cer(pairs(index, [row["id"] for row in rows], [row["heard"] for row in rows], wrong))["cer"]
 
 
 def heard_sets(model, tok, tokens, names, out, deadline, more=(), against="") -> dict:
@@ -760,11 +757,12 @@ def heard_sets(model, tok, tokens, names, out, deadline, more=(), against="") ->
     row. The row `clip` is each clip alone, taken to 16 kHz by soxr. A set of `more` also has the row `down`, the
     clip through `ear.down` in the place of soxr, as the engine takes it to 16 kHz, and a row for each of STREAMS,
     the clip at the end of that stream (`stream`, with the next clip of the set as the other one); each of them
-    has `shift`, its error rate less that of the clips alone (`saplex.cloud.ear.gap`). With `against`, a folder of
-    rows on the volume of the runs, `clip` has its `shift` from the rows of the same set there (other clips or
-    another order raise). Each row of a set is kept as `out`/<row>/<set>.json when it is done and not made again:
-    its transcripts are scored again against the references of the set as they are now (`scored`). One that fails
-    on the GPU is noted as `error` and the others go on."""
+    has `shift`, its error rate less that of the clips alone (`saplex.cloud.ear.gap`: the clips of a dialogue drawn
+    together, and `capped` in it). With `against`, a folder of rows on the volume of the runs, `clip` has its
+    `shift` from the rows of the same set there (other clips or another order raise). Each row of a set is kept as
+    `out`/<row>/<set>.json when it is done and not made again: its transcripts are scored again against the set as
+    it is now (`scored`), so the rows of a set whose texts were written again need no ear. One that fails on the
+    GPU is noted as `error` and the others go on."""
     import numpy as np
     import soxr
     import torch
@@ -809,25 +807,30 @@ def heard_sets(model, tok, tokens, names, out, deadline, more=(), against="") ->
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text(json.dumps(made, ensure_ascii=False, indent=1), encoding="utf-8")
                 runs.commit()
-            kept[row] = scored(file, items)
-            found[name][row] = {"cer": kept[row]["cer"]}
+            kept[row], rate = scored(file, index)
+            found[name][row] = {"cer": rate}
             if row != "clip" and "clip" in kept:
-                found[name][row]["shift"] = gap(index, kept[row]["rows"], kept["clip"]["rows"])
+                found[name][row]["shift"] = gap(index, kept[row], kept["clip"])
         if against and "clip" in kept:
             theirs = json.loads(Path(volume.RUNS_MOUNT, against, f"{name}.json").read_text(encoding="utf-8"))
-            found[name]["clip"]["shift"] = gap(index, kept["clip"]["rows"], theirs["rows"])
+            found[name]["clip"]["shift"] = gap(index, kept["clip"], theirs["rows"])
     return found
 
 
 def pick(found, first, second) -> str | None:
     """The pack that stage 1b starts from, of the packs `found` (by name, the numbers of `heard_sets` against step
     0): the one with the lowest error rate on the set `first` among those that are not worse than step 0 on the
-    set `second` (the paired interval of the shift is not above 0), if it is better than step 0 on `first` (the
-    interval is below 0); else None, which is step 0. A pack with a row that failed (`error`) is not one of them."""
+    set `second`, if that rate is lower than that of step 0; else None, which is step 0. A pack is worse only if
+    the paired interval of its shift and that of its capped shift both lie above 0: text written on and on beyond
+    a reference is no worse hearing. A pack with a row that failed (`error`) is not one of them."""
+
+    def worse(shift):
+        return shift["low"] > 0 and shift["capped"]["low"] > 0
+
     whole = [name for name, sets in found.items() if all("shift" in sets[one]["clip"] for one in (first, second))]
-    fine = [name for name in whole if found[name][second]["clip"]["shift"]["low"] <= 0]
+    fine = [name for name in whole if not worse(found[name][second]["clip"]["shift"])]
     best = min(fine, key=lambda name: found[name][first]["clip"]["cer"], default=None)
-    return best if best and found[best][first]["clip"]["shift"]["high"] < 0 else None
+    return best if best and found[best][first]["clip"]["shift"]["diff"] < 0 else None
 
 
 def heard_packs(out, model, tok, deadline, against) -> dict:

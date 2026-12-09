@@ -252,37 +252,41 @@ def alone(thinker, tok, extractor, tokens, folder, persona, size, count, prepare
     return native.held(folder, index["kind"], index["items"][: count or None], reply, hear, size, prepare)
 
 
+def pairs(index, names, texts, wrong) -> list[tuple[str, str]]:
+    """The (reference, transcript) of every item of the set index `index`, from the transcripts `texts` kept for
+    the clips `names`: the reference of a clip is its text in the index as it is now, and what was heard of a clip
+    that is `unscored` in the index, no item any more, is left out. ValueError with `wrong` unless the other clips
+    are the items of the index in their order."""
+    items, left = index["items"], set(index.get("unscored", ()))
+    found = [(name, text) for name, text in zip(names, texts, strict=True) if name not in left]
+    if [name for name, _ in found] != [item["id"] for item in items]:
+        raise ValueError(wrong)
+    return [(item["clips"][0]["text"], text) for item, (_, text) in zip(items, found, strict=True)]
+
+
 def gap(index, rows, other, clips=None) -> dict:
     """The character error rate of the ear with the rows `rows` (as `native.heard` gives them) on a stored set less
     that of another measure of the same clips, with its 95% interval (`paired.cer_shift`, the other first; the
     clips of one `dialogue` of the index are drawn together), and as `capped` the same with the errors of a clip
     counted up to the length of its reference (`cap`): a gap that is in `diff` alone comes from text written
     beyond the references, not from what was heard of them. The reference of a clip is its text in the index; what
-    was heard of a clip that is `unscored` in the index, no item any more, is left out.
+    was heard of a clip that is `unscored` in the index, no item any more, is left out (`pairs`).
     `other` is the rows of another ear, or with `clips` the (reference, transcript) of every clip of an arm of the
     Mimi ear and the names of its clips (`rows` and `ids` of the set in a measure file of `scripts/measure_ear.py`).
     ValueError unless rows are those of the items of the set index `index` in their order, and `clips` their
     clips."""
     from saplex.eval import paired
 
-    items, left = index["items"], set(index.get("unscored", ()))
-
-    def heard(names, texts, wrong):
-        found = [(name, text) for name, text in zip(names, texts, strict=True) if name not in left]
-        if [name for name, _ in found] != [item["id"] for item in items]:
-            raise ValueError(wrong)
-        return [(item["clips"][0]["text"], text) for item, (_, text) in zip(items, found, strict=True)]
-
     def checked(rows):
         wrong = "the rows are not those of the items of the set in their order"
-        return heard([row["id"] for row in rows], [row["heard"] for row in rows], wrong)
+        return pairs(index, [row["id"] for row in rows], [row["heard"] for row in rows], wrong)
 
     if clips is None:
         first = checked(other)
     else:  # a clip of a set of the kind cer is named by its item and the number 0
         wrong = "the arm is not measured on the clips of the set in their order"
-        first = heard([name.removesuffix("-0") for name in clips], [text for _, text in other], wrong)
-    second, talks = checked(rows), [item.get("dialogue", item["id"]) for item in items]
+        first = pairs(index, [name.removesuffix("-0") for name in clips], [text for _, text in other], wrong)
+    second, talks = checked(rows), [item.get("dialogue", item["id"]) for item in index["items"]]
     return paired.cer_shift(first, second, talks) | {"capped": paired.cer_shift(first, second, talks, cap=True)}
 
 
