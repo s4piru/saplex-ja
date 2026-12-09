@@ -98,8 +98,12 @@ def read(folder, gate=None, run="") -> dict:
 def load(folder, gate=None, run="") -> dict:
     """The set in `folder`: its `index`, with every clip's `pcm`, its samples as floats. A clip is mono at 24 kHz
     in 16 bits."""
+    return filled(folder, read(folder, gate, run))
+
+
+def filled(folder, found) -> dict:
+    """The index `found` of the set in `folder` with every clip's `pcm`."""
     folder = Path(folder)
-    found = read(folder, gate, run)
     for item in found["items"]:
         for clip in item["clips"]:
             with wave.open(str(folder / clip["file"])) as file:

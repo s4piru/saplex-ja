@@ -42,25 +42,13 @@ UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10**4, "億": 10**8, "兆": 
 WIDE = str.maketrans("0123456789", "０１２３４５６７８９")
 KATAKANA = re.compile(r"[ァ-ヶー]{2}")
 HIRAGANA = {code: code - 0x60 for code in range(ord("ァ"), ord("ヶ") + 1)}
-# What asks a fact back, three ways for each type of detail, in the voice of Open JTalk. They stand in for the
-# `real_questions` of configs/eval/facts_v2.json (fact test v2) until that file is on main.
-QUESTIONS = {
-    "number": (
-        "今、数はいくつと言いましたか。",
-        "さっき言った数字をもう一度教えてください。",
-        "今の話に出てきた数字は何でしたか。",
-    ),
-    "time": (
-        "今、何時と言いましたか。",
-        "さっき言った時間をもう一度教えてください。",
-        "今の話に出てきた時刻は何時でしたか。",
-    ),
-    "name": (
-        "今、何という名前を言いましたか。",
-        "さっき言った名前をもう一度教えてください。",
-        "今の話に出てきた名前は何でしたか。",
-    ),
-}
+KINDS = ("number", "time", "name")  # the types of detail a fact item asks back, and of `real_questions`
+# The counters that make a number a plain quantity or a date; the others (重 of 四重の非常線, つ of 相四つ) are idioms.
+COUNTERS = (
+    "人 日 時 分 秒 円 年 月 回 個 本 枚 台 歳 才 度 件 冊 匹 杯 階 週間 か月 ヶ月 ヵ月 カ月 "
+    "メートル キロ キロメートル センチ センチメートル グラム キログラム パーセント ドル"
+).split()
+NAMES = ("名詞,固有名詞,人名", "名詞,固有名詞,地名")  # the parts of speech of a proper name of a person or a place
 
 
 def is_question(sentence) -> bool:
@@ -100,18 +88,21 @@ def value(written) -> int | None:
 
 def spellings(written, parts, tail="") -> list[str]:
     """The ways to write a number with its counter, or a time of several (`parts`: number and counter of each;
-    `tail` is 半): as `written`, in kanji, in digits and in wide digits."""
+    `tail` is 半): as `written`, in kanji, in digits and in wide digits. A number with one counter (not a time)
+    has its bare numeral in the same three styles after them: the answer 七 to 七日 is right."""
     styles = (lambda n: numerals(str(n)), str, lambda n: str(n).translate(WIDE))
     made = ["".join(style(n) + counter for n, counter in parts) + tail for style in styles]
-    return list(dict.fromkeys([written, *made]))
+    bare = [style(parts[0][0]) for style in styles] if len(parts) == 1 and not tail and parts[0][1] != "時" else []
+    return list(dict.fromkeys([written, *made, *bare]))
 
 
 def details(sentence) -> list[dict]:
     """The details of `sentence` that a listener can be asked back, each with its `type` and the spellings that an
-    `answer` may have: `number` (a number of 2 or more with its counter: 七個, 2019年), `time` (三時, 3時15分, 七時半)
-    and `name` (the proper names that follow one another, of two characters or more, also in kana). None at all if
-    the sentence has a number that is none of these (no counter, a decimal, a zero in front): a question for
-    "the number" would have two answers."""
+    `answer` may have: `number` (a number of 2 or more with a counter of COUNTERS: 七個, 2019年; its bare numeral
+    is an answer too), `time` (三時, 3時15分, 七時半) and `name` (the names of persons and places that follow one
+    another, of two characters or more, also in kana). None at all if the sentence has a number that is none of
+    these (no counter or one outside COUNTERS, a decimal, a zero in front): a question for "the number" would
+    have two answers."""
     words, found, at = segment.TAGGER(sentence), [], 0
 
     def number(at):
@@ -126,7 +117,7 @@ def details(sentence) -> list[dict]:
         end, count, counter = number(at)
         if end > at:
             listed = at > 1 and words[at - 1].surface in ".．・、,，" and words[at - 2].pos.startswith("名詞,数詞")
-            if not counter or count is None or count < 2 or listed:
+            if counter not in COUNTERS or count is None or count < 2 or listed:
                 return []
             parts, tail, end = [(count, counter)], "", end + 1
             if counter == "時":
@@ -138,8 +129,8 @@ def details(sentence) -> list[dict]:
             written = "".join(word.surface for word in words[at:end])
             kind = "time" if counter == "時" else "number"
             found.append({"type": kind, "answer": spellings(written, parts, tail)})
-        elif words[at].pos.startswith("名詞,固有名詞"):
-            while end < len(words) and words[end].pos.startswith("名詞,固有名詞"):
+        elif words[at].pos.startswith(NAMES):
+            while end < len(words) and words[end].pos.startswith(NAMES):
                 end += 1
             written = "".join(word.surface for word in words[at:end])
             kana = "".join(word.feature.kana or word.surface for word in words[at:end])
@@ -224,7 +215,7 @@ def chosen(groups, talks, facts, clips) -> dict:
 
     free = [(number, row) for number, rows in enumerate(groups) for row in rows]
     told = [(number, row, *found) for number, row in free if len(found := details(row["sentence"])) == 1]
-    kinds = [spread(one for one in told if one[2]["type"] == kind) for kind in QUESTIONS]
+    kinds = [spread(one for one in told if one[2]["type"] == kind) for kind in KINDS]
     asked, seen = [], Counter()
     for one in chain.from_iterable(zip_longest(*kinds)):
         if one and seen[one[0]] < MOST and len(asked) < facts:
@@ -240,13 +231,14 @@ def taken(picked) -> dict[str, list[dict]]:
     return {"e11": talks, "facts": [one[1] for one in picked["facts"]], "cer": [one[1] for one in picked["cer"]]}
 
 
-def sets(picked, waves, asked, group, split) -> dict[str, tuple[dict, dict]]:
+def sets(picked, waves, asked, questions, group, split) -> dict[str, tuple[dict, dict]]:
     """The three sets of `picked` (of `chosen`) in the stored format, by name: the index of each and the samples of
     its clips by their file. `waves` has the samples of a clip of the corpus by its name, `asked` those of a
-    question of QUESTIONS by its text. A voice is a counter in the order in which the sets take the groups. The
-    fact items of a type are in turn of the distance `same` (the clip, GAP of silence and the question as one clip)
-    and `next` (the question as a second clip), and its questions take turns."""
-    voices, made, turns = {}, {}, Counter()
+    question of `questions` (the `real_questions` of fact test v2, three for each of KINDS) by its text. A voice is
+    a counter in the order in which the sets take the groups. The fact items have the distance `same`
+    (the clip, GAP of silence and the question as one clip) or `next` (the question as a second clip), as even as
+    may be in each type and in all, and the questions of a type take turns."""
+    voices, made, turns, given = {}, {}, Counter(), Counter()
 
     def add(kind, number, clips, checks=()):
         name = f"{kind}-{group}-{split}"
@@ -266,9 +258,13 @@ def sets(picked, waves, asked, group, split) -> dict[str, tuple[dict, dict]]:
     for number, row, detail in picked["facts"]:
         at = turns[detail["type"]]
         turns[detail["type"]] += 1
-        question = QUESTIONS[detail["type"]][at % 3]
+        # The distance that the type has used less, and of two equal, the one used less in all.
+        near = min(("same", "next"), key=lambda far: (given[detail["type"], far], given[far]))
+        given[detail["type"], near] += 1
+        given[near] += 1
+        question = questions[detail["type"]][at % 3]
         check, said = {"type": detail["type"], "answer": detail["answer"]}, waves[row["clip"]]
-        if at % 2:
+        if near == "next":
             clips = [(row["sentence"], "fact", said), (question, "question", asked[question])]
             add("facts", number, clips, [{"turn": 1, **check, "distance": "next"}])
         else:

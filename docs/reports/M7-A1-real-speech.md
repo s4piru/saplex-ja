@@ -8,10 +8,10 @@ Group `common-voice`, variant `plain`. Voices are opaque counters (`cv-d000`, `c
 |---|---|---|---|---|---|
 | e11-common-voice-dev | 40 | 200 | 646.6 | 146 (73%) | 5 clips of one speaker, 40 speakers |
 | e11-common-voice-sealed | 40 | 200 | 663.8 | 86 (43%) | same |
-| cer-common-voice-dev | 200 | 200 | 549.3 | - | at most 2 per speaker |
-| cer-common-voice-sealed | 200 | 200 | 555.3 | - | same |
-| facts-common-voice-dev | 60 | 89 | 414.2 | 29 | number 25, time 10, name 25; 30 `same`, 30 `next` |
-| facts-common-voice-sealed | 60 | 89 | 424.6 | 29 | number 29, time 3, name 28; 30 `same`, 30 `next` |
+| cer-common-voice-dev | 200 | 200 | 551.2 | - | at most 2 per speaker |
+| cer-common-voice-sealed | 200 | 200 | 559.0 | - | same |
+| facts-common-voice-dev | 60 | 90 | 443.5 | 30 | number 25, time 10, name 25; 30 `same`, 30 `next` |
+| facts-common-voice-sealed | 60 | 90 | 468.6 | 30 | number 29, time 3, name 28; 30 `same`, 30 `next` |
 
 `sets.check` passes for every set (`modal run scripts/build_real_sets.py::check`: 0 wrong clips). The e11 "questions"
 column counts clips whose sentence ends in a question form. "fast" clips (more than the allowed morae a second, a
@@ -24,10 +24,13 @@ sign of a wrong transcript) were 7 to 8 of 200 in e11 and cer, 0 in facts.
 - The stored clips of a speaker are never in the other split. Sentences that a training speaker also says: e11 dev 189 and
   sealed 181 of 200, facts 25 and 31 of 60, cer 0 and 0 (cer avoids them; Common Voice sentences repeat across speakers,
   so e11 cannot, and the voice is the held-out part).
-- Facts: the real clip holds a number, a time or a name (found by pattern and with fugashi); the question that asks it back
-  is one of three generic questions per type in `saplex.cloud.real_sets.QUESTIONS` (Open JTalk), to be replaced by
-  `real_questions` of `configs/eval/facts_v2.json` when track EV has it on main. `same` = clip, 0.4 s, question in one
-  clip; `next` = two clips.
+- Facts (second build, after a first run of the native model showed faults): a number item needs a counter of
+  `real_sets.COUNTERS` (人, 日, 時, 円, 年, メートル, ...), so idioms such as 四重の非常線 or 相四つ are out, and its answers
+  also hold the bare numeral (七 for 七日). A name item is a proper name of a person or a place by the tokenizer
+  (`名詞,固有名詞,人名` or `地名`; companies and the like are out). The question is one of the three of each type in
+  `real_questions` of `configs/eval/facts_v2.json` (they name their subject: いまの文に出てきた人や場所の名前を教えてください,
+  いまの文に出てきた数を教えてください). `same` = clip, 0.4 s, question in one clip; `next` = two clips; the distance
+  alternates inside each type and in all (dev: number 13/12, time 5/5, name 12/13).
 
 ## Hold-out of ReazonSpeech archives
 None. The owner's rule of 2026-12-07 (spec 08) allows `medium` (archives 0 to 115) and more only by that rule, whose
@@ -41,7 +44,9 @@ windows that ear D trained on hold at least 91% of the sentences of each of the 
 |---|---|---|---|
 | `archives` | which archives training read | not recorded, 30 min cap | at most 0.17 |
 | common_voice 20261209T033916Z | first full build (superseded: cer reused 130 and 164 training sentences) | 262 | 0.02 |
-| common_voice 20261209T035250Z | final build, on the volume | 310 | 0.03 |
+| common_voice 20261209T035250Z | first final build (name items could be a company, the question named no subject) | 310 | 0.03 |
+| common_voice 20261209T053706Z | facts with counters, names of persons and places, `real_questions`; superseded by the next (distance 20/5 per type) | 287 | 0.03 |
+| common_voice (detached, after the above) | the build on the volume now | 266 | 0.02 |
 | check | read back | seconds | 0.00 |
 
-Total at most $0.22, no GPU. Two Common Voice downloads were used on 2026-12-09.
+Total at most $0.27, no GPU. Four Common Voice downloads were used on 2026-12-09 (two of the first build, two of the facts).
