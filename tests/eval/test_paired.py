@@ -1,0 +1,129 @@
+"""Tests of `saplex.eval.paired`: the exact test of McNemar, the paired bootstrap, and the table of two runs."""
+
+import json
+
+import pytest
+
+from saplex.eval import paired
+
+
+def test_mcnemar_is_the_exact_two_sided_test_over_the_pairs_that_differ():
+    first = [True] * 8 + [False] + [True] * 5 + [False] * 4
+    second = [False] * 8 + [True] + [True] * 5 + [False] * 4
+    # 9 pairs differ, 1 of them for the second: 2 * (C(9, 0) + C(9, 1)) / 2 ** 9
+    assert paired.mcnemar(first, second) == {"only_first": 8, "only_second": 1, "p": 20 / 512}
+    assert paired.mcnemar(second, first) == {"only_first": 1, "only_second": 8, "p": 20 / 512}
+    assert paired.mcnemar([True, False] * 3, [False, True] * 3) == {"only_first": 3, "only_second": 3, "p": 1.0}
+    assert paired.mcnemar([True, False], [True, False]) == {"only_first": 0, "only_second": 0, "p": 1.0}
+    assert paired.mcnemar([False] * 6, [True] * 6)["p"] == 2 / 64
+
+
+def test_the_bootstrap_gives_the_interval_of_the_difference_over_resampled_items():
+    always = [[(False, True)]] * 20
+    assert paired.interval(always, paired.rate) == (1.0, 1.0)
+    shifted = [[(0.1 * k, 0.1 * k + 0.5)] for k in range(30)]  # every draw has the same pairs on both sides
+    assert paired.interval(shifted, paired.median) == pytest.approx((0.5, 0.5))
+    better = [[(False, True)]] * 30 + [[(True, True)]] * 40 + [[(False, False)]] * 30  # 0.4 against 0.7
+    low, high = paired.interval(better, paired.rate)
+    assert 0.2 < low < 0.3 < high < 0.4 and paired.interval(better, paired.rate) == (low, high)  # the same draws
+    assert paired.interval(better, paired.rate, seed=1) != (low, high)
+    same = [[(True, False)]] * 10 + [[(False, True)]] * 10 + [[(True, True)]] * 30
+    low, high = paired.interval(same, paired.rate)
+    assert low < 0 < high  # no clear difference: a tie
+
+
+def test_the_bootstrap_draws_an_item_with_all_its_turns():
+    # 30 of 100 turns are better: in 3 whole conversations of 10, or spread over single turns.
+    whole = [[(False, True)] * 10] * 3 + [[(True, True)] * 10] * 7
+    single = [[(False, True)]] * 30 + [[(True, True)]] * 70
+    wide, narrow = paired.interval(whole, paired.rate), paired.interval(single, paired.rate)
+    assert wide[0] < narrow[0] < 0.3 < narrow[1] < wide[1]
+
+
+def rows(answered, delays):
+    return [
+        {"id": f"c-{k // 2}", "turn": k % 2, "answered": yes, "delay_s": delay, "text": "はい"}
+        for k, (yes, delay) in enumerate(zip(answered, delays, strict=True))
+    ]
+
+
+def test_the_table_pairs_the_rows_by_item_and_turn_and_scores_every_outcome_of_both():
+    first = rows([False, True, False, True, False, True], [None, 0.56, None, 0.64, None, 0.72])
+    second = rows([True, True, True, True, False, False], [0.96, 1.04, 1.12, 0.8, None, None])
+    second.append({"id": "c-9", "turn": 0, "answered": True, "delay_s": 0.5, "text": ""})  # in the second alone
+    found = {(row["outcome"], row["by"], row["value"]): row for row in paired.table(first, second)}
+    # No first turn was answered in the first run: there is no delay to pair.
+    assert list(found) == [
+        ("answered", None, None),
+        ("delay_s", None, None),
+        ("answered", "turn", 0),
+        ("answered", "turn", 1),
+        ("delay_s", "turn", 1),
+    ]
+    answered = found["answered", None, None]
+    assert (answered["pairs"], answered["first"], answered["second"]) == (6, 0.5, 4 / 6)
+    assert answered["diff"] == pytest.approx(1 / 6) and answered["low"] <= answered["diff"] <= answered["high"]
+    assert (answered["only_first"], answered["only_second"], answered["p"]) == (1, 2, 1.0)
+    delay = found["delay_s", None, None]  # the two turns that both answered; a median has no test of McNemar
+    assert (delay["pairs"], delay["first"], delay["second"], "p" in delay) == (2, 0.56, 0.8, False)
+    assert delay["diff"] == pytest.approx(0.24) and delay["low"] <= delay["diff"] <= delay["high"]
+    assert (found["answered", "turn", 0]["first"], found["answered", "turn", 0]["second"]) == (0.0, 2 / 3)
+    assert found["answered", "turn", 1]["only_first"] == 1 and found["delay_s", "turn", 1]["pairs"] == 2
+    assert paired.table(first, []) == []
+
+
+def test_the_table_has_the_facts_by_type_and_distance_where_the_rows_have_them():
+    def facts(right):
+        kinds = [("number", "same"), ("number", "later"), ("name", "same"), ("name", "later")]
+        scored = [
+            {"id": f"f-{k}", "turn": 1, "right": yes, "type": kind, "distance": distance}
+            for k, (yes, (kind, distance)) in enumerate(zip(right, kinds, strict=True))
+        ]
+        return [{"id": "f-0", "turn": 0, "answered": True}] + scored  # a turn without a check has no `right`
+
+    found = paired.table(facts([False, False, True, True]), facts([True, False, True, False]))
+    kept = {(row["outcome"], row["by"], row["value"]): (row["pairs"], row["first"], row["second"]) for row in found}
+    assert kept["right", None, None] == (4, 0.5, 0.5) and kept["answered", None, None] == (1, 1.0, 1.0)
+    assert kept["right", "type", "number"] == (2, 0.0, 0.5) and kept["right", "type", "name"] == (2, 1.0, 0.5)
+    assert kept["right", "distance", "same"] == (2, 0.5, 1.0) and kept["right", "distance", "later"] == (2, 0.5, 0.0)
+    assert ("right", "turn", 0) not in kept and kept["right", "turn", 1] == (4, 0.5, 0.5)
+
+
+def result(*runs):
+    return {"engine": "saplex-ja", "runs": [{"name": name, "how": how, "rows": some} for name, how, some in runs]}
+
+
+def test_the_runs_of_one_name_are_compared_within_a_result_or_across_two_with_the_same_settings():
+    on, off = rows([True, True], [0.96, 1.04]), rows([False, True], [None, 0.56])
+    one = result(("e11-ojt", {"nudge": 0}, off), ("e11-ojt", {}, on), ("E3", {}, on))
+    assert [(a["how"], b["how"]) for a, b in paired.matched(one, one)] == [({"nudge": 0}, {})]
+    other = result(("e11-ojt", {}, on), ("E3", {}, off), ("e11-ojt", {"nudge": 0}, on))
+    found = paired.matched(one, other)
+    assert [(a["name"], a["how"], b["how"]) for a, b in found] == [
+        ("e11-ojt", {"nudge": 0}, {"nudge": 0}),
+        ("e11-ojt", {}, {}),
+        ("E3", {}, {}),
+    ]
+    assert paired.matched(one, other, [2, 0]) == [(one["runs"][2], other["runs"][0])]
+
+
+def test_the_command_prints_the_table_of_every_pair_of_runs(tmp_path, capsys):
+    on, off = rows([True, True], [0.96, 1.04]), rows([False, True], [None, 0.56])
+    (tmp_path / "result.json").write_text(json.dumps(result(("e11-ojt", {"nudge": 0}, off), ("e11-ojt", {}, on))))
+    paired.main([str(tmp_path / "result.json"), str(tmp_path / "result.json")])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == [
+        'e11-ojt {"nudge": 0} against e11-ojt {}',
+        "outcome by pairs first second diff [low, high] only_first only_second p",
+    ]
+    # Both turns are of one conversation, which every draw has whole.
+    assert lines[2] == "answered all 2 0.500 1.000 +0.500 [+0.500, +0.500] 0 1 1.0000"
+    assert lines[3] == "delay_s all 1 0.560 1.040 +0.480 [+0.480, +0.480]"
+    assert [line.split()[:2] for line in lines[4:]] == [
+        ["answered", "turn=0"],
+        ["answered", "turn=1"],
+        ["delay_s", "turn=1"],
+    ]
+    (tmp_path / "other.json").write_text(json.dumps(result(("e11-ojt", {}, off))))
+    paired.main([str(tmp_path / "result.json"), str(tmp_path / "other.json"), "--runs", "1,0"])
+    assert capsys.readouterr().out.splitlines()[2].startswith("answered all 2 1.000 0.500 -0.500")

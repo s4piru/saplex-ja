@@ -69,9 +69,10 @@ from pathlib import Path
 import modal
 import tomllib
 
-from saplex.cloud import commonvoice, japanese, volume
+from saplex.cloud import commonvoice, japanese, reazon, volume
 from saplex.datagen import encode, heldout
 from saplex.datagen.shards import read_shard
+from saplex.datagen.user_side import refuse
 from saplex.stream import IGNORE, Spec
 from saplex.text.cer import cer
 
@@ -524,8 +525,6 @@ def reazon_job(run_id: str, deadline: float, first: int, count: int) -> dict:
     import soundfile
     import soxr
     from moshi.models import loaders
-
-    from saplex.cloud import reazon
 
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
@@ -981,6 +980,7 @@ def teach(data: str, count: int = 8000, minutes: int = 60):
 
 @app.local_entrypoint()
 def reazonspeech(first: int = 0, count: int = 29, minutes: int = 180):
+    refuse(range(first, first + count), reazon.HELD, "archives")
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id} on L4: at most ${60 * minutes * usd('L4', 4, 24):.2f} at list price")
     job = reazon_job.with_options(timeout=60 * minutes)

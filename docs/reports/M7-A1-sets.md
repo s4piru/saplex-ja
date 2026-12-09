@@ -39,6 +39,6 @@ an item was dropped); the 43 reference clips of the registry are the ones of the
 - Dropped items: the sets are smaller than the texts (up to 10 percent), mostly clips the gate rejects for sound
   before the first word (Open JTalk says a text one way, so it is not retried). Item ids keep the text index.
 - Fact test v2 answers list a kanji, a digit and a kana form for numbers and times (test in `test_factsets.py`);
-  scoring is `saplex.eval.native.right`.
+  scoring is `saplex.eval.sets.right`.
 - The writer module is `saplex.eval.factsets`; the reader `saplex.eval.sets` belongs to task M7-A2.
 - Held-out check: `saplex.datagen.heldout.check` in `records.record` and in the trainer loaders (decision 0073).

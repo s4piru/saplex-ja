@@ -12,7 +12,7 @@ import pytest
 
 from saplex.datagen import tts
 from saplex.eval import factsets as sets
-from saplex.eval.native import right
+from saplex.eval.sets import right
 from saplex.text.canon import fold
 from saplex.text.kana import count_morae, to_kana
 

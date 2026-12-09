@@ -73,3 +73,20 @@ def test_evaluate_prints_the_scores_and_the_price(monkeypatch, capsys):
     run_paper.evaluate.info.raw_f(data="M1-10/a", chains=5, turns=1, how='[{"floor": false}, {"gap": 6}]')
     assert job.spawned[0][2:] == (["M1-10/a"], 1000, 0, 0, "", 0, 0, [20, 5, [{}]])
     assert job.spawned[1][9] == [5, 1, [{"floor": False}, {"gap": 6}]]
+
+
+def test_evaluate_runs_the_plan_of_a_file_and_prints_its_scores_without_the_rows(monkeypatch, capsys, tmp_path):
+    plan = [{"set": "e11-ojt-m6", "how": {"nudge": 0}, "count": 5}, {"mode": "E3", "count": 5}]
+    (tmp_path / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    runs = [{"name": "e11-ojt-m6", "kind": "e11", "E11": {"conversations": 5}, "rows": [{"id": "c-0", "turn": 0}]}]
+    job = Job({"engine": "saplex-ja", "runs": runs, "seconds": 360.0})
+    monkeypatch.setattr(run_paper, "evaluate_job", job)
+    run_paper.evaluate.info.raw_f(data="M1-10/a", plan=str(tmp_path / "plan.json"), minutes=30)
+    assert job.spawned[0][2:] == (["M1-10/a"], 1000, 0, 0, "", 0, 0, None, plan, None)
+    _, *scores, last = capsys.readouterr().out.splitlines()
+    printed = json.loads("".join(scores))
+    assert printed["runs"] == [{"name": "e11-ojt-m6", "kind": "e11", "E11": {"conversations": 5}}] and last == "$0.64"
+    sealed = Job({"engine": "saplex-ja", "runs": [], "seconds": 360.0})
+    monkeypatch.setattr(run_paper, "evaluate_job", sealed)
+    run_paper.evaluate.info.raw_f(data="", plan=str(tmp_path / "plan.json"), gate=3)  # a sealed set, at gate 3
+    assert sealed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, 3)

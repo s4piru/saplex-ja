@@ -20,6 +20,7 @@ import modal
 
 from saplex.cloud import commonvoice, japanese, volume
 from saplex.eval import native
+from saplex.eval.sets import RATE
 
 ROOT = Path(__file__).resolve().parents[1]
 TASK = os.environ.get("SAPLEX_TASK", "M7-A7")
@@ -75,7 +76,7 @@ def speak_job(sets: list) -> list:
 
     def speak(text):
         samples, rate = pyopenjtalk.tts(text)  # in the range of 16 bits
-        return np.clip(soxr.resample(samples, rate, native.RATE), -32768, 32767).astype("<i2").tobytes()
+        return np.clip(soxr.resample(samples, rate, RATE), -32768, 32767).astype("<i2").tobytes()
 
     folders = [str(Path(volume.RUNS_MOUNT, TASK, index["name"])) for index in sets]
     for folder, index in zip(folders, sets, strict=True):

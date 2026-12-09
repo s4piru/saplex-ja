@@ -234,7 +234,7 @@ def test_a_conversation_is_reset_by_start(monkeypatch, torch):
 
 
 def test_a_watched_engine_keeps_a_row_for_every_frame_of_the_conversation(monkeypatch, torch):
-    authors(monkeypatch, torch)
+    made, _ = authors(monkeypatch, torch)
     ours = paper_ja.PaperJaEngine("profile_ja.yaml", {}, TOKENS, "cpu", watch=True)
     ours.open()
     ours.start(3)
@@ -242,7 +242,16 @@ def test_a_watched_engine_keeps_a_row_for_every_frame_of_the_conversation(monkey
     ours._seen[:] = [False, 1.0, 2.0, 3.0, 22, 0.5]  # what `watched` notes when the state machine runs
     ours.step(QUIET)
     # The first frame is the forced SS: the state machine did not run, and the agent is silent before it.
-    assert ours.frames == [["pad", 9, True, None, None, None, None, None], ["pad", 9, False, 1.0, 2.0, 3.0, 22, 0.5]]
+    assert ours.frames == [
+        ["pad", 9, True, None, None, None, None, None, 0],
+        ["pad", 9, False, 1.0, 2.0, 3.0, 22, 0.5, 0],
+    ]
+    tick = made[0].thinker.ear, ours._session.tick  # the state machine under `nudged` hears a turn end in the step
+    ours._session.tick = lambda pcm: (setattr(tick[0], "due", True), tick[1](pcm))[1]
+    ours.step(QUIET)
+    ours._session.tick = tick[1]
+    ours.step(QUIET)
+    assert [row[-1] for row in ours.frames] == [0, 0, 1, 0]  # the mark of a frame is not the one of the last
     assert all(len(row) == len(paper_ja.FRAME) for row in ours.frames)
     ours.start(4)
     assert ours.frames == [] and ours._seen == []
@@ -347,6 +356,7 @@ def test_the_nudge_adds_its_bias_to_the_one_of_the_profile_where_a_turn_has_ende
         for frame in range(15):
             ear.loud = frame < 6
             apply(feeds=[feed], se_bias=[0.5] if frame % 2 else None, content_logits="logits")
+        assert ear.due  # a turn has ended, whatever the bias: the mark of the frame log
     assert seen[:15] == [None, [0.5]] * 7 + [None]  # off: what the profile says
     assert seen[15:28] == [None, [0.5]] * 6 + [None] and seen[28:] == [[4.5], [4.0]]
 
