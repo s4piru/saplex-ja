@@ -291,6 +291,8 @@ def dev_set(root, count, resample) -> tuple[dict, dict]:
     for meta in folders:
         texts = json.loads((meta.parent / "train.json").read_text(encoding="utf-8"))
         ends = np.load(meta.parent / "train.npz")["ends"] * FRAME
+        if len(ends) and soundfile.info(meta.parent / "audio.flac").frames != ends[-1]:
+            raise ValueError(f"the audio of the part {meta.parent.name} is not as long as its codes")
         found = zip(texts, [0, *ends[:-1]], ends, strict=True)
         rows += [(meta.parent, text, first, last) for text, first, last in found if text.strip()]
     chosen = [rows[int(at)] for at in np.linspace(0, len(rows) - 1, min(count, len(rows)))]

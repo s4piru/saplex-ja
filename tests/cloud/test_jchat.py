@@ -273,3 +273,11 @@ def test_the_dev_set_spreads_windows_over_the_held_out_parts_with_the_texts_of_t
     ]
     assert jchat.dev_set(tmp_path, 100, lambda wave: wave)[0]["items"][-1]["clips"][0]["text"] == "お"
     assert len(jchat.dev_set(tmp_path, 100, lambda wave: wave)[0]["items"]) == 5
+    folder = tmp_path / "heldout/dev/youtube-00999"  # audio of another run: one frame short of its codes
+    folder.mkdir()
+    np.savez(folder / "train.npz", codes=np.zeros((2, 8), np.int16), ends=np.array([2]))
+    (folder / "train.json").write_text(json.dumps(["か"]), encoding="utf-8")
+    (folder / "meta.json").write_text("{}", encoding="utf-8")
+    soundfile.write(folder / "audio.flac", np.zeros(jchat.FRAME, np.float32), R, format="FLAC", subtype="PCM_24")
+    with pytest.raises(ValueError, match="youtube-00999"):
+        jchat.dev_set(tmp_path, 100, lambda wave: wave)
