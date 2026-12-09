@@ -8,7 +8,8 @@ import io
 import numpy as np
 
 from saplex.datagen import encode
-from saplex.datagen.streams import classes
+from saplex.datagen.streams import FRAME, classes
+from saplex.datagen.user_side import SOUNDS
 from saplex.stream import IGNORE
 from saplex.train import thinker_data
 
@@ -59,6 +60,38 @@ def quiet_outside(record) -> dict:
     wave[: thinker_data.STEP * user["start_f"]] = 0
     wave[thinker_data.STEP * user["end_f"] :] = 0
     return {"user_codes": codes, "wave": wave}
+
+
+def long_gaps(record, spec, share, seconds, rng) -> dict:
+    """The streams of a record in which the user leaves the agent waiting (plan v2, stage 3b): `fed`, `label`,
+    `user_codes` and, if the record has it, `wave`, with frames put into some of the gaps between the SS of a turn
+    of the agent and the user's next turn. A gap is made longer with the probability `share`, to a length drawn
+    from `seconds` (lowest, highest; a gap that is as long stays), in its middle: the agent is fed and gives PAD
+    there, and the user's channel is what it was in the frames before, codes and samples of the same frames
+    (STEP samples a frame), from the user's last sound on and as often as needed. A turn that the user speaks over
+    has no gap. The codes at the joins are not those of one pass of the codec; `meta` keeps the frames of the
+    record as it was."""
+    events = record["meta"].events
+    made = {name: np.asarray(record[name]) for name in ("fed", "label", "user_codes")}
+    if "wave" in record:
+        made["wave"] = np.asarray(record["wave"]).reshape(-1, thinker_data.STEP)
+    heard = [event for event in events if event["type"] in SOUNDS]
+    starts = [event["start_f"] for event in heard if event["type"] == "user_turn"]
+    for agent in sorted((event for event in events if event["type"] == "agent_turn"), key=lambda e: -e["ss_f"]):
+        chosen, length = rng.random() < share, round(rng.uniform(*seconds) / FRAME)
+        after = min((start for start in starts if start > agent["se_f"]), default=0)  # the user's next turn
+        more = length - (after - agent["ss_f"] - 1)
+        quiet = max((event["end_f"] + 2 for event in heard if event["start_f"] < after), default=0)
+        at = (max(quiet, agent["ss_f"] + 1) + after + 1) // 2
+        if not chosen or after <= agent["ss_f"] + 1 or more <= 0 or quiet >= at:
+            continue
+        again = np.resize(np.arange(max(quiet, at - more), at), more)  # the frames that the user's channel repeats
+        for name, value in made.items():
+            block = value[again] if name in ("user_codes", "wave") else np.full(more, spec.pad, value.dtype)
+            made[name] = np.concatenate([value[:at], block, value[at:]])
+    if "wave" in made:
+        made["wave"] = made["wave"].reshape(-1)
+    return made
 
 
 def audio_checked(record) -> None:

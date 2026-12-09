@@ -10,3 +10,10 @@ weights = [0.0, 0.3, 1.5, 1.0, 1.5, 1.5]
 [rates]
 lora = 1e-4
 rows = 1e-3
+
+# Stage C of plan v2 (`train --v2`; docs/spec/04-thinker-training.md, "Stage C of plan v2"): `ear` of the updates are
+# updates of stage 1b on the fresh questions (`--asked`, with the read-out windows of `--heard`), whose answers are
+# held to the pack of 1b (`--anchor`) by `hold` times a KL.
+[v2]
+ear = 0.15
+hold = 1.0
