@@ -332,7 +332,7 @@ def visit(
 
         socket = dial(url.replace("http", "ws", 1) + "/ws", {"Origin": origin})
         try:
-            hello = pack_control("hello", v=VERSION, ticket=session["ticket"])
+            hello = pack_control("hello", v=VERSION, ticket=session["ticket"], head=False)
             found = summary(converse(socket, hello, seconds, hold))
         finally:
             socket.close()

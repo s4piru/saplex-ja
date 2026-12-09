@@ -230,6 +230,10 @@ class PaperJaEngine:
 
     name = NAME
     frame_samples = 1920
+    # The trained parts of the thinker with the head LoRA (`start`), set by the worker that offers the visitor the
+    # head (`saplex.serve.paper_worker`); `open` reads it and refuses one that `start` would. None: the engine
+    # offers no choice.
+    head_pack = None
 
     def __init__(self, profile, base, tokens, device="cuda", watch=False, record=None, head=None):
         self.profile, self.base, self.tokens, self._device = Path(profile), base, tokens, device
@@ -262,6 +266,9 @@ class PaperJaEngine:
         self._finish("open")
         if self._persona is not None:
             self._engine.run(self._head)
+            if self.head_pack is not None:  # read and checked here, not in a visitor's conversation
+                self._engine.run(self._swap, self.head_pack)
+                self._engine.run(self._swap, None)  # the start pack is in place again
         self.record = self._record
 
     def _head(self):
@@ -387,7 +394,8 @@ class PaperJaEngine:
     def start(self, seed: int, deltas=None, head=True) -> None:
         """A new conversation: the authors' engine prefills the prompt again and resets both models and the codec.
         An engine with a head holds it with the head unless `head` is False: then the mouth cannot delegate and
-        is fed nothing, as in an engine without one.
+        is fed nothing, as in an engine without one. With the head and a `head_pack`, `deltas` None is the head pack:
+        the visitor's head on; head off is the profile's thinker, the start pack, alone.
 
         `deltas` are the trained parts of the thinker that it runs on: None, those of the profile; BARE, those
         without their LoRA, the attention of the base model; or the file of another checkpoint of the trainer, with
@@ -396,8 +404,14 @@ class PaperJaEngine:
         in place first (the authors' `swap_deltas`): the base weights and the compiled graph stay as they are.
         The garbage collector rests until the conversation ends."""
         self._finish("start")
+        if head and deltas is None and self.beside is not None:
+            deltas = self.head_pack
         if deltas != self._deltas:
-            self._engine.run(self._swap, deltas)
+            try:
+                self._engine.run(self._swap, deltas)
+            except Exception:
+                self._deltas = object()  # no set: one may be copied in part, so the next start copies its own whole
+                raise
         kept = Path(self.record, recordings.folder(time.time(), seed)) if self.record else None
         new = self._engine.new_session
         self._session = self._engine.run(new, NAME, seed, record=kept is not None, rec_dir=kept)

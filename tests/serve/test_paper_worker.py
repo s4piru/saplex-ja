@@ -20,15 +20,18 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
 ):
     events = []
 
+    heads = []  # the head pack of every engine, when it is opened
+
     class Engine:
         def open(self):
+            heads.append(self.head_pack)
             events.append("open")
 
         def token_text(self, token):
             return f"<{token}>"
 
-    def served(profile, watch, record):
-        events.append(("engine", profile, watch, record))
+    def served(profile, watch, record, head):
+        events.append(("engine", profile, watch, record, head))
         return Engine()
 
     def run(app, **how):
@@ -37,9 +40,10 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
     monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=run))
     monkeypatch.setattr(paper_worker.paper_ja, "served", served)
     monkeypatch.setattr(paper_worker, "worker_app", lambda engine, revision, token_text: (revision, token_text(7)))
-    profile = tmp_path / "profile.yaml"
+    profile = tmp_path / "serve" / "profile.yaml"  # as in configs/serve, with configs/persona_ja.txt beside
+    profile.parent.mkdir()
     profile.write_text("thinker:\n  ckpt: /runs/M4-03/20261208T000000Z/checkpoints/thinker/model.pt\n")
-    for name in ("SAPLEX_RECORD", "SAPLEX_OPEN"):
+    for name in ("SAPLEX_RECORD", "SAPLEX_OPEN", "SAPLEX_HEAD"):
         monkeypatch.delenv(name, raising=False)
     try:
         paper_worker.main(str(profile), "8000")
@@ -49,6 +53,11 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         monkeypatch.setenv("SAPLEX_OPEN", "1")
         with pytest.raises(ValueError, match="records nobody"):
             paper_worker.main(str(profile), "8000")
+        # With a head pack the engine has its head, with the persona beside the profile, and offers the choice.
+        monkeypatch.setenv("SAPLEX_RECORD", "0")
+        monkeypatch.setenv("SAPLEX_HEAD", "/runs/M7-D3/20261210T000000Z/checkpoints/thinker/model.pt")
+        (tmp_path / "persona_ja.txt").write_text("話し相手です。\n", encoding="utf-8")
+        paper_worker.main(str(profile), "8000")
     finally:
         logging.getLogger("saplex").handlers.clear()
         for name in ("saplex.serve.gateway", "saplex.serve.relay"):
@@ -57,11 +66,14 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
     how = {"host": "0.0.0.0", "port": 8000, "access_log": False, "log_level": "warning", "lifespan": "off"}
     served = ["open", ("serve", ("M4-03/20261208T000000Z", "<7>"), how | {"ws_max_size": 1024})]
     assert events == [
-        ("engine", str(profile), False, None),
+        ("engine", str(profile), False, None, None),
         *served,
-        ("engine", str(profile), True, "/recordings"),
+        ("engine", str(profile), True, "/recordings", None),
+        *served,
+        ("engine", str(profile), False, None, "話し相手です。"),
         *served,
     ]
+    assert heads == [None, None, "/runs/M7-D3/20261210T000000Z/checkpoints/thinker/model.pt"]
     assert capsys.readouterr().out.startswith("cold start: the engine is open at ")
 
 

@@ -11,6 +11,7 @@ on the clock of the running event loop, so a test runs a whole session on a loop
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import logging
 import math
@@ -50,6 +51,7 @@ class Grant:
     lease: str  # id of the lease, handed back to `ended`
     epoch: int  # epoch of the slot when the lease claimed it
     seconds: float  # the session ends this long after the ticket was redeemed
+    head: bool = False  # the visitor chose the head in `hello`, for the whole conversation
 
 
 def relay_app(
@@ -93,6 +95,7 @@ def relay_app(
         grant = await asyncio.to_thread(redeem, hello["ticket"])
         if grant is None or grant.epoch != await asyncio.to_thread(slot_epoch):
             return await closed(send, "ticket")
+        grant = dataclasses.replace(grant, head=hello["head"])
         began = loop.time()
         reason = "error"  # what `ended` hears if the relay itself fails
         try:
@@ -125,11 +128,12 @@ def conversation(engine: Engine, revision: str, token_text: Callable[[int], str]
 async def _converse(engine, revision, token_text, grant, began, receive, send) -> str:
     """Run the conversation of one grant and return why it ended. Its end is three lines of the log, of numbers
     only: how long the engine took for a step, which turns of the user the agent answered (`_turns`), and how the
-    mic packets came, which is what `stale` judges. An engine with `end` is told there that the conversation is
-    over; what it returns is of the second line."""
+    mic packets came, which is what `stale` judges, with whether the head ran. An engine with `end` is told there
+    that the conversation is over; what it returns is of the second line."""
     loop = asyncio.get_running_loop()
     seen = {"packets": 0, "gap": 0.0, "gap_at": 0.0, "earliest": 0.0, "latest": 0.0, "frames": 0, "left out": 0}
     seen |= {"user": [], "agent": [], "ss": 0, "se": 0}  # by step: whether each side spoke; the turn tokens
+    seen["head"] = False  # whether the conversation runs with the head
     steps = seen["steps"] = []  # the seconds that the engine took for each step
     reason = "cut off"  # from outside: the cap of the session, or the watchdog of the worker
     try:
@@ -156,10 +160,11 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
         # Packets times 20 ms against the seconds says whether the microphone kept up with the clock; the largest
         # gap and the lateness say whether its packets came in bursts.
         log.info(
-            "conversation: %s after %.1f s; %d mic packets, the largest gap %.0f ms at %.1f s, a packet at most"
-            " %.0f ms later than the earliest; %d frames, %d late frames of silence left out",
+            "conversation: %s after %.1f s, the head %s; %d mic packets, the largest gap %.0f ms at %.1f s, a packet"
+            " at most %.0f ms later than the earliest; %d frames, %d late frames of silence left out",
             reason,
             loop.time() - began,
+            "on" if seen["head"] else "off",
             seen["packets"],
             1000 * seen["gap"],
             seen["gap_at"],
@@ -202,8 +207,15 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     due = began  # the engine reads its next frame no earlier
     woke = began  # the time that the last wait which ran out was to end at
     rest = getattr(engine, "rest", None)
+    # Limit: no switch in mid-conversation. The head is chosen once, in `hello`; an engine without a head pack
+    # offers no choice, and a visitor who chose the head is not given a conversation without it.
+    offered = getattr(engine, "head_pack", None) is not None
+    if grant.head and not offered:
+        log.error("the head is chosen and the engine has no head pack: the page offers what the worker lacks")
+        return "protocol"
+    seen["head"] = grant.head
     try:
-        engine.start(grant.epoch)
+        engine.start(grant.epoch, head=seen["head"]) if offered else engine.start(grant.epoch)
     except Exception:
         log.exception("the engine did not start")
         return "engine"

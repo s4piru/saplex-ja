@@ -222,7 +222,7 @@ def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy
     }
     regions = {"SAPLEX_GATEWAY_REGION": "us-east", "SAPLEX_WORKER_REGION": "us-east"}
     limits = dict.fromkeys(("SAPLEX_DAY_CENTS", "SAPLEX_MONTH_CENTS", "SAPLEX_VISITOR_SESSIONS"), "")
-    limits["SAPLEX_RECORD"] = "0"
+    limits |= {"SAPLEX_RECORD": "0", "SAPLEX_HEAD": ""}
     assert servers["Gateway"]["env"] == {**closed, "SAPLEX_CLIENT_HEADER": "x-forwarded-for", **limits, **regions}
     assert servers["Gateway"]["env"].items() <= servers["Worker"]["env"].items()
 
@@ -239,6 +239,7 @@ def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(dep
         "SAPLEX_MONTH_CENTS": "300",
         "SAPLEX_VISITOR_SESSIONS": "20",
         "SAPLEX_RECORD": "0",
+        "SAPLEX_HEAD": "/runs/M7-D3/20261210T000000Z/checkpoints/thinker/model.pt",
         "SAPLEX_GATEWAY_REGION": "eu-west",
         "SAPLEX_WORKER_REGION": "eu",
     }
@@ -295,7 +296,7 @@ def test_the_reconciliation_of_the_bill_knows_the_hosts_of_the_engines_on_a_gpu(
 
 def test_the_image_of_the_paper_engine_is_the_authors_environment_with_the_profile_the_package_and_the_locks(deploy):
     servers = deploy(SAPLEX_ENGINE="paper_ja").modal.servers
-    base, system, uv, lock, commands, numpy, profile, package, locks_ = servers["Worker"]["image"].steps
+    base, system, uv, lock, commands, numpy, profile, persona, package, locks_ = servers["Worker"]["image"].steps
     assert (base, system, uv) == (
         ("debian_slim", "3.12"),
         ("apt_install", "git", "ffmpeg"),
@@ -313,6 +314,7 @@ def test_the_image_of_the_paper_engine_is_the_authors_environment_with_the_profi
     assert numpy[0] == "uv_pip_install" and any(pin.name == one.name == "numpy" for one in declared)
     assert profile == ("add_local_dir", ROOT / "configs" / "serve", "/configs/serve")
     assert (ROOT / "configs" / "serve" / "profile_ja_live.yaml").is_file()
+    assert persona == ("add_local_file", ROOT / "configs" / "persona_ja.txt", "/configs/persona_ja.txt")
     assert package == ("add_local_python_source", "saplex") and locks_ == (
         "add_local_dir",
         ROOT / "locks",
