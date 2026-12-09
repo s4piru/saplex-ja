@@ -8,3 +8,11 @@ accumulate = 4
 [rates]
 adapter = 1e-4
 lora = 1e-4
+
+# A pack of the streaming ear (decision 0099): the ear alone, at most 1,000 updates, a pack every 250.
+[student]
+steps = 1000
+every = 250
+
+[student.rates]
+adapter = 5e-5
