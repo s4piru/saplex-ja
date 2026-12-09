@@ -1,6 +1,6 @@
 """Window audio of read speech for stage 1a on Modal (docs/spec/03-data-pipeline.md, "Window audio of read speech").
 
-    SAPLEX_TASK=M7-B7 modal run --detach scripts/read_windows.py --archives 1,2,3,4
+    SAPLEX_TASK=M7-B7 modal run --detach scripts/read_windows.py::main --archives 1,2,3,4
                                     ReazonSpeech: a part for each archive, on CPU, one container each
     SAPLEX_TASK=M7-B7 modal run --detach scripts/read_windows.py::common_voice --count 12000
                                     Common Voice (one of the day's downloads); waits for the owner (issue #215)
