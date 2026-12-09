@@ -34,6 +34,19 @@ const [plain, ...others] = readFileSync(SITE, "utf8").split("const HEAD = false;
 assert.equal(others.length, 1); // app.js as it is offers no head
 writeFileSync(join(copy, "site/headed.js"), `${plain}const HEAD = true;\n${others[0]}`);
 const HEADED = pathToFileURL(join(copy, "site/headed.js")); // the page of a deployment that offers the head
+/** A copy of app.js named `name` in which every line `const X = ...;` of `settings` is set as given. */
+function variant(name, settings) {
+  let text = readFileSync(SITE, "utf8");
+  for (const [line, set] of settings) {
+    assert.equal(text.split(`${line}\n`).length, 2, line); // app.js has the line once
+    text = text.replace(`${line}\n`, `${set}\n`);
+  }
+  writeFileSync(join(copy, `site/${name}`), text);
+  return pathToFileURL(join(copy, `site/${name}`));
+}
+const HEAD_ON = variant("head-on.js", [["const HEAD = false;", "const HEAD = true;"], ["const HEAD_ON = false;", "const HEAD_ON = true;"]]);
+const BLOG = "https://blog.example/saplex-ja"; // a stand-in for the owner's post
+const BLOGGED = variant("blogged.js", [['const BLOG = "";', `const BLOG = "${BLOG}";`]]);
 
 /** An element of the page, as far as app.js looks at one. */
 const element = (dataset, more) => ({
@@ -317,6 +330,24 @@ test("where the server offers the head, the visitor chooses it before start, onc
     world.buttons.find((button) => button.dataset.leave === "end").onclick();
     assert.deepEqual(socket.sent.filter((data) => typeof data === "string"), [hello("T", chosen), END]);
   }
+});
+
+test("the switch starts as HEAD_ON says, off in the repository, and the visitor may change it", async (t) => {
+  for (const [app, on] of [[HEADED, false], [HEAD_ON, true]]) {
+    const world = await visit(t, [{ id: "s1", state: "ready", ticket: "T" }], undefined, app);
+    assert.equal(world.$("head").checked, on);
+    await start(world);
+    assert.deepEqual(open(world, READY).sent, [hello("T", on)]); // the visitor has not touched it
+  }
+  const world = await visit(t, [], undefined, SITE);
+  assert.equal(world.$("head").checked, false); // HEAD_ON of app.js as it is
+});
+
+test("the link to the blog post shows only once BLOG has an address, which it then has", async (t) => {
+  const plain = await visit(t, [], undefined, SITE);
+  assert.equal(plain.$("blog").hidden, true); // app.js as it is has no address: nothing is shown
+  const blogged = await visit(t, [], undefined, BLOGGED);
+  assert.deepEqual([blogged.$("blog").hidden, blogged.$("blog").href], [false, BLOG]);
 });
 
 test("with ?measure the page finds the delay of the device, then shows the latencies of the session; it sends none", async (t) => {

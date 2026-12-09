@@ -71,10 +71,9 @@
   <body>
     <main>
       <h1>saplex-ja 音声対話デモ</h1>
-      <p>
-        AI と日本語で話せる、研究用の実験的なデモです。聞くことと話すことを同時に行う音声対話モデルと、最長 3
-        分間会話できます。パソコンの Chrome または Edge でご利用ください。
-      </p>
+      <p>ヘッドホンをお使いください（スピーカーだと自分の声を拾って止まることがあります）</p>
+      <!-- The link to the owner's blog post: its address is BLOG of app.js, its text is written here. -->
+      <a id="blog" hidden></a>
       <noscript><p>このデモを使うには、ブラウザの JavaScript を有効にしてください。</p></noscript>
 
       <section data-state="available">
@@ -89,7 +88,6 @@
           <li>
             ほかのタブやアプリに切り替えても、会話は続きます。終えるときは「会話を終了する」を押してください。
           </li>
-          <li>AI の声をマイクが拾わないように、ヘッドホンかイヤホンのご利用をおすすめします。</li>
           <li>
             「会話を始める」を押すと、自動的なアクセスでないことを確認するために、Cloudflare 社の Turnstile
             という仕組みを読み込みます。この確認のために、お使いのブラウザは Cloudflare 社のサーバーと通信します。
@@ -127,12 +125,9 @@
           </p>
         </div>
         <!-- The choice of the head, before the conversation and for all of it (spec 07, "The head's switch"): shown
-             only where app.js says that the server offers it (HEAD). The text is a draft for the owner to approve. -->
+             only where app.js says that the server offers it (HEAD), on or off at first as HEAD_ON says. -->
         <div id="choice" hidden>
-          <p><label><input type="checkbox" id="head" autocomplete="off" /> ヘッド（答えを考える AI）を使う</label></p>
-          <p>
-            オンにすると、数字や日時、名前を含む質問には、別の AI（ヘッド）が考えた答えを読み上げます。応答が少し遅れることがある、試験中の機能です。会話の途中では切り替えられません。
-          </p>
+          <p><label><input type="checkbox" id="head" autocomplete="off" /> じっくり答えるモード（試験中）</label></p>
         </div>
         <p><button type="button" id="start" disabled>会話を始める</button></p>
       </section>
@@ -154,7 +149,7 @@
 
       <section data-state="conversation" hidden>
         <h2 tabindex="-1">会話中です</h2>
-        <p>自由に話しかけてください。AI は聞きながら話します。AI が話している途中で話しかけてもかまいません。</p>
+        <p>自由に話しかけてください。</p>
         <p><button type="button" data-leave="end">会話を終了する</button></p>
         <dl>
           <dt>残り時間</dt>
@@ -173,10 +168,6 @@
           <h3>AI の発話</h3>
           <p id="transcript"></p>
           <h3>AI が出したトークン</h3>
-          <p>
-            <span data-kind="content">文字</span> 話す内容　<span data-kind="se">SE</span> 話し始める　<span data-kind="ss">SS</span>
-            話し終える　<span data-kind="pause">pause</span> 間をおく　<span data-kind="pend">PAD</span> 無音
-          </p>
           <div id="strip"></div>
         </div>
       </section>
