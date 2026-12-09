@@ -48,7 +48,7 @@ def test_a_text_that_shares_a_name_a_number_set_or_a_template_with_the_evaluatio
 def test_a_stored_sentence_that_is_its_key_alone_does_not_make_every_text_overlap():
     short = {
         "group": "common-voice",
-        "items": [{"clips": [{"text": "七日"}], "checks": [{"type": "number", "answer": ["七日"]}]}],
+        "items": [{"clips": [{"role": "fact", "text": "七日"}], "checks": [{"type": "number", "answer": ["七日"]}]}],
     }
     found = fresh.marks(FACTS, [short])
     assert fresh.overlaps("今日は雨が降るそうです。", found) == []
