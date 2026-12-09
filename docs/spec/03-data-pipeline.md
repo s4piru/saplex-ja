@@ -374,9 +374,14 @@ prints it).
 
 `saplex.datagen.basis` and `saplex.cloud.basis` (`scripts/basis.py`, app `saplex-basis`) make records from the
 Japanese part of Basis Conversations 1500: one track for each speaker, 48 kHz, with labelled turns. The audio stays
-on the private data volume under `/data/basis/`; a conversation has an opaque number (the rank of sha256 of its
-folder name) and `saplex.datagen.basis.held(number)` holds out the numbers with `n % 8 == 3`, 6 of 51. A held-out
-conversation raises when it reaches the builder (`refuse`).
+on the private data volume under `/data/basis/`. A conversation is one piece of a folder: the files
+`<stem>.spk_<key>.flac` of a folder that share a stem, one timeline with one file per person (66 pieces in 51 folders,
+10 folders with several). `saplex.datagen.basis.index` gives each piece an opaque number and each person (key) one
+speaker number in every piece (62), labelled `bs-NN`. Hold-out is by person: the pieces of the 6 folders that share
+a person with the fewest other folders are held out and raise at the builder (`refuse`), and their persons
+(`held_speakers`, 13) are never the agent or the user of a training record, though their turns still end a stretch
+as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be equally long within a frame
+(`saplex.cloud.basis.seconds`), or the conversion raises.
 
 - **Stretches.** For every ordered pair (agent, user) of speakers with at least 30 s of speech, a stretch is a run
   of turns of these two only (a turn of a third speaker, a 1.5 s overlap of two long turns, or 3 s of silence ends
@@ -396,7 +401,7 @@ conversation raises when it reaches the builder (`refuse`).
   The records teach timing; human chit-chat does not fit the persona. The training loss does not read it yet.
 - **Rights.** `rights_id` is `basis-conversations-1500-ja`, whose row has `talker: false`:
   `scripts/train_talker.py::prepare` raises for a run that holds such a record. The user and agent voices are
-  labels `bs-<conversation>-<speaker>` that say nothing of the dataset.
+  labels `bs-NN` (the speaker number) that say nothing of the dataset.
 
 ## J-CHAT windows (plan v2, B1)
 
@@ -507,7 +512,8 @@ with the first generated asset.
 
 `configs/eval/heldout.json` names the voices that evaluation sets are spoken in: the dev and sealed designed voices
 (`qwen3_tts`, the numbers of `saplex.datagen.voices.split`) and Open JTalk (`open_jtalk: never`). The places for
-Common Voice, ReazonSpeech and J-CHAT hold the rules of the tasks that hold out their speakers. `saplex.datagen.heldout.check`
+Common Voice, ReazonSpeech and J-CHAT hold the rules of the tasks that hold out their speakers; `basis` lists the
+labels of the held-out persons of the real conversations, which `heldout.check` refuses too. `saplex.datagen.heldout.check`
 raises when a record of the split `train` names a held-out voice. It is called where records are built
 (`saplex.cloud.records.record`) and where training data is loaded (the dialogue and single-turn loaders of
 `scripts/train_thinker.py`), so a build fails instead of noting the finding.

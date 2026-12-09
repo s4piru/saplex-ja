@@ -10,14 +10,14 @@ conversations are open.
 | Item | Value |
 |---|---|
 | Repository | `ja/` has 218 files, 6.76 GB: `ja/metadata.jsonl` (195 KB), `ja/segments.jsonl` (43.6 MB), `ja/audio/<conversation>/<file>.flac` |
-| Conversations | 51 folders under `ja/audio/`; 216 FLAC tracks, one per speaker, named `<conversation>_..._<n>_<m>.spk_<hash>.flac` |
+| Conversations | 66 pieces in 51 folders under `ja/audio/` (10 folders with 2 to 4 pieces); 216 FLAC tracks named `<stem>.spk_<key>.flac`, one per person and piece (the files of a folder with one stem); 62 persons, 26 in several folders |
 | Root documents | `ANNOTATIONS.md` (6 KB) and `FIELDS.md` (9 KB) define the labels; `explore` prints them and the type of every field of the two `.jsonl` files, no strings that could be an id, a speaker or a text |
 | Other languages | 13,500 more files (es, ar, hi, en, ...): never downloaded |
 
 ## Built
 | Part | Where | Tests |
 |---|---|---|
-| Held-out rule `held(n)`: `n % 8 == 3`, numbers 0..50 give 6 (3, 11, 19, 27, 35, 43); `refuse` raises in `convert` and `conversation()` | `saplex.datagen.basis` | `tests/datagen/test_basis.py` |
+| `index`: the 6 folders that share a person with the fewest others are held out (6 pieces, 13 persons; 55 of 60 training pieces keep two persons not held out); `refuse` raises in `conversation()`, held persons are never agent or user (0097) | `saplex.datagen.basis` | `tests/datagen/test_basis.py` |
 | Turns, two-party stretches, `lay` (stream of a stretch: SE/SS/pauses from `build_stream`, backchannels, barge-in cut by `barge_in.cut`, weights) | same | same, grammar checker passes |
 | `asked`, `place` (aligner and `token_onsets`), `convert` (records of the schema, `check_record`) with the models as functions | `saplex.cloud.basis` | `tests/cloud/test_basis_convert.py` |
 | Fetch, explore, four jobs (clips CPU, hear H200, place L4, build L4), shard on `/data/basis/records/<run>/` | `scripts/basis.py` (app `saplex-basis`) | not run on the dataset |
