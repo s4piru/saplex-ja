@@ -101,6 +101,12 @@ def speakers(cut) -> list[tuple[float, float, str]]:
     ]
 
 
+def spoken(cut) -> list[float]:
+    """The start of every word of the recognizer and of every turn of the diarizer in the dialogue `cut`, of any
+    speaker, in order: what `rules.end_proof` reads behind a window's last word."""
+    return sorted(one["start"] for one in cut["supervisions"])
+
+
 def alone(turns, start, end) -> str | None:
     """The speaker heard alone from `start` to `end` s of a dialogue with the diarizer turns `turns` (`speakers`):
     the one label of the turns that overlap that stretch; None if there are two or none."""
@@ -108,8 +114,9 @@ def alone(turns, start, end) -> str | None:
     return labels.pop() if len(labels) == 1 else None
 
 
-def manifest(part, token, folder, listings) -> dict[str, list]:
-    """The diarizer turns (`speakers`) of every dialogue of the stored part `part` (a folder named
+def manifest(part, token, folder, listings) -> dict[str, tuple[list, list]]:
+    """The diarizer turns (`speakers`) and the starts of speech (`spoken`) of every dialogue of the stored part
+    `part` (a folder named
     `<subset>-<number>`), by its id, from the manifest of the part's archive, read again into `folder`; `listings`
     keeps the archives of a subset from one call to the next."""
     subset, number = Path(part).name.rsplit("-", 1)
@@ -122,7 +129,7 @@ def manifest(part, token, folder, listings) -> dict[str, list]:
         for line in lines:
             cut = json.loads(line)
             if cut["id"] in wanted:
-                found.setdefault(cut["id"], speakers(cut))
+                found.setdefault(cut["id"], (speakers(cut), spoken(cut)))
     return found
 
 
