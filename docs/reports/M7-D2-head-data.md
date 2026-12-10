@@ -6,67 +6,64 @@ Records that teach the mouth when to delegate and how to read the head's script 
 
 ## Sets
 
-| Set | Records | Hours | self | read | early | cut | none | Scripts whole / cut |
-|---|---|---|---|---|---|---|---|---|
-| pilot, all delegated `20261210T000106Z` | 218 | 1.98 | 17 | 239 | 44 | 16 | 42 | 293 / 17 |
-| pilot, labelled `20261210T000106Z-20261210T005831Z` | 214 | 1.85 | 55 | 183 | 41 | 14 | 41 | 234 / 13 |
-| full, all delegated | running | | | | | | | |
-| full, labelled | to do | | | | | | | |
+| Set | Records | Hours | self | read | early | cut | none | Scripts whole / cut | Scripts with a number / time / name / none of them | Of 3 tokens at most |
+|---|---|---|---|---|---|---|---|---|---|---|
+| pilot, all delegated `20261210T000106Z` | 218 | 1.98 | 17 | 239 | 44 | 16 | 42 | 293 / 17 | | 0 |
+| pilot, labelled `20261210T000106Z-20261210T005831Z` | 214 | 1.85 | 55 | 183 | 41 | 14 | 41 | 234 / 13 | | 0 |
+| full, all delegated `20261210T005707Z` | 1,350 | 11.16 | 112 | 1,375 | 197 | 137 | 265 | 1,658 / 82 | 136 / 37 / 158 / 1,415 | 46 |
+| full, labelled `20261210T005707Z-20261210T041117Z` | 1,350 | 11.08 | 351 | 1,136 | 197 | 137 | 265 | 1,419 / 82 | 136 / 37 / 158 / 1,176 | 42 |
+| facts `20261210T025454Z` | 806 | 4.34 | 0 | 806 | 0 | 0 | 0 | 806 / 0 | 502 / 294 / 183 / 0 | 9 |
 
-The columns `self` to `none` count the agent's turns by `head` of their event. Shares of the labelled pilot: self
-16%, read 55%, early 12%, cut 4%, none 12%. The pilot planned 14% of the delegated turns as `cut` and kept 4%
-(a single turn and the last turn of a record cannot be cut); the full build plans 28%.
+The columns `self` to `none` count the agent's turns by `head` of their event; a script counts once for each
+thing it has. The pilot sets have the old filler (no comma): D3's final run reads the full set, labelled again
+with C2's 4b, and the facts. Labelled full set: self 17%, read 54%, early 9%, cut 7%, none 13%, so **83.2% of the agent's turns are
+delegated** (1,735 of 2,086); 87.9% with the fact set read once beside it. The fact turns are then 32% of the
+delegated turns: for under a quarter, D3 names the full set twice (19%) or reads three of the six fact shards (20%).
 
 ## Runs (task `M7-D2` on the volume of the runs; list price of the container)
 
 | Run | Job | GPU | Result | Seconds | USD |
 |---|---|---|---|---|---|
-| `20261210T000106Z` | write, pilot (two starts: the first ended on a record without quiet frames) | H200 | 270 records planned of 45 folders (plain 108, processed 132, real 30), 817 scripts of 821 turns of the rule, 409 readings asked, 359 kept (44 not one or two sentences, 6 without a number or a name of the script) | 879 (the first start: about 660) | 1.50 (about 1.1) |
-| `20261210T003040Z` | speak, pilot | L4 | 345 of 363 lines pass their gates | 986 | 0.29 |
-| `20261210T000106Z` | build, pilot (twice) | L4 | the two pilot sets; 50 and 54 records have no usable reading for their first delegated turn, 2 are refused | 405 + 272 | 0.20 |
-| `20261210T005831Z` | label, pilot, mouth `M4-03/20261208T103018Z` | H200 | 238 turns `read` | 187 | 0.32 |
-| `20261210T012250Z` | label, pilot, D3's provisional LoRA (the check below) | H200 | 238 turns `read` | 196 | 0.33 |
-| `20261210T005707Z` | write, full (seed 1) | H200 | 1,800 records planned of 45 folders (plain 720, processed 880, real 200), 5,291 scripts of 5,342 turns of the rule, 2,674 readings asked, 2,397 kept (234 not one or two sentences, 41 without a number or a name of the script, 2 for a character or the length) | 4,782 | 8.15 |
+| `20261210T000106Z` | write, pilot (two starts) | H200 | 270 records planned, 817 scripts, 359 of 409 readings kept | 879 + 660 | 2.6 |
+| `20261210T003040Z` | speak, then build (twice), pilot | L4 | 345 of 363 lines pass their gates | 986 + 677 | 0.49 |
+| `20261210T005831Z`, `20261210T012250Z` | label, pilot: the 4b mouth `M4-03/20261208T103018Z`, D3's provisional LoRA | H200 | 238 turns `read` each | 187 + 196 | 0.65 |
+| `20261210T005707Z` | write, full (seed 1) | H200 | 1,800 records planned of 45 folders (plain 720, processed 880, real 200), 5,291 scripts, 2,397 of 2,674 readings kept | 4,782 | 8.15 |
+| `20261210T021737Z` | speak, full | L4 | 2,244 of 2,401 lines pass | 4,504 | 1.32 |
+| `20261210T005707Z` | build, full: all delegated, then labelled | L4 | 1,350 records each (391 have no usable reading for their first delegated turn, 59 are refused); 239 turns made the mouth's own | 2,192 + 2,094 | 1.25 |
+| `20261210T041117Z` | label, full, the 4b mouth | H200 | 1,370 turns `read`, 296 below 1.0 nat alone | 395 | 0.67 |
+| `20261210T024722Z`, `20261210T025454Z` | write, facts (20, then 1,100 planned of `M7-B4/20261209T083652Z/train-000` and `-001`) | H200 | 902 of 1,100 readings kept | 281 + 2,120 | 4.09 |
+| `20261210T033058Z` | speak, then build, facts | L4 | 810 of 906 lines pass; 806 records | 1,760 + 1,087 | 0.84 |
 
-Billed to the task so far: $4.27 (`modal billing report`, 2026-12-10).
+Billed to the task: $20.57 of $30 (`modal billing report`, 2026-12-10).
 
 ## What the numbers decide
 
-- **Scripts.** A script has 16 / 21 / 29 tokens (quartiles); 48 of 817 reach the 40 of the cap. A user clip is 1.7
-  turns of the rule on average: a pause of 0.64 s or more inside it ends a turn, and the head answers each part.
-- **Issue #171** (scripts with and without prefill differ on 3 of 12 turns of D1). Not a defect of prefill: over
-  38 turns of 8 dialogues (20 longer than 8 s, each with a pause), the scripts with and without prefill are the
-  same on 38 of 38, with all the time between two frames and with 2 slices a frame. Between the two speeds 6 of 38
-  are the same: the user goes on behind a pause that ended a turn, the head's script for that part is stopped
-  where it is and stays as the turn before. Prefill changes when the head starts (first token 0.71 s against
-  1.11 s in D1), so what is stopped differs. D1's own rows were not run again (that needs the mouth, $3.45).
-  The data comes through the runtime's path as it is; from the full build on, a script that the user goes on
-  behind inside a clip stays as far as the served head writes it (5 frames to the first token, 1.6 a token).
 - **Labels** (decision 0114). With the script as positions the 4b mouth's loss on the reading is higher on 232 of
-  238 turns (median 3.74 against 1.71 nats a word piece): it has never read a position. The plan's margin can
-  only be measured on a mouth with a head LoRA. So a turn is the mouth's own where its loss without the
-  script is below 1.0 nat (41 of 238) and the script has no number or name (38 turns of the labelled pilot). Deciles of the loss
-  without the script: 0.77, 1.08, 1.25, 1.49, 1.71, 1.97, 2.19, 2.73, 3.59; median by pool: plain 1.41, processed
-  1.73, real 3.80.
-- **The plan's rule on a mouth that reads** (one check, `M7-D2/20261210T012250Z`): the pilot set labelled with D3's
-  provisional LoRA `M7-D3/20261210T010654Z`, which was trained on these same records, so the script's help is
-  overstated. The script lowers its loss on 235 of 238 turns (median 0.32 with, 1.61 without; deciles of the
-  help 0.44, 0.67, 0.81, 0.95, 1.13, 1.33, 1.52, 1.92, 2.32). Turns that each rule makes the mouth's own:
+  238 pilot turns (1,297 of 1,370 in the full set): it has never read a position, so the plan's rule cannot be
+  asked of it. Deciles of its loss without the script, full set: 0.68, 0.97, 1.15, 1.35, 1.55, 1.79, 2.08, 2.47, 3.12.
+- **The plan's rule on a mouth that reads** (one check): the pilot set labelled with D3's provisional LoRA
+  `M7-D3/20261210T010654Z`, trained on these same records, so the help is overstated. The script lowers its loss
+  on 235 of 238 turns (median 0.32 with, 1.61 without). Turns that each rule makes the mouth's own:
 
-  | Margin of the plan's rule (nats) | Plan's rule | Decision 0114 (below 1.0 alone) | Both |
+  | Margin of the plan's rule (nats) | Plan's rule | Decision 0114 | Both |
   |---|---|---|---|
-  | 0.3 | 15 | 41 | 12 |
-  | 0.5 | 29 | 41 | 25 |
-  | 1.0 | 101 | 41 | 39 |
+  | 0.3 / 0.5 / 1.0 | 15 / 29 / 101 | 41 | 12 / 25 / 39 |
 
-  The turns the plan's rule frees first are those of decision 0114. This LoRA labels nothing that is kept.
-- **Rerun the labels** on another mouth (a pack with `ear.*` keys hears through the streaming ear):
-  `SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::label --data <set> --pack <task>/<run>`, then
-  `...::build --run <write> --audio <speak> --labels <label run> --alone 1.0` (decision 0114; `--margin <nats>`
-  without `--alone` is the plan's rule).
-- **Readings.** 26 of the 359 pilot readings are in kana alone; from the labelled pilot set on they are refused
-  when the script has kanji. A word of a script in Latin letters is not checked in its reading.
-- **D3's two rules hold by construction:** the mouth delegates only at the frame two behind its SE, the first
-  word piece of its turn, and once in an agent's turn; a user's turn has one agent's turn.
-- **Not built:** a delegate in a pause that ends a turn of the rule before the user goes on (the script would be
-  fed and cut inside the user's turn); a head that fails in the middle of a script.
+- **Rerun the labels** on another mouth (C2's 4b; a pack with `ear.*` keys hears through the streaming ear):
+  `SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::label --data 20261210T005707Z --pack <task>/<run>`,
+  then `...::build --run 20261210T005707Z --audio 20261210T021737Z --labels <label run> --alone 1.0`.
+- **Issue #171** is no defect of prefill: over 38 turns the scripts with and without it are the same on 38 of 38,
+  at either speed of the head; between the speeds 6 of 38 are, because a stopped script stays as the turn before.
+- **A stopped script makes the next ones fragments (the head, not the data).** From the full build on, a script
+  that the user goes on behind keeps what the served head has written by then (1 to 3 tokens behind a pause of
+  0.7 to 1 s). In the pilot, where it stayed whole, 0 of 409 scripts that are read have 3 tokens or fewer; in the
+  full write 118 of 2,674 (100 of the 1,258 whose turn has such a pause): one kana, a bare numeral, as D3 saw.
+- **D3's findings** (decision 0115). (1) Short scripts are in the full sets, as the head writes them; M7-B4's
+  train questions ask to repeat facts and give few more (19 of 1,100), so the pool `fact` takes every plain
+  utterance whose script has a number or a name. (2) The filler was joined to the reading by a pause alone; a
+  reply closes such a phrase with `、` (136 readings start with はい、). Every filler now ends with the comma,
+  and in a quarter of the turns そうですね follows another one (3 or 6 word pieces). (3) See the table. A shard
+  of the full set (286 delegated turns) has one delegate in each, with the first word piece of the turn (D3's
+  two rules, by construction), a comma behind every filler and a pause behind it.
+- **For a later build:** turns in which the user asks for one fact stated earlier (new user speech); fillers of
+  other lengths; a delegate in a pause that ends a turn; a reading of more than two sentences (120 fact scripts).

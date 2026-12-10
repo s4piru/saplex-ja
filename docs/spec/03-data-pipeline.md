@@ -138,8 +138,8 @@ frames gives none. Five jobs, each of which goes on from what an earlier start w
 5. `build --labels <run of label> --margin <nats> [--alone <nats>]`: the set `<run of write>-<run of label>`, in
    which the mouth says the reading by itself, without delegate or script, where the script takes less than the
    margin off its loss a word piece and, with `--alone`, its loss without the script is below that. A turn whose
-   script has a number or a name stays delegated. Until a mouth with a head LoRA can be asked, the labels are
-   `--alone 1.0` on the 4b mouth (decision 0114).
+   script has a number or a name stays delegated. The labels of the final build are `--alone 1.0` on the 4b
+   mouth: a mouth that has never read a script cannot be asked the plan's rule (decision 0114).
 
 Kinds of the agent's turn. A short reaction of the user is answered by the turn of the source (`self`). Every
 other turn is delegated, its kind drawn at 52% `read`, 28% `cut`, 10% `early`, 10% `none`; a turn `cut` without
