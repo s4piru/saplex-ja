@@ -208,7 +208,8 @@ def test_the_reader_keeps_times_and_speaker_numbers_of_every_piece_and_no_text()
     rows = [(s, e) for who, s, e in out[two]["segments"] if who == k2["pa"]]
     assert basis.turns(rows) == [(1.0, 4.0)]  # the rows of one speaker that overlap are one turn
     assert out[three]["segments"] == sorted([[k3["pd"], 0.5, 1.0], [k3["pa"], 2.0, 3.0], [k3["pc"], 4.0, 5.0]])
-    assert len(out[three]["echo"]) == 6 and out[other] == {"segments": [], "echo": []}
+    assert len(out[three]["echo"]) == 6 and out[other] == {"segments": [], "echo": [], "cuts": []}
+    assert out[two]["cuts"] == out[three]["cuts"] == []
     assert {tuple(p[:2]) for p in out[two]["echo"]} == {(k2["pa"], k2["pb"]), (k2["pb"], k2["pa"])}
     plain = json.dumps(out, ensure_ascii=False)
     assert not [word for word in ("今日", "晴れ", "はい", "g0", "g1", "y_0", "pa", "pb", "pc") if word in plain]
@@ -219,11 +220,14 @@ def test_the_reader_refuses_a_segment_that_is_not_one_piece_without_naming_it():
         {"tracks": {"pa": name("g0", "y_0_300", "pa"), "pz": name("g9", "y_0_1", "pz")}, "transcript": []},
         {"tracks": {"pa": name("g0", "y_0_300", "pa")}, "transcript": []},
         {**SEGMENTS[0], "transcript": [row("pq", 1.0, 2.0, [])]},
+        # as many tracks as the piece, but one path twice and the track of pb missing
+        {"tracks": {"pa": name("g0", "y_0_300", "pa"), "pb": name("g0", "y_0_300", "pa")}, "transcript": []},
     ]
     for segments in (
         [wrong[0], *SEGMENTS[1:]],
         [wrong[1], *SEGMENTS[1:]],
         [wrong[2], *SEGMENTS[1:]],
+        [wrong[3], *SEGMENTS[1:]],
         [*SEGMENTS, SEGMENTS[0]],
         SEGMENTS[1:],
     ):
@@ -240,5 +244,26 @@ def test_echo_is_the_share_of_rows_that_repeat_the_other_track_at_the_same_time(
         [("うん", 9.5)],  # the same word 0.5 s later: a reply, no echo
         [("、", 3.0)],  # no word
     ]
-    assert basis.echo(mine, theirs) == 0.25 and basis.echo([], theirs) == 0.0
+    assert basis.echo(mine, theirs) == [True, False, False, False] and basis.echo([], theirs) == []
     assert basis.echoed([[1, 2, 0.25], [2, 1, 0.05], [3, 1, 0.01]]) == {frozenset((1, 2))}
+    assert basis.echoed([[2, 1, 0.06]]) == {frozenset((1, 2))} and basis.echoed([[1, 2, 0.05]]) == set()
+    assert basis.echo([[("今日", 1.0), ("雨", 1.3)]], [[("今日", 1.0)]]) == [True]  # half of the words
+    assert basis.echo([[("今日", 1.0)]], [[("今日", 1.2)]]) == [True]  # the other track 0.2 s later
+    assert basis.echo([[("今日", 1.0)]], [[("今日", 0.8)]]) == [True]  # or 0.2 s earlier
+    assert basis.echo([[("今日", 1.0)]], [[("今日", 1.35)]]) == [False]  # 0.35 s: no longer the same moment
+    assert basis.echo([[("今日。", 1.0)]], [[("今日", 1.0)]]) == [True]  # punctuation is no part of a word
+
+
+def test_the_reader_cuts_every_echo_row_of_a_pair_under_the_share():
+    # 20 rows each, 6 s apart; one more row of pa is pb's row 5 heard 0.05 s later
+    keys = PIECES["g0", "y_0_300"]
+    rows = []
+    for k in range(20):
+        rows.append(row("pa", 6.0 * k + 0.5, 6.0 * k + 2.0, said((f"a{k}", 6.0 * k + 0.5))))
+        rows.append(row("pb", 6.0 * k + 3.0, 6.0 * k + 4.6, said((f"b{k}", 6.0 * k + 3.0), (f"c{k}", 6.0 * k + 3.5))))
+    rows.append(row("pa", 33.05, 34.5, said(("b5", 33.05), ("c5", 33.55))))
+    segments = [{**SEGMENTS[0], "tracks": {k: name("g0", "y_0_300", k) for k in keys}, "transcript": rows}]
+    (two, k2), *_ = (numbers(*piece) for piece in PIECES)
+    out = basis.read(segments + SEGMENTS[1:], READ)[two]
+    assert sorted(share for *_, share in out["echo"]) == [0.0476, 0.05] and not basis.echoed(out["echo"])
+    assert out["cuts"] == [[33.0, 34.6], [33.05, 34.5]]  # the row and its echo: times only

@@ -98,16 +98,16 @@ def letters(text) -> str:
     return "".join(ch for ch in text if ch.isalnum())
 
 
-def echo(rows, other) -> float:
-    """The share of `rows`, the transcript rows of one speaker (each a list of `(word, start_s)`), of which at least
-    half of the words are a word of `other`, the rows of another speaker, said within ECHO_S s: the other voice heard
+def echo(rows, other) -> list[bool]:
+    """For each of `rows`, the transcript rows of one speaker (each a list of `(word, start_s)`), whether at least
+    half of its words are a word of `other`, the rows of another speaker, said within ECHO_S s: the other voice heard
     on this speaker's track."""
     theirs = {}
     for words in other:
         for word, start in words:
             theirs.setdefault(letters(word), []).append(start)
     times = {word: sorted(found) for word, found in theirs.items()}
-    hits = 0
+    hits = []
     for words in rows:
         kept = [(letters(word), start) for word, start in words if letters(word)]
         same = 0
@@ -115,16 +115,18 @@ def echo(rows, other) -> float:
             found = times.get(word, [])
             at = bisect.bisect_left(found, start - ECHO_S)
             same += at < len(found) and found[at] <= start + ECHO_S
-        hits += bool(kept) and 2 * same >= len(kept)
-    return hits / len(rows) if rows else 0.0
+        hits.append(bool(kept) and 2 * same >= len(kept))
+    return hits
 
 
 def read(segments, found) -> dict[int, dict]:
     """The turns file of every piece of the index `found` from the rows of `ja/segments.jsonl` (`segments`): by the
-    piece's number `{"segments": [[speaker, start_s, end_s], ...], "echo": [[speaker, other, share], ...]}`, the
-    speakers as their numbers in the index, the times those of the rows (one clock for every track of a piece), and
-    `echo` for every ordered pair of speakers with rows. The text and the dataset's speaker fields are read here and
-    never returned. ValueError, naming nothing of the dataset, if a segment is not one piece with all its tracks."""
+    piece's number `{"segments": [[speaker, start_s, end_s], ...], "echo": [[speaker, other, share], ...], "cuts":
+    [[start_s, end_s], ...]}`, the speakers as their numbers in the index, the times those of the rows (one clock for
+    every track of a piece), `echo` the share of a speaker's rows that are echo of the other (`echo`) for every
+    ordered pair of speakers with rows, and `cuts` the times of every row that is echo of some other speaker: no
+    stretch holds one (`saplex.cloud.basis`). The text and the dataset's speaker fields are read here and never
+    returned. ValueError, naming nothing of the dataset, if a segment is not one piece with all its tracks."""
     by_path = {
         name: (int(number), int(who))
         for number, one in found["conversations"].items()
@@ -137,7 +139,9 @@ def read(segments, found) -> dict[int, dict]:
         if None in tracks.values() or len(numbers) != 1:
             raise ValueError("a segment's tracks are not those of one piece")
         number = numbers.pop()
-        if number in out or len(found["conversations"][str(number)]["tracks"]) != len(tracks):
+        if number in out or sorted(segment["tracks"].values()) != sorted(
+            found["conversations"][str(number)]["tracks"].values()
+        ):
             raise ValueError("a piece is not one segment with all its tracks")
         rows = {}
         for row in segment["transcript"]:
@@ -146,9 +150,17 @@ def read(segments, found) -> dict[int, dict]:
             if row["end"] > row["start"]:
                 rows.setdefault(tracks[row["speaker"]][1], []).append(row)
         said = {who: [[(w["word"], w["start"]) for w in row["words"]] for row in mine] for who, mine in rows.items()}
+        hits = {(a, b): echo(said[a], said[b]) for a in sorted(said) for b in sorted(said) if a != b}
+        cuts = {
+            (row["start"], row["end"])
+            for (a, _), flags in hits.items()
+            for row, hit in zip(rows[a], flags, strict=True)
+            if hit
+        }
         out[number] = {
             "segments": sorted([who, row["start"], row["end"]] for who, mine in rows.items() for row in mine),
-            "echo": [[a, b, round(echo(said[a], said[b]), 4)] for a in sorted(said) for b in sorted(said) if a != b],
+            "echo": [[a, b, round(sum(flags) / len(flags), 4)] for (a, b), flags in hits.items()],
+            "cuts": [list(cut) for cut in sorted(cuts)],
         }
     if len(out) != len(found["conversations"]):
         raise ValueError("a piece has no segment")

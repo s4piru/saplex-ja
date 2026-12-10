@@ -13,9 +13,10 @@ which go to `configs/eval/heldout.json` under `basis`; until they are there `bui
 printed, committed or left outside the private volume. `convert` runs the four steps of `saplex.cloud.basis` as four
 jobs, each in its own image, and writes the shard below `/data/basis/records/<run id>/`. Turns are read from
 `/data/basis/turns/<number>.json`, which `turns` writes for every piece (`saplex.datagen.basis.read`):
-`{"segments": [[speaker, start_s, end_s], ...], "echo": [[speaker, other, share], ...]}`, the speakers as the
-speaker numbers of the piece's tracks in index.json, the times those of the transcript rows of `ja/segments.jsonl`
-(seconds from the start of the piece's files, one clock for every track). No text is stored.
+`{"segments": [[speaker, start_s, end_s], ...], "echo": [[speaker, other, share], ...], "cuts": [[start_s, end_s],
+...]}`, the speakers as the speaker numbers of the piece's tracks in index.json, the times those of the transcript rows
+of `ja/segments.jsonl` (seconds from the start of the piece's files, one clock for every track), `cuts` the echo rows.
+No text is stored.
 """
 
 import json
@@ -90,7 +91,7 @@ def read_track(path):
 
 
 def conversation(number):
-    """`(tracks, by_speaker, apart)` of a conversation of the training: refused if it is held out."""
+    """`(tracks, by_speaker, apart, cuts)` of a conversation of the training: refused if it is held out."""
     entry = index()["conversations"][str(number)]
     basis.refuse(entry)
     files = entry["tracks"]
@@ -98,7 +99,7 @@ def conversation(number):
     found = json.loads(Path(BASE, "turns", f"{number}.json").read_text(encoding="utf-8"))
     rows = found["segments"]
     by = {who: basis.turns([(s, e) for k, s, e in rows if k == who]) for who in tracks}
-    return tracks, by, basis.echoed(found["echo"])
+    return tracks, by, basis.echoed(found["echo"]), found["cuts"]
 
 
 @app.function(image=plain, **(HOST | {"cpu": 2, "memory": 8192, "timeout": 900}))
@@ -179,8 +180,8 @@ def clips_job(run_id: str, numbers: list) -> dict:
     out.mkdir(parents=True)
     clips, count, banned = {}, Counter(), set(basis.held_speakers(index()))
     for number in numbers:
-        tracks, by, apart = conversation(number)
-        for who, turn in work.asked(by, work.seconds(tracks), banned, apart):
+        tracks, by, apart, cuts = conversation(number)
+        for who, turn in work.asked(by, work.seconds(tracks), banned, apart, cuts):
             first, last = basis.clip_range(turn)
             if turn[1] - turn[0] > LONG:
                 count["too long"] += 1
@@ -285,13 +286,15 @@ def build_job(run_id: str, numbers: list) -> dict:
         return data.getvalue()
 
     for number in numbers:
-        tracks, by, apart = conversation(number)
+        tracks, by, apart, cuts = conversation(number)
         heard = {}
         for name, one in placed.items():
             n, who, start, end = name.split(":")
             if int(n) == number:
                 heard[int(who), (float(start), float(end))] = one
-        made, stats[number] = work.convert(number, tracks, by, heard, codes, pack, SPEC, tokens, gen, set(held), apart)
+        made, stats[number] = work.convert(
+            number, tracks, by, heard, codes, pack, SPEC, tokens, gen, set(held), apart, cuts
+        )
         records += made
     heldout.check(voice for one in records for voice in (one["meta"].agent_voice, one["meta"].user_voice))
     folder = Path(BASE, "records", run_id)
