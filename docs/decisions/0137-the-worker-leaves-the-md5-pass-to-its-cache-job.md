@@ -1,4 +1,4 @@
-# 0129 The worker leaves the MD5 pass to the job that built its compiler's cache (M7-C7)
+# 0137 The worker leaves the MD5 pass to the job that built its compiler's cache (M7-C7)
 
 Decided by the lead under the owner's standing delegation, 2026-12-10 (plan v2 C7, step 3: "the weights' checks stay
 out of the start (decision 0009)").

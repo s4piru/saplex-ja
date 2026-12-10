@@ -45,7 +45,7 @@ of the mouth, 30 s with the head (Dynamo's tracing, which torch 2.8 does not cac
 
 | Phase (`…094006Z`, the head on; new host / again) | Mouth ready first (step 2) | Step 3 |
 |---|---|---|
-| The cache's file with the imports; the profile hashed (MD5) | 4.2 to 7.0; 1.1 to 1.9 | 6.7 / 4.1; none (decision 0129) |
+| The cache's file with the imports; the profile hashed (MD5) | 4.2 to 7.0; 1.1 to 1.9 | 6.7 / 4.1; none (decision 0137) |
 | Thinker into host memory; onto the device | 36 to 43 / 21; 12 to 13 | none; 29.2 / 13.2 |
 | **With the head: ready**; the head built | **120.5 / 89.0**; 155.0 / 120.6 | **91.7 / 67.4**; 121.7 / 97.9 |
 | Peaks: device; host memory | 104.3 GiB; 119.7 GiB | 104.4 GiB (113.1 the second start); 24.9 GiB |

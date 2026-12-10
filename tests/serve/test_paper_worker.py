@@ -196,7 +196,7 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         *served,
         *[("engine", str(profile), False, None, "話し相手です。"), *served, "build", "build"] * 2,
     ]
-    # Only an engine without the compiler's cache of its key hashes the files of its profile (decision 0129).
+    # Only an engine without the compiler's cache of its key hashes the files of its profile (decision 0137).
     pack = str(tmp_path / "pack.pt")
     assert heads == [(None, False), (None, True), (pack, True), (pack, True)]
     said = [line.split(" at ")[0] for line in capsys.readouterr().out.splitlines()]
