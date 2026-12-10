@@ -106,7 +106,8 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     assert [who["id"] for who in spoke] == ["a000"] and planned == cells  # the agent alone speaks: the users are clips
     assert sorted(clip["file"] for clip in jobs[2].asked[1][3]) == sorted(passing)
     options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, *how) = jobs[3].asked
-    assert (options["gpu"], run, voice, times, seed, how) == ("L4", "run1", "a000", 2, 0, ["", "", ["3b"], 0])
+    assert (options["gpu"], run, voice, times, seed, how) == ("L4", "run1", "a000", 2, 0, ["", "", ["3b"], 0, 3])
+    # how[-1]: dialogues of 3 to 6 exchanges, but of a run of `floor` (`--fewest 2`)
     assert link == {"clips": "20261209T000000Z", "first": 0} and lines == rows
     assert set(by_row) == {row["id"] for row in replies} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" in words
@@ -128,8 +129,9 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
         job.asked.clear()
     user_side.real.info.raw_f(scripts=str(scripts), times=2, again="old", stage="4a,4b", draw=1)
     assert jobs[0].asked == jobs[1].asked == jobs[2].asked == []
-    _, (run, *_, by_row, words, spans, times, seed, source, again, stage, draw) = jobs[3].asked
+    _, (run, *_, by_row, words, spans, times, seed, source, again, stage, draw, fewest) = jobs[3].asked
     assert (run, times, seed, source, again, stage, draw) == ("run2", 2, 0, "M7-A3", "old", ["4a", "4b"], 1)
+    assert fewest == 3
     assert by_row["0000-01"]["file"] == "old/line/a000/0000-01.wav" in words and set(spans) == {
         f"old/{file}" for file in passing
     }
@@ -201,11 +203,11 @@ def test_natural_and_words_give_their_jobs_the_split_the_clips_and_the_parts_and
     monkeypatch.setattr(user_side, "TASK", "M7-C1")
     monkeypatch.setattr(user_side, "natural_job", job)
     user_side.natural.info.raw_f(split="dev", clips="", parts=2, most=60, gpu="L4", minutes=30)
-    options, (run, deadline, split, clips, parts, most, part_range, floor, *_) = job.asked
+    options, (run, deadline, split, clips, parts, most, part_range) = job.asked
     assert options["gpu"] == "L4" and options["timeout"] == 1800 and deadline > time.time()
-    assert (split, clips, parts, most, part_range, floor) == ("dev", [], 2, 60, "", False)
+    assert (split, clips, parts, most, part_range) == ("dev", [], 2, 60, "")
     user_side.natural.info.raw_f("train", "f1,f2", 0, 60, "L4", 30, part_range="22:44")
-    assert job.asked[-1][3:8] == (["f1", "f2"], 0, 60, "22:44", False)
+    assert job.asked[-1][3:] == (["f1", "f2"], 0, 60, "22:44")
     assert '"usd"' in capsys.readouterr().out
     job = Job({"run": "w", "split": "train", "parts": [], "windows": 0, "seconds": {"job": 60.0}})
     monkeypatch.setattr(user_side, "words_job", job)
@@ -253,7 +255,12 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
         monkeypatch.setattr(user_side.builds, name, value)
     monkeypatch.setattr(user_side.builds, "left_out", lambda folder: {"d3b-000000"} if "old-3b" in folder else set())
     monkeypatch.setattr(user_side.builds, "real", real)
-    monkeypatch.setattr(user_side.rules, "dialogues", lambda by_voice, *rest: asked.append(by_voice) or [["0000"]])
+    sizes = []
+    monkeypatch.setattr(
+        user_side.rules,
+        "dialogues",
+        lambda by_voice, seed, size, times: asked.append(by_voice) or sizes.append(size) or [["0000"]],
+    )
     for name, value in (("RUNS_MOUNT", str(tmp_path / "runs")), ("claim", lambda *a: None)):
         monkeypatch.setattr(user_side.volume, name, value)
     monkeypatch.setattr(user_side.volume, "check_deadline", lambda deadline: None)
@@ -286,6 +293,8 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     found = json.loads((records / "new-4a" / "records.json").read_text(encoding="utf-8"))
     assert found["kinds"] == {"d4a-000000": ["question"]} and found["said"] == {"clips": "fetch", "first": 0}
     assert found["draw"] == 1
+    user_side.real_job.local("newer", "1", 0.0, *given, "old", ("3b",), 0, 2)
+    assert sizes == [(3, 6)] * 3 + [(2, 6)]  # a run of `floor`: dialogues of 2 to 6 exchanges
 
 
 def jchat_part(tmp_path, monkeypatch):
