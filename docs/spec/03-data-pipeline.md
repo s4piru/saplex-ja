@@ -361,14 +361,15 @@ manifest and no diarizer turn running into those 0.6 s (`unheard`), one start la
 and the next stored window 0.4 s or more behind the window's stop. "manifest" is used only where `unheard` passes
 at most 5% of the sentence ends inside windows with a measured silence under 0.4 s (the job reports the share);
 else its turns are dropped. Each clip names its `proof` ("clip" for a whole clip of `fetch`); the E1 set of dev
-requires no end (a turn whose "manifest" fails the check stays with no proof), but its turns too end where the
+(`e1-jchat-dev`, or a new name with `--stored-as`: a stored set is written once, so the runs that read it keep their
+items) requires no end (a turn whose "manifest" fails the check stays with no proof), but its turns too end where the
 speaker stops: at the window's last word or before a quiet silence of 0.3 s, never inside running speech. The
 diarizer turns and the starts of the manifest, read in memory and never stored, show one speaker over the whole turn; the voice of a turn is that speaker of its dialogue, `jc-` and
 a hash of both (`saplex.datagen.user_side.talker`), so that a speaker's turns make dialogues of one speaker and
 neither the corpus's id nor its label is kept; at most `EPISODE_MOST` turns of one dialogue of the corpus, its
 nearest to an episode, as the cap per source of plan v2's C2; the job reports how many voices, dialogues and shows
 give how many turns, without a name; `--part-range <first>:<end>` takes those training parts in order. `floor`
-(decision 0131) cuts the turns of one voice instead, where the floor passes, on the CPU from the same stored words
+(decision 0131) cuts turns of one voice each instead, where the floor passes, on the CPU from the same stored words
 (`floor_cut_job`, a part each; `--cut-only` returns its counts alone, a pilot): of every dialogue of a part that no
 held-out part and no other part of the split has (the same ids are in both subsets), with a voice of two diarizer
 turns of 1.5 s or more, a word's voice is the diarizer turn that holds its middle (`speakers_of`); a run of one
@@ -382,13 +383,14 @@ the window begins a sentence: the stored window of its dialogue before it, or th
 proof that the speaker stopped (`proof`, tagged in `end`: "floor", the next word is another voice's and no word of
 the voice's own or of no one voice in the window starts within 0.6 s behind it, so a listener's うん between two
 sentences proves nothing; else `end_proof`'s "quiet"; "manifest" is not used, its check failing); a turn that a diarizer turn of another voice overlaps is dropped (`jchat.alone`); its text is the
-corpus's with its punctuation (`excerpt`). One voice of a dialogue is drawn (`taken`: two turns at least, its
-first six; in half of the dialogues a voice with an acknowledgement of its own first) and heard again on the GPU
-(`floor_job`) in batches until a show has 300 turns that Qwen3-ASR heard; a voice left with fewer than two heard
+corpus's with its punctuation (`excerpt`). Every voice of a dialogue with two turns or more gives a dialogue of its
+own (`taken`: its first six; a voice with an acknowledgement of its own first; the lead, 2026-12-10), heard again on
+the GPU (`floor_job`) in batches until a show has 300 turns that Qwen3-ASR heard; a voice left with fewer than two heard
 turns is dropped (`FLOOR_SIZES`: such a run makes dialogues of 2 to 6 exchanges, `real --fewest 2`; every other
-source 3 to 6). A part is heard once: `floor` refuses a part named twice, and `--after <run,...>` leaves out the
-parts of the clips of earlier finished runs; a part that might not end before the deadline is not begun (counted),
-so a run always writes its results.
+source 3 to 6; `real` makes a voice of such a run, whose clips have `end`, one dialogue of its turns in time order,
+neither drawn nor cut, `--times` not applying). A part is heard once: `floor` refuses a part named twice, and
+`--after <run,...>` leaves out the parts of the clips of earlier finished runs; a part that might not end before the
+deadline is not begun (counted), so a run always writes its results.
 An acknowledgement (`acknowledgements`: a user item of `configs/backchannels.json` that opens its
 voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s behind, 1.2 s at most, heard as its item)
 of a voice kept goes to the run's `backchannels.json` as that voice's own (decision 0129); with `--split dev` every
@@ -459,6 +461,15 @@ yields 0.3 to 0.8 s after its words start ("yield"); `-v<variants>` has the same
 `user_aizuchi` with `pair`, and the answer whole ("keep"). Both halves draw the room tone from a generator of its
 own (seeded first from the record's), so they are the same up to `u0`. `scripts/user_side.py::survey` counts all of it
 (`rules.spoken_over`).
+
+**Echo** (M7-C8, decision 0134). In `echo.share` (0.29 of 4a, 0.32 of 4b: about 0.20 of each stage's reads, of
+which real voices, 0.30 of 4a, never have it) of the records of stage 4a or 4b whose user is a designed
+voice, the user's channel has the agent's voice as a microphone hears it from a loudspeaker (`augment.echo`, added
+before the chain of the user's side): through a reverberation of `echo.room_s`, between `echo.hz`, `echo.db` below
+the agent's energy and `echo.delay_s` (0.08-0.40 s, the round trip and the buffer of a call) behind it. Labels and
+events do not change; `gen.echo` has what was drawn. The draws follow `compose`, which they leave as it was. A
+processed copy of such a record (`user_side.processed`) has no step `voice` (it would move the echo off the agent's
+voice) and its `level` is measured on the user's own speech (`augment.process`), not on the echo.
 
 ## Backchannels
 

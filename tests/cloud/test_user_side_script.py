@@ -186,6 +186,7 @@ def test_survey_counts_the_pauses_and_the_silences_by_stage_and_pool_and_the_ons
     one["onsets"] = {"audio": [["user_turn", 0], ["barge_in", 1]], "wave": [["user_turn", 0]], "codes": []}
     over = {"answers": 10, "planned": 1, "drawn": 3, "pairs": 1, "stops": 0, "keeps": 1, "long": 4, "asides": 1}
     one["over"] = {"designed": over | {"gaps": 50, "long gaps": 1, "starts": [0.4, 0.6], "overlaps": [5, 9]}}
+    one["over"]["designed"] |= {"records": 2, "echo": 1}
     folders = ["M2-04/a", "M7-C8/p/000", "/data/user-side/records/r-3b"]
     job = Job({folder: one for folder in folders})
     monkeypatch.setattr(user_side, "TASK", "M7-C1")
@@ -207,6 +208,8 @@ def test_survey_counts_the_pauses_and_the_silences_by_stage_and_pool_and_the_ons
         "aside share": 0.25,
         "long gaps": 3,
         "of gaps": 150,
+        "echo": 3,
+        "of records": 6,
     }
     over |= {"starts": [0.4, 0.4, 0.5, 0.6, 0.6], "overlaps": [5.0, 5.0, 7.0, 9.0, 9.0]}
     assert lines[6] == "3b designed " + json.dumps(over) and lines[7].startswith('4a designed {"answers": 40')
@@ -218,11 +221,13 @@ def test_natural_and_words_give_their_jobs_the_split_the_clips_and_the_parts_and
     monkeypatch.setattr(user_side, "TASK", "M7-C1")
     monkeypatch.setattr(user_side, "natural_job", job)
     user_side.natural.info.raw_f(split="dev", clips="", parts=2, most=60, gpu="L4", minutes=30)
-    options, (run, deadline, split, clips, parts, most, part_range) = job.asked
+    options, (run, deadline, split, clips, parts, most, part_range, stored_as) = job.asked
     assert options["gpu"] == "L4" and options["timeout"] == 1800 and deadline > time.time()
-    assert (split, clips, parts, most, part_range) == ("dev", [], 2, 60, "")
+    assert (split, clips, parts, most, part_range, stored_as) == ("dev", [], 2, 60, "", "e1-jchat-dev")
     user_side.natural.info.raw_f("train", "f1,f2", 0, 60, "L4", 30, part_range="22:44")
-    assert job.asked[-1][3:] == (["f1", "f2"], 0, 60, "22:44")
+    assert job.asked[-1][3:] == (["f1", "f2"], 0, 60, "22:44", "e1-jchat-dev")
+    user_side.natural.info.raw_f(split="dev", stored_as="e1-jchat-dev-v2")
+    assert job.asked[-1][-1] == "e1-jchat-dev-v2"
     assert '"usd"' in capsys.readouterr().out
     job = Job({"run": "w", "split": "train", "parts": [], "windows": 0, "seconds": {"job": 60.0}})
     monkeypatch.setattr(user_side, "words_job", job)
@@ -263,7 +268,7 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
         return numbers | {"back": 0}
 
     def real(*given):
-        made.update(gen=dict(given[13]), stage=given[15], bank=given[17], draw=given[18])
+        made.update(gen=dict(given[13]), stage=given[15], bank=given[17], draw=given[18], groups=given[0])
         meta = SimpleNamespace(id=f"d{given[15][0]}-000000", split="train", user_voice="v2", frames=10, rights_id="")
         meta.gen, meta.events = {"user_side": "[]"}, [{"type": "user_aizuchi"}] * (given[17] is not None)
         return [{"meta": meta}], {}, [], {meta.id: ["question"]}
@@ -313,6 +318,13 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     assert found["draw"] == 1 and (found["asides"], found["owners"]) == (1, [1, 1])
     user_side.real_job.local("newer", "1", 0.0, *given, "old", ("3b",), 0, 2)
     assert sizes == [(3, 6)] * 3 + [(2, 6)]  # a run of `floor`: dialogues of 2 to 6 exchanges
+    # The clips of `floor` (with `end`): a voice's exchanges are one dialogue in the order of its clips, uncut.
+    turns = [{"voice": f"f{n // 4}", "file": f"clips/{n:06d}.wav", "end": "floor"} for n in range(9)]
+    (root / "floor").mkdir()
+    (root / "floor" / "clips.json").write_text(json.dumps(turns), encoding="utf-8")
+    user_side.real_job.local("f", "1", 0.0, {"clips": "floor", "first": 0}, *given[1:8], "", "", ("3b",), 0, 2)
+    assert made["groups"] == [[f"{n:04d}" for n in range(4)], [f"{n:04d}" for n in range(4, 8)]]  # f2: one
+    assert len(sizes) == 4  # `rules.dialogues` (drawn order, drawn cuts) is not asked
 
     def saved(*args):  # a part that an earlier start saved before M7-C8: it has no count of `asides`
         return {key: value for key, value in part(*args).items() if key != "asides"}
@@ -503,6 +515,11 @@ def test_natural_proves_an_end_at_a_windows_last_word_by_the_manifest_only_where
     monkeypatch.setattr(user_side, "MANIFEST_MOST", 0.05)  # dev needs no end: a failed check unproves, never drops
     result = user_side.natural_job.local("dev", 1e12, "dev", [], 0, 60)
     index = json.loads((tmp_path / "cv" / "sets" / user_side.E1_SET / "index.json").read_text(encoding="utf-8"))
+    with pytest.raises(FileExistsError, match="written once"):  # never over a set that runs are read with
+        user_side.natural_job.local("again", 1e12, "dev", [], 0, 60)
+    user_side.natural_job.local("larger", 1e12, "dev", [], 0, 60, "", "e1-jchat-dev-v2")  # under a new name
+    larger = json.loads((tmp_path / "cv" / "sets" / "e1-jchat-dev-v2" / "index.json").read_text(encoding="utf-8"))
+    assert larger["name"] == "e1-jchat-dev-v2" and larger["items"] == index["items"]
     voices = {user_side.rules.talker(name, "A"): name for name in ("c1", "c2")}
     assert sorted((voices[item["dialogue"]], item["clips"][0]["proof"]) for item in index["items"]) == [
         ("c1", None),

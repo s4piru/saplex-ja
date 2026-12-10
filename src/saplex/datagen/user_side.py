@@ -602,7 +602,6 @@ def boundary(words, text) -> int | None:
 
 # Dialogues of one voice out of J-CHAT (decision 0131): turns where the floor passes, acknowledgements of their own.
 SHOW_TURNS = 300  # turns that a build takes of one show of J-CHAT (`jchat.show`; a part has one), at the most
-OWNED = 0.5  # of the dialogues of the corpus, the share in which a voice with an acknowledgement of its own goes first
 QUIET = (0.2, 0.3)  # s of quiet before an acknowledgement and behind it, at the least
 NOD = 1.2  # s that an acknowledgement sounds, at the most
 
@@ -677,21 +676,17 @@ def excerpt(words, text, first, last) -> str:
 def taken(by_cut, seed, sizes, owned=frozenset(), room=SHOW_TURNS) -> list[tuple[str, str, list]]:
     """The turns that a build takes of the dialogues of one show: `by_cut` maps a dialogue of the corpus to the
     turns of each of its voices (`floor_turns`, in time order). The dialogues come in the order of
-    sha256(seed:dialogue), `room` turns at the most, until less than `sizes[0]` is left; of each, one voice is
-    drawn with the seed among those with `sizes[0]` turns or more, and its first `sizes[1]` turns (fewer if the
-    room is less) are taken. In OWNED of the dialogues (drawn) the voices of `owned`, those with an acknowledgement
-    of their own, go first: "real voices first" (decision 0129)."""
+    sha256(seed:dialogue), `room` turns at the most, until less than `sizes[0]` is left; of each, every voice with
+    `sizes[0]` turns or more gives its first `sizes[1]` turns (fewer if the room is less), a dialogue of its own: the
+    voices of `owned` first, those with an acknowledgement of their own ("real voices first", decision 0129)."""
     made = []
     for cut in sorted(by_cut, key=lambda cut: hashlib.sha256(f"{seed}:{cut}".encode()).hexdigest()):
-        if room < sizes[0]:
-            break
-        rng = random.Random(f"{seed}:{cut}")
-        enough = sorted(voice for voice, turns in by_cut[cut].items() if len(turns) >= sizes[0])
-        first = [voice for voice in enough if voice in owned] if rng.random() < OWNED else []
-        if enough:
-            voice = rng.choice(first or enough)
-            made.append((cut, voice, by_cut[cut][voice][: min(sizes[1], room)]))
-            room -= len(made[-1][2])
+        for voice in sorted(by_cut[cut], key=lambda voice: (voice not in owned, voice)):
+            if room < sizes[0]:
+                return made
+            if len(by_cut[cut][voice]) >= sizes[0]:
+                made.append((cut, voice, by_cut[cut][voice][: min(sizes[1], room)]))
+                room -= len(made[-1][2])
     return made
 
 

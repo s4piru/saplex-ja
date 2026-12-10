@@ -417,3 +417,14 @@ def test_held_records_finds_the_records_that_may_speak_a_clip_that_an_evaluation
     assert user_side.held_records(manifest, stored, 2, held) == {"d1b-000003"}  # the clip 2 + 3
     dialogues = [["d3b-000000", "train", "cv-0"], ["d3b-000001", "train", "cv-1"], ["d3b-000002", "train", "cv-2"]]
     assert user_side.held_records(dialogues, stored, 2, held) == {"d3b-000000", "d3b-000002"}  # their speakers
+
+
+def test_processed_keeps_the_agents_echo_off_the_voice_step(tmp_path):
+    plain = synthetic(tmp_path)[:1]
+    echoed = [plain[0] | {"meta": dataclasses.replace(plain[0]["meta"], gen=plain[0]["meta"].gen | {"echo": "{}"})}]
+    table = PROCESSED | {"voice": 1.0}
+    args = ("M1-08/run", 0, table, lambda audio: audio, lambda user, agent: (user, agent), codes)
+    (new, _), (old, _) = (next(user_side.processed(records, *args)) for records in (echoed, plain))
+    drawn = augment.draw(user_side.number_of(0, "M1-08/run", plain[0]["meta"].id), table)
+    assert json.loads(old["meta"].gen["user_side"]) == drawn and drawn[0]["step"] == "voice"
+    assert json.loads(new["meta"].gen["user_side"]) == drawn[1:]  # the same chain without `voice`
