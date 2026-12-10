@@ -41,6 +41,7 @@ class Turn:
     ends: list | None = None  # user: the seconds in the clip at which the clauses of a monologue end, but the last
     row: str = ""  # the id of its utterance in the script
     chosen: int | None = None  # user: the place of `cut` behind which its writer put a "…" (asked for a pause)
+    loud: tuple = ()  # user: the places of `cut` where `room` would loop the clip's own sound (`records.quiet_fill`)
     fits: bool = False  # agent: what its script says behind it fits the dialogue as heard at any drawn cut
 
 
@@ -76,15 +77,24 @@ def room_tone(samples, rng, low, high) -> tuple[np.ndarray, float]:
     return (tone * 10.0 ** (level / 20.0)).astype(np.float32), float(level)
 
 
-def room(pcm, speech, silence, samples) -> np.ndarray:
-    """`samples` samples of the room of the clip `pcm`: what it holds before and behind its speech (`speech`, the
-    first and the last sample by the aligner), AWAY s from it, or with less than ROOM s of that the middle half of
-    its `silence`, played forth and back as often as needed (no jump where it turns)."""
+def played(pcm, speech, silence) -> tuple[np.ndarray, tuple[int, int] | None]:
+    """The room of the clip `pcm` that `room` plays into a pause in its `silence` (first and last sample): what
+    it holds before and behind its speech (`speech`, the first and the last sample by the aligner), AWAY s from
+    it, or with less than ROOM s of that the middle half of `silence`, whose first and last sample follow (else
+    None)."""
     away = round(AWAY * RATE)
     quiet = np.concatenate([pcm[: max(0, speech[0] - away)], pcm[speech[1] + away :]])
-    if len(quiet) < ROOM * RATE:
-        first, last = silence
-        quiet = pcm[(3 * first + last) // 4 : (first + 3 * last) // 4]
+    if len(quiet) >= ROOM * RATE:
+        return quiet, None
+    first, last = silence
+    place = (3 * first + last) // 4, (first + 3 * last) // 4
+    return pcm[place[0] : place[1]], place
+
+
+def room(pcm, speech, silence, samples) -> np.ndarray:
+    """`samples` samples of the room of the clip `pcm` (`played`), played forth and back as often as needed (no
+    jump where it turns)."""
+    quiet = played(pcm, speech, silence)[0]
     return np.resize(np.concatenate([quiet, quiet[::-1]]), samples)
 
 
@@ -120,9 +130,10 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pa
     longest first) holds a thinking pause with the probability `thinking_pause.prob`: a silence of `cut` is made
     `thinking_pause.dur_s` long in all, in its middle, with the room of the clip (`room`), never digital silence. It
     is the longest; with `thinking_pause.drawn` it is drawn among them, and a turn whose writer chose one of them
-    (`chosen`) always pauses, there. A user turn with `natural` (a recorded one, without `cut` or `ends`) holds that
-    pause as it is, cut to its speech and, behind an answer it speaks over, to the frames from two behind its SS on
-    (the agent silent again), and draws no number for it. The events are `user_turn` (`start_f`, `end_f`, `kind`,
+    (`chosen`) always pauses, there; but not in a place of `loud`, whose numbers are drawn all the same. A user
+    turn with `natural` (a recorded one, without `cut` or `ends`) holds that pause as it is, cut to its speech and,
+    behind an answer it speaks over, to the frames from two behind its SS on (the agent silent again), and draws no
+    number for it. The events are `user_turn` (`start_f`, `end_f`, `kind`,
     `pause`: the frames [first, last) of a thinking or a natural pause) and `agent_turn` (`se_f`, `first_tok_f`,
     `ss_f`, `yielded`, `tokens`, and `late`: its tokens fed more than one frame behind their sound). The user speaks
     over an agent turn with `heard`, `barge_in.overlap_s` of `cfg` before the agent yields (`barge_in.place`): the
@@ -169,9 +180,10 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pa
                 k = turn.chosen if chosen else rng.integers(len(turn.cut)) if drawing and len(turn.cut) > 1 else 0
                 first, last = (round(second * RATE) for second in turn.cut[k])
                 gap = max(0, round(rng.uniform(*pausing["dur_s"]) * RATE) - (last - first))
-                middle, filled = (first + last) // 2, room(pcm, (start, end), (first, last), gap)
-                pcm = np.concatenate([pcm[:middle], filled, pcm[middle:]])
-                pause, end = [[(at + first) // SAMPLES, (at + last + gap) // SAMPLES]], end + gap
+                if k not in turn.loud:  # else no pause, but the same numbers drawn
+                    middle, filled = (first + last) // 2, room(pcm, (start, end), (first, last), gap)
+                    pcm = np.concatenate([pcm[:middle], filled, pcm[middle:]])
+                    pause, end = [[(at + first) // SAMPLES, (at + last + gap) // SAMPLES]], end + gap
             if turn.natural is not None:
                 first, last = (min(max(round(second * RATE), start), end) for second in turn.natural)
                 first = max(first, floor * SAMPLES - at)  # not while an answer that the turn speaks over sounds
