@@ -35,6 +35,11 @@ SETTINGS = {
     "SAPLEX_MONTH_CENTS": "",  # the cap of a month in cents; empty: 10000
     "SAPLEX_VISITOR_SESSIONS": "",  # the sessions of one visitor a day; empty: 2
     "SAPLEX_RECORD": "0",  # "1": the worker of the paper engine keeps its conversations (`recording`)
+    "SAPLEX_HEAD": "",  # the head pack of the paper engine, which the visitor may choose; empty offers no choice
+    # Limits of a session for a measurement that needs longer ones (`scripts/check_live.py`). Each is read where its
+    # module is imported, in the environment of the process.
+    "SAPLEX_SESSION_S": "",  # the cap of a session in seconds; empty: 60 (`saplex.serve.admission.SESSION_S`)
+    "SAPLEX_SILENCE_S": "",  # the seconds without user speech that end one; empty: 20 (`saplex.serve.relay.SILENCE_S`)
 }
 # The secrets of a deployment, in the secret store of the provider.
 SECRETS = (
@@ -71,7 +76,7 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
     worker          the address of the worker, which opens only to the proxy token of the secrets
     usd_per_second  the price of the host of the worker
     cold_s          the seconds that the worker may take to start: a lease has them, the 60 s of a ticket and the
-                    180 s of a session
+                    60 s of a session
     """
     for name in SECRETS:
         if not environ[name]:  # an empty salt, for one, would let a reader of the store find the addresses
@@ -189,7 +194,8 @@ def forward(url: str, headers: dict, ping):
         left = began + grant.seconds - loop.time()
         came, went = _Flow(loop.time), _Flow(loop.time)  # from the browser, from the worker
         pings = [0, 0]  # sent, answered
-        up = asyncio.ensure_future(_up(worker, json.dumps({"epoch": grant.epoch, "seconds": left}), receive, came))
+        granted = json.dumps({"epoch": grant.epoch, "seconds": left, "head": grant.head})
+        up = asyncio.ensure_future(_up(worker, granted, receive, came))
         down = asyncio.ensure_future(_down(worker, send, went))
         kept = asyncio.ensure_future(_keep(ping, pings))
         reason = "cut off"  # from outside: the cap of the session

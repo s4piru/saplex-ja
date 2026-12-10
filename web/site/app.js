@@ -1,5 +1,6 @@
 /** The page of the demo: consent, microphone check, queue, conversation (docs/spec/07-serving.md, "Web client").
- * Every text that a visitor reads is in index.html; this script shows and hides it and fills in the numbers.
+ * Every text that a visitor reads is in index.html; this script shows and hides it and fills in the numbers and
+ * the owner's contact.
  * Nothing leaves the device and nothing but the files of the site is loaded before the visitor has consented, the
  * microphone check has heard a voice and the visitor has pressed start, and audio leaves it only as mic packets to
  * the relay, from `ready` to the end. */
@@ -12,7 +13,7 @@ import { AGENT, END, MIC, MIC_SAMPLES, SAMPLE_RATE, hello, packAudio, unpackAudi
 //   GET    /api/session/{id}                  the session, every 2 s while it waits
 //   DELETE /api/session/{id}                  the session is given up before it has begun
 // The answer is the session, {"id", "state"} with "position" while it is `queued` and "ticket" once it is `ready`,
-// or {"reason"} if admission refuses.
+// or {"reason"} if admission refuses. The answer to a POST has "limits" as well: those in force, as `limits` below.
 // The server is on another origin than the page: admission answers a request that names the origin of the page,
 // and a browser names none in a GET to the origin of the page itself. SERVER is the address of the gateway of the
 // deployment; until the owner writes it here, it is a server on the machine of whoever tries the page.
@@ -21,6 +22,22 @@ import { AGENT, END, MIC, MIC_SAMPLES, SAMPLE_RATE, hello, packAudio, unpackAudi
 // widget, loads nothing from Cloudflare and sends an empty "bot": for a server whose bot check is a stand-in.
 const SERVER = "http://127.0.0.1:8001";
 const SITE_KEY = "";
+// HEAD says whether the server offers the head: the worker has a head pack (SAPLEX_HEAD). Only then does the page
+// show the choice, on or off at first as HEAD_ON says (decided at M7-D5); else every `hello` says no head.
+const HEAD = false;
+const HEAD_ON = false;
+// BLOG is the address of the owner's blog post about the demo; the text of its link is in index.html. While either
+// is empty the page shows no link.
+const BLOG = "";
+// The limits that the texts of the page name: the defaults of the server (tests/serve/test_admission.py holds them
+// equal), until the answer to a POST names those in force. The notice before the start always says these: a
+// deployment with other limits changes them here too (scripts/smoke_deploy.py `refused` compares the two).
+const limits = { session_s: 60, silence_s: 20, visitor_sessions: 2 };
+// The owner's contact, in parts: the address is whole only in the page, while a screen that turns the visitor away
+// shows (`contact`), and in no file of the site.
+const CONTACT = ["s4piru", "gmail", "com"];
+const NORMAL = ["end", "cancelled", "deadline", "silence"]; // a session that ended for any other reason had a fault
+const DAY_MS = 86400000;
 const TURNSTILE = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 const POLL_MS = 2000; // between two requests to admission
 // A POST without an answer is sent again until this long after the first one. While the gateway has no container,
@@ -35,7 +52,9 @@ async function admission(method, id, request) {
     body: request && JSON.stringify(request),
     keepalive: method === "DELETE", // giving up is sent even from a page that is on its way out
   });
-  return response.json();
+  const answer = await response.json();
+  Object.assign(limits, answer.limits);
+  return answer;
 }
 
 const relay = () => new WebSocket(`${SERVER.replace(/^http/, "ws")}/ws`);
@@ -75,9 +94,37 @@ let lines; // measurement mode: what the playout worklet has told since `ready`
 
 const over = () => state === "ended" || state === "closed";
 
+/** Write the numbers that the texts name: the limits, and the next 00:00 UTC, at which the day of the server's cap
+ * and of a visitor's sessions turns over, as the time and the time zone of the visitor. */
+function fill() {
+  const whole = limits.session_s % 60 === 0; // minutes, or else seconds
+  const when = { month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" };
+  const reset = (Math.floor(Date.now() / DAY_MS) + 1) * DAY_MS;
+  const numbers = {
+    ...limits,
+    session: whole ? limits.session_s / 60 : limits.session_s,
+    reset: new Intl.DateTimeFormat("ja-JP", when).format(reset),
+  };
+  for (const span of document.querySelectorAll("[data-fill]")) span.textContent = numbers[span.dataset.fill];
+  $("minutes").hidden = !whole;
+  $("seconds").hidden = whole;
+}
+
+/** Show the owner's contact, a mailto link, if the visitor is `turnedAway`; else take it and the address away. */
+function contact(turnedAway) {
+  const [name, host, ending] = CONTACT;
+  const address = turnedAway ? `${name}@${host}.${ending}` : "";
+  $("mail").textContent = address;
+  if (turnedAway) $("mail").href = `mailto:${address}`;
+  else $("mail").removeAttribute("href");
+  $("contact").hidden = !turnedAway;
+}
+
 /** Show the section of the state `next` and, where it has paragraphs by reason, the one of `reason`. */
 function show(next, reason) {
   state = next;
+  fill();
+  contact(next === "closed" || (next === "ended" && !NORMAL.includes(reason))); // refused, or ended by a fault
   for (const section of document.querySelectorAll("[data-state]")) {
     section.hidden = section.dataset.state !== next;
     if (section.hidden) continue;
@@ -93,6 +140,7 @@ function show(next, reason) {
 /** Show the paragraph of the microphone check that `outcome` names, and no other. */
 function tell(outcome) {
   for (const p of document.querySelectorAll("[data-mic]")) p.hidden = p.dataset.mic !== outcome;
+  if (!over()) contact(["unsupported", "failed"].includes(outcome)); // what the visitor cannot put right
 }
 
 /** Open the microphone and the two worklets. Nothing is sent: the packets only move the level meter. */
@@ -226,9 +274,9 @@ async function post() {
   }
 }
 
-/** Ask admission for a session and wait until it is ready, over or refused. */
+/** Ask admission for a session and wait until it is ready, over or refused. The choice of the head is fixed now. */
 async function start() {
-  $("start").disabled = true;
+  $("start").disabled = $("head").disabled = true;
   try {
     let session = await post();
     if (!session) return;
@@ -254,7 +302,7 @@ function connect(ticket) {
   if (state !== "starting") show("starting"); // the engine is warm: what is left to wait for is the relay
   socket = relay();
   socket.binaryType = "arraybuffer";
-  socket.onopen = () => socket.send(hello(ticket));
+  socket.onopen = () => socket.send(hello(ticket, HEAD && $("head").checked));
   socket.onmessage = (event) => {
     try {
       receive(event.data);
@@ -295,7 +343,7 @@ function receive(data) {
   } else if (message.type === "closed") {
     finish("ended", message.reason);
   } else {
-    throw new RangeError("a message that protocol v1 does not have");
+    throw new RangeError("a message that protocol v2 does not have");
   }
 }
 
@@ -332,6 +380,11 @@ function giveUp() {
   lease = undefined;
 }
 
+fill();
+$("choice").hidden = !HEAD;
+$("head").checked = HEAD_ON;
+$("blog").href = BLOG;
+$("blog").hidden = !BLOG || !$("blog").textContent.trim();
 $("consent").onchange = () => {
   $("check").disabled = !$("consent").checked;
 };

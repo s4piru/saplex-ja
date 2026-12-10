@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from itertools import accumulate
 
+from saplex.serve.engines.script import DELEGATE
 from saplex.stream import IGNORE, build_agent_turn
 
 FRAME = 0.08  # s
@@ -16,8 +17,9 @@ class Rejection:
 
 
 def classes(label, spec) -> list[int]:
-    """`cls` of a label stream (spec 03): 0 no loss, 1 PAD, 2 word piece, 3 pause, 4 SS, 5 SE."""
-    known = {IGNORE: 0, spec.pad: 1, spec.ss: 4, spec.se: 5} | dict.fromkeys(spec.pause, 3)
+    """`cls` of a label stream (spec 03): 0 no loss, 1 PAD, 2 word piece, 3 pause, 4 SS, 5 SE, 6 DELEGATE (the
+    mouth asks its head, in a head record alone)."""
+    known = {IGNORE: 0, spec.pad: 1, spec.ss: 4, spec.se: 5, DELEGATE: 6} | dict.fromkeys(spec.pause, 3)
     return [known.get(token, 2) for token in label]
 
 

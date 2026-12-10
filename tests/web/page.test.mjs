@@ -21,6 +21,15 @@ const all = (text, pattern) => [...text.matchAll(pattern)].map((match) => match[
 /** Fail with the name of the file and what was found if `pattern` matches `text`. */
 const absent = (name, text, pattern) => assert.equal(text.match(pattern)?.[0], undefined, name);
 
+/** What a visitor reads in `html`: `{name}` where the script writes a number or the address, spaces as a browser
+ * shows them. */
+const words = (html) =>
+  html
+    .replace(/<span data-fill="([^"]+)"><\/span>/g, "{$1}")
+    .replace('<a id="mail"></a>', "{mail}")
+    .replace(/\s+/g, " ")
+    .trim();
+
 /** The section of the page for `state`, as text. */
 function section(state) {
   const [, rest] = PAGE.split(`<section data-state="${state}"`);
@@ -65,6 +74,49 @@ test("the reasons for which admission refuses a visitor have their texts, and an
   assert.deepEqual(texts, ["budget", "closed", "quota", "full", "bot", "other"]);
 });
 
+test("the day's cap and the quota have the owner's sentences, and say when the visitor may come again", () => {
+  const said = Object.fromEntries(
+    [...section("closed").matchAll(/<p data-reason="([^"]+)">([^]*?)<\/p>/g)].map(([, reason, html]) => [reason, words(html)]),
+  );
+  // The owner's words, character for character (2026-12-10); the script writes the time and the number.
+  assert.equal(said.budget, "本日の利用枠がなくなりました。次は{reset}（あなたの時間）から使えます。");
+  const quota = "本日ご利用いただける回数（{visitor_sessions} 回）を使い切りました。次は{reset}（あなたの時間）から使えます。";
+  assert.equal(said.quota, quota);
+});
+
+test("the page states the limits of a session of spec 07 from the numbers of the script, and none in fixed words", () => {
+  const [, cap, quiet] = SPEC_07.match(/^\| 4 \| Session \| (\d+) s cap, .*, (\d+) s without speech/m);
+  const [, sessions] = SPEC_07.match(/^\| 5 \| Visitor \| (\d+) sessions per visitor hash per day/m);
+  const defaults = `const limits = { session_s: ${cap}, silence_s: ${quiet}, visitor_sessions: ${sessions} };`;
+  assert.equal(APP.split("\n").filter((line) => line.startsWith("const limits = ")).join(), defaults);
+  // The terms: the cap in minutes, or in seconds if it is no whole number of them, and the silence in seconds.
+  const units = '<span id="minutes">分</span><span id="seconds" hidden>秒</span>';
+  const [terms] = section("available").split(/<\/?li>/).filter((item) => item.includes("最長"));
+  assert.equal(
+    words(terms.replace(units, "{unit}")),
+    "1 回の会話は最長 {session} {unit}です。{silence_s} 秒間あなたの声が聞こえないと、会話は自動的に終了します。",
+  );
+  const [silence] = all(section("ended"), /<p data-reason="silence">([^]*?)<\/p>/g);
+  assert.equal(words(silence), "{silence_s} 秒間声が聞こえなかったため、会話を終了しました。"); // the reason `silence`
+  // No other text counts minutes, seconds or sessions, but for one conversation and the three minutes of a cold start.
+  assert.deepEqual(all(PAGE, /(\d+\s*(?:分|秒|回))/g), ["1 回", "3 分"]);
+});
+
+test("the owner's contact is one line below the states, and its address is in no file of the site", () => {
+  const [, line] = PAGE.match(/<\/section>\s*<!--[^>]*-->\s*<p id="contact" hidden>([^]*?)<\/p>\s*<!--/);
+  assert.equal(words(line), "もっと試したい方は {mail} までメールでご連絡ください。"); // the owner's words (2026-12-10)
+  // The script joins the address from parts when it shows the line (tests/web/app.test.mjs): simple harvesters
+  // find none. And no phone number, anywhere.
+  const [, name, host, ending] = APP.match(/^const CONTACT = \["(\w+)", "(\w+)", "(\w+)"\];$/m);
+  assert.deepEqual(all(APP, /(`[^`]*@[^`]*`)/g), ["`${name}@${host}.${ending}`"]); // joined once, there
+  for (const [file, text] of Object.entries(FILES)) {
+    assert.ok(!text.includes(`${name}@${host}.${ending}`), file);
+    absent(file, text, /[\w.-]+@[\w-]+\.[a-z]/i); // nor any other address
+    absent(file, text, /\btel:|\+\d{1,3}[ -]?\d{1,4}[ -]\d|\b0\d{1,4}-\d{1,4}-\d{3,4}\b|\b0\d{9,10}\b/);
+  }
+  absent("index.html", PAGE, /mailto:|@/);
+});
+
 test("the page takes for speech what the relay takes for speech (spec 07)", () => {
   const [level] = all(SPEC_07, /^\| `silence` \|.* a sample beyond ±(\d+), which is 1\/128 of full scale/gm);
   assert.deepEqual(all(APP, /^const MIC_PEAK = (\d+);/gm), [level]);
@@ -81,6 +133,25 @@ test("every outcome of the microphone check has its text", () => {
   assert.deepEqual(all(PAGE, /data-mic="([^"]+)"/g).sort(), outcomes);
 });
 
+test("the choice of the head comes before the start button, off, and only the script shows it", () => {
+  const available = section("available");
+  const choice = available.indexOf('<div id="choice" hidden>');
+  assert.ok(choice > 0 && choice < available.indexOf('id="start"'));
+  assert.match(available, /<input type="checkbox" id="head" autocomplete="off" \/>/); // not `checked`: app.js sets it
+  // The owner's label alone, with no description (2026-12-10).
+  const box = available.slice(choice).split("</div>")[0];
+  assert.deepEqual(all(box, />\s*([^<>]*\S)\s*</g), ["じっくり答えるモード（試験中）"]);
+  assert.match(APP, /^const HEAD_ON = false;$/m); // off until M7-D5 decides
+});
+
+test("before the start button, the owner's line of usage, then the link to the blog post, empty until it has an address", () => {
+  const [top] = PAGE.split('<section data-state="available"');
+  const usage = "ヘッドホンをお使いください（スピーカーだと自分の声を拾って止まることがあります）";
+  assert.ok(top.includes(`<p>${usage}</p>`)); // the owner's words, character for character
+  assert.ok(top.includes('<a id="blog" hidden></a>')); // no text and no address yet: the owner gives both
+  assert.match(APP, /^const BLOG = "";$/m);
+});
+
 test("the text for visitors is Japanese and all of it is in index.html: the scripts are ASCII", () => {
   assert.match(PAGE, /<html lang="ja">/);
   for (const [name, text] of Object.entries(FILES)) {
@@ -91,7 +162,8 @@ test("the text for visitors is Japanese and all of it is in index.html: the scri
 test("before the box of consent, the page says that the start button loads Turnstile and contacts Cloudflare", () => {
   const [terms] = section("available").split('id="consent"');
   assert.match(terms, /<li>[^<]*会話を始める[^<]*Cloudflare 社の Turnstile[^<]*Cloudflare 社のサーバーと通信[^<]*<\/li>/);
-  assert.match(PAGE, /<\/section>\s*<!--[^>]*-->\s*<div id="bot" hidden><\/div>\s*<\/main>/); // below every state
+  // Below every state, and below the line of the owner's contact.
+  assert.match(PAGE, /<\/section>\s*<!--[^>]*-->\s*<p id="contact" hidden>[^]*?<\/p>\s*<!--[^>]*-->\s*<div id="bot" hidden><\/div>\s*<\/main>/);
 });
 
 test("no file of the site reaches anything but the server and the bot check, and none keeps or records audio", () => {

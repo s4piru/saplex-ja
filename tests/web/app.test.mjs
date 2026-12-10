@@ -30,6 +30,28 @@ const [before, ...rest] = readFileSync(SITE, "utf8").split('const SITE_KEY = "";
 assert.equal(rest.length, 1); // app.js as it is has no site key
 writeFileSync(join(copy, "site/app.js"), `${before}const SITE_KEY = "${SITE_KEY}";\n${rest[0]}`);
 const KEYED = pathToFileURL(join(copy, "site/app.js")); // the page of a deployment whose bot check is Turnstile
+const [plain, ...others] = readFileSync(SITE, "utf8").split("const HEAD = false;\n");
+assert.equal(others.length, 1); // app.js as it is offers no head
+writeFileSync(join(copy, "site/headed.js"), `${plain}const HEAD = true;\n${others[0]}`);
+const HEADED = pathToFileURL(join(copy, "site/headed.js")); // the page of a deployment that offers the head
+/** A copy of app.js named `name` in which every line `const X = ...;` of `settings` is set as given. */
+function variant(name, settings) {
+  let text = readFileSync(SITE, "utf8");
+  for (const [line, set] of settings) {
+    assert.equal(text.split(`${line}\n`).length, 2, line); // app.js has the line once
+    text = text.replace(`${line}\n`, `${set}\n`);
+  }
+  writeFileSync(join(copy, `site/${name}`), text);
+  return pathToFileURL(join(copy, `site/${name}`));
+}
+const HEAD_ON = variant("head-on.js", [["const HEAD = false;", "const HEAD = true;"], ["const HEAD_ON = false;", "const HEAD_ON = true;"]]);
+const BLOG = "https://blog.example/saplex-ja"; // a stand-in for the owner's post
+const BLOGGED = variant("blogged.js", [['const BLOG = "";', `const BLOG = "${BLOG}";`]]);
+// The owner's contact, joined here as app.js joins its parts: no file holds the address whole.
+const [, NAME, HOST, ENDING] = readFileSync(SITE, "utf8").match(/^const CONTACT = \["(\w+)", "(\w+)", "(\w+)"\];$/m);
+const ADDRESS = `${NAME}@${HOST}.${ENDING}`;
+const CONTACT = [false, `mailto:${ADDRESS}`, ADDRESS]; // what `contact` gives while the page shows the contact
+const NOON = Date.UTC(2026, 11, 10, 15, 30); // the clock of the tests of the day's turn: 15:30 UTC on 10 December
 
 /** An element of the page, as far as app.js looks at one. */
 const element = (dataset, more) => ({
@@ -42,6 +64,9 @@ const element = (dataset, more) => ({
     this.children.push(child);
   },
   focus() {},
+  removeAttribute(name) {
+    delete this[name];
+  },
   ...more,
 });
 
@@ -53,8 +78,9 @@ const marked = (html, name) =>
 
 /** A browser that has loaded the page `app`. `answers` are those of admission, in order: NONE for a request without
  * an answer, a SyntaxError for an answer that is not JSON, a promise for an answer that comes when the test says.
- * `microphone` is getUserMedia. A test that sets `world.deviceRateOnly` has a browser without a context at 24 kHz. */
-async function visit(t, answers, microphone, app = SITE, search = "") {
+ * `microphone` is getUserMedia. A test that sets `world.deviceRateOnly` has a browser without a context at 24 kHz.
+ * `texts` are the texts that the page has in its elements, by id. */
+async function visit(t, answers, microphone, app = SITE, search = "", texts = {}) {
   globalThis.location = { search }; // of the address of the page
   const world = { now: 0, requests: [], sockets: [], micStopped: false, contextClosed: false, nodes: {}, sources: [] };
   Object.assign(world, { contexts: [], meters: [element({}, { min: -60 }), element({}, { min: -60 })] });
@@ -65,7 +91,8 @@ async function visit(t, answers, microphone, app = SITE, search = "") {
   t.mock.method(performance, "now", () => world.now);
   const ids = {};
   const has = (id, attribute) => PAGE.includes(`id="${id}" ${attribute}`);
-  world.$ = (id) => (ids[id] ??= element({}, { hidden: has(id, "hidden"), disabled: has(id, "disabled") }));
+  const first = (id) => ({ hidden: has(id, "hidden"), disabled: has(id, "disabled"), textContent: texts[id] ?? "" });
+  world.$ = (id) => (ids[id] ??= element({}, first(id)));
   world.sections = PAGE.split("<section ")
     .slice(1)
     .map((html) => {
@@ -76,8 +103,10 @@ async function visit(t, answers, microphone, app = SITE, search = "") {
     });
   world.told = marked(PAGE, "mic");
   world.buttons = marked(PAGE, "leave");
+  world.fills = marked(PAGE, "fill"); // where a text names a number
   const lists = {
     meter: world.meters,
+    "[data-fill]": world.fills,
     "[data-state]": world.sections,
     "[data-mic]": world.told,
     "[data-leave]": world.buttons,
@@ -107,7 +136,11 @@ async function visit(t, answers, microphone, app = SITE, search = "") {
     sampleRate = 24000;
     baseLatency = 0.005; // seconds, as a browser reports them
     outputLatency = 0.024;
-    audioWorklet = { addModule: async () => {} };
+    audioWorklet = {
+      addModule: async () => {
+        if (world.noWorklets) throw new DOMException("the module did not load", "AbortError");
+      },
+    };
     constructor(options) {
       world.contexts.push(options);
       if (options && world.deviceRateOnly) throw new DOMException("no such rate", "NotSupportedError");
@@ -206,6 +239,22 @@ function shown(world) {
 /** What the microphone check tells the visitor. */
 const told = (world) => world.told.filter((p) => !p.hidden).map((p) => p.dataset.mic);
 
+/** The line of the owner's contact: whether it is hidden, and the address and the text of its link. */
+const contact = (world) => [world.$("contact").hidden, world.$("mail").href, world.$("mail").textContent];
+const NO_CONTACT = [true, undefined, ""];
+
+/** What the page has written where its texts name `name`, in the order of the page. */
+const filled = (world, name) => world.fills.filter((span) => span.dataset.fill === name).map((span) => span.textContent);
+
+/** The limits as the texts of the page name them: the length of a session with its unit, the silence in the notice
+ * and in the text of the reason `silence`, and the sessions of a visitor a day. */
+const limits = (world) => [
+  ...filled(world, "session"),
+  ...["minutes", "seconds"].filter((id) => !world.$(id).hidden),
+  ...filled(world, "silence_s"),
+  ...filled(world, "visitor_sessions"),
+];
+
 /** The microphone hears `packets` mic packets with the peak `peak`: 25 are the 0.5 s of speech of the check. */
 function voice(world, packets = 25, peak = 3000) {
   for (let k = 0; k < packets; k += 1) world.mic(peak);
@@ -241,6 +290,7 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   const world = await visit(t, [{ id: "s1", state: "ready", ticket: "T" }]);
   const { $ } = world;
   assert.deepEqual([$("check").disabled, $("start").disabled, shown(world)], [true, true, ["available"]]);
+  assert.equal($("choice").hidden, true); // the server offers no head: the page shows no choice
   for (const checked of [true, false, true]) {
     $("consent").checked = checked;
     $("consent").onchange();
@@ -270,6 +320,7 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   const socket = open(world);
   world.mic(2000); // before `ready`: not sent
   assert.deepEqual([socket.sent, shown(world)], [[hello("T")], ["starting"]]);
+  assert.equal(JSON.parse(socket.sent[0]).head, false);
 
   socket.onmessage({ data: JSON.stringify(READY) });
   assert.deepEqual(shown(world), ["conversation"]);
@@ -295,6 +346,45 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   const options = { numberOfInputs: 0, outputChannelCount: [1], processorOptions: { measure: false } };
   assert.deepEqual([world.nodes.playout.options, world.sources.map((source) => source.to)], [options, [["capture"]]]);
   assert.deepEqual([world.nodes.playout.port.onmessage, $("measured").hidden], [undefined, true]);
+});
+
+test("where the server offers the head, the visitor chooses it before start, once for the conversation", async (t) => {
+  for (const chosen of [false, true]) {
+    const world = await visit(t, [{ id: "s1", state: "ready", ticket: "T" }], undefined, HEADED);
+    const { $ } = world;
+    assert.deepEqual([$("choice").hidden, $("head").disabled], [false, false]);
+    $("head").checked = chosen;
+    await start(world);
+    assert.equal($("head").disabled, true); // from the start button on, the choice is fixed
+    const socket = open(world, READY);
+    $("head").checked = !chosen; // in mid-conversation: nothing is said of it
+    world.mic(2000);
+    world.buttons.find((button) => button.dataset.leave === "end").onclick();
+    assert.deepEqual(socket.sent.filter((data) => typeof data === "string"), [hello("T", chosen), END]);
+  }
+});
+
+test("the switch starts as HEAD_ON says, off in the repository, and the visitor may change it", async (t) => {
+  for (const [app, on] of [[HEADED, false], [HEAD_ON, true]]) {
+    const world = await visit(t, [{ id: "s1", state: "ready", ticket: "T" }], undefined, app);
+    assert.equal(world.$("head").checked, on);
+    await start(world);
+    assert.deepEqual(open(world, READY).sent, [hello("T", on)]); // the visitor has not touched it
+  }
+  const world = await visit(t, [], undefined, SITE);
+  assert.equal(world.$("head").checked, false); // HEAD_ON of app.js as it is
+});
+
+test("the link to the blog post shows only once it has both an address and a text", async (t) => {
+  const named = { blog: "the post" }; // a stand-in for the text that the owner writes in index.html
+  const plain = await visit(t, [], undefined, SITE, "", named);
+  assert.equal(plain.$("blog").hidden, true); // app.js as it is has no address: nothing is shown
+  for (const texts of [{}, { blog: " \n " }]) {
+    const nameless = await visit(t, [], undefined, BLOGGED, "", texts);
+    assert.equal(nameless.$("blog").hidden, true, JSON.stringify(texts)); // no link that has nothing to read
+  }
+  const blogged = await visit(t, [], undefined, BLOGGED, "", named);
+  assert.deepEqual([blogged.$("blog").hidden, blogged.$("blog").href], [false, BLOG]);
 });
 
 test("with ?measure the page finds the delay of the device, then shows the latencies of the session; it sends none", async (t) => {
@@ -484,7 +574,7 @@ test("a session that waits shows its place and asks every 2 s; a mic packet from
 });
 
 for (const text of ['{"type":"pong"}', hello("T"), "5", "not JSON"]) {
-  test(`a text that protocol v1 does not have ends the session as connection: ${text}`, async (t) => {
+  test(`a text that protocol v2 does not have ends the session as connection: ${text}`, async (t) => {
     const world = await visit(t, [{ id: "s6", state: "ready", ticket: "T" }]);
     await start(world);
     const socket = open(world, READY);
@@ -731,4 +821,177 @@ test("a visitor who cancels after `hello` tells the relay and admission, and hea
   assert.deepEqual([socket.onmessage, socket.onclose], [null, null]); // a late `ready` begins no conversation
   world.mic(2000);
   assert.equal(socket.sent.length, 2);
+});
+
+test("the texts name the limits of the server: its defaults, then those of the answer to a POST", async (t) => {
+  const named = { session_s: 90, silence_s: 45, visitor_sessions: 3 };
+  const world = await visit(t, [{ reason: "quota", limits: named }]);
+  assert.deepEqual(limits(world), [1, "minutes", 20, 20, 2]); // a session of 60 s reads as 1 minute
+  assert.deepEqual(world.fills.map((span) => span.dataset.fill).sort(), [
+    ...["reset", "reset", "session", "silence_s", "silence_s", "visitor_sessions"], // no number is left unwritten
+  ]);
+  await start(world);
+  assert.deepEqual([shown(world), limits(world)], [["closed", "quota"], [90, "seconds", 45, 45, 3]]);
+
+  const session = { id: "s22", state: "ready", ticket: "T", limits: { ...named, session_s: 120 } };
+  const longer = await visit(t, [session]);
+  await start(longer);
+  open(longer, READY).onmessage({ data: JSON.stringify({ ...CLOSED, reason: "silence" }) });
+  assert.deepEqual([shown(longer), limits(longer)], [["ended", "silence"], [2, "minutes", 45, 45, 3]]);
+
+  const without = await visit(t, [{ reason: "quota" }]); // a server that names no limits: the defaults stay
+  await start(without);
+  assert.deepEqual([shown(without), limits(without)], [["closed", "quota"], [1, "minutes", 20, 20, 2]]);
+});
+
+// The next 00:00 UTC is 11 December, 0:00: in Tokyo the 11th has begun, in Los Angeles the 10th has eight hours left.
+for (const [zone, time] of [
+  ["Asia/Tokyo", /^12月11日 9:00 (JST|GMT\+9)$/],
+  ["America/Los_Angeles", /^12月10日 16:00 (GMT-8|PST)$/],
+]) {
+  test(`the day's cap and the quota name the next 00:00 UTC as the time of a visitor in ${zone}`, async (t) => {
+    const home = process.env.TZ;
+    t.after(() => (home === undefined ? delete process.env.TZ : (process.env.TZ = home)));
+    process.env.TZ = zone;
+    t.mock.method(Date, "now", () => NOON);
+    for (const reason of ["budget", "quota"]) {
+      const world = await visit(t, [{ reason }]);
+      await start(world);
+      const [first, second] = filled(world, "reset");
+      assert.deepEqual([shown(world), first], [["closed", reason], second]);
+      assert.match(first, time);
+    }
+  });
+}
+
+test("a visitor refused a second before 00:00 UTC is told that time, and one refused at it the next", async (t) => {
+  const home = process.env.TZ;
+  t.after(() => (home === undefined ? delete process.env.TZ : (process.env.TZ = home)));
+  process.env.TZ = "UTC";
+  const midnight = Date.UTC(2026, 11, 11);
+  for (const [now, day] of [[midnight - 1000, 11], [midnight, 12]]) {
+    t.mock.method(Date, "now", () => now);
+    const world = await visit(t, [{ reason: "budget" }]);
+    await start(world);
+    assert.match(filled(world, "reset")[0], new RegExp(`^12月${day}日 0:00 UTC$`));
+  }
+});
+
+test("the top page, a wait and a conversation show no contact, and no address is on the page", async (t) => {
+  const waits = timers(t);
+  const world = await visit(t, [
+    { id: "s23", state: "queued", position: 1 },
+    { id: "s23", state: "starting" },
+    { id: "s23", state: "ready", ticket: "T" },
+  ]);
+  assert.deepEqual([shown(world), contact(world)], [["available"], NO_CONTACT]);
+  await world.$("check").onclick();
+  voice(world);
+  assert.deepEqual([told(world), contact(world)], [["heard"], NO_CONTACT]);
+  const started = world.$("start").onclick();
+  for (const state of ["queued", "starting"]) {
+    await settle();
+    assert.deepEqual([shown(world), contact(world)], [[state], NO_CONTACT]);
+    waits.at(-1)[1]();
+  }
+  await started;
+  open(world, READY);
+  assert.deepEqual([shown(world), contact(world)], [["conversation"], NO_CONTACT]);
+});
+
+// Every refusal of admission that the page has a text for, and two that it has none for.
+for (const reason of ["budget", "closed", "quota", "full", "bot", "other", "mismatch", "a reason added later"]) {
+  test(`a visitor whom admission refuses with "${reason}" is shown the owner's contact`, async (t) => {
+    const world = await visit(t, [{ reason }]);
+    await start(world);
+    assert.deepEqual([shown(world)[0], contact(world)], ["closed", CONTACT]);
+  });
+}
+
+test("a visitor whom the bot check does not pass is shown the owner's contact", async (t) => {
+  const world = await visit(t, [], undefined, KEYED);
+  const started = start(world);
+  await settle();
+  world.head[0].onerror();
+  await started;
+  assert.deepEqual([shown(world), contact(world)], [["closed", "bot"], CONTACT]);
+});
+
+test("a check that the browser or its audio fails shows the owner's contact; a refused or missing microphone does not", async (t) => {
+  let name = "TypeError";
+  const world = await visit(t, [], async () => {
+    throw Object.assign(new Error("no microphone"), { name });
+  });
+  await world.$("check").onclick();
+  assert.deepEqual([told(world), contact(world)], [["unsupported"], CONTACT]);
+  for (name of ["NotAllowedError", "NotFoundError"]) {
+    await world.$("check").onclick(); // the visitor tries again: the contact goes, and so does the address
+    assert.deepEqual([told(world).length, contact(world)], [1, NO_CONTACT], name);
+  }
+  name = "NotReadableError";
+  await world.$("check").onclick();
+  assert.deepEqual([told(world), contact(world)], [["failed"], CONTACT]);
+});
+
+test("a visitor whose browser does not load the worklets is shown the owner's contact", async (t) => {
+  const world = await visit(t, []);
+  world.noWorklets = true;
+  await world.$("check").onclick();
+  assert.deepEqual([told(world), contact(world), shown(world)], [["failed"], CONTACT, ["available"]]);
+  assert.equal(world.$("consent").disabled, true); // the visitor cannot start
+});
+
+// The reasons of the relay's `closed` (spec 07) and one that it does not have yet.
+for (const [reason, fault] of [
+  ["end", false],
+  ["deadline", false],
+  ["silence", false],
+  ["sequence", true],
+  ["stale", true],
+  ["protocol", true],
+  ["ticket", true],
+  ["engine", true],
+  ["a reason added later", true],
+]) {
+  test(`a session that the relay closes with "${reason}" shows ${fault ? "the owner's" : "no"} contact`, async (t) => {
+    const world = await visit(t, [{ id: "s24", state: "ready", ticket: "T" }]);
+    await start(world);
+    open(world, READY).onmessage({ data: JSON.stringify({ ...CLOSED, reason }) });
+    assert.deepEqual([shown(world)[0], contact(world)], ["ended", fault ? CONTACT : NO_CONTACT]);
+  });
+}
+
+// The ends of the page itself.
+for (const [reason, fault, end] of [
+  ["end", false, (world) => world.buttons.find((button) => button.dataset.leave === "end").onclick()],
+  ["cancelled", false, cancel],
+  ["suspended", true, (world) => world.track.onended()],
+  ["connection", true, (world) => world.sockets[0].onclose()],
+]) {
+  test(`a session that the page ends as ${reason} shows ${fault ? "the owner's" : "no"} contact`, async (t) => {
+    const world = await visit(t, [{ id: "s25", state: "ready", ticket: "T" }, {}]);
+    await start(world);
+    open(world, READY);
+    end(world);
+    assert.deepEqual([shown(world), contact(world)], [["ended", reason], fault ? CONTACT : NO_CONTACT]);
+  });
+}
+
+test("a wait that admission ends, and a server that does not answer, show the owner's contact", async (t) => {
+  const lost = await visit(t, [{ id: "s26", state: "ended" }]);
+  await start(lost);
+  assert.deepEqual([shown(lost), contact(lost)], [["ended", "ticket"], CONTACT]);
+  const silent = await visit(t, [new SyntaxError("Unexpected token '<'")]);
+  await start(silent);
+  assert.deepEqual([shown(silent), contact(silent)], [["ended", "connection"], CONTACT]);
+});
+
+test("a microphone that goes away during its check shows the contact, and a late packet leaves it", async (t) => {
+  const world = await visit(t, []);
+  await world.$("check").onclick();
+  voice(world, 24);
+  world.track.onended();
+  assert.deepEqual([shown(world), contact(world)], [["ended", "suspended"], CONTACT]);
+  world.mic(3000); // a packet that was on its way: the check hears its voice now
+  assert.deepEqual([told(world), contact(world)], [["heard"], CONTACT]);
 });

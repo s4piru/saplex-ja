@@ -35,6 +35,9 @@ from fractions import Fraction
 from pathlib import Path
 
 os.environ["SAPLEX_ENGINE"] = "paper_ja"  # before the app of the demo is imported: its worker is that of this engine
+# And the limits of a session as M6-08 had them, so that its numbers compare: the release ends a session at 60 s and
+# after 20 s without speech (decision 0120), and a conversation of five questions here has 176 s.
+os.environ |= {"SAPLEX_SESSION_S": "180", "SAPLEX_SILENCE_S": "45"}
 
 import modal
 import numpy as np
@@ -48,7 +51,7 @@ from saplex.serve.relay import SPEECH_PEAK
 
 TASK = os.environ.get("SAPLEX_TASK", "M6-08")
 TURNS = 5  # questions of a conversation
-SESSION_S = 176.0  # what a session of the page has
+SESSION_S = 176.0  # of a conversation, inside the 180 s that this check sets as the cap
 FRONT, SITE = 8001, 8080  # on the loopback interface: the gateway, where `web/site/app.js` looks for it, and the page
 ORIGIN = f"http://127.0.0.1:{SITE}"
 CHECK_S, START_S, GAP_S = 1.5, 10.0, 6.0  # the fake microphone: speech for the check, the wait for a session, the gaps

@@ -11,6 +11,7 @@ import inspect
 import json
 import logging
 import math
+import re
 import sqlite3
 from datetime import timedelta
 from pathlib import Path
@@ -25,12 +26,13 @@ from saplex.serve.admission import Admission
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.protocol import pack_control
-from saplex.serve.relay import Grant, conversation, relay_app
+from saplex.serve.relay import SILENCE_S, Grant, conversation, relay_app
 
 SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md"
+PAGE = Path(__file__).resolve().parents[2] / "web" / "site" / "app.js"
 KEY, SALT = b"a made-up key for the tickets", b"a made-up salt"
 ADDRESS = "203.0.113.7"
-LEASE_S = 420.0  # the seconds of a lease in these tests: a cold start of 180 s, the ticket and the session
+LEASE_S = 420.0  # the seconds of a lease in these tests: a cold start of 300 s, the ticket and the session
 RESERVED = 21  # cost(LEASE_S)
 EXPIRY = int(T0.timestamp()) + 60  # of a ticket made at T0
 GOOD = {"key": "key-1", "bot": "human"}  # the body of a POST that is admitted
@@ -84,8 +86,8 @@ class Desk:
 
     async def request(self, method, path, body=None, *, origin=ORIGIN, address=ADDRESS, chunks=None, hold=None):
         """Send one request and return the status and the body of the answer. Its headers are kept in `headers`,
-        and the pieces of the body that the app did not read in `chunks`. A piece of the body comes when `hold`,
-        if there is one, has returned."""
+        the limits that the answer to a POST names for the page in `limits`, and the pieces of the body that the
+        app did not read in `chunks`. A piece of the body comes when `hold`, if there is one, has returned."""
         self.chunks = chunks = [json.dumps(body).encode() if body is not None else b""] if chunks is None else [*chunks]
         sent = []
 
@@ -103,7 +105,9 @@ class Desk:
         start, end = sent
         assert start["type"] == "http.response.start" and end["type"] == "http.response.body"
         self.headers = dict(start["headers"])
-        return start["status"], json.loads(end["body"])
+        answer = json.loads(end["body"])
+        self.limits = answer.pop("limits", None)
+        return start["status"], answer
 
     def call(self, method, path, body=None, **how):
         return asyncio.run(self.request(method, path, body, **how))
@@ -180,16 +184,16 @@ def test_a_visitor_is_admitted_waits_for_the_engine_talks_and_is_billed(desk, ca
 
     desk.wait(1)
     grant = desk.app.redeem(ticket)
-    assert grant == Grant(lease_id, 1, 180.0) and desk.ledger.slot_epoch() == grant.epoch
+    assert grant == Grant(lease_id, 1, 60.0) and desk.ledger.slot_epoch() == grant.epoch
     assert desk.get(session) == (200, {"id": lease_id, "state": "active"})
     assert len(desk.warmed) == 3  # a session that has begun asks the engine for nothing
 
-    # The relay ends the session 95 s later. The lease held the slot for 100 s: 310 s at a cent for every 30 s.
-    desk.wait(95)
-    desk.app.ended(grant.lease, "end", 95.0)
+    # The relay ends the session 55 s later. The lease held the slot for 60 s: 270 s at a cent for every 30 s.
+    desk.wait(55)
+    desk.app.ended(grant.lease, "end", 55.0)
     assert desk.get(session) == (200, {"id": lease_id, "state": "ended"})
-    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, 11), MONTH: (0, 11)}
-    assert f"lease {lease_id} ended after 95.0 s of session: end" in caplog.text
+    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, 9), MONTH: (0, 9)}
+    assert f"lease {lease_id} ended after 55.0 s of session: end" in caplog.text
 
     # No key, no ticket and no address is in the log.
     assert not any(secret in caplog.text for secret in (KEY.decode(), SALT.decode(), ticket, ADDRESS))
@@ -233,7 +237,7 @@ def test_a_ticket_of_admission_opens_a_session_of_the_relay_and_the_relay_settle
             200,
             {"id": session["id"], "state": "active"},
         )
-        desk.wait(100)
+        desk.wait(50)
         browser.text(pack_control("end"))
         first = told(await browser.closed())
 
@@ -244,11 +248,11 @@ def test_a_ticket_of_admission_opens_a_session_of_the_relay_and_the_relay_settle
     session, (ready, closed), again = asyncio.run(visit())
 
     assert (ready["type"], ready["engine"], ready["revision"]) == ("ready", "fake", "r1")
-    assert ready["deadline"] == pytest.approx(180, abs=1) and closed == {"type": "closed", "reason": "end"}
+    assert ready["deadline"] == pytest.approx(60, abs=1) and closed == {"type": "closed", "reason": "end"}
     assert again == [{"type": "closed", "reason": "ticket"}]
     assert engine.seeds == [1]  # one session reached the engine, with the epoch of its lease as the seed
     assert desk.get(session) == (200, {"id": session["id"], "state": "ended"})
-    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, 11), MONTH: (0, 11)}
+    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, 9), MONTH: (0, 9)}
 
 
 def test_the_engine_is_asked_to_start_only_for_a_lease_whose_claim_of_the_slot_is_committed(desk):
@@ -304,7 +308,7 @@ def test_no_ticket_is_redeemed_for_a_lease_that_does_not_hold_the_slot_in_the_st
     assert desk.app.redeem(sign("rolled-back", 1, EXPIRY)) is None  # its reserve did not commit
     assert desk.app.redeem(sign("waiting", 0, EXPIRY)) is None and desk.app.redeem(sign("waiting", 1, EXPIRY)) is None
     assert desk.app.redeem(sign("holder", 2, EXPIRY)) is None  # not the epoch of its claim
-    assert desk.app.redeem(sign("holder", 1, EXPIRY)) == Grant("holder", 1, 180.0)
+    assert desk.app.redeem(sign("holder", 1, EXPIRY)) == Grant("holder", 1, 60.0)
 
 
 def test_visitors_wait_in_a_queue_that_moves_when_its_first_asks(desk):
@@ -510,6 +514,28 @@ def test_a_body_may_have_4096_bytes_and_come_in_pieces(desk):
     assert desk.leases() == 1
 
 
+def test_the_answer_to_a_post_names_the_limits_in_force_for_the_texts_of_the_page(store):
+    desk = Desk(store, visitor_sessions=1)
+    limits = {"session_s": admission_module.SESSION_S, "silence_s": SILENCE_S, "visitor_sessions": 1}
+    status, session = desk.post()
+    assert status == 202 and desk.limits == limits  # with the session
+    assert desk.post("key-2") == (403, {"reason": "quota"}) and desk.limits == limits  # with a refusal of the ledger
+    desk.open = False
+    assert desk.post("key-3") == (403, {"reason": "closed"}) and desk.limits == limits  # and with one before it
+    assert desk.call("POST", "/api/session", {"key": "key-4"}) == (400, {"reason": "request"}) and desk.limits == limits
+    # The page has them by then: no other answer names them, and none to another origin.
+    assert desk.get(session) == (200, session) and desk.limits is None
+    assert desk.delete(session)[0] == 200 and desk.limits is None
+    assert desk.post("key-5", origin="https://evil.example") == (403, {"reason": "origin"}) and desk.limits is None
+
+
+def test_the_page_has_the_defaults_of_the_server_for_the_limits_that_its_texts_name():
+    line = r"^const limits = \{ session_s: (\d+), silence_s: (\d+), visitor_sessions: (\d+) \};$"
+    (defaults,) = re.findall(line, PAGE.read_text(encoding="utf-8"), re.MULTILINE)
+    sessions = Limits(day_cents=0, lease_seconds=0).visitor_sessions  # what a deployment that names none has
+    assert [float(number) for number in defaults] == [admission_module.SESSION_S, SILENCE_S, sessions]
+
+
 def test_what_is_no_session_and_no_route_is_unknown(desk):
     session = desk.visitor(1)
     unknown = (404, {"reason": "unknown"})
@@ -591,7 +617,7 @@ def test_a_ticket_is_good_for_60_s(desk):
     desk.wait(59.25)
     assert desk.app.redeem(ticket) is None and desk.get(session)[1]["state"] == "ready"
     desk.wait(-0.001)
-    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 180.0)
+    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 60.0)
 
 
 def test_a_ticket_opens_one_session_also_after_a_restart(desk, store):
@@ -599,7 +625,7 @@ def test_a_ticket_opens_one_session_also_after_a_restart(desk, store):
     first, second = desk.ticket(session), desk.ticket(session)
     assert first != second  # every GET of a session that is ready gives a new ticket
 
-    assert desk.app.redeem(second) == Grant(session["id"], 1, 180.0)
+    assert desk.app.redeem(second) == Grant(session["id"], 1, 60.0)
     assert desk.app.redeem(second) is None
     assert desk.app.redeem(first) is None  # the other ticket of the lease is void too
 
@@ -612,10 +638,10 @@ def test_a_ticket_opens_one_session_also_after_a_restart(desk, store):
 
 def test_a_ticket_that_is_redeemed_late_opens_a_shorter_session(desk):
     session = desk.visitor(1)
-    desk.wait(298)
-    ticket = desk.ticket(session)  # the engine took 300 s to start, where the lease allows it 180 s
+    desk.wait(388)
+    ticket = desk.ticket(session)  # the engine took 390 s to start, where the lease allows it 300 s
 
-    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 120.0)
+    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 30.0)
 
 
 def test_the_ticket_of_a_lease_whose_seconds_are_over_is_void(desk):
@@ -667,7 +693,7 @@ def test_a_ticket_that_admission_did_not_make_is_not_redeemed(desk, monkeypatch)
     # Each one was turned down by a comparison in constant time with a MAC under the key.
     assert len(compared) == len(forged) and all(type(a) is bytes and len(b) == 64 for a, b in compared)
     # None of them took the ticket out of use.
-    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 180.0)
+    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 60.0)
 
 
 @pytest.mark.parametrize(("held", "billed"), [(120, 11), (120.001, 12)])

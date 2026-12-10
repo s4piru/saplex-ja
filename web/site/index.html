@@ -2,7 +2,9 @@
 <!-- The page of the demo (docs/spec/07-serving.md, "Web client"). Every text that a visitor reads is in this file:
      app.js shows and hides the elements below and fills in the numbers, and holds no text of its own.
      One section per state of the page (data-state); one paragraph per reason (data-reason) and per outcome of
-     the microphone check (data-mic), of which the script shows the one that applies. -->
+     the microphone check (data-mic), of which the script shows the one that applies. A number that a text names
+     is written by the script where data-fill names it: a limit of the server, or the time at which its day turns
+     over. -->
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
@@ -33,6 +35,10 @@
       }
       dt {
         font-weight: bold;
+      }
+      #remaining {
+        font-size: 2rem; /* the time left of a session of 60 s, to be read at a glance, also on a phone */
+        font-variant-numeric: tabular-nums;
       }
       pre {
         white-space: pre-wrap;
@@ -71,10 +77,9 @@
   <body>
     <main>
       <h1>saplex-ja 音声対話デモ</h1>
-      <p>
-        AI と日本語で話せる、研究用の実験的なデモです。聞くことと話すことを同時に行う音声対話モデルと、最長 3
-        分間会話できます。パソコンの Chrome または Edge でご利用ください。
-      </p>
+      <p>ヘッドホンをお使いください（スピーカーだと自分の声を拾って止まることがあります）</p>
+      <!-- The link to the owner's blog post: its address is BLOG of app.js, its text is written here; shown once it has both. -->
+      <a id="blog" hidden></a>
       <noscript><p>このデモを使うには、ブラウザの JavaScript を有効にしてください。</p></noscript>
 
       <section data-state="available">
@@ -85,11 +90,13 @@
           <li>音声も会話の内容も保存しません。記録するのは、応答の速さなどの数値だけです。</li>
           <li>AI の返答は、不正確なことや不適切なことがあります。</li>
           <li>緊急のときや、医療・法律・お金に関する判断には使わないでください。</li>
-          <li>1 回の会話は最長 3 分です。45 秒間あなたの声が聞こえないと、会話は自動的に終了します。</li>
+          <li>
+            1 回の会話は最長 <span data-fill="session"></span> <span id="minutes">分</span><span id="seconds" hidden>秒</span>です。<span data-fill="silence_s"></span>
+            秒間あなたの声が聞こえないと、会話は自動的に終了します。
+          </li>
           <li>
             ほかのタブやアプリに切り替えても、会話は続きます。終えるときは「会話を終了する」を押してください。
           </li>
-          <li>AI の声をマイクが拾わないように、ヘッドホンかイヤホンのご利用をおすすめします。</li>
           <li>
             「会話を始める」を押すと、自動的なアクセスでないことを確認するために、Cloudflare 社の Turnstile
             という仕組みを読み込みます。この確認のために、お使いのブラウザは Cloudflare 社のサーバーと通信します。
@@ -126,6 +133,11 @@
             マイクを使えませんでした。ほかのアプリがマイクを使っていないか確認してから、もう一度お試しください。
           </p>
         </div>
+        <!-- The choice of the head, before the conversation and for all of it (spec 07, "The head's switch"): shown
+             only where app.js says that the server offers it (HEAD), on or off at first as HEAD_ON says. -->
+        <div id="choice" hidden>
+          <p><label><input type="checkbox" id="head" autocomplete="off" /> じっくり答えるモード（試験中）</label></p>
+        </div>
         <p><button type="button" id="start" disabled>会話を始める</button></p>
       </section>
 
@@ -146,7 +158,7 @@
 
       <section data-state="conversation" hidden>
         <h2 tabindex="-1">会話中です</h2>
-        <p>自由に話しかけてください。AI は聞きながら話します。AI が話している途中で話しかけてもかまいません。</p>
+        <p>自由に話しかけてください。</p>
         <p><button type="button" data-leave="end">会話を終了する</button></p>
         <dl>
           <dt>残り時間</dt>
@@ -165,10 +177,6 @@
           <h3>AI の発話</h3>
           <p id="transcript"></p>
           <h3>AI が出したトークン</h3>
-          <p>
-            <span data-kind="content">文字</span> 話す内容　<span data-kind="se">SE</span> 話し始める　<span data-kind="ss">SS</span>
-            話し終える　<span data-kind="pause">pause</span> 間をおく　<span data-kind="pend">PAD</span> 無音
-          </p>
           <div id="strip"></div>
         </div>
       </section>
@@ -178,7 +186,7 @@
         <p data-reason="end">会話を終了しました。ご利用ありがとうございました。</p>
         <p data-reason="cancelled">取り消しました。</p>
         <p data-reason="deadline">制限時間になったため、会話を終了しました。ご利用ありがとうございました。</p>
-        <p data-reason="silence">45 秒間声が聞こえなかったため、会話を終了しました。</p>
+        <p data-reason="silence"><span data-fill="silence_s"></span> 秒間声が聞こえなかったため、会話を終了しました。</p>
         <p data-reason="stale">
           マイクの音声がサーバーに届くのが遅れたため、会話を終了しました。通信が不安定か、パソコンの動作が重くなっている可能性があります。
         </p>
@@ -201,9 +209,14 @@
 
       <section data-state="closed" hidden>
         <h2 tabindex="-1">ただいまご利用いただけません</h2>
-        <p data-reason="budget">本日の公開は終了しました。また後日お試しください。</p>
+        <p data-reason="budget">
+          本日の利用枠がなくなりました。次は<span data-fill="reset"></span>（あなたの時間）から使えます。
+        </p>
         <p data-reason="closed">ただいま公開時間外です。また後日お試しください。</p>
-        <p data-reason="quota">本日ご利用いただける回数の上限に達しました。また後日お試しください。</p>
+        <p data-reason="quota">
+          本日ご利用いただける回数（<span data-fill="visitor_sessions"></span>
+          回）を使い切りました。次は<span data-fill="reset"></span>（あなたの時間）から使えます。
+        </p>
         <p data-reason="full">ただいま順番待ちがいっぱいです。しばらくしてから、もう一度お試しください。</p>
         <p data-reason="bot">
           自動的なアクセスでないことを確認できませんでした。ページを読み込み直してから、もう一度お試しください。
@@ -211,6 +224,10 @@
         <p data-reason="other">ただいま受け付けできません。しばらくしてから、もう一度お試しください。</p>
         <p><a href="">最初に戻る</a></p>
       </section>
+
+      <!-- The owner's contact, below a state that turns the visitor away: every reason of "closed", a browser that
+           the page does not work in, and a session that a fault ended. app.js writes the address when it shows. -->
+      <p id="contact" hidden>もっと試したい方は <a id="mail"></a> までメールでご連絡ください。</p>
 
       <!-- The widget of the bot check (Turnstile), below the state that shows, while it works out a token. -->
       <div id="bot" hidden></div>

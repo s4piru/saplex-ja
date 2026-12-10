@@ -22,8 +22,10 @@ def machine(content, ear, spec, device):
     nudge of `ear` (`paper_ja.masked`, `paper_ja.nudged`), as one function with their arguments and their result.
 
     A silent agent samples among SE and PAD alone, so nothing else of its logits is touched; one that speaks gets
-    the mask, the repetition rule, the bias on SS and the legal rows in place on one copy. The tokens that would
-    repeat an n-gram come from an index that grows with the history, where the authors loop over all of it.
+    the mask, the lean of the mask on the token that delegates, the repetition rule, the bias on SS and the legal
+    rows in place on one copy. The token that delegates does not enter the history of the repetition rule. The
+    tokens that would repeat an n-gram come from an index that grows with the history, where the authors loop
+    over all of it.
     """
     import torch
     from duplexaudio.inference.thinker import state_machine as theirs
@@ -79,6 +81,8 @@ def machine(content, ear, spec, device):
         else:
             minus = float("-inf")
             logits = logits.masked_fill(content.banned(), minus) if content.on else logits.clone()
+            if content.on and content.leans():
+                logits[content.row] += content.lean
             if rep_control:
                 penalty = float(rep_control.get("rep_penalty", theirs._REP_PENALTY))
                 n = int(rep_control.get("no_repeat_ngram", theirs._NO_REPEAT_NGRAM))
@@ -95,7 +99,8 @@ def machine(content, ear, spec, device):
             token = sample(logits, temperature if speech_temperature is None else speech_temperature, chance)
         fed, kind = feed.commit(token)
         if kind == "content":
-            history.append(token)
+            if not (content.on and token == content.row):  # the token that delegates is no word piece of the reply
+                history.append(token)
             if content.on:
                 content.push(token)
         return [int(fed)], [kind], [token]

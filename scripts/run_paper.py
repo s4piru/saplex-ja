@@ -27,7 +27,12 @@ questions of `dev`, `{"floor": false}` leaves the room tone out, `{"mask": false
 `--plan <file>` runs the plan of a JSON file in one container on the engine as it is served (`saplex.eval.plan`):
 a list of runs, each a stored set, `{"set": "<name or folder>", "how": {"nudge": 0}, "count": 5}`, or a mode over
 the records of `dev` in `--data` or in its own `data`, `{"mode": "E3", "how": {}, "count": 40}`. `result.json` has
-the scores and the outcome of every item of each run; `--gate 3` or `4` lets the plan read a sealed set.
+the scores and the outcome of every item of each run; `--gate 4` lets the plan read a sealed set. `--pack <task>/<run
+id>` runs the plan on the thinker of another pack. `--head <task>/<run id>` runs it on the engine with its head and
+the head LoRA of that run, at real-time pace (`saplex.eval.headed`; a plan of stored sets needs no `--data`): `how`
+then also takes `"head": false` (the pack as it is, the mouth cannot delegate), `"delegate": <bias>` and `"net":
+true` (the safety net), and a run of a set of facts takes `"native": "/runs/M7-A7/<run id>/result.json"`, the rows
+of native mode that it is scored against. `configs/eval/head_pilot.json` is the plan of the pilot of the head LoRA.
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
 """
 
@@ -115,10 +120,13 @@ def evaluate_job(
     chains: list | None = None,
     plan: list | None = None,
     gate: int | None = None,
+    head: str = "",
+    pack: str = "",
 ) -> dict:
     began = time.time()
     out, plain = Path(volume.RUNS_MOUNT, TASK, run_id), str(Path(volume.RUNS_MOUNT, plain))
-    result = paper.evaluate(out, folders, count, paused, deadline, barged, plain, backs, BANK, mono, chains, plan, gate)
+    found = (folders, count, paused, deadline, barged, plain, backs, BANK, mono, chains, plan, gate)
+    result = paper.evaluate(out, *found, head, pack, "/configs/persona_ja.txt")
     runs.commit()
     return result | {"seconds": time.time() - began}
 
@@ -176,7 +184,7 @@ def main(data: str, count: int = 3, seconds: float = 48.0, minutes: int = 30):
 
 @app.local_entrypoint()
 def evaluate(
-    data: str,
+    data: str = "",
     count: int = 1000,
     paused: int = 0,
     barged: int = 0,
@@ -189,14 +197,19 @@ def evaluate(
     how: str = "[{}]",
     plan: str = "",
     gate: int = 0,
+    head: str = "",
+    pack: str = "",
 ):
+    if (head or pack) and not plan:
+        raise ValueError("--head and --pack are for a plan")
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id}: at most ${usd(60 * minutes, CORES[1], GIB[1]):.2f} at list price")
     job = evaluate_job.with_options(timeout=60 * minutes + 300)
     late = time.time() + 60 * minutes
     args = [run_id, late, data.split(","), count, paused, barged, plain, backs, monologues]
     chained = [chains, turns, json.loads(how)] if chains else None
-    more = [None, json.loads(Path(plan).read_text(encoding="utf-8")), gate or None] if plan else [chained]
+    planned = [None, json.loads(Path(plan).read_text(encoding="utf-8")), gate or None] if plan else [chained]
+    more = [*planned, head, pack] if head or pack else planned
     result = job.spawn(*args, *more).get()
     for one in result.get("runs", []):
         del one["rows"]  # the outcome of every item is in `result.json`

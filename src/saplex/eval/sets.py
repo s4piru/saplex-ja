@@ -17,7 +17,7 @@ SPLITS = ("dev", "sealed")
 ROLES = ("question", "fact", "filler", "statement", "barge", "monologue")
 TYPES = ("topic", "number", "time", "name")
 DISTANCES = ("same", "next", "later")
-GATES = (3, 4)  # the gates of the plan at which a sealed set may be read
+GATES = (4,)  # the gate of the plan at which a sealed set may be read: the release gate (M7-D5)
 HOMES = ("/runs/M7-A1/sets", "/voices/sets")  # where a job finds a set by its name: synthetic, then recorded
 USED = "/runs/M7-A1/used.jsonl"  # one line for each use of a sealed set, on the volume that every job mounts to write
 RATE = 24000
@@ -88,7 +88,7 @@ def read(folder, gate=None, run="") -> dict:
     check(found)
     if found["split"] == "sealed":
         if gate not in GATES:
-            raise PermissionError(f"set {found['name']!r} is sealed: it is read at the gates {GATES} alone")
+            raise PermissionError(f"set {found['name']!r} is sealed: it is read at the gate {GATES[0]} alone")
         used = {"set": found["name"], "gate": gate, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         Path(USED).parent.mkdir(parents=True, exist_ok=True)
         with Path(USED).open("a", encoding="utf-8") as file:
