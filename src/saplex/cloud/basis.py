@@ -15,8 +15,8 @@ versions of transformers), and each leaves its result on the private data volume
 A long turn that cannot be placed ends the stretch around it, and so does a short one that answers a long turn of
 the user (`answers`); another short one (a backchannel) is dropped alone. A row that is echo of another speaker ends
 the stretch too (`saplex.datagen.basis.read`, `cuts`). A record in which a long turn would not sound in full is
-refused, and a record starts behind the SS of a short agent turn over its start and ends before the SE of an agent
-turn behind it (`bounds`). Speakers get labels that say nothing about the dataset.
+refused, and a record starts behind the SS of an agent turn over its start and ends before the SE of an agent turn
+behind it (`bounds`). Speakers get labels that say nothing about the dataset.
 """
 
 from collections import Counter
@@ -109,29 +109,43 @@ def place(spell, words, tok_ids, clips, turns, spec, tokens) -> list[dict | str]
     return out
 
 
-def answers(turn, user_turns) -> bool:
-    """Whether the agent's `turn` answers a long turn of the user: the user's last turn that starts before it (of
-    `user_turns`, in order) is long (over `BACK_S`) and ends at most `TALK_OVER` after the turn's start."""
-    last = [u for u in user_turns if u[0] < turn[0]][-1:]
-    return bool(last) and last[0][1] - last[0][0] > basis.BACK_S and turn[0] >= last[0][1] - basis.TALK_OVER
+def answers(turn, user_turns, agent_turns) -> bool:
+    """Whether the agent's `turn` answers a long turn of the user: the user's last long turn (over `BACK_S`) that
+    starts before it (of `user_turns`, in order) ends at most `TALK_OVER` after the turn's start, and none of the
+    agent's `agent_turns` starts between that end and the turn (short user turns between change nothing)."""
+    last = [u for u in user_turns if u[0] < turn[0] and u[1] - u[0] > basis.BACK_S][-1:]
+    return (
+        bool(last)
+        and turn[0] >= last[0][1] - basis.TALK_OVER
+        and not any(last[0][1] <= a[0] < turn[0] for a in agent_turns)
+    )
 
 
 def bounds(f0, f1, turns, heard) -> tuple[int, int]:
     """Where the record of the stretch from frame `f0` to frame `f1` of the tracks starts and ends, the one rule for
     both, given the agent's `turns` and what `place` gave for each (`heard`, by turn). It starts behind the SS of a
-    short placed turn whose stream crosses its start (its SE before the record's second frame, its SS in the record:
-    `lay` cannot lay it, and the SS would be PAD), and ends where `saplex.datagen.basis.kept` ends it: before the
-    earliest SE of an agent turn, placed or not, that starts in its last frame or behind it or is short and crosses
-    its end; again at the new start and end, until nothing changes (decision 0142). A long turn over either edge
-    refuses the record (`convert`)."""
-    streams = []  # (SE, SS) of the short placed turns, in frames of the tracks
+    placed turn whose stream crosses its start (its SE before the record's second frame, its SS in the record:
+    `lay` cannot lay it, and the SS would be PAD) and that is short or ends before the record's second frame, and
+    ends where `saplex.datagen.basis.kept` ends it: before the earliest SE of an agent turn, placed or not, that
+    starts in its last frame or behind it or is short and crosses its end, or is short and placed and its stream
+    crosses the end; again at the new start and end, until nothing changes (decision 0142). A long turn over either
+    edge refuses the record (`convert`)."""
+    streams = []  # (SE, SS, turn) of the placed turns, in frames of the tracks
     for t in turns:
-        if isinstance(heard.get(t), dict) and t[1] - t[0] <= basis.BACK_S:
+        if isinstance(heard.get(t), dict):
             se = basis.clip_range(t)[0] // SAMPLES - heard[t]["built"][3]["clip"]
-            streams.append((se, se + len(heard[t]["built"][0]) - 1))
+            streams.append((se, se + len(heard[t]["built"][0]) - 1, t))
     while True:
-        start = max([f0, *(ss + 1 for se, ss in streams if se <= f0 <= ss)])
+        start = max(
+            [f0]
+            + [
+                ss + 1
+                for se, ss, t in streams
+                if se <= f0 <= ss and (t[1] - t[0] <= basis.BACK_S or t[1] - FRAME <= f0 * FRAME)
+            ]
+        )
         behind = [t for t in turns if t[0] > (f1 - 1) * FRAME or t[1] > f1 * FRAME and t[1] - t[0] <= basis.BACK_S]
+        behind += [t for se, ss, t in streams if se < f1 <= ss and t[1] - t[0] <= basis.BACK_S]
         end = start + basis.kept(f1 - start, [basis.clip_range(t)[0] // SAMPLES - start for t in behind])
         if (start, end) == (f0, f1):
             return f0, f1
@@ -152,9 +166,9 @@ def convert(
     in which a long agent turn would not sound in full, as `lay` dropped it or it crosses the stretch's edge (past the
     first frame, whose label is IGNORE), is refused: it would teach the agent to leave a turn unanswered; so is one in
     which a long agent turn starts more than `TALK_OVER` before the end of a long user turn: it would teach the agent
-    to talk over the user. Where a record starts and ends is `bounds`'s: behind the SS of a short placed agent turn over
-    its start, before the earliest SE of an agent turn behind it or short over its end, and (`lay`) one frame behind
-    its last user turn when no agent event reaches past it.
+    to talk over the user. Where a record starts and ends is `bounds`'s: behind the SS of a placed agent turn whose
+    stream crosses its start, before the earliest SE of an agent turn behind it or short over its end, and (`lay`) one
+    frame behind its last user turn when no agent event reaches past it; one of fewer than 2 frames is refused.
     `short turns lost in records` counts the agent's short turns inside a kept record that were not placed for
     another reason than `silent` and meet no turn of the user; `turns not heard in stretches` the agent turns that
     `heard` lacks inside the stretches that the turns lost while heard leave."""
@@ -169,7 +183,11 @@ def convert(
             t
             for t in by_speaker[agent]
             if not isinstance(heard.get((agent, t)), dict)
-            and (t[1] - t[0] > basis.BACK_S or heard.get((agent, t)) != "silent" and answers(t, by_speaker[user]))
+            and (
+                t[1] - t[0] > basis.BACK_S
+                or heard.get((agent, t)) != "silent"
+                and answers(t, by_speaker[user], by_speaker[agent])
+            )
         ]
         frames, used = basis.windows(by_speaker, agent, user, total, cuts=[*lost, *cuts])
         stats.update({f"seconds: {why}": seconds for why, seconds in used.items()})
@@ -180,6 +198,9 @@ def convert(
         )
         for at, stretch in enumerate(frames):
             f0, f1 = bounds(*stretch, by_speaker[agent], {t: heard.get((agent, t)) for t in by_speaker[agent]})
+            if f1 - f0 < 2:  # the trims of `bounds` left no record
+                stats["records refused: empty"] += 1
+                continue
             spoken, longs, starts, edge = [], set(), [], False
             for turn in by_speaker[agent]:
                 one, long = heard.get((agent, turn)), turn[1] - turn[0] > basis.BACK_S

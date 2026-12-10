@@ -173,6 +173,16 @@ def test_a_record_ends_before_the_se_of_an_agent_turn_behind_it_and_behind_its_l
     assert basis.kept(100, (), [{"type": "user_turn", "start_f": 10, "end_f": 100}]) == 100  # speaks to the end
 
 
+def test_the_end_behind_the_last_user_turn_at_its_boundaries():
+    user = [{"type": "user_turn", "start_f": 10, "end_f": 50}]
+    # an SS on the user's last frame reaches nothing past it; one a frame behind does, and the turn stays whole
+    assert basis.kept(100, (), [*user, {"type": "agent_backchannel", "se_f": 45, "ss_f": 50}]) == 51
+    assert basis.kept(100, (), [*user, {"type": "agent_turn", "se_f": 40, "ss_f": 51}]) == 100
+    # an aizuchi under the agent's last turn is the last user turn
+    under = [{"type": "agent_turn", "se_f": 55, "ss_f": 60}, {"type": "user_aizuchi", "start_f": 58, "end_f": 62}]
+    assert basis.kept(100, (), [*user, *under]) == 63
+
+
 def test_the_events_of_a_stretch_are_those_of_the_schema():
     user = np.zeros(300 * SAMPLES, np.float32)
     one = basis.lay(300, user, [spoken(20, STREAM, 3.0, 2.8)], [(2.3, 8.0)], SPEC)

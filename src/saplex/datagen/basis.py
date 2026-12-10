@@ -260,9 +260,9 @@ def clip_range(turn) -> tuple[int, int]:
 def lay(frames, user, spoken, user_turns, spec) -> dict:
     """The agent's side of one stretch of `frames` frames. `user` is the user's channel (float32, frames x SAMPLES
     samples). `spoken` are the agent's turns in order, each `{frame, pcm, stream, onsets, end}`: the frame of
-    the stretch at which its clip starts (a frame of `pcm`), the clip, what `build_stream` returned, the seconds
-    of its tokens in the clip and the second at which its speech ends. `user_turns` are `(start_s, end_s)` in the
-    stretch.
+    the stretch at which its clip starts (a frame of `pcm`; below 0 when its PAD starts before the stretch, whose
+    samples there are left out), the clip, what `build_stream` returned, the seconds of its tokens in the clip and the
+    second at which its speech ends. `user_turns` are `(start_s, end_s)` in the stretch.
 
     Returns `user`, `agent`, `label`, `fed`, `cls`, `events` (as `DialogueMeta.events`: the word-loss `weight` is in
     the event of every agent turn), `heard` (`DialogueMeta.heard_tokens`) and `dropped`, the turns that did not
@@ -302,8 +302,9 @@ def lay(frames, user, spoken, user_turns, spec) -> dict:
             dropped.append(turn["frame"])
             continue
         placed, pcm, counts = made
-        part = pcm[: len(agent) - clip]
-        agent[clip : clip + len(part)] += part
+        lo = max(0, -clip)  # a clip that starts before the stretch loses that part of its PAD
+        part = pcm[lo : len(agent) - clip]
+        agent[clip + lo : clip + lo + len(part)] += part
         for row, kind in zip(placed, classes([y for _, y, _ in placed], spec), strict=True):
             label[row[0]], fed[row[0]], cls[row[0]] = *row[1:], kind
         back = counts[0] <= BACK_TOKENS and over is None and (last - first) <= BACK_S

@@ -728,7 +728,8 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
   own times, not its clip's) before the first or behind the last (`coverage`: speech with no tokens), or whose
   alignment confidence is below 0.9 is not placed, nor is a turn that was not heard. A long one (over `BACK_S` =
   1.2 s) ends the stretch there, and so does a short one, unless `silent`, that answers a long user turn (the user's
-  last turn before it is long and ends at most 0.8 s after its start), as its SE would be PAD. Another short one is
+  last long turn before it ends at most 0.8 s after its start, and no agent turn starts between that end and it;
+  short user turns between change nothing), as its SE would be PAD. Another short one is
   left out of the stream and the agent channel (`short turns lost in records` counts those lost for another reason
   than `silent` that meet no user turn; `turns not heard in stretches` the agent turns that `asked` gave no step
   and that lie in a stretch that the heard turns leave).
@@ -739,10 +740,13 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
   (`TALK_OVER`) before the end of a long user turn: it would teach the agent to talk over the user; a later start
   (latching) stays. One rule, `saplex.datagen.basis.kept`, ends a record: before the earliest SE (LEAD + 2 frames
   before the start of the turn's clip) of an agent turn, placed or not, that starts in its last frame or behind it,
-  or is short and crosses its end (again at the new end, until there is none: that SE is no PAD of it), and one
-  frame behind its last user turn when no agent event reaches past it (what the agent did after it is not in the
-  record). A record starts behind the SS of a short placed agent turn whose stream crosses its start (SE before its
-  second frame, SS in it: that SS would be PAD); `saplex.cloud.basis.bounds` decides both ends, until neither moves.
+  or is short and crosses its end or is short, placed and its stream crosses the end (again at the new end, until
+  there is none: that SE is no PAD of it), and one frame behind its last user turn when no agent event reaches past
+  it (what the agent did after it is not in the record). A record starts behind the SS of a placed agent turn whose
+  stream crosses its start (SE before its second frame, SS in it: that SS would be PAD) and that is short or ends
+  before its second frame; `saplex.cloud.basis.bounds` decides both ends, until neither moves, and a record they
+  leave under 2 frames is refused (`empty`). A turn whose clip starts before the stretch is laid when its SE is in
+  it; the clip's samples before the stretch (its PAD) are left out.
 - **Backchannels, overlaps.** A turn of at most two tokens and 1.2 s is an `agent_backchannel` event, the user's short
   sounds over the agent are `user_aizuchi`. When a long user turn starts in the middle of a long agent turn, the agent
   yields at the next group of its tokens that sounds at least 5 frames after the user's start, within 1.5 s, using

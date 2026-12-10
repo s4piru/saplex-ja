@@ -246,6 +246,9 @@ REPLY = {
         ({0: [(2.0, 4.6), (20.1, 20.7), (30.0, 32.0)], 1: [(5.0, 19.0), (21.5, 29.5)]}, [(19.5, 20.0)], 252, [0, 0]),
         # the reply's SE is in the stretch's third frame: it is laid there and nothing changes
         ({0: [(2.0, 4.6), (20.6, 21.2), (30.0, 32.0)], 1: [(5.0, 19.0), (21.5, 29.5)]}, [(19.5, 20.0)], 250, [0, 1]),
+        # its SE on the stretch's first frame (250): the record starts behind its SS; on the second: it is laid there
+        ({0: [(2.0, 4.6), (20.48, 21.08), (30.0, 32.0)], 1: [(5.0, 19.0), (21.5, 29.5)]}, [(19.5, 20.0)], 257, [0, 0]),
+        ({0: [(2.0, 4.6), (20.55, 21.15), (30.0, 32.0)], 1: [(5.0, 19.0), (21.5, 29.5)]}, [(19.5, 20.0)], 250, [0, 1]),
     ],
 )
 def test_a_record_starts_behind_the_ss_of_a_short_reply_over_its_start(monkeypatch, by, cuts, start, holders):
@@ -270,17 +273,72 @@ def test_a_record_starts_behind_the_ss_of_a_short_reply_over_its_start(monkeypat
         assert (np.abs(speech).max(initial=0) > 0) == holds  # and its speech in the agent channel with it
 
 
+def held(records, turn, one):
+    """The labels in each record of the agent 0 and the user 1 of `records` (`convert_marked`) at the frames of the
+    stream of the agent's placed `turn` (`one`)."""
+    se, found = basis.clip_range(turn)[0] // SAMPLES - one["built"][3]["clip"], []
+    for record in (r for r in records if r["meta"].id.startswith("bs-003-00-01-")):
+        f0, frames = int(np.frombuffer(record["audio"], "float32")[0]) // SAMPLES, len(record["label"])
+        found.append([record["label"][k - f0] for k in range(se, se + len(one["built"][0])) if 0 <= k - f0 < frames])
+    return found
+
+
+def convert_marked(by, heard_, cuts=(), seconds=90):
+    """`convert` with every track `arange` (it tells where a record starts) and the agent channels kept."""
+    tracks_ = {who: np.arange(seconds * RATE, dtype="float32") for who in by}
+    agents = []
+
+    def keep(user, agent):
+        agents.append(agent)
+        return user.tobytes()
+
+    records, stats = cloud.convert(3, tracks_, by, heard_, codes, keep, SPEC, TOKENS, {}, set(), set(), list(cuts))
+    return records, stats, agents
+
+
+# A placed long turn whose first word sounds 0.5 s after the turn's start (0.24 s into its clip): its SE is behind
+# its clip's start.
+LATE_T = TokenTiming([0.74, 1.14, 1.3, 1.3, 1.78, 2.18, 2.98], [2, 5], [1, 4], [], 1.0)
+LATE = {
+    "built": build_stream(
+        Utterance("agent", "あ" * 7, "ア" * 7, list(range(1000, 1007)), "statement", "bs"), LATE_T, SPEC, {}
+    ),
+    "onsets": LATE_T.onset_s,
+    "end": 3.18,
+}
+
+
+def test_a_turn_whose_clip_starts_before_the_stretch_and_whose_se_is_in_it_is_laid_whole(monkeypatch):
+    monkeypatch.setattr(cloud, "SPEECH", 1.0)
+    # the third speaker's guard ends at 19.9 s: the stretch starts at frame 249, the clip of the turn at 20 s at 247
+    by = {0: [(20.0, 23.0), (30.0, 33.0)], 1: [(23.5, 29.5), (33.5, 40.0)], 2: [(18.0, 19.6)]}
+    turn = by[0][0]
+    records, stats, agents = convert_marked(by, {(0, turn): LATE, (0, by[0][1]): PLACED}, seconds=60)
+    assert basis.windows(by, 0, 1, 60.0)[0][0][0] == 249 and basis.clip_range(turn)[0] // SAMPLES == 247
+    mine = [k for k, one in enumerate(records) if one["meta"].id == "bs-003-00-01-000"]
+    assert len(mine) == 1 and not [name for name in stats if name.startswith("records refused")]
+    assert held([records[mine[0]]], turn, LATE) == [list(LATE["built"][0])]
+    last = basis.clip_range(turn)[1] - int(0.05 * RATE)  # its clip from the stretch's start, in place, but the fade
+    assert (agents[mine[0]][: last - 249 * SAMPLES] == np.arange(249 * SAMPLES, last)).all()
+
+
 @pytest.mark.parametrize(
-    ("answer", "frames"),
+    ("by", "frames"),
     [
-        ((12.3, 13.0), [134, 213]),  # behind the end of the user's turn: the first record ends at its earliest SE
-        ((11.8, 12.5), [214]),  # over it: that user turn is left out too, as for a lost long turn
+        # behind the end of the user's turn: the first record ends at its earliest SE
+        ({0: [(2.0, 4.6), (12.3, 13.0), (20.5, 23.0)], 1: [(5.0, 12.0), (14.0, 20.0), (23.5, 30.0)]}, [134, 213]),
+        # over it: that user turn is left out too, as for a lost long turn
+        ({0: [(2.0, 4.6), (11.8, 12.5), (20.5, 23.0)], 1: [(5.0, 12.0), (14.0, 20.0), (23.5, 30.0)]}, [214]),
+        # behind a short user turn that follows the long one: still the answer to it
+        ({0: [(2.0, 4.6), (13.2, 13.8), (16.0, 19.0)], 1: [(5.0, 12.0), (12.7, 12.95), (19.5, 25.0)]}, [139, 127]),
+        # and the user goes on with a long turn, which no agent turn answers before the next one
+        ({0: [(2.0, 4.6), (13.2, 13.8), (26.0, 29.0)], 1: [(5.0, 12.0), (12.7, 12.95), (14.6, 25.5)]}, [139, 202]),
     ],
 )
 @pytest.mark.parametrize("why", ["alignment", "unended", None])  # None: never heard
-def test_a_short_answer_to_a_long_user_turn_that_is_not_placed_ends_the_stretch(monkeypatch, answer, frames, why):
+def test_a_short_answer_to_a_long_user_turn_that_is_not_placed_ends_the_stretch(monkeypatch, by, frames, why):
     monkeypatch.setattr(cloud, "SPEECH", 1.0)
-    by = {0: [(2.0, 4.6), answer, (20.5, 23.0)], 1: [(5.0, 12.0), (14.0, 20.0), (23.5, 30.0)]}
+    answer = by[0][1]
     heard_ = {(0, turn): PLACED for turn in by[0] if turn != answer} | ({(0, answer): why} if why else {})
     records, stats = run(by, heard_ | {(1, turn): "alignment" for turn in by[1]})  # 1's turns: heard, not placed
     starts = [f0 for f0, _ in basis.windows(by, 0, 1, 90.0, cuts=[answer])[0]]
@@ -288,6 +346,124 @@ def test_a_short_answer_to_a_long_user_turn_that_is_not_placed_ends_the_stretch(
     assert [one["meta"].frames for one in records] == frames  # no record of the agent 1: its turns are lost
     assert all(not f0 <= se < f0 + one["meta"].frames for f0, one in zip(starts, records, strict=True))
     assert stats["short turns lost in records"] == 0 and stats["turns not heard in stretches"] == (why is None)
+
+
+def test_an_answer_is_the_first_agent_turn_behind_the_user_s_last_long_turn():
+    users = [(0.2, 1.5), (5.0, 12.0), (12.7, 12.95)]  # the user's first turn is long (1.3 s), the last one short
+    assert cloud.answers((13.2, 13.8), users, [(2.0, 4.6), (11.5, 12.5)])  # a turn over the user's end is no answer
+    assert not cloud.answers((13.2, 13.8), users, [(2.0, 4.6), (12.0, 12.5)])  # one at the user's end is
+    assert cloud.answers((12.3, 13.0), [(5.0, 12.0), (12.3, 14.0)], [])  # a user turn that starts with it is behind
+    assert cloud.answers((11.22, 11.8), users[:2], []) and not cloud.answers((11.18, 11.8), users[:2], [])
+
+
+@pytest.mark.parametrize(
+    ("answer", "frames"),
+    [
+        ((11.22, 11.8), [(162, 214)]),  # starts 0.78 s before the user's end: an answer, cut with that user turn
+        ((11.18, 11.8), [(0, 376)]),  # 0.82 s before: no answer, dropped alone (a backchannel)
+    ],
+)
+def test_a_lost_short_turn_answers_from_talk_over_before_the_end_of_the_user_s_last_long_turn(
+    monkeypatch, answer, frames
+):
+    monkeypatch.setattr(cloud, "SPEECH", 1.0)
+    # the user's first turn (0.2-1.0 s) is short: the answer follows the long one at 5-12 s
+    by = {0: [(2.0, 4.6), answer, (20.5, 23.0)], 1: [(0.2, 1.0), (5.0, 12.0), (14.0, 20.0), (23.5, 30.0)]}
+    heard_ = {(0, t): PLACED for t in by[0] if t != answer} | {(0, answer): "alignment"}
+    records, _, _ = convert_marked(by, heard_)
+    assert [(int(np.frombuffer(r["audio"], "float32")[0]) // SAMPLES, r["meta"].frames) for r in records] == frames
+
+
+@pytest.mark.parametrize(("start", "refused"), [(9.18, True), (9.22, False)])  # 0.82 s, 0.78 s before the user's end
+def test_a_long_turn_talks_over_the_user_from_talk_over_before_the_end_of_a_long_user_turn(monkeypatch, start, refused):
+    monkeypatch.setattr(cloud, "SPEECH", 1.0)
+    by = {0: [(2.0, 4.6), (start, 12.0)], 1: [(0.3, 1.5), (4.8, 10.0), (12.5, 20.0)]}
+    records, stats = run(by, {(0, t): PLACED for t in by[0]}, seconds=30)
+    assert len(records) == (not refused) and stats.get("records refused: long turn over the user", 0) == refused
+
+
+def test_a_long_turn_whose_row_ends_in_the_second_frame_of_a_stretch_refuses_it(monkeypatch):
+    monkeypatch.setattr(cloud, "SPEECH", 1.0)
+    # the stretch split at 60 s starts at frame 725 (58.0 s); the agent's long turn ends at 58.12 s, in frame 726
+    by = {0: [(2.0, 4.6), (55.5, 58.12), (70.5, 73.0)], 1: [(5.0, 50.0), (51.0, 55.0), (59.0, 70.0)]}
+    records, stats = run(by, {(0, t): PLACED for t in by[0]})
+    assert stats["records refused: long turn at an edge"] == 1
+    assert [one["meta"].id for one in records] == ["bs-003-00-01-000"]
+
+
+@pytest.mark.parametrize(
+    ("by", "word"),
+    [
+        # the reply's word of 4 tokens ends 0.05 s before its row: its SE is in the stretch (12-375), its SS behind it
+        (
+            {
+                0: [(2.0, 4.6), (29.4, 30.0), (40.0, 43.0)],
+                1: [(5.0, 30.0), (31.5, 39.5), (43.5, 50.0)],
+                2: [(30.35, 31.0)],
+            },
+            (0.7, 0.95),
+        ),
+        # two speakers around it: the stretch ends 1 s behind the user's turn, which is left out as it meets 2's turn
+        (
+            {
+                0: [(2.0, 4.6), (29.4, 30.0), (40.0, 43.0)],
+                1: [(5.0, 29.45), (30.05, 36.0), (43.5, 50.0)],
+                2: [(35.5, 36.5)],
+            },
+            (0.7, 0.8),
+        ),
+    ],
+)
+def test_a_short_reply_whose_stream_crosses_the_end_is_whole_or_out_of_the_record(monkeypatch, by, word):
+    monkeypatch.setattr(cloud, "SPEECH", 1.0)
+    short = by[0][1]
+    clip = np.full(90 * RATE, 0.1, "float32")[slice(*basis.clip_range(short))]
+
+    def timed(clips, texts):
+        return [[(texts[0], *word)]]
+
+    [one] = cloud.place(spell, timed, [list(range(1000, 1004))], [clip], [short], SPEC, TOKENS)
+    records, _, _ = convert_marked(by, {(0, t): one if t == short else EARLIEST for t in by[0]})
+    assert held(records, short, one) == [[], []]
+
+
+@pytest.mark.parametrize(
+    ("end", "holders", "refused"),
+    [
+        (57.4, 2, 0),  # its row ends before the stretch's first frame (57.44 s): the record starts behind its SS
+        (57.47, 2, 0),  # in the first frame, whose label is IGNORE: the same
+        (57.53, 1, 1),  # in the second frame: it crosses the edge, and the record is refused
+    ],
+)
+def test_a_long_turn_whose_stream_crosses_the_start_but_not_its_row_is_out_of_the_record(
+    monkeypatch, end, holders, refused
+):
+    monkeypatch.setattr(cloud, "SPEECH", 1.0)
+    # the stretch split at 60 s starts at frame 718, 1 s before the user's next turn; the agent's long turn's last
+    # word of 6 tokens sounds at 57.4 s: its SS is at frame 720
+    by = {0: [(2.0, 4.6), (55.0, end), (62.5, 64.0), (75.5, 77.0)]}
+    by[1] = [(5.0, 50.0), (51.0, 54.5), (58.45, 62.0), (64.5, 75.0), (77.5, 85.0)]
+    timing = TokenTiming([0.3, 0.8, 1.3, 1.8] + [2.6] * 6, [2, 4], [1, 3], [], 1.0)
+    ids = list(range(1000, 1010))
+    built = build_stream(Utterance("agent", "あ" * 10, "ア" * 10, ids, "statement", "bs"), timing, SPEC, {})
+    one = {"built": built, "onsets": timing.onset_s, "end": 2.75}
+    records, stats, _ = convert_marked(by, {(0, t): one if t == by[0][1] else EARLIEST for t in by[0]}, seconds=100)
+    assert held(records, by[0][1], one) == [list(built[0]), []][:holders]
+    assert {k: v for k, v in stats.items() if k.startswith("records refused")} == (
+        {"records refused: long turn at an edge": 1} if refused else {}
+    )
+
+
+@pytest.mark.parametrize(("first", "user", "seconds"), [(0.08, (0.4, 16.0), 14.96), (0.64, (0.3, 17.0), 15.5)])
+def test_a_record_that_the_trims_leave_empty_is_refused(monkeypatch, first, user, seconds):
+    monkeypatch.setattr(cloud, "SPEECH", 1.0)
+    # short replies 0.62 s apart over a long user turn to the track's end: each one crosses the end that the one
+    # behind it gives, down to the start
+    by = {0: [(round(first + 1.6 * k, 2), round(first + 0.98 + 1.6 * k, 2)) for k in range(10)], 1: [user]}
+    tracks_ = {who: np.full(round(seconds * RATE), 0.1, "float32") for who in by}
+    heard_ = {(0, t): REPLY for t in by[0]}
+    records, stats = cloud.convert(3, tracks_, by, heard_, codes, pack, SPEC, TOKENS, {}, set(), set(), [])
+    assert records == [] and stats["records refused: empty"] == 1
 
 
 @pytest.mark.parametrize(
@@ -361,7 +537,14 @@ def test_echo_rows_of_a_pair_under_the_share_are_in_no_record(monkeypatch):
     tracks_ = {who: np.full(130 * RATE, 0.1, "float32") for who in by}
     for track in tracks_.values():  # both tracks at the echo rows, a frame inside them
         track[int(33.1 * RATE) : int(34.4 * RATE)] = track[int(74.5 * RATE) : int(75.7 * RATE)] = 0.7
+    # 0's turn at 72.5 s: a token every 0.25 s, groups that start 0.95 s to 2.95 s into its clip, so that 1's echo row
+    # at 74.45 s would cut it
+    onsets = [0.2 + 0.25 * k for k in range(13)]
+    timing = TokenTiming(onsets, [3, 6, 9, 11], [1, 2, 4, 5, 7, 8, 10, 12], [], 1.0)
+    ids = list(range(1000, 1013))
+    built = build_stream(Utterance("agent", "あ" * 13, "ア" * 13, ids, "statement", "bs"), timing, SPEC, {})
     heard_ = {(who, turn): PLACED for who in by for turn in by[who]}
+    heard_[0, (72.5, 75.8)] = {"built": built, "onsets": onsets, "end": 3.5}
     assert (0, (33.05, 34.5)) in cloud.asked(by, 130.0, set(), set(), [])
     assert (0, (33.05, 34.5)) not in cloud.asked(by, 130.0, set(), set(), cuts)
     for given, marked in (([], True), (cuts, False)):
@@ -369,7 +552,7 @@ def test_echo_rows_of_a_pair_under_the_share_are_in_no_record(monkeypatch):
         users = [np.frombuffer(one["audio"], "float32") for one in records]
         assert {"bs-00", "bs-01"} == {one["meta"].agent_voice for one in records}
         assert any((user == np.float32(0.7)).any() for user in users) == marked
-    assert not [event for one in records for event in one["meta"].events if event["type"] == "barge_in"]
+        assert any(event["type"] == "barge_in" for one in records for event in one["meta"].events) == marked
 
 
 def test_two_speakers_whose_tracks_echo_are_never_agent_and_user_of_one_record(monkeypatch):
@@ -407,6 +590,43 @@ def test_the_builder_reads_the_echo_pairs_and_the_cuts_of_a_turns_file_of_the_pi
     tracks_, by, apart, cuts = script.conversation(7)
     assert tracks_ == {3: "a.flac", 5: "b.flac"} and by == {3: [(1.0, 2.0), (3.5, 4.0)], 5: [(2.5, 3.0)]}
     assert apart == {frozenset((3, 5))} and cuts == [[2.5, 3.0]]
+
+
+def test_the_jobs_pass_the_echo_cuts_the_echo_pairs_and_the_held_speakers(tmp_path, monkeypatch):
+    script = script_module()
+    entry = {"folder": "f", "held": False, "tracks": {"3": "a.flac", "5": "b.flac"}}
+    held_out = {"folder": "g", "held": True, "tracks": {"4": "c.flac"}}
+    monkeypatch.setattr(script, "BASE", str(tmp_path))
+    monkeypatch.setattr(script, "index", lambda: {"conversations": {"7": entry, "8": held_out}})
+    monkeypatch.setattr(script, "data", SimpleNamespace(commit=lambda: None))
+    one = ({3: np.zeros(RATE, "float32"), 5: np.zeros(RATE, "float32")}, {3: [], 5: []}, {"apart"}, [[2.5, 3.0]])
+    monkeypatch.setattr(script, "conversation", lambda number: one)
+    calls = {}
+
+    def asked(by, total, banned, apart, cuts):
+        calls["asked"] = (banned, apart, cuts)
+        return []
+
+    def convert(number, tracks, by, heard, codes, pack, spec, tokens, gen, banned, apart, cuts):
+        calls["convert"] = (banned, apart, cuts)
+        return [], {}
+
+    monkeypatch.setattr(script.work, "asked", asked)
+    monkeypatch.setattr(script.work, "convert", convert)
+    script.clips_job.local("r", [7])
+    (tmp_path / "work" / "r" / "placed.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(script.tts_bakeoff, "verify", lambda lock, repos: None)
+    monkeypatch.setattr(script.volume, "snapshot", lambda repo: tmp_path)
+    mimi = SimpleNamespace(set_num_codebooks=lambda n: None)
+    loaders = SimpleNamespace(get_mimi=lambda *a, **k: mimi)
+    monkeypatch.setitem(sys.modules, "moshi.models", SimpleNamespace(loaders=loaders))
+    monkeypatch.setattr(script.japanese, "vocabulary", lambda: {})
+    sealed = {"basis": ["bs-04"], "qwen3_tts": {}, "open_jtalk": "no"}
+    monkeypatch.setattr(script.heldout, "load", lambda path=None: sealed)
+    monkeypatch.setattr(script, "write_shard", lambda records, path, tone: None)
+    monkeypatch.setattr(script.encode, "encode_many", lambda mimi, waves, device: [np.zeros((1, 8))] * 2)
+    script.build_job.local("r", [7])
+    assert calls["asked"] == calls["convert"] == ({4}, {"apart"}, [[2.5, 3.0]])
 
 
 def test_convert_builds_a_piece_named_twice_once_and_gives_hearing_its_whole_time(monkeypatch):
