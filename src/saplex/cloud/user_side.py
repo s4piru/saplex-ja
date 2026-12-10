@@ -273,7 +273,13 @@ def kept_audio(one, unpack) -> dict:
 
 
 def held_records(manifest, stored, first, held) -> set[str]:
-    """The ids of the single turns of a set of `real` (the rows `manifest` of its `records.json`) whose recorded clip
-    is one of the files `held`, which an evaluation keeps: `stored` are the rows of the `clips.json` that its reply
-    run read from `first` on (a single turn `d1b-<n>` is the clip `first + n`)."""
-    return {row[0] for row in manifest if stored[first + int(row[0].rsplit("-", 1)[1])]["file"] in held}
+    """The ids of the records of a set of `real` (the rows `manifest` of its `records.json`) that may speak one of
+    the recorded clips `held`, which an evaluation keeps: `stored` are the rows of the `clips.json` that its reply
+    run read from `first` on. A single turn `d1b-<n>` is the clip `first + n`; a dialogue, whose clips its record
+    does not keep, is held when its speaker said one of `held`."""
+    voices = {row["voice"] for row in stored if row["file"] in held}
+    return {
+        name
+        for name, _, voice in manifest
+        if (stored[first + int(name.rsplit("-", 1)[1])]["file"] in held if name.startswith("d1") else voice in voices)
+    }
