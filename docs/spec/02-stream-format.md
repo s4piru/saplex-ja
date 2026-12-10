@@ -200,15 +200,18 @@ the user, no label and no step of the talker, and the next frame reads `fed[t-1]
 runtime's rule (`saplex.serve.engines.script`):
 
 - A delegated turn is `SE, EPAD, delegate, [a filler], gaps, [the reading], SS`: the mouth delegates with the
-  first token of its turn, fills, and reads the script in spoken style.
+  first token of its turn, fills, and reads the script in spoken style. The filler ends with the comma `、`,
+  which a pause follows as in every reply; a second filler stands behind that pause, three frames before its own
+  sound as every word piece, and ends in the same way.
 - 151665 stands before the first frame that is behind 8 quiet frames of the user and two frames or more behind
   the delegate; then the word pieces of the script (at most 40) as the head writes them, at most one position
   between two frames; 151666 behind the last one of a whole script.
 - The mouth reads from the first tokens: the word piece in frame `t` of the reading needs only tokens of the
   script whose positions stand before a frame `<= t`.
 - A script that the user's next turn overtakes ends without 151666, and the delegation goes over to that turn:
-  its script starts with a new 151665. Without a script (the head failed, a turn over 32 s) nothing is fed and
-  the mouth gives a holding answer.
+  its script starts with a new 151665, and the mouth's turn there is `SE, EPAD, [a filler], gaps, [the reading],
+  SS` without delegate, which the runtime does not allow in a turn that is delegated (`Mask.asks`). Without a
+  script (the head failed, a turn over 32 s) nothing is fed and the mouth gives a holding answer.
 
 ## Invariants (each one is a test)
 
