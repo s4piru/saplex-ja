@@ -226,6 +226,50 @@ def test_a_short_reply_over_the_end_of_a_record_has_its_se_as_se_in_every_record
     assert labels == [SPEC.se] * holders
 
 
+# A placed short reply: two tokens in its first 0.4 s; its SE is 3 frames before its clip, its SS 6 frames behind.
+QUICK = TokenTiming([0.2, 0.4], [1], [], [], 1.0)
+REPLY = {
+    "built": build_stream(Utterance("agent", "ああ", "アア", [1000, 1001], "statement", "bs"), QUICK, SPEC, {}),
+    "onsets": QUICK.onset_s,
+    "end": 0.6,
+}
+
+
+@pytest.mark.parametrize(
+    ("by", "cuts", "start", "holders"),
+    [
+        # the stretch split at 60 s starts 1 s before the user's turn at 59 s, at frame 725, in the reply's stream
+        ({0: [(2.0, 4.6), (58.1, 58.7), (70.5, 73.0)], 1: [(5.0, 50.0), (51.0, 57.4), (59.0, 70.0)]}, [], 727, [1, 0]),
+        # the reply's stream ends before frame 725: nothing changes
+        ({0: [(2.0, 4.6), (57.8, 58.4), (70.5, 73.0)], 1: [(5.0, 50.0), (51.0, 57.4), (59.0, 70.0)]}, [], 725, [1, 0]),
+        # the stretch behind a cut starts at its end, frame 250, in the stream of the reply behind it
+        ({0: [(2.0, 4.6), (20.1, 20.7), (30.0, 32.0)], 1: [(5.0, 19.0), (21.5, 29.5)]}, [(19.5, 20.0)], 252, [0, 0]),
+        # the reply's SE is in the stretch's third frame: it is laid there and nothing changes
+        ({0: [(2.0, 4.6), (20.6, 21.2), (30.0, 32.0)], 1: [(5.0, 19.0), (21.5, 29.5)]}, [(19.5, 20.0)], 250, [0, 1]),
+    ],
+)
+def test_a_record_starts_behind_the_ss_of_a_short_reply_over_its_start(monkeypatch, by, cuts, start, holders):
+    monkeypatch.setattr(cloud, "SPEECH", 1.0)
+    tracks_ = {0: np.full(90 * RATE, 0.1, "float32"), 1: np.arange(90 * RATE, dtype="float32")}  # tells the start
+    agents = []
+
+    def keep(user, agent):
+        agents.append(agent)
+        return user.tobytes()
+
+    heard_ = {(0, turn): REPLY if turn == by[0][1] else EARLIEST for turn in by[0]}
+    records, stats = cloud.convert(3, tracks_, by, heard_, codes, keep, SPEC, TOKENS, {}, set(), set(), cuts)
+    starts = [int(np.frombuffer(one["audio"], "float32")[0]) // SAMPLES for one in records]
+    assert len(records) == 2 and starts[1] == start and not [k for k in stats if k.startswith("records refused")]
+    first, last = basis.clip_range(by[0][1])
+    se = first // SAMPLES - REPLY["built"][3]["clip"]
+    for f0, one, agent, holds in zip(starts, records, agents, holders, strict=True):  # its stream in full or not at all
+        held = [one["label"][k - f0] for k in range(se, se + len(REPLY["built"][0])) if 0 <= k - f0 < len(one["label"])]
+        assert held == list(REPLY["built"][0]) * holds
+        speech = agent[max(0, first - f0 * SAMPLES) : max(0, last - f0 * SAMPLES)]
+        assert (np.abs(speech).max(initial=0) > 0) == holds  # and its speech in the agent channel with it
+
+
 @pytest.mark.parametrize(
     ("answer", "frames"),
     [

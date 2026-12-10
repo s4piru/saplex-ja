@@ -741,7 +741,8 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
   before the start of the turn's clip) of an agent turn, placed or not, that starts in its last frame or behind it,
   or is short and crosses its end (again at the new end, until there is none: that SE is no PAD of it), and one
   frame behind its last user turn when no agent event reaches past it (what the agent did after it is not in the
-  record).
+  record). A record starts behind the SS of a short placed agent turn whose stream crosses its start (SE before its
+  second frame, SS in it: that SS would be PAD); `saplex.cloud.basis.bounds` decides both ends, until neither moves.
 - **Backchannels, overlaps.** A turn of at most two tokens and 1.2 s is an `agent_backchannel` event, the user's short
   sounds over the agent are `user_aizuchi`. When a long user turn starts in the middle of a long agent turn, the agent
   yields at the next group of its tokens that sounds at least 5 frames after the user's start, within 1.5 s, using
