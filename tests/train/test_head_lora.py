@@ -5,6 +5,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -19,7 +20,7 @@ from saplex.datagen.head import with_scripts  # noqa: E402
 from saplex.model import thinker  # noqa: E402
 from saplex.serve.engines.script import CONFIRMED, DELEGATE, SCRIPT  # noqa: E402
 from saplex.stream import IGNORE  # noqa: E402
-from saplex.train import duplex_data, duplex_loss, thinker_data, thinker_train  # noqa: E402
+from saplex.train import duplex_data, duplex_loss, loop, thinker_data, thinker_train  # noqa: E402
 
 pytestmark = pytest.mark.torch
 SPEC = fixture.SPEC
@@ -206,6 +207,42 @@ def test_the_script_trains_the_head_lora_alone_from_its_pack_and_learns_to_deleg
     long = with_scripts(fixture.record([*fixture.LABEL, SPEC.pad], [*fixture.FED, SPEC.pad]), [fixture.WHOLE])
     order = script.longest("head", [records[2], records[0], long], 30)
     assert order == [2, 1, 0] and script.longest("head", [records[2], records[0], long], 40) == [1, 2, 0]
+
+
+def test_a_head_run_that_is_taken_up_has_one_line_of_parts_for_every_update(script, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(script, "SPEC", SPEC)
+    monkeypatch.setattr(thinker_data, "PERSONA", "1\n2")
+    records, tiny, clock, calls = [record(index) for index in range(12)], model(), [0.0], []
+    monkeypatch.setattr(loop, "time", SimpleNamespace(time=lambda: clock[0]))
+    settings = {"steps": 12, "batch": 4, "accumulate": 2, "rates": {"lora": 2e-2}, "warm": 0.03, "every": 4}
+    settings |= {"weights": W, "beta": 0.1, "frames": 30}
+    lines, made, update = script.staged("head", records, None, Tok(), "persona", settings, state_of(tiny))
+
+    def halted(model, window):  # the 7th update ends with its container, behind the 10th the deadline has passed
+        calls.append(None)
+        if len(calls) == 7:
+            raise RuntimeError("the container is gone")
+        clock[0] = 2.0 if len(calls) == 10 else clock[0]
+        return update(model, window)
+
+    halted.parts = update.parts
+
+    def run():
+        clock[0] = 0.0
+        return script.run(tmp_path, tiny, "head", settings, (lines, made, halted), 12, 0, 1.0, lambda: None)["reached"]
+
+    def parts():
+        return [json.loads(line)["loss"] for line in (tmp_path / "parts.jsonl").read_text("utf-8").splitlines()]
+
+    with pytest.raises(RuntimeError, match="the container is gone"):
+        run()
+    assert len(parts()) == 4  # the updates 5 and 6 are in no checkpoint: the next run makes them again
+    assert run() == 7 and len(parts()) == 7  # from the checkpoint of step 4 to the one of the deadline
+    assert run() == 12 and len(parts()) == 12
+    log = [json.loads(line) for line in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [one["step"] for one in log] == [4, 7, 8, 12]  # and a line of the parts is the update of its number
+    for first, one in zip([0, 4, 7, 8], log, strict=True):
+        assert one["loss"] == pytest.approx(sum(parts()[first : one["step"]]) / (one["step"] - first))
 
 
 def test_the_job_tries_the_longest_micro_batch_first_and_says_that_its_lora_is_provisional(

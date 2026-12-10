@@ -134,8 +134,10 @@ back in one container, on the engine that is served (`profile_ja_live.yaml`), wh
   before the engine is opened, so both sides have the same turns. The pack alone and the head are paired as
   two runs of one name in one result (`paired`). `configs/eval/head_pilot.json` is the plan of the pilot.
   A conversation in which the engine can sample nothing (`paper_step.Stuck`: every row is banned, inside a
-  character under the rule of repetition) is left out of the rows on every side, and the run has `failed`, by
-  item what the state machine had read. A job that fails or ends at its deadline keeps the runs before it.
+  character under the rule of repetition) is left out of the rows of that run and of its native mode alone, and
+  the run has `failed`, by item what the state machine had read: its `items` are fewer than those of the other
+  settings, which `paired` compares on the items that both have. A job that fails or ends at its deadline keeps
+  the runs before it.
 - `nudge` says whether the ear heard the turn end while the agent was silent (the column `ended` of the frame
   log, set whatever the bias): only such a turn can a nudge change.
 - Paired statistics (`saplex.eval.paired`): `python -m saplex.eval.paired first/result.json second/result.json`

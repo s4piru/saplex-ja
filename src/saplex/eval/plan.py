@@ -104,7 +104,8 @@ def main(engine, folders, plan, out, bank="", gate=None) -> dict:
     with `"native": <result.json of saplex.eval.native.run>` has the score `native`: native mode on the same
     turns, and the test of the run against it (`outcomes.native`); ValueError, before the engine is opened, if
     native mode has no reply for one of its items. A conversation in which the engine can sample nothing
-    (`paper_step.Stuck`) is left out of the rows and the traces: the run has it under `failed`, by its item."""
+    (`paper_step.Stuck`) is left out of the rows and the traces of that run alone: the run has it under `failed`,
+    by its item (`paired` compares two settings on the items that both have)."""
     out, read, asked, replies = Path(out), {}, [], {}
     plan = [entry if "set" in entry else entry | {"how": {"floor": False} | entry.get("how", {})} for entry in plan]
     folders_of = {entry["set"]: sets.find(entry["set"]) for entry in plan if "set" in entry}  # a set that is not there

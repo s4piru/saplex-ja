@@ -763,7 +763,10 @@ def parted(update, out):
     """The update `update` of the head LoRA (`thinker_train.two_channels`) with a line of `out`/parts.jsonl for
     every update made: its `loss`, and by PARTS the mean cross-entropy (without weights) of the targets of that
     kind in its window and their number: `piece` a word piece where the pack is the reference, `read` one behind
-    a delegation (a filler or a reading); and `kl`, the mean KL and the number of its positions."""
+    a delegation (a filler or a reading); and `kl`, the mean KL and the number of its positions. And `write()`,
+    which appends the lines of the updates since the last one: called where a checkpoint is, so that a run that
+    is taken up from one finds the lines of its updates and makes none of them twice."""
+    lines = []
 
     def tried(model, window):
         del update.parts[:]  # a window that the memory failed is counted from its second try alone
@@ -776,11 +779,15 @@ def parted(update, out):
             )
             line = {"loss": value, "kl": [kl / calm if calm else None, calm]}
             line |= {name: [nll[k] / targets[k] if targets[k] else None, targets[k]] for k, name in PARTS.items()}
-            with (Path(out) / "parts.jsonl").open("a", encoding="utf-8") as noted:
-                noted.write(json.dumps(line) + "\n")
+            lines.append(json.dumps(line) + "\n")
         return value
 
-    return tried
+    def write():
+        with (Path(out) / "parts.jsonl").open("a", encoding="utf-8") as noted:
+            noted.write("".join(lines))
+        del lines[:]
+
+    return tried, write
 
 
 def run(out, model, stage, settings, made, overfit, seed, deadline, commit, watch=None) -> dict:
@@ -789,16 +796,17 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit, watc
     parts are also saved as `model-<step>.pt` (six digits) in `out`, so that each can be evaluated. `watch()` is
     called before the first step and after every checkpoint, and the run ends where it returns True (the early
     stopping of stage 1b: `watched`); a run that is taken up there trains no more. The stage `head` writes the
-    parts of the loss of every update (`parted`). Returns the
+    parts of the loss of every update (`parted`) with its checkpoints. Returns the
     step that was reached, the number of examples, the last line of the log, the lines of `spared` (the updates
     that the memory of the GPU failed, or more) and, for an overfit of the stages from 2 on, the numbers of `timed`."""
     from saplex.model.thinker import save_trainable
     from saplex.train import thinker_train
 
     lines, example, update = made
-    update = parted(update, out) if stage == "head" else update
+    update, parts = parted(update, out) if stage == "head" else (update, lambda: None)
 
     def snapshot(step):
+        parts()
         if settings.get("every"):
             save_trainable(model, Path(out) / f"model-{step:06d}.pt")
         commit()
@@ -810,6 +818,7 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit, watc
     manifest = hashlib.sha256(("\n".join(lines[:count]) + pooled).encode()).hexdigest()
     asked = (count, example, japanese.PAD, seed, manifest, deadline, spared(update, out, stage != "1b"), snapshot)
     reached = None if watch and watch() else thinker_train.run(out, model, stage, settings, *asked)
+    parts()  # those of a checkpoint at the deadline
     log = (
         (Path(out) / "log.jsonl").read_text(encoding="utf-8").splitlines() if (Path(out) / "log.jsonl").exists() else []
     )
