@@ -397,6 +397,20 @@ release gate. C2 keeps priority on GPUs; at most 10 GPU containers run in all.
   - levels 2 and 3 of A8 with the head on and off;
   - move the release script (`deploy7`) to the new commit; prepare the checks for iPhone and Android.
 
+- **C7** The worker's cold start (set by the owner on 2026-12-10; $50 at list price; done before C5's load test, which
+  then runs with the faster start). The worker starts in 291-307 s with the head, about 150 s with the mouth alone.
+  In this order, time and cost reported after each step, never the demo app:
+  1. measure the phases of the worker's start, with and without the head;
+  2. the head: build offline whatever its `open` builds (if identical), and let the mouth become ready first while
+     the head finishes behind it (a session in that window runs as if no script came);
+  3. weight loading: concurrent large-block reads straight to the device if the measure shows that reads dominate;
+     the weights' checks stay out of the start (decision 0009);
+  4. Modal's GPU memory snapshot (alpha) in a temporary deployed app of the runs workspace: free what is rebuilt
+     cheaply before the snapshot, re-allocate after restore, check the CUDA graphs, the step time (p99) and that a
+     restored worker's outputs equal a cold one's; restore time on a warm host, on a new host, after a deploy.
+  A step whose outputs are not identical to the current start is not adopted. No retraining. The training path
+  (C1, C2, C4, the final D3) keeps priority on GPUs.
+
 ### D5 The release gate (one release, the head behind its switch)
 
 The only release gate. The sealed voices are used here once.
@@ -455,6 +469,7 @@ After decision 0099 (spent $200.38 by 2026-12-09, $599.62 left; `docs/reports/co
 | C2, C3 | $45, $35 | tasks |
 | C4 | $45 | about $15 a run (A2), three runs |
 | D1-D5, C5 (after D4), E1 | $130, $15, $30 | tasks |
+| C7 (the cold start) | $50 | set by the owner on 2026-12-10, from the reserve |
 | **All** | **about $480-500** | reserve about $100-120 |
 
 Stop line: when C1 ends, at least $300 must be left for C2 to E1. If not, cut in this order: the C3 control, the
