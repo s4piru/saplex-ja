@@ -91,12 +91,19 @@ def drive(out: str, cold: bool) -> dict:
     found |= {"called": called, "returned": time.time()}
     with open(out, "a", encoding="utf-8") as file:
         file.write(json.dumps(found, ensure_ascii=False) + "\n")
-    made = found["made"]
+    return summary(found)
+
+
+def summary(found: dict) -> dict:
+    """What a call says: whether its container was restored, the seconds of the start before the snapshot and from
+    the call to the restore, its host and whether the snapshot was made on that host, which checks agree, and the
+    p99 of the steps of the check held again."""
+    made, called = found["made"], found["called"]
     said = {"restored": made["ready"] < called, "made_s": round(made["ready"] - made["began"], 1)}
     said |= {"resumed_s": round(found["resumed"] - called, 1), "call_s": round(found["returned"] - called, 1)}
     said |= {"host": found["host"], "made_on_this_host": found["host"] == made["host"]}
     said["same"] = {"again": same(made["check"], found["again"])}
-    if cold:
+    if "cold" in found:
         said["same"] |= {"cold": same(made["check"], found["cold"]["check"])}
         said["same"] |= {"cold_again": same(found["again"], found["cold"]["check"])}
     said["p99"] = {name: steps["p99"] for name, steps in found["again"]["steps"].items()}
