@@ -65,7 +65,8 @@ the streaming ear needs), whose answers `hold` times a KL holds to the pack of 1
 conversations of M7-A9 at the share `basis` of what is drawn. Such a run puts the longest micro-batch of every
 kind through the backward pass first (`fits`), checks that a model loaded from the pack of `--anchor` is that pack
 (`strayed`), keeps its arguments (`call.json`: taken up with others, it stops) and counts in `result.json` the
-updates of each kind with their seconds (`drawn`). `--fraction` runs that part of the updates of a stage, with the
+updates of each kind with their seconds (`drawn`). `--unheld` leaves out the updates of stage 1b and the KL (the
+diagnosis of M7-C1: a stage without the pull to 1b). `--fraction` runs that part of the updates of a stage, with the
 checkpoints as much closer (and a pack `model-<step>.pt` at each); the warm-up and the cosine are shares of the run.
 
 The stage `head` trains the head LoRA (plan v2, stage D; spec 04, "The head LoRA") on the records of `--data`,
@@ -2282,6 +2283,7 @@ def train(
     asked: str = "",
     basis: str = "",
     final: bool = False,
+    unheld: bool = False,
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     data = stage_data(data)  # `<manifest>.json:<stage>`: the folders of the stage in a manifest of the user side
@@ -2290,6 +2292,8 @@ def train(
     table = settings.pop("v2", {})  # the settings of stage C of plan v2: read with `--v2` alone
     if v2:
         settings |= table | {"v2": True}
+        if unheld:  # the stage without what pulls it to stage 1b: no updates of 1b, no KL to its pack
+            settings = {key: value for key, value in settings.items() if key not in ("ear", "hold")}
         if settings.get("ear"):
             if not (anchor and asked and heard):
                 raise ValueError(f"--v2 of stage {stage} needs --anchor, --asked and --heard")
@@ -2300,8 +2304,8 @@ def train(
             settings["basis"] = [settings["basis"], basis]
         else:
             settings.pop("basis", None)
-    elif anchor or asked or basis:
-        raise ValueError("--anchor, --asked and --basis are for --v2")
+    elif anchor or asked or basis or unheld:
+        raise ValueError("--anchor, --asked, --basis and --unheld are for --v2")
     if final and stage != "head":
         raise ValueError(f"--final is for the stage head only, not {stage}")
     if stage == "head":

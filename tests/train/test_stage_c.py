@@ -99,12 +99,19 @@ def test_the_entry_reads_the_table_with_its_flag_alone_and_a_fraction_scales_a_s
     assert asked(stage="2", v2=True, steps=10, **ears)["steps"] == 10
     late = asked(stage="4a", v2=True, fraction=0.25)  # no table: the barge-ins are in its data
     assert late["v2"] and late["every"] == 62 and not {"ear", "hold", "anchor", "ears", "basis"} & set(late)
+    # Without the pull to stage 1b: the long gaps of 3b alone, and no pack of 1b is asked for.
+    loose = asked(stage="3b", v2=True, fraction=0.25, unheld=True)
+    assert loose == {
+        key: value for key, value in found.items() if key not in ("ear", "hold", "anchor", "asked", "unseen", "ears")
+    }
+    assert loose["gaps"] == 0.1 and loose["steps"] == 375
     # The real conversations are read only when their folders are named.
     assert "basis" not in asked(stage="4b", v2=True) and "basis" not in asked(stage="4b")
     assert asked(stage="4b", v2=True, basis="/data/basis/records/r")["basis"] == [0.15, "/data/basis/records/r"]
     for named, message in (
         ({"stage": "2", "v2": True, "anchor": "M4-03/b", "asked": "q"}, "needs --anchor, --asked and --heard"),
         ({"stage": "2", "anchor": "M4-03/b"}, "are for --v2"),
+        ({"stage": "3b", "unheld": True}, "are for --v2"),
         ({"stage": "4b", "basis": "/data/basis/records/r"}, "are for --v2"),
     ):
         with pytest.raises(ValueError, match=message):
