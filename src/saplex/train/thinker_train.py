@@ -276,27 +276,38 @@ def one_stream(numerator=nll):
     return lambda model, window: thinker_loss.window(window, lambda batch: numerator(model, batch))
 
 
-def two_channels(state, weights, beta, pad, read):
+def two_channels(state, weights, beta, pad, read, whole=None):
     """The update of a stage with two channels: Eq. 9 (`duplex_loss.window`) with the class weights `weights` and
     `beta` times the KL from the reference model, whose trained parts are `state`. An example of the window
     carries what the reference reads of the same dialogue under `reference`; `read` is how the reference reads
-    it (`thinker_loss.inputs` for one stream), and `pad` fills these examples up."""
+    it (`thinker_loss.inputs` for one stream), and `pad` fills these examples up.
+
+    With a list `whole` (the head LoRA) the reference reads the batch itself, and the KL is at the positions `kl`
+    of the batch (`duplex_data.calm`), over every id: the control tokens too, so that the mouth takes and leaves
+    the floor where the reference does. The list gains the parts of every micro-batch (`duplex_loss.calm_terms`)."""
 
     def update(model, window):
-        device, keep = model.pin.device, duplex_loss.kept(model)
+        device, keep = model.pin.device, duplex_loss.kept(model) if whole is None else slice(None)
 
         def terms(batch):
-            theirs = thinker_data.batch(batch["reference"], pad)
-            at, there = duplex_data.word_index(batch, theirs)
+            if whole is not None:
+                theirs, there = batch, np.argwhere(batch["kl"])
+            else:
+                theirs = thinker_data.batch(batch["reference"], pad)
+                at, there = duplex_data.word_index(batch, theirs)
             wanted = duplex_loss.reference_logp(model, state, theirs, there, read, keep)
             label, cls = (torch.as_tensor(batch[name], device=device) for name in ("targets", "cls"))
             with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
                 states = model(duplex_loss.inputs(model, batch))
                 rated = torch.tensor(weights, device=device)
+                if whole is not None:
+                    calm = torch.as_tensor(batch["kl"], device=device)
+                    return duplex_loss.calm_terms(states, label, cls, calm, model.logits, wanted, rated, whole)
                 return duplex_loss.loss_terms(states, label, cls, model.logits, wanted, at, rated, keep)
 
         return duplex_loss.window(window, terms, weights, beta)
 
+    update.parts = whole
     return update
 
 

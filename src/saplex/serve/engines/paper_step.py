@@ -17,13 +17,19 @@ import time
 import numpy as np
 
 
+class Stuck(RuntimeError):
+    """No row of the logits can be sampled; the message has what the state machine had read."""
+
+
 def machine(content, ear, spec, device):
     """The authors' `apply_state_machine` for one conversation at a time, under the content mask `content` and the
     nudge of `ear` (`paper_ja.masked`, `paper_ja.nudged`), as one function with their arguments and their result.
 
     A silent agent samples among SE and PAD alone, so nothing else of its logits is touched; one that speaks gets
-    the mask, the repetition rule, the bias on SS and the legal rows in place on one copy. The tokens that would
-    repeat an n-gram come from an index that grows with the history, where the authors loop over all of it.
+    the mask, the lean of the mask on the token that delegates, the repetition rule, the bias on SS and the legal
+    rows in place on one copy. The token that delegates does not enter the history of the repetition rule. The
+    tokens that would repeat an n-gram come from an index that grows with the history, where the authors loop
+    over all of it.
     """
     import torch
     from duplexaudio.inference.thinker import state_machine as theirs
@@ -79,6 +85,8 @@ def machine(content, ear, spec, device):
         else:
             minus = float("-inf")
             logits = logits.masked_fill(content.banned(), minus) if content.on else logits.clone()
+            if content.on and content.leans():
+                logits[content.row] += content.lean
             if rep_control:
                 penalty = float(rep_control.get("rep_penalty", theirs._REP_PENALTY))
                 n = int(rep_control.get("no_repeat_ngram", theirs._NO_REPEAT_NGRAM))
@@ -92,10 +100,18 @@ def machine(content, ear, spec, device):
             if ss_bias is not None:
                 logits[spec.sil_start_id] += float(ss_bias[0])
             logits[illegal] = minus
-            token = sample(logits, temperature if speech_temperature is None else speech_temperature, chance)
+            try:
+                token = sample(logits, temperature if speech_temperature is None else speech_temperature, chance)
+            except RuntimeError as error:  # every row is banned: inside a character, by the rule of repetition
+                left = int(torch.isfinite(logits).sum())
+                raise Stuck(
+                    f"{left} rows left to sample: the open character {content._tail!r}, the mask "
+                    f"{'on' if content.on else 'off'}, the last word pieces {history[-8:]}, the rule {rep_control}"
+                ) from error
         fed, kind = feed.commit(token)
         if kind == "content":
-            history.append(token)
+            if not (content.on and token == content.row):  # the token that delegates is no word piece of the reply
+                history.append(token)
             if content.on:
                 content.push(token)
         return [int(fed)], [kind], [token]

@@ -139,6 +139,21 @@ def test_the_steps_set_aside_are_their_share_and_the_micro_batches_of_a_step_are
     assert [how for _, how in seen] == [{}] * 12
 
 
+def test_a_window_of_stage_1b_that_the_memory_fails_is_not_tried_again_as_single_examples(script, tmp_path):
+    seen = []
+
+    def failing(model, window):
+        seen.append([len(batch["ids"]) for batch in window])
+        raise torch.OutOfMemoryError("out of memory")
+
+    net, ids = torch.nn.Linear(1, 1), torch.zeros(2, 3)
+    tmp_path.joinpath("run").mkdir()
+    spared = script.spared(failing, tmp_path / "run")
+    assert spared(net, [{"ids": ids}]) is None and seen == [[2], [1, 1]]  # a window of the stage: whole, then split
+    assert spared(net, [{"ids": ids, "prompt": ids}]) is None and seen[2:] == [[2]]  # one of stage 1b: left out
+    assert (tmp_path / "run/skipped.txt").read_text(encoding="utf-8") == "out of memory\n" * 2
+
+
 def test_a_run_without_steps_set_aside_is_bit_for_bit_the_run_of_before(tmp_path):
     settings, late = SETTINGS | {"steps": 12, "batch": 4, "accumulate": 2}, time.time() + 600
     tiny, old = model(), model()
@@ -258,8 +273,8 @@ def test_the_longest_examples_of_a_stage_with_long_gaps_are_ranked_by_their_fram
         one["meta"].events[0]["end_f"] = one["meta"].events[1]["ss_f"] - 16
     sizes = [one["meta"].frames for one in records]
     settings = {"gaps": 1.0, "gap_s": [2.0, 2.0], "frames": 2048}
-    assert set(script.longest("3b", records, {})[:2]) == {0, 2}  # by the frames of the records
-    assert set(script.longest("3b", records, settings)[:2]) == {1, 3}  # with 21 frames more each
+    assert set(script.longest("3b", records)[:2]) == {0, 2}  # by the frames of the records
+    assert set(script.longest("3b", records, settings=settings)[:2]) == {1, 3}  # with 21 frames more each
     assert [script.frames_of("3b", one, settings) for one in records] == [
         sizes[0],
         sizes[1] + 21,

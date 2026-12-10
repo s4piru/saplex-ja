@@ -6,6 +6,7 @@ the connections are objects that answer as the worker and the relay do.
 
 import io
 import json
+import runpy
 import sqlite3
 import sys
 import types
@@ -17,7 +18,7 @@ import pytest
 import smoke_deploy
 
 from saplex.serve import ledger
-from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, pack_audio, pack_control, unpack_audio
+from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, pack_audio, pack_control, unpack_audio, unpack_control
 
 WORKER, GATEWAY, ORIGIN = "https://worker.example", "https://gateway.example", "https://page.example"
 TOKEN = {"Modal-Key": "wk-made-up", "Modal-Secret": "ws-made-up"}
@@ -193,6 +194,17 @@ def test_containers_are_those_of_the_app_that_the_modal_command_lists(monkeypatc
     assert ran == [(["modal", "container", "list", "--json"], {"capture_output": True, "text": True, "check": True})]
 
 
+def test_containers_are_those_of_the_app_that_saplex_app_names(monkeypatch):
+    rows = [{"container_id": "ta-1", "app_name": "saplex-demo"}, {"container_id": "ta-2", "app_name": "saplex-load"}]
+    listed = types.SimpleNamespace(stdout=json.dumps(rows))
+    monkeypatch.setattr(smoke_deploy.subprocess, "run", lambda *_, **how: listed)
+    monkeypatch.setenv("SAPLEX_APP", "saplex-load")
+    script = runpy.run_path(smoke_deploy.__file__)  # the script as it starts for a deployment under that name
+    assert (script["APP"], script["containers"]()) == ("saplex-load", {"ta-2"})
+    monkeypatch.delenv("SAPLEX_APP")
+    assert runpy.run_path(smoke_deploy.__file__)["APP"] == "saplex-demo"
+
+
 def test_dial_connects_with_the_headers_and_the_waits_of_the_gateway(monkeypatch):
     asked = []
     client = types.SimpleNamespace(connect=lambda url, **how: asked.append((url, how)) or "the connection")
@@ -304,13 +316,13 @@ def test_worker_fails_a_conversation_that_the_worker_closes_itself(monkeypatch, 
 
 
 def hello(ticket):
-    return pack_control("hello", v=1, ticket=ticket)
+    return pack_control("hello", v=2, ticket=ticket, head=False)
 
 
 def test_converse_says_hello_speaks_in_real_time_and_ends(clock):
     socket = RelaySocket(clock)
     heard = smoke_deploy.converse(socket, hello("the-ticket"), 2)
-    assert json.loads(socket.sent[0]) == {"type": "hello", "v": 1, "ticket": "the-ticket"}
+    assert json.loads(socket.sent[0]) == {"type": "hello", "v": 2, "ticket": "the-ticket", "head": False}
     assert json.loads(socket.sent[-1]) == {"type": "end"} and len(socket.sent) == 102
     packets = [unpack_audio(message) for message in socket.sent[1:-1]]
     assert [(seq, first, len(pcm)) for _, seq, first, pcm in packets] == [(n, 480 * n, 480) for n in range(100)]
@@ -487,7 +499,8 @@ def test_visit_is_one_session_from_the_request_to_the_settled_lease(monkeypatch,
     # The request is sent again with the same key, the ticket travels in `hello`, and the connection is closed.
     assert deployed.posts[0] == deployed.posts[1] and deployed.posts[0]["bot"] == "a-bot-token"
     assert deployed.dialled == [("wss://gateway.example/ws", {"Origin": ORIGIN})]
-    assert json.loads(deployed.socket.sent[0])["ticket"] == "the-ticket-of-the-visit"
+    # A `hello` that the relay takes (the smoke test runs head off).
+    assert unpack_control(deployed.socket.sent[0]) == json.loads(hello("the-ticket-of-the-visit"))
     assert deployed.socket.sent[-1] == "closed by the script"
     for secret in ("the-ticket", deployed.lease.id, deployed.posts[0]["key"], "a-password", "a-visitor-hash"):
         assert secret not in out
@@ -584,23 +597,33 @@ def test_visit_fails_a_session_that_loses_more_of_the_agents_audio_than_it_may(m
 
 def test_refused_asks_for_a_session_and_sees_that_the_refusal_starts_no_container(monkeypatch, clock, capsys):
     asked, listed = [], [{"ta-1"}, {"ta-1"}, {"ta-1", "ta-2"}, {"ta-1", "ta-2", "ta-3"}]
+    limits = {"session_s": 60.0, "silence_s": 20.0, "visitor_sessions": 2}  # as a gateway with the defaults answers
 
     def ask(method, url, headers, body=None):
         asked.append((method, url, headers.get("Origin"), sorted(body or ())))
-        return (403, {"reason": "budget"}) if method == "POST" else (200, None)
+        return (403, {"reason": "budget", "limits": dict(limits)}) if method == "POST" else (200, None)
 
     monkeypatch.setattr(smoke_deploy, "ask", ask)
     monkeypatch.setattr(smoke_deploy, "containers", lambda: listed.pop(0))
-    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "budget") == [True, True, True]
+    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "budget") == [True, True, True, True]
     # The gateway is asked first, so that it runs when the containers are counted.
     assert asked == [("GET", GATEWAY, None, []), ("POST", GATEWAY + "/api/session", ORIGIN, ["bot", "key"])]
-    # A worker that still runs beside the gateway, another reason, and a container that the request started.
-    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "quota") == [False, False, False]
-    assert lines(capsys)[-3:] == [
+    # A worker that still runs beside the gateway, another reason, a deployment with SAPLEX_SESSION_S=90, whose
+    # sessions the notice of the page would still call 1 分, and a container that the request started.
+    limits["session_s"] = 90.0
+    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "quota") == [False, False, False, False]
+    served = "{'session_s': 90.0, 'silence_s': 20.0, 'visitor_sessions': 2}"
+    assert lines(capsys)[-4:] == [
         "FAIL  2 container(s) of saplex-demo run before the request (1: the gateway alone)",
-        "FAIL  POST /api/session is answered with 403 {'reason': 'budget'}",
+        f"FAIL  POST /api/session is answered with 403 {{'reason': 'budget', 'limits': {served}}}",
+        f"FAIL  the limits in force are {served} (the page's, `limits` of app.js: "
+        "{'session_s': 60, 'silence_s': 20, 'visitor_sessions': 2})",
         "FAIL  1 container(s) of saplex-demo started in the 20 s after the refusal",
     ]
+    # An answer without limits (a gateway older than the page) fails the check too.
+    monkeypatch.setattr(smoke_deploy, "ask", lambda *args: (403, {"reason": "budget"}))
+    monkeypatch.setattr(smoke_deploy, "containers", lambda: {"ta-1"})
+    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "budget") == [True, True, False, True]
 
 
 def test_main_passes_the_arguments_on_and_its_status_says_whether_every_check_passed(monkeypatch):
@@ -613,13 +636,13 @@ def test_main_passes_the_arguments_on_and_its_status_says_whether_every_check_pa
     assert smoke_deploy.main(["visit", GATEWAY, "--origin", ORIGIN, "--bot", "a-token", "--seconds", "30"]) == 1
     assert called == [
         (WORKER,),
-        (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 160),
+        (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 50),
         (GATEWAY, ORIGIN, "a-token", 30.0),
     ]
     monkeypatch.setattr(smoke_deploy, "visit", lambda *args, dropouts: called.append((*args, dropouts)) or [True])
-    several = ["visit", GATEWAY, "--origin", ORIGIN, "--seconds", "60", "--count", "3", "--dropouts", "0.02"]
+    several = ["visit", GATEWAY, "--origin", ORIGIN, "--seconds", "40", "--count", "3", "--dropouts", "0.02"]
     assert smoke_deploy.main(several) == 0 and called[3:] == 3 * [
-        (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 60.0, 0.02)
+        (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", 40.0, 0.02)
     ]
     assert smoke_deploy.main(["refused", GATEWAY, "--origin", ORIGIN, "--reason", "budget"]) == 0
     assert called[-1] == (GATEWAY, ORIGIN, "XXXX.DUMMY.TOKEN.XXXX", "budget")

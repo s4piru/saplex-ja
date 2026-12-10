@@ -9,11 +9,13 @@ from contextlib import contextmanager
 
 import numpy as np
 import torch
-from torch.nn.functional import cross_entropy, log_softmax
+from torch.nn.functional import cross_entropy, kl_div, log_softmax
 
 from saplex.model import thinker
 from saplex.train import thinker_loss
 from saplex.train.duplex_data import WORD
+
+READ = 7  # the kind of a word piece behind a delegation in the parts of `calm_terms`: beside the classes of `cls`
 
 
 def inputs(model, batch):
@@ -54,6 +56,37 @@ def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep):
     return ce, weights.sum(), kl, len(word_index)
 
 
+def calm_terms(h, label, cls, calm, lm_head, ref_logp, w, parts):
+    """The sums of Eq. 9 for a micro-batch of the head LoRA, as `loss_terms` gives them: the KL is over every id,
+    at the positions `calm` [B, T] (`duplex_data.calm`), which in each row are its first targets; `ref_logp`
+    [N, vocabulary] are the log-probabilities of the reference there, row by row. The vocabulary is projected
+    once, at the targets, for the cross-entropy and the KL: the positions of the KL are slices of it, not copies
+    (all of them at B 2, T 2,560 are 3.1 GB in float32, for each model). ValueError for other positions.
+
+    The list `parts` gains what the micro-batch counts, for the log: `nll` and `targets`, the summed cross-entropy
+    without weights and the number of the targets by kind, the class of a target, but READ for a word piece
+    behind the first delegation of its row (a filler or a reading); `kl`, its sum, and `calm`, its positions."""
+    at = cls > 0
+    counts = calm.sum(1, keepdim=True)
+    if not torch.equal(calm, at & (at.cumsum(1) <= counts)):
+        raise ValueError("the positions of the KL are not the first targets of their rows")
+    logp = log_softmax(lm_head(h[at]).float(), -1)
+    weights = w[cls[at]]
+    nll = -logp.gather(1, label[at][:, None])[:, 0]
+    ce = (weights * nll).sum()
+    kind = torch.where((cls[at] == WORD) & ~calm[at], READ, cls[at])
+    kl, first, seen = h.new_zeros((), dtype=torch.float32), 0, 0
+    for targets, count in zip(at.sum(1).tolist(), counts[:, 0].tolist(), strict=True):
+        if count:  # KL(reference || student)
+            wanted = ref_logp[seen : seen + count]
+            kl = kl + kl_div(logp[first : first + count], wanted, reduction="sum", log_target=True)
+        first, seen = first + targets, seen + count
+    by = torch.zeros(READ + 1, device=nll.device).index_add_(0, kind, nll.detach())
+    parts.append({"nll": by.tolist(), "targets": kind.bincount(minlength=READ + 1).tolist(), "kl": float(kl.detach())})
+    parts[-1]["calm"] = seen
+    return ce, weights.sum(), kl, seen
+
+
 @contextmanager
 def as_reference(model, state):
     """Inside the block `model` is the reference model: its trained parts are `state` (the keys of
@@ -88,14 +121,15 @@ def window(batches, terms, w, beta) -> float | None:
     """Back-propagate Eq. 9 for one update over the micro-batches `batches` and return its value, or None if no
     position of the window carries a loss: then nothing is back-propagated and the caller makes no update.
 
-    The summed weights and the count of the word pieces of the window are taken from `cls` of all its
-    micro-batches first; then each micro-batch back-propagates the cross-entropy of `terms(batch)` (the sums of
-    `loss_terms`) over the weights, plus `beta` times its KL over the count, so only one graph is alive at a time.
+    The summed weights and the count of the positions of the KL of the window are taken from all its micro-batches
+    first, the positions `kl` of a batch that has them (the head LoRA) and the word pieces of `cls` of any other;
+    then each micro-batch back-propagates the cross-entropy of `terms(batch)` (the sums of `loss_terms`) over the
+    weights, plus `beta` times its KL over the count, so only one graph is alive at a time.
     """
     classes = [np.asarray(one["cls"]) for one in batches]
     weights, words = (
         sum(float(np.asarray(w)[cls].sum()) for cls in classes),
-        sum(int((cls == WORD).sum()) for cls in classes),
+        sum(int(np.asarray(one.get("kl", cls == WORD)).sum()) for one, cls in zip(batches, classes, strict=True)),
     )
     if not weights:
         return None

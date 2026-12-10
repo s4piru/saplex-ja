@@ -48,6 +48,20 @@ def test_main_prints_the_steps_of_every_conversation_and_the_list_price(monkeypa
     assert last == "{'open_seconds': 150.0, 'device_mib': 107141, 'seconds': 360.0}, $0.64"
 
 
+def test_an_evaluation_that_fails_keeps_what_it_wrote(monkeypatch):
+    done = []
+
+    def evaluate(out, *given):
+        done.append(str(out))
+        raise RuntimeError("evaluate failed: the deadline")
+
+    monkeypatch.setattr(run_paper.paper, "evaluate", evaluate)
+    monkeypatch.setattr(run_paper.runs, "commit", lambda: done.append("commit"))
+    with pytest.raises(RuntimeError, match="the deadline"):
+        run_paper.evaluate_job.local("run", 9.0, [""], 0, 0, 0, "", 0, 0, None, [{"set": "facts"}])
+    assert done == [f"/runs/{run_paper.TASK}/run", "commit"]  # the results of the runs before it are on the volume
+
+
 def test_hear_prints_what_the_recognizer_heard(monkeypatch, capsys):
     job = Job({"rows": [{"record": "s-1", "heard": "はい"}], "kana": [0, 2]})
     monkeypatch.setattr(run_paper, "hear_job", job)
@@ -88,10 +102,14 @@ def test_evaluate_runs_the_plan_of_a_file_and_prints_its_scores_without_the_rows
     assert printed["runs"] == [{"name": "e11-ojt-m6", "kind": "e11", "E11": {"conversations": 5}}] and last == "$0.64"
     sealed = Job({"engine": "saplex-ja", "runs": [], "seconds": 360.0})
     monkeypatch.setattr(run_paper, "evaluate_job", sealed)
-    run_paper.evaluate.info.raw_f(data="", plan=str(tmp_path / "plan.json"), gate=3)  # a sealed set, at gate 3
-    assert sealed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, 3)
-    # The thinker of a pack in the engine that is served, for a plan and for the conversations of E11.
-    run_paper.evaluate.info.raw_f(data="M1-10/a", plan=str(tmp_path / "plan.json"), pack="M7-C1/p")
-    assert sealed.spawned[1][2:] == (["M1-10/a"], 1000, 0, 0, "", 0, 0, None, plan, None, "M7-C1/p")
-    run_paper.evaluate.info.raw_f(data="M1-10/a", chains=5, pack="M7-C1/p")
-    assert sealed.spawned[2][9:] == ([5, 5, [{}]], None, None, "M7-C1/p")
+    run_paper.evaluate.info.raw_f(data="", plan=str(tmp_path / "plan.json"), gate=4)  # a sealed set, at gate 4
+    assert sealed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, 4)
+    # With the head LoRA of a run, on the engine with its head; on the thinker of another pack.
+    headed = Job({"engine": "saplex-ja", "runs": [], "seconds": 360.0})
+    monkeypatch.setattr(run_paper, "evaluate_job", headed)
+    run_paper.evaluate.info.raw_f(plan=str(tmp_path / "plan.json"), head="M7-D3/20261210T000000Z", minutes=60)
+    run_paper.evaluate.info.raw_f(plan=str(tmp_path / "plan.json"), pack="M7-C1/20261210T000000Z")
+    assert headed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, None, "M7-D3/20261210T000000Z", "")
+    assert headed.spawned[1][11:] == (None, "", "M7-C1/20261210T000000Z") and headed.timeout == 7500
+    with pytest.raises(ValueError, match="--head and --pack are for a plan"):
+        run_paper.evaluate.info.raw_f(data="M1-10/a", head="M7-D3/20261210T000000Z")

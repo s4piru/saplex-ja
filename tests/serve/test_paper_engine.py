@@ -71,6 +71,24 @@ def test_the_mask_lets_a_mouth_delegate_between_two_characters_in_a_conversation
         mask.push(2), plain.push(2)
 
 
+def test_the_mask_leans_on_the_delegate_token_where_the_mouth_may_delegate_and_the_net_leaves_it_alone(torch):
+    mask = paper_ja.Mask(TOKENS, SS, PAUSE, ROWS, "cpu")
+    allowed = lambda: [row for row in range(ROWS) if not mask.banned()[row]]  # noqa: E731
+    between = [0, 1, 2, 5, *PAUSE, SS]
+    mask.asks = mask.must = True
+    assert allowed() == between and mask.row is None  # an engine without a head: nothing is different
+    mask.delegate(39)
+    assert mask.row == 39 and not mask.leans() and allowed() == [39]  # the net: nothing but the delegate token
+    mask.lean, mask.must = 2.5, False
+    assert mask.leans() and allowed() == [*between, 39]
+    mask.push(2)  # inside 痩 the mouth cannot delegate: no lean, and the net bans nothing more
+    mask.must = True
+    assert not mask.leans() and allowed() == [3]
+    mask.push(3)
+    mask.asks = False  # the mouth has delegated in this turn, or the head is off
+    assert not mask.leans() and allowed() == between
+
+
 @pytest.mark.parametrize("ours", [paper_ja.PARTS, ()])  # our state machine, and the authors' under our wrappers
 def test_a_mouth_that_asks_feeds_itself_the_delegate_token_and_one_that_does_not_cannot_sample_it(
     monkeypatch, torch, ours
@@ -106,6 +124,34 @@ def test_a_mouth_that_asks_feeds_itself_the_delegate_token_and_one_that_does_not
 
     assert conversation(True) == [(39, "content"), (39, "content")]
     assert conversation(False) == [(0, "content"), (0, "content")]
+
+    def leaning(lean, must, rules):
+        """What is fed when the thinker likes あ a little more than to delegate, and what the repetition rules
+        remember of it."""
+        runner.begin("name", 0)
+        runner.content.asks, runner.content.lean, runner.content.must = True, lean, must
+        feed = EventFeed(PAD, EPAD, {token: steps for steps, token in enumerate(PAUSE)}, SS, SE, events_in_input=True)
+        feed.silent, out, hist = True, [], []
+        decoding = {"in_user": [False], "temperature": 0.0, "se_bias": [0.0], "ss_bias": None, "rep_control": rules}
+        for wish in ([SE], [], [0, 39], [0, 39], [0, 39], [0, 39]):
+            logits = torch.zeros(1, ROWS)
+            for rank, row in enumerate(wish):
+                logits[0, row] = 9.0 - rank
+            fed, _, _ = engine.apply_state_machine(
+                content_logits=logits, feeds=[feed], hist=[hist], spec=ids, generators=None, **decoding
+            )
+            out.append(fed[0])
+            assert logits[0, 39] in (0.0, 8.0)  # the logits are the caller's
+        return out[2:], hist
+
+    assert leaning(0.5, False, None) == ([0, 0, 0, 0], [0, 0, 0, 0])  # a lean below what あ is ahead by
+    assert leaning(1.5, False, None) == ([39, 39, 39, 39], [])  # the delegate token is no word piece of the reply
+    assert leaning(0.0, True, None) == ([39, 39, 39, 39], [])  # the net: whatever the thinker likes
+    # The penalty on a repetition takes あ, which was said, below the delegate token, and never that token itself:
+    # if it were remembered, あ would come back every other frame.
+    rules = {"no_repeat_ngram": 0, "rep_penalty": 1.5, "rep_window": 8}
+    assert leaning(0.0, False, rules) == ([0, 39, 39, 39], [0])
+    assert leaning(1.5, False, rules) == ([39, 39, 39, 39], []) and leaning(0.0, True, rules)[1] == []
 
 
 def test_the_runner_puts_the_authors_state_machine_under_the_mask(monkeypatch, torch):
@@ -180,6 +226,31 @@ def test_the_runner_puts_the_authors_state_machine_under_the_mask(monkeypatch, t
         assert heard == kinds, (bias, spoke)
 
 
+def test_our_state_machine_says_what_it_read_when_no_row_can_be_sampled(torch):
+    from duplexaudio.inference.thinker import engine
+    from duplexaudio.inference.thinker.state_machine import EventFeed
+
+    from saplex.serve.engines import paper_step
+
+    ids = engine.ThinkerSpec(PAD, EPAD, SS, SE, PAUSE, hidden=4, vocab=ROWS)
+    content, ear = paper_ja.Mask(TOKENS, SS, PAUSE, ROWS, "cpu"), paper_ja.Ear()
+    ear.reset()
+    apply = paper_step.machine(content, ear, ids, "cpu")
+    feed = EventFeed(PAD, EPAD, {token: n for n, token in enumerate(PAUSE)}, SS, SE, events_in_input=True)
+    feed.silent = False
+    content.push(2)  # inside 痩 its second token alone fits, and the rule of repetition bans it behind the first
+    rules = {"no_repeat_ngram": 2, "rep_penalty": 1.0, "rep_window": 8}
+    given = {"content_logits": torch.zeros(1, ROWS), "feeds": [feed], "hist": [[2, 3, 2]], "spec": ids}
+    given |= {"in_user": [False], "speech_temperature": 0.2, "rep_control": rules}
+    with pytest.raises(paper_step.Stuck) as stuck:
+        apply(**given, generators=[torch.Generator().manual_seed(0)])
+    assert str(stuck.value) == (
+        "0 rows left to sample: the open character b'\\xe7\\x97', the mask on, the last word pieces [2, 3, 2], "
+        "the rule {'no_repeat_ngram': 2, 'rep_penalty': 1.0, 'rep_window': 8}"
+    )
+    assert apply(**given | {"rep_control": None}, generators=[torch.Generator().manual_seed(0)])[0] == [3]
+
+
 def test_the_served_profile_lays_a_room_tone_of_its_band_under_the_microphone_and_the_other_none(torch):
     pytest.importorskip("yaml")
     from duplexaudio.serving.realtime.frontend import RoomToneFloor, floor_seed
@@ -237,6 +308,7 @@ def authors(monkeypatch, torch):
         def __init__(self, profile, device):
             self.profile, self.device, self.calls = profile, device, []
             self.gpu = types.SimpleNamespace(shutdown=lambda: self.calls.append("shutdown"))
+            self.canon_table, self.spec = {"c1": {0: ("TWIN", 1)}}, types.SimpleNamespace(pad_id=PAD)
             made.append(self)
 
         def run(self, call, *args, **more):
@@ -304,7 +376,8 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
     gpu = []  # the calls that run on the thread of the GPU now
 
     class Beside:
-        jobs, asked, turn = [], False, types.SimpleNamespace(asked=False)
+        jobs, asked, dead, turn = [], False, False, script.Turn()
+        head, fed = types.SimpleNamespace(written=[0, 6]), [(4, script.SCRIPT), (5, 0)]
 
         def __init__(self):
             self.did = []
@@ -341,6 +414,9 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
     made[1].run = on_gpu
     assert beside.did == []  # the conversation of `open` is held before the head is built
     assert made[1].calls[-1] == ("delegate", script.DELEGATE) and ("delegate", script.DELEGATE) not in made[0].calls
+    # The talker reads PAD for the token that delegates, in a table that was written before the token too.
+    assert made[1].canon_table["c1"] == {0: ("TWIN", 1), script.DELEGATE: ("PAD", PAD)}
+    assert made[0].canon_table["c1"] == {0: ("TWIN", 1)}
     thinker.content, thinker.prompt_len = types.SimpleNamespace(asks=False), 302
     thinker.p = types.SimpleNamespace(max_cache_len=4096)
     ours.start(3)
@@ -354,18 +430,63 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
     )
     out = ours.step(QUIET)
     assert (out.kind, out.token) == ("content", None) and beside.asked  # the mouth delegates: no token for the page
+    assert not thinker.content.asks and ours.fed == beside.fed  # once in a turn of the mouth
     beside.jobs = ["a job"]
     ours.rest(0.02)
     assert beside.did[2:] == [("hear", 0.0, False), "work"]
-    ours.end()
+    ours._session.tick = lambda pcm: types.SimpleNamespace(**vars(tick(pcm)) | {"kind": "se"})
+    ours.step(QUIET)
+    assert thinker.content.asks  # the mouth takes the floor again: it may delegate again
+    # The safety net: while the head's script of the whole turn has a number, the mouth may only delegate.
+    ours.tokens = TOKENS | {6: "３時".encode()}
+    wrote = script.Turn(frames=9, quiet=4, script=True)
+    for net, turn, written in (
+        (False, wrote, [0, 6]),  # the net is off
+        (True, wrote, [0, 1]),  # no number, no time, no name
+        (True, wrote._replace(script=False), [0, 6]),  # the script is of a part of the turn, or of the turn before
+        (True, wrote._replace(asked=True), [0, 6]),  # the turn is delegated
+        (True, wrote._replace(sent=3), [0, 6]),  # its script is being read, or was
+        (True, wrote, [0, 6]),
+    ):
+        ours.net, beside.turn, beside.head.written = net, turn, written
+        ours.step(QUIET)
+        assert thinker.content.must == (net and turn == wrote and written == [0, 6])
+    assert thinker.content.must
+    # A turn of the user is delegated once: the mouth that takes the floor again in one that is delegated, whose
+    # script is read or was, or was given up, may not delegate again (no script would come).
+    for turn in (wrote._replace(asked=True), wrote._replace(sent=3), wrote._replace(waited=script.LATE + 1), wrote):
+        beside.turn = turn
+        ours.step(QUIET)
+        assert thinker.content.asks == (turn == wrote)
+    # A head that failed writes no script: the net does not act and the mouth cannot delegate.
+    beside.dead = True
+    ours.step(QUIET)
+    assert not thinker.content.must and not thinker.content.asks
+    beside.dead = False
+    ours.step(QUIET)
+    assert thinker.content.must and thinker.content.asks
+    # The mouth delegates with the first word piece of its turn or not in that turn.
+    ours._session.tick = lambda pcm: types.SimpleNamespace(**vars(tick(pcm)) | {"fed": 5, "kind": "content"})
+    assert ours.step(QUIET).token == 5 and not thinker.content.asks
+    noted = ours.end()  # for the log: one delegation, a script fed and none confirmed (`beside.fed`)
+    assert {key: noted[key] for key in ("delegated", "scripts", "confirmed")} == {
+        "delegated": 1,
+        "scripts": 1,
+        "confirmed": 0,
+    }
     assert beside.did[-1] == ("start", 0)  # no frame of the user waits behind the conversation
     del beside.did[:]
     ours.start(4, head=False)  # the head is off: the mouth cannot delegate and the head hears nothing
     ours.step(LOUD)
     ours.rest(0.02)
     assert not thinker.content.asks and beside.did == [("start", 1542)]
+    assert not thinker.content.must and ours.fed == []  # the net needs the head: it is off with it
+    ours._session.tick = lambda pcm: types.SimpleNamespace(**vars(tick(pcm)) | {"kind": "se"})
+    ours.step(QUIET)
+    assert not thinker.content.asks  # and no turn of the mouth lets it delegate
     ours._session.tick = lambda pcm: types.SimpleNamespace(**vars(tick(pcm)) | {"fed": 5, "kind": "content"})
     assert ours.step(QUIET).token == 5
+    assert ours.end().keys() == {"floor"}  # without the head the log has nothing of it
     del beside.did[:]
     ours._sets |= {None: {}, "other": {"lora.x": 1}}
     thinker.eng = types.SimpleNamespace(swap_deltas=lambda parts: beside.did.append(("swap", parts)))
@@ -772,6 +893,7 @@ def tiny(monkeypatch, tmp_path, torch):
         def __init__(self, profile, device):
             self.prof, self.device, self._active = profile, torch.device(device), None
             self.gpu, self.silence_codes = types.SimpleNamespace(shutdown=lambda: None), [0] * 8
+            self.canon_table = {"c1": {}}
 
         spec = property(lambda self: self.thinker.spec)
 
@@ -929,6 +1051,187 @@ def test_a_conversation_without_the_head_leaves_what_an_engine_without_one_leave
     ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
     assert held(ours, head=False) == plain
     assert held(ours, deltas=paper_ja.BARE, head=False) != plain and held(ours, head=False) == plain  # behind a swap
+
+
+def test_with_a_head_pack_the_head_off_is_the_start_pack_alone_and_on_the_head_lora_with_the_head(tiny, monkeypatch):
+    make, (start, pack) = tiny
+    heard = types.SimpleNamespace(start=lambda room: None, jobs=[], turn=script.Turn(), dead=False)
+    heard.hear = lambda pcm, loud: None
+    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+
+    def headed(ckpt):
+        ours = make(watch=True, head="話し相手です。", ckpt=ckpt)
+        ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
+        return ours
+
+    # An engine that is opened puts its state machine in place for all: the one under test is opened last.
+    lora = held(headed(pack), head=True)  # the head LoRA as the profile's thinker, with the head
+    mouth = held(make(watch=True))  # the start pack alone, in an engine without a head
+    ours = headed(start)
+    ours.head_pack = str(pack)
+    assert held(ours, head=False) == mouth and not ours._engine.thinker.content.asks  # the delegate is banned
+    on = held(ours, head=True)
+    assert on == lora and on != mouth
+    ours.start(3)
+    assert ours._engine.thinker.content.asks  # with the head the mouth may delegate
+    assert held(ours, head=False) == mouth  # behind the head LoRA: the start pack is back
+
+
+def test_the_head_pack_of_a_head_lora_is_the_pack_it_started_from_with_its_lora_for_either_ear(
+    tiny, torch, monkeypatch, tmp_path
+):
+    from duplexaudio.serving.realtime import profile
+
+    make, (start, _) = tiny
+    for name, served, parts in (("mimi", start, trained(torch, 0)), ("ear", make.students[0], heard_by(torch, 0)[1])):
+        monkeypatch.setattr(
+            profile,
+            "load_profile",
+            lambda path, file=served: types.SimpleNamespace(thinker=types.SimpleNamespace(ckpt=str(file))),
+        )
+        run = tmp_path / name
+        run.mkdir()
+        lora = {key: part for key, part in trained(torch, 7).items() if key.startswith("lora.")}
+        torch.save(parts | lora, run / "model.pt")  # the trainer's file of the run: the pack's parts, another LoRA
+
+        def cut(parts, file):
+            Path(file).write_bytes(b"a part")
+            raise OSError("the container is gone")
+
+        with monkeypatch.context() as patch:  # a write that ends midway leaves no pack: the next call writes it
+            patch.setattr(torch, "save", cut)
+            with pytest.raises(OSError, match="is gone"):
+                paper_ja.head_pack("profile.yaml", run)
+        assert not (run / "pack.pt").exists()
+        pack = paper_ja.head_pack("profile.yaml", run)
+        assert pack == run / "pack.pt" and sorted(file.name for file in run.iterdir()) == ["model.pt", "pack.pt"]
+        found, was = torch.load(pack), torch.load(served)
+        assert set(found) == set(was) and len(lora) == 8  # the file of a thinker as it is served, the ear folded
+        assert all(torch.equal(found[key], lora[key] if key in lora else was[key]) for key in found)
+        torch.save(parts, run / "model.pt")
+        assert paper_ja.head_pack("profile.yaml", run) == pack and torch.equal(
+            torch.load(pack)["lora.model.layer.q_proj.A.weight"], lora["lora.model.layer.q_proj.A.weight"]
+        )  # written once
+        other = tmp_path / f"other-{name}"
+        other.mkdir()
+        torch.save(parts | lora | {"pout": parts["pout"] + 1e-3}, other / "model.pt")
+        with pytest.raises(ValueError, match=f"other-{name}: not a head LoRA of the thinker of profile.yaml"):
+            paper_ja.head_pack("profile.yaml", other)
+        assert not (other / "pack.pt").exists()
+        # A pack that was written is checked too: for a profile of another pack it is refused, not handed back.
+        moved = tmp_path / f"moved-{name}.pt"
+        torch.save(was | {"pout": was["pout"] + 1e-3}, moved)
+        monkeypatch.setattr(
+            profile,
+            "load_profile",
+            lambda path, file=moved: types.SimpleNamespace(thinker=types.SimpleNamespace(ckpt=str(file))),
+        )
+        with pytest.raises(ValueError, match=f"{name}: not a head LoRA of the thinker of profile.yaml"):
+            paper_ja.head_pack("profile.yaml", run)
+    # The engine takes it as its head pack: with the head it runs on that LoRA, without on the start pack.
+    heard = types.SimpleNamespace(start=lambda room: None, jobs=[], turn=script.Turn(), hear=lambda pcm, loud: None)
+    heard.dead = False
+    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+    mouth = held(make(watch=True))
+    monkeypatch.setattr(paper_ja.PaperJaEngine, "head_pack", str(tmp_path / "mimi" / "pack.pt"))
+    ours = make(watch=True, head="話し相手です。")
+    ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
+    assert held(ours, head=False) == mouth and held(ours, head=True) != mouth and held(ours, head=False) == mouth
+
+
+def test_the_bias_and_the_net_make_the_mouth_delegate_first_and_once_in_a_turn(tiny, monkeypatch):
+    make, _ = tiny
+    heard = types.SimpleNamespace(start=lambda room: None, jobs=[], hear=lambda pcm, loud: None, fed=[], dead=False)
+    heard.turn, heard.head = script.Turn(frames=9, quiet=4, script=True), types.SimpleNamespace(written=[0, 6])
+    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+    ours = make(watch=True, head="話し相手です。")
+    ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
+    ours.tokens = TOKENS | {6: "３時".encode()}
+
+    def turns(how, **start):
+        """The word pieces that the mouth samples in each of its turns, in a conversation tuned with `how`."""
+        ours.tune(**how)
+        ours._engine.thinker.p.max_cache_len = 4096
+        given, kept = held(ours, **start)
+        assert all(token != script.DELEGATE for _, token, _ in given)  # no token for the page
+        found = []
+        for kind, token in zip(kept[1], kept[2], strict=True):
+            if kind == "se":
+                found.append([])
+            elif kind == "content":
+                found[-1].append(token)
+        return [turn for turn in found if turn]
+
+    plain = turns({})
+    assert len(plain) > 2 and not any(turn[0] == script.DELEGATE for turn in plain)  # by itself it hardly asks
+    for how in ({"delegate": 60.0}, {"net": True}):
+        heard.asked = False
+        found = turns(how)
+        assert len(found) > 2 and heard.asked
+        assert all(turn[0] == script.DELEGATE and script.DELEGATE not in turn[1:] for turn in found)
+        assert turns(how, head=False) == turns({}, head=False)  # neither acts without the head
+    # With the first word piece of its turn or not in that turn: a moderate bias does not act behind it.
+    found = turns({"delegate": 3.0})
+    assert {turn[0] == script.DELEGATE for turn in found} == {True, False}  # some turns delegate, not all
+    assert not any(script.DELEGATE in turn[1:] for turn in found)
+    heard.head.written = [0, 1]  # a script without a number, a time or a name: the net leaves the mouth alone
+    assert turns({"net": True}) == plain and turns({}) == plain  # and a tune without them is what it was
+
+    def late(pcm, loud):  # the script has its fact only once the mouth has begun its turn
+        kinds = [frame[0] for frame in ours.frames]
+        spoken = "content" in kinds[len(kinds) - kinds[::-1].index("se") :] if "se" in kinds else False
+        heard.head.written = [0, 6] if spoken else [0, 1]
+
+    heard.hear = late
+    assert turns({"net": True}) == plain  # the net forces no delegation in the middle of a sentence
+
+
+def test_open_reads_the_head_pack_and_stops_for_one_that_is_missing_or_of_another_ear_or_pack(tiny, torch, monkeypatch):
+    make, (start, other) = tiny
+    heard = types.SimpleNamespace(start=lambda room: None, jobs=[], turn=types.SimpleNamespace(asked=False))
+    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+    mouth = held(make(watch=True))  # the start pack alone, in an engine without a head
+    pack = start.with_name("pack.pt")  # a head pack: the start pack with another LoRA
+    lora = {key: part for key, part in torch.load(other).items() if key.startswith("lora.")}
+    torch.save(torch.load(start) | lora, pack)
+    monkeypatch.setattr(paper_ja.PaperJaEngine, "head_pack", str(pack))  # as the worker sets it: before `open`
+    ours = make(watch=True, head="話し相手です。")
+    ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
+    assert set(ours._sets) == {None, str(pack)} and ours._deltas is None  # both are read, the start pack is in place
+    assert held(ours, head=False) == mouth
+    monkeypatch.setattr(paper_ja.PaperJaEngine, "head_pack", str(make.students[0]))
+    with pytest.raises(ValueError, match="student.pt: not the trained parts of a thinker with this ear"):
+        make(head="話し相手です。")
+    monkeypatch.setattr(paper_ja.PaperJaEngine, "head_pack", str(pack.with_name("missing.pt")))
+    with pytest.raises(FileNotFoundError):
+        make(head="話し相手です。")
+    # A pack of the same shapes that is not the start pack with another LoRA: the two arms would be two mouths.
+    for name, changed in (("other.pt", torch.load(other)), ("proj.pt", torch.load(pack))):
+        changed["proj.weight"] = changed["proj.weight"] + 1e-3
+        torch.save(changed, pack.with_name(name))
+        monkeypatch.setattr(paper_ja.PaperJaEngine, "head_pack", str(pack.with_name(name)))
+        with pytest.raises(ValueError, match=f"{name}: not a head LoRA of the profile's thinker"):
+            make(head="話し相手です。")
+
+
+def test_a_swap_that_fails_midway_is_followed_by_a_whole_copy_of_the_next_set(tiny, monkeypatch):
+    from duplexaudio.inference.thinker import trainer_line_loader as loader
+
+    make, (_, other) = tiny
+    ours = make(watch=True)
+    first, copy, copies = held(ours), loader._copy_lora_padded, []
+
+    def failing(*factors):
+        copies.append(factors)
+        if len(copies) == 4:
+            raise RuntimeError("out of memory")
+        copy(*factors)
+
+    monkeypatch.setattr(loader, "_copy_lora_padded", failing)
+    with pytest.raises(RuntimeError, match="out of memory"):
+        ours.start(3, str(other))  # the other set is in place in part
+    monkeypatch.setattr(loader, "_copy_lora_padded", copy)
+    assert held(ours) == first  # the set of the profile is copied whole, though it was the one in place before
 
 
 def test_a_thinker_with_the_audio_adapter_hears_through_the_authors_encoder_as_before(tiny, torch):

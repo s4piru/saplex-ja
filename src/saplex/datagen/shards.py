@@ -16,6 +16,7 @@ from saplex.datagen.schema import DialogueMeta
 CODEBOOKS = 8
 ARRAYS = {"user_codes": ("int16", 2), "agent_codes": ("int16", 2), "fed": ("int32", 1), "label": ("int32", 1)}
 ARRAYS |= {"cls": ("uint8", 1)}  # the arrays of a record: type and dimensions; the first dimension is T
+SCRIPT = "script"  # of a head record alone (`saplex.datagen.head`): int32 [P, 2], a row for a position of text
 TONE = "_tone"  # the name of the sample of the tone test
 QUIET = 0.5  # of the frames of a channel hold one code of the first codebook: the channel is silent
 
@@ -28,9 +29,14 @@ def quiet(codes) -> bool:
 
 def checked(record) -> dict:
     """`record` with its arrays in their types: `meta` (a DialogueMeta), the arrays of ARRAYS, each with
-    `meta.frames` rows, and `audio`, the bytes of `audio.flac` or None. ValueError names an array of another
-    shape, or with a value that its type does not hold."""
+    `meta.frames` rows, and `audio`, the bytes of `audio.flac` or None; a head record has SCRIPT too. ValueError
+    names an array of another shape, or with a value that its type does not hold."""
     meta, out = record["meta"], {"meta": record["meta"], "audio": record.get("audio")}
+    if SCRIPT in record:
+        rows = np.asarray(record[SCRIPT])
+        out[SCRIPT] = rows.astype("int32")
+        if rows.ndim != 2 or rows.shape[1] != 2 or rows.dtype.kind not in "iu" or not np.array_equal(out[SCRIPT], rows):
+            raise ValueError(f"{meta.id}: {SCRIPT} is {rows.dtype} {rows.shape}, expected int32 (P, 2)")
     for name, (kind, dimensions) in ARRAYS.items():
         array = np.asarray(record[name])
         shape = (meta.frames, CODEBOOKS) if dimensions == 2 else (meta.frames,)
@@ -64,7 +70,7 @@ def write_shard(records, path, tone):
         for record in map(checked, records):
             name = record["meta"].id
             member(tar, f"{name}.meta.json", record["meta"].to_json().encode())
-            for array in ARRAYS:
+            for array in [*ARRAYS, *([SCRIPT] if SCRIPT in record else [])]:
                 member(tar, f"{name}.{array}.npy", packed(record[array]))
             if record["audio"] is not None:
                 member(tar, f"{name}.audio.flac", record["audio"])

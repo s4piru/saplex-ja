@@ -61,6 +61,7 @@ authors' code does, so a LoRA weight is saved as `lora.model.layers.<n>.self_att
 | 3b multi-turn | two channels + room tone | + `proj`, + audio adapter | 12,000 dialogues | LoRA 1e-5, rows and `proj` 1e-4, adapter 5e-5, cosine, 3% warmup | 12 / 1,000, 2,048 frames | Eq. 9, beta 0.4, ref = 3a |
 | 4a barge-in | same | same | the dialogues of 3b and the dialogues with barge-ins of M4-01, drawn about as often (`M4-03-stage4.md`; the plan: 36,000) | same | 12 / 1,000 (the plan: 3,000) | Eq. 9, beta 0.4, ref = 3b |
 | 4b backchannel | same | same | the data of 4a and the monologues with backchannels of M4-02 (the plan: 42,000) | same | 12 / 1,000, 2,560 frames (the plan: 3,000) | Eq. 9, beta 0.4, ref = 4a |
+| head (plan v2, D3) | two channels with the positions of text of a head record | LoRA alone | head records and the data of 4b ("The head LoRA") | LoRA 5e-5, cosine, 3% warmup | 12 / 1,000, 2,560 positions | Eq. 9 with a class for delegate, beta 1.0, ref = the 4b it starts from |
 
 AdamW, betas (0.9, 0.95), no weight decay, gradient clip 1.0. Backbone bf16; `proj`, `pin`, `pout` fp32.
 
@@ -125,6 +126,38 @@ both sides, row by row in their order, and raises unless the tokens agree. `sapl
 pass in evaluation mode and takes them out again (`as_reference`), so the LLM is held once; `window` is the
 update over the sums of a whole accumulation window. The cache of the reference's top 128 probabilities is not
 built: the reference pass runs at every step.
+
+## The head LoRA (plan v2, D3)
+
+`train --stage head --data <head records>,<4b data> --start <4b>` trains the mouth to delegate and to read the
+head's script (`07-serving.md`, "The head"; the records: `03-data-pipeline.md`, "Head records"). Decision 0111.
+
+- **What trains.** The LoRA alone (rank 16 on q, k, v, o), from the LoRA of the pack it starts from; the rows,
+  `proj` and the ear stay as that pack has them, so the run's `model.pt` differs from its pack in `lora.*` alone,
+  for either ear. The three tokens of the script have rows of the frozen LLM.
+- **Positions of text.** `duplex_data.scripted(example, script, head)` puts each row `(frame, token)` of
+  `script.npy` before the position of its frame: `embed_tokens(token)` alone, no audio, no target, the LoRA on,
+  as `head.position` feeds it. The frames read what they read without them. An example is cut behind 2,560
+  positions. The mouth reads from the first tokens of a script because a record has each word behind the
+  positions it needs (D2) and the model is causal: nothing else is trained or masked for it.
+- **Loss.** Eq. 9 with a seventh class, the target that delegates (weight 1.5; the others as in 4b), and
+  `beta` 1.0 times the KL from the pack the run starts from, which reads the same batch: over every id, the
+  control tokens too, at the positions `kl` of an example (`duplex_data.calm`): those with a target before the
+  first target that delegates. A record in which the mouth never delegates (those of 4b, and the turns of a
+  head record that the mouth handles) has them all: there the mouth is to behave as its pack does. The
+  vocabulary is projected once, at the targets, for both terms (`duplex_loss.calm_terms`).
+- **Mix.** The folders of `--data` are drawn as in 4a and 4b: a folder named twice is drawn twice as often.
+- **Memory.** `longest("head", ...)`: the micro-batch of the examples with the most positions behind the cut, of
+  those the fewest of text (a frame carries the audio, the logits and mostly the KL; a position of text none),
+  goes forward and backward first (`fits`), on either ear. `every` 100: `model-<step>.pt`.
+- **Provisional.** `result.json` has `"provisional": true` unless the run is started with `--final`, for the
+  run on the mouth that is released. `timed` adds `delegate`: the targets that delegate, those given, and the
+  other word pieces at which the model delegates.
+- **Log.** `parts.jsonl` in the run folder has a line for every update: `loss`, and for each kind of target
+  `[mean cross-entropy without weights, targets]`: `pad`, `piece` (a word piece where the pack is the
+  reference), `pause`, `ss`, `se`, `delegate` and `read` (a word piece behind a delegation: a filler or a
+  reading); and `kl`, `[mean KL, positions]`. The lines are written with each checkpoint, so that a run taken
+  up from one has no update twice.
 
 ## Trainer
 
@@ -250,7 +283,11 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   the sentence, which stand in for its tokens) goes forward and backward before the first update (`fits`), and
   with `streams` the micro-batch of the longest streams too; more than 0.8 of the GPU's memory with the
   optimizer's state fails the run. 1b tries the longest utterances (frames plus the ids of the answer) with the
-  longest windows as their read-out, and with the longest streams: more than any micro-batch of the run holds. In every stage an update that runs out of memory later makes no update, and a
+  longest windows as their read-out, and with the longest streams: more than any micro-batch of the run holds. The
+  stage `head` tries its longest micro-batch first on either ear. In every
+  stage but 1b an update that runs out of memory later is made again from micro-batches of one example each (the
+  same update: the sums are of the window; not in 1b, whose read-out is weighted by the micro-batch); if that
+  fails too, or at once in 1b, it makes no update, and a
   line of `skipped.txt` in the run folder counts it (`skipped` in `result.json`; an update that fails again after
   a restart is counted again, so the number is at least the updates left out). The fifth such update in a row
   fails the run, which goes on from its last checkpoint when it is started again.

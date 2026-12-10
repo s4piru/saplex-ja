@@ -15,6 +15,7 @@
     modal run --detach scripts/train_thinker.py::train --stage 3b --data configs/data/user_side_mix.json:3b --v2
         --fraction 0.25 --start <3a> --anchor <1b> --asked M7-B4/<run id>/train-000,... --dev M7-B4/<run id>/dev-000
         --heard <windows>
+    modal run --detach scripts/train_thinker.py::train --stage head --data <head build>,<4b data> --start <4b file>
     modal run --detach scripts/train_thinker.py::train ... --run <run id>                 go on from a checkpoint
     modal run --detach scripts/train_thinker.py::hear --start M2-05/<run id> --data <windows run id>
     modal run --detach scripts/train_thinker.py::answer --start M2-05/<run id> --data M1-10/<run id>,...
@@ -67,6 +68,14 @@ kind through the backward pass first (`fits`), checks that a model loaded from t
 updates of each kind with their seconds (`drawn`). `--fraction` runs that part of the updates of a stage, with the
 checkpoints as much closer (and a pack `model-<step>.pt` at each); the warm-up and the cosine are shares of the run.
 
+The stage `head` trains the head LoRA (plan v2, stage D; spec 04, "The head LoRA") on the records of `--data`,
+head records (`saplex.datagen.head`: their positions of text are read where they stand) and the records of stage
+4b, cut as those of 4b: the LoRA alone, from the pack of `--start` (a run, or the trainer's file of a thinker:
+`<pack>/checkpoints/thinker/model.pt` for a pack of the audio adapter), which is its reference too. Its longest
+micro-batch goes through the backward pass first, on either ear. `result.json` has `provisional`: true unless
+`--final` is given, for the run on the mouth that is released; the worker serves a provisional LoRA to no open
+deployment (`saplex.serve.engines.paper_ja.released`). `paper_ja.head_pack` makes the file that is served of it.
+
 A pack with keys `ear.*` is one of the streaming ear (decision 0099), and every job builds the thinker that the
 pack of `--start` is of. `student` writes the first such pack below `<task>/<run id>/`: the student of
 `ear_train.BASE`, nothing else trained. Stage 1a and 1b on it read the audio of their windows (`audio.flac` of a
@@ -75,7 +84,8 @@ puts its longest micro-batch through the backward pass: a run that the memory of
 With `streams` in their table `[student]` (seconds), every second micro-batch of an update of 1a, and of the
 read-out of 1b, is a stream batch: each window with room tone of the live level before it and the windows that
 follow it behind more of that tone (`chain`), the sentences joined; 1a tries the longest of them too. An update
-that the memory fails later is left out and counted (`skipped` in `result.json`). `train --stage 1a --against
+that the memory fails later, in any stage but 1b, is made of micro-batches of one example each, and left out and
+counted (`skipped` in `result.json`) if that fails too, or at once in 1b. `train --stage 1a --against
 <task>/<run id>/clip` then hears, in the same container, every pack `model-<step>.pt` of the run on the sets DEV,
 paired with these rows of step 0, names the pack that 1b starts from (`pick`) and hears the streams of `hear
 --rows` with it; the rows are kept below `hear/<pack>/` of the run and `--run` makes only the missing ones.
@@ -121,6 +131,7 @@ from saplex.datagen import encode, fresh, heldout
 from saplex.datagen.shards import read_shard
 from saplex.datagen.user_side import label, refuse, stage_data
 from saplex.eval import sets as eval_sets
+from saplex.serve.engines.script import DELEGATE
 from saplex.stream import IGNORE, Spec
 from saplex.text.cer import cer
 from saplex.train import guards
@@ -148,7 +159,9 @@ WATCH = 16  # conversations, and twice as many single prompts, in one batch of t
 STREAMS = {"tone-20": (20, False), "tone-120": (120, False), "talk-20": (20, True), "talk-120": (120, True)}
 SAME = "Do these two replies to one question say the same thing? Answer yes or no.\nFirst: {}\nSecond: {}"
 CORES, GIB = 8, 96  # the 59 GiB of the thinker's weights pass through the memory of the host
-DIALOGUES = ("3b", "4a", "4b")  # the stages that train on whole dialogues in two channels
+DIALOGUES = ("3b", "4a", "4b", "head")  # the stages that train on whole dialogues in two channels
+# The kinds of a target in `parts.jsonl` of the stage `head`: the classes of `cls`, and `duplex_loss.READ`.
+PARTS = {1: "pad", 2: "piece", 3: "pause", 4: "ss", 5: "se", 6: "delegate", 7: "read"}
 WHOLE = {"frames": 10**9, "weights": None, "beta": None}  # of stage 3b where nothing is trained: no dialogue is cut
 BATCH = 16  # windows in one call of the codec, and clips in one batch of `hear`
 TEACH = 48  # the longest answer, in tokens, that the teacher of `teach` writes to an utterance
@@ -708,7 +721,9 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
     3a and 3b take their class weights and their beta from `settings`; `state` are the trained parts of their
     reference model. With `quiet` in `settings` the two channels of 3a have digital silence outside the question
     (`duplex_data.quiet_outside`); its reference reads the record as it is, as one stream. For 3b `records` are
-    dialogues, cut behind `frames` frames of `settings`, and its reference reads the same two channels.
+    dialogues, cut behind `frames` frames of `settings`, and its reference reads the same two channels. For the
+    stage `head` a head record has its positions of text where they stand (`duplex_data.scripted`), an example is
+    cut behind `frames` positions and has `kl` (`duplex_data.calm`), where the KL from the reference is taken.
 
     With `student` the examples of 1a and 1b are for the streaming ear (`audible`, `listened`), and `settings`
     gets `worst`: the examples of the longest micro-batch (`fits`), for 1a the windows with the most frames and
@@ -807,11 +822,14 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
             if settings.get("gaps"):
                 record = gapped(record, settings)
             whole = duplex_data.two_channel(record, alone, SPEC)
+            if stage == "head":
+                whole = duplex_data.scripted(whole, records[i].get("script", ()), len(alone))
             example = duplex_data.cropped(whole, len(alone) + settings["frames"])
-            return example | {"reference": example}
+            return example | ({"kl": duplex_data.calm(example)} if stage == "head" else {"reference": example})
 
-        weights, beta = settings["weights"], settings["beta"]
-        return lines, cut, thinker_train.two_channels(state, weights, beta, japanese.PAD, duplex_loss.inputs)
+        weights, beta, read = settings["weights"], settings["beta"], duplex_loss.inputs
+        parts = [] if stage == "head" else None
+        return lines, cut, thinker_train.two_channels(state, weights, beta, japanese.PAD, read, parts)
     raise ValueError(f"this script has no examples for stage {stage}")
 
 
@@ -822,31 +840,71 @@ def reader(stage):
     return thinker_loss.inputs if stage in ("1a", "1b", "2") else duplex_loss.inputs
 
 
-def spared(update, out):
+def spared(update, out, split=True):
     """The update `update` of an accumulation window (`staged`) that the memory of the GPU may fail: such a window
-    makes no update, and a line of `out`/skipped.txt counts it. The ROW-th failure in a row is raised, so that a
-    run does not go on without training. A window that fails again after a restart is counted again: the lines
-    are at least the updates that were left out."""
+    is tried again as micro-batches of one example each (`thinker_data.split`: the same update in less memory),
+    and if that fails too it makes no update, and a line of `out`/skipped.txt counts it. Without `split`, and
+    for a window of stage 1b among those of a later stage (`beside`), it is not tried again: the read-out of stage
+    1b is weighted by the micro-batch (`distilled`), so that single examples would make another update. The ROW-th
+    window in a row that is left out is raised, so that a run does not go on without training. A window that fails
+    again after a restart is counted again: the lines are at least the updates that were left out."""
     import torch
+
+    from saplex.train import thinker_data
 
     row = 0
 
     def tried(model, window):
         nonlocal row
-        try:
-            made, row = update(model, window), 0
-            return made
-        except torch.OutOfMemoryError:
-            with (Path(out) / "skipped.txt").open("a", encoding="utf-8") as noted:
-                noted.write("out of memory\n")
-            row += 1
-            if row == ROW:
-                raise
-        model.zero_grad(set_to_none=True)  # outside the handler, which holds the tensors of the failed window
-        torch.cuda.empty_cache()
+        ear = any("prompt" in batch for batch in window)  # of stage 1b, among those of a later stage
+        for whole in (True, False) if split and not ear else (True,):
+            try:
+                batches = window if whole else [one for batch in window for one in thinker_data.split(batch)]
+                made, row = update(model, batches), 0
+                return made
+            except torch.OutOfMemoryError:
+                pass
+            model.zero_grad(set_to_none=True)  # outside the handler, which holds the tensors of the failed window
+            torch.cuda.empty_cache()
+        with (Path(out) / "skipped.txt").open("a", encoding="utf-8") as noted:
+            noted.write("out of memory\n")
+        row += 1
+        if row == ROW:
+            raise torch.OutOfMemoryError(f"{ROW} updates in a row did not fit the memory of the GPU")
         return None
 
     return tried
+
+
+def parted(update, out):
+    """The update `update` of the head LoRA (`thinker_train.two_channels`) with a line of `out`/parts.jsonl for
+    every update made: its `loss`, and by PARTS the mean cross-entropy (without weights) of the targets of that
+    kind in its window and their number: `piece` a word piece where the pack is the reference, `read` one behind
+    a delegation (a filler or a reading); and `kl`, the mean KL and the number of its positions. And `write()`,
+    which appends the lines of the updates since the last one: called where a checkpoint is, so that a run that
+    is taken up from one finds the lines of its updates and makes none of them twice."""
+    lines = []
+
+    def tried(model, window):
+        del update.parts[:]  # a window that the memory failed is counted from its second try alone
+        value = update(model, window)
+        if value is not None:
+            kl, calm = (sum(one[name] for one in update.parts) for name in ("kl", "calm"))
+            nll, targets = (
+                [sum(one[name][kind] for one in update.parts) for kind in range(max(PARTS) + 1)]
+                for name in ("nll", "targets")
+            )
+            line = {"loss": value, "kl": [kl / calm if calm else None, calm]}
+            line |= {name: [nll[k] / targets[k] if targets[k] else None, targets[k]] for k, name in PARTS.items()}
+            lines.append(json.dumps(line) + "\n")
+        return value
+
+    def write():
+        with (Path(out) / "parts.jsonl").open("a", encoding="utf-8") as noted:
+            noted.write("".join(lines))
+        del lines[:]
+
+    return tried, write
 
 
 def run(out, model, stage, settings, made, overfit, seed, deadline, commit, watch=None) -> dict:
@@ -854,15 +912,18 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit, watc
     is not 0, in the folder `out`; `commit` is called at every checkpoint, and with `every` in `settings` the trained
     parts are also saved as `model-<step>.pt` (six digits) in `out`, so that each can be evaluated. `watch()` is
     called before the first step and after every checkpoint, and the run ends where it returns True (the early
-    stopping of stage 1b: `watched`); a run that is taken up there trains no more. Returns the
+    stopping of stage 1b: `watched`); a run that is taken up there trains no more. The stage `head` writes the
+    parts of the loss of every update (`parted`) with its checkpoints. Returns the
     step that was reached, the number of examples, the last line of the log, the lines of `spared` (the updates
     that the memory of the GPU failed, or more) and, for an overfit of the stages from 2 on, the numbers of `timed`."""
     from saplex.model.thinker import save_trainable
     from saplex.train import thinker_train
 
     lines, example, update, *aside = made  # with the `aside` of `beside`, for a stage of plan v2
+    update, parts = parted(update, out) if stage == "head" else (update, lambda: None)
 
     def snapshot(step):
+        parts()
         if settings.get("every"):
             save_trainable(model, Path(out) / f"model-{step:06d}.pt")
         commit()
@@ -872,8 +933,9 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit, watc
     pooled = f"\n{settings['pools']}" if settings.get("pools") else ""  # a run with other shares is another run
     pooled += f"\nstreams {settings['streams']}" if settings.get("streams") else ""  # and one with other streams
     manifest = hashlib.sha256(("\n".join(lines[:count]) + pooled).encode()).hexdigest()
-    asked = (count, example, japanese.PAD, seed, manifest, deadline, spared(update, out), snapshot)
+    asked = (count, example, japanese.PAD, seed, manifest, deadline, spared(update, out, stage != "1b"), snapshot)
     reached = None if watch and watch() else thinker_train.run(out, model, stage, settings, *asked, *aside)
+    parts()  # those of a checkpoint at the deadline
     log = (
         (Path(out) / "log.jsonl").read_text(encoding="utf-8").splitlines() if (Path(out) / "log.jsonl").exists() else []
     )
@@ -890,9 +952,10 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit, watc
 def timed(model, example, count, size, tokens=None, read=None) -> dict:
     """The numbers of a model on the first `count` examples of `example`, in batches of `size`: the pause tokens
     that the model gives exactly and within one step, its word pieces, its PAD, SE and SS, which two channels
-    have, and the F1 of SE and of SS within two frames (`thinker_train.f1`); with `tokens`, the bytes of the
-    vocabulary, also the error rate of the text of these word pieces against the text of the examples. `read` is
-    how the model reads a batch (`reader`), one stream if not given."""
+    have, and the F1 of SE and of SS within two frames (`thinker_train.f1`); `delegate`, where a target
+    delegates: these targets, those that the model gives, and the other word pieces at which it delegates; with
+    `tokens`, the bytes of the vocabulary, also the error rate of the text of these word pieces against the text
+    of the examples. `read` is how the model reads a batch (`reader`), one stream if not given."""
     from saplex.train import thinker_data, thinker_train
 
     batches = (
@@ -908,6 +971,11 @@ def timed(model, example, count, size, tokens=None, read=None) -> dict:
         for value in values
     }
     result["given"] = Counter(got for _, got in found["steps"]).most_common()  # the steps given, most frequent first
+    pieces = [pair for wanted, given in found["written"] for pair in zip(wanted, given, strict=True)]
+    asked = [(gold == DELEGATE, got == DELEGATE) for gold, got in pieces]
+    if any(gold for gold, _ in asked):  # head records: the targets that delegate, those given, and others given so
+        result["delegate"] = {"count": sum(gold for gold, _ in asked), "exact": sum(map(all, asked))}
+        result["delegate"]["false"] = sum(got and not gold for gold, got in asked)
     if tokens:
         result["text"] = cer(
             [(japanese.text(tokens, gold), japanese.text(tokens, got)) for gold, got in found["written"]]
@@ -937,10 +1005,19 @@ def frames_of(stage, one, settings) -> int:
     return one["meta"].frames
 
 
-def longest(stage, records, settings=None) -> list:
-    """The indices of `records` by the length of their example of stage `stage`, the longest first (`frames_of`)."""
-    sizes = [frames_of(stage, one, settings or {}) for one in records]
-    return sorted(range(len(records)), key=lambda at: -sizes[at])
+def longest(stage, records, cut=0, settings=None) -> list:
+    """The indices of `records` by the length of their example of stage `stage`, the longest first (`frames_of`,
+    with the `settings` of the stage). For the stage `head`, whose examples are cut behind `cut` positions, by
+    their positions and then the fewest positions of text first: the most frames, each with its target and most
+    with the KL."""
+
+    def size(one):
+        if stage == "head":
+            texts = len(one.get("script", ()))
+            return min(one["meta"].frames + texts, cut), -texts
+        return (frames_of(stage, one, settings or {}),)
+
+    return sorted(range(len(records)), key=lambda at: [-part for part in size(records[at])])
 
 
 def fits(model, stage, made, worst, stream=False) -> int:
@@ -1367,7 +1444,8 @@ def result_file(start, name):
 
 
 def pack_file(start) -> Path:
-    """The file of the trained parts that `start` names: the `model.pt` of a run, or a file `model-<step>.pt` of it."""
+    """The file of the trained parts that `start` names: a run's `model.pt`, or a file of it that is named
+    (`model-<step>.pt`, or the trainer's file of a pack)."""
     file = Path(volume.RUNS_MOUNT, start)
     return file if file.suffix == ".pt" else file / "model.pt"
 
@@ -1474,8 +1552,8 @@ def train_job(
         real = dialogues(named.split(","), "train")
         settings["pools"] = thinker_train.pools(["", "basis"], [len(records), len(real)], {"basis": share})
         records += real
-    if (student or settings.get("v2")) and records:  # the longest micro-batch of the records first (`fits`)
-        settings["worst"] = longest(stage, records, settings)[: settings["batch"]]
+    if records and (student or settings.get("v2") or stage == "head"):  # the longest micro-batch first (`fits`)
+        settings["worst"] = longest(stage, records, settings.get("frames", 0), settings)[: settings["batch"]]
     made = staged(stage, records, windows, tok, persona, settings, state, taught, student, unheard)
     worst = {
         name: fits(model, stage, made, settings[name], name == "worst_stream")
@@ -1541,7 +1619,7 @@ def train_job(
         result["questions"] = dict(kinds) | {"paired": sum(row["pair"] is not None for row in asked)}
     if dev:
         result["unheard"] = len(unheard)  # windows of the read-out left out: they hold a recording of a dev question
-    result |= {key: settings[key] for key in ("shares", "every", "pools", "streams") if key in settings}
+    result |= {key: settings[key] for key in ("shares", "every", "pools", "streams", "provisional") if key in settings}
     result |= {"drawn": drawn} if drawn else {}
     if parts:
         names = sorted(name for found in parts.values() for name in found)
@@ -2076,6 +2154,7 @@ def check_job() -> dict:
     rates["2"] = {"lora": 1e-4, "rows": 1e-3}
     rates["3a"], rates["3b"] = rates["2"], rates["2"] | {"proj": 1e-4, "adapter": 1e-4}
     rates["4a"] = rates["4b"] = rates["3b"]
+    rates["head"] = {"lora": 1e-4}
     result = {}
     for stage in rates:
         state = {key: value.detach().clone() for key, value in trainable_state(model).items()}
@@ -2202,6 +2281,7 @@ def train(
     anchor: str = "",
     asked: str = "",
     basis: str = "",
+    final: bool = False,
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     data = stage_data(data)  # `<manifest>.json:<stage>`: the folders of the stage in a manifest of the user side
@@ -2222,6 +2302,10 @@ def train(
             settings.pop("basis", None)
     elif anchor or asked or basis:
         raise ValueError("--anchor, --asked and --basis are for --v2")
+    if final and stage != "head":
+        raise ValueError(f"--final is for the stage head only, not {stage}")
+    if stage == "head":
+        settings["provisional"] = not final  # a head LoRA is for testing only unless the run says otherwise
     # The first: over the second for the streaming ear; before it, so that what it lacks is scaled once.
     for one in (settings.get("student", {}), settings):
         one["steps"] = steps or round(fraction * one.get("steps", settings["steps"]))
@@ -2266,7 +2350,7 @@ def keep_job(run_id: str) -> dict:
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     result = json.loads((out / "result.json").read_text(encoding="utf-8"))
     saved = torch.load(out / "checkpoint.pt", map_location="cpu", weights_only=True)
-    start = torch.load(Path(volume.RUNS_MOUNT, result["start"], "model.pt"), map_location="cpu", weights_only=True)
+    start = torch.load(pack_file(result["start"]), map_location="cpu", weights_only=True)
     torch.save(kept(start, saved["named"]), out / "model.pt")
     runs.commit()
     return {"step": saved["step"], "steps": saved["run"]["steps"], "start": result["start"]}

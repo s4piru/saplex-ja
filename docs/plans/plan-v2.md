@@ -27,7 +27,7 @@ records into 4b (C1); how to split work into PRs.
 - accepting the terms of a dataset (Basis Conversations 1500; J-CHAT is already approved, see below);
 - recordings of her own voice (optional) and an OpenAI API key for M3-DuplexBench (optional);
 - the text of the public page;
-- anything public: deploying release 1 or release 2, and the demo's GPU layout at release 2.
+- anything public: deploying the release (there is one, after stage D), and the demo's GPU layout.
 
 **Process.**
 
@@ -93,7 +93,7 @@ records into 4b (C1); how to split work into PRs.
 | Common Voice CER | ours 50.9%, native 15.9% | at least 5 points lower after 1,000 h | B |
 | Facts (fact test v2) | to be measured in A | C: not worse than M4-03; D: numbers, times and names >= 80% of native | A, C, D |
 | Mouth step p99 (frame 80 ms) | about 70-72 ms | < 64 ms alone; < 80 ms with the head running | A, D |
-| Load test (60 s x 20) | 18/20 | 20/20 | C |
+| Load test (20 sessions; 60 s each in M6-03, 50 s under the cap of 60 s, decision 0120) | 18/20 | 20/20 | C |
 
 ## 3. Stage A: preparation (in parallel; about $70-150)
 
@@ -292,7 +292,10 @@ speaker or set, never Basis). Cap for the three steps: $50.
   at most 500 updates on stream batches. The report records the ear's CERs that C1 carries.
 - **Money**: training $25, cap $40, on top of the build.
 
-## 5. Stage C: one re-run of stages 2-4, and release 1 (about $110-170)
+## 5. Stage C: one re-run of stages 2-4 (about $95-155)
+
+One release, after stage D (set by the owner on 2026-12-09): stage C has no release work and no gate. C4 decides
+whether its mouth is good enough to build stage D on; then the work goes straight on to stage D.
 
 ### C1 Short runs
 
@@ -309,6 +312,10 @@ persona.
   80 conversations), E1 (100), E4 (60), paired on the same items. If the student is clearly worse (paired) on any
   of them, report it and fall back to the Mimi ear before C2 (a Mimi-ear 1b on B4's questions first, about $20);
   a tie goes to the student.
+- **Facts by stage** (set by the owner on 2026-12-10): on both arms, the 28-item facts probe and the 51
+  real-speech fact items after every stage (2, 3a, 3b, 4a, 4b) and on each arm's 1b pack, not only at the end, so
+  that the stage where content is lost shows. Report whether the hold KL at weight 1.0 keeps the facts near 1b
+  without hurting the timing measures; C2's weight is set from that.
 - **Money**: ceiling $100 ($120 on fallback): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
@@ -329,36 +336,27 @@ settings of M4-03 and only these changes; the 1a/1b batches read window audio:
 | 4a | the dialogues of 3b and the barge-in records | the overlap of A4 |
 | 4b | the data of 4a and the 2,133 backchannel records | user side of A3; the Basis records at 10-20% of batches if C1 favours them |
 
-Hold answer tokens with a KL to the 1b model. Split the LoRA into content and timing only if facts still drop.
+Hold answer tokens with a KL to the 1b model, at the weight C1 reports. Stages 4a and 4b have no 1a/1b batches and
+no hold KL; if C1's facts by stage drop there, both are extended to 4a and 4b in this run. Split the LoRA into
+content and timing only if facts still drop.
 
 ### C3 Control (about $35)
 
 Stages 2-4 on the new ear (the student, frozen from stage 2 on) with the data of M4-03, to separate the effect of the ear from that of the voices.
 
-### C4 Evaluation and the nudge
+### C4 Evaluation of the stage-C mouth, and the nudge
 
 Evaluate as in A2 with the nudge on and off. Drop the nudge if the model meets the targets without it.
 
-### C5 Release preparation
+No release hangs on this and the owner is not asked. C4 decides whether the mouth of C2 is good enough to build
+stage D on: it reads the mouth's conditions of the release gate (D5) on the sets of A1 that are not sealed (the
+sealed voices are kept for D5; the load test and levels 2 and 3 belong to C5). Facts and answers on topic are what
+stage D adds, so a miss there alone does not hold D. If taking the floor or timing misses badly (E11, E3, E1, E4,
+E5, E2), fix it within C before D3 starts (more updates, another mix of C1, the Mimi-ear fallback): the agent's
+call, recorded in `docs/decisions`. The C2 pack is kept as the fallback either way. Report at the end of stage C
+and go straight on to stage D.
 
-- The gateway and the worker in the same region (`SAPLEX_GATEWAY_REGION`, `SAPLEX_WORKER_REGION`).
-- Review `STALE_S` (1 s) against the two failed sessions of the M6-03 load test, and run the load test of 20
-  sessions again (in a temporary app of the runs workspace, not `saplex-demo`).
-- Levels 2 and 3 of A8 on the new model.
-- Move the release script (`deploy7`) to the new commit; prepare the checks for iPhone and Android.
-
-### Gate 3: release 1 (the mouth alone)
-
-E11 in unheard voices (sealed, Open JTalk, real speech) at least 0.9 at every turn with p50 latency at most 1.0 s;
-E11 dev at least 0.9; E3 >= 0.95; E1 <= 0.30; E4 >= 0.90 with a median of at most 1.0 s; E5 >= 0.50; fact test v2
-not worse than M4-03 (paired); E2 in unheard voices at least half the rate of M4-03 in dev voices (0.089 a second),
-with at least 0.9 of them 0.2-1.0 s behind a clause end; answers on topic in unheard voices (level 2) clearly above
-12 of 35 (paired); load test 20/20; levels 2 and 3 pass.
-
-Report the gate to the owner. She checks with her own voice and decides on release 1 (if only E4 misses, she
-decides whether to release). **Do not wait for her: go on to stage D.**
-
-## 6. Stage D: the head, and release 2 (about $80-160; only if gate 1 passed)
+## 6. Stage D: the head, and the release (about $95-175; only if gate 1 passed)
 
 **Design.** The mouth runs the conversation and delegates content answers to the head: the same frozen Qwen3-Omni,
 LoRA off, its own audio encoder, turn-based. The head prefills while the user speaks, starts writing at "delegate"
@@ -367,6 +365,13 @@ mouth fills ("えーと") and reads only a confirmed script, in spoken style, co
 New tokens: delegate, script-start, confirmed. Feed the script as text between markers (option B), a few tokens per
 frame while the mouth fills. Try a fourth stream (option A, as in KAME, arXiv 2510.02327) only if B copies badly or
 breaks the step time.
+
+**Order (set by the owner on 2026-12-09).** Stage D runs alongside stage C wherever it does not need the C2 mouth.
+D2 and D4 start at once. D3's whole pipeline is built and tested now on a provisional mouth (the latest 4b of a C1
+short run, or the 4b of M4-03 while there is none), with a short pilot run and its measures, so that only the final
+D3 run remains when C2's 4b has passed C4; the provisional head LoRA is for testing only and is never released. The
+code parts of C5 (one region, `STALE_S`) are prepared now; its load test runs once, on the final engine, before the
+release gate. C2 keeps priority on GPUs; at most 10 GPU containers run in all.
 
 - **D1** The head's runtime and the end-of-turn confirmation, on one or two GPUs as A6 found.
 - **D2** Head data with the user side of A3: short reactions the mouth handles itself; delegated turns where the
@@ -381,13 +386,32 @@ breaks the step time.
   mid-conversation. The per-conversation numbers log records the mode. Draft one or two lines for the page's notice
   for the owner to approve.
 
-### Gate 4: release 2 (the head, switchable)
+- **C5** Release preparation (the task keeps its name): the code parts now, the load test and levels 2 and 3 once,
+  on the final engine (the mouth with the head), after the final D3 run and just before the release gate:
+  - the gateway and the worker in the same region (`SAPLEX_GATEWAY_REGION`, `SAPLEX_WORKER_REGION`);
+  - review `STALE_S` (1 s) against the two failed sessions of the M6-03 load test, and run the load test of 20
+    sessions again (in a temporary app of the runs workspace, not `saplex-demo`);
+  - levels 2 and 3 of A8 with the head on and off;
+  - move the release script (`deploy7`) to the new commit; prepare the checks for iPhone and Android.
 
-On real speech, accuracy on numbers, times and names at least 80% of native mode; median response latency at most
-1.0 s, delegated turns included; the mouth's p99 under 80 ms with the head running; E1, E3, E4, E5 and E11 not
-worse than stage C; a copy-error rate for numbers and names under a bound you propose from the baselines of A;
-levels 2 and 3 with the head on and off. Report the gate; the owner checks it herself, picks the demo's GPU layout,
-approves the page text and decides on release 2.
+### D5 The release gate (one release, the head behind its switch)
+
+The only release gate. The sealed voices are used here once.
+
+- **The mouth (head off).** E11 in unheard voices (sealed, Open JTalk, real speech) at least 0.9 at every turn with p50 latency at most 1.0 s;
+  E11 dev at least 0.9; E3 >= 0.95; E1 <= 0.30; E4 >= 0.90 with a median of at most 1.0 s; E5 >= 0.50; fact test v2
+  not worse than M4-03 (paired); E2 in unheard voices at least half the rate of M4-03 in dev voices (0.089 a second),
+  with at least 0.9 of them 0.2-1.0 s behind a clause end; answers on topic in unheard voices (level 2) clearly above
+  12 of 35 (paired); load test 20/20; levels 2 and 3 pass.
+- **The head (head on).** On real speech, accuracy on numbers, times and names at least 80% of native mode; median response latency at most
+  1.0 s, delegated turns included; the mouth's p99 under 80 ms with the head running; E1, E3, E4, E5 and E11 not
+  worse than stage C; a copy-error rate for numbers and names under a bound you propose from the baselines of A;
+  levels 2 and 3 with the head on and off.
+- **If stage D misses its bar**, the release candidate is the stage-C mouth with the head off (the C2 pack); the
+  report says so and gives both rows.
+
+Report the gate. The owner checks with her own voice, picks the demo's GPU layout, approves the page text and
+decides on the release. Publishing is the owner's action.
 
 ## 7. Stage E: final comparison (about $20-40)
 
@@ -412,8 +436,8 @@ API key. Write the final report: what each change bought, with paired comparison
 | --- | --- | --- |
 | A preparation | $70-150 | baselines, speed-up, data pipeline, co-location, native ear, Basis records |
 | B the ear | $175-330 | J-CHAT codes and teacher representations, 1,000 -> 4,000 h, 1b (more questions, 2-3x updates, checks), the streaming student ($50) |
-| C re-run and release 1 | $110-170 | data, short runs, the run, control ($35), Basis with and without, evaluation, checks |
-| D the head and release 2 | $80-160 | head data, head LoRA, evaluation, checks |
+| C re-run | $95-155 | data, short runs, the run, control ($35), Basis with and without, evaluation |
+| D the head and the release | $95-175 | head data, head LoRA, evaluation, release preparation (C5, $15), checks |
 | E final comparison | $20-40 | six systems |
 | **Total** | **$455-800** | the plan's cap is $800; B5 is paid from what B2-B3 do not use if it is adopted |
 
@@ -425,9 +449,9 @@ After decision 0099 (spent $200.38 by 2026-12-09, $599.62 left; `docs/reports/co
 | B4: rest of the build | about $25-30 | $40-46 in all |
 | B4: training | $25, cap $40 | 3,000 updates about $8-12; 8-12 checkpoint measures at about $1 |
 | C1 | $100 ceiling | stage 2 $1.12, 3a $4.26, a quarter of 3b-4b about $6; E11 $0.084 a conversation, E1 $0.036, E4 $0.045 |
-| C2, C3, C5 | $45, $35, $15 | tasks |
+| C2, C3 | $45, $35 | tasks |
 | C4 | $45 | about $15 a run (A2), three runs |
-| D1-D5, E1 | $130, $30 | tasks |
+| D1-D5, C5 (after D4), E1 | $130, $15, $30 | tasks |
 | **All** | **about $480-500** | reserve about $100-120 |
 
 Stop line: when C1 ends, at least $300 must be left for C2 to E1. If not, cut in this order: the C3 control, the
@@ -438,20 +462,23 @@ second nudge setting of C4, E1 to four systems. Nothing above is priced to run t
 | Risk | Fallback |
 | --- | --- |
 | Diverse voices do not make the model take the floor in unheard voices | settle the mix in C1; keep the nudge; read SE-PAD margins in the frame logs |
-| Dev voices get worse | E11 dev >= 0.9 is part of gate 3 |
+| Dev voices get worse | E11 dev >= 0.9 is part of C4's bar and of the release gate |
 | Held-out voices leak into training | split by speaker (J-CHAT by show); the leak check fails the build; never train on Open JTalk |
 | The streaming student is no better than the Mimi ear, or hurts timing | the Mimi-ear path, which stays loadable either way; the C1 check of E11, E1 and E4 before C2 |
 | Folding the ear's LoRA into its weights loses a small delta | B10 measures the folded bf16 ear against the unfolded one; serve it unfolded if folding costs more than noise |
 | Digital silence reaches the ear (mel flat), unlike training | served with the room tone its records were built with; C1 runs both arms with the same setting |
-| The ear drifts deep into a long stream (up to 180 s) | stream rows at B6's step 0 and at B4's kept pack; stream batches in 1a/1b if a row is worse |
+| The ear drifts deep into a long stream (up to 180 s; a released session has 60 s, decision 0120) | stream rows at B6's step 0 and at B4's kept pack; stream batches in 1a/1b if a row is worse |
 | A build drops the user's audio, so the other ear cannot train on it | every build keeps 16 kHz audio or is recomputable; gaps are listed in the B5 report |
 | 1b memorizes or learns shortcuts | fresh audio, weighted details, minimal pairs, early stopping on dev, the swap test |
 | Facts drop in stages 2-4 | 1a/1b batches and a KL to 1b; split the LoRA only if needed |
-| Shorter barge-in overlap makes E5 worse | E5 is in gate 3; widen the overlap again if it drops |
+| Shorter barge-in overlap makes E5 worse | E5 is in C4's bar and in the release gate; widen the overlap again if it drops |
 | The speed-up changes the outputs | match outputs on fixed sessions after each change |
 | Head and mouth do not fit one GPU in 80 ms | experiments on any working layout; the owner picks the demo's layout |
 | Waiting for confirmation makes delegated turns slow | prefill, early start at "delegate", fillers |
-| Scripts are copied with wrong numbers or names | copy-error rate in gate 4; option A if B is bad |
+| Scripts are copied with wrong numbers or names | copy-error rate in the release gate; option A if B is bad |
+| The stage-C mouth is not good enough to build the head on | C4 decides without the owner; fix within C before D3; the C2 pack stays the fallback |
+| Stage D misses its bar | the release candidate is the stage-C mouth with the head off; the owner decides at D5 |
+| Release checks done on an engine that changes afterwards | C5 runs once, on the final engine, after D4 |
 | J-CHAT noise, overlapping speakers, teacher errors | 5-30 s windows, quality filters, mixing with other data |
 | Basis is multi-party chit-chat that does not fit the persona | two-party stretches, down-weighted word loss on long turns, C1 with and without |
 | Basis Japanese is small (42.7 h) | at most 10-20% of 4b batches |

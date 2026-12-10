@@ -2,7 +2,7 @@
 the scores, so that two runs over the same items can be paired (`saplex.eval.paired`). A row is the score of its
 one trace, by the same rules as the score of all of them."""
 
-from saplex.eval import chain, overlap, scoring, sets
+from saplex.eval import chain, overlap, paired, scoring, sets
 
 ENDED = 8  # the column of the frame log in which the ear heard a turn end (`saplex.serve.engines.paper_ja.FRAME`)
 
@@ -44,6 +44,21 @@ def facts(rows) -> dict:
             for value in sorted({row[key] for row in scored})
         }
     return found
+
+
+def native(rows, items, replies) -> dict:
+    """Native mode on the checked turns of `rows`, the rows of `turns` for the `items` of a set of facts:
+    `replies` are its replies by the id of the item (the rows of a set of `saplex.eval.native.run`), scored here
+    by the check of the item as it is now. Each such row gets `native`. Returns `facts` of native mode on these
+    turns, and the test of `paired.mcnemar` of the rows' own `right` (the second) against it."""
+    checks = {item["id"]: item["checks"][0] for item in items}  # native mode answers the first check of an item
+    scored = [row for row in rows if row["id"] in replies and row["turn"] == checks[row["id"]]["turn"]]
+    for row in scored:
+        row["native"] = sets.right(replies[row["id"]], checks[row["id"]]["answer"])
+    theirs = [row["native"] for row in scored]
+    return facts([row | {"right": row["native"]} for row in scored]) | paired.mcnemar(
+        theirs, [row["right"] for row in scored]
+    )
 
 
 def single(trace) -> dict:

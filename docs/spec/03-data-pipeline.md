@@ -39,14 +39,14 @@ class DialogueMeta:  # meta.json of one shard record
     agent_voice: str
     user_voice: str
     noise_dbfs: float
-    events: list[dict]  # user_turn, agent_turn, barge_in, user_aizuchi, agent_backchannel
+    events: list[dict]  # user_turn, agent_turn, barge_in, user_aizuchi, agent_backchannel, script
     heard_tokens: dict[str, list[int]]  # per cut agent turn: fed count, heard count
     gen: dict[str, str]  # model, TTS, aligner and code revisions
     rights_id: str
 ```
 
 Arrays per record: `user_codes.npy` int16 [T, 8], `agent_codes.npy` int16 [T, 8], `fed.npy` int32 [T],
-`label.npy` int32 [T], `cls.npy` uint8 [T] (0 ignore, 1 PAD, 2 word piece, 3 pause, 4 SS, 5 SE).
+`label.npy` int32 [T], `cls.npy` uint8 [T] (0 ignore, 1 PAD, 2 word piece, 3 pause, 4 SS, 5 SE, 6 delegate).
 Records are packed as WebDataset tar shards. Audio is kept for 5% of records and for all evaluation records.
 
 `saplex.datagen.encode.encode` gives the two channels of a timeline to Mimi as one stream of two, in calls of
@@ -76,11 +76,35 @@ finite, a list is no tuple, the keys of a dict are strings, and a NumPy number i
   0.6 s or more without a word (`sil_before` of the planner), rising indices from 1. `confidence` is 0 to 1.
 - `DialogueMeta`: `split` is `train`, `dev` or `sealed`, the three sets of `06-evaluation.md`. `frames` is T, the
   length of the arrays. `noise_dbfs` is the level of the room tone in dBFS. Every event is an object whose `type`
-  is one of the five names; its other keys belong to the timeline composer (frames end in `_f`; `design-plan.md`
+  is one of the six names; its other keys belong to the timeline composer (frames end in `_f`; `design-plan.md`
   section 5.7 shows them). `heard_tokens` has one item per agent turn that was cut: the index of the turn's
   `agent_turn` in `events`, written as a decimal string, gives `[fed, heard]` with `0 <= heard <= fed`. `gen`
   maps a name (`tts`, `aligner`, `code_rev`, ...) to a revision, and `overlap_s` to the overlap of a build that
   was given one. `rights_id` is the `id` of a row of the rights register.
+
+### Head records (plan v2, D2)
+
+A head record teaches the mouth when to delegate and how to read the head's script (`07-serving.md`, "The head";
+`02-stream-format.md`, "Delegation and the script"). It is a record as above, `meta.stage` is `["head"]`, with:
+
+- **`script.npy`** int32 [P, 2], in every head record (P may be 0): a row `(frame, token)` for every position of
+  text that the mouth is fed, in the order read. The position is read before the frame `frame` (behind the
+  frame `frame - 1`: the number that `Beside.fed` keeps), `1 <= frame < T`, at most one position before a frame.
+  The tokens of a script are 151665, its word pieces (at most 40) and 151666 behind a whole script; a script
+  that the user's next turn overtakes, or that is given up, ends without 151666.
+- **Streams.** `label` and `fed` have delegate (151657) in the frame where the mouth delegates, in the class 6
+  of `cls`. A position has no frame: no row of the five arrays, no user codes, no label.
+- **Events.** A `script` event for each script behind the others: `start_f`, `end_f` (the frames of its first
+  and last row), `tokens`, `confirmed`. An `agent_turn` has `head`, the kind of the turn: `self` (not
+  delegated), `read` (delegated and read), `cut` (the user speaks over the reading), `none` (delegated, no
+  script: a holding answer), `early` (delegated while the user still speaks, then read).
+
+`saplex.datagen.head.with_scripts(record, scripts)` makes the rows and the events from `(frames, tokens)` of each
+script and refuses what the runtime cannot feed: a frame that is not later than the one before, more than 40
+word pieces, a script whose frame is not two frames or more behind a delegate (since the 151666 before), a
+delegate outside its class. `saplex.datagen.shards` writes and reads `<id>.script.npy` for a record that has
+`script`; another record has none. A trainer reads a position where it stands: before the frame `frame` the row
+of the token alone, no audio, no target; the frame still reads `fed[frame - 1]`.
 
 ## Text generation
 
@@ -369,8 +393,8 @@ every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<r
 label as `user_voice` and the row of its source as `rights_id`. The sets lie on the private data volume,
 `user-side/records/<set>/` (`saplex.cloud.user_side.RECORDS`; a trainer names them as `/data/user-side/records/<set>`),
 never on the volume of the runs; the talker's `prepare` refuses a set there (decision 0085).
-`clean` copies sets of single turns to `<set>-train` without the records whose clip an M7-B4 build holds in its
-split `dev` (`held_records`, `saplex.datagen.shards.without`).
+`clean` copies sets of `real` to `<set>-train` without the records that may speak a clip an M7-B4 build holds outside
+`train`: a single turn of such a clip, a dialogue of its speaker (`held_records`, `saplex.datagen.shards.without`).
 
 Builds are in parts that are written when done (`saplex.cloud.user_side.part`: the shard, read back, then its
 numbers; the leak check `saplex.datagen.heldout.check` sees every user voice first) and that a restart skips.

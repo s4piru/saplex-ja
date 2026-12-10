@@ -1,11 +1,11 @@
-"""Wire protocol v1 between the browser and the relay (docs/spec/07-serving.md, section "Wire protocol v1")."""
+"""Wire protocol v2 between the browser and the relay (docs/spec/07-serving.md, section "Wire protocol v2")."""
 
 import json
 import struct
 
 import numpy as np
 
-VERSION = 1
+VERSION = 2  # 2: `hello` carries the visitor's choice of the head (`head`)
 MIC, AGENT = 1, 2  # kind of an audio packet: uplink, downlink
 SAMPLE_RATE = 24_000  # Hz, mono
 MIC_SAMPLES = 480  # samples of every uplink packet: 20 ms
@@ -35,7 +35,8 @@ def pack_control(type: str, **fields) -> str:
 
 
 def unpack_control(text: str) -> dict:
-    """Return the control message of a client, `hello{v, ticket}` or `end`, or raise ValueError if it is neither.
+    """Return the control message of a client, `hello{v, ticket, head}` or `end`, or raise ValueError if it is neither.
+    A `hello` of another version, an old client's, is neither.
 
     The error never quotes the message: it may hold a ticket.
     """
@@ -49,11 +50,12 @@ def unpack_control(text: str) -> dict:
         return message
     if (
         isinstance(message, dict)
-        and message.keys() == {"type", "v", "ticket"}
+        and message.keys() == {"type", "v", "ticket", "head"}
         and message["type"] == "hello"
         and type(message["v"]) is int
         and message["v"] == VERSION
         and isinstance(message["ticket"], str)
+        and type(message["head"]) is bool
     ):
         return message
-    raise ValueError("neither hello{v, ticket} of this version nor end")
+    raise ValueError("neither hello{v, ticket, head} of this version nor end")

@@ -125,13 +125,13 @@ def test_a_reply_is_right_when_it_has_one_spelling_of_the_fact_in_any_width():
     assert not sets.right("りんごは八個です。", ["七個", "7個"]) and not sets.right("", ["七個"])
 
 
-def test_a_sealed_set_is_read_at_the_gates_3_and_4_alone(tmp_path, used):
+def test_a_sealed_set_is_read_at_gate_4_alone(tmp_path, used):
     sealed = stored(tmp_path / "sealed", "facts", [item("a", ["x"], 0)], "sealed")
-    for gate in (0, 1, 2):
-        with pytest.raises(PermissionError, match=r"sealed.*gates \(3, 4\) alone"):
+    for gate in (0, 1, 2, 3):
+        with pytest.raises(PermissionError, match=r"sealed.*gate 4 alone"):
             native.read(sealed, gate)
-    assert native.read(sealed, 3)["split"] == native.read(sealed, 4, "M7-A7/run")["split"] == "sealed"
-    assert [json.loads(line)["gate"] for line in used.read_text(encoding="utf-8").splitlines()] == [3, 4]  # on record
+    assert native.read(sealed, 4, "M7-A7/run")["split"] == "sealed"
+    assert [json.loads(line)["gate"] for line in used.read_text(encoding="utf-8").splitlines()] == [4]  # on record
     assert native.read(stored(tmp_path / "dev", "cer", [item("a", ["x"], 0) | {"checks": []}]), 0)["kind"] == "cer"
     with pytest.raises(ValueError, match="kind e11"):
         native.read(stored(tmp_path / "other", "e11", [item("a", list("12345"), 0) | {"checks": []}]), 0)
@@ -184,7 +184,7 @@ def test_run_scores_the_reply_to_the_checked_clip_and_keeps_a_row_per_item(think
     with pytest.raises(PermissionError):  # before the thinker is loaded
         native.run(*args, [facts, sealed], 0, "役", 2)
     assert thinker["load"] == 1
-    assert native.run(*args, [sealed], 3, "役", 2)["sets"][0]["split"] == "sealed" and thinker["load"] == 2
+    assert native.run(*args, [sealed], 4, "役", 2)["sets"][0]["split"] == "sealed" and thinker["load"] == 2
     with pytest.raises(TimeoutError):
         native.run(out, lambda: None, time.time() - 1, "lock", [facts], 0, "役", 2)
 

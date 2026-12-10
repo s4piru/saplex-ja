@@ -1,0 +1,9 @@
+[
+ {"set": "facts-common-voice-dev", "count": 20, "how": {"head": false}, "native": "/runs/M7-A7/20261209T070833Z/result.json"},
+ {"set": "facts-common-voice-dev", "count": 20, "how": {}, "native": "/runs/M7-A7/20261209T070833Z/result.json"},
+ {"set": "facts-common-voice-dev", "count": 20, "how": {"delegate": 3.0}, "native": "/runs/M7-A7/20261209T070833Z/result.json"},
+ {"set": "facts-common-voice-dev", "count": 20, "how": {"delegate": -3.0}, "native": "/runs/M7-A7/20261209T070833Z/result.json"},
+ {"set": "facts-common-voice-dev", "count": 20, "how": {"net": true}, "native": "/runs/M7-A7/20261209T070833Z/result.json"},
+ {"set": "facts-dev-voices", "count": 12, "how": {"head": false}, "native": "/runs/M7-A7/20261209T070833Z/result.json"},
+ {"set": "facts-dev-voices", "count": 12, "how": {}, "native": "/runs/M7-A7/20261209T070833Z/result.json"}
+]

@@ -178,12 +178,12 @@ def test_a_plan_reads_everything_before_the_engine_is_opened_and_a_sealed_set_at
     with pytest.raises(PermissionError, match="sealed"):
         plan.main(engine, [], [{"set": name}], tmp_path / "M7-A2" / "run")
     with pytest.raises(FileNotFoundError, match="no set 'e11-other'"):
-        plan.main(engine, [], [{"set": name}, {"set": "e11-other"}], tmp_path / "M7-A2" / "run", gate=3)
+        plan.main(engine, [], [{"set": name}, {"set": "e11-other"}], tmp_path / "M7-A2" / "run", gate=4)
     assert engine.calls == []
-    plan.main(engine, [], [{"set": name}], tmp_path / "M7-C4" / "20261220T000000Z", gate=3)
+    plan.main(engine, [], [{"set": name}], tmp_path / "M7-D5" / "20261220T000000Z", gate=4)
     rows = [json.loads(line) for line in used.read_text(encoding="utf-8").splitlines()]
     assert [(one["gate"], one["run"]) for one in rows] == [
-        (3, "M7-C4/20261220T000000Z")
+        (4, "M7-D5/20261220T000000Z")
     ]  # a plan that did not start used nothing
     assert engine.calls == ["open", "start", "close"]  # no run names a setting: the engine is not tuned
 

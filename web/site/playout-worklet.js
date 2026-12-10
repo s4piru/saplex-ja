@@ -1,4 +1,4 @@
-/** The loudspeaker of the page: an AudioWorklet that plays the agent packets of wire protocol v1
+/** The loudspeaker of the page: an AudioWorklet that plays the agent packets of wire protocol v2
  * (docs/spec/07-serving.md), which the page hands over as Int16Arrays of PCM at 24 kHz.
  *
  * Between 60 and 240 ms of audio wait to be played. Playback starts 60 ms after a packet finds the queue empty,
