@@ -372,7 +372,9 @@ turn that speaks over a reply (4a) and a monologue (4b) have none. `compose` pau
 in its middle, with the room of the clip (`timeline.room`: what the clip holds before and behind its speech, 0.16
 s, two steps of the aligner's grid, away from its first and last word; with less than 0.2 s of that, the middle
 half of the silence; played forth and back; never digital silence), and the event `pause` of the turn has its
-frames. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
+frames. A place whose fill would be that middle half is kept only if it is a silence against the clip's speech
+(`user_side.hushed`, 20 dB under its loud steps; `records.quiet_fill`): a pause is never a loop of the clip's own
+sound. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
 of their own (`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word
 times and the corpus's punctuation). `words` aligns every window of the stored parts once and keeps the words on
 the private data volume (`/data/jchat/words/<split>/<part>.json`: for each window in its order, [word, start, end]

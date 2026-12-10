@@ -75,15 +75,24 @@ def room_tone(samples, rng, low, high) -> tuple[np.ndarray, float]:
     return (tone * 10.0 ** (level / 20.0)).astype(np.float32), float(level)
 
 
-def room(pcm, speech, silence, samples) -> np.ndarray:
-    """`samples` samples of the room of the clip `pcm`: what it holds before and behind its speech (`speech`, the
-    first and the last sample by the aligner), AWAY s from it, or with less than ROOM s of that the middle half of
-    its `silence`, played forth and back as often as needed (no jump where it turns)."""
+def played(pcm, speech, silence) -> tuple[np.ndarray, tuple[int, int] | None]:
+    """The room of the clip `pcm` that `room` plays into a pause in its `silence` (first and last sample): what
+    it holds before and behind its speech (`speech`, the first and the last sample by the aligner), AWAY s from
+    it, or with less than ROOM s of that the middle half of `silence`, whose first and last sample follow (else
+    None)."""
     away = round(AWAY * RATE)
     quiet = np.concatenate([pcm[: max(0, speech[0] - away)], pcm[speech[1] + away :]])
-    if len(quiet) < ROOM * RATE:
-        first, last = silence
-        quiet = pcm[(3 * first + last) // 4 : (first + 3 * last) // 4]
+    if len(quiet) >= ROOM * RATE:
+        return quiet, None
+    first, last = silence
+    place = (3 * first + last) // 4, (first + 3 * last) // 4
+    return pcm[place[0] : place[1]], place
+
+
+def room(pcm, speech, silence, samples) -> np.ndarray:
+    """`samples` samples of the room of the clip `pcm` (`played`), played forth and back as often as needed (no
+    jump where it turns)."""
+    quiet = played(pcm, speech, silence)[0]
     return np.resize(np.concatenate([quiet, quiet[::-1]]), samples)
 
 
