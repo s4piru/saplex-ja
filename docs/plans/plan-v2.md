@@ -373,7 +373,7 @@ persona.
   rule, C2's 3b-4b use it; a mixed result goes to a Fable helper. The data builders are audited against every
   other requirement of spec 03 (each present with its measured share, or missing:
   `docs/reports/M7-spec03-audit.md`); nothing else is fixed before the owner is told.
-- **Money**: ceiling $150 (the owner, 2026-12-10; was $100, then $130): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
+- **Money**: ceiling $180 (decision 0128; the owner's $150 of 2026-12-10, was $100, then $130): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
 - **D2's Stage II**: a proposal in the C1 report, no run. No 720 s sequences (none of ours is that long; 3b would
