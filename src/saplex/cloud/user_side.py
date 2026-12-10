@@ -26,7 +26,7 @@ from saplex.cloud import records as real_records
 from saplex.datagen import augment, heldout, shards
 from saplex.datagen.quality import check_record
 from saplex.datagen.timeline import RATE, SAMPLES
-from saplex.datagen.user_side import kind, label, left_out, matched, refuse, reworked, spans, trailing
+from saplex.datagen.user_side import kind, label, left_out, matched, quiet_pauses, refuse, reworked, spans, trailing
 from saplex.text import charset
 from saplex.text.cer import cer, normalize
 from saplex.text.kana import numerals, to_kana
@@ -168,7 +168,7 @@ def processed(records, source, seed, cfg, unpack, pack, codes):
         user, agent = unpack(one["audio"])
         said = spans(one["meta"].events)
         seeded, echoed = number_of(seed, source, one["meta"].id), "echo" in one["meta"].gen
-        wave, chain = augment.process(user, said, seeded, cfg, echoed)
+        wave, chain = augment.process(user, said, seeded, cfg, echoed, quiet_pauses(one["meta"].events, user))
         first = slice(*said[0]) if said else slice(0)
         part.append((one, wave, agent, reworked(one["meta"], chain, source), (user[first], wave[first])))
         if len(part) == BATCH:
@@ -276,7 +276,8 @@ def real(
             return read(file) if rate == 1.0 else augment.speed(read(file), rate)
 
         def line(wave, events, rates=rates, number=drawn, name=name):
-            wave, chain = augment.process(wave, spans(events), number_of(number, name), table)
+            pauses = quiet_pauses(events, wave)  # of the channel before the chain
+            wave, chain = augment.process(wave, spans(events), number_of(number, name), table, pauses=pauses)
             return wave, [{"step": "speed", "rates": rates}] * (set(rates) != {1.0}) + chain
 
         rows = [  # a turn that ends on a word that continues the sentence ends as a trailing one
