@@ -14,7 +14,7 @@ long = [2.0, 4.0]
 long_prob = 0.05
 
 [thinking_pause]  # inside a user utterance that has a place for one
-prob = 0.20
+prob = 0.10  # the arms of M7-C1: synthetic pause turns about as many as real ones (decision 0130); main 0.20
 dur_s = [0.6, 2.5]
 
 [room_tone_dbfs]
