@@ -1,8 +1,4 @@
 [
- {"set": "e1-jchat-dev-v2", "how": {}, "count": 100},
- {"set": "e1-jchat-dev-v2-silence", "how": {}, "count": 100},
- {"set": "e11-dev-voices", "how": {}, "count": 40},
- {"set": "e11-dev-voices-silence", "how": {}, "count": 40},
- {"set": "e11-common-voice-dev", "how": {}, "count": 40},
- {"set": "e11-common-voice-dev-silence", "how": {}, "count": 40}
+ {"set": "e1-jchat-dev-v2", "how": {}, "count": 300},
+ {"set": "e1-jchat-dev-v2-silence", "how": {}, "count": 300}
 ]

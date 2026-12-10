@@ -196,5 +196,9 @@ The variant `silence` (task M7-C8, `make_variants.py::silence`, sets of dev alon
 `silence` of the training chain, by the chain's own functions (`augment.silenced` with `user_side.spans` and
 `quiet_pauses`): digital silence outside the speech and inside a quiet pause. Each item has `silenced`; an item whose
 pause sounds, for which the chain has no such step, is a plain copy marked false, so the set pairs item by item with
-the plain one. A turn of `e11` has no pause, so its variant only silences outside the turn. `make_variants.py::split`
-counts the rows of a run that read the variant for the silenced items and for the plain copies, apart.
+the plain one; the item's clips are silenced all or none. A clip of `e11` has no pause and is all speech, so its variant
+is the plain clip but for a fade of 5 ms at either end: it measures nothing, and `configs/eval/c8_silence.json` runs
+the E1 set and its variant alone, 300 items each (E11 variants written before stay on the volumes).
+`make_variants.py::split`, given the variant's folder, counts the rows of the plain run and of the variant's run of
+such a plan, each for the items the variant silenced and for its plain copies: the paired readout is `silenced` of the
+variant's run against `silenced` of the plain run, the same items.

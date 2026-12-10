@@ -9,10 +9,10 @@ One CPU job. It prints the items of every variant set it wrote, and its seconds.
     SAPLEX_TASK=M7-C8 modal run --detach scripts/make_variants.py::silence
     SAPLEX_TASK=M7-C8 modal run scripts/make_variants.py::split --run <task>/<run id> --folder <set folder>
 
-`silence` writes the variant `silence` (the step of the training chain, M7-C8) of the sets of dev that the check of
-decision 0140 reads: the E1 set and the two E11 sets of the timing check of C1. `split` reads the rows of a run of the
-plan that read such a variant (`configs/eval/c8_silence.json` runs each set and its variant) and counts them for
-the silenced items and for the plain copies, apart.
+`silence` writes the variant `silence` (the step of the training chain, M7-C8) of the set of dev that the check of
+decision 0140 reads: the E1 set of the timing check of C1. `split`, given the variant's folder, counts the rows of a
+run of the plan `configs/eval/c8_silence.json` (the set and its variant) for the items the variant silenced and for
+its plain copies, apart, in the plain run and in the variant's run: read `silenced` of the one against the other.
 """
 
 import json
@@ -29,7 +29,6 @@ ROOT = Path(__file__).resolve().parents[1]
 TASK = os.environ.get("SAPLEX_TASK", "M7-A1")
 CORES, GIB = 4, 16
 GROUPS = ("dev-voices", "sealed-voices", "ojt-dev", "ojt-sealed")
-SETS = f"{volume.RUNS_MOUNT}/M7-A1/sets"  # the synthetic sets, whatever the task of the run
 SYNTHETIC = [f"{kind}-{group}" for kind in ("e11", "facts") for group in GROUPS]
 REAL = [f"{kind}-common-voice-{split}" for kind in ("e11", "facts") for split in ("dev", "sealed")]
 
@@ -57,7 +56,7 @@ def make(folders: list, names: list) -> dict:
 
 @app.local_entrypoint()
 def main():
-    folders = [f"{SETS}/{name}" for name in SYNTHETIC]
+    folders = [f"{volume.RUNS_MOUNT}/{TASK}/sets/{name}" for name in SYNTHETIC]
     folders += [f"{commonvoice.MOUNT}/sets/{name}" for name in REAL]
     result = make.remote(folders, list(variants.DEFAULT))
     prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
@@ -69,8 +68,7 @@ def main():
 
 @app.local_entrypoint()
 def silence():
-    folders = [f"{commonvoice.MOUNT}/sets/{name}" for name in ("e1-jchat-dev-v2", "e11-common-voice-dev")]
-    result = make.remote([*folders, f"{SETS}/e11-dev-voices"], ["silence"])
+    result = make.remote([f"{commonvoice.MOUNT}/sets/e1-jchat-dev-v2"], ["silence"])
     prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
     print(f"{result['seconds']:.0f} s, ${result['seconds'] * japanese.price(prices, CORES, GIB):.2f} at list price")
     print(json.dumps(result["sets"], indent=1))
@@ -79,8 +77,8 @@ def silence():
 @app.function(cpu=CORES, memory=1024 * GIB, volumes={volume.RUNS_MOUNT: runs, commonvoice.MOUNT: data})
 def count(run: str, folder: str) -> dict:
     index = json.loads(Path(folder, "index.json").read_text(encoding="utf-8"))
-    rows = json.loads(Path(volume.RUNS_MOUNT, run, "result.json").read_text(encoding="utf-8"))["runs"]
-    return {one["name"]: variants.split(one["rows"], index) for one in rows if one["name"] == index["name"]}
+    result = json.loads(Path(volume.RUNS_MOUNT, run, "result.json").read_text(encoding="utf-8"))
+    return variants.split(result["runs"], index)
 
 
 @app.local_entrypoint()
