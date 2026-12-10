@@ -63,7 +63,7 @@ def jchat_root(tmp_path, monkeypatch):
     monkeypatch.setattr(user_side, "WORDS", str(tmp_path / "words"))
     part = tmp_path / "jchat" / "windows" / "podcast-00002"
     monkeypatch.setattr(jchat, "ROOT", str(tmp_path / "jchat"))
-    monkeypatch.setattr(jchat, "parts", lambda root, names: [part] if names == ["podcast-00002"] else [])
+    monkeypatch.setattr(jchat, "parts", lambda root, names=None: [part] if names in (None, ["podcast-00002"]) else [])
     monkeypatch.setattr(jchat, "talks", lambda one: (TEXTS, ["x/0", "x/0", "x/1"]))
     monkeypatch.setattr(jchat, "stored", lambda one: [(0, 160000), (160000, 240000), (240000, 320000)])
     monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings: MANIFEST)
@@ -175,7 +175,7 @@ def test_floor_keeps_no_turn_with_another_voices_diarizer_turn_inside(jchat_root
     assert result["counts"]["turns not one speaker"] == 1
 
 
-def test_floor_passes_over_a_dialogue_id_that_two_parts_of_the_run_have(jchat_root, monkeypatch):
+def test_floor_passes_over_a_dialogue_id_that_two_parts_of_the_split_have(jchat_root, monkeypatch):
     from saplex.cloud import jchat
 
     names = ["podcast-00002", "youtube-00002"]
@@ -184,11 +184,11 @@ def test_floor_passes_over_a_dialogue_id_that_two_parts_of_the_run_have(jchat_ro
     (parts[1] / "meta.json").write_text((parts[0] / "meta.json").read_text(encoding="utf-8"), encoding="utf-8")
     words = jchat_root / "words" / "train"
     (words / "youtube-00002.json").write_text((words / "podcast-00002.json").read_text(encoding="utf-8"))
-    monkeypatch.setattr(jchat, "parts", lambda root, names: parts)
-    result = user_side.floor_job.local("new", 1e12, "train", names, ["うん"])
+    monkeypatch.setattr(jchat, "parts", lambda root, names=None: parts if names is None else [parts[0]])
+    result = user_side.floor_job.local("new", 1e12, "train", names[:1], ["うん"])  # the other part: another run
     assert json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8")) == []
     assert json.loads((jchat_root / "user-side" / "new" / "backchannels.json").read_text(encoding="utf-8")) == {}
-    assert (result["counts"]["cuts in two parts"], result["counts"]["cuts eligible"]) == (4, 0)  # c1 and c2, twice
+    assert (result["counts"]["cuts in two parts"], result["counts"]["cuts eligible"]) == (2, 0)  # c1 and c2
 
 
 def test_floor_dev_keeps_every_acknowledgement_of_the_dev_parts_once(jchat_root):
@@ -221,7 +221,7 @@ def test_the_ruler_of_a_dev_run_reads_the_audio_of_the_dev_part(jchat_root, monk
 
 
 def test_the_pilot_cuts_on_the_cpu_and_keeps_no_wave(jchat_root):
-    (cut,) = user_side.floor_cut_job.starmap([("train", "podcast-00002", ["うん"], ["podcast-00002"], False)])
+    (cut,) = user_side.floor_cut_job.starmap([("train", "podcast-00002", ["うん"], False)])
     assert cut["dialogues"] == cut["nods"] == [] and cut["counts"]["turns drawn"] == 4
     assert (cut["counts"]["turns, floor"], cut["counts"]["turns, quiet"]) == (3, 1)  # B's are under 1.5 s
 
@@ -244,7 +244,7 @@ def test_floor_passes_the_stored_parts_and_the_users_items_or_cuts_alone(monkeyp
     cutter = SimpleNamespace(starmap=lambda calls: asked.extend(calls) or counted * len(calls))
     monkeypatch.setattr(user_side, "floor_cut_job", cutter)
     user_side.floor.info.raw_f(names="youtube-00996", cut_only=True)
-    assert asked == [("train", "youtube-00996", items, ["youtube-00996"], False)]
+    assert asked == [("train", "youtube-00996", items, False)]
     assert json.loads(capsys.readouterr().out) == {"parts": 1, "turns drawn": 7, "windows": 3} | {
         "turns drawn per part": [7]
     }

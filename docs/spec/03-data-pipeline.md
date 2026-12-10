@@ -347,7 +347,7 @@ nearest to an episode, as the cap per source of plan v2's C2; the job reports ho
 give how many turns, without a name; `--part-range <first>:<end>` takes those training parts in order. `floor`
 (decision 0131) cuts the turns of one voice instead, where the floor passes, on the CPU from the same stored words
 (`floor_cut_job`, a part each; `--cut-only` returns its counts alone, a pilot): of every dialogue of a part that no
-held-out part and no other part of the run has (the same ids are in both subsets), with a voice of two diarizer
+held-out part and no other part of the split has (the same ids are in both subsets), with a voice of two diarizer
 turns of 1.5 s or more, a word's voice is the diarizer turn that holds its middle (`speakers_of`); a run of one
 voice goes on through fillers, pauses up to 2.5 s and the voice's next sentence, and breaks where the voice changes
 or is None, at a longer silence or at one of 0.3 s or more that is not quiet; it is a turn of 1.5 to 12 s (longer

@@ -910,18 +910,18 @@ def apart(spans, away) -> list:
     max_containers=CUTTERS,
     **(PRIVATE | {"cpu": (4, 4), "memory": 1024 * 16, "timeout": 3600}),
 )
-def floor_cut_job(split: str, name: str, items: list, names: list, keep: bool = True) -> dict:
+def floor_cut_job(split: str, name: str, items: list, keep: bool = True) -> dict:
     """The dialogues of one voice of the J-CHAT part `name` of `split` for `floor` (decision 0131), on the CPU, from
     its stored words (`words_job`) and the manifest of its archive read again in memory (its diarizer turns, whose
     labels become `rules.talker`). A dialogue of the corpus whose id a held-out part has, or another part of
-    `names` (the parts of the run: the same ids are in both subsets), is passed over (the counts are kept); in the
-    others with a voice of FLOOR_SIZES[0] diarizer turns of SECONDS[0] or more, the turns of one voice where the
-    passes (`rules.floor_turns`: from a sentence's start to a sentence with a proof, "floor" or "quiet") that no
-    diarizer turn of another voice overlaps (`jchat.alone`); `rules.taken` draws one voice of each dialogue,
-    FLOOR_SIZES turns, DRAWN x SHOW_TURNS in the part (a part has one show), in its order. A turn's text is the
-    corpus's with its punctuation (`rules.excerpt`). The acknowledgements of the user items `items`
-    (`rules.acknowledgements`) outside the turns, each with an entry of the ruler (`ruler_job`): the
-    part's folder below the J-CHAT root, its stretch, the voice's other speech, the other speaker's, and a control
+    `split` (the same ids are in both subsets; a run of a part of them is as another), is passed over (the counts
+    are kept); in the others with a voice of FLOOR_SIZES[0] diarizer turns of SECONDS[0] or more, the turns of one
+    voice where the floor passes (`rules.floor_turns`: from a sentence's start to a sentence with a proof, "floor"
+    or "quiet") that no diarizer turn of another voice overlaps (`jchat.alone`); `rules.taken` draws one voice of
+    each dialogue, FLOOR_SIZES turns, DRAWN x SHOW_TURNS in the part (a part has one show), in its order. A turn's
+    text is the corpus's with its punctuation (`rules.excerpt`). The acknowledgements of the user items `items`
+    (`rules.acknowledgements`) outside the turns, each with an entry of the ruler (`ruler_job`): the part's folder
+    below the J-CHAT root, its stretch, the voice's other speech, the other speaker's, and a control
     word of the voice. With `split` "dev", every acknowledgement and no turn. Returns the drawn dialogues (voice,
     turns of (wave, text, proof)), the acknowledgements (voice, item, wave, entry) and counts; without `keep`, the
     counts alone."""
@@ -930,12 +930,15 @@ def floor_cut_job(split: str, name: str, items: list, names: list, keep: bool = 
     from saplex.cloud import jchat
 
     root, rate, counts = Path(jchat.ROOT), encode.RATE, Counter()
-    run = jchat.parts(root, names) if split == "train" else [root / "heldout" / "dev" / one for one in names]
-    metas = {one.name: json.loads((one / "meta.json").read_text(encoding="utf-8")) for one in run}
-    part, meta = next(one for one in run if one.name == name), metas[name]
+    if split == "train":  # `jchat.parts` refuses a held-out part
+        part, every = jchat.parts(root, [name])[0], jchat.parts(root)
+    else:
+        part, every = root / "heldout" / "dev" / name, [one.parent for one in root.glob("heldout/dev/*/meta.json")]
+    metas = {one.name: json.loads((one / "meta.json").read_text(encoding="utf-8")) for one in every}
+    meta = metas[name]
     stored = json.loads(Path(WORDS, split, f"{name}.json").read_text(encoding="utf-8"))["windows"]
     texts, spans, cuts, starts = jchat.talks(part)[0], jchat.stored(part), meta["cuts"], meta["starts"]
-    twice = Counter(cut for one in metas.values() for cut in set(one["cuts"]))  # the parts of the run with each id
+    twice = Counter(cut for one in metas.values() for cut in set(one["cuts"]))  # the parts of the split with each id
     held = set()
     if split == "train":
         held = {cut for one in root.glob("heldout/*/*/meta.json") for cut in json.loads(one.read_text("utf-8"))["cuts"]}
@@ -1067,7 +1070,7 @@ def floor_job(run_id: str, deadline: float, split: str, names: list, items: list
         replay.write_wav(out / kept["file"], augment.levelled(clip, builds.LEVEL))
         listed.append(kept)
 
-    for name, result in zip(names, floor_cut_job.starmap([(split, one, items, names) for one in names]), strict=True):
+    for name, result in zip(names, floor_cut_job.starmap([(split, one, items) for one in names]), strict=True):
         volume.check_deadline(deadline)
         counts.update(result["counts"])
         queue, kept_voices, room = list(result["dialogues"]), set(), rules.SHOW_TURNS
@@ -1474,7 +1477,7 @@ def floor(split: str = "train", names: str = "", cut_only: bool = False, gpu: st
     items = list(json.loads((CONFIGS / "backchannels.json").read_text(encoding="utf-8"))["u"])
     if cut_only:
         counts, drawn = Counter(), []
-        for result in floor_cut_job.starmap([(split, one, items, parted, False) for one in parted]):
+        for result in floor_cut_job.starmap([(split, one, items, False) for one in parted]):
             counts.update(result["counts"])
             drawn.append(result["counts"].get("turns drawn", 0))
         summed = {"parts": len(parted)} | dict(sorted(counts.items())) | {"turns drawn per part": sorted(drawn)}
