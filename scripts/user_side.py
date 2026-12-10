@@ -465,6 +465,79 @@ def clean_job(sets: list, uses: str) -> dict:
     return found
 
 
+def scanned(asked) -> dict:
+    """What the training records of the dialogues in a folder have of pauses of the user (`asked`: the folder,
+    `every`, `decoded`): `turns` of the user and `pauses`, the frames of each pause they have and whether the
+    agent's target holds through it (`rules.held`); `quiet`, for every turn of a record with audio, the frames of
+    its longest silence (`rules.silences`, on the user's channel of `audio.flac`); `places`, by the id of a
+    record, the frames where a pause may be put into a turn (`rules.places`); and `onsets`, for every `every`-th
+    record with audio, how many frames the user's sounds start behind the frame the record names for them
+    (`rules.onsets`), by kind of sound, in the audio at 24 kHz and in the 16 kHz audio the streaming ear is given
+    (`duplex_data.user_wave`), and for the first `decoded` of those records in the audio that the codec makes of
+    the record's codes of the user."""
+    import numpy as np
+    import soundfile
+    import torch
+
+    from saplex.train import duplex_data, thinker_data
+
+    folder, every, decoded = asked
+    torch.set_num_threads(1)
+    pad, mimi = Spec.from_first_id().pad, None
+    found = {"records": 0, "turns": 0, "pauses": [], "quiet": [], "places": {}}
+    found["onsets"] = {"audio": [], "wave": [], "codes": []}
+    for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar")):
+        for one in shards.read_shard(shard):
+            meta = one["meta"]
+            if meta.split != "train":
+                continue
+            events, label, fed = meta.events, one["label"].tolist(), one["fed"].tolist()
+            found["records"] += 1
+            found["turns"] += sum(event["type"] == "user_turn" for event in events)
+            found["pauses"] += rules.held(events, label, pad)
+            if not one["audio"]:
+                continue
+            user = soundfile.read(io.BytesIO(one["audio"]), dtype="float32", always_2d=True)[0][:, 0]
+            levels = rules.levels(user)
+            found["places"][meta.id] = rules.places(levels, events, label, fed, pad)
+            turns = [event for event in events if event["type"] == "user_turn"]
+            found["quiet"] += [max((b - a for a, b in rules.silences(levels, turn)), default=0) for turn in turns]
+            if len(found["places"]) % every == 1 or every == 1:
+                found["onsets"]["audio"] += rules.onsets(levels, events)
+                heard = rules.levels(duplex_data.user_wave(one), thinker_data.STEP)
+                found["onsets"]["wave"] += rules.onsets(heard, events)
+                if decoded:
+                    from moshi.models import loaders
+
+                    decoded -= 1
+                    mimi = mimi or loaders.get_mimi(str(volume.snapshot(encode.REPO) / encode.FILE), device="cpu")
+                    mimi.set_num_codebooks(encode.CODEBOOKS)
+                    with torch.no_grad():
+                        codes = torch.from_numpy(np.ascontiguousarray(one["user_codes"].T)).long()[None]
+                        made = mimi.decode(codes)[0, 0].numpy()
+                    found["onsets"]["codes"] += rules.onsets(rules.levels(made), events)
+    return found
+
+
+@app.function(image=codec, **(PRIVATE | {"cpu": (16, 16), "memory": 1024 * 64, "timeout": 5400}))
+def places_job(run_id: str, folders: list, every: int, decoded: int) -> dict:
+    """`scanned` for each of `folders`, in processes side by side; `places.json` of the run has the places of
+    every folder (for `scripts/train_thinker.py::train --pauses`), `survey.json` the rest, which it returns."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    out.mkdir(parents=True, exist_ok=True)
+    with ProcessPoolExecutor(16) as pool:
+        found = dict(zip(folders, pool.map(scanned, [(folder, every, decoded) for folder in folders]), strict=True))
+    places = {folder: one.pop("places") for folder, one in found.items()}
+    (out / "places.json").write_text(json.dumps(places), encoding="utf-8")
+    for folder, one in found.items():
+        one["placed"] = [len(at) for at in places[folder].values()]  # the turns with a place, record by record
+    (out / "survey.json").write_text(json.dumps(found), encoding="utf-8")
+    runs.commit()
+    return found
+
+
 def begin() -> str:
     """The id of a new run. The task is named: a run is billed to it and lies below its folder."""
     if TASK == "M1-03":
@@ -677,3 +750,37 @@ def audio(folders: str = "", manifest: str = "", every: int = 10):
 def clean(sets: str, uses: str):
     """`sets`: `<set>=<reply run>,...`, sets of `real` and the runs of their replies."""
     print(json.dumps(clean_job.remote([one.split("=") for one in sets.split(",")], uses), indent=1))
+
+
+@app.local_entrypoint()
+def places(manifest: str, stages: str = "3b,4a,4b", every: int = 20, decoded: int = 2):
+    """The pauses of the user in the records of the stages `stages` of `manifest`, and the places where one may be
+    put (`places_job`): by stage and by pool of the user side, the turns of the user, those with a pause that the
+    builder made (and with one of 0.4 to 1.5 s), those through which the agent's target does not hold, those
+    whose longest silence is 0.4 to 1.5 s and longer, and those with a place; and how many frames the user's
+    sounds start behind the frame their record names, by kind of sound."""
+    from collections import Counter
+
+    named = json.loads(Path(manifest).read_text(encoding="utf-8"))["stages"]
+    data = {stage: named[stage]["data"].split(",") for stage in stages.split(",")}
+    run_id = begin()
+    found = places_job.spawn(
+        run_id, sorted({folder for folders in data.values() for folder in folders}), every, decoded
+    ).get()
+    pool = lambda folder: "real" if folder.startswith("/") else "processed" if folder.startswith("M7-A3/") else "plain"  # noqa: E731
+    for stage, folders in data.items():
+        for name in ("plain", "processed", "real"):
+            mine = [found[folder] for folder in folders if pool(folder) == name]  # a folder as often as it is read
+            pauses = [pause for one in mine for pause in one["pauses"]]
+            short = sum(5 <= frames <= 18 for frames, _ in pauses)  # of 80 ms
+            counts = {"records": sum(one["records"] for one in mine), "turns": sum(one["turns"] for one in mine)}
+            counts |= {"paused": len(pauses), "0.4-1.5 s": short, "not held": sum(not held for _, held in pauses)}
+            quiet = [frames for one in mine for frames in one["quiet"]]
+            counts |= {"silence 0.4-1.5 s": sum(5 <= frames <= 18 for frames in quiet)}
+            counts |= {"silence longer": sum(frames > 18 for frames in quiet)}
+            counts |= {"with a place": sum(sum(one["placed"]) for one in mine)}
+            print(stage, name, json.dumps(counts))
+    for kind in ("audio", "wave", "codes"):
+        rows = Counter((sound, offset) for one in found.values() for sound, offset in one["onsets"][kind])
+        print(kind, sorted(rows.items(), key=str))
+    print(f"run {run_id}")

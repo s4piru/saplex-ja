@@ -89,20 +89,35 @@ def quiet_outside(record) -> dict:
 QUIET = 13  # frames behind the end of a sound of the user that may still hold its tail: not repeated in a long gap
 
 
-def long_gaps(record, spec, share, seconds, rng) -> dict:
-    """The streams of a record in which the user leaves the agent waiting (plan v2, stage 3b): `fed`, `label`,
-    `user_codes` and, if the record has it, `wave`, with frames put into some of the gaps between the SS of a turn
-    of the agent and the user's next turn. A gap is made longer with the probability `share`, to a length drawn
-    from `seconds` (lowest, highest; a gap that is as long stays), in its middle: the agent is fed and gives PAD
-    there, and the user's channel is what it was in the frames before, codes and samples of the same frames
-    (STEP samples a frame), from QUIET frames behind the user's last sound on and as often as needed. A turn that
-    the user speaks over has no gap, nor has one that another turn of the agent follows before the user's next
-    turn (the user began before its SE). The codes at the joins are not those of one pass of the codec; `meta`
+def spliced(record, spec, cuts) -> dict:
+    """`fed`, `label`, `user_codes` and, if the record has it, `wave` of a record with frames put in: for each
+    `(at, again)` of `cuts`, before the frame `at`, a frame for each of the frames `again`, in which the agent is
+    fed and gives PAD and the user's channel is what it is in that frame of the record, codes and samples of the
+    same frames (STEP samples a frame). The codes at the joins are not those of one pass of the codec; `meta`
     keeps the frames of the record as it was."""
-    events = record["meta"].events
     made = {name: np.asarray(record[name]) for name in ("fed", "label", "user_codes")}
     if "wave" in record:
         made["wave"] = np.asarray(record["wave"]).reshape(-1, thinker_data.STEP)
+    for name, value in made.items():
+        parts, last = [], 0
+        for at, again in sorted(cuts, key=lambda cut: cut[0]):
+            block = value[again] if name in ("user_codes", "wave") else np.full(len(again), spec.pad, value.dtype)
+            parts, last = [*parts, value[last:at], block], at
+        made[name] = np.concatenate([*parts, value[last:]])
+    if "wave" in made:
+        made["wave"] = made["wave"].reshape(-1)
+    return made
+
+
+def gap_cuts(record, share, seconds, rng) -> list:
+    """The long gaps of a record in which the user leaves the agent waiting (plan v2, stage 3b), as cuts of
+    `spliced`: frames put into some of the gaps between the SS of a turn of the agent and the user's next turn. A
+    gap is made longer with the probability `share`, to a length drawn from `seconds` (lowest, highest; a gap that
+    is as long stays), in its middle, where the user's channel is what it was in the frames before, from QUIET
+    frames behind the user's last sound on and as often as needed. A turn that the user speaks over has no gap,
+    nor has one that another turn of the agent follows before the user's next turn (the user began before its
+    SE)."""
+    events, cuts = record["meta"].events, []
     heard = [event for event in events if event["type"] in SOUNDS]
     starts = [event["start_f"] for event in heard if event["type"] == "user_turn"]
     turns = sorted((event for event in events if event["type"] == "agent_turn"), key=lambda e: -e["ss_f"])
@@ -115,13 +130,34 @@ def long_gaps(record, spec, share, seconds, rng) -> dict:
         between = any(agent["se_f"] < other["se_f"] < after for other in turns)  # the agent speaks again first
         if not chosen or after <= agent["ss_f"] + 1 or more <= 0 or quiet >= at or between:
             continue
-        again = np.resize(np.arange(max(quiet, at - more), at), more)  # the frames that the user's channel repeats
-        for name, value in made.items():
-            block = value[again] if name in ("user_codes", "wave") else np.full(more, spec.pad, value.dtype)
-            made[name] = np.concatenate([value[:at], block, value[at:]])
-    if "wave" in made:
-        made["wave"] = made["wave"].reshape(-1)
-    return made
+        cuts.append((at, np.resize(np.arange(max(quiet, at - more), at), more)))  # the frames that are repeated
+    return cuts
+
+
+def long_gaps(record, spec, share, seconds, rng) -> dict:
+    """The streams of a record with its long gaps (`gap_cuts`, `spliced`)."""
+    return spliced(record, spec, gap_cuts(record, share, seconds, rng))
+
+
+def pause_cuts(record, share, seconds, rng) -> list:
+    """Pauses of the user inside a turn, which the agent holds through (the diagnosis of M7-C1), as cuts of
+    `spliced`: at each of the `places` of the record (frames between two words of a turn:
+    `saplex.datagen.user_side.places`), with the probability `share`, frames for a length drawn from `seconds`, in
+    which the user's channel is the room of the record: its longest stretch without a sound of the user, from
+    QUIET frames behind one to 2 frames before the next, as often as needed. None for a record without such a
+    stretch."""
+    heard = sorted((e["start_f"], e["end_f"]) for e in record["meta"].events if e["type"] in SOUNDS)
+    ends = [-QUIET, *(end for _, end in heard)]
+    starts = [*(start for start, _ in heard), len(record["fed"]) + 2]
+    first, last = max(
+        ((end + QUIET, start - 2) for end, start in zip(ends, starts, strict=True)), key=lambda x: x[1] - x[0]
+    )
+    cuts = []
+    for at in record["places"]:
+        chosen, length = rng.random() < share, round(rng.uniform(*seconds) / FRAME)
+        if chosen and last > first:
+            cuts.append((at, np.resize(np.arange(first, last), length)))
+    return cuts
 
 
 def audio_checked(record) -> None:

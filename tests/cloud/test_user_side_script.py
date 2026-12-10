@@ -139,3 +139,24 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
     assert made["pools"]["single"]["processed"]["folders"] == 2 and "real" not in made["pools"]["bargein"]
     assert "/data/user-side/records/r1" in made["stages"]["2"]["data"].split(",")
     assert made["stages"]["4b"]["data"].startswith(made["stages"]["4a"]["data"])
+
+
+def test_places_counts_the_pauses_and_the_places_by_stage_and_pool_and_the_onsets_by_sound(
+    tmp_path, monkeypatch, capsys
+):
+    one = {"records": 2, "turns": 5, "pauses": [[7, True], [30, False]], "quiet": [0, 6, 20, 3, 18], "placed": [1, 2]}
+    one["onsets"] = {"audio": [["user_turn", 0], ["barge_in", 1]], "wave": [["user_turn", 0]], "codes": []}
+    folders = ["M2-04/a", "M7-A3/p/000", "/data/user-side/records/r-3b"]
+    job = Job({folder: one for folder in folders})
+    monkeypatch.setattr(user_side, "TASK", "M7-C1")
+    monkeypatch.setattr(user_side, "places_job", job)
+    stages = {"3b": {"data": ",".join(folders)}, "4a": {"data": ",".join([*folders, "M2-04/a"])}}
+    (tmp_path / "mix.json").write_text(json.dumps({"stages": stages}), encoding="utf-8")
+    user_side.places.info.raw_f(manifest=str(tmp_path / "mix.json"), stages="3b,4a")
+    assert job.asked[0][1:] == (sorted(folders), 20, 2)  # every folder once, whatever reads it
+    lines = capsys.readouterr().out.splitlines()
+    counts = {"records": 2, "turns": 5, "paused": 2, "0.4-1.5 s": 1, "not held": 1}
+    counts |= {"silence 0.4-1.5 s": 2, "silence longer": 1, "with a place": 3}
+    assert lines[0] == "3b plain " + json.dumps(counts) and lines[1].startswith("3b processed ")
+    assert lines[3] == "4a plain " + json.dumps({key: 2 * value for key, value in counts.items()})  # read twice
+    assert lines[6] == "audio [(('barge_in', 1), 3), (('user_turn', 0), 3)]" and lines[-1].startswith("run 2026")

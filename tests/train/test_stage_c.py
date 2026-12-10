@@ -105,6 +105,10 @@ def test_the_entry_reads_the_table_with_its_flag_alone_and_a_fraction_scales_a_s
         key: value for key, value in found.items() if key not in ("ear", "hold", "anchor", "asked", "unseen", "ears")
     }
     assert loose["gaps"] == 0.1 and loose["steps"] == 375
+    # The pauses inside the user's turns: the share and the run of the places, in a stage of dialogues.
+    paused = asked(stage="4a", v2=True, fraction=0.25, pauses="M7-C1/20261210T060000Z:0.5")
+    assert paused["pauses"] == [0.5, "M7-C1/20261210T060000Z"] and paused["pause_s"] == [0.4, 1.5]
+    assert "pauses" not in late and "pause_s" not in late
     # The real conversations are read only when their folders are named.
     assert "basis" not in asked(stage="4b", v2=True) and "basis" not in asked(stage="4b")
     assert asked(stage="4b", v2=True, basis="/data/basis/records/r")["basis"] == [0.15, "/data/basis/records/r"]
@@ -112,6 +116,8 @@ def test_the_entry_reads_the_table_with_its_flag_alone_and_a_fraction_scales_a_s
         ({"stage": "2", "v2": True, "anchor": "M4-03/b", "asked": "q"}, "needs --anchor, --asked and --heard"),
         ({"stage": "2", "anchor": "M4-03/b"}, "are for --v2"),
         ({"stage": "3b", "unheld": True}, "are for --v2"),
+        ({"stage": "3b", "pauses": "M7-C1/r:0.5"}, "are for --v2"),
+        ({"stage": "2", "v2": True, "pauses": "M7-C1/r:0.5", **ears}, "--pauses is for the stages of dialogues"),
         ({"stage": "4b", "basis": "/data/basis/records/r"}, "are for --v2"),
     ):
         with pytest.raises(ValueError, match=message):
@@ -266,6 +272,60 @@ def test_a_turn_that_the_user_spoke_over_from_before_its_se_gets_no_gap_in_the_a
     events[2]["start_f"] = 42  # the same with the user from behind the SE on, as the records of M7-A4 have it
     again = duplex_data.long_gaps(one, SPEC, 1.0, (10.0, 10.0), np.random.default_rng(0))
     assert all(np.array_equal(again[name], made[name]) for name in made)
+
+
+def test_a_pause_inside_a_turn_of_the_user_is_the_room_of_the_record_and_the_agent_holds_through_it(
+    script, tmp_path, monkeypatch
+):
+    rng = np.random.default_rng(0)
+    events = [
+        {"type": "user_turn", "start_f": 5, "end_f": 30, "pause": []},
+        {"type": "agent_turn", "se_f": 33, "ss_f": 90},
+        {"type": "user_turn", "start_f": 95, "end_f": 130, "pause": []},
+        {"type": "agent_turn", "se_f": 133, "ss_f": 145},
+    ]
+    fed = [SPEC.pad] * 150
+    one = {"meta": SimpleNamespace(id="p", events=events), "fed": fed, "label": list(fed), "places": [12, 110]}
+    one |= {"user_codes": rng.integers(thinker.CARD, size=(150, 8)), "wave": rng.standard_normal(150 * STEP)}
+    cuts = duplex_data.pause_cuts(one, 1.0, (1.0, 1.0), np.random.default_rng(0))
+    # The room: the longest stretch without the user, from 13 frames behind a sound to 2 before the next (43 to 92).
+    assert [at for at, _ in cuts] == [12, 110] and all(np.array_equal(again, np.arange(43, 55)) for _, again in cuts)
+    made = duplex_data.spliced(one, SPEC, cuts)  # 1 s is 12 frames, put in before the frames 12 and 110
+    assert len(made["fed"]) == 174 and len(made["wave"]) == 174 * STEP
+    for first, at in ((12, 12), (122, 110)):
+        assert (made["label"][first : first + 12] == SPEC.pad).all() and (
+            made["fed"][first : first + 12] == SPEC.pad
+        ).all()
+        assert np.array_equal(made["user_codes"][first : first + 12], one["user_codes"][43:55])
+        assert np.array_equal(made["wave"].reshape(-1, STEP)[first : first + 12], one["wave"].reshape(-1, STEP)[43:55])
+        assert np.array_equal(made["user_codes"][first + 12 : first + 14], one["user_codes"][at : at + 2])
+    assert np.array_equal(made["user_codes"][24:122], one["user_codes"][12:110])  # between them: as it was
+    # The share and the length are drawn: no pause with a share of 0, 0.4 to 1.5 s with those seconds.
+    assert duplex_data.pause_cuts(one, 0.0, (1.0, 1.0), np.random.default_rng(0)) == []
+    sizes = {
+        len(again)
+        for seed in range(40)
+        for _, again in duplex_data.pause_cuts(one, 1.0, (0.4, 1.5), np.random.default_rng(seed))
+    }
+    assert min(sizes) >= 5 and max(sizes) <= 19 and len(sizes) > 8
+    # The trainer draws the pauses and the long gaps of a record with its id, the same whenever it is read.
+    settings = {"gaps": 1.0, "gap_s": [4.0, 4.0], "pauses": [1.0, "M7-C1/places"], "pause_s": [1.0, 1.0]}
+    both = script.gapped(one, settings)
+    alone = script.gapped(one, {key: settings[key] for key in ("pauses", "pause_s")})
+    assert len(alone["fed"]) == 174 and len(both["fed"]) == 174 + 50 - 4  # and the gap behind the first turn, to 4 s
+    assert np.array_equal(both["fed"], script.gapped(one, settings)["fed"]) and both["meta"] is one["meta"]
+    assert script.frames_of("3b", one, settings | {"frames": 2048}) == 220
+    assert script.frames_of("3b", one, settings | {"frames": 200}) == 200
+    # The records of a stage get their places from the run that found them, by folder and by id.
+    places = {"M2-04/a": {"p": [12, 110]}, "M2-04/b": {"p": []}}
+    tmp_path.joinpath("M7-C1/places").mkdir(parents=True)
+    tmp_path.joinpath("M7-C1/places/places.json").write_text(json.dumps(places), encoding="utf-8")
+    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(script, "dialogues", lambda folders, split: [{"meta": one["meta"], "folder": folders[0]}])
+    found = script.placed(["M2-04/a", "M2-04/b"], "M7-C1/places")
+    assert [(row["folder"], row["places"]) for row in found] == [("M2-04/a", [12, 110]), ("M2-04/b", [])]
+    with pytest.raises(KeyError):
+        script.placed(["M2-04/c"], "M7-C1/places")
 
 
 def test_the_longest_examples_of_a_stage_with_long_gaps_are_ranked_by_their_frames_with_the_gaps(script, sounds):  # noqa: F811
@@ -653,3 +713,33 @@ def test_the_facts_of_several_packs_are_measured_with_one_thinker_and_paired_wit
     assert next(row for row in alone["paired"]["all"] if row["outcome"] == "right")["diff"] == pytest.approx(2 / 6)
     with pytest.raises(ValueError, match="does not hold the trained parts of this thinker"):
         script.facts_job.local("h", 9.0, "M4-03/b,M7-C1/heard", "p", "")  # a pack of the other ear
+
+
+def test_the_survey_of_a_folder_has_the_pauses_the_places_and_the_onsets_of_its_training_records(
+    sounds,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    survey = pytest.importorskip("user_side")  # needs the extra `cloud`
+    one, other = voiced(0), voiced(1)
+    frames = len(one["fed"])
+    end = one["meta"].events[0]["end_f"] = frames - 3
+    one["fed"], one["label"] = (np.full(frames, survey.Spec.from_first_id().pad) for _ in range(2))  # the real ids
+    audio = np.full((frames, 1920), 1e-4, np.float32)
+    audio[2 : end + 1] = 0.1  # the user is heard a frame behind the start that the record names,
+    audio[5:8] = 1e-4  # with three quiet frames between two words
+    FLAC[one["audio"]] = (np.repeat(audio.reshape(-1, 1), 2, axis=1), 24000)
+    one["meta"].split, other["meta"].split = "train", "dev"  # the second is not a training record: not read
+    (tmp_path / "M2-04/a/shards").mkdir(parents=True)
+    (tmp_path / "M2-04/a/shards/000000.tar").touch()
+    monkeypatch.setattr(survey.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(survey.shards, "read_shard", lambda shard: iter([one, other]))
+    found = survey.scanned(("M2-04/a", 1, 0))
+    assert found == {
+        "records": 1,
+        "turns": 1,
+        "pauses": [],  # none that the builder made
+        "quiet": [3],
+        "places": {one["meta"].id: [6]},
+        "onsets": {"audio": [("user_turn", 1)], "wave": [("user_turn", 1)], "codes": []},
+    }

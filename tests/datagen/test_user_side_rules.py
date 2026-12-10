@@ -117,3 +117,44 @@ def test_stages_name_the_mix_of_every_kind_and_count_what_each_stage_reads(tmp_p
     file.write_text(json.dumps({"stages": made}), encoding="utf-8")
     assert user_side.stage_data(f"{file}:4b") == made["4b"]["data"]
     assert user_side.stage_data("M2-04/a,jchat:podcast-00001") == "M2-04/a,jchat:podcast-00001"
+
+
+def test_a_place_for_a_pause_is_a_silence_between_two_words_that_the_agent_holds_through():
+    import numpy as np
+
+    loud, low = np.full(SAMPLES, 0.1), np.full(SAMPLES, 0.001)
+    # Frames 2 to 13 are a turn: speech, three quiet frames (6 to 8), speech, one quiet frame (11), speech.
+    frames = [low, low, loud, loud, loud, loud, low, low, low, loud, loud, low, loud, loud, low, low]
+    levels = user_side.levels(np.concatenate(frames))
+    assert levels.shape == (16,) and levels[2] == pytest.approx(0.1) and levels[6] == pytest.approx(0.001)
+    events = [{"type": "user_turn", "start_f": 2, "end_f": 13, "pause": []}]
+    pad, label = 0, [0] * 16
+    assert user_side.places(levels, events, label, label, pad) == [7]  # a quiet frame of the turn on either side
+    assert user_side.silences(levels, events[0]) == [(6, 9), (11, 12)]
+    # A single quiet frame may lie inside a word; a turn with a pause of its own gets no second one.
+    short = [{"type": "user_turn", "start_f": 9, "end_f": 13, "pause": []}]
+    assert user_side.places(levels, short, label, label, pad) == []
+    assert user_side.places(levels, [events[0] | {"pause": [[6, 9]]}], label, label, pad) == []
+    # Not where the agent speaks (a backchannel in the silence), fed or given.
+    spoken = [0] * 8 + [5] + [0] * 7
+    assert user_side.places(levels, events, spoken, label, pad) == []
+    assert user_side.places(levels, events, label, spoken, pad) == []
+    # The pauses a record has, and whether the target holds through them.
+    paused = [events[0] | {"pause": [[6, 9]]}, {"type": "agent_turn", "se_f": 14, "ss_f": 15}]
+    assert user_side.held(paused, label, pad) == [(3, True)] and user_side.held(paused, spoken, pad) == [(3, False)]
+
+
+def test_onsets_are_the_frames_from_the_start_a_record_names_to_the_first_loud_frame():
+    import numpy as np
+
+    levels = np.full(60, 0.001)
+    levels[10:20], levels[31:40], levels[50:55] = 0.1, 0.1, 0.1
+    events = [
+        {"type": "user_turn", "start_f": 10, "end_f": 19},
+        {"type": "agent_turn", "se_f": 21, "ss_f": 45},
+        {"type": "barge_in", "user_f": 30, "cut_f": 38},
+        {"type": "user_turn", "start_f": 30, "end_f": 39},  # heard a frame late
+        {"type": "user_aizuchi", "start_f": 52, "end_f": 54},  # heard two frames early
+    ]
+    assert user_side.onsets(levels, events) == [("user_turn", 0), ("barge_in", 1), ("user_aizuchi", -2)]
+    assert user_side.onsets(np.full(60, 0.0), events[:1]) == [("user_turn", None)]

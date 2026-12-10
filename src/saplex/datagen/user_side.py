@@ -8,6 +8,8 @@ import random
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
+
 from saplex.datagen.timeline import SAMPLES
 from saplex.datagen.voices import DEV
 
@@ -127,3 +129,73 @@ def stage_data(data) -> str:
         return data
     file, stage = data.rsplit(":", 1)
     return json.loads(Path(file).read_text(encoding="utf-8"))["stages"][stage]["data"]
+
+
+PLACE = 3  # quiet frames in a row inside a turn of the user: a place between two words, where a pause may be put
+NEAR = 8  # frames around the start that a record names for a sound in which its first loud frame is looked for
+
+
+def levels(samples, size=SAMPLES) -> np.ndarray:
+    """The level (RMS) of each frame of `size` samples of a channel."""
+    whole = np.asarray(samples, np.float64)[: len(samples) // size * size].reshape(-1, size)
+    return np.sqrt((whole**2).mean(axis=1))
+
+
+def said(levels, start, end) -> float:
+    """A tenth of the level of the loud frames (the 90th percentile) between the frames `start` and `end`: what a
+    frame of speech is above, and a thirtieth of it what a silence between two words is below."""
+    return float(np.percentile(levels[start : end + 1], 90)) / 10
+
+
+def silences(levels, turn) -> list[tuple[int, int]]:
+    """The stretches of frames inside the turn `turn` of the user that are as quiet as a silence between two words
+    (a third of `said`), never its first or its last frame: the first frame of each and the one behind its last."""
+    start, end = turn["start_f"], turn["end_f"]
+    quiet = levels[start : end + 1] < said(levels, start, end) / 3
+    runs, first = [], None
+    for at, low in enumerate([*quiet[1:-1], False], start + 1):
+        if low and first is None:
+            first = at
+        elif not low and first is not None:
+            runs, first = [*runs, (first, at)], None
+    return runs
+
+
+def places(levels, events, label, fed, pad) -> list[int]:
+    """Where a pause may be put into the turns of the user in a record: for each `user_turn` without a pause of
+    its own, the middle of its longest silence (`silences`) of PLACE or more frames in and around which the agent
+    is fed and gives `pad`: the frame before which frames are put in, with a quiet frame of the turn on either
+    side."""
+    found = []
+    for turn in (event for event in events if event["type"] == "user_turn" and not event.get("pause")):
+        runs = [
+            (a, b)
+            for a, b in silences(levels, turn)
+            if b - a >= PLACE and {*label[a - 1 : b + 1], *fed[a - 1 : b + 1]} == {pad}
+        ]
+        if runs:
+            a, b = max(runs, key=lambda run: run[1] - run[0])
+            found.append((a + b) // 2)
+    return found
+
+
+def onsets(levels, events) -> list[tuple[str, int]]:
+    """For every sound of the user in a record (`user_turn`, `user_aizuchi`; `barge_in` for a turn that starts at
+    the `user_f` of a barge-in): its kind and the frames from the start that the record names to the first loud
+    frame of `levels` (`said`) within NEAR frames of it; None where there is none."""
+    over = {event["user_f"] for event in events if event["type"] == "barge_in"}
+    found = []
+    for event in (event for event in events if event["type"] in SOUNDS):
+        start = event["start_f"]
+        near = levels[max(0, start - NEAR) : start + NEAR + 1]
+        loud = (near >= said(levels, start, event["end_f"])) & (near > 0)
+        kind = "barge_in" if start in over else event["type"]
+        found.append((kind, int(np.argmax(loud)) - min(start, NEAR) if loud.any() else None))
+    return found
+
+
+def held(events, label, pad) -> list[tuple[int, bool]]:
+    """The pauses that the turns of the user in a record have: the frames of each, and whether the agent's target
+    is `pad` in all of them (the mouth holds through the pause)."""
+    pauses = [pause for event in events if event["type"] == "user_turn" for pause in event.get("pause", [])]
+    return [(b - a, set(label[a:b]) <= {pad}) for a, b in pauses]
