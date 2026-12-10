@@ -251,7 +251,7 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     assert made["gen"]["audio"] == "M7-A3/old"  # the folder that holds the replies, not the new run's
 
 
-def test_natural_keeps_a_jchat_turn_of_one_speaker_as_a_voice_of_its_own_and_no_clip_a_b4_build_holds(
+def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and_no_clip_a_b4_build_holds(
     tmp_path, monkeypatch
 ):
     import numpy as np
@@ -330,7 +330,7 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_as_a_voice_of_its_own_and_no_
     result = user_side.natural_job.local("new", 1e12, "train", ["f1", "f2", "f3"], 1, 10, 60)
     made = json.loads((root / "new" / "clips.json").read_text(encoding="utf-8"))
     assert [(row["source"], row["voice"], row["text"]) for row in made] == [
-        ("jchat", "jc-new-000000", "えっと駅まで行きました"),  # a voice of its own: single turns only
+        ("jchat", user_side.rules.talker("c1", "A"), "えっと駅まで行きました"),  # A of the dialogue c1
         ("common-voice", "cv-3", "あの、曇りです。"),
     ]
     assert made[0]["place"] == "filler" and result["counts"]["jchat, not one speaker"] == 1

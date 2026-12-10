@@ -101,10 +101,11 @@ def speakers(cut) -> list[tuple[float, float, str]]:
     ]
 
 
-def alone(turns, start, end) -> bool:
-    """Whether one speaker alone is heard from `start` to `end` s of a dialogue with the diarizer turns `turns`
-    (`speakers`): the turns that overlap that stretch have one label, and there is one."""
-    return len({label for first, last, label in turns if first < end and last > start}) == 1
+def alone(turns, start, end) -> str | None:
+    """The speaker heard alone from `start` to `end` s of a dialogue with the diarizer turns `turns` (`speakers`):
+    the one label of the turns that overlap that stretch; None if there are two or none."""
+    labels = {label for first, last, label in turns if first < end and last > start}
+    return labels.pop() if len(labels) == 1 else None
 
 
 def manifest(part, token, folder, listings) -> dict[str, list]:

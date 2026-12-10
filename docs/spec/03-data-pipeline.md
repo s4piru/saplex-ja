@@ -319,8 +319,9 @@ frames. A recorded clip of the `real` pool has no aligned words and no such plac
 of their own (`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word
 times and the corpus's punctuation; a turn ends at a word the corpus's text ends a sentence with, before a quiet
 silence of 0.6 s or more inside the window, never at its last word; the diarizer turns of the corpus's manifest,
-read in memory and never stored, show one speaker over the whole turn; each turn is a voice of its own, for
-single turns only). Its `--clips`, runs of `fetch` for `--split train` alone, leave out every clip of a speaker
+read in memory and never stored, show one speaker over the whole turn; the voice of a turn is that speaker of its
+dialogue, `jc-` and a hash of both (`saplex.datagen.user_side.talker`), so that a speaker's turns make dialogues of
+one speaker and neither the corpus's id nor its label is kept). Its `--clips`, runs of `fetch` for `--split train` alone, leave out every clip of a speaker
 one of whose clips a build of M7-B4 holds outside `train`: the same file of the same fetch, or the same sentence of
 the same source (a recording fetched again).
 
