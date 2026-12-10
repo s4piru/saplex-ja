@@ -25,22 +25,28 @@ def lines(folder, count) -> list[dict]:
     """`count` replies and `count` user utterances of the text generation run whose `scripts` and `readings.jsonl`
     are in `folder`, spread over the run: `id`, `role`, `kind`, `display`, `reading`, `ids` (the tokens of a
     reply), `text`, what the engine is given, and `heard`: the tokens of a reply that the user hears before
-    speaking over it (`heard.json` of a run of stage 4a), None for every other row. A monologue of the user
+    speaking over it (`heard.json` of a run of stage 4a), None for every other row; `fits`: whether what the
+    script says behind the row fits the dialogue as heard if the user speaks over it (`fits.json` of the judge,
+    `saplex.datagen.textgen.fitting`; false for a row it did not judge), true for the last row of a script, behind
+    which it says nothing. A monologue of the user
     (stage 4b) gives a row for each of its sentences, which is said as a clip of its own: `.00`, `.01` behind the
     id, and no reading but the one that the dictionary gives its text."""
-    fixed, over = {}, Path(folder, "heard.json")
+    fixed, over, judged = {}, Path(folder, "heard.json"), Path(folder, "fits.json")
     heard = json.loads(over.read_text(encoding="utf-8")) if over.exists() else {}
+    fits = json.loads(judged.read_text(encoding="utf-8")) if judged.exists() else {}
     for line in Path(folder, "readings.jsonl").read_text(encoding="utf-8").splitlines():
         row = json.loads(line)
         fixed.setdefault((row["family"], row["turn"]), []).append((row["span"], row["reading"]))
     rows = []
     for path in sorted(Path(folder, "scripts").glob("*.jsonl")):
-        for turn, line in enumerate(path.read_text(encoding="utf-8").splitlines()):
+        texts = path.read_text(encoding="utf-8").splitlines()
+        for turn, line in enumerate(texts):
             one = Utterance.from_json(line)
             text = voices.spoken(one.display, fixed.get((path.stem, turn), []))
             row = {"id": f"{path.stem[-4:]}-{turn:02d}", "role": one.role, "kind": one.kind, "display": one.display}
             row |= {"reading": one.reading, "ids": one.token_ids, "text": text}
             row |= {"heard": heard.get(path.stem, {}).get(str(turn))}
+            row["fits"] = turn == len(texts) - 1 or fits.get(path.stem, {}).get(str(turn), False)
             parts = re.findall("[^。！？]*[。！？]+|[^。！？]+$", text) if one.kind == "monologue" else []
             said = [{"id": f"{row['id']}.{k:02d}", "display": part, "text": part} for k, part in enumerate(parts)]
             rows += [row | {"reading": ""} | part for part in said] or [row]

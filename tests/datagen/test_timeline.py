@@ -217,21 +217,23 @@ def test_with_every_new_setting_off_a_composition_is_the_one_of_main():
     np.testing.assert_allclose([sums for _, *sums in made], SUMS, rtol=1e-6)
 
 
-def test_a_chosen_place_always_pauses_and_the_others_at_a_drawn_place():
-    places = [(0.9, 1.1), (0.4, 0.5)]  # the longest silence first
+def test_a_chosen_place_always_pauses_there_and_the_others_at_a_drawn_place():
+    places = [(0.9, 1.1), (0.4, 0.5)]  # the longest silence first; the writer chose the second
     found = {"chosen": [], "drawn": []}
     for seed in range(600):
         for name in found:
             turns = dialogue(1, cut=places)
-            turns[0] = dataclasses.replace(turns[0], chosen=name == "chosen")
-            pause = compose(turns, np.random.default_rng(seed), CFG, SPEC).events[0]["pause"]
-            found[name].append(pause and pause[0][0])  # the frame in which it starts
-    starts = [start - first for start, first in zip(found["drawn"], found["chosen"], strict=True) if start]
-    assert all(found["chosen"]) and abs(len(starts) / 600 - CFG["thinking_pause"]["prob"]) < 0.05
-    assert {0, -6, -7} >= set(starts) and abs(starts.count(0) / len(starts) - 0.5) < 0.15  # 0.5 s earlier or not
+            turns[0] = dataclasses.replace(turns[0], chosen=1 if name == "chosen" else None)
+            event = compose(turns, np.random.default_rng(seed), CFG, SPEC).events[0]
+            found[name].append(event["pause"] and event["pause"][0][0] - event["start_f"])  # frames behind its start
+    drawn = [frames for frames in found["drawn"] if frames]
+    assert set(found["chosen"]) <= {3, 4}  # always, behind the word the writer chose: 0.3 s behind the speech
+    assert abs(len(drawn) / 600 - CFG["thinking_pause"]["prob"]) < 0.05 and set(drawn) <= {3, 4, 10}
+    assert abs(sum(frames < 10 for frames in drawn) / len(drawn) - 0.5) < 0.15  # either place
     longest = CFG | {"thinking_pause": CFG["thinking_pause"] | {"drawn": False}}
     for seed in range(40):  # without the switch: the longest silence, and a chosen place is like any other
         turns = dialogue(1, cut=places)
         plain = compose(turns, np.random.default_rng(seed), longest, SPEC).events[0]["pause"]
-        turns[0] = dataclasses.replace(turns[0], chosen=True)
-        assert compose(turns, np.random.default_rng(seed), longest, SPEC).events[0]["pause"] == plain
+        for chosen in (0, 1):
+            turns[0] = dataclasses.replace(turns[0], chosen=chosen)
+            assert compose(turns, np.random.default_rng(seed), longest, SPEC).events[0]["pause"] == plain

@@ -3,6 +3,7 @@ tokenizers for theirs. The job itself (`run`) is run with stand-ins for torch, t
 models it is checked by `scripts/generate_text.py::check`."""
 
 import json
+import math
 import re
 import sys
 import time
@@ -774,3 +775,51 @@ def test_topics_job_writes_the_candidates_of_its_run(tmp_path, monkeypatch):
     assert found == [{"category": prompts.CATEGORIES[0], "domain": prompts.DOMAINS[0], "topic": "朝ごはんの用意"}]
     with pytest.raises(RuntimeError, match="attempted before"):
         script_.topics_job.local("run1", time.time() + 60, 3)
+
+
+def test_fitting_judges_what_follows_every_reply_as_heard_at_the_earliest_drawn_place():
+    texts = ["運動を始めたいんです。", LONG, "公園は遠いんです。", "川はどうですか。", "いいですね。", "はい。"]
+    two = spoken("run-0001", ["statement"] * 2, "公園は遠いんです。", "x", "そうですか。", "はい。")
+    ids = [*map(ord, "あいうえお"), 1, 2, *map(ord, "かきくけこさしす")]  # 15 tokens: the first 6 end inside あ
+    two.turns[1] = Utterance("agent", "あいうえおあかきくけこさしす", "", ids, "statement", "")
+    scripts = [spoken("run-0000", ["statement"] * 3, *texts), two, spoken("run-0002", ["statement"], *texts[:2])]
+    asked = []
+
+    def write(rows):
+        asked.extend(rows)
+        return [written("はい"), written("いいえ"), written("はい")]
+
+    assert textgen.fitting(scripts, TOKENS, Gemma(), write) == {
+        "run-0000": {"1": True, "3": False},
+        "run-0001": {"1": True},
+    }  # never the last reply: nothing follows it
+    first, _, third = (Gemma().decode(row, skip_special_tokens=True) for row in asked)
+    heard = LONG[: math.ceil(len(LONG) * 0.35)]  # the composer's earliest place: 35% of its tokens have sounded
+    assert f"人：{texts[0]}\nサプ：{heard}…\n" in first and LONG not in first
+    assert f"人：{texts[2]}\nサプ：{texts[3]}\n人：{texts[4]}\nサプ：{texts[5]}\n" in first
+    assert "サプ：あいうえお…\n" in third and "人：そうですか。\nサプ：はい。\n" in third
+
+
+def test_fits_job_writes_the_verdicts_into_the_folder_of_the_scripts(tmp_path, monkeypatch):
+    script_ = pytest.importorskip("generate_text")  # needs the extra `cloud`, which make setup does not install
+    monkeypatch.setattr(script_.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(script_, "runs", SimpleNamespace(commit=lambda: None))
+    monkeypatch.setattr(script_.textgen, "load_simulator", lambda stand_in: ("gemma", Gemma()))
+    monkeypatch.setattr(script_.japanese, "vocabulary", lambda: TOKENS)
+    monkeypatch.setattr(script_.japanese, "batched", lambda rows, write, *rest: (write(rows), {}))
+    settings = []
+
+    def generate(model, tok, rows, **asked):
+        settings.append(asked)
+        return [written("はい")] * len(rows)
+
+    monkeypatch.setattr(script_.japanese, "generate", generate)
+    one = spoken("run-0000", ["statement"] * 2, "運動を始めたいんです。", LONG, "公園は遠いんです。", "はい。")
+    names = ("family", "persona", "topic", "style", "kinds")
+    (tmp_path / "M7-C8" / "run1").mkdir(parents=True)
+    record = {"scripts": [{name: getattr(one, name) for name in names} | {"finished": True}]}
+    textgen.save(tmp_path / "M7-C8" / "run1", [one], [], {}, record)
+    assert script_.fits_job.local(time.time() + 60, "M7-C8/run1") == [1, 1] and settings == [textgen.JUDGE]
+    assert json.loads((tmp_path / "M7-C8" / "run1" / "fits.json").read_text(encoding="utf-8")) == {
+        "run-0000": {"1": True}
+    }

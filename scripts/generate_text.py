@@ -10,6 +10,7 @@
     SAPLEX_TASK=M4-02 modal run --detach scripts/generate_text.py::generate --monologues 1500 --minutes 60
     SAPLEX_TASK=M3-04 modal run --detach scripts/generate_text.py::judge --own M2-05/<run id> --traced M3-04/<run id>
     SAPLEX_TASK=M7-C8 modal run --detach scripts/generate_text.py::topics --minutes 15
+    SAPLEX_TASK=M7-C8 modal run --detach scripts/generate_text.py::fits --folder <task>/<run id> --minutes 30
 
 `check` runs the whole job with small random models in place of both and prints its tables. `generate` loads both
 models on one H200. It hashes their small files only, so `verify` comes before it
@@ -26,6 +27,11 @@ gives that many scripts of one monologue of the user and the reply to it (stage 
 the answer of the record says, for the texts in `traces.json` of the runs `--traced` (`saplex.eval.run`, path B)
 and for the answers through the thinker's own ear in `answer.json` of the run `--own` (path A). Every run of
 `--traced` gets `e7.json`.
+
+`fits` has Gemma judge, for every reply of the finished scripts of the run `--folder` with a turn behind it, whether
+what the script says behind it fits the dialogue as heard where a barge-in drawn in the audio of stage 4a cuts it
+(`saplex.datagen.textgen.fitting`), and writes `fits.json` into that folder; `records` draws barge-ins only on the
+replies that fit (`saplex.cloud.voice_bank.lines`).
 
 `topics` has Gemma alone write candidates for `configs/data/topics.txt` (`saplex.datagen.textgen.topics`) into
 `candidates.json` of its run, below the folder of its task; a review picks the topics from them.
@@ -169,6 +175,38 @@ def topics_job(run_id: str, deadline: float, seed: int) -> int:
     return len(found)
 
 
+@app.function(
+    gpu=GPU,
+    cpu=(CORES, CORES),
+    memory=(1024 * GIB, 1024 * GIB),
+    retries=0,
+    timeout=600,
+    single_use_containers=True,
+    volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs},
+)
+def fits_job(deadline: float, folder: str) -> list[int]:
+    volume.check_deadline(deadline)
+    out = Path(volume.RUNS_MOUNT, folder)
+    tokens = japanese.vocabulary()
+    model, tok = textgen.load_simulator(False)
+
+    def write(rows):
+        made, _ = japanese.batched(
+            rows,
+            lambda part: japanese.generate(model, tok, part, **textgen.JUDGE),
+            deadline,
+            textgen.TURN_END,
+            textgen.PAD,
+        )
+        return made
+
+    found = textgen.fitting(textgen.variants(out)[0], tokens, tok, write)
+    (out / "fits.json").write_text(json.dumps(found), encoding="utf-8")
+    runs.commit()
+    verdicts = [fit for one in found.values() for fit in one.values()]
+    return [sum(verdicts), len(verdicts)]
+
+
 # Writes to its own disk only and uses no GPU, so a second attempt costs its own seconds and no marker is needed.
 @app.function(cpu=(4, 4), memory=(8192, 8192), retries=0, timeout=600, volumes={volume.MOUNT: models})
 def check_job(deadline: float, persona: str, code: str) -> dict:
@@ -221,6 +259,15 @@ def topics(minutes: int = 15, seed: int = 0):
     call = topics_job.with_options(timeout=60 * minutes).spawn(run_id, time.time() + 60 * minutes, seed)
     print(f"run {run_id}, function call {call.object_id}, at most ${60 * minutes * usd:.2f}")
     print(f"{call.get()} candidates in {TASK}/{run_id}/candidates.json")
+
+
+@app.local_entrypoint()
+def fits(folder: str, minutes: int = 30):
+    usd = japanese.price(json.loads(PRICES.read_text(encoding="utf-8")), CORES, GIB, GPU)
+    call = fits_job.with_options(timeout=60 * minutes).spawn(time.time() + 60 * minutes, folder)
+    print(f"function call {call.object_id}, at most ${60 * minutes * usd:.2f}")
+    fit, judged = call.get()
+    print(f"{fit} of {judged} replies fit the dialogue as heard: {folder}/fits.json")
 
 
 @app.local_entrypoint()
