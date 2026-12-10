@@ -154,15 +154,23 @@ def test_a_users_turn_may_pause_in_the_silence_behind_a_filler_unless_it_speaks_
     _, _, dialogues, found, words, spans = run(tmp_path)
     script, filler = dialogues["0000"][1], [["えっと", 0.1, 0.3], ["三本", 0.5, 0.8], ["ください", 0.8, 1.0]]
     paused = {file: filler if one == WORDS["三本ください。"] else one for file, one in words.items()}
-    assert [turn.cut for turn in records.turns(script, found, paused, spans, read, SPEC)] == [
+
+    def said(display):
+        return [row | {"display": display} if row["display"] == "三本ください。" else row for row in script]
+
+    assert [turn.cut for turn in records.turns(said("えっと、三本ください。"), found, paused, spans, read, SPEC)] == [
         None,
         None,
         (0.3, 0.5),
         None,
     ]
     assert [turn.cut for turn in records.turns(script, found, words, spans, read, SPEC)] == [None] * 4  # no filler
-    over = [row | {"heard": 1 if row["id"] == "0000-01" else None} for row in script]
+    over = [row | {"heard": 1 if row["id"] == "0000-01" else None} for row in said("えっと、三本ください。")]
     assert [turn.cut for turn in records.turns(over, found, paused, spans, read, SPEC)] == [None] * 4
+    # The punctuation of the display says where a sentence ends: no pause behind a greeting with its full stop.
+    greeted = {file: [["こんにちは", 0.1, 0.35], *filler[1:]] if one == filler else one for file, one in paused.items()}
+    greeting = records.turns(said("こんにちは。三本ください。"), found, greeted, spans, read, SPEC)
+    assert [turn.cut for turn in greeting] == [None] * 4
 
 
 def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):

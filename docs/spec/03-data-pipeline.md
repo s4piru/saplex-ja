@@ -307,13 +307,22 @@ sections.
 
 The place of a thinking pause (M7-C1; the pause had never been built before, as no builder set `cut`):
 `saplex.cloud.records.turns` gives a user's turn as `cut` the silence behind the word of the aligner that is a
-filler or a continuing particle (`saplex.datagen.user_side.boundary`: never the last word, never behind a
-complete sentence; of those the one with the longest silence behind it, 0.12 s at least). A turn that speaks
-over a reply (4a) and a monologue (4b) have none. `compose` makes that silence as long as the pause drawn, in its
-middle, with the room of the clip (`timeline.room`: what the clip holds before and behind its speech, played
-forth and back; never digital silence), and the event `pause` of the turn has its frames. A recorded clip of the
-`real` pool has no aligned words and no such place; turns of J-CHAT bring pauses of their own
-(`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word times).
+filler or a continuing particle as the row's `display` says it (`saplex.datagen.user_side.boundary`, `placed`:
+never the last word, never a word that 。？！ follow, a word that ends in a particle's kana only where UniDic
+makes its last morpheme a particle or an auxiliary, so not こんにちは, ほんと, ちょっと or laughter; of those the one
+with the longest silence behind it, 0.12 s at least; none where that silence is longer than 2.5 s). A turn that
+speaks over a reply (4a) and a monologue (4b) have none. `compose` makes that silence as long as the pause drawn,
+in its middle, with the room of the clip (`timeline.room`: what the clip holds before and behind its speech, 0.16
+s, two steps of the aligner's grid, away from its first and last word; with less than 0.2 s of that, the middle
+half of the silence; played forth and back; never digital silence), and the event `pause` of the turn has its
+frames. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
+of their own (`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word
+times and the corpus's punctuation; a turn ends at a word the corpus's text ends a sentence with, before a quiet
+silence of 0.6 s or more inside the window, never at its last word; the diarizer turns of the corpus's manifest,
+read in memory and never stored, show one speaker over the whole turn; each turn is a voice of its own, for
+single turns only). Its `--clips`, runs of `fetch` for `--split train` alone, leave out every clip of a speaker
+one of whose clips a build of M7-B4 holds outside `train`: the same file of the same fetch, or the same sentence of
+the same source (a recording fetched again).
 
 ## Barge-in on the data side
 
@@ -425,7 +434,7 @@ plain 0.25; starting values, settled in C1):
 |---|---|---|
 | plain | a synthetic record as the sets above make it | `scripts/tts_bakeoff.py::records` |
 | processed | a synthetic training record whose user channel went through a drawn chain and was encoded again; labels, agent codes, events and split are those of the record | `scripts/user_side.py::process` |
-| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT turns with a pause of their own, `jchat-ja`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch` (or `::natural`), `::reply`, `::real` (`--again`: a run's stored replies composed again with the table as it is) |
+| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT turns with a pause of their own, `jchat-ja`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch` (or `::natural`), `::reply`, `::real` (`--again`: a run's stored replies composed again with the table as it is, without the speakers that its set `-3b` keeps out: `left_out.json`, `clean`'s copy) |
 
 `saplex.datagen.augment` has the steps. Each keeps the length of the channel and the place of every sound (tests:
 within 12 ms), so the frames keep their labels. A chain has them in this order, each with the probability and
@@ -456,8 +465,9 @@ speaker: a clip is a voice of its own and enters single turns only). `reply` has
 every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<run id>`, single turns for stages
 1b, 2 and 3a, and `<run id>-3b`, dialogues of one speaker each out of 3 to 6 of those exchanges, with the gaps of
 "Timeline rules" and no new synthesis (`saplex.datagen.user_side.dialogues`). A user's turn that ends on a word that
-continues the sentence (`saplex.datagen.user_side.trailing`: `place` "particle", never こと) has the response delay of
-a trailing turn, the others that of a clear one (the owner, 2026-12-10). Every record is `train`, has the
+continues the sentence (`saplex.datagen.user_side.trailing`: its last spoken morpheme is one of the particles
+`JOINS` and a particle or an auxiliary to UniDic, and no ？ or ！ follows it) has the response delay of a trailing
+turn, the others that of a clear one (the owner, 2026-12-10). Every record is `train`, has the
 label as `user_voice` and the row of its source as `rights_id`. The sets lie on the private data volume,
 `user-side/records/<set>/` (`saplex.cloud.user_side.RECORDS`; a trainer names them as `/data/user-side/records/<set>`),
 never on the volume of the runs; the talker's `prepare` refuses a set there (decision 0085).

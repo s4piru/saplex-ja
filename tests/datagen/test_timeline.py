@@ -123,6 +123,20 @@ def test_a_thinking_pause_makes_the_silence_of_its_place_as_long_as_drawn_with_t
     assert np.all(room(loud, (0, RATE), (9600, 14400), 5000) == np.float32(0.001))
 
 
+def test_the_room_of_a_clip_keeps_away_from_its_speech_where_the_aligner_is_a_step_off():
+    floor = 0.002 * np.random.default_rng(1).standard_normal(round(3.0 * RATE)).astype(np.float32)
+    pcm = floor.copy()
+    pcm[round(0.4 * RATE) : round(1.6 * RATE)] += 0.25  # speech from 0.4 to 1.6 s, the room to 3.0 s
+    for start, end in ((0.4, 1.52), (0.48, 1.6), (0.48, 1.52)):  # the aligner's first or last word a step off
+        filled = room(pcm, (round(start * RATE), round(end * RATE)), (0, 0), 2 * RATE)
+        assert np.abs(filled).max() < 0.02  # no syllable of the speech in it, only the room
+    short = floor.copy()  # less than ROOM s outside the speech: the middle of the silence that is lengthened
+    short[round(0.05 * RATE) : round(2.95 * RATE)] += 0.25
+    short[round(1.0 * RATE) : round(1.4 * RATE)] = floor[round(1.0 * RATE) : round(1.4 * RATE)]
+    filled = room(short, (round(0.05 * RATE), round(2.95 * RATE)), (round(1.0 * RATE), round(1.4 * RATE)), RATE)
+    assert np.abs(filled).max() < 0.02
+
+
 def test_room_tone_has_its_level_and_its_seed():
     tone, level = room_tone(5 * RATE, np.random.default_rng(1), -75.0, -45.0)
     assert tone.dtype == np.float32 and len(tone) == 5 * RATE and -75.0 <= level <= -45.0
