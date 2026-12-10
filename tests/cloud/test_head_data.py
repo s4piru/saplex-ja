@@ -124,14 +124,6 @@ def test_a_folder_of_fresh_questions_gives_its_plain_utterances_as_one_turn_each
     assert not quiet(9).any() and quiet(9).shape == (9, SAMPLES)
 
 
-def test_an_utterance_of_facts_is_planned_for_a_short_script_with_a_fact_and_a_share_of_the_others():
-    luck = lambda value: SimpleNamespace(random=lambda: value)  # noqa: E731
-    assert head_data.wanted("七人", 2, luck(0.9)) and head_data.wanted("岩沢さん", 3, luck(0.9))
-    assert not head_data.wanted("はい。", 2, luck(0.0))  # nothing to copy
-    assert head_data.wanted("生徒は全部で14人です。", 9, luck(0.29))
-    assert not head_data.wanted("生徒は全部で14人です。", 9, luck(0.3))
-
-
 def test_a_script_is_counted_by_what_it_has_to_copy():
     assert head_data.kinds_of("七") == ["number"] and head_data.kinds_of("18時半です。") == ["time"]
     assert head_data.kinds_of("1月31日に3人で東京へ行きます。") == ["time", "number", "name"]

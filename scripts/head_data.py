@@ -16,9 +16,9 @@
 `write` takes the folders of `--stages` of `--manifest` (`configs/data/user_side_mix.json`: a later manifest
 brings its new folders), or those of `--folders`, on one H200 that holds the thinker, as the head, and Gemma. A
 folder of the fresh questions of stage 1b (`M7-B4/<run>/train-NNN`) gives records of the pool `fact`: its plain
-utterances whose script has a number or a name, all of the short ones and a share of the others. The sets lie on
-the private data volume, `head/<set>/shards/` with `records.json` (`saplex.cloud.head_data.ROOT`): a trainer names
-one as `/data/head/<set>`. Every job goes on from what an earlier start of its run wrote.
+utterances for which the head's script has a number or a name. The sets lie on the private data volume,
+`head/<set>/shards/` with `records.json` (`saplex.cloud.head_data.ROOT`): a trainer names one as
+`/data/head/<set>`. Every job goes on from what an earlier start of its run wrote.
 """
 
 import json

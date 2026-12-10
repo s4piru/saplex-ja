@@ -122,10 +122,16 @@ frames gives none. Five jobs, each of which goes on from what an earlier start w
    the dictionary finds in it (`faithful`; a word in Latin letters is not checked; a reading in kana alone of a
    script with kanji is refused), and gets a kana reading. Where the user goes on behind a pause that ended a
    turn of the rule, the head keeps of its script what the served head has written by then.
+   With `--folders`, the folders are named themselves. A folder of the fresh questions of stage 1b
+   (`M7-B4/<run>/train-NNN`, never `dev`) gives the pool `fact`: each plain synthetic utterance (the user states
+   facts and asks about them) is one turn `read`, 2 to 6 frames behind which the mouth takes the floor, in
+   silence. It is planned if the head's script has a number or a name.
 2. `speak` (L4): the agent's voice says the readings and four holding answers; the clips pass the gates of every
    reply and are timed by the aligner.
 3. `build` (L4): `head.compose` lays out each record and `with_scripts` checks it; the set is
-   `head/<run of write>/shards/` on the private data volume, with `records.json`.
+   `head/<run of write>/shards/` on the private data volume, with `records.json`, whose `counts` have the
+   scripts that are read by what they give the mouth to copy (`script number`, `script time`, `script name`,
+   `script plain`) and those of 3 tokens at most (`script short`).
 4. `label` (H200): for every turn `read`, the loss of a mouth (`--pack`) on the word pieces of the reading with
    the scripts as positions, and without the script of that turn (`labels.json`). A pack with `ear.*` keys hears
    through the streaming ear.
@@ -141,7 +147,7 @@ a next turn of the user that is no short reaction is `read` (two in three of the
 
 | Kind | The mouth | The script |
 |---|---|---|
-| `read` | SE, EPAD, delegate two frames behind the SE, a filler of the backchannel bank, then the reading | 151665 before the frame `max(L + 9, d + 2)` (`L`: the user's last loud frame, `d`: the frame of delegate), the first token a gap later, or up to 6 gaps later in a quarter of the records, then a token every 1.5 to 1.75 frames (one pace a record), 151666 behind the last |
+| `read` | SE, EPAD, delegate two frames behind the SE, a filler of the backchannel bank (はい, そうですね, なるほど, ええ) and the comma that closes it, as a phrase of a reply is closed before a pause (in a quarter of the turns そうですね and its comma follow another filler: 3 or 6 word pieces), a pause, then the reading | 151665 before the frame `max(L + 9, d + 2)` (`L`: the user's last loud frame, `d`: the frame of delegate), the first token a gap later, or up to 6 gaps later in a quarter of the records, then a token every 1.5 to 1.75 frames (one pace a record), 151666 behind the last |
 | `cut` | as `read`; the user speaks 4 frames or more before a group of the reading starts, and the mouth yields there | 60%: cut where the user speaks (8 tokens or more fed, 3 or more not), and the delegation goes over to the next turn, which is `read`; 40%: whole |
 | `early` | SE 2 to 4 frames before the user's last loud frame, or (half of them, if the turn has one) in a pause of 3 to 7 frames behind which the user goes on | written from one quiet frame, fed as in `read` |
 | `none` | delegate, the filler, then a holding answer 3 to 8 frames behind the frame at which 151665 was due | none: the head is off, or the turn is the rest of the dialogue as one turn of more than 32 s. It ends the record |

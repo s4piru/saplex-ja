@@ -200,7 +200,8 @@ the user, no label and no step of the talker, and the next frame reads `fed[t-1]
 runtime's rule (`saplex.serve.engines.script`):
 
 - A delegated turn is `SE, EPAD, delegate, [a filler], gaps, [the reading], SS`: the mouth delegates with the
-  first token of its turn, fills, and reads the script in spoken style.
+  first token of its turn, fills, and reads the script in spoken style. The filler ends with the comma `、`,
+  which a pause follows as in every reply.
 - 151665 stands before the first frame that is behind 8 quiet frames of the user and two frames or more behind
   the delegate; then the word pieces of the script (at most 40) as the head writes them, at most one position
   between two frames; 151666 behind the last one of a whole script.

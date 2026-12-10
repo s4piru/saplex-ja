@@ -44,7 +44,7 @@ FED = (0.6, 8, 3)  # of the turns `cut` have their script cut; the fewest tokens
 FILLERS = ("はい", "そうですね", "なるほど", "ええ")  # of the agent's backchannel bank: what the mouth fills with
 TWICE = ("そうですね", 0.25, 0.15)  # the filler that follows another one, in which share of the turns, seconds behind
 FACT = "M7-B4/"  # the folders of the fresh questions of stage 1b (`scripts/fresh_questions.py`): the pool `fact`
-SHORT, LONG = 3, 0.3  # an utterance of `fact` is planned if its script has SHORT tokens at most, and LONG of the others
+SHORT = 3  # tokens of a script that `build` counts as short: the head often stops there behind a stopped script
 HOLD = {  # what the mouth says without a script: the head failed, or the turn was over 32 s
     "failed": (
         "すみません、うまく聞き取れませんでした。もういちどお願いできますか。",
@@ -363,9 +363,8 @@ def write(out, commit, deadline, lock, persona, names, count, seed, compare=0) -
                     compare -= 1
                     equal += same(beside, late, exchanges, quiet)
                 written = hear(beside, clips, steps, quiet, rng)
-                last = written[-1] or []
-                if pool == "fact" and not wanted(japanese.text(tokens, last), len(last), rng):
-                    continue
+                if pool == "fact" and not any(details(japanese.text(tokens, written[-1] or []))):
+                    continue  # an utterance of facts is planned if the head's script has a number or a name
                 found.append({"folder": name, "pool": pool, "id": record["meta"].id, "steps": steps})
                 found[-1] |= {"scripts": written, "turns": [len(head.turns(head.loud(c["user"]))) for c in clips]}
             done.parent.mkdir(parents=True, exist_ok=True)
@@ -416,12 +415,6 @@ def write(out, commit, deadline, lock, persona, names, count, seed, compare=0) -
     Path(out, "result.json").write_text(json.dumps(result), encoding="utf-8")
     commit()
     return result
-
-
-def wanted(text, length, rng) -> bool:
-    """Whether an utterance of the pool `fact` is planned: the script `text` that the head wrote for it, of
-    `length` tokens, has a number or a name (`details`), and SHORT tokens at most or the luck of LONG."""
-    return any(details(text)) and (length <= SHORT or rng.random() < LONG)
 
 
 def said(row, clip, words, spans, read, tokens=None, written=None):
