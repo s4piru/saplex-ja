@@ -173,7 +173,7 @@ def main(out, questions, e11, facts, persona, deadline):
     save()
     began = time.perf_counter()
     engine._persona = persona
-    core.run(engine._head)
+    core.run(list, engine._head())  # every piece of the head at once
     beside = engine.beside
     result |= {"open_s": round(opened + time.perf_counter() - began, 1), "memory": core.run(colocate.memory)}
     result |= {"prefix": beside.head.prefix, "graph": beside.head.graph is not None}

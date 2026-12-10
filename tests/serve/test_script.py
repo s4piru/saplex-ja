@@ -79,8 +79,12 @@ def test_the_kinds_are_timed_on_turns_of_noise_before_the_first_conversation():
     clock, fed = [0.0], []
     one = heads.Beside(Head(clock), fed.append, 24000)
     assert set(one.costs.values()) == {0.0}
-    one.warm(np.zeros(heads.WINDOW * 1920, np.float32))
     turns, most = heads.DRY
+    warming = one.warm(np.zeros(heads.WINDOW * 1920, np.float32))
+    for turn in range(heads.WINDOW + turns):  # a turn at a time: a conversation of the mouth may come between two
+        next(warming)
+        assert len(one.head.did) == turn + 1 + max(0, turn + 1 - heads.WINDOW) and set(one.costs.values()) == {0.0}
+    assert next(warming, "done") == "done"
     # Every length of the rest of a turn once, then each turn is a window that is heard and answered from a
     # window more: 200 frames, four tokens. Nothing of the scripts before is fed.
     lengths = [("answer", frames) for frames in range(1, heads.WINDOW + 1)]

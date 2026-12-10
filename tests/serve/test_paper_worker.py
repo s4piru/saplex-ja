@@ -1,6 +1,7 @@
 """The process that serves the paper engine (`saplex.serve.paper_worker`), with stand-ins for the engine and the
 server: neither the authors' environment nor a GPU is here."""
 
+import enum
 import logging
 import re
 import sys
@@ -13,19 +14,119 @@ import tomllib
 from saplex.serve import paper_worker
 
 ROOT = Path(__file__).resolve().parents[2]
+OPENED = ("the engine has opened", "the engine is open")
+
+
+@pytest.fixture
+def compiler(monkeypatch):
+    """In the place of the callbacks of `torch.compile`, for a test without torch: `compiler(trigger, seconds)` is
+    one compilation or one capture of a CUDA graph, of `seconds` on the clock `compiler.clock`."""
+    Trigger = enum.Enum("CallbackTrigger", ["DYNAMO", "CUDAGRAPH_RECORDING"])
+    starts, ends, now = [], [], [0.0]
+    handler = types.SimpleNamespace(
+        register_start_callback=starts.append,
+        register_end_callback=ends.append,
+        remove_start_callback=starts.remove,
+        remove_end_callback=ends.remove,
+    )
+    module = types.SimpleNamespace(CallbackTrigger=Trigger, callback_handler=handler)
+    monkeypatch.setitem(sys.modules, "torch._dynamo.callback", module)
+
+    def compiler(trigger, seconds):
+        how = types.SimpleNamespace(callback_trigger=Trigger[trigger])
+        for call in list(starts):
+            call(how)
+        now[0] += seconds
+        for call in list(ends):
+            call(how)
+
+    compiler.clock, compiler.now, compiler.callbacks = (lambda: now[0]), now, (starts, ends)
+    return compiler
+
+
+def test_a_cold_start_says_every_phase_as_it_ends_and_leaves_the_functions_as_they_were(monkeypatch, capsys, compiler):
+    class Library:
+        @classmethod
+        def read(cls, name):
+            compiler.now[0] += 60.0
+            return cls, name
+
+    class Model(Library):
+        def step(self, frame):
+            compiler("DYNAMO", 20.0) if frame == 0 else compiler("CUDAGRAPH_RECORDING", 3.0) if frame == 1 else None
+            compiler.now[0] += 0.5
+            return frame + 1
+
+    def hashed(files):
+        compiler.now[0] += 14.0
+        return []
+
+    theirs = types.ModuleType("theirs")
+    theirs.Model, theirs.hashed = Model, hashed
+    monkeypatch.setitem(sys.modules, "theirs", theirs)
+    own = dict(vars(Model))
+    points = (
+        ("theirs", "hashed", ("the files are hashed",)),
+        ("theirs", "Model.read", ("the model is in host memory",)),
+        ("theirs", "Model.step", (None, "the step is warm")),
+    )
+    compiler.now[0] = 5.0
+    with paper_worker.phases(points, 3.0, compiler.clock) as mark:
+        assert theirs.hashed(["a"]) == []
+        assert Model.read("weights") == (Model, "weights")  # the class that was asked, not the one that has it
+        assert [Model().step(frame) for frame in range(4)] == [1, 2, 3, 4]
+        assert theirs.hashed.__name__ == "hashed" and theirs.hashed([]) == []  # a later call ends no phase
+        mark("the engine is open")
+    assert capsys.readouterr().out.splitlines() == [
+        "cold start: the files are hashed at 16.0 s, 0.0 s of it compiling and 0.0 s capturing CUDA graphs",
+        "cold start: the model is in host memory at 76.0 s, 0.0 s of it compiling and 0.0 s capturing CUDA graphs",
+        "cold start: the step is warm at 100.0 s, 20.0 s of it compiling and 3.0 s capturing CUDA graphs",
+        "cold start: the engine is open at 115.0 s, 20.0 s of it compiling and 3.0 s capturing CUDA graphs",
+    ]
+    assert theirs.hashed is hashed and dict(vars(Model)) == own and "read" not in vars(Model)
+    assert compiler.callbacks == ([], [])
+    # A point that is not there stops the worker, and what was put in place before it is taken away again.
+    with pytest.raises(AttributeError, match="warm"):
+        with paper_worker.phases((*points, ("theirs", "Model.warm", ("never",))), 0.0, compiler.clock):
+            pass
+    assert theirs.hashed is hashed and dict(vars(Model)) == own and compiler.callbacks == ([], [])
+
+
+@pytest.mark.upstream
+def test_every_point_of_a_cold_start_is_in_the_authors_code_the_library_and_ours(monkeypatch, capsys):
+    monkeypatch.syspath_prepend(ROOT / "third_party" / "awaken" / "src")
+    pytest.importorskip("torch")
+    pytest.importorskip("transformers")  # the extra `thinker`
+    from torch._dynamo.callback import callback_handler
+
+    from saplex.serve.engines import head
+
+    position, callbacks = head.position, (list(callback_handler.start_callbacks), list(callback_handler.end_callbacks))
+    with paper_worker.phases(paper_worker.POINTS, 0.0):
+        assert head.position is not position and head.position.__wrapped__ is position
+        assert len(callback_handler.start_callbacks) == len(callbacks[0]) + 1
+    assert head.position is position
+    assert (callback_handler.start_callbacks, callback_handler.end_callbacks) == callbacks
+    assert capsys.readouterr().out == ""
 
 
 def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the_run_of_the_pack_as_revision(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, compiler
 ):
     events = []
 
     heads = []  # the head pack of every engine, when it is opened
 
     class Engine:
-        def open(self):
+        def open(self, later=False):
             heads.append(self.head_pack)
-            events.append("open")
+            events.append(("open", later))
+            self.left = 2  # the pieces of its head that are left
+
+        def build(self):
+            events.append("build")
+            self.left -= 1
+            return self.left > 0
 
         def token_text(self, token):
             return f"<{token}>"
@@ -35,11 +136,18 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         return Engine()
 
     def run(app, **how):
-        events.append(("serve", app, how))
+        *app, build = app
+        events.append(("serve", tuple(app), how))
+        while build and build():  # as the worker's lifespan does, behind its start
+            pass
 
     monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=run))
     monkeypatch.setattr(paper_worker.paper_ja, "served", served)
-    monkeypatch.setattr(paper_worker, "worker_app", lambda engine, revision, token_text: (revision, token_text(7)))
+    monkeypatch.setattr(paper_worker, "worker_app", lambda engine, revision, text, build: (revision, text(7), build))
+    monkeypatch.setitem(sys.modules, "stand_in", types.SimpleNamespace(Engine=Engine))
+    monkeypatch.setattr(paper_worker, "POINTS", (("stand_in", "Engine.open", ("the engine has opened",)),))
+    cache = iter(["the compiler's cache 0f is loaded"] + 3 * ["no compiler's cache 0f: the steps are compiled here"])
+    monkeypatch.setattr(paper_worker.compiled, "load", lambda file: {str(profile): next(cache)}[file])
     profile = tmp_path / "serve" / "profile.yaml"  # as in configs/serve, with configs/persona_ja.txt beside
     profile.parent.mkdir()
     profile.write_text("thinker:\n  ckpt: /runs/M4-03/20261208T000000Z/checkpoints/thinker/model.pt\n")
@@ -73,17 +181,25 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         for name in ("saplex.serve.gateway", "saplex.serve.relay"):
             logging.getLogger(name).setLevel(logging.NOTSET)
 
-    how = {"host": "0.0.0.0", "port": 8000, "access_log": False, "log_level": "warning", "lifespan": "off"}
-    served = ["open", ("serve", ("M4-03/20261208T000000Z", "<7>"), how | {"ws_max_size": 1024})]
+    # The engine is open and served before its head is built: the server builds it behind its start (lifespan).
+    how = {"host": "0.0.0.0", "port": 8000, "access_log": False, "log_level": "warning", "lifespan": "on"}
+    served = [("open", True), ("serve", ("M4-03/20261208T000000Z", "<7>"), how | {"ws_max_size": 1024})]
     assert events == [
         ("engine", str(profile), False, None, None),
         *served,
         ("engine", str(profile), True, "/recordings", None),
         *served,
-        *[("engine", str(profile), False, None, "話し相手です。"), *served] * 2,
+        *[("engine", str(profile), False, None, "話し相手です。"), *served, "build", "build"] * 2,
     ]
     assert heads == [None, None, str(tmp_path / "pack.pt"), str(tmp_path / "pack.pt")]
-    assert capsys.readouterr().out.startswith("cold start: the engine is open at ")
+    said = [line.split(" at ")[0] for line in capsys.readouterr().out.splitlines()]
+    assert all(line.startswith("cold start: ") for line in said)
+    # The cache of the engine's key first, there or not; then the phases, by a point and by `main`, and with a
+    # head the end of its build.
+    assert said[:3] == [f"cold start: {phase}" for phase in ("the compiler's cache 0f is loaded", *OPENED)]
+    missing = "no compiler's cache 0f: the steps are compiled here"
+    assert said[3:6] == [f"cold start: {phase}" for phase in (missing, *OPENED)]
+    assert said[6:] == [f"cold start: {phase}" for phase in (missing, *OPENED, "the head is built")] * 2
 
 
 @pytest.mark.parametrize("name", ["profile_ja.yaml", "profile_ja_live.yaml"])

@@ -104,7 +104,7 @@ def job(tmp_path, monkeypatch):
     core = types.SimpleNamespace(run=lambda call, *args: call(*args))
     engine = types.SimpleNamespace(close=lambda: calls.append("close"), _engine=core, tokens={}, beside=None)
     engine.open = lambda: calls.append("open")
-    engine._head = lambda: vars(engine).update(beside=beside, built=engine._persona)
+    engine._head = lambda: iter([vars(engine).update(beside=beside, built=engine._persona)])  # its pieces
     calls, left = [], dict.fromkeys(profile_step.FIELDS, [1])
 
     def held(engine, pcm, seed, asked=(), head=True):
