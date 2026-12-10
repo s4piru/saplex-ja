@@ -249,7 +249,9 @@ def records_job(
         return [(*row[:-1], replay.read_wav(Path(volume.RUNS_MOUNT, row[-1]))) for row in found]
 
     users = {user for user, _ in dialogues.values()}
-    clips = bank and {"a": said(bank["a"]), "u": {who: said(bank["u"].get(who, [])) for who in users}}
+    clips = bank and {"a": said(bank["a"])} | {
+        key: {who: said(bank.get(key, {}).get(who, [])) for who in users} for key in ("u", "stop")
+    }
     cfg = tomllib.loads(Path("/root/timeline.toml").read_text(encoding="utf-8"))
     cfg, gen = real.overlapping(cfg, {"audio": f"{SOURCE or TASK}/{run_id}", "moshi": "0.2.13"}, overlap, stage)
     made, test, rows, dropped, kept = real.build(
@@ -429,6 +431,42 @@ def bank(
         f"Run `{clips['run']}` on `{clips['gpu']}`: {len(found)} clips in {clips['batches'][0]} of "
         f"{clips['batches'][1]} batches; {seconds[0]:.0f} s of synthesis and {seconds[1]:.0f} s of recognition, "
         f"${sum(seconds) * usd:.2f} at list price.\n\n{text}"
+    )
+
+
+@app.local_entrypoint()
+def backs(gpu: str = "L4", batch: int = 16, minutes: int = 150):
+    if TASK == "M1-03":
+        sys.exit("the backchannels of every voice are task M7-C8: run it with SAPLEX_TASK=M7-C8")
+    registry, path = voices.load(CONFIGS / "voices.jsonl"), CONFIGS / "backchannels.json"
+    bank = json.loads(path.read_text(encoding="utf-8"))
+    lacking, stopless = (set(voice_bank.lacking(registry, bank, key)) for key in ("u", "stop"))
+    asked = [row for row in voice_bank.items("u") if row["display"] != "ほんと。"]  # 0 of 39 voices passed it
+    stops = voice_bank.items("s")
+    train = [who for name, who in registry.items() if name[0] == "u" and voices.split(name) == "train"]
+    made = [voice_bank.voice("u", who.seed, who.description) for who in train]
+    assert [who["id"] for who in made] == [who.id for who in train], "a voice's number is its seed"
+    cells = [voice_bank.cell("bc", who, 1, asked) for who in made if who["id"] in lacking]
+    cells += [voice_bank.cell("stop", who, 1, stops) for who in made if who["id"] in stopless]
+    made = [who for who in made if who["id"] in lacking | stopless]  # a voice that has both is not made again
+    if not made:
+        sys.exit("every train voice has backchannels and stop phrases: nothing to make")
+    rows = [row | {"target": "", "yomi": ""} for row in (*asked, *stops)]
+    clips, heard, usd = both(rows, made, cells, gpu, batch, minutes)
+    found = tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"])
+    bank = voice_bank.add(bank, found, f"{TASK}/{clips['run']}")
+    path.write_text(json.dumps(bank, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    names = {who.id for who in train}
+    covered = [
+        len(names & {file.split("/")[-2] for files in bank.get(key, {}).values() for file in files})
+        for key in ("u", "stop")
+    ]
+    tried = [row for row in found if row["cell"] in ("bc", "stop")]
+    seconds = clips["seconds"]["job"] + heard["seconds"]["job"]
+    print(
+        f"Run `{clips['run']}` on `{clips['gpu']}`: {sum(row['passes'] for row in tried)} of {len(tried)} clips "
+        f"pass, ${seconds * usd:.2f} at list price; of {len(train)} train voices {covered[0]} have backchannels and "
+        f"{covered[1]} stop phrases."
     )
 
 

@@ -209,6 +209,18 @@ def test_the_sweep_finds_every_leak_by_folder_and_counts_the_trained_ones(tmp_pa
     assert len(used) == 4  # one read a set a sweep, never of a variant
 
 
+def test_the_sweep_holds_every_stored_set_of_real_speech_whatever_its_name(tmp_path, monkeypatch):
+    runs, records = built(tmp_path, monkeypatch)
+    clip = {"file": "clips/e1j-000-0.wav", "text": "雨です。", "role": "statement", "speech": [0.15, 1.05]}
+    clip |= {"pause": [0.4, 0.9], "place": "particle", "proof": None}
+    item = {"id": "e1j-000", "voice": "e1j-000", "dialogue": "jc-0", "clips": [clip], "checks": []}
+    for name in ("e1-jchat-dev", "e1-jchat-dev-v2"):  # the set that C1's arms read and the larger one beside it
+        index = {"name": name, "kind": "e1", "group": "jchat", "split": "dev", "variant": "plain", "items": [item]}
+        sets.write(tmp_path / "data" / "sets" / name, index, {clip["file"]: np.zeros(19200, np.float32)})
+    counts = script.clean_job.local("s1", {"r1": "rep1"}, [])["counts"]
+    assert counts["held"]["e1-jchat-dev"] == counts["held"]["e1-jchat-dev-v2"] == 1
+
+
 def test_the_sweep_refuses_clips_that_are_not_those_a_set_was_replied_from_and_takes_the_right_ones_given(
     tmp_path, monkeypatch
 ):

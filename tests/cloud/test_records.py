@@ -197,7 +197,7 @@ def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
 
 
 TOKENS = {1: "は".encode(), 2: "い".encode(), 3: "三".encode()}
-OFF = {"agent_gap_f": 0, "barge_in": {"overlap_s": [0.8, 1.3]}}  # the settings of M7-C8 off, the overlap of main
+OFF = {"agent_gap_f": 0, "barge_in": {"overlap_s": [0.8, 1.3]}, "echo": {}}  # M7-C8 off, the overlap of main
 MAIN = [
     ["d3b-000000", "2ff14b04dcdf72d6"],
     ["d3b-000000-v1", "ae5bf6f61f63e448"],
@@ -484,11 +484,13 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     for name, job in (("stored", kept), ("synthesize_job", None), ("recognize_job", None), ("second_job", None)):
         monkeypatch.setattr(script, name, job)
     fourth.asked.clear()  # stage 4a has the users' backchannels; a text run of dialogues has none of the agent
-    (tmp_path / "backchannels.json").write_text(json.dumps({"a": {}, "u": {"うん": ["M1-04/run/bc/u000/ub01.wav"]}}))
+    clips = {"a": {}, "u": {"うん": ["M1-04/run/bc/u000/ub01.wav"]}, "stop": {"待って": ["M7-C8/r/stop/u000/sb01.wav"]}}
+    (tmp_path / "backchannels.json").write_text(json.dumps(clips))
     (tmp_path / "result.json").write_text(json.dumps({"run": "run"}), encoding="utf-8")
     script.records.info.raw_f(scripts=str(tmp_path), stage="4a,4b", resume="run1,run2,run3", overlap="0.3,0.8", draw=1)
     assert fourth.asked[1][0] == "run1" and fourth.asked[1][5:8] == (by_row, words, spans)
     bank = {"a": [], "u": {"u000": [["うん", "M1-04/run/bc/u000/ub01.wav"]]}}
+    bank["stop"] = {"u000": [["待って", "M7-C8/r/stop/u000/sb01.wav"]]}
     assert fourth.asked[1][10:] == (["4a", "4b"], bank, 1, [0.3, 0.8], "", "run", 1)
     fourth.asked.clear()  # a second composition of the same clips beside the first
     folders.add("M1-08/run1")
@@ -609,6 +611,29 @@ def test_with_every_new_setting_off_the_records_are_those_of_main(tmp_path):
     made = composed(tmp_path, CFG | OFF)
     assert [row[:2] for row in made] == MAIN
     np.testing.assert_allclose([row[2] for row in made], SUMS, rtol=1e-6)
+
+
+def test_the_echo_changes_the_user_channel_of_4a_and_4b_records_alone_and_no_label(tmp_path):
+    echo = {"echo": CFG["echo"] | {"share": {"stage4a": 1.0, "stage4b": 1.0}}}
+    made, without = composed(tmp_path, CFG | OFF | echo), composed(tmp_path, CFG | OFF)
+    assert [row[:2] for row in made] == [row[:2] for row in without]  # the same frames, events and labels
+    for (name, _, (user, agent)), (_, _, (dry, alone)) in zip(made, without, strict=True):
+        assert agent == alone and (user == dry) == name.startswith("d3b")
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    said = records.turns(dialogues["0000"][1], found, words, spans, read, SPEC)
+    with stream() as step:
+        one = records.record("d-0", said, 0, ("a000", "u000"), CFG | echo, SPEC, step, lambda *pcm: b"", {}, ("4a",))
+        real = ("train", "common-voice-27.0-ja")  # a recorded speaker's channel never has the agent in it
+        two = records.record(
+            "d-0", said, 0, ("a000", "cv-0"), CFG | echo, SPEC, step, lambda *pcm: b"", {}, ("4a",), None, real
+        )
+    assert set(json.loads(one["meta"].gen["echo"])) == {"delay_s", "room_s", "db"} and "echo" not in two["meta"].gen
+    # Of the reads of 4a and 4b about 0.20 have the echo, though real voices never do (the owner's figure).
+    mix = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "user_side.toml").read_text("utf-8"))["mix"]
+    shares, back = CFG["echo"]["share"], mix["late_backchannel"]
+    late = (1 - mix["late_real"]) * shares["stage4a"]  # 4a, and 4b's reads of 4a's compositions
+    assert late == pytest.approx(0.20, abs=0.01)
+    assert back * (1 - mix["real"]) * shares["stage4b"] + (1 - back) * late == pytest.approx(0.20, abs=0.01)
 
 
 def test_a_4a_build_makes_both_halves_of_a_pair_and_only_a_dialogue_without_a_planned_barge_in_draws(

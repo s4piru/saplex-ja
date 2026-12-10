@@ -270,8 +270,14 @@ that is dropped after the filter (for its reading) does not count against the tw
 - **Text given to the engine**: the display text with every span whose reading the script fixed written in
   hiragana (`voices.spoken`). An utterance with a thinking pause is synthesized whole; the timeline cuts it.
 - **Backchannel bank**: `configs/backchannels.json`, `{role: {item: [clip, ...]}}` with the clips that the
-  recognizer heard as written: 20 items for the agent, 15 for the users.
+  recognizer heard as written: 20 items for the agent, 15 for the users, and under `stop` the stop phrases of the
+  users (ちょっと待って, 待って; `voice_bank.STOPS`), which only open a barge-in of 4a.
 - `scripts/tts_bakeoff.py::bank` makes all of them in one run (`saplex.cloud.voice_bank`); nobody listened.
+  `backs` (M7-C8) gives every train user voice of the registry clips: the 14 user items but ほんと to each voice
+  without one (`lacking`), the stop phrases to each voice without one (`lacking(..., "stop")`), one try each, for a
+  voice whose reference passes; `add` puts the clips that pass behind those of the bank, so a clip's place in its
+  list does not change, and `backs` again makes only what a run before it did not. A dev or sealed
+  voice gets none; a real voice speaks only its own recordings (`real`, decision 0129).
 - **GPU memory** (`tts_bakeoff.synthesize`, `recognize`): the largest batch runs first; a TTS batch whose clips times
   frame limit pass `FRAMES` (6,000), or any batch that runs out of GPU memory, is made in halves, each with the seed of
   its own first row. A synthesis or recognition job started again goes on from what it saved and pays nothing twice.
@@ -355,7 +361,8 @@ manifest and no diarizer turn running into those 0.6 s (`unheard`), one start la
 and the next stored window 0.4 s or more behind the window's stop. "manifest" is used only where `unheard` passes
 at most 5% of the sentence ends inside windows with a measured silence under 0.4 s (the job reports the share);
 else its turns are dropped. Each clip names its `proof` ("clip" for a whole clip of `fetch`); the E1 set of dev
-requires no end (a turn whose "manifest" fails the check stays with no proof), but its turns too end where the
+(`e1-jchat-dev`, or a new name with `--stored-as`: a stored set is written once, so the runs that read it keep their
+items) requires no end (a turn whose "manifest" fails the check stays with no proof), but its turns too end where the
 speaker stops: at the window's last word or before a quiet silence of 0.3 s, never inside running speech. The
 diarizer turns and the starts of the manifest, read in memory and never stored, show one speaker over the whole turn; the voice of a turn is that speaker of its dialogue, `jc-` and
 a hash of both (`saplex.datagen.user_side.talker`), so that a speaker's turns make dialogues of one speaker and
@@ -454,6 +461,15 @@ yields 0.3 to 0.8 s after its words start ("yield"); `-v<variants>` has the same
 `user_aizuchi` with `pair`, and the answer whole ("keep"). Both halves draw the room tone from a generator of its
 own (seeded first from the record's), so they are the same up to `u0`. `scripts/user_side.py::survey` counts all of it
 (`rules.spoken_over`).
+
+**Echo** (M7-C8, decision 0134). In `echo.share` (0.29 of 4a, 0.32 of 4b: about 0.20 of each stage's reads, of
+which real voices, 0.30 of 4a, never have it) of the records of stage 4a or 4b whose user is a designed
+voice, the user's channel has the agent's voice as a microphone hears it from a loudspeaker (`augment.echo`, added
+before the chain of the user's side): through a reverberation of `echo.room_s`, between `echo.hz`, `echo.db` below
+the agent's energy and `echo.delay_s` (0.08-0.40 s, the round trip and the buffer of a call) behind it. Labels and
+events do not change; `gen.echo` has what was drawn. The draws follow `compose`, which they leave as it was. A
+processed copy of such a record (`user_side.processed`) has no step `voice` (it would move the echo off the agent's
+voice) and its `level` is measured on the user's own speech (`augment.process`), not on the echo.
 
 ## Backchannels
 
