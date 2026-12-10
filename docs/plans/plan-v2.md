@@ -18,6 +18,14 @@ Stop and ask the owner only when the month's total would pass $2,000, which is a
 task in it; pilot with a small set before scaling up; do on CPU everything that does not load the engine; stop
 every temporary app when its run ends.
 
+**Decide and go on** (the owner, 2026-12-10; where this differs from earlier text of this plan, this wins). Do not
+wait for the owner: decide, go ahead with the recommendation, and state each decision in the progress message
+(what, why, how to undo). A task's amount (a ceiling or cap anywhere below) is a guide: go past it when the results
+call for it, as long as the month's total stays within $2,000 with room for the rest of the plan by the lead's
+forecast, recorded in `docs/reports/costs.md`. Where this plan says "the owner decides" or "nothing passes", the
+lead decides with a Fable helper, records it in `docs/decisions` and goes on; the owner can revert. Standing rules:
+no rule-based decoding fixes; Opus 5.5 at xhigh by default, Fable for hard judgments, no Sonnet.
+
 **Decide these yourself** (record each in the task's report, and in `docs/decisions` when it departs from the
 paper): gates 1 and 2; recipes, data mixes and hyperparameters; the fallbacks listed under each task; whether to
 go to 16,000 h of J-CHAT; the GPU layout for experiments; whether to drop the nudge (C4); whether to mix the Basis
@@ -27,8 +35,11 @@ records into 4b (C1); how to split work into PRs.
 
 - accepting the terms of a dataset (Basis Conversations 1500; J-CHAT is already approved, see below);
 - recordings of her own voice (optional) and an OpenAI API key for M3-DuplexBench (optional);
-- the text of the public page;
-- anything public: deploying the release (there is one, after stage D), and the demo's GPU layout.
+- the text of the public page (until she rewrites it at the redesign, the lead's shortest drafts stand where she
+  gave no wording);
+- anything public: deploying or publishing the release (there is one, after stage D), and the demo's GPU layout;
+- the $2,000 cap and provider budgets; licenses and terms not already approved; recordings of real people (her own
+  hands-on check); secrets and payments; repository settings.
 
 **Process.**
 
@@ -394,7 +405,14 @@ persona.
   true turn end unanswered for 1.5 s still has a reason to be taken while the thinking pauses keep the length of a
   silence from being the cue; reported: the delay distribution and the reply latency p50 and p90 (the tail should
   move p90, not p50).
-- **Money**: ceiling $250 (the owner, 2026-12-10: so that the work does not stop overnight; the month's total
+- **Decided by the owner on 2026-12-10**: real-voice turn ends on a continuing particle are trailing, in both arms
+  and in C2. The left-out recording was handled rightly (recordings, not speakers); `clean` is fixed to match across
+  fetches (speaker label, text, duration) and run over every training manifest against every held-out and sealed
+  set (the Common Voice dev evaluation, the E1 and E11 sets, the real-voice E1 set, D5's sealed voices), every
+  match dropped, the counts reported. For both arms the SE-PAD curves behind true turn ends and inside pauses and
+  the 2 s simulations at 0.8 and 1.0 are reported beside Mimi's step-1 numbers. A mixed result: the lead decides
+  with a Fable helper.
+- **Money**: guide $250 (estimate about $215) (the owner, 2026-12-10: so that the work does not stop overnight; the month's total
   stays the real limit): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
@@ -418,6 +436,30 @@ settings of M4-03 and only these changes; the 1a/1b batches read window audio:
 Hold answer tokens with a KL to the 1b model, at the weight C1 reports. Stages 4a and 4b have no 1a/1b batches and
 no hold KL; if C1's facts by stage drop there, both are extended to 4a and 4b in this run. Split the LoRA into
 content and timing only if facts still drop.
+
+**C2's data for 3b-4b** (the owner, 2026-12-10, on the audit `docs/reports/M7-spec03-audit.md`; task M7-C8; about
+$190 for the data and the extra updates; 3b starts within about a day of C1's decision, so everything that does not
+need C1's delay rule is built in parallel with C1).
+
+Fixes: (1) barge-in in 4a at 0.35 per answer, the user starting at 35-70% of the answer (spec 03), minimal pairs at
+15% of 4a; (2) user backchannels at 0.30 of answers of 3 s or more for every voice (backchannel audio made for the
+voices that lack it, real voices first); (3) real voices at about 0.25-0.30 of 4a, 4b and D2's head data; (4) only
+if cheap, long pauses inside agent turns at most 0.5%. Not now, listed as risks in the report and revisited only if
+C4 shows a weakness they would explain: the paper's counts with more of today's synthetic dialogues, the 1b
+questions. The Basis rows wait for the license.
+
+Variety, in order of value per dollar (dropped from the bottom if the money or the day runs short): (1) about 5,000
+real-voice dialogues from J-CHAT, user turns cut from single-speaker stretches with their natural fillers and
+pauses, replies as today, hold-out and sealed checks, a cap per source episode or channel; (2) barge-in as variants
+of stored 3b dialogues, about 3,000 distinct instead of 660 read 8 times (real voices too if decision 0077 leaves a
+way); (3) each 3b dialogue composed a second time from its stored clips with fresh draws of the response delay (the
+rule C1 adopts), the pause places, room tone and the processing chain; (4) about 1,000 new synthetic dialogues aimed
+at what the real speech lacks (trailing endings, thinking pauses at chosen places, the 500 topics, a second user LLM
+writing 30-40% of their user turns; money moves here if J-CHAT turns fail the gates too often); (5) only if cheap,
+an echo leak in about 20% of 4a and 4b dialogues (a delayed, quieter copy of the agent's audio in the user
+channel). C2's updates for 3b and 4a rise only as far as needed to read the new data about as often as today's.
+Reported beside counts, hours, real-voice share and cost per item: distinct speakers and episodes by stage, topics,
+user turn kinds, read versus spontaneous speech, acoustic conditions.
 
 ### C3 Control (about $35)
 
@@ -499,6 +541,8 @@ release gate. C2 keeps priority on GPUs; at most 10 GPU containers run in all.
   slot was held counts toward the daily GPU budget; the ticket stays valid through the wait. (6) Once the
   conversation starts, the mode never changes. Tests for each path; the report gives the GPU seconds held per
   path. The head is ready by the second session after a cold start, even with back-to-back visits. The first
+  The owner on 2026-12-10: step 2 is adopted; the switch locks when the page connects; where she gave no wording
+  the lead's shortest drafts stand until she rewrites the page text at the redesign; then step 3. The first
   line, じっくり答えるモードは準備中のため、この会話では使えません, stays for the race alone (a session that reaches
   the server asking for the head before it is built runs with the head off, never failed; the lead's reading).
   A step whose outputs are not identical to the current start is not adopted. No retraining. The training path

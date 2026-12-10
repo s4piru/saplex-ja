@@ -96,7 +96,8 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-B3 | Gate 2: how much J-CHAT | M7-B2, M7-B5 | done | #163: closed without a run, decision 0099 is gate 2 |
 | M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B11, M7-B9, M7-A3, M7-A2, M7-B5 | done | #164, PR #234: the new 1b of the streaming ear is `M7-B4/20261209T222420Z/model-001000.pt` (decision 0106): dev fact test v2 142 of 171, the Mimi 1b 22; hearing not worse than 1a |
 | M7-C1 | Short runs of stages 3b-4b | M7-A4, M7-A3, M7-B4, M7-B10 | doing | #165, PRs #239, #256, #258: both arms measured; the student keeps the facts but cuts into pauses with the nudge and seldom takes the floor without it; the owner on 2026-12-10: no fallback; step 1 (the nudge off), a real-voice E1 set, step 2 (pause turns) only if needed ($130) |
-| M7-C2 | The run: stages 2 to 4b | M7-C1 | doing | #166: stages 2 and 3a at full updates from the student's 1b with the C1 settings (the owner, 2026-12-10); 3b to 4b wait for C1's decision |
+| M7-C8 | C2's data: the spec 03 fixes and more variety | M7-A3, M7-A4 | doing | set by the owner on 2026-12-10 on the audit (`docs/reports/M7-spec03-audit.md`): barge-in, backchannels and the real-voice share per spec 03; J-CHAT dialogues, barge-in variants, second compositions, new synthetic dialogues; the design is being made |
+| M7-C2 | The run: stages 2 to 4b | M7-C1, M7-C8 | doing | #166: stages 2 and 3a at full updates from the student's 1b with the C1 settings (the owner, 2026-12-10); 3b to 4b wait for C1's decision |
 | M7-C3 | Control: the new ear with the data of M4-03 | M7-B4, M7-B9 | todo | |
 | M7-C4 | Evaluation of the stage-C mouth, and the nudge | M7-C2, M7-C3 | todo | #168: decides, without the owner, whether stage D builds on this mouth |
 | M7-C6 | Gate 3: release 1 | M7-C4 | skipped | #170: dropped by the owner on 2026-12-09 (one release, after stage D; the gate is M7-D5) |
