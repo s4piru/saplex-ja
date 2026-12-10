@@ -122,6 +122,11 @@ def test_a_stage_is_made_alone_from_the_kinds_it_needs():
     for stage, kinds in user_side.NEEDS.items():
         alone = user_side.stages({kind: KINDS[kind] for kind in kinds}, MIX, 0, LAST, only=(stage,))
         assert alone == {stage: made[stage]}  # what the whole mix has for it, without the sets of the others
+    for stage in ("4a", "4b"):  # made alone, it still reads at least `least_real` real, measured
+        kinds = {kind: KINDS[kind] for kind in user_side.NEEDS[stage]}
+        kinds["bargein"] = {pool: one for pool, one in KINDS["bargein"].items() if pool != "real"}
+        with pytest.raises(ValueError, match=f"{stage} would read"):
+            user_side.stages(kinds, MIX, 0, LAST, only=(stage,))
 
 
 def test_3b_4a_and_4b_refuse_two_compositions_of_a_dialogue_at_one_draw_in_two_folders():
@@ -130,7 +135,9 @@ def test_3b_4a_and_4b_refuse_two_compositions_of_a_dialogue_at_one_draw_in_two_f
     again = found | {"manifest": [["d4a-000001", "train", "u0"], ["d4a-000001-v1", "train", "u0"]]}
     assert user_side.compositions(again, "M/b") == {("T1", "000001", 0), ("T1", "000001-v1", 0)}
     real = {"said": {"clips": "C1", "first": 0}, "draw": "1", "manifest": [["d3-000007", "train", "cv-1"]]}
-    assert user_side.compositions(real, "/r") == {("C1", "000007", 1)}
+    assert user_side.compositions(real, "/r") == {("C1:0", "000007", 1)}
+    window = real | {"said": {"clips": "C1", "first": 1500}}  # another window of the replies of one fetch
+    assert user_side.compositions(window, "/s") == {("C1:1500", "000007", 1)}
     assert user_side.compositions({"manifest": [["d3b-000003", "train", "u0"]]}, "M/c") == {("M/c", "000003", 0)}
     made = user_side.stages(KINDS, MIX, 0, LAST)
     for stage, kind in (("3b", "d"), ("4a", "b"), ("4b", "b")):

@@ -137,9 +137,10 @@ NEEDS = {  # the kinds of sets that each stage reads
 
 def compositions(found, folder) -> set:
     """The compositions that the training records of `folder` are, by its `records.json` `found`: (the dialogues
-    they are composed from: the text run of a synthetic set, the clips of a real one, else the folder; the record's
-    name behind its stage; the draw)."""
-    origin = found.get("text") or (found.get("said") or {}).get("clips") or folder
+    they are composed from: the text run of a synthetic set, the clips and first clip of the replies of a real one,
+    else the folder; the record's name behind its stage; the draw, 0 for a composition made before `--draw`)."""
+    said = found.get("said")
+    origin = found.get("text") or (said and f"{said['clips']}:{said['first']}") or folder
     named = (name.split("-", 1)[1] for name, split, _ in found["manifest"] if split == "train")
     return {(origin, name, int(found.get("draw", 0))) for name in named}
 
