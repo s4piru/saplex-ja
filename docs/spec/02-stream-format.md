@@ -184,6 +184,32 @@ Three of these rows differ from this format, and the format does not follow them
 the mark; LEAD is 3 for every token, the first of a turn included; `se_offset` keeps its own starting values. The
 authors' groups are English words (1.3 word pieces per group); ours are bunsetsu.
 
+## Delegation and the script (plan v2, stage D)
+
+In a conversation with a head (`07-serving.md`, "The head";
+`docs/decisions/0101-the-script-as-text-between-two-frames.md`) three ids of the tokenizer join the 17:
+
+| Token | Id | Where |
+|---|---|---|
+| delegate, `<tool_call>` | 151657 | `label[t] = fed[t]`: a word piece of the agent's stream, legal where SS is; class 6; the talker gets PAD |
+| script-start, `<tool_response>` | 151665 | a position of text |
+| confirmed, `</tool_response>` | 151666 | a position of text |
+
+A position of text stands between two frames: the model reads the token's embedding alone, with no frame of
+the user, no label and no step of the talker, and the next frame reads `fed[t-1]` as ever. The data follows the
+runtime's rule (`saplex.serve.engines.script`):
+
+- A delegated turn is `SE, EPAD, delegate, [a filler], gaps, [the reading], SS`: the mouth delegates with the
+  first token of its turn, fills, and reads the script in spoken style.
+- 151665 stands before the first frame that is behind 8 quiet frames of the user and two frames or more behind
+  the delegate; then the word pieces of the script (at most 40) as the head writes them, at most one position
+  between two frames; 151666 behind the last one of a whole script.
+- The mouth reads from the first tokens: the word piece in frame `t` of the reading needs only tokens of the
+  script whose positions stand before a frame `<= t`.
+- A script that the user's next turn overtakes ends without 151666, and the delegation goes over to that turn:
+  its script starts with a new 151665. Without a script (the head failed, a turn over 32 s) nothing is fed and
+  the mouth gives a holding answer.
+
 ## Invariants (each one is a test)
 
 | # | Invariant |

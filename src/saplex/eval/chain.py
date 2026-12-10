@@ -35,8 +35,9 @@ def converse(engine, clips, gap=None, seed=0, lead=LEAD) -> dict:
     other, the first one after `lead` frames of silence and the next one when it is `due`. Returns `turns`, the
     first and the last frame of every question, `loud`, whether the agent's frame was audible (1 or 0), `user`,
     the peak of the user's frame in 16-bit steps, `said`, the text of the agent's tokens by the turn they came
-    behind (the first entry: before the first question), and `frames`, the frame log of an engine that keeps one
-    (`saplex.serve.engines.paper_ja.FRAME`)."""
+    behind (the first entry: before the first question), `frames`, the frame log of an engine that keeps one
+    (`saplex.serve.engines.paper_ja.FRAME`), and what an engine with `noted` has of the conversation
+    (`saplex.eval.headed.Paced`)."""
     n, text = engine.frame_samples, getattr(engine, "token_text", str)
     engine.start(seed)
     waiting, speaking, at = list(clips), None, 0
@@ -59,7 +60,7 @@ def converse(engine, clips, gap=None, seed=0, lead=LEAD) -> dict:
         said[-1] += "" if out.token is None else text(out.token)
     turns = [turn for turn in turns if turn[1] is not None]  # a question that the limit cut off was not asked
     found = {"turns": turns, "loud": loud, "user": user, "said": said[: len(turns) + 1]}
-    return found | {"frames": getattr(engine, "frames", None)}
+    return found | {"frames": getattr(engine, "frames", None)} | getattr(engine, "noted", dict)()
 
 
 def e11(traces) -> dict:

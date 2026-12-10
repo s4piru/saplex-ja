@@ -130,7 +130,8 @@ def test_stage_1a_trains_the_ear_alone_1b_the_lora_too_and_later_stages_nothing_
     ears = {name for name in named if name.startswith("ear.")}
     assert ears == (set(model.heard) if stage in ("1a", "1b") else set())
     assert any(thinker.is_lora(name) for name in named) == (stage != "1a")
-    assert ("pin" in named) == (stage not in ("1a", "1b")) and ("proj.weight" in named) == (stage in ("3b", "4a", "4b"))
+    assert ("pin" in named) == (stage not in ("1a", "1b", "head"))  # the head LoRA is the LoRA alone
+    assert ("proj.weight" in named) == (stage in ("3b", "4a", "4b"))
     assert set(named) - ears == {
         name for name in named if thinker.is_lora(name) or name in ("pin", "pout", "proj.weight")
     }

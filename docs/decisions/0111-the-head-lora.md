@@ -1,0 +1,8 @@
+# 0111 The head LoRA: the LoRA alone, held to its pack by a KL where the mouth does not delegate (M7-D3)
+
+- **Choice:** the stage `head` trains the pack's own LoRA on (rank 16, q/k/v/o; no second adapter), LoRA alone at 5e-5; rows, `proj` and the ear frozen. Loss: Eq. 9 with a class for the delegate target (weight 1.5) plus 1.0 times KL(pack || mouth) over every id, control tokens included, at every target before the first delegate target of an example (all targets of a 4b record). Reading from the first tokens of a script is trained by causality alone: the positions of text stand where D2 put them, and nothing is masked when serving.
+- **Reason:** with only `lora.*` different, head off is the start pack to the last weight and head on is one swap of the same set for either ear; the three tokens already have frozen rows (0101). The KL over the control tokens holds turn-taking, PAD and pauses where the plan wants the mouth as before; behind a delegation the pack has never seen a script, so it is no reference there. Beta 1.0 (4b: 0.4, word pieces alone) because the bar of stage D is "no worse without the head".
+- **Departure from the brief:** the micro-batch tried first has the fewest positions of text among the longest examples, not the most: a frame costs the logits and the KL, a position of text neither.
+- **Not chosen:** a second LoRA beside the pack's (the authors' loader allocates one); training the rows (a head pack would differ from its pack in more than the LoRA).
+- **Undo:** `configs/stages/head.toml` (beta, weights, rate); `duplex_data.calm` for the positions of the KL.
+- Decided by the agent under the owner's standing delegation (2026-12-04).

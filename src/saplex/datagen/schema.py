@@ -13,7 +13,7 @@ from typing import get_args, get_origin
 ROLES = ("user", "agent")
 KINDS = ("question", "statement", "trailing", "short", "backchannel", "stop_phrase", "monologue")
 SPLITS = ("train", "dev", "sealed")  # the sets of docs/spec/06-evaluation.md
-EVENTS = ("user_turn", "agent_turn", "barge_in", "user_aizuchi", "agent_backchannel")
+EVENTS = ("user_turn", "agent_turn", "barge_in", "user_aizuchi", "agent_backchannel", "script")
 
 _JSON = str | int | float | bool | None | list | dict  # what a list or a dict holds if its type names no item type
 
@@ -126,7 +126,7 @@ class DialogueMeta(Record):  # meta.json of one shard record
     agent_voice: str
     user_voice: str
     noise_dbfs: float
-    events: list[dict]  # user_turn, agent_turn, barge_in, user_aizuchi, agent_backchannel
+    events: list[dict]  # user_turn, agent_turn, barge_in, user_aizuchi, agent_backchannel, script
     heard_tokens: dict[str, list[int]]  # per cut agent turn: fed count, heard count
     gen: dict[str, str]  # model, TTS, aligner and code revisions
     rights_id: str

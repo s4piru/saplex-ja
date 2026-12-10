@@ -67,11 +67,11 @@ def single_turn(record, head, tail, spec, end) -> dict:
 
 def batch(examples, pad) -> dict:
     """The examples as arrays of one length: `ids` [B, L] filled up with the token `pad`, `codes` [B, L, 8] with
-    0, `audio` [B, L] with False, `targets` [B, L] with IGNORE and, if the examples have it, `cls` [B, L] with 0.
-    A causal model needs no mask for what is filled in at the end. Whatever else the examples have comes as a
-    list, one entry an example."""
+    0, `audio` [B, L] with False, `targets` [B, L] with IGNORE and, if the examples have them, `cls` [B, L] with 0
+    and `kl` [B, L] with False. A causal model needs no mask for what is filled in at the end. Whatever else the
+    examples have comes as a list, one entry an example."""
     length, fill = max(len(one["ids"]) for one in examples), {"ids": pad, "codes": 0, "audio": False, "targets": IGNORE}
-    fill |= {"cls": 0} if "cls" in examples[0] else {}
+    fill |= {name: value for name, value in (("cls", 0), ("kl", False)) if name in examples[0]}
     arrays = {
         name: np.stack(
             [
@@ -84,3 +84,9 @@ def batch(examples, pad) -> dict:
         for name, value in fill.items()
     }
     return arrays | {name: [one[name] for one in examples] for name in examples[0] if name not in fill}
+
+
+def split(made) -> list[dict]:
+    """The batch `made` of `batch` as batches of one example each, in their order: what a window of half the
+    memory is made of (`scripts/train_thinker.py::spared`). An example keeps the length of the batch."""
+    return [{name: value[k : k + 1] for name, value in made.items()} for k in range(len(made["ids"]))]

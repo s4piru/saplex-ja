@@ -55,8 +55,18 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
             paper_worker.main(str(profile), "8000")
         # With a head pack the engine has its head, with the persona beside the profile, and offers the choice.
         monkeypatch.setenv("SAPLEX_RECORD", "0")
-        monkeypatch.setenv("SAPLEX_HEAD", "/runs/M7-D3/20261210T000000Z/checkpoints/thinker/model.pt")
+        monkeypatch.setenv("SAPLEX_HEAD", str(tmp_path / "pack.pt"))
         (tmp_path / "persona_ja.txt").write_text("話し相手です。\n", encoding="utf-8")
+        # An open deployment does not start with a head LoRA that is provisional, or of a run that does not say.
+        for result in (None, '{"provisional": true}', '{"reached": 1000}'):
+            if result:
+                (tmp_path / "result.json").write_text(result, encoding="utf-8")
+            with pytest.raises(ValueError, match="a provisional head LoRA is never served by an open deployment"):
+                paper_worker.main(str(profile), "8000")
+        (tmp_path / "result.json").write_text('{"provisional": false}', encoding="utf-8")
+        paper_worker.main(str(profile), "8000")
+        (tmp_path / "result.json").unlink()
+        monkeypatch.setenv("SAPLEX_OPEN", "0")  # a closed one serves it: the owner's tests
         paper_worker.main(str(profile), "8000")
     finally:
         logging.getLogger("saplex").handlers.clear()
@@ -70,10 +80,9 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         *served,
         ("engine", str(profile), True, "/recordings", None),
         *served,
-        ("engine", str(profile), False, None, "話し相手です。"),
-        *served,
+        *[("engine", str(profile), False, None, "話し相手です。"), *served] * 2,
     ]
-    assert heads == [None, None, "/runs/M7-D3/20261210T000000Z/checkpoints/thinker/model.pt"]
+    assert heads == [None, None, str(tmp_path / "pack.pt"), str(tmp_path / "pack.pt")]
     assert capsys.readouterr().out.startswith("cold start: the engine is open at ")
 
 

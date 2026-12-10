@@ -1,0 +1,14 @@
+# The head LoRA (docs/spec/04-thinker-training.md, "The head LoRA"; plan v2, stage D): the LoRA alone, from a 4b pack,
+# which is the reference too. The KL is over every id at the frames before the mouth first delegates; the seventh
+# weight is that of the delegate token. A pack every 100 updates.
+steps = 1000
+batch = 2
+accumulate = 6
+warm = 0.03
+frames = 2560
+beta = 1.0
+every = 100
+weights = [0.0, 0.3, 1.0, 1.0, 1.5, 1.5, 1.5]
+
+[rates]
+lora = 5e-5
