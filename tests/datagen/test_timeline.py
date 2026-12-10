@@ -7,7 +7,7 @@ from test_streams import REPLY, SPEC, TIMING
 
 from saplex.datagen.barge_in import FADE
 from saplex.datagen.streams import build_stream, classes
-from saplex.datagen.timeline import RATE, SAMPLES, Turn, compose, room_tone
+from saplex.datagen.timeline import RATE, SAMPLES, Turn, compose, room, room_tone
 from saplex.stream import replay
 
 CFG = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "timeline.toml").read_text(encoding="utf-8"))
@@ -59,6 +59,22 @@ def test_nobody_speaks_while_the_other_does_and_the_stream_is_legal(seed):
     assert CFG["room_tone_dbfs"]["stage3b"][0] <= timeline.noise_dbfs <= CFG["room_tone_dbfs"]["stage3b"][1]
 
 
+def test_a_share_of_the_replies_starts_late_and_the_user_waits_for_them_in_the_room():
+    cfg = CFG | {"se_offset": CFG["se_offset"] | {"late_share": 0.05}}
+    rules, delays = cfg["se_offset"], {"question": [], "trailing": []}
+    for seed in range(600):
+        kind = "trailing" if seed % 2 else "question"
+        timeline = compose(dialogue(kind=kind), np.random.default_rng(seed), cfg, SPEC)
+        events = timeline.events
+        delays[kind] += [agent["se_f"] - user["end_f"] for user, agent in zip(events[::2], events[1::2], strict=True)]
+        for agent, user in zip(events[1::2], events[2::2], strict=False):  # the next turn waits for the reply
+            assert user["start_f"] > agent["ss_f"]
+    for kind, name in (("question", "clear"), ("trailing", "trailing")):
+        late = [delay for delay in delays[kind] if delay > rules[name][2]]
+        assert all(rules["late"][0] <= delay <= rules["late"][1] for delay in late)
+        assert abs(len(late) / len(delays[kind]) - rules["late_share"]) < 0.02  # 900 replies of each kind
+
+
 def test_compose_is_the_same_for_a_seed_and_puts_every_clip_where_its_events_say():
     turns = dialogue()
     one, two = (compose(turns, np.random.default_rng(7), CFG, SPEC) for _ in range(2))
@@ -74,21 +90,37 @@ def test_compose_is_the_same_for_a_seed_and_puts_every_clip_where_its_events_say
     assert np.sqrt(np.mean(one.user**2)) > 0.1 and one.events[0]["pause"] == []
 
 
-def test_a_thinking_pause_is_silence_inside_the_utterance():
+def test_a_thinking_pause_makes_the_silence_of_its_place_as_long_as_drawn_with_the_room_of_the_clip():
     always = CFG | {"thinking_pause": {"prob": 1.0, "dur_s": [1.0, 1.0]}}
     quiet = always | {"room_tone_dbfs": {"stage3b": [-120.0, -120.0]}}
-    turns = dialogue(1, cut=1.0)
-    plain = compose(dialogue(1), np.random.default_rng(3), quiet, SPEC)
-    paused = compose(turns, np.random.default_rng(3), quiet, SPEC)
+    pcm = 0.002 * np.random.default_rng(0).standard_normal(round(2.0 * RATE)).astype(np.float32)  # the room
+    pcm[round(0.1 * RATE) : round(0.9 * RATE)] += 0.25  # speech from 0.1 to 1.8 s, silent from 0.9 to 1.1 s
+    pcm[round(1.1 * RATE) : round(1.8 * RATE)] += 0.25
+
+    def turns(cut):
+        return [Turn("user", "question", pcm, (0.1, 1.8), cut=cut), dialogue(1)[1]]
+
+    plain = compose(turns(None), np.random.default_rng(3), quiet, SPEC)
+    paused = compose(turns((0.9, 1.1)), np.random.default_rng(3), quiet, SPEC)
     ((start, end),), event = paused.events[0]["pause"], paused.events[0]
-    assert end - start in (12, 13) and event["start_f"] < start and end < event["end_f"]
-    assert np.all(np.abs(paused.user[(start + 1) * SAMPLES : end * SAMPLES]) < 1e-4)
-    assert event["end_f"] - plain.events[0]["end_f"] in (12, 13)  # the reply waits for the end of the utterance
+    assert end - start in (12, 13) and event["start_f"] < start and end < event["end_f"]  # 1 s in all
+    assert event["end_f"] - plain.events[0]["end_f"] == 10  # 0.8 s more: the reply waits for the end of the turn
+    inside = paused.user[(start + 1) * SAMPLES : end * SAMPLES]
+    assert np.sqrt(np.mean(inside**2)) == pytest.approx(0.002, rel=0.2) and not np.any(inside == 0.0)  # no zeros
     assert paused.events[1]["se_f"] >= event["end_f"]
     never = compose(
-        turns, np.random.default_rng(3), always | {"thinking_pause": {"prob": 0.0, "dur_s": [1.0, 1.0]}}, SPEC
+        turns((0.9, 1.1)),
+        np.random.default_rng(3),
+        always | {"thinking_pause": {"prob": 0.0, "dur_s": [1.0, 1.0]}},
+        SPEC,
     )
     assert never.events[0]["pause"] == []
+    # A silence as long as drawn stays as it is; a clip without room outside its speech gives that of its silence.
+    long = compose(turns((0.5, 1.6)), np.random.default_rng(3), quiet, SPEC)
+    assert long.events[0]["end_f"] == plain.events[0]["end_f"] and len(long.events[0]["pause"]) == 1
+    loud = np.full(RATE, 0.25, np.float32)
+    loud[9600:14400] = 0.001
+    assert np.all(room(loud, (0, RATE), (9600, 14400), 5000) == np.float32(0.001))
 
 
 def test_room_tone_has_its_level_and_its_seed():

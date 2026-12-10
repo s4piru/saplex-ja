@@ -646,3 +646,32 @@ def test_the_facts_of_several_packs_are_measured_with_one_thinker_and_paired_wit
     assert next(row for row in alone["paired"]["all"] if row["outcome"] == "right")["diff"] == pytest.approx(2 / 6)
     with pytest.raises(ValueError, match="does not hold the trained parts of this thinker"):
         script.facts_job.local("h", 9.0, "M4-03/b,M7-C1/heard", "p", "")  # a pack of the other ear
+
+
+def test_the_survey_of_a_folder_has_the_pauses_the_silences_and_the_onsets_of_its_training_records(
+    sounds,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    survey = pytest.importorskip("user_side")  # needs the extra `cloud`
+    one, other = voiced(0), voiced(1)
+    frames = len(one["fed"])
+    end = one["meta"].events[0]["end_f"] = frames - 3
+    one["fed"], one["label"] = (np.full(frames, survey.Spec.from_first_id().pad) for _ in range(2))  # the real ids
+    audio = np.full((frames, 1920), 1e-4, np.float32)
+    audio[2 : end + 1] = 0.1  # the user is heard a frame behind the start that the record names,
+    audio[5:8] = 1e-4  # with three quiet frames between two words
+    FLAC[one["audio"]] = (np.repeat(audio.reshape(-1, 1), 2, axis=1), 24000)
+    one["meta"].split, other["meta"].split = "train", "dev"  # the second is not a training record: not read
+    (tmp_path / "M2-04/a/shards").mkdir(parents=True)
+    (tmp_path / "M2-04/a/shards/000000.tar").touch()
+    monkeypatch.setattr(survey.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(survey.shards, "read_shard", lambda shard: iter([one, other]))
+    found = survey.scanned(("M2-04/a", 1, 0))
+    assert found == {
+        "records": 1,
+        "turns": 1,
+        "pauses": [],  # none that the builder made
+        "quiet": [3],
+        "onsets": {"audio": [("user_turn", 1)], "wave": [("user_turn", 1)], "codes": []},
+    }

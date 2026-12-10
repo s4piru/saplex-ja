@@ -2,8 +2,9 @@
 
 `compose` lays the clips of the turns on a timeline at 24 kHz, the user's on one channel and the agent's on the
 other, and the stream of every agent turn (`saplex.datagen.streams.build_stream`) on the frames. A turn of the
-agent is moved as a whole: its SE goes `se_offset` frames behind the end of the user's speech, and its clip starts
-where its stream says. In the dialogue of stage 3 nobody speaks while the other one does. A turn of the agent with
+agent is moved as a whole: its SE goes `se_offset` frames behind the end of the user's speech (or, in a share
+`late_share` of the turns, `late` frames), and its clip starts where its stream says. In the dialogue of stage 3
+nobody speaks while the other one does. A turn of the agent with
 `heard` is a barge-in of stage 4a: the user's next utterance starts while the agent speaks, and the agent yields
 (`saplex.datagen.barge_in`). With a bank of backchannels (stage 4b) the agent says some in a monologue of the user,
 and the user some over an answer (`saplex.datagen.backchannel`).
@@ -22,6 +23,7 @@ RATE = 24000  # Hz
 SAMPLES = 1920  # of one frame
 TRAILING = {"trailing"}  # the kinds of a user utterance whose end is not clear; SE waits longer behind them
 HUM = (50.0, 60.0, 100.0, 120.0)  # Hz of the mains hum in three of ten room tones
+ROOM = 0.01  # s of a clip outside its speech at least, to fill a thinking pause with (`room`)
 
 
 @dataclass
@@ -31,7 +33,7 @@ class Turn:
     pcm: np.ndarray  # the clip, mono at 24 kHz
     speech: tuple[float, float]  # s in the clip: the start of the first word and the end of the last
     stream: tuple | None = None  # agent: what `build_stream` returned for the clip
-    cut: float | None = None  # user: s in the clip at which a thinking pause may be put
+    cut: tuple[float, float] | None = None  # user: the silence (s in the clip) that a thinking pause may lengthen
     onsets: list | None = None  # agent: the seconds of its tokens in the clip
     heard: int | None = None  # agent: the tokens that the user hears before the next utterance barges in
     ends: list | None = None  # user: the seconds in the clip at which the clauses of a monologue end, but the last
@@ -70,16 +72,29 @@ def room_tone(samples, rng, low, high) -> tuple[np.ndarray, float]:
     return (tone * 10.0 ** (level / 20.0)).astype(np.float32), float(level)
 
 
+def room(pcm, speech, silence, samples) -> np.ndarray:
+    """`samples` samples of the room of the clip `pcm`: what it holds before and behind its speech (`speech`, the
+    first and the last sample), or with less than ROOM s of that the middle half of its `silence`, played forth
+    and back as often as needed (no jump where it turns)."""
+    quiet = np.concatenate([pcm[: speech[0]], pcm[speech[1] :]])
+    if len(quiet) < ROOM * RATE:
+        first, last = silence
+        quiet = pcm[(3 * first + last) // 4 : (first + 3 * last) // 4]
+    return np.resize(np.concatenate([quiet, quiet[::-1]]), samples)
+
+
 def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
     """The timeline of `dialogue`, turns of the user and of the agent in turn, the user first.
 
     `rng` is a numpy Generator and `cfg` the table of `configs/data/timeline.toml`. The room tone, of the level
-    `tone` of the table, lies on the user's channel. The events are `user_turn` (`start_f`, `end_f`, `kind`,
-    `pause`: the frames of a thinking pause) and `agent_turn` (`se_f`, `first_tok_f`, `ss_f`, `yielded`, `tokens`,
-    and `late`: its tokens fed more than one frame behind their sound). The user speaks over an agent turn with
-    `heard`, `barge_in.overlap_s` of `cfg` before the agent yields (`barge_in.place`): the event `barge_in` behind
-    the turn has `user_f` and `cut_f`. Where that cannot be done the turn is said to its end and the dialogue ends
-    with it: what follows was written for the turn as heard.
+    `tone` of the table, lies on the user's channel. A user turn with `cut` holds a thinking pause with the
+    probability `thinking_pause.prob`: the silence of `cut` is made `thinking_pause.dur_s` long in all, in its
+    middle, with the room of the clip (`room`), never digital silence. The events are `user_turn` (`start_f`,
+    `end_f`, `kind`, `pause`: the frames of a thinking pause) and `agent_turn` (`se_f`, `first_tok_f`, `ss_f`,
+    `yielded`, `tokens`, and `late`: its tokens fed more than one frame behind their sound). The user speaks over
+    an agent turn with `heard`, `barge_in.overlap_s` of `cfg` before the agent yields (`barge_in.place`): the
+    event `barge_in` behind the turn has `user_f` and `cut_f`. Where that cannot be done the turn is said to its
+    end and the dialogue ends with it: what follows was written for the turn as heard.
 
     `bank` has the clips of the backchannels: under `a` `(item, token ids, clip)` of the agent, under `u`
     `(item, clip)` of the user's voice. A user turn with `ends` is a monologue: a silence follows each of its
@@ -95,9 +110,11 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
         if turn.role == "user":
             at, pcm, pause = max(0, at - start), turn.pcm, []  # from here on: the sample at which the clip starts
             if turn.cut is not None and rng.random() < cfg["thinking_pause"]["prob"]:
-                cut, gap = round(turn.cut * RATE), round(rng.uniform(*cfg["thinking_pause"]["dur_s"]) * RATE)
-                pcm = np.concatenate([pcm[:cut], np.zeros(gap, pcm.dtype), pcm[cut:]])
-                pause, end = [[(at + cut) // SAMPLES, (at + cut + gap) // SAMPLES]], end + gap
+                first, last = (round(second * RATE) for second in turn.cut)
+                gap = max(0, round(rng.uniform(*cfg["thinking_pause"]["dur_s"]) * RATE) - (last - first))
+                middle, filled = (first + last) // 2, room(pcm, (start, end), (first, last), gap)
+                pcm = np.concatenate([pcm[:middle], filled, pcm[middle:]])
+                pause, end = [[(at + first) // SAMPLES, (at + last + gap) // SAMPLES]], end + gap
             marks = []
             if turn.ends:
                 pcm, marks = backchannel.spread(pcm, turn.ends, rng, cfg["backchannel"]["gap_s"])
@@ -117,7 +134,10 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
                 events.append({"type": "agent_backchannel", "se_f": placed[0][0], "ss_f": placed[-1][0], "item": item})
                 floor = placed[-1][0] + 2
             low, middle, high = cfg["se_offset"]["trailing" if turn.kind in TRAILING else "clear"]
-            se = max(floor, heard + round(rng.triangular(low, middle, high)))
+            share = cfg["se_offset"]["late_share"]  # a late start, in place of the usual draw; none: no draw for it
+            late = share > 0 and rng.random() < share
+            delay = rng.uniform(*cfg["se_offset"]["late"]) if late else rng.triangular(low, middle, high)
+            se = max(floor, heard + round(delay))
         else:
             label, fed, cls, stats = turn.stream
             placed = [(se + k, y, x) for k, (y, x) in enumerate(zip(label, fed, strict=True))]

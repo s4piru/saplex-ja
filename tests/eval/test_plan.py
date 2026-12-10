@@ -100,6 +100,14 @@ def test_the_items_of_a_stored_set_are_what_the_engine_runs_for_its_kind(homes):
     made = interrupted(answers)  # the second answer is too short to be interrupted
     assert [(one["id"], one["clip_id"], one["until"]) for one in made] == [("q-0", "q-0", 58), ("q-4", "q-4", 50)]
     assert made[0]["clip"].size == 10 * FRAME and made[0]["pcm"].size == items[0]["pcm"].size + 10 * FRAME
+    paused = clip("p-0", 0, "statement", speech=[0.02, 0.19], pause=[0.08, 0.17])
+    (item,), interrupted = plan.stored(sets.load(homes / stored(homes, "e1", [{"id": "p-0", "clips": [paused]}])), None)
+    assert interrupted is None and item["pcm"].size == (chain.LEAD + 3 + tasks.AFTER) * FRAME
+    assert (item["start"], item["end"], item["pause"]) == (chain.LEAD, chain.LEAD + 2, [chain.LEAD + 1, chain.LEAD + 2])
+    with pytest.raises(ValueError, match="p-1: no pause inside the speech"):
+        stored(
+            homes, "e1", [{"id": "p-1", "clips": [clip("p-1", 0, "statement", speech=[0.1, 0.5], pause=[0.5, 0.6])]}]
+        )
     index = sets.load(homes / stored(homes, "cer", [{"id": "r-0", "clips": [clip("r-0", 0) | {"text": "はい。"}]}]))
     with pytest.raises(ValueError, match="set 'cer-made': the engine runs no set of the kind cer"):
         plan.stored(index, None)

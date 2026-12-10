@@ -72,6 +72,29 @@ def test_a_trace_keeps_the_item_and_what_the_agent_did_at_every_frame():
     }
 
 
+def test_a_trace_keeps_the_log_of_frames_of_an_engine_that_keeps_one():
+    class Watched:  # the engine of this module, with a log of its frames
+        name, frame_samples = "watched", FRAME
+
+        def __init__(self):
+            self.inner, self.frames = Engine(), []
+
+        def start(self, seed):
+            self.inner.start(seed)
+            self.frames = []
+
+        def step(self, pcm):
+            self.frames.append(["none", None, True, 0.0, -1.0, 2.0, 9, 0.0, 0])
+            return self.inner.step(pcm)
+
+        def token_text(self, token):
+            return "あ"
+
+    plain = run.trace(Engine(), item())
+    found = run.trace(Watched(), item())
+    assert found.pop("frames") == [["none", None, True, 0.0, -1.0, 2.0, 9, 0.0, 0]] * 60 and found == plain
+
+
 def test_the_items_of_a_set_are_its_records_of_dev_with_one_turn(tmp_path, monkeypatch):
     soundfile = pytest.importorskip("soundfile")
 
