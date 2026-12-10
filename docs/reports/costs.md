@@ -12,11 +12,11 @@ One cap since 2026-12-10 (the owner): $2,000 for the month's total in the Modal 
 together; the plan's own $800 and the monthly $840 are lifted. Plan v2's jobs carry the tag of a task `M7-*`, and its
 line is the sum of the bill over those tags (`modal billing report --tag-names task`).
 
-**December 2026: $1,120.28 of $2,000, left $879.72; plan v2 $448.83, outside the plan $671.45** (read 2026-12-10 08:03
-UTC; by tag: M7-A1 4.83, M7-A2 63.97, M7-A3 28.64, M7-A4 1.14, M7-A5 4.77, M7-A6 5.61, M7-A7 0.77, M7-A9 0.15, M7-B1
+**December 2026: $1,387.66 of $2,000, left $612.34; plan v2 $716.20, outside the plan $671.46** (read 2026-12-10 21:37
+UTC; by tag: M7-A1 4.83, M7-A2 63.97, M7-A3 28.64, M7-A4 1.14, M7-A5 4.77, M7-A6 5.61, M7-A7 0.77, M7-A9 4.23, M7-B1
 14.28, M7-B2 49.94, M7-B4 73.36, M7-B5 13.65, M7-B6 2.37, M7-B7 0.11, M7-B8 3.40, M7-B9 0.32, M7-B10 7.00, M7-B11
-5.58, M7-C1 91.42, M7-C2 8.40, M7-C7 7.31, M7-D1 17.88, M7-D2 31.50, M7-D3 6.80, M7-D4 5.61; tasks still running are
-billed further). The four baseline runs of M7-A2 cost $60.8; the J-CHAT build of M7-B1 $14.3.
+5.58, M7-C1 260.08, M7-C2 10.64, M7-C7 14.45, M7-C8 67.60, M7-D1 17.88, M7-D2 49.16, M7-D3 6.80, M7-D4 5.61; tasks
+still running are billed further). The four baseline runs of M7-A2 cost $60.8; the J-CHAT build of M7-B1 $14.3.
 
 A task's amount is a guide since 2026-12-10 (the owner); the limit is the month's total. Forecast of what is still
 to spend, at measured rates: C1 $125 (to about $215), C8 and C2's extra updates $190, C2 $37, C3 $35, C4 $45, C7 $43,
@@ -77,3 +77,4 @@ rule: the month's total + the job's ceiling + 100 <= 1,980.
 | 2026-12-09 | M7-B11 | Modal: the short 1a on the student on an H200, its packs heard, the stream rows (`docs/reports/M7-B11-1a-student.md`) | 8 | 5.58 | |
 | 2026-12-09 | M7-B8 | Modal: 10,000 updates of the student with read speech on an L40S and two measures on an H200 (`docs/reports/M7-B8-student-read-speech.md`) | 5 | 3.40 | |
 | 2026-12-09 | M7-B10 | Modal: the engine with the student on an H200: step times, co-location, the head's measure again (`docs/reports/M7-B10-engine-student.md`) | 12 | 6.15 | |
+| 2026-12-10 | M7-C1 | Modal: H200s for stage C at a quarter of the updates (the Mimi and student arms, the second mix's 3b, two pause arms and the third arm), their packs, facts and evaluations without the nudge; L4s and CPUs for the pause turns, the recompositions and their checks (`docs/reports/M7-C1-pause-arms.md`) | 250 | 260.08 | past its guide by $10: the third arm on arm 2's data and the student's matched references without the nudge came after the estimate of about $215 |
