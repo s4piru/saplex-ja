@@ -657,6 +657,28 @@ def test_the_first_check_that_fails_answers(store):
     assert desk.leases() == 1
 
 
+def test_a_visitor_has_three_waits_for_the_head_a_day_and_then_the_answer_of_a_used_up_day(store):
+    """The owner, 2026-12-10: a wait that ends without a conversation is no session, and a visitor hash has three a
+    day; the next request is refused as when the sessions are used up, though both are left."""
+    desk = Desk(store)
+    for k, end in enumerate(("countdown", "closed tab", "countdown")):  # the third is let in: two were before it
+        status, session = desk.post(f"key-{k}")
+        assert status == 202, end
+        assert window(desk, session)["phase"] == "choose"
+        if end == "closed tab":
+            assert desk.delete(session) == (200, {"id": session["id"], "state": "ended"})
+        else:
+            desk.wait(CHOOSE_S + GRACE_S)
+            desk.app.expire(desk.time)
+        assert slot(desk.ledger) == (None, k + 1), end
+    assert desk.witness.execute("SELECT epoch FROM lease").fetchall() == [(-1,)] * 3  # three waits, no session
+    assert desk.post("key-3") == (403, {"reason": "quota"})
+    assert desk.post("key-4", address="198.51.100.9")[0] == 202  # another visitor hash has its own
+    desk.time = T0 + timedelta(days=1)
+    desk.ledger.cancel(desk.witness.execute("SELECT id FROM lease WHERE epoch > 0").fetchone()[0], desk.time)
+    assert desk.post("key-5")[0] == 202  # a new day (UTC)
+
+
 def test_the_quota_is_checked_before_the_queue(store):
     desk = Desk(store, visitor_sessions=1, queue=0)
     desk.post("key-1")
