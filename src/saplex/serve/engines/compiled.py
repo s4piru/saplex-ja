@@ -46,17 +46,17 @@ def key(profile) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def load(profile, root=ROOT) -> str:
-    """Give torch the cache of this process's key below `root`, before anything is compiled. Returns what
-    happened, for the log of the cold start: without a file of that key, or with one that torch cannot read,
-    the steps are compiled here as they were before there was a cache."""
+def load(profile, root=ROOT) -> tuple[bool, str]:
+    """Give torch the cache of this process's key below `root`, before anything is compiled. Returns whether it
+    did, and what happened, for the log of the cold start: without a file of that key, or with one that torch
+    cannot read, the steps are compiled here as they were before there was a cache."""
     import torch
 
     name = key(profile)
     file = Path(root, f"{name}.bin")
     if file.exists() and torch.compiler.load_cache_artifacts(file.read_bytes()) is not None:
-        return f"the compiler's cache {name} is loaded"
-    return f"no compiler's cache {name}: the steps are compiled here"
+        return True, f"the compiler's cache {name} is loaded"
+    return False, f"no compiler's cache {name}: the steps are compiled here"
 
 
 def save(profile, root) -> Path:
