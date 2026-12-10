@@ -980,8 +980,8 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   same files then (decision 0129). The pinned models are not hashed at a start (the files of Qwen3-Omni are about
   70 GB). The thinker of Qwen3-Omni is read straight to the device (`saplex.serve.engines.weights`): 16 threads
   read its tensors in blocks of 64 MiB, each into a page-locked buffer and from there to the device, and
-  transformers builds the thinker from them there, with no copy of it in host memory. The
-  files of the profile are read from the volume of the runs, mounted read-only like the models. The revision that
+  transformers builds the thinker from them there, with no copy of it in host memory; built, it gives back to
+  the device what its experts left in the cache of torch's allocator. The files of the profile are read from the volume of the runs, mounted read-only like the models. The revision that
   a client is told is the run of `pack` that the profile names, as `<task>/<run id>`. While the engine opens, the
   process says every phase of its cold start in a line of the log as it ends (`paper_worker.phases`, the phases
   are `paper_worker.POINTS`): `cold start: <phase> at <seconds since the process began> s`, then how many of these
