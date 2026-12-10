@@ -61,8 +61,10 @@ is the same on every path):
 
 - **Books.** A lease that leaves a countdown without a conversation is billed `cost` of the seconds since its claim
   (cold start and hold, plus 200 s of idle and end), as a session is, the rest of its reservation freed, and its
-  epoch set to 0: the 2 sessions a day do not count it. A DELETE while the engine starts and a reap at the deadline
-  stay as before (the whole reservation, counted: one visitor cannot spend the day on cold starts). No schema change.
+  epoch set to -1: the 2 sessions a day do not count it, but it is one of the visitor's 3 waits a day. A DELETE while
+  the engine starts and a reap at the deadline stay as before (the whole reservation, a counted session). No schema
+  change. Uncounted waits would let one address spend the day's GPU budget: closed by the cap of 3 waits a day (the
+  owner, 2026-12-10; `Limits.visitor_waits`, spec 07 "Quota").
 - **Ticket** 100 s (was 60): the longest hold (98 s, with the grace) and 2 s to ask once ready, so that a
   conversation after the longest wait has its 60 s. A lease of 460 s reserves 206 cents (193); a day still admits 7 cold / 12 warm / 5 at worst
   (baseline 35 cents, worst 6, was 7). The gateway stays 220 s after its last request.
