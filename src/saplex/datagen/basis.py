@@ -35,6 +35,7 @@ SHORT = 8  # tokens: a turn up to this long has weight 1
 FLOOR = 0.1  # lowest weight of a long turn
 REACT = 3  # frames from the first decision frame after the user's start to the earliest SS of a barge-in
 EDGE = 0.5  # s at the start and at the end of an agent's turn in which the user's start is no barge-in
+TALK_OVER = 0.8  # s: a long agent turn that starts this long before the end of a long user turn talks over the user
 ECHO_S = 0.3  # s: a word that another track has this close in time is the other voice heard on this track
 ECHO = 0.05  # share of echoed rows above which two speakers are never agent and user of one record
 
@@ -259,7 +260,8 @@ def lay(frames, user, spoken, user_turns, spec) -> dict:
 
     Returns `user`, `agent`, `label`, `fed`, `cls`, `events` (as `DialogueMeta.events`: the word-loss `weight` is in
     the event of every agent turn), `heard` (`DialogueMeta.heard_tokens`) and `dropped`, the turns that did not
-    fit: one that begins before the previous one has ended (two frames of room), or too early.
+    fit: one that begins before the previous one has ended (two frames of room), or too early. The channels and
+    streams end one frame behind the last user turn when no agent event reaches past it (`kept`).
 
     A long turn of the user that starts in the middle of a long turn of the agent cuts it: the agent yields at the
     next group of its tokens that sounds at least 2 + REACT frames after the user's start and at most OVERLAP_MAX
@@ -322,7 +324,24 @@ def lay(frames, user, spoken, user_turns, spec) -> dict:
     for at, event in enumerate(events):
         if "counts" in event:
             heard[str(at)] = event.pop("counts")
-    return {"user": user, "agent": agent, "label": label, "fed": fed, "cls": cls, "events": events} | {
-        "heard": heard,
-        "dropped": dropped,
-    }
+    keep = kept(frames, (), events)
+    streams = {"label": label[:keep], "fed": fed[:keep], "cls": cls[:keep]}
+    return (
+        {"user": user[: keep * SAMPLES], "agent": agent[: keep * SAMPLES], "events": events}
+        | streams
+        | {
+            "heard": heard,
+            "dropped": dropped,
+        }
+    )
+
+
+def kept(frames, behind, events=()) -> int:
+    """Where a record of a stretch of `frames` frames ends, the one rule for it: before the earliest SE of an agent
+    turn behind the stretch whose clip starts at one of the frames `behind` (LEAD + 2 frames before; decision 0142),
+    whose frame would be PAD in the record; and, given the `events` that `lay` laid, one frame behind the end of the
+    last user turn when no agent event reaches past it, as nothing after it shows what the agent did then (its
+    answer, if it came, lies behind the stretch). `convert` takes the first before `lay`, `lay` the second."""
+    stop = min([frames, *(first - LEAD - 2 for first in behind)])
+    last = max((e["end_f"] for e in events if e["type"] in ("user_turn", "user_aizuchi")), default=stop)
+    return min(stop, last + 1) if all(e["ss_f"] <= last for e in events if "ss_f" in e) else stop

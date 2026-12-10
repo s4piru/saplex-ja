@@ -330,5 +330,5 @@ def convert(numbers: str, minutes: int = 30):
     deadline = time.time() + 60 * minutes
     print(run_id, clips_job.remote(run_id, chosen))
     print(hear_job.with_options(timeout=60 * minutes).remote(run_id, deadline))
-    print(place_job.remote(run_id))
-    print(build_job.remote(run_id, chosen))
+    print(place_job.with_options(timeout=60 * minutes).remote(run_id))
+    print(build_job.with_options(timeout=60 * minutes).remote(run_id, chosen))

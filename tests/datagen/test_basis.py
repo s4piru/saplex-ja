@@ -6,7 +6,7 @@ from test_streams import REPLY, SPEC
 
 from saplex.datagen import basis
 from saplex.datagen.schema import DialogueMeta, TokenTiming, Utterance
-from saplex.datagen.streams import FRAME, build_stream
+from saplex.datagen.streams import FRAME, LEAD, build_stream
 from saplex.datagen.timeline import RATE, SAMPLES
 from saplex.stream import replay
 
@@ -140,7 +140,9 @@ def test_lay_makes_a_legal_stream_with_a_backchannel_a_barge_in_and_the_weights(
     )
     assert back["weight"] == 1.0 and back["se_f"] > barge["cut_f"]
     assert one["agent"][: 20 * SAMPLES].max() == 0.0 and one["agent"][turn["ss_f"] * SAMPLES + 4 * SAMPLES :].max() > 0
-    assert sum(one["cls"][t] == 5 for t in range(frames)) == 2  # one SE for each turn
+    assert sum(kind == 5 for kind in one["cls"]) == 2  # one SE for each turn
+    # nothing of the agent follows the last user turn (14.0-14.5 s): the record ends one frame behind it
+    assert len(one["label"]) == len(one["fed"]) == len(one["cls"]) == 183 and len(one["user"]) == 183 * SAMPLES
 
 
 def test_a_short_user_turn_over_the_agent_is_an_aizuchi_and_a_turn_too_close_is_dropped():
@@ -149,6 +151,16 @@ def test_a_short_user_turn_over_the_agent_is_an_aizuchi_and_a_turn_too_close_is_
     assert one["dropped"] == [24] and not replay(one["label"], one["fed"], SPEC)
     assert [event["type"] for event in one["events"]] == ["agent_turn", "user_aizuchi"]
     assert not one["events"][0]["yielded"] and one["events"][0]["tokens"] == 7 and one["heard"] == {}
+
+
+def test_a_record_ends_before_the_se_of_an_agent_turn_behind_it_and_behind_its_last_user_turn():
+    assert basis.kept(100, []) == 100 and basis.kept(100, [96, 120]) == 96 - LEAD - 2  # the SE behind the stretch
+    user = [{"type": "user_turn", "start_f": 10, "end_f": 50}]
+    assert basis.kept(100, (), user) == 51  # nothing shows what the agent did after the user's end
+    assert basis.kept(100, (), [*user, {"type": "agent_backchannel", "se_f": 60, "ss_f": 62}]) == 100
+    assert basis.kept(100, (), [*user, {"type": "agent_turn", "se_f": 40, "ss_f": 70}]) == 100  # it speaks on
+    assert basis.kept(100, (), [{"type": "agent_turn", "se_f": 5, "ss_f": 30}, *user]) == 51
+    assert basis.kept(100, (), [{"type": "user_turn", "start_f": 10, "end_f": 100}]) == 100  # speaks to the end
 
 
 def test_the_events_of_a_stretch_are_those_of_the_schema():

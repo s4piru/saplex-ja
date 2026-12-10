@@ -126,9 +126,11 @@ PLACED = {
         ({0: [(2.05, 4.6), (50.6, 53.0)], 1: [(6.5, 50.0)], 2: [(0.5, 1.7)]}, "dropped"),
         # the stretch ends at 60 s: the agent's second turn would be cut
         ({0: [(2.0, 4.6), (57.5, 61.0)], 1: [(6.5, 57.0)]}, "at an edge"),
+        # the agent's second turn starts 1.0 s before the user's turn ends, and the user goes on under it
+        ({0: [(2.0, 4.6), (9.0, 12.0)], 1: [(4.8, 10.0), (12.5, 20.0)]}, "over the user"),
     ],
 )
-def test_a_record_that_would_lose_a_long_agent_turn_is_refused(monkeypatch, by, why):
+def test_a_record_that_would_lose_a_long_agent_turn_or_talk_over_the_user_is_refused(monkeypatch, by, why):
     monkeypatch.setattr(cloud, "SPEECH", 1.0)
     tracks_ = {who: np.full(70 * RATE, 0.1, "float32") for who in by}
     heard_ = {(0, turn): PLACED for turn in by[0]}
@@ -280,3 +282,14 @@ def test_the_builder_reads_the_echo_pairs_and_the_cuts_of_a_turns_file(tmp_path,
     tracks_, by, apart, cuts = script.conversation(7)
     assert tracks_ == {3: "a.flac", 5: "b.flac"} and by == {3: [(1.0, 2.0), (3.5, 4.0)], 5: [(2.5, 3.0)]}
     assert apart == {frozenset((3, 5))} and cuts == [[2.5, 3.0]]
+
+
+def test_a_long_agent_turn_that_starts_shortly_before_the_user_ends_is_kept(monkeypatch):
+    monkeypatch.setattr(cloud, "SPEECH", 1.0)
+    by = {0: [(2.0, 4.6), (9.5, 12.0)], 1: [(4.8, 10.0), (12.5, 20.0)]}  # 0.5 s before the user's end: latching
+    tracks_ = {who: np.full(30 * RATE, 0.1, "float32") for who in by}
+    records, stats = cloud.convert(
+        3, tracks_, by, {(0, t): PLACED for t in by[0]}, codes, pack, SPEC, TOKENS, {}, set(), set(), []
+    )
+    assert len(records) == 1 and not [name for name in stats if name.startswith("records refused")]
+    assert [e["type"] for e in records[0]["meta"].events].count("agent_turn") == 2

@@ -725,11 +725,15 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
   behind the last (`coverage`: speech with no tokens), or whose alignment confidence is below 0.9 is not placed: a
   long one (over `BACK_S` = 1.2 s) ends the stretch there, a short one is left out of the stream and the agent
   channel (`short turns lost in records` counts those lost for another reason than `silent` that meet no user turn).
-- **No unanswered long turn.** A record in which a long agent turn (over 1.2 s) would not sound in full is refused:
-  `lay` dropped it (its SE would fall before the stretch or the previous turn's SS, or its stream past the end), or
-  it crosses the edge of the stretch (beyond the first frame, whose label is IGNORE). Such a record would teach the
-  agent to leave a turn unanswered. A record ends before the earliest SE (LEAD + 2 frames before the start of the
-  turn's clip) of an agent turn, placed or not, that starts in its last frame or behind it: that SE is no PAD of it.
+- **No unanswered long turn, no talking over.** A record in which a long agent turn (over 1.2 s) would not sound in
+  full is refused: `lay` dropped it (its SE would fall before the stretch or the previous turn's SS, or its stream
+  past the end), or it crosses the edge of the stretch (beyond the first frame, whose label is IGNORE). Such a record
+  would teach the agent to leave a turn unanswered. So is a record in which a long agent turn starts more than 0.8 s
+  (`TALK_OVER`) before the end of a long user turn: it would teach the agent to talk over the user; a later start
+  (latching) stays. One rule, `saplex.datagen.basis.kept`, ends a record: before the earliest SE (LEAD + 2 frames
+  before the start of the turn's clip) of an agent turn, placed or not, that starts in its last frame or behind it
+  (that SE is no PAD of it), and one frame behind its last user turn when no agent event reaches past it (what the
+  agent did after it is not in the record).
 - **Backchannels, overlaps.** A turn of at most two tokens and 1.2 s is an `agent_backchannel` event, the user's short
   sounds over the agent are `user_aizuchi`. When a long user turn starts in the middle of a long agent turn, the agent
   yields at the next group of its tokens that sounds at least 5 frames after the user's start, within 1.5 s, using

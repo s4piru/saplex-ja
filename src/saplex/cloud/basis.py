@@ -25,7 +25,7 @@ from saplex.datagen import basis
 from saplex.datagen.quality import check_record
 from saplex.datagen.readings import reading
 from saplex.datagen.schema import DialogueMeta, Utterance
-from saplex.datagen.streams import FRAME, LEAD, Rejection, build_stream
+from saplex.datagen.streams import FRAME, Rejection, build_stream
 from saplex.datagen.timeline import RATE, SAMPLES
 from saplex.text import charset
 
@@ -115,11 +115,12 @@ def convert(
     never the agent or the user, the pairs `apart` (`pairs`) never the two of one record, and no stretch holds a
     time of `cuts` (as for `asked`). A record in which a long agent turn (over `BACK_S`) would not sound in full, as
     `lay` dropped it or it crosses the stretch's edge (past the first frame, whose label is IGNORE), is refused: it
-    would teach the agent to leave a turn unanswered. A record ends before the earliest SE of an agent turn that
-    starts in its last frame or behind it (LEAD + 2 frames before a first token that sounds at the start of the
-    turn's clip), placed or not, whose frame would otherwise be PAD in it. `short turns lost in records` counts the
-    agent's short turns inside a kept record that were not placed for another reason than `silent` and meet no turn
-    of the user."""
+    would teach the agent to leave a turn unanswered; so is one in which a long agent turn starts more than
+    `TALK_OVER` before the end of a long user turn: it would teach the agent to talk over the user. Where a record
+    ends is `saplex.datagen.basis.kept`'s: before the earliest SE of an agent turn, placed or not, that starts in its
+    last frame or behind it, and one frame behind its last user turn when no agent event reaches past it.
+    `short turns lost in records` counts the agent's short turns inside a kept record that were not placed for
+    another reason than `silent` and meet no turn of the user."""
     total, stats = seconds(tracks), Counter()
     stats["speakers held out"] = len(banned.intersection(tracks))
     stats["agent turns heard"] = len(heard)
@@ -134,8 +135,8 @@ def convert(
         stats.update({f"seconds: {why}": seconds for why, seconds in used.items()})
         for at, (f0, f1) in enumerate(frames):
             behind = [t for t in by_speaker[agent] if t[0] > (f1 - 1) * FRAME]  # from the last frame on
-            f1 = min([f1, *(basis.clip_range(t)[0] // SAMPLES - LEAD - 2 for t in behind)])
-            spoken, longs, edge = [], set(), False
+            f1 = f0 + basis.kept(f1 - f0, [basis.clip_range(t)[0] // SAMPLES - f0 for t in behind])
+            spoken, longs, starts, edge = [], set(), [], False
             for turn in by_speaker[agent]:
                 one, long = heard.get((agent, turn)), turn[1] - turn[0] > basis.BACK_S
                 if isinstance(one, dict) and f0 * FRAME <= turn[0] and turn[1] <= f1 * FRAME:
@@ -146,6 +147,7 @@ def convert(
                         {"frame": frame, "pcm": pcm, "stream": one["built"]} | {k: one[k] for k in ("onsets", "end")}
                     )
                     longs |= {frame} if long else set()
+                    starts += [turn[0]] * long
                 else:
                     edge |= long and basis.meets((turn[0], turn[1] - FRAME), (f0 * FRAME, f1 * FRAME)) > 0
             said = [
@@ -153,10 +155,17 @@ def convert(
                 for s, e in by_speaker[user]
                 if s < f1 * FRAME and e > f0 * FRAME
             ]
+            over = any(  # the agent's turn is longer than TALK_OVER: the user goes on that long under it
+                u[0] < start < u[1] - basis.TALK_OVER
+                for start in starts
+                for u in by_speaker[user]
+                if u[1] - u[0] > basis.BACK_S
+            )
             lay = basis.lay(f1 - f0, tracks[user][f0 * SAMPLES : f1 * SAMPLES], spoken, said, spec)
             stats["turns dropped: too close"] += len(lay["dropped"])
-            if edge or longs.intersection(lay["dropped"]):
-                stats["records refused: long turn " + ("at an edge" if edge else "dropped")] += 1
+            dropped = longs.intersection(lay["dropped"])
+            if why := "at an edge" if edge else "over the user" if over else "dropped" if dropped else "":
+                stats[f"records refused: long turn {why}"] += 1
                 continue
             user_codes, agent_codes = codes(lay["user"], lay["agent"])
             meta = DialogueMeta(
@@ -164,7 +173,7 @@ def convert(
                 split="train",
                 stage=list(STAGE),
                 seed=seed,
-                frames=f1 - f0,
+                frames=len(lay["label"]),
                 persona="persona_ja",
                 agent_voice=label(agent),
                 user_voice=label(user),
@@ -182,12 +191,13 @@ def convert(
                 continue
             records.append(one)
             stats.update(f"events: {event['type']}" for event in lay["events"])
-            stats["seconds in records"] += (f1 - f0) * FRAME
+            end = f0 + len(lay["label"])  # the frame where `kept` ended the record
+            stats["seconds in records"] += (end - f0) * FRAME
             stats["short turns lost in records"] += sum(
                 not isinstance(heard.get((agent, t)), dict)
                 and heard.get((agent, t)) != "silent"
                 and not any(basis.meets(t, u) > 0 for u in by_speaker[user])
                 for t in by_speaker[agent]
-                if t[1] - t[0] <= basis.BACK_S and f0 * FRAME <= t[0] and t[1] <= f1 * FRAME
+                if t[1] - t[0] <= basis.BACK_S and f0 * FRAME <= t[0] and t[1] <= end * FRAME
             )
     return records, dict(stats)
