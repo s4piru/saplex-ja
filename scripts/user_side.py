@@ -936,9 +936,11 @@ def manifest(processed: str, real: str, seed: int = 0, out: str = str(CONFIGS / 
     kinds = {
         kind: {"plain": {folder: trained(runs, folder) for folder in found}} for kind, found in tables["sets"].items()
     }
+    sources = {}  # a processed part and the folder whose compositions it holds
     for kind, run in (one.split("=") for one in processed.split(",")):
         parts = sorted(entry.path for entry in runs.listdir(f"{TASK}/{run}") if entry.path.rsplit("/", 1)[-1].isdigit())
         kinds[kind]["processed"] = {folder: trained(runs, folder) for folder in parts}
+        sources |= {part: json.loads(b"".join(runs.read_file(f"{part}/records.json")))["source"] for part in parts}
     on_data = builds.RECORDS.removeprefix(f"{commonvoice.MOUNT}/")
     for kind, sets in (one.split("=") for one in filter(None, real.split(","))):
         found = {f"{builds.RECORDS}/{name}": trained(data, f"{on_data}/{name}") for name in sets.split("+")}
@@ -949,7 +951,7 @@ def manifest(processed: str, real: str, seed: int = 0, out: str = str(CONFIGS / 
     }
     stage = tomllib.loads((CONFIGS / "stages" / "4b.toml").read_text(encoding="utf-8"))
     last = stage["steps"] * stage["batch"] * stage["accumulate"]  # 4b reads each of its records about once
-    made = {"seed": seed, "shares": tables["mix"], "stages": rules.stages(kinds, tables["mix"], seed, last)}
+    made = {"seed": seed, "shares": tables["mix"], "stages": rules.stages(kinds, tables["mix"], seed, last, sources)}
     made["pools"] = {
         kind: {
             pool: {

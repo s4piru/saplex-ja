@@ -1,6 +1,7 @@
 """Tests of what each stage of C2 reads from 3b on (`saplex.datagen.user_side.stages`): every pool once, the real
-share of 4a and 4b, and 4b's barge-in records out of 4a's."""
+share of 4a and 4b, 4b's backchannel share and its barge-in records out of 4a's, and the mixes that are refused."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -62,14 +63,15 @@ def test_4a_reads_the_barge_in_kind_alone_with_the_late_real_share():
     assert ratio == pytest.approx(MIX["processed"] / MIX["plain"], rel=0.05)
 
 
-def test_4b_reads_its_records_with_the_backchannel_kind_once_and_4a_s_first_folders():
+def test_4b_reads_its_records_with_today_s_share_of_backchannels_and_4a_s_first_folders():
     made = user_side.stages(KINDS, MIX, 0, LAST)
     folders = listed(made, "4b")
     assert len(folders) == len(set(folders))
     records = sum(one["records"] for one in made["4b"]["read"].values())
     assert records == pytest.approx(LAST, abs=300)  # whole folders
     assert share(made, "4b", "real") == pytest.approx(MIX["late_real"], abs=0.02)  # measured, with the monologues
-    assert set(KINDS["backchannel"]["processed"]) <= set(folders)  # the scarce pool of the kind, whole
+    backs = sum(one["records"] for name, one in made["4b"]["read"].items() if name.endswith(" backchannel"))
+    assert backs / records == pytest.approx(MIX["late_backchannel"], abs=0.02)  # not the kind whole (0.31)
     for name in ("rb", "pb", "sb"):  # of each pool of the barge-in kind, the folders that 4a reads first
         first = [f for f in listed(made, "4a") if f.startswith(name + "/")]
         taken = [f for f in folders if f.startswith(name + "/")]
@@ -77,9 +79,39 @@ def test_4b_reads_its_records_with_the_backchannel_kind_once_and_4a_s_first_fold
     assert user_side.stages(KINDS, MIX, 1, LAST)["4b"] != made["4b"]  # another seed, other folders
 
 
-def test_a_stage_without_real_barge_ins_reads_none_and_too_many_monologues_fail():
-    kinds = KINDS | {"bargein": {name: one for name, one in KINDS["bargein"].items() if name != "real"}}
-    made = user_side.stages(kinds, MIX, 0, LAST)
-    assert share(made, "4a", "real") == share(made, "4b", "real") == 0
+def test_4b_refuses_a_barge_in_pool_too_small_for_its_share_rather_than_read_a_folder_twice():
+    kinds = KINDS | {"bargein": KINDS["bargein"] | {"real": pool("rb", 6, 500)}}  # 3,000 real records for 3,600
+    with pytest.raises(ValueError, match="stage 4b would read the compositions of .* twice"):
+        user_side.stages(kinds, MIX, 0, LAST)
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        KINDS | {"bargein": {name: one for name, one in KINDS["bargein"].items() if name != "real"}},  # none real
+        KINDS | {"bargein": KINDS["bargein"] | {"real": pool("rb", 2, 2_600)}},  # 4b: 2,600 real of 3,600, 0.24
+        KINDS | {"bargein": KINDS["bargein"] | {"real": pool("rb", 1, 5_200)}},  # 4b: 13,400 records for 12,000
+        KINDS | {"backchannel": {"processed": pool("pc", 1, 2_000), "plain": pool("sc", 1, 2_000)}},  # 4b: 0.33 back
+    ],
+)
+def test_4a_and_4b_refuse_too_little_real_and_4b_records_or_backchannels_far_from_their_share(kinds):
+    with pytest.raises(ValueError, match="would read .* records"):
+        user_side.stages(kinds, MIX, 0, LAST)
+
+
+def test_too_many_monologues_fail():
+    kinds = KINDS | {"backchannel": {"processed": pool("pc", 2, 5_000), "plain": pool("sc", 2, 5_000)}}
     with pytest.raises(ValueError, match="must be above 0"):  # no room left for the real share of 4b
-        user_side.stages(KINDS, MIX, 0, 5_000)
+        user_side.stages(kinds, MIX, 0, LAST)
+
+
+def test_3b_4a_and_4b_refuse_a_processed_part_beside_the_folder_it_was_made_from():
+    made = user_side.stages(KINDS, MIX, 0, LAST)
+    for stage, kind in (("3b", "d"), ("4a", "b"), ("4b", "c")):
+        plain = next(f for f in listed(made, stage) if f.startswith(f"s{kind}/"))
+        part = next(f for f in listed(made, stage) if f.startswith(f"p{kind}/"))
+        with pytest.raises(ValueError, match=re.escape(f"stage {stage} would read the compositions of ['{plain}']")):
+            user_side.stages(KINDS, MIX, 0, LAST, {part: plain})  # the same compositions, of the same draw
+    part = next(f for f in listed(made, "3b") if f.startswith("pd/"))
+    other = next(f for f in KINDS["dialogues"]["plain"] if f not in listed(made, "3b"))
+    assert user_side.stages(KINDS, MIX, 0, LAST, {part: other}) == made  # made from compositions that 3b does not list

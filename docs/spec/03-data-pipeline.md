@@ -497,8 +497,12 @@ with the records and hours each reads by pool and kind (decision 0136): 2 and 3a
 many as the plain set has (as C2 read them); 3b the dialogues (first compositions) at `[mix]`, as many as read no
 pool twice (`once`: the scarce pool whole); 4a the barge-in kind alone (second compositions), once, at the late
 shares (`late_real` 0.30 real, processed and plain in their ratio); 4b as many records as its updates draw
-(steps x batch x accumulate of `4b.toml`): the backchannel kind once, and of the barge-in kind, of each pool the
-folders that 4a reads first, as much as makes `late_real` of the stage real.
+(steps x batch x accumulate of `4b.toml`): `late_backchannel` (0.17, today's share) of them of the backchannel
+kind, and of the barge-in kind, of each pool the first folders of the order 4a reads, as much as makes `late_real`
+of the stage real. From 3b on a stage names no composition twice: no folder twice, and no processed part beside the
+folder it was made from (`source` of its `records.json`: the same compositions, of the same draw). `stages` refuses
+a mix in which 4a or 4b reads less than `least_real` (0.25) real, measured, or 4b lists records more than `ROOM`
+(0.05) of them away from what its updates draw, or a backchannel share more than `ROOM` above `late_backchannel`.
 `scripts/user_side.py::manifest` writes it to `configs/data/user_side_mix.json`; `--data
 configs/data/user_side_mix.json:<stage>` of the trainer names the folders of a stage (`stage_data`).
 

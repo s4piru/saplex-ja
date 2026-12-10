@@ -97,23 +97,23 @@ def test_stages_name_the_mix_of_every_kind_and_count_what_each_stage_reads(tmp_p
     kinds = {
         "single": {"real": {"/data/r": (45, 1.0)}, "processed": {"p/1": (30, 2.0)}, "plain": {"s/1": (25, 3.0)}},
         "dialogues": {"real": {"/data/r-3b": (9, 0.5)}, "processed": {"p/2": (6, 1.0)}, "plain": {"d/1": (5, 1.0)}},
-        "bargein": {"processed": {"p/3": (6, 0.25)}, "plain": {"b/1": (5, 0.25)}},
-        "backchannel": {"processed": {"p/4": (6, 0.5)}, "plain": {"c/1": (5, 0.5)}},
+        "bargein": {"real": {"/data/r-4a": (9, 0.25)}, "processed": {"p/3": (6, 0.25)}, "plain": {"b/1": (5, 0.25)}},
+        "backchannel": {"processed": {"p/4": (3, 0.5)}, "plain": {"c/1": (2, 0.5)}},
     }
-    made = user_side.stages(kinds, MIX, 0, 22)
+    made = user_side.stages(kinds, MIX, 0, 25)
     assert made["2"] == made["3a"] and sorted(made["2"]["data"].split(",")) == ["/data/r", "p/1", "s/1"]
     assert sorted(made["3b"]["data"].split(",")) == ["/data/r-3b", "d/1", "p/2"]
-    assert sorted(made["4a"]["data"].split(",")) == ["b/1", "p/3"]  # the second compositions alone
-    assert sorted(made["4b"]["data"].split(",")) == ["b/1", "c/1", "p/3", "p/4"]
+    assert sorted(made["4a"]["data"].split(",")) == ["/data/r-4a", "b/1", "p/3"]  # the second compositions alone
+    assert sorted(made["4b"]["data"].split(",")) == ["/data/r-4a", "b/1", "c/1", "p/3", "p/4"]
     assert made["4a"]["read"]["processed bargein"] == {"records": 6, "hours": 0.25}
     assert made["2"]["read"] == {
         "plain single": {"records": 25, "hours": 3.0},
         "processed single": {"records": 30, "hours": 2.0},
         "real single": {"records": 45, "hours": 1.0},
     }
-    assert user_side.stages(kinds, MIX, 0, 22) == made  # the same seed, the same manifest
+    assert user_side.stages(kinds, MIX, 0, 25) == made  # the same seed, the same manifest
     kinds["single"]["real"] = {"/data/r": (5, 0.1)}  # a small pool is read again, up to the size of the plain one
-    assert user_side.stages(kinds, MIX, 0, 22)["2"]["read"]["real single"] == {"records": 10, "hours": 0.2}
+    assert user_side.stages(kinds, MIX, 0, 25)["2"]["read"]["real single"] == {"records": 10, "hours": 0.2}
     file = tmp_path / "mix.json"
     file.write_text(json.dumps({"stages": made}), encoding="utf-8")
     assert user_side.stage_data(f"{file}:4b") == made["4b"]["data"]
