@@ -138,12 +138,14 @@ def test_the_gateway_of_level_3_is_open_for_the_page_alone_and_records_nothing_i
     assert started[0][1:] == ["-m", "http.server", "8080", "--bind", "127.0.0.1", "--directory", "/site"]
 
 
-def test_the_page_of_a_check_with_the_head_offers_it_and_has_it_on(script, tmp_path, monkeypatch):
+def test_the_page_of_a_check_with_the_head_offers_it_on_or_off(script, tmp_path, monkeypatch):
     real = shutil.copytree
     monkeypatch.setattr(script.shutil, "copytree", lambda source, to: real(ROOT / "web" / "site", to))
-    site = Path(script.offered(tmp_path))
+    site = Path(script.offered(tmp_path / "on", True))
     text = (site / "app.js").read_text(encoding="utf-8")
     assert "const HEAD = true;\n" in text and "const HEAD_ON = true;\n" in text
+    text = (Path(script.offered(tmp_path / "off", False)) / "app.js").read_text(encoding="utf-8")
+    assert "const HEAD = true;\n" in text and "const HEAD_ON = false;\n" in text  # offered, and left off
     assert (site / "index.html").read_text(encoding="utf-8") == (ROOT / "web" / "site" / "index.html").read_text(
         encoding="utf-8"
     )
@@ -160,6 +162,6 @@ def test_main_starts_one_job_and_prints_its_result_and_the_list_price(script, mo
     monkeypatch.setattr(script, "check_job", Job())
     script.main.info.raw_f(data="M1-10/a,M1-10/b", ways='[["dev", 5, true]]', pages=3, plain=2, minutes=30)
     out = capsys.readouterr().out
-    assert spawned[0][:5] == (["M1-10/a", "M1-10/b"], [["dev", 5, True]], {}, 3, 2) and spawned[0][6] == ""
+    assert spawned[0][:5] == (["M1-10/a", "M1-10/b"], [["dev", 5, True]], {}, 3, 2) and spawned[0][6:] == ("", False)
     assert json.loads(out.rsplit("\n", 2)[0]) == {"E11": [], "seconds": 3600.0}
     assert out.endswith("$6.39\n")  # an hour of the worker's host at the list price

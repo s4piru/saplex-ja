@@ -19,7 +19,8 @@ five questions with it over the loopback interface. Nothing is deployed and noth
 
 With `--head <file>`, the head pack on the volume of the runs (`SAPLEX_HEAD` of the worker, task M7-D4), every
 conversation chooses the head: the first message of level 2 says `"head": true`, and the page of level 3 offers the
-head and has it on. The worker stays that of a closed deployment.
+head and has it on. With `--off` too, every conversation chooses it off on that worker, and the page offers it off.
+The worker stays that of a closed deployment.
 
 Every conversation is scored as E11 from its recording, which has what the engine heard; the result names the
 recording (`scripts/fetch_recording.py`), the seconds until `ready`, and the lines that the worker logged. Each
@@ -78,6 +79,7 @@ image = (
     cloud_app.worker_built.uv_pip_install(*cloud_app.SERVER, "playwright==1.65.3")
     .run_commands("playwright install --with-deps chromium")
     .add_local_dir(checkout / "configs" / "serve", str(Path(cloud_app.PROFILE).parent))
+    .add_local_file(checkout / "configs" / "persona_ja.txt", "/configs/persona_ja.txt")  # of the head, as served
     .add_local_dir(checkout / "locks", cloud_app.LOCKS)
     .add_local_dir(checkout / "web" / "site", "/site")
     .add_local_python_source("saplex", "smoke_deploy", "replay")
@@ -223,12 +225,13 @@ def browse(track: np.ndarray, plain: bool, work: Path) -> list:
     return heard
 
 
-def offered(work: Path) -> str:
-    """A copy of the page in `work` that offers the head and has it on, as a deployment with a head pack serves it."""
+def offered(work: Path, on: bool) -> str:
+    """A copy of the page in `work` that offers the head, on at first if `on`, as a deployment with a head pack
+    serves it."""
     site = work / "site"
     shutil.copytree("/site", site)
     text = (site / "app.js").read_text(encoding="utf-8")
-    for name in ("HEAD", "HEAD_ON"):
+    for name in ("HEAD", "HEAD_ON")[: 1 + on]:
         if f"const {name} = false;\n" not in text:
             raise RuntimeError(f"app.js has no `const {name} = false;`")
         text = text.replace(f"const {name} = false;\n", f"const {name} = true;\n")
@@ -236,8 +239,8 @@ def offered(work: Path) -> str:
     return str(site)
 
 
-def level3(sets: dict, ids: dict, pages: int, plain: int, work: Path, head: bool) -> list:
-    front(offered(work) if head else "/site")
+def level3(sets: dict, ids: dict, pages: int, plain: int, work: Path, offer: bool, on: bool) -> list:
+    front(offered(work, on) if offer else "/site")
     rows = []
     for k, bare in [(k, False) for k in range(pages)] + [(k, True) for k in range(plain)]:
         clips = sets["dev"][k]  # a session without the noise suppression asks what one with it has asked
@@ -260,7 +263,9 @@ def level3(sets: dict, ids: dict, pages: int, plain: int, work: Path, head: bool
     retries=0,
     timeout=2700,  # the ceiling of a run: 45 minutes of the host of the worker
 )
-def check_job(folders: list, ways: list, other: dict, pages: int, plain: int, deadline: float, head: str = "") -> dict:
+def check_job(
+    folders: list, ways: list, other: dict, pages: int, plain: int, deadline: float, head: str = "", off: bool = False
+) -> dict:
     began, work = time.time(), Path(tempfile.mkdtemp())
     os.environ["SAPLEX_RECORD"] = "1"  # of the worker, whose deployment is closed: SAPLEX_OPEN is not set
     os.environ["SAPLEX_HEAD"] = head  # empty: no head pack
@@ -274,11 +279,16 @@ def check_job(folders: list, ways: list, other: dict, pages: int, plain: int, de
         for name, found in ids.items()
     }
     with (work / "worker").open("w") as log:
-        child = cloud_app._paper(log)
+        try:
+            child = cloud_app._paper(log)
+        except RuntimeError:
+            print((work / "worker").read_text()[-4000:])  # why the worker ended
+            raise
         listening = time.time() - began
         try:
-            rows = level2(sets, ids, ways, bool(head))
-            rows += level3(sets, ids, pages, plain, work, bool(head)) if pages + plain else []
+            on = bool(head) and not off
+            rows = level2(sets, ids, ways, on)
+            rows += level3(sets, ids, pages, plain, work, bool(head), on) if pages + plain else []
         finally:
             child.terminate()
             child.wait()
@@ -298,10 +308,17 @@ def check_job(folders: list, ways: list, other: dict, pages: int, plain: int, de
 
 @app.local_entrypoint()
 def main(
-    data: str, ways: str = "[]", other: str = "{}", pages: int = 0, plain: int = 0, minutes: int = 40, head: str = ""
+    data: str,
+    ways: str = "[]",
+    other: str = "{}",
+    pages: int = 0,
+    plain: int = 0,
+    minutes: int = 40,
+    head: str = "",
+    off: bool = False,
 ):
     late = time.time() + 60 * minutes
-    found = check_job.spawn(data.split(","), json.loads(ways), json.loads(other), pages, plain, late, head).get()
+    found = check_job.spawn(data.split(","), json.loads(ways), json.loads(other), pages, plain, late, head, off).get()
     print(json.dumps(found, ensure_ascii=False, indent=1))
     prices = json.loads((checkout / "locks" / "prices.json").read_text(encoding="utf-8"))
     host = locks.usd_per_second(prices, cloud_app.GPU, cloud_app.CORES, cloud_app.GIB)
