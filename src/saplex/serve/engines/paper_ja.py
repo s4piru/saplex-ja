@@ -370,10 +370,15 @@ class PaperJaEngine:
 
     def end(self) -> dict:
         """The conversation is over (`saplex.serve.relay`): a recording is written now, not at the next `start`.
-        Returns `floor` for the log, the level of the room tone of the conversation in dBFS (None: none is laid)."""
+        Returns `floor` for the log, the level of the room tone of the conversation in dBFS (None: none is laid),
+        and in a conversation with the head how often the mouth delegated and how many scripts it was fed, of
+        which how many were confirmed."""
         floor = self._session.floor.level_db if self._session else None
+        fed = [token for _, token in self.fed]
+        head = {"delegated": self.delegated, "scripts": fed.count(script.SCRIPT)} if self._headed else {}
+        head |= {"confirmed": fed.count(script.CONFIRMED)} if head else {}
         self._finish("end")
-        return {"floor": floor}
+        return {"floor": floor} | head
 
     def tune(
         self, floor=True, mask=True, nudge=Ear.bias, after=Ear.AFTER, ours=PARTS, delegate=0.0, net=False, **decode
@@ -455,7 +460,7 @@ class PaperJaEngine:
         kept = Path(self.record, recordings.folder(time.time(), seed)) if self.record else None
         new = self._engine.new_session
         self._session = self._engine.run(new, NAME, seed, record=kept is not None, rec_dir=kept)
-        self._open, self.frames = b"", []
+        self._open, self.frames, self.delegated = b"", [], 0
         if self.beside is not None:
             thinker = self._engine.thinker
             self._headed = thinker.content.asks = bool(head)
@@ -490,6 +495,7 @@ class PaperJaEngine:
             thinker.content.asks = False
         if self._headed and token == script.DELEGATE:
             self.beside.asked, token = True, None
+            self.delegated += 1
         return StepOut(pcm=out.pcm.astype(np.float32) / 32768, token=token, kind=KINDS.get(out.kind, out.kind))
 
     def _written(self) -> str:

@@ -226,6 +226,31 @@ def test_the_runner_puts_the_authors_state_machine_under_the_mask(monkeypatch, t
         assert heard == kinds, (bias, spoke)
 
 
+def test_our_state_machine_says_what_it_read_when_no_row_can_be_sampled(torch):
+    from duplexaudio.inference.thinker import engine
+    from duplexaudio.inference.thinker.state_machine import EventFeed
+
+    from saplex.serve.engines import paper_step
+
+    ids = engine.ThinkerSpec(PAD, EPAD, SS, SE, PAUSE, hidden=4, vocab=ROWS)
+    content, ear = paper_ja.Mask(TOKENS, SS, PAUSE, ROWS, "cpu"), paper_ja.Ear()
+    ear.reset()
+    apply = paper_step.machine(content, ear, ids, "cpu")
+    feed = EventFeed(PAD, EPAD, {token: n for n, token in enumerate(PAUSE)}, SS, SE, events_in_input=True)
+    feed.silent = False
+    content.push(2)  # inside 痩 its second token alone fits, and the rule of repetition bans it behind the first
+    rules = {"no_repeat_ngram": 2, "rep_penalty": 1.0, "rep_window": 8}
+    given = {"content_logits": torch.zeros(1, ROWS), "feeds": [feed], "hist": [[2, 3, 2]], "spec": ids}
+    given |= {"in_user": [False], "speech_temperature": 0.2, "rep_control": rules}
+    with pytest.raises(paper_step.Stuck) as stuck:
+        apply(**given, generators=[torch.Generator().manual_seed(0)])
+    assert str(stuck.value) == (
+        "0 rows left to sample: the open character b'\\xe7\\x97', the mask on, the last word pieces [2, 3, 2], "
+        "the rule {'no_repeat_ngram': 2, 'rep_penalty': 1.0, 'rep_window': 8}"
+    )
+    assert apply(**given | {"rep_control": None}, generators=[torch.Generator().manual_seed(0)])[0] == [3]
+
+
 def test_the_served_profile_lays_a_room_tone_of_its_band_under_the_microphone_and_the_other_none(torch):
     pytest.importorskip("yaml")
     from duplexaudio.serving.realtime.frontend import RoomToneFloor, floor_seed
@@ -443,7 +468,12 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
     # The mouth delegates with the first word piece of its turn or not in that turn.
     ours._session.tick = lambda pcm: types.SimpleNamespace(**vars(tick(pcm)) | {"fed": 5, "kind": "content"})
     assert ours.step(QUIET).token == 5 and not thinker.content.asks
-    ours.end()
+    noted = ours.end()  # for the log: one delegation, a script fed and none confirmed (`beside.fed`)
+    assert {key: noted[key] for key in ("delegated", "scripts", "confirmed")} == {
+        "delegated": 1,
+        "scripts": 1,
+        "confirmed": 0,
+    }
     assert beside.did[-1] == ("start", 0)  # no frame of the user waits behind the conversation
     del beside.did[:]
     ours.start(4, head=False)  # the head is off: the mouth cannot delegate and the head hears nothing
@@ -456,6 +486,7 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
     assert not thinker.content.asks  # and no turn of the mouth lets it delegate
     ours._session.tick = lambda pcm: types.SimpleNamespace(**vars(tick(pcm)) | {"fed": 5, "kind": "content"})
     assert ours.step(QUIET).token == 5
+    assert ours.end().keys() == {"floor"}  # without the head the log has nothing of it
     del beside.did[:]
     ours._sets |= {None: {}, "other": {"lora.x": 1}}
     thinker.eng = types.SimpleNamespace(swap_deltas=lambda parts: beside.did.append(("swap", parts)))

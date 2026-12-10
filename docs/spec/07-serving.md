@@ -641,7 +641,8 @@ def relay_app(
   closed, and nothing else: no audio, no text, no token. The lines are the times of the engine's steps; `turns`,
   the turns of the user (stretches of speech of 0.5 s or more above -42 dBFS), which of them the agent answered
   before the next one (1 or 0, in their order), the audible delay of the answers, the counts of SS and SE and the
-  level of the room tone; and how the mic packets came, with whether the head ran (`the head on` or `off`).
+  level of the room tone, and with the head how often the mouth delegated and how many scripts it was fed and
+  confirmed (`PaperJaEngine.end`); and how the mic packets came, with whether the head ran (`the head on` or `off`).
 - `ended` is called exactly once for every grant whose epoch is the epoch of the slot, whatever ends the session.
   `reason` is a reason of `closed`, or `disconnect` (the browser went away) or `error` (the relay itself failed;
   the exception goes on to the server), and `seconds` counts from the redemption. A grant with another epoch

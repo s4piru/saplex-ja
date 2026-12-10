@@ -126,8 +126,10 @@ def evaluate_job(
     began = time.time()
     out, plain = Path(volume.RUNS_MOUNT, TASK, run_id), str(Path(volume.RUNS_MOUNT, plain))
     found = (folders, count, paused, deadline, barged, plain, backs, BANK, mono, chains, plan, gate)
-    result = paper.evaluate(out, *found, head, pack, "/configs/persona_ja.txt")
-    runs.commit()
+    try:
+        result = paper.evaluate(out, *found, head, pack, "/configs/persona_ja.txt")
+    finally:
+        runs.commit()  # what the runs before a failure or the deadline wrote is kept
     return result | {"seconds": time.time() - began}
 
 

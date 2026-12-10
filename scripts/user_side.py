@@ -440,14 +440,15 @@ def audio_job(folders: list, every: int) -> dict:
 
 @app.function(image=codec, **(PRIVATE | {"cpu": bake.CPU, "memory": 1024 * bake.CPU[1], "timeout": 1800}))
 def clean_job(sets: list, uses: str) -> dict:
-    """For each `[set, reply run]` of single turns, the set `<set>-train` below RECORDS without the records whose
-    clip the build of `uses` (`uses.json` of an M7-B4 build, on the volume of the runs) put in its split `dev`."""
+    """For each `[set, reply run]` of `real`, the set `<set>-train` below RECORDS without the records that may speak a
+    clip that the build of `uses` (`uses.json` of an M7-B4 build, on the volume of the runs) put in its split `dev`
+    (`held_records`)."""
     rows = json.loads(Path(volume.RUNS_MOUNT, uses).read_text(encoding="utf-8"))
     found = {}
     for name, reply in sets:
         said = json.loads(Path(volume.RUNS_MOUNT, TASK, reply, "said.json").read_text(encoding="utf-8"))
         root = f"{builds.ROOT}/{said['clips']}"
-        held = {row["file"] for row in rows if row["split"] == "dev" and row["root"] == root}
+        held = {row["file"] for row in rows if row["split"] != "train" and row["root"] == root}
         stored = json.loads(Path(root, "clips.json").read_text(encoding="utf-8"))
         source, out = Path(builds.RECORDS, name), Path(builds.RECORDS, f"{name}-train")
         made = json.loads((source / "records.json").read_text(encoding="utf-8"))
@@ -674,5 +675,5 @@ def audio(folders: str = "", manifest: str = "", every: int = 10):
 
 @app.local_entrypoint()
 def clean(sets: str, uses: str):
-    """`sets`: `<set>=<reply run>,...`, sets of single turns of `real` and the runs of their replies."""
+    """`sets`: `<set>=<reply run>,...`, sets of `real` and the runs of their replies."""
     print(json.dumps(clean_job.remote([one.split("=") for one in sets.split(",")], uses), indent=1))
