@@ -37,7 +37,7 @@ from saplex.serve.protocol import (
 HELLO_S = 10.0  # a connection has this long to say `hello`
 STALE_S = 1.5  # input is read within this time of the moment it was due (decision 0113)
 KEEP_S = 0.3  # late silence is left out only beyond this much unread input and a frame: a hiccup of the way here
-# A session ends after this long without speech of either side: 20 s unless the deployment names another.
+# A session ends after this long without user speech: 20 s unless the deployment names another.
 SILENCE_S = float(os.environ.get("SAPLEX_SILENCE_S") or 20)
 MIC_PEAK = 1 / 128  # a mic packet with a sample above this level (about -42 dBFS) is user speech
 SPEECH_PEAK = 1 / 32  # audio of the agent with a sample above this level (about -30 dBFS) is speech (spec 06)
@@ -204,7 +204,7 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     voiced = 0  # where the last mic packet with speech ends, on the sample clock
     keep = frame + int(KEEP_S * SAMPLE_RATE)  # unread samples from which late silence is left out
     origin = math.inf  # when sample 0 was due: the earliest arrival of a packet minus its place on the sample clock
-    spoke = began  # when the user or the agent last spoke
+    spoke = began  # when the user last spoke
     last = None  # when the last mic packet came
     due = began  # the engine reads its next frame no earlier
     woke = began  # the time that the last wait which ran out was to end at
@@ -225,7 +225,7 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     await _say(send, "ready", engine=engine.name, revision=revision, frame_samples=frame, deadline=left)
     while True:
         now = max(loop.time(), woke)  # a timer may run out a tick of the clock early: its time has come all the same
-        # Limits: SILENCE_S without speech of either side, and input that has waited 1.5 s to be read.
+        # Limits: SILENCE_S without user speech, and input that has waited 1.5 s to be read.
         stale = origin + read / SAMPLE_RATE + STALE_S if received > read else math.inf
         limit, reason = min((spoke + SILENCE_S, "silence"), (stale, "stale"))
         if now >= limit:
@@ -259,8 +259,6 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
             seen["steps"].append(loop.time() - at)
             seen["user"].append(bool(np.abs(heard).max() > MIC_PEAK))
             seen["agent"].append(bool(np.abs(out.pcm).max() > SPEECH_PEAK))
-            if seen["agent"][-1]:  # a user who listens to the agent is not silent
-                spoke = loop.time()
             if out.kind in ("ss", "se"):
                 seen[out.kind] += 1
             await send(

@@ -39,7 +39,7 @@ SETTINGS = {
     # Limits of a session for a measurement that needs longer ones (`scripts/check_live.py`). Each is read where its
     # module is imported, in the environment of the process.
     "SAPLEX_SESSION_S": "",  # the cap of a session in seconds; empty: 60 (`saplex.serve.admission.SESSION_S`)
-    "SAPLEX_SILENCE_S": "",  # the seconds without speech that end one; empty: 20 (`saplex.serve.relay.SILENCE_S`)
+    "SAPLEX_SILENCE_S": "",  # the seconds without user speech that end one; empty: 20 (`saplex.serve.relay.SILENCE_S`)
 }
 # The secrets of a deployment, in the secret store of the provider.
 SECRETS = (

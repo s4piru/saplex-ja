@@ -360,7 +360,7 @@ failed.
 - JSON control: client `hello{v, ticket, head}`, `end`; server `ready{engine, revision, frame_samples, deadline}`,
   `token{frame, id, kind, text}`, `closed{reason}`.
 - The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 1.5 s old,
-  at the deadline, after 20 s without speech of either side, and on any engine error. It never replays late input fast;
+  at the deadline, after 20 s without user speech, and on any engine error. It never replays late input fast;
   late silence it leaves out.
 - The End button stops local playback and capture immediately, without waiting for the model.
 
@@ -409,7 +409,7 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
 |---|---|
 | `end` | the browser sent `end` |
 | `deadline` | the seconds of the session are over (the cap of 60 s, a hard stop: the gateway ends the session then, whatever the page or the worker does) |
-| `silence` | 20 s have passed since the last speech of either side: a mic packet with a sample beyond ±256, which is 1/128 of full scale or about -42 dBFS, or a frame of the agent with a sample beyond 1/32 of full scale, about -30 dBFS (since step 3 if there was none) |
+| `silence` | 20 s have passed since the last mic packet with a sample beyond ±256, which is 1/128 of full scale or about -42 dBFS (since step 3 if there was none) |
 | `sequence` | a mic packet does not carry the next `seq` and the next `first_sample`: a gap or a duplicate |
 | `stale` | input is still unread 1.5 s after it was due (see Pacing) |
 | `protocol` | a message has no place: a first message other than `hello` of version 2, or later anything but a mic packet of 480 samples and `end` (a second `hello` too: no switch of the head in mid-conversation), or a `hello` with `head: true` for an engine without a head pack |
@@ -761,7 +761,7 @@ that sets nothing runs the fake engine and admits nobody.
 | `SAPLEX_RECORD` | `0` | `1`: the worker of the paper engine keeps its conversations ("Debug recording"); refused together with `SAPLEX_OPEN=1` |
 | `SAPLEX_HEAD` | empty | the head pack: the file of the thinker with the head LoRA on the volume of the runs. The worker of the paper engine then has the head and offers the visitor the choice ("The head's switch"); empty offers none |
 | `SAPLEX_SESSION_S` | empty | for a measurement that needs longer sessions (`scripts/check_live.py`, `scripts/measure_live.py`): the cap of a session in seconds; empty is 60. Read by each process when it imports `saplex.serve.admission` |
-| `SAPLEX_SILENCE_S` | empty | for the same: the seconds without speech of either side that end a session; empty is 20. Read with `saplex.serve.relay` |
+| `SAPLEX_SILENCE_S` | empty | for the same: the seconds without user speech that end a session; empty is 20. Read with `saplex.serve.relay` |
 
 A secret is read by its name from the secret store of the provider (the Modal Secret `saplex-demo`), and its value
 is never logged or printed. The gateway does not start with a secret that is empty, with a proxy token that has
