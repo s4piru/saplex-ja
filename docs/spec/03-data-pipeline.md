@@ -205,13 +205,15 @@ that is dropped after the filter (for its reading) does not count against the tw
   each user utterance are drawn from the lists of `saplex.datagen.prompts` with the seed of the run and the number
   of the script: question 40%, statement 10%, trailing 35%, short 15% (aimed at what recorded speech lacks; the
   plan's 45/25/15/15 until M7-C8), and no short reaction as the opening. The topics are the lines of
-  `configs/data/topics.txt` (500: the 30 typed for the dry run, then 470 that Gemma wrote,
-  `generate_text.py::topics`, and a review that no human read kept, about 78 of each category), read only by the
-  image of the text generation. `THINK` (25%) of the
+  `configs/data/topics.txt` (467: the 30 typed for the dry run, then 437 that Gemma wrote,
+  `generate_text.py::topics`, and a review that no human read kept, about 73 of each category, with no two
+  naming one topic in other words), read only by the image of the text generation. `THINK` (25%) of the
   utterances of a kind other than `short` that do not speak over a reply are asked for a thinking pause: one "…"
   inside the utterance, behind a filler or a form that goes on (`textgen.pause`, drawn from the family and the
-  exchange). The request shows two fillers of `prompts.FILLERS` drawn per script (`textgen.fillers`) and no
-  content word, as a writer copies the examples it sees. Whether the thinker writes the user's side is drawn per
+  exchange). The request shows two fillers of `prompts.FILLERS` drawn per script (`textgen.fillers`), one of
+  which to use, and no content word, as a writer copies the examples it sees, and it asks for no other "…" (behind
+  another filler, a "。" or a "？"). The trailing kind shows two endings of `prompts.ENDINGS` drawn per script
+  (`textgen.endings`) for the same reason. Whether the thinker writes the user's side is drawn per
   script (`second`).
   Every Japanese text that a model is shown is in `prompts`, and none shows a character that an utterance may
   not have (a model copies the spelling it sees).
