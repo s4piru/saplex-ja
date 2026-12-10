@@ -105,6 +105,27 @@ def test_within_straight_the_thinker_is_built_from_shards_on_its_device(torch, t
 
 
 @pytest.mark.upstream
+def test_a_thinker_built_on_a_gpu_gives_back_the_blocks_that_the_build_left_cached(torch, monkeypatch):
+    built, emptied = [], []
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: emptied.append(list(built)))
+
+    class Thinker:
+        @classmethod
+        def from_pretrained(cls, name, **kwargs):
+            built.append(name)
+            return name
+
+    modeling_utils, loading = types.SimpleNamespace(safe_open=None), types.SimpleNamespace(get_device=None)
+    library = types.SimpleNamespace(modeling_utils=modeling_utils, core_model_loading=loading)
+    monkeypatch.setitem(sys.modules, "transformers", library)
+    qwen = types.SimpleNamespace(Qwen3OmniMoeThinkerForConditionalGeneration=Thinker)
+    monkeypatch.setitem(sys.modules, "transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe", qwen)
+    for device in ("cpu", "cuda"):
+        with weights.straight(device):
+            assert Thinker.from_pretrained(OMNI) == OMNI
+    assert emptied == [[OMNI, OMNI]]  # on the GPU only, once the thinker is built
+
+
 def test_what_straight_puts_in_place_is_in_the_library_and_is_put_back():
     pytest.importorskip("transformers")  # the extra `thinker`
     from transformers import core_model_loading, modeling_utils

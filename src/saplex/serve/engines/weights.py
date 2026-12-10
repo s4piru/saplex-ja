@@ -123,7 +123,8 @@ def straight(device):
     which one pool of THREADS reads to `device`, and its loader leaves every tensor that it reads there (its
     `get_device`; a `device_map` would need accelerate, which the authors' environment has not). The rest is as
     before: what is not in the files, as the buffers that the model computes, is made in host memory and moved
-    to the device with the thinker by the authors' loader."""
+    to the device with the thinker by the authors' loader. Built, the thinker gives the device back the blocks that
+    its experts, read one by one and then fused, left in the cache of torch's allocator (about 30 GiB)."""
     import torch
     from transformers import core_model_loading, modeling_utils
     from transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe import (
@@ -138,9 +139,12 @@ def straight(device):
         modeling_utils.safe_open = lambda path, **_: Shard(path, device, pool)
         core_model_loading.get_device = lambda *_, **__: device
         try:
-            return theirs(*args, **kwargs)
+            thinker = theirs(*args, **kwargs)
         finally:
             modeling_utils.safe_open, core_model_loading.get_device = opened, placed
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+        return thinker
 
     with ThreadPoolExecutor(THREADS) as pool:
         Thinker.from_pretrained = read
