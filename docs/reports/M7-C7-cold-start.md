@@ -87,6 +87,8 @@ is the same on every path):
   conversation after the longest wait has its 60 s. A lease of 460 s reserves 206 cents (193); a day still admits 7 cold / 12 warm / 5 at worst
   (baseline 35 cents, worst 6, was 7). The gateway stays 220 s after its last request. In the worst case (a cold
   start that uses its whole allowance, then the longest hold) the conversation can be about 1 s shorter than 60 s.
+  The cut 2 s before the lease's deadline (`CUT_S`, #276) shortens a hold only for an engine ready more than 58 s
+  after its allowance of 300 s (ready + 2 + 98 > 460 - 2): the times above stand (its process is ready in about 92 s).
 - **Second session after a cold start.** A first visitor who starts at once, 2 s after ready, leaves 2.4 s of build
   before the session; the head is built 30.2 s after it ends (`test_worker.py`, 151 pieces as measured): a visitor who
   waits from then has it within the 60 s. Back to back without the head, each gap (0 to 2.5 s) alone moves the build:
