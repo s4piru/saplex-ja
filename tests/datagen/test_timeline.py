@@ -143,6 +143,26 @@ def test_a_share_of_the_replies_starts_late_and_the_user_waits_for_them_in_the_r
     assert np.median(delays["trailing"]) > np.median(delays["question"]) and CFG["se_offset"]["late_share"] <= 0.1
 
 
+def test_a_recorded_pause_is_held_as_it_is_inside_the_turn_and_draws_no_number():
+    turns = [*dialogue(1), *dialogue(1)]
+    plain = compose(turns, np.random.default_rng(3), CFG, SPEC)
+    turns[0].natural, turns[2].natural = (0.9, 1.1), (1.5, 2.0)  # the second runs behind the speech: cut there
+    held = compose(turns, np.random.default_rng(3), CFG, SPEC)
+    first, second = (event for event in held.events if event["type"] == "user_turn")
+    for event, seconds in ((first, (0.9, 1.1)), (second, (1.5, 1.8))):  # the speech is 0.1 to 1.8 s
+        at = event["start_f"] * SAMPLES - round(0.1 * RATE)  # the clip's first sample, to a frame
+        ((start, end),) = event["pause"]
+        wanted = [(at + round(at_s * RATE)) // SAMPLES for at_s in seconds]
+        assert abs(start - wanted[0]) <= 1 and abs(end - wanted[1]) <= 1
+    assert second["pause"][0][1] == second["end_f"]  # never a frame behind the turn's last loud one
+    turns[0].natural = (0.0, 0.5)  # a pause that begins before the speech begins with it
+    assert compose(turns, np.random.default_rng(3), CFG, SPEC).events[0]["pause"][0][0] == first["start_f"]
+    assert [{k: v for k, v in event.items() if k != "pause"} for event in held.events] == [
+        {k: v for k, v in event.items() if k != "pause"} for event in plain.events
+    ]  # the same draws: only the pauses are new
+    assert held.label == plain.label and np.array_equal(held.user, plain.user)
+
+
 def test_compose_is_the_same_for_a_seed_and_puts_every_clip_where_its_events_say():
     turns = dialogue()
     one, two = (compose(turns, np.random.default_rng(7), CFG, SPEC) for _ in range(2))

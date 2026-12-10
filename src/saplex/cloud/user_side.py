@@ -245,16 +245,17 @@ def real(
 
     `scripts` maps the number of an exchange to its two rows (`voice_bank.lines` of a run of `textgen.given`),
     `clips` to its row of `clips.json`; `read(file)` gives a clip, also a file of `clips`. `found`, `heard` and
-    `seen` are those of `saplex.cloud.records.turns` for the replies, `agent` the agent's voice, and `cfg`,
-    `spec`, `stream`, `pack`, `gen`, `tokens`, `stage` as for `saplex.cloud.records.build`. `table` is `[real]`
-    of `configs/data/user_side.toml`: `speed` of the clips are said `speed_rate` times as fast before the
-    timeline is composed, and the user's channel of the record goes through a chain of the table. Every record
-    is of the split `train`, has the label of its speaker as the user's voice and the rights row of its source.
-    A user's turn that ends on a word that continues the sentence (`trailing`) has the response delay of one.
-    A dialogue is numbered by its place in `groups` after `first`, the place of `groups` in the whole set. With
-    `bank` (see `own`), the user says the backchannels of its own voice over some answers (`compose`). `draw` as
-    for `saplex.cloud.records.record`; the speed rates and the chain of the user's channel draw afresh with it.
-    A record of 4a has the table's overlap in `gen.overlap_s` (`saplex.cloud.records.overlapping`).
+    `seen` are those of `saplex.cloud.records.turns` for the replies, `agent` the agent's voice, and `cfg`, `spec`,
+    `stream`, `pack`, `gen`, `tokens`, `stage` as for `saplex.cloud.records.build`. `table` is `[real]` of
+    `configs/data/user_side.toml`: `speed` of the clips are said `speed_rate` times as fast before the timeline is
+    composed, and the user's channel of the record goes through a chain of the table. Every record is of the split
+    `train`, has the label of its speaker as the user's voice and the rights row of its source. A user's turn that
+    ends on a word that continues the sentence (`trailing`) has the response delay of one, and one whose clip has a
+    `pause` (s in the clip) holds it as its `natural` pause (`timeline.compose`), at the clip's speed. A dialogue is
+    numbered by its place in `groups` after `first`, the place of `groups` in the whole set. With `bank` (see
+    `own`), the user says the backchannels of its own voice over some answers (`compose`). `draw` as for
+    `saplex.cloud.records.record`; the speed rates and the chain of the user's channel draw afresh with it. A record
+    of 4a has the table's overlap in `gen.overlap_s` (`saplex.cloud.records.overlapping`).
     """
     cfg, gen = real_records.overlapping(cfg, gen, None, stage)
     records, dropped, kept, kinds = [], {}, [], {}
@@ -288,6 +289,10 @@ def real(
         )
         if not said:
             continue
+        for turn in said:  # the clip's own pause, at the speed at which the clip is said
+            clip = clips[turn.row[:-3]] if turn.role == "user" else {}
+            if clip.get("pause"):
+                turn.natural = tuple(second / by_file[clip["file"]] for second in clip["pause"])
         voices, recorded = (agent, clips[group[0]]["voice"]), ("train", RIGHTS[source])
         backs = bank and {"a": [], "u": [(item, read(file)) for item, file in own(bank, voices[1])]}
         with stream() as step:
@@ -415,9 +420,20 @@ def sources(manifest, plan) -> dict[str, tuple[str, str]]:
     return {name: (plan[int(name[2:])]["folder"], plan[int(name[2:])]["id"]) for name, _, _ in manifest}
 
 
+def kept_apart(run) -> set[str]:
+    """The speakers that the finished sets of the run `run` of `real` keep out of training (`kept_out`): of its
+    single turns and of its dialogues (`-3b`, `-4a` or `-4b`), each that has a `records.json` (a set that `--only`
+    left out has none). FileNotFoundError for a run with none: what it kept out is not known."""
+    finished = [Path(f"{RECORDS}/{run}{suffix}") for suffix in ("", "-3b", "-4a", "-4b")]
+    finished = [folder for folder in finished if (folder / "records.json").exists()]
+    if not finished:
+        raise FileNotFoundError(f"no finished set of the run {run} below {RECORDS}")
+    return set().union(*map(kept_out, finished))
+
+
 def kept_out(folder) -> set[str]:
-    """The speakers whose records the set `folder` of `real` (a folder of dialogues) keeps out of training: of
-    those that `configs/data/left_out.json` names for it (`left_out`) and, where `clean` made its copy
+    """The speakers whose records the set `folder` of `real` (its single turns or its dialogues) keeps out of
+    training: of those that `configs/data/left_out.json` names for it (`left_out`) and, where `clean` made its copy
     `<folder>-train`, of those that the copy leaves out. A set composed again from its replies leaves them out."""
     manifest = json.loads(Path(folder, "records.json").read_text(encoding="utf-8"))["manifest"]
     out, train = left_out(str(folder)), Path(f"{folder}-train", "records.json")
