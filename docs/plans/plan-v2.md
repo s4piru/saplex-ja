@@ -387,7 +387,15 @@ persona.
   tight). The arms are chosen between with the adoption rule; a mixed result goes to a Fable helper. If the wider
   delay is adopted, C2 uses it for every composed dialogue of 3b, 4a and 4b, and D2's head data places the mouth's
   SE by the same rule.
-- **Money**: ceiling $220 (the owner, 2026-12-10: $180 approved, $220 with the second arm; ask before passing it): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
+  The wider delay also goes on the real-voice dialogues (every composed dialogue). The evaluation is staged: E1
+  and E11 of the dev voices first for each arm and decoding, the rest only for decodings still alive. A tail of
+  late starts for the second arm, only if it fits before its build is done (the owner, 2026-12-10): about 5% of
+  the composed agent turns (clear or trailing) with SE 1.5-3.0 s behind the end of the user's speech, so that a
+  true turn end unanswered for 1.5 s still has a reason to be taken while the thinking pauses keep the length of a
+  silence from being the cue; reported: the delay distribution and the reply latency p50 and p90 (the tail should
+  move p90, not p50).
+- **Money**: ceiling $250 (the owner, 2026-12-10: so that the work does not stop overnight; the month's total
+  stays the real limit): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
 - **D2's Stage II**: a proposal in the C1 report, no run. No 720 s sequences (none of ours is that long; 3b would
