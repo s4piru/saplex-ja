@@ -644,6 +644,8 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
         if not found or max(gaps) > high:
             continue
         at, first, last = max(found, key=lambda one: one[2] - one[1])
+        if not said[0][1] < first < last < said[-1][2]:  # a word of no length at an edge: no pause inside
+            continue
         turns.append((source, voice, wave, text, [said[0][1], said[-1][2]], [first, last], rules.place(said[at][0])))
         count(source, "kept", rules.place(said[at][0]))
     print(f"{len(turns)} turns with a pause after {time.time() - began:.0f} s", flush=True)
