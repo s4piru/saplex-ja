@@ -97,7 +97,7 @@ body is not the object above, `404` with `unknown` for a session or a route that
 - **DELETE** cancels a session that has not begun. `queued`: it leaves the queue and costs nothing. `starting` and
   `ready`: it gives up the slot, its tickets are void, and its lease is billed the whole reservation, because the
   start of the engine cannot be taken back; but a session on a countdown ("While the head is built") is billed the
-  time for which it held the slot and is no session of its visitor. `active` stays as it is (the browser ends a conversation with `end` on
+  time for which it held the slot and is no session of its visitor but a wait ("Quota"). `active` stays as it is (the browser ends a conversation with `end` on
   the WebSocket), and `ended` stays `ended`.
 - **Refusals.** A request is checked in the order of this table, and the first check that fails answers.
 
@@ -169,7 +169,7 @@ class Admission:
 - **Billing.** A session that the relay ends is billed `cost(seconds)` for the seconds from the claim of the slot
   until `ended` is called, on the wall clock: the cold start and a wait for the browser cost as much as the
   conversation. So is a lease whose countdown ends without a conversation, by `expire` or DELETE ("While the head
-  is built"), and it is no session of its visitor. A lease that held the slot and is over in any other way
+  is built"), and it is no session of its visitor but a wait ("Quota" of "Ledger"). A lease that held the slot and is over in any other way
   (cancelled, or reaped at its deadline because the notice of the relay was lost, the GPU died or the browser never
   came) is billed its whole reservation.
 - The callables are plain functions that may wait. The gateway answers every request in a thread (see
@@ -418,9 +418,12 @@ every request and every second from the gateway, whether or not the page still a
 In `wait` the answer also has `estimate`: `HEAD_S` (34.5 s, the window as measured) less the seconds since the
 countdown began, at least 0. A redeemed ticket ends the countdown (the page asks for the head only in `press`); a
 DELETE gives the slot up at once. A lease whose countdown ends without a conversation is billed `cost` of the seconds
-since its claim, as a session is, and is no session of its visitor (`Ledger.cancel` with `held_cents`); the
+since its claim, as a session is, and is no session of its visitor but one of its 3 waits of the day
+(`Ledger.cancel` with `held_cents`; "Quota" of "Ledger"); the
 countdown goes only once the ledger has done so, so that a transaction that fails is tried again by the next sweep.
-The countdowns live in the gateway's memory: a restart of the gateway leaves the lease its deadline, as before. The
+The countdowns live in the gateway's memory: a restart of the gateway leaves the lease its deadline, as before. A
+countdown ends `CUT_S` (2 s) before the deadline of its lease at the latest, and its `left` reaches 0 `GRACE_S`
+before that: an engine ready late leaves a wait, not a lease that the reaper settles at its deadline as a session. The
 longest hold without a conversation is 20 + 60 + 15 + 3 = 98 s; `TICKET_S` is 100 s, those and 2 s for the page to
 ask once the engine is ready, so that a conversation after it has its 60 s within the lease. The build moves whenever
 no conversation runs, the countdowns and the gaps between sessions included: after a cold start, a visitor who waits
@@ -803,7 +806,7 @@ stateDiagram-v2
     reserved --> active: activate (a ticket is redeemed)
     active --> settled: settle (billed as the caller says)
     queued --> settled: cancel, a poll while admission is closed, or 30 s without a poll (billed 0)
-    reserved --> settled: cancel or deadline (billed its reservation), or cancel at the end of a countdown (billed the time held, epoch 0)
+    reserved --> settled: cancel or deadline (billed its reservation), or cancel at the end of a countdown (billed the time held, epoch -1: a wait)
     active --> settled: deadline (billed its reservation)
 ```
 
@@ -812,7 +815,7 @@ stateDiagram-v2
 | `reserve(request_key, visitor_hash, cents, now) -> Lease \| Refusal` | returns the lease of a request key that it has seen; else checks the books, the caps, the quota and the queue, inserts the lease, adds `cents` to the reservations of the day and the month, and gives the lease the slot if it is free and nobody waits |
 | `poll(lease_id, now, is_open) -> Lease \| None` | while admission is open: keeps a queued lease for 30 s more and gives it the slot when its turn has come; while it is closed: settles a queued lease and gives the slot to nobody; returns the lease |
 | `activate(lease_id, epoch, now) -> Lease \| None` | moves the lease from `reserved` to `active`, once |
-| `cancel(lease_id, now, held_cents=None) -> Lease \| None` | settles a lease that is `queued` or `reserved`, and returns the lease; with `held_cents` a `reserved` one is billed those and its epoch is set to 0, so that the quota does not count it |
+| `cancel(lease_id, now, held_cents=None) -> Lease \| None` | settles a lease that is `queued` or `reserved`, and returns the lease; with `held_cents` a `reserved` one is billed those and its epoch is set to -1: a wait, not a session |
 | `settle(lease_id, billed_cents, now)` | replaces the reservation of the lease by `billed_cents` and frees the slot; the first settlement of a lease stands |
 | `reap(now)` | settles every lease past `deadline_at` |
 | `slot_epoch() -> int` | reads the epoch of the slot |
@@ -838,7 +841,13 @@ stateDiagram-v2
   plus the new reservation, are above the cap; a total that reaches the cap exactly is allowed. Leases that wait in
   the queue have reserved too.
 - **Quota.** A visitor hash gets `Limits.visitor_sessions` leases a day. A lease that left the queue without ever
-  holding the slot does not count.
+  holding the slot does not count. A wait (a lease that gave the slot up unused at the end of a wait for the head,
+  epoch -1) is no session either, but a visitor hash gets `Limits.visitor_waits` of them a day (the owner,
+  2026-12-10); its held time is billed to the day as any. With the sessions or the waits of its day used up, a
+  visitor hash is refused with `quota` until the next day (UTC), sessions left or not; a wait that has begun is
+  never cut by it. A lease that is not settled counts as a session and as a wait, since it may end as either: a
+  second tab gets no wait past the cap. A lease that held the slot and was cancelled while the engine started, or reaped at its
+  deadline, is a session, as before.
 - **Books.** The books agree when every row of `period` is the sum over the leases of its day or month (the
   reservations of those not settled, the bills of those settled), every lease has the rows of its day and its
   month, and no lease is billed more than it reserved. `reserve` checks every period of the store, not only the day
@@ -852,6 +861,7 @@ class Limits:
     lease_seconds: float  # a lease holds the slot at most this long: cold start, ticket and session
     month_cents: int = 10_000  # cap of a month (UTC): $100
     visitor_sessions: int = 2  # sessions of one visitor hash a day
+    visitor_waits: int = 3  # waits for the head that end without a conversation, of one visitor hash a day
     queue: int = 5  # leases that may wait for the slot
 ```
 
@@ -1021,7 +1031,7 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 | 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents at the price of the region of the worker, in `us-west`: 1119 for the paper engine, 229 for the baseline) |
 | 3 | One GPU container; one conversation enforced by the slot and the engine | 1 |
 | 4 | Session | 60 s cap, a hard stop (`SAPLEX_SESSION_S`), 20 s without speech (`SAPLEX_SILENCE_S`), GPU stops after 180 s idle. While the head is built (estimate 34.5 s), a visitor who wants it holds the slot without a conversation 20 s to choose, at most 60 s for the head, 15 s to press start, each released 3 s after it ends |
-| 5 | Visitor | 2 sessions per visitor hash per day, bot check, Origin check, single-use ticket |
+| 5 | Visitor | 2 sessions per visitor hash per day, and 3 waits for the head that end without a conversation, bot check, Origin check, single-use ticket |
 | 6 | Switches | opening hours, kill switch; auto-close on accounting mismatch, repeated silent replies, playback faults |
 
 Failure paths tested without a GPU: cancel before start, duplicate request, month rollover, abnormal GPU
