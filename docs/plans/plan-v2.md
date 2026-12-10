@@ -349,13 +349,24 @@ persona.
 - **C2 starts; step 2 only if needed** (the owner, 2026-12-10, after step 1's first numbers: without the nudge the
   student's E1 falls to 26 of 100 but it answers 97 of 200 turns of E11 dev voices, 194 with the nudge). C2's
   stages 2 and 3a start now, at full updates, from the student's 1b with the C1 settings; C2 goes on from its 3a
-  once step 1 (and step 2, if it runs) is decided. Step 1 is adopted if nothing is worse. Before step 2's
-  training, the small real-voice E1 set (40-60 items, held-out speakers, natural pauses) is built and the
-  student's 4b is measured on it without the nudge, with Mimi's for comparison: if the real-voice E1 is not
-  clearly worse than Mimi's, step 2's training is skipped and C2's 3b-4b go on with the C1 recipe; if it is
-  clearly worse, step 2 runs with the pause turns (real voices first), keeping the 1b updates and the KL in 3b
-  (the facts hold, so they are not changed; this replaces "3b without the 1b updates and the KL" above).
-- **Money**: ceiling $130 (the owner, 2026-12-10; was $100, $120 on fallback): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
+  once step 1 (and step 2, if it runs) is decided. Replaced the same day (the owner): the likely cause of the
+  silence without the nudge is the greedy silent decision (`silence_temperature` 0.0 in the profile): if the SE
+  probability after a turn end is 0.2-0.3 a frame while PAD stays higher, greedy never takes the turn; the baseline
+  mouth (Mimi) answered only 0.26-0.37 without the nudge too, so this is not the ear.
+  (a) Free, from the stored traces if they keep the per-frame probabilities of the silent tokens: the SE
+  probability per frame after true turn ends and inside pauses, student and Mimi, and the first-SE times that
+  sampling at temperature 0.8 and 1.0 would give, simulated offline.
+  (b) Evaluation only, the student's 4b without the nudge at `silence_temperature` 0.8 and 1.0 (the engine's
+  existing setting, not a new rule): E1, E11 on both sets, E4, latency (p50, p90), the facts; Mimi at the better
+  temperature if the cap allows.
+  (c) If (a) shows the SE probability inside pauses about as high as after turn ends (the model cannot tell them
+  apart), step 2's training runs (the pause turns, real voices first; the 1b updates and the KL kept) and is
+  evaluated with the chosen temperature; otherwise it is skipped.
+  Adoption as before: E1 better than the student's C1 result beyond noise, nothing else worse (E11 on both sets,
+  the facts, both E4 rows), latency p50 at or below 1.0 s; a mixed result is decided by a Fable helper.
+  Found by the review of the data path: the thinking pause of spec 03 never fired in any 3b data (no code sets
+  the place for it, since M1-08); it is repaired with the pause turns if step 2 runs.
+- **Money**: ceiling $150 (the owner, 2026-12-10; was $100, then $130): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
 - **D2's Stage II**: a proposal in the C1 report, no run. No 720 s sequences (none of ours is that long; 3b would
