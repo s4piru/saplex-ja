@@ -110,12 +110,16 @@ def levelled(wave, dbfs, spans=None) -> np.ndarray:
     return np.clip(wave * 10 ** ((dbfs - level) / 20), -1.0, 1.0)
 
 
-def silenced(wave, spans) -> np.ndarray:
-    """`wave` with digital silence outside `spans`, the (first, behind the last) samples of what the user says:
-    what a line gives that sends nothing while nobody speaks. MARGIN s around a span stay, with a fade."""
+def silenced(wave, spans, pauses=()) -> np.ndarray:
+    """`wave` with digital silence outside `spans`, the (first, behind the last) samples of what the user says,
+    and inside `pauses`, the quiet pauses within them: what a line gives that sends nothing while nobody speaks.
+    MARGIN s around a span and inside either edge of a pause stay, with a fade: a pause of 2 MARGIN s or less
+    stays whole."""
     keep, edge = np.zeros(len(wave), np.float32), round(MARGIN * RATE)
     for start, end in spans:
         keep[max(0, start - edge) : end + edge] = 1.0
+    for start, end in pauses:
+        keep[start + edge : max(0, end - edge)] = 0.0
     fade = np.hanning(round(RAMP * RATE) + 2)[1:-1]
     return wave * np.convolve(keep, fade / fade.sum(), "same").astype(np.float32)
 
@@ -207,10 +211,11 @@ def draw(seed, cfg) -> list[dict]:
     return chain
 
 
-def apply(wave, chain, spans, seed, echoed=False) -> np.ndarray:
+def apply(wave, chain, spans, seed, echoed=False, pauses=()) -> np.ndarray:
     """`wave` after the steps of `chain` (see `draw`), float32 of the same length and within full scale. `spans`
-    are the samples of what the user says (see `silenced`); the room tone of a step `tone` is drawn with `seed`
-    and added at the level of the step. A channel with the agent's echo (`echoed`) is levelled on `spans`."""
+    are the samples of what the user says and `pauses` the quiet pauses within them (see `silenced`); the room
+    tone of a step `tone` is drawn with `seed` and added at the level of the step. A channel with the agent's echo
+    (`echoed`) is levelled on `spans`."""
     rng, length = np.random.default_rng(seed), len(wave)
     for step in chain:
         name = step["step"]
@@ -219,7 +224,7 @@ def apply(wave, chain, spans, seed, echoed=False) -> np.ndarray:
         elif name == "level":
             wave = levelled(wave, step["dbfs"], spans if echoed else None)
         elif name == "silence":
-            wave = silenced(wave, spans)
+            wave = silenced(wave, spans, pauses)
         elif name == "tone":
             wave = wave + room_tone(length, rng, step["dbfs"], step["dbfs"])[0]
         elif name == "gate":
@@ -235,9 +240,9 @@ def apply(wave, chain, spans, seed, echoed=False) -> np.ndarray:
     return np.clip(wave, -1.0, 1.0).astype(np.float32)
 
 
-def process(wave, spans, seed, cfg, echoed=False) -> tuple[np.ndarray, list[dict]]:
+def process(wave, spans, seed, cfg, echoed=False, pauses=()) -> tuple[np.ndarray, list[dict]]:
     """`wave` after the chain that `draw` gives for `seed` and `cfg`, and that chain. A channel that holds the
     agent's echo (`echoed`, `echo`) has no step `voice`, which would move the echo off the agent's voice, and its
-    level is that of the user's own speech (`apply`), not of the echo too."""
+    level is that of the user's own speech (`apply`), not of the echo too. `pauses` as for `apply`."""
     chain = [step for step in draw(seed, cfg) if not (echoed and step["step"] == "voice")]
-    return apply(wave, chain, spans, seed, echoed), chain
+    return apply(wave, chain, spans, seed, echoed, pauses), chain

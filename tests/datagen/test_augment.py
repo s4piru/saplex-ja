@@ -129,6 +129,18 @@ def test_silenced_leaves_digital_silence_outside_the_speech():
     assert np.array_equal(out[inside], wave[inside])
 
 
+def test_silenced_silences_a_quiet_pause_inside_its_margins_and_never_the_speech_around_it():
+    wave, at = bursts(), lambda second: round(second * RATE)
+    turn = [(at(0.5), at(1.6))]  # one turn: the first two bursts, with a pause from 0.7 to 1.4 s between them
+    out, plain = augment.silenced(wave, turn, [(at(0.7), at(1.4))]), augment.silenced(wave, turn)
+    assert not out[at(0.81) : at(1.29)].any() and plain[at(0.81) : at(1.29)].all()  # the margins of 0.1 s stay
+    assert np.array_equal(out[: at(0.79)], plain[: at(0.79)]) and np.array_equal(out[at(1.31) :], plain[at(1.31) :])
+    for speech in (slice(at(0.5), at(0.7)), slice(at(1.4), at(1.6))):
+        assert np.array_equal(out[speech], wave[speech])
+    short = augment.silenced(wave, turn, [(at(0.7), at(0.7) + 2 * round(augment.MARGIN * RATE))])
+    assert np.array_equal(short, plain)  # a pause of two margins or less stays whole
+
+
 def test_gated_lowers_the_noise_and_keeps_the_speech():
     wave = bursts()
     out = augment.gated(wave, -25.0)
@@ -216,6 +228,21 @@ def test_process_is_a_function_of_its_seed():
     assert one.dtype == np.float32 and len(one) == len(wave) and np.abs(one).max() <= 1.0
     assert chain == augment.draw(7, table)
     assert starts(one) == pytest.approx(list(BURSTS), abs=0.012)
+
+
+def test_pauses_change_neither_the_chain_nor_a_channel_whose_chain_has_no_step_silence():
+    wave, at = bursts(), lambda second: round(second * RATE)
+    turn, pause, table, silenced = [(at(0.5), at(1.6))], [(at(0.7), at(1.4))], CFG["processed"] | {"opus": 0.0}, 0
+    for seed in range(40):
+        out, chain = augment.process(wave, turn, seed, table, seed % 2 == 1, pause)
+        before, drawn = augment.process(wave, turn, seed, table, seed % 2 == 1)  # the path without pauses
+        assert (
+            chain == drawn == [step for step in augment.draw(seed, table) if seed % 2 == 0 or step["step"] != "voice"]
+        )
+        has = any(step["step"] == "silence" for step in chain)
+        assert np.array_equal(out, before) != has
+        silenced += has
+    assert 3 <= silenced <= 20
 
 
 def test_a_tone_lies_at_its_level_under_the_whole_channel():

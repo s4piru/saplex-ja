@@ -357,6 +357,31 @@ def test_each_turn_of_a_recorded_dialogue_holds_the_pause_of_its_own_clip_at_its
         assert abs(last - first - (end - start) / rate / 0.08) <= 1
 
 
+def test_a_quiet_recorded_pause_is_silenced_like_the_outside_of_its_turn_and_a_loud_one_is_not():
+    scripts, clips, found, words, spans = exchanges(2, "jchat", "jc-000001")
+    for number in ("0000", "0001"):
+        clips[number] |= {"speech": [0.15, 3.65], "pause": [1.0, 3.0]}
+
+    def hear(file):  # the first clip is quiet in its pause, the second sounds all through it
+        wave = long_heard(file)
+        wave[24000:72000] *= 0.001 if file == clips["0000"]["file"] else 1.0
+        return wave
+
+    table = REAL | {"speed": 0.0, "silence": 1.0, "tone": 0.0, "gate": 0.0, "band": 0.0}
+    pack, gen = lambda user, agent: user, {"audio": "M7-A3/run"}  # noqa: E731
+    args = (scripts, clips, "a000", found, words, spans, hear, CFG, table, SPEC, stream, pack, gen, TOKENS)
+    made, dropped, _, _ = user_side.real([["0000"], ["0001"]], *args, ("3b",), 0, None, 0)
+    assert len(made) == 2 and dropped == {}
+    margin = round((augment.MARGIN + augment.RAMP) * augment.RATE)
+    for one, quiet in zip(made, (True, False), strict=True):
+        turn = one["meta"].events[0]
+        ((first, last),) = turn["pause"]
+        inside = one["audio"][first * SAMPLES + margin : last * SAMPLES - margin]
+        assert not inside.any() if quiet else inside.all()
+        assert one["audio"][turn["start_f"] * SAMPLES : first * SAMPLES].all()  # the speech on either side
+        assert one["audio"][last * SAMPLES : (turn["end_f"] + 1) * SAMPLES].all()
+
+
 def test_a_real_voice_says_backchannels_of_its_own_recordings_only_and_in_a_composition_of_its_own(monkeypatch):
     bank = {"jc-0000000001": [["うん", "clips/bc/000001.wav"]], "jc-0000000002": [["はい", "clips/bc/000002.wav"]]}
     assert user_side.own(bank, "jc-0000000001") == [["うん", "clips/bc/000001.wav"]]
@@ -479,3 +504,39 @@ def test_processed_keeps_the_agents_echo_off_the_voice_step(tmp_path):
     drawn = augment.draw(user_side.number_of(0, "M1-08/run", plain[0]["meta"].id), table)
     assert json.loads(old["meta"].gen["user_side"]) == drawn and drawn[0]["step"] == "voice"
     assert json.loads(new["meta"].gen["user_side"]) == drawn[1:]  # the same chain without `voice`
+
+
+def paused(tmp_path) -> list[dict]:
+    """The records of `synthetic` with a pause of 0.48 s in the second turn of the user: quiet in the first record
+    (its channel there a thousandth as loud), as loud as the speech in the second."""
+    made = []
+    for one, gain in zip(synthetic(tmp_path), (0.001, 1.0), strict=True):
+        events = [dict(event) for event in one["meta"].events]
+        turn = [event for event in events if event["type"] == "user_turn"][1]
+        turn["pause"] = [[turn["start_f"] + 3, turn["start_f"] + 9]]
+        user = one["audio"][0].copy()
+        user[(turn["start_f"] + 3) * SAMPLES : (turn["start_f"] + 9) * SAMPLES] *= gain
+        made.append(one | {"meta": dataclasses.replace(one["meta"], events=events), "audio": (user, one["audio"][1])})
+    return made
+
+
+@pytest.mark.parametrize("silence", [1.0, 0.0])
+def test_processed_silences_a_quiet_pause_of_a_turn_and_leaves_a_loud_one_and_a_chain_without_the_step(
+    tmp_path, silence
+):
+    records, margin, ramp = paused(tmp_path), round(augment.MARGIN * augment.RATE), round(augment.RAMP * augment.RATE)
+    table = PROCESSED | {"silence": silence, "voice": 0.0, "tone": 0.0, "gate": 0.0, "band": 0.0}
+    args = ("M1-08/run", 0, table, lambda audio: audio, lambda user, agent: (user, agent), codes)
+    for (new, _), old, quiet in zip(user_side.processed(records, *args), records, (True, False), strict=True):
+        seed, events = user_side.number_of(0, "M1-08/run", old["meta"].id), old["meta"].events
+        before, chain = augment.process(old["audio"][0], user_side.spans(events), seed, table)  # the turns whole
+        assert json.loads(new["meta"].gen["user_side"]) == chain == augment.draw(seed, table)
+        assert new["meta"].events == events and new["label"] == old["label"]
+        ((first, last),) = [event for event in events if event["type"] == "user_turn"][1]["pause"]
+        start, stop, user = first * SAMPLES + margin, last * SAMPLES - margin, new["audio"][0]  # what is silenced
+        if quiet and silence:
+            assert not user[start + ramp : stop - ramp].any() and before[start + ramp : stop - ramp].all()
+            assert np.array_equal(user[: start - ramp], before[: start - ramp])  # the speech before the pause
+            assert np.array_equal(user[stop + ramp :], before[stop + ramp :])  # and behind it
+        else:
+            assert np.array_equal(user, before)

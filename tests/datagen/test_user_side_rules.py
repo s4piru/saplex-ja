@@ -24,6 +24,22 @@ def test_spans_are_the_samples_of_what_the_user_says():
     assert user_side.spans(events) == [(10 * SAMPLES, 31 * SAMPLES), (50 * SAMPLES, 56 * SAMPLES)]
 
 
+def test_quiet_pauses_are_the_pauses_of_a_users_turn_that_are_a_silence_against_its_speech():
+    import numpy as np
+
+    wave = np.full(1000 * SAMPLES, 0.001, np.float32)  # the user speaks in less than a tenth of the channel
+    for first, last, level in ((10, 20, 0.5), (30, 35, 0.5), (35, 42, 0.2), (42, 50, 0.5), (60, 70, 0.5)):
+        wave[first * SAMPLES : last * SAMPLES] = level  # a turn with a quiet pause, 20 to 30, and a loud one
+    events = [
+        {"type": "user_turn", "start_f": 10, "end_f": 49, "pause": [[20, 30], [35, 42]]},
+        {"type": "agent_turn", "se_f": 52, "ss_f": 58},
+        {"type": "user_aizuchi", "start_f": 60, "end_f": 69},
+        {"type": "user_turn", "start_f": 80, "end_f": 90},  # a turn without the key `pause`
+    ]
+    assert user_side.quiet_pauses(events, wave) == [(20 * SAMPLES, 30 * SAMPLES)]
+    assert user_side.spans(events)[0] == (10 * SAMPLES, 50 * SAMPLES)  # the turn's span stays whole
+
+
 def test_refuse_fails_a_build_with_anything_of_the_evaluation_and_names_nobody():
     user_side.refuse(["u000", "u179"], user_side.HELD_VOICES, "voices")
     for voice in ("u180", "u189", "u190", "u228"):  # the dev and the sealed voices

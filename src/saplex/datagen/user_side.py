@@ -24,6 +24,20 @@ def spans(events) -> list[tuple[int, int]]:
     return [(e["start_f"] * SAMPLES, (e["end_f"] + 1) * SAMPLES) for e in events if e["type"] in SOUNDS]
 
 
+def quiet_pauses(events, wave) -> list[tuple[int, int]]:
+    """The samples (first, behind the last) of the pauses of the user's turns in a record with the events `events`
+    that are a silence in its user channel `wave` (`hushed`, against the loud steps of their turn), which the step
+    `silence` silences too (`saplex.datagen.augment.silenced`). A pause that holds a sound is not among them."""
+    found = []
+    for turn in (event for event in events if event["type"] == "user_turn"):
+        start = turn["start_f"] * SAMPLES
+        loud = loudness(wave[start : (turn["end_f"] + 1) * SAMPLES], RATE)
+        for first, last in turn.get("pause", []):
+            if hushed(loud, (first * SAMPLES - start) / RATE, (last * SAMPLES - start) / RATE):
+                found.append((first * SAMPLES, last * SAMPLES))
+    return found
+
+
 def refuse(found, held, what):
     """The leak rule: ValueError if any of `found` is in `held`, what the evaluation keeps for itself (`what`
     names it: voices, speakers, archives). The message has a count and no name: a speaker is never written."""

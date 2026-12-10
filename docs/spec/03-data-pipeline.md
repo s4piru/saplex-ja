@@ -371,7 +371,8 @@ turn that speaks over a reply (4a) and a monologue (4b) have none. `compose` pau
 `thinking_pause.drawn` (M7-C8) at one drawn among them, and a chosen turn always, at its chosen place. `compose` makes that silence as long as the pause drawn,
 in its middle, with the room of the clip (`timeline.room`: what the clip holds before and behind its speech, 0.16
 s, two steps of the aligner's grid, away from its first and last word; with less than 0.2 s of that, the middle
-half of the silence; played forth and back; never digital silence), and the event `pause` of the turn has its
+half of the silence; played forth and back; never digital silence but for the step `silence` below, decision
+0140), and the event `pause` of the turn has its
 frames. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
 of their own (`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word
 times and the corpus's punctuation; `floor` keeps a turn's longest such pause). `real` gives such a turn the clip's
@@ -599,14 +600,15 @@ the range of its table (`[processed]`, `[real]`):
 |---|---|---|
 | `voice` | pitch and vocal tract (formants), each without the other and without a change of duration: phase vocoder, resampling, cepstral envelope | -2 to +2 semitones, 0.92 to 1.08 (synthetic voices only) |
 | `level` | the speech (frames within 30 dB of the loudest) at a drawn level; peaks above full scale clip | -35 to -10 dBFS, in every chain |
-| `silence` | digital silence outside the user's speech (0.1 s around it stay) | - |
+| `silence` | digital silence outside the user's speech and inside a quiet pause of a user turn (decision 0140: `user_side.quiet_pauses`, `hushed` against the turn's loud steps in the channel before the chain); 0.1 s around the speech stay, so a pause of 0.2 s or less stays whole, as does one that holds a sound | - |
 | `tone` | a room tone more (`timeline.room_tone`) | -75 to -55 dBFS |
 | `gate` | what a noise suppressor leaves: a spectral gate on the noise floor of every frequency | at most 12 to 30 dB down |
 | `band` | band limit without a shift in time | telephone 300 to 3,400 Hz, 4, 7 or 8 kHz |
 | `opus` | a round trip through Opus (ffmpeg, libopus, `voip`) | 12 to 32 kbit/s |
 
-`augment.process(wave, spans, seed, table)` draws the chain (`draw`) and applies it (`apply`); the chain is kept as
-JSON in `meta.gen["user_side"]`, and a processed record names its source run in `meta.gen["source"]`.
+`augment.process(wave, spans, seed, table, echoed, pauses)` draws the chain (`draw`) and applies it (`apply`;
+`spans` of `user_side.spans`, the turns whole, `pauses` of `user_side.quiet_pauses`, read by `silence` alone); the
+chain is kept as JSON in `meta.gen["user_side"]`, and a processed record names its source run in `meta.gen["source"]`.
 `meta.noise_dbfs` stays the level of the tone as composed. `augment.speed` changes the length of a clip: it is
 applied to a recorded clip before its timeline is composed (`[real]`: 30% of the clips, 0.9 to 1.1), never to a
 record; its rates stand first in the chain.
