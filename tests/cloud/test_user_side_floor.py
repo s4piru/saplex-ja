@@ -1,4 +1,4 @@
-"""`floor`: dialogues of one voice out of J-CHAT, with the voice's own acknowledgements."""
+"""`floor`: dialogues of one voice each out of J-CHAT, with the voice's own acknowledgements."""
 
 import json
 import time
@@ -163,6 +163,27 @@ def test_floor_hears_batches_until_the_show_is_full_and_never_past_it(jchat_root
     assert (result["counts"]["turns taken"], result["counts"]["turns per show"]) == (3, [3])
 
 
+def test_a_second_draw_passes_over_the_voices_of_the_earlier_run_and_counts_its_turns_in_the_show(
+    jchat_root, monkeypatch
+):
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", heard_all)
+    assert user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"])["counts"]["turns kept"] == 4
+    (jchat_root / "runs" / "M7-C8" / "next").mkdir()
+    again = user_side.floor_job.local("next", 1e12, "train", ["podcast-00002"], ["うん"], "new")["counts"]
+    assert (again["dialogues kept before"], again.get("turns taken", 0), again["turns per show"]) == (1, 0, [4])
+    out = jchat_root / "user-side" / "next"
+    assert json.loads((out / "clips.json").read_text(encoding="utf-8")) == []
+    assert json.loads((out / "backchannels.json").read_text(encoding="utf-8")) == {}  # A's うん is the earlier run's
+    assert json.loads((jchat_root / "runs" / "M7-C8" / "next" / "ruler.json").read_text(encoding="utf-8")) == []
+    older = jchat_root / "user-side" / "older"  # an earlier run that kept another voice of the show twice
+    older.mkdir()
+    (older / "clips.json").write_text(json.dumps([{"voice": "jc-x", "part": "podcast-00002"}] * 2), encoding="utf-8")
+    monkeypatch.setattr(user_side.rules, "SHOW_TURNS", 3)
+    (jchat_root / "runs" / "M7-C8" / "last").mkdir()
+    last = user_side.floor_job.local("last", 1e12, "train", ["podcast-00002"], ["うん"], "older")["counts"]
+    assert (last.get("turns taken", 0), last["turns per show"]) == (0, [2])  # one turn of room: no dialogue
+
+
 def test_floor_keeps_no_turn_with_another_voices_diarizer_turn_inside(jchat_root, monkeypatch):
     from saplex.cloud import jchat
 
@@ -233,8 +254,8 @@ def test_floor_passes_the_stored_parts_and_the_users_items_or_cuts_alone(monkeyp
     monkeypatch.setattr(user_side, "TASK", "M7-C8")
     monkeypatch.setattr(user_side, "floor_job", job)
     user_side.floor.info.raw_f(minutes=90)
-    options, (run, deadline, split, names, items) = job.asked
-    assert options["gpu"] == "L4" and options["timeout"] == 5400 and deadline > time.time()
+    options, (run, deadline, split, names, items, after) = job.asked
+    assert options["gpu"] == "L4" and options["timeout"] == 5400 and deadline > time.time() and after == ""
     assert (split, names) == ("train", ["podcast-00398", "youtube-00996"])
     assert "うん" in items and "はい" in items and '"usd"' in capsys.readouterr().out
     with pytest.raises(SystemExit, match="no stored words for podcast-00002"):

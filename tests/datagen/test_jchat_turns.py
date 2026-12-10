@@ -108,9 +108,9 @@ def by_cut(count, turns=(3, 8)):
     return {f"c{n}": {f"c{n}-x": list(range(turns[0])), f"c{n}-y": list(range(turns[1]))} for n in range(count)}
 
 
-def test_taken_draws_one_voice_of_a_dialogue_its_first_turns_until_the_show_is_full(monkeypatch):
+def test_taken_takes_every_voice_of_a_dialogue_with_enough_turns_until_the_show_is_full():
     made = user_side.taken(by_cut(10), 0, (3, 6))
-    assert sorted(cut for cut, _, _ in made) == sorted(by_cut(10))  # 60 turns at most: the show has room for all
+    assert sorted(voice for _, voice, _ in made) == sorted(v for one in by_cut(10).values() for v in one)  # both
     assert all(voice.startswith(cut) and len(turns) in (3, 6) for cut, voice, turns in made)
     assert [turns for _, voice, turns in made if voice.endswith("y")][0] == list(range(6))  # in time order
     assert made == user_side.taken(by_cut(10), 0, (3, 6)) != user_side.taken(by_cut(10), 1, (3, 6))
@@ -119,11 +119,11 @@ def test_taken_draws_one_voice_of_a_dialogue_its_first_turns_until_the_show_is_f
         assert room - 3 < sum(len(turns) for *_, turns in few) <= room and all(len(t) >= 3 for *_, t in few)
     assert user_side.taken(by_cut(10), 0, (3, 6), room=2) == []
     assert user_side.taken(by_cut(4, (2, 2)), 0, (3, 6)) == []  # no voice with three turns
-    monkeypatch.setattr(user_side, "OWNED", 1.0)
-    owned = {f"c{n}-x" for n in range(10)}
-    assert {voice for _, voice, _ in user_side.taken(by_cut(10), 0, (3, 6), owned)} == owned
-    monkeypatch.setattr(user_side, "OWNED", 0.0)
-    assert {voice for _, voice, _ in user_side.taken(by_cut(10), 0, (3, 6), owned)} != owned
+    one = user_side.taken(by_cut(4, (3, 2)), 0, (3, 6))  # y has two turns: x alone
+    assert sorted(voice for _, voice, _ in one) == [f"c{n}-x" for n in range(4)]
+    owned = {f"c{n}-y" for n in range(10)}  # with an acknowledgement of its own: first in its dialogue
+    assert [voice[-1] for _, voice, _ in user_side.taken(by_cut(10), 0, (3, 6), owned)][:2] == ["y", "x"]
+    assert [voice[-1] for _, voice, _ in user_side.taken(by_cut(10), 0, (3, 6))][:2] == ["x", "y"]
 
 
 ITEMS = ["うん", "そうですね", "ほんと", "たしかに", "ああ"]
