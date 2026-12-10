@@ -25,7 +25,8 @@ The columns `self` to `none` count the agent's turns by `head` of their event. S
 | `20261210T003040Z` | speak, pilot | L4 | 345 of 363 lines pass their gates | 986 | 0.29 |
 | `20261210T000106Z` | build, pilot (twice) | L4 | the two pilot sets; 50 and 54 records have no usable reading for their first delegated turn, 2 are refused | 405 + 272 | 0.20 |
 | `20261210T005831Z` | label, pilot, mouth `M4-03/20261208T103018Z` | H200 | 238 turns `read` | 187 | 0.32 |
-| `20261210T005707Z` | write, full (1,800 records planned, seed 1) | H200 | running | | |
+| `20261210T012250Z` | label, pilot, D3's provisional LoRA (the check below) | H200 | 238 turns `read` | 196 | 0.33 |
+| `20261210T005707Z` | write, full (seed 1) | H200 | 1,800 records planned of 45 folders (plain 720, processed 880, real 200), 5,291 scripts of 5,342 turns of the rule, 2,674 readings asked, 2,397 kept (234 not one or two sentences, 41 without a number or a name of the script, 2 for a character or the length) | 4,782 | 8.15 |
 
 Billed to the task so far: $4.27 (`modal billing report`, 2026-12-10).
 
@@ -43,13 +44,26 @@ Billed to the task so far: $4.27 (`modal billing report`, 2026-12-10).
   behind inside a clip stays as far as the served head writes it (5 frames to the first token, 1.6 a token).
 - **Labels** (decision 0114). With the script as positions the 4b mouth's loss on the reading is higher on 232 of
   238 turns (median 3.74 against 1.71 nats a word piece): it has never read a position. The plan's margin can
-  only be measured on a mouth with a head LoRA. Until then a turn is the mouth's own where its loss without the
+  only be measured on a mouth with a head LoRA. So a turn is the mouth's own where its loss without the
   script is below 1.0 nat (41 of 238) and the script has no number or name (38 turns of the labelled pilot). Deciles of the loss
   without the script: 0.77, 1.08, 1.25, 1.49, 1.71, 1.97, 2.19, 2.73, 3.59; median by pool: plain 1.41, processed
   1.73, real 3.80.
+- **The plan's rule on a mouth that reads** (one check, `M7-D2/20261210T012250Z`): the pilot set labelled with D3's
+  provisional LoRA `M7-D3/20261210T010654Z`, which was trained on these same records, so the script's help is
+  overstated. The script lowers its loss on 235 of 238 turns (median 0.32 with, 1.61 without; deciles of the
+  help 0.44, 0.67, 0.81, 0.95, 1.13, 1.33, 1.52, 1.92, 2.32). Turns that each rule makes the mouth's own:
+
+  | Margin of the plan's rule (nats) | Plan's rule | Decision 0114 (below 1.0 alone) | Both |
+  |---|---|---|---|
+  | 0.3 | 15 | 41 | 12 |
+  | 0.5 | 29 | 41 | 25 |
+  | 1.0 | 101 | 41 | 39 |
+
+  The turns the plan's rule frees first are those of decision 0114. This LoRA labels nothing that is kept.
 - **Rerun the labels** on another mouth (a pack with `ear.*` keys hears through the streaming ear):
   `SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::label --data <set> --pack <task>/<run>`, then
-  `...::build --run <write> --audio <speak> --labels <label run> --margin <nats>` (with `--alone 1.0` as now).
+  `...::build --run <write> --audio <speak> --labels <label run> --alone 1.0` (decision 0114; `--margin <nats>`
+  without `--alone` is the plan's rule).
 - **Readings.** 26 of the 359 pilot readings are in kana alone; from the labelled pilot set on they are refused
   when the script has kanji. A word of a script in Latin letters is not checked in its reading.
 - **D3's two rules hold by construction:** the mouth delegates only at the frame two behind its SE, the first
