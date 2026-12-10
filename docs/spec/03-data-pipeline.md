@@ -371,8 +371,12 @@ turn that speaks over a reply (4a) and a monologue (4b) have none. `compose` pau
 `thinking_pause.drawn` (M7-C8) at one drawn among them, and a chosen turn always, at its chosen place. `compose` makes that silence as long as the pause drawn,
 in its middle, with the room of the clip (`timeline.room`: what the clip holds before and behind its speech, 0.16
 s, two steps of the aligner's grid, away from its first and last word; with less than 0.2 s of that, the middle
-half of the silence; played forth and back; never digital silence), and the event `pause` of the turn has its
-frames. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
+half of the silence; played forth and back; never digital silence but for the step `silence` below, decision
+0140), and the event `pause` of the turn has its
+frames. A place is `loud` unless every 20 ms step of what `room` plays there (`timeline.played`, the room or the
+middle half) is 20 dB under the clip's loud steps (its 90th percentile; `records.quiet_fill`): the turn makes no
+pause in a loud place but draws its numbers as if it did, so a pause is never a loop of the clip's own sound and
+no later draw moves. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
 of their own (`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word
 times and the corpus's punctuation; `floor` keeps a turn's longest such pause). `real` gives such a turn the clip's
 `pause` as `natural`, at the clip's speed, and `compose` writes its frames, cut to the speech (behind an answer
@@ -599,14 +603,16 @@ the range of its table (`[processed]`, `[real]`):
 |---|---|---|
 | `voice` | pitch and vocal tract (formants), each without the other and without a change of duration: phase vocoder, resampling, cepstral envelope | -2 to +2 semitones, 0.92 to 1.08 (synthetic voices only) |
 | `level` | the speech (frames within 30 dB of the loudest) at a drawn level; peaks above full scale clip | -35 to -10 dBFS, in every chain |
-| `silence` | digital silence outside the user's speech (0.1 s around it stay) | - |
+| `silence` | digital silence outside the user's speech and inside a quiet pause of a user turn (decision 0140: `user_side.quiet_pauses`, in the channel before the chain: the loudest 20 ms step of what would be silenced, the pause less its margins, a tenth of the turn's loud steps or less); 0.1 s around the speech stay, a pause's counted from behind the frame in which the speech before it ends, as behind a turn's `end_f`; so a pause of three frames (0.24 s) or less stays whole; a record with a pause that holds a sound between its margins has no step `silence` (`quiet_pauses` gives None, `process` leaves the step out, as `voice` of an echoed channel), since zeros behind its turns' ends and none in that pause would mark an end | - |
 | `tone` | a room tone more (`timeline.room_tone`) | -75 to -55 dBFS |
 | `gate` | what a noise suppressor leaves: a spectral gate on the noise floor of every frequency | at most 12 to 30 dB down |
 | `band` | band limit without a shift in time | telephone 300 to 3,400 Hz, 4, 7 or 8 kHz |
 | `opus` | a round trip through Opus (ffmpeg, libopus, `voip`) | 12 to 32 kbit/s |
 
-`augment.process(wave, spans, seed, table)` draws the chain (`draw`) and applies it (`apply`); the chain is kept as
-JSON in `meta.gen["user_side"]`, and a processed record names its source run in `meta.gen["source"]`.
+`augment.process(wave, spans, seed, table, echoed, pauses)` draws the chain (`draw`) and applies it (`apply`;
+`spans` of `user_side.spans`, the turns whole, `pauses` of `user_side.quiet_pauses`, read by `silence` alone, None
+for no `silence`); the chain is kept as JSON in `meta.gen["user_side"]`, and a processed record names its source run
+in `meta.gen["source"]`.
 `meta.noise_dbfs` stays the level of the tone as composed. `augment.speed` changes the length of a clip: it is
 applied to a recorded clip before its timeline is composed (`[real]`: 30% of the clips, 0.9 to 1.1), never to a
 record; its rates stand first in the chain.

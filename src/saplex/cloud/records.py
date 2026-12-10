@@ -24,8 +24,8 @@ from saplex.datagen.manifest import Entry
 from saplex.datagen.quality import check_record, check_set, late
 from saplex.datagen.schema import DialogueMeta, Utterance
 from saplex.datagen.streams import Rejection, build_stream
-from saplex.datagen.timeline import RATE, SAMPLES, Turn, compose
-from saplex.datagen.user_side import boundaries, dotted
+from saplex.datagen.timeline import RATE, SAMPLES, Turn, compose, played
+from saplex.datagen.user_side import boundaries, dotted, loudness
 from saplex.datagen.voices import split
 
 RIGHTS = "synthetic-ja-v0"  # the row of configs/rights.jsonl for speech and text that the confirmed models made
@@ -115,6 +115,16 @@ def tighten(pcm, words, cuts) -> tuple[np.ndarray, list]:
     return np.concatenate([*pieces, pcm[at:]]), moved
 
 
+def quiet_fill(pcm, words, at) -> bool:
+    """Whether a thinking pause behind the word `at` of `words` (the aligner's, (word, start, end) in s) of the
+    clip `pcm` is filled with quiet: every step of 20 ms (`loudness`) of what `room` plays there (`played`) is a
+    tenth (20 dB) of the clip's loud steps (90th percentile) or less; else it would loop the clip's own sound."""
+    speech, silence = (words[0][1], words[-1][2]), (words[at][2], words[at + 1][1])
+    fill = played(pcm, *((round(a * RATE), round(b * RATE)) for a, b in (speech, silence)))[0]
+    steps = loudness(np.concatenate([fill, fill[::-1]]), RATE)  # forth and back: every sample in a whole step
+    return bool(len(steps)) and float(steps.max()) <= float(np.percentile(loudness(pcm, RATE), 90)) / 10
+
+
 def turns(rows, found, heard, seen, read, spec, gap=0) -> list[Turn]:
     """The turns of the dialogue `rows` (user and agent in turn) up to the first exchange that cannot be used. If
     the agent alone speaks in `rows`, a user's turn of SILENT s without a sound stands before every sentence, and
@@ -126,7 +136,8 @@ def turns(rows, found, heard, seen, read, spec, gap=0) -> list[Turn]:
     `fits` as its row says (`voice_bank.lines`). A user's
     turn that does not speak over a reply has as `cut` the silences behind the words where a thinking pause may go
     (`saplex.datagen.user_side.boundaries`, by the words and the punctuation of its `display`), the longest first,
-    if it has any; `chosen` is the place of `cut` behind the first word that a "…" of its `display` follows
+    if it has any, and as `loud` those of them where a pause would loop the clip's own sound (`quiet_fill`);
+    `chosen` is the place of `cut` behind the first word that a "…" of its `display` follows
     (`saplex.datagen.user_side.dotted`: where its writer asked for a pause), None if no such word has one. With
     `gap` (`agent_gap_f` of the table, `agent_gap`), a reply has no silence between two words and no gap G in its
     stream above `gap` frames where its clip has the silence to cut (`overlong`, `tighten`, then timed again).
@@ -153,6 +164,7 @@ def turns(rows, found, heard, seen, read, spec, gap=0) -> list[Turn]:
             places = [] if over else boundaries(words, row["display"])
             one.cut = [(words[at][2], words[at + 1][1]) for at in places] or None  # behind a filler or a particle
             one.chosen = next((places.index(at) for at in dotted(words, row["display"]) if at in places), None)
+            one.loud = tuple(k for k, at in enumerate(places) if not quiet_fill(pcm, words, at))
         if row["role"] == "agent":
             one.stream, one.onsets, one.heard = stream, timing.onset_s, row.get("heard")
             one.fits = row.get("fits", False)
