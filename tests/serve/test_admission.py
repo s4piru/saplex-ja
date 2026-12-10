@@ -22,7 +22,7 @@ from test_relay import ORIGIN, Browser, told
 
 from saplex.serve import admission as admission_module
 from saplex.serve import ledger as ledger_module
-from saplex.serve.admission import Admission
+from saplex.serve.admission import CHOOSE_S, HEAD_WAIT_S, PRESS_S, TICKET_S, Admission
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.protocol import pack_control
@@ -34,8 +34,9 @@ KEY, SALT = b"a made-up key for the tickets", b"a made-up salt"
 ADDRESS = "203.0.113.7"
 LEASE_S = 420.0  # the seconds of a lease in these tests: a cold start of 300 s, the ticket and the session
 RESERVED = 21  # cost(LEASE_S)
-EXPIRY = int(T0.timestamp()) + 60  # of a ticket made at T0
+EXPIRY = int(T0.timestamp()) + TICKET_S  # of a ticket made at T0, 100 s later
 GOOD = {"key": "key-1", "bot": "human"}  # the body of a POST that is admitted
+BUILDING = {"building": True}  # in an answer while the engine builds its head
 
 
 def cost(seconds):
@@ -67,6 +68,7 @@ class Desk:
             is_open=self.is_open,
             warm=self.warm,
             building=lambda: self.building,
+            start_s=128,
             now=lambda: self.time,
         )
 
@@ -102,7 +104,9 @@ class Desk:
             sent.append(event)
 
         headers = [(b"host", b"api.example")] + ([(b"origin", origin.encode())] if origin is not None else [])
-        scope = {"type": "http", "method": method, "path": path, "headers": headers, "client": (address, 50000)}
+        path, _, query = path.partition("?")  # as a server passes them on
+        scope = {"type": "http", "method": method, "path": path, "query_string": query.encode(), "headers": headers}
+        scope["client"] = (address, 50000)
         await self.app(scope, receive, send)
         start, end = sent
         assert start["type"] == "http.response.start" and end["type"] == "http.response.body"
@@ -172,13 +176,14 @@ def test_a_visitor_is_admitted_waits_for_the_engine_talks_and_is_billed(desk, ca
     lease_id = session["id"]
 
     # The slot is free: the visitor holds it at once, and the engine has been asked to start.
-    assert (status, session) == (202, {"id": lease_id, "state": "starting"})
+    # The page has the estimate of the start of the engine, from the claim of the slot.
+    assert (status, session) == (202, {"id": lease_id, "state": "starting", "estimate": 128})
     assert desk.warmed == [(lease_id, "reserved")] and desk.asked == [T0, "human"]
     assert slot(desk.ledger) == (lease_id, 1) and books(desk.ledger) == {DAY: (RESERVED, 0), MONTH: (RESERVED, 0)}
     desk.wait(2)
-    assert desk.get(session) == (200, {"id": lease_id, "state": "starting"}) and len(desk.warmed) == 2
+    assert desk.get(session) == (200, {"id": lease_id, "state": "starting", "estimate": 126}) and len(desk.warmed) == 2
 
-    # The engine is ready: the next GET carries a ticket, which binds the lease, its epoch and 60 s from now.
+    # The engine is ready: the next GET carries a ticket, which binds the lease, its epoch and 100 s from now.
     desk.ready = True
     desk.wait(2)
     ticket = sign(lease_id, 1, EXPIRY + 4)
@@ -263,7 +268,7 @@ def test_the_engine_is_asked_to_start_only_for_a_lease_whose_claim_of_the_slot_i
     assert desk.warmed == [(first["id"], "reserved")]  # nobody asked for the visitor who waits
 
     desk.wait(2)
-    assert desk.get(second) == (200, {"id": second["id"], "state": "queued", "position": 1})
+    assert desk.get(second) == (200, {"id": second["id"], "state": "queued", "position": 1, "estimate": 60})
     assert desk.delete(first) == (200, {"id": first["id"], "state": "ended"})
     assert desk.warmed == [(first["id"], "reserved")]
 
@@ -314,43 +319,168 @@ def test_no_ticket_is_redeemed_for_a_lease_that_does_not_hold_the_slot_in_the_st
 
 
 def test_visitors_wait_in_a_queue_that_moves_when_its_first_asks(desk):
+    # The estimate of a place in the queue is a session of 60 s for everyone before it.
     first, second, third = desk.arrive(1, 2, 3)
-    assert first == {"id": first["id"], "state": "starting"}
-    assert second == {"id": second["id"], "state": "queued", "position": 1}
-    assert third == {"id": third["id"], "state": "queued", "position": 2}
+    assert first == {"id": first["id"], "state": "starting", "estimate": 128}
+    assert second == {"id": second["id"], "state": "queued", "position": 1, "estimate": 60}
+    assert third == {"id": third["id"], "state": "queued", "position": 2, "estimate": 120}
 
     desk.wait(2)
     desk.delete(first)
-    assert desk.get(third) == (200, {"id": third["id"], "state": "queued", "position": 2})  # not its turn
-    assert desk.get(second) == (200, {"id": second["id"], "state": "starting"})
-    assert desk.get(third) == (200, {"id": third["id"], "state": "queued", "position": 1})
+    assert desk.get(third) == (200, {"id": third["id"], "state": "queued", "position": 2, "estimate": 120})
+    assert desk.get(second) == (200, {"id": second["id"], "state": "starting", "estimate": 128})
+    assert desk.get(third) == (200, {"id": third["id"], "state": "queued", "position": 1, "estimate": 60})
 
     # A visitor who does not ask for 30 s has left.
     desk.wait(30)
     assert desk.get(third) == (200, {"id": third["id"], "state": "ended"})
-    assert desk.get(second) == (200, {"id": second["id"], "state": "starting"})
+    assert desk.get(second) == (200, {"id": second["id"], "state": "starting", "estimate": 98})
+    desk.wait(100)
+    assert desk.get(second) == (200, {"id": second["id"], "state": "starting", "estimate": 0})  # slower than measured
 
 
-def test_while_the_engine_builds_its_head_the_answer_of_a_session_that_waits_or_is_ready_says_so(desk):
+def test_while_the_engine_builds_its_head_the_answer_of_a_session_that_waits_says_so(desk):
     desk.building = True
     first, second = desk.arrive(1, 2)
-    assert first == {"id": first["id"], "state": "starting", "building": True}
-    assert second == {"id": second["id"], "state": "queued", "position": 1, "building": True}
-    ticket = desk.ticket(first)
-    assert desk.get(first) == (200, {"id": first["id"], "state": "ready", "ticket": ticket, "building": True})
-    desk.building = False  # built: the answers are as ever, and the page offers the head again
-    assert desk.get(second) == (200, {"id": second["id"], "state": "queued", "position": 1})
-    assert desk.get(first) == (200, {"id": first["id"], "state": "ready", "ticket": ticket})
+    assert first == {"id": first["id"], "state": "starting", "estimate": 128, "building": True}
+    assert second == {"id": second["id"], "state": "queued", "position": 1, "estimate": 60, "building": True}
+    desk.building = False  # built: the answers are as ever
+    assert desk.get(second) == (200, {"id": second["id"], "state": "queued", "position": 1, "estimate": 60})
     desk.building = True
     desk.delete(second)
     assert desk.get(second) == (200, {"id": second["id"], "state": "ended"})  # over: nothing of the head
+
+
+def window(desk, session, path=""):
+    """Let the engine be ready 2 s from now with its head not built, and return the answer of a GET then (with
+    `path` after the id of the session)."""
+    desk.ready = desk.building = True
+    desk.wait(2)
+    return desk.call("GET", f"/api/session/{session['id']}{path}")[1]
+
+
+def answer(desk, session, path=""):
+    """The answer of a GET of the session now, without its ticket."""
+    status, got = desk.call("GET", f"/api/session/{session['id']}{path}")
+    assert status == 200 and got.pop("ticket", "") is not None
+    return got
+
+
+def test_a_visitor_who_waits_for_the_head_starts_with_it_once_it_is_built(store):
+    desk = Desk(store, visitor_sessions=1)
+    session = desk.visitor(1)
+    lease_id = session["id"]
+    ready = window(desk, session)
+
+    # The engine is ready and its head is not: the slot is held for the visitor, who has 20 s to choose.
+    ticket = sign(lease_id, 1, EXPIRY + 2)
+    assert ready == {"id": lease_id, "state": "ready", "ticket": ticket, "phase": "choose", "left": 20, **BUILDING}
+    desk.wait(5)
+    # The visitor waits: at most 60 s, with the estimate of the head from the ready engine (34.5 s).
+    waits = {"id": lease_id, "state": "ready", "phase": "wait", **BUILDING}
+    assert answer(desk, session, "?wait") == {**waits, "left": 60, "estimate": 30}
+    desk.wait(25.5)
+    assert answer(desk, session) == {**waits, "left": 35, "estimate": 4}  # the page asks on as before
+    desk.wait(5)
+    assert answer(desk, session, "?wait") == {**waits, "left": 30, "estimate": 0}  # slower than the estimate
+
+    # Built: 15 s to press start, with the head.
+    desk.building = False
+    desk.wait(1)
+    assert answer(desk, session) == {"id": lease_id, "state": "ready", "phase": "press", "left": 15}
+    desk.wait(14.5)
+    ticket = desk.call("GET", f"/api/session/{lease_id}")[1]["ticket"]
+    assert desk.app.redeem(ticket) == Grant(lease_id, 1, 60.0)
+    desk.app.expire(desk.time + timedelta(seconds=60))  # no countdown runs in a conversation
+    assert desk.get(session) == (200, {"id": lease_id, "state": "active"})
+    desk.app.ended(lease_id, "end", 60.0)
+    assert desk.post("key-2", address="198.51.100.1") == (403, {"reason": "quota"})  # a session of its visitor
+
+
+def test_a_visitor_who_starts_without_the_head_stops_its_countdown(desk):
+    session = desk.visitor(1)
+    ticket = window(desk, session)["ticket"]
+    desk.wait(3)
+
+    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 60.0)  # the relay runs it with the head off
+    desk.app.expire(desk.time + timedelta(seconds=CHOOSE_S))
+    assert desk.get(session) == (200, {"id": session["id"], "state": "active"})
+
+
+def released(desk, session, until, billed):
+    """Check that the slot of `session` is held until `until` and then released by `expire` alone, as the sweep of
+    the gateway calls it: the lease is billed `billed`, and it is no session of its visitor."""
+    desk.app.expire(until - timedelta(microseconds=1))
+    assert slot(desk.ledger) == (session["id"], 1)
+    desk.app.expire(until)
+    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, billed), MONTH: (0, billed)}
+    desk.time = until
+    assert desk.get(session) == (200, {"id": session["id"], "state": "ended"})
+    assert desk.post("key-2", address="198.51.100.1")[0] == 202  # the visitor may come again
+
+
+@pytest.mark.parametrize(("phase", "held"), [("choose", 22), ("press", 22), ("late", 77)])
+def test_a_countdown_that_runs_out_releases_the_slot_whether_or_not_the_page_asks(store, phase, held):
+    desk = Desk(store, visitor_sessions=1)
+    session = desk.visitor(1)
+    ticket = window(desk, session, "" if phase == "choose" else "?wait")  # from 2 s after the claim
+    if phase == "press":
+        desk.building = False
+        desk.wait(5)
+        assert answer(desk, session)["phase"] == "press"
+    if phase == "late":
+        desk.wait(HEAD_WAIT_S)
+        late = {"id": session["id"], "state": "ready", "phase": "late", "left": 15, **BUILDING}
+        assert answer(desk, session) == late  # the page offers to start without the head
+
+    released(desk, session, T0 + timedelta(seconds=held), cost(held))
+    assert desk.app.redeem(ticket["ticket"]) is None
+
+
+@pytest.mark.parametrize(
+    ("phase", "billed"),
+    # Without a countdown as before: nothing in the queue, the whole reservation while the engine starts.
+    [("queued", 0), ("starting", RESERVED), ("choose", cost(12)), ("wait", cost(12)), ("press", cost(12))]
+    + [("late", cost(67))],
+)
+def test_a_closed_tab_gives_up_its_place_or_the_slot_at_once(store, phase, billed):
+    desk = Desk(store, visitor_sessions=1)
+    holder = desk.visitor(0) if phase == "queued" else None
+    session = desk.visitor(1)
+    if phase not in ("queued", "starting"):
+        window(desk, session, "" if phase == "choose" else "?wait")
+    if phase == "press":
+        desk.building = False
+    desk.wait(10 if phase != "late" else HEAD_WAIT_S + 5)
+    now = answer(desk, session)
+    assert now.get("phase", now["state"]) == phase
+
+    assert desk.delete(session) == (200, {"id": session["id"], "state": "ended"})
+    reserved = RESERVED if holder else 0  # the lease of the other visitor
+    assert books(desk.ledger) == {DAY: (reserved, billed), MONTH: (reserved, billed)}
+    counted = phase == "starting"  # a cold start cannot be taken back: that one is a session of its visitor
+    assert desk.post("key-2", address="198.51.100.1")[0] == (403 if counted else 202)
+
+
+def test_after_the_longest_wait_for_the_head_the_ticket_is_good_and_the_session_has_its_60_s(store):
+    desk = Desk(store, lease_seconds=300 + TICKET_S + 60)  # as a deployment: a cold start of 300 s at most
+    session = desk.visitor(1)
+    desk.wait(298)
+    first = window(desk, session)["ticket"]  # the engine took all of its 300 s
+    desk.wait(CHOOSE_S - 0.1)
+    answer(desk, session, "?wait")
+    desk.wait(HEAD_WAIT_S)
+    assert answer(desk, session)["phase"] == "late"
+    desk.wait(PRESS_S - 0.2)
+
+    assert desk.app.redeem(first) == Grant(session["id"], 1, 60.0)  # the ticket of the first answer, 94.7 s old
 
 
 def test_a_post_with_the_same_key_gives_the_same_session(desk):
     session = desk.post("key-1")[1]
     desk.wait(1)
 
-    assert desk.post("key-1") == (202, session) and desk.leases() == 1
+    assert desk.post("key-1") == (202, {**session, "estimate": 127}) and desk.leases() == 1
     assert books(desk.ledger) == {DAY: (RESERVED, 0), MONTH: (RESERVED, 0)}
 
 
@@ -377,7 +507,7 @@ def test_a_post_is_admitted_at_the_time_at_which_its_body_has_come(desk):
     between = []
     status, slow = desk.post("key-3", address="198.51.100.3", hold=overtaken)
     assert [(status, session.get("position")) for status, session in between] == [(202, 1)]
-    assert (status, slow) == (202, {"id": slow["id"], "state": "queued", "position": 2})
+    assert (status, slow) == (202, {"id": slow["id"], "state": "queued", "position": 2, "estimate": 120})
     created = desk.witness.execute("SELECT created_at FROM lease WHERE id = ?", (slow["id"],)).fetchone()
     assert created == ("2026-12-03T12:00:40.500000+00:00",)
 
@@ -460,7 +590,7 @@ def test_books_that_do_not_agree_close_admission(desk):
     desk.ledger.db.commit()
 
     assert desk.post("key-2") == (403, {"reason": "mismatch"})
-    assert desk.get(session) == (200, {"id": session["id"], "state": "starting"})
+    assert desk.get(session) == (200, {"id": session["id"], "state": "starting", "estimate": 128})
 
 
 def test_the_first_check_that_fails_answers(store):
@@ -534,6 +664,7 @@ def test_a_body_may_have_4096_bytes_and_come_in_pieces(desk):
 def test_the_answer_to_a_post_names_the_limits_in_force_for_the_texts_of_the_page(store):
     desk = Desk(store, visitor_sessions=1)
     limits = {"session_s": admission_module.SESSION_S, "silence_s": SILENCE_S, "visitor_sessions": 1}
+    limits |= {"head_s": 34.5, "head_wait_s": 60}  # for the owner's line of the head (spec 07, "While the head ...")
     status, session = desk.post()
     assert status == 202 and desk.limits == limits  # with the session
     assert desk.post("key-2") == (403, {"reason": "quota"}) and desk.limits == limits  # with a refusal of the ledger
@@ -547,10 +678,11 @@ def test_the_answer_to_a_post_names_the_limits_in_force_for_the_texts_of_the_pag
 
 
 def test_the_page_has_the_defaults_of_the_server_for_the_limits_that_its_texts_name():
-    line = r"^const limits = \{ session_s: (\d+), silence_s: (\d+), visitor_sessions: (\d+) \};$"
-    (defaults,) = re.findall(line, PAGE.read_text(encoding="utf-8"), re.MULTILINE)
+    numbers = r"session_s: (\d+), silence_s: (\d+), visitor_sessions: (\d+), head_s: ([\d.]+), head_wait_s: (\d+)"
+    (defaults,) = re.findall(rf"^const limits = \{{ {numbers} \}};$", PAGE.read_text(encoding="utf-8"), re.MULTILINE)
     sessions = Limits(day_cents=0, lease_seconds=0).visitor_sessions  # what a deployment that names none has
-    assert [float(number) for number in defaults] == [admission_module.SESSION_S, SILENCE_S, sessions]
+    head = [admission_module.HEAD_S, HEAD_WAIT_S]  # the owner's line of the head: about 30 s, at most 1 minute
+    assert [float(number) for number in defaults] == [admission_module.SESSION_S, SILENCE_S, sessions, *head]
 
 
 def test_what_is_no_session_and_no_route_is_unknown(desk):
@@ -625,13 +757,13 @@ def test_delete_leaves_a_conversation_that_runs(desk):
     assert slot(desk.ledger) == (session["id"], 1) and desk.ledger.slot_epoch() == grant.epoch
 
 
-def test_a_ticket_is_good_for_60_s(desk):
+def test_a_ticket_is_good_for_100_s(desk):
     session = desk.visitor(1)
     desk.wait(0.75)
-    ticket = desk.ticket(session)  # made 2.75 s after T0: it expires 60 s after the second in which it was made
+    ticket = desk.ticket(session)  # made 2.75 s after T0: it expires 100 s after the second in which it was made
     assert ticket == sign(session["id"], 1, EXPIRY + 2)
 
-    desk.wait(59.25)
+    desk.wait(99.25)
     assert desk.app.redeem(ticket) is None and desk.get(session)[1]["state"] == "ready"
     desk.wait(-0.001)
     assert desk.app.redeem(ticket) == Grant(session["id"], 1, 60.0)

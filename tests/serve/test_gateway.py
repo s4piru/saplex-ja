@@ -32,7 +32,7 @@ from test_worker import Talker, Worker
 
 from saplex import locks
 from saplex.serve import gateway
-from saplex.serve.admission import SESSION_S
+from saplex.serve.admission import SESSION_S, TICKET_S
 from saplex.serve.engines.base import StepOut
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.ledger import Ledger, Limits
@@ -65,7 +65,7 @@ ENV = {
 }
 PRICE = Fraction(1, 6000)  # USD per second: a cent a minute
 COLD_S = 180.0
-RESERVED = 9  # a cent for each of the 300 s of a lease and the 200 s after it, a minute begun counts
+RESERVED = 9  # a cent for each of the 340 s of a lease and the 200 s after it, a minute begun counts
 DAY = 60  # cents: an hour of the worker
 
 
@@ -123,7 +123,9 @@ class Stack:
         if headers is None:
             headers = [(b"x-forwarded-for", address.encode())]
         headers = headers + ([(b"origin", origin.encode())] if origin is not None else [])
-        scope = {"type": "http", "method": method, "path": path, "headers": headers, "client": ("10.0.0.1", 4000)}
+        path, _, query = path.partition("?")  # as a server passes them on
+        scope = {"type": "http", "method": method, "path": path, "query_string": query.encode(), "headers": headers}
+        scope["client"] = ("10.0.0.1", 4000)
         await self.app(scope, receive, send)
         answer = json.loads(sent[1]["body"])
         self.limits = answer.pop("limits", None)
@@ -176,8 +178,8 @@ def test_a_session_has_60_s_and_20_s_of_silence_unless_the_deployment_names_othe
         return [float(number) for number in printed.stdout.split()]
 
     # The cap, the silence, the age at which the worker ends a connection, and how long the gateway stays.
-    assert limits("", "") == [60, 20, 70, 180, 90]  # the release (decision 0120)
-    assert limits("180", "45") == [180, 45, 190, 300, 210]  # `scripts/check_live.py`: the sessions of M6-08
+    assert limits("", "") == [60, 20, 70, 220, 90]  # the release (decision 0120), with a ticket of 100 s (M7-C7)
+    assert limits("180", "45") == [180, 45, 190, 340, 210]  # `scripts/check_live.py`: the sessions of M6-08
     row = f"| 4 | Session | {SESSION_S:.0f} s cap, a hard stop (`SAPLEX_SESSION_S`), {SILENCE_S:.0f} s without speech"
     assert row in SPEC_07.read_text(encoding="utf-8")  # the page states what this row says (tests/web)
 
@@ -195,7 +197,7 @@ async def test_a_visit_goes_from_the_page_through_the_gateway_to_the_worker_and_
     # The worker has no container: the visitor holds the slot, and `warm` has asked the worker to start, with the
     # proxy token and a wait of 2 s. The address of the visitor is the last one that the proxy names.
     status, session = await stack.post(address="198.51.100.9, 203.0.113.7")
-    assert (status, session) == (202, {"id": session["id"], "state": "starting"})
+    assert (status, session) == (202, {"id": session["id"], "state": "starting", "estimate": 101})  # no head
     assert stack.net.to(WORKER) == [(WORKER, TOKEN, None, 2.0)]
     assert stack.leases() == [("reserved", visitor_hash("203.0.113.7"), RESERVED, None)]
     assert stack.dialled == []  # no connection to the worker before a ticket is redeemed
@@ -534,12 +536,12 @@ def test_while_the_worker_says_that_it_builds_its_head_the_answers_of_admission_
     assert (status, first["state"], first["building"]) == (202, "ready", True)
     stack.net.worker = 503  # an answer of the proxy says nothing of the head: what the worker said last holds
     status, second = asyncio.run(stack.post("key-2", address="198.51.100.2"))
-    assert (status, second) == (202, {"id": second["id"], "state": "queued", "position": 1, "building": True})
+    queued = {"id": second["id"], "state": "queued", "position": 1, "estimate": 60}
+    assert (status, second) == (202, {**queued, "building": True})
     stack.net.worker, stack.net.body = 200, b""  # built
     status, first = asyncio.run(stack.request("GET", "/api/session/" + first["id"]))
     assert (status, first["state"], "building" in first) == (200, "ready", False)
-    status, second = asyncio.run(stack.request("GET", "/api/session/" + second["id"]))
-    assert (status, second) == (200, {"id": second["id"], "state": "queued", "position": 1})
+    assert asyncio.run(stack.request("GET", "/api/session/" + second["id"])) == (200, queued)
 
 
 def test_a_worker_with_a_head_pack_that_does_not_answer_has_not_built_its_head(monkeypatch, store):
@@ -547,10 +549,12 @@ def test_a_worker_with_a_head_pack_that_does_not_answer_has_not_built_its_head(m
     to build: admission says `building` for the whole wait, not first in the `ready` that ends it."""
     stack = Stack(monkeypatch, store, env=ENV | {"SAPLEX_HEAD": "/runs/M7-D3/made-up/model.pt"})
     status, session = asyncio.run(stack.post())  # the worker has no container: the proxy answers 503
-    assert (status, session) == (202, {"id": session["id"], "state": "starting", "building": True})
+    starting = {"id": session["id"], "state": "starting", "building": True}
+    assert (status, session) == (202, {**starting, "estimate": 128})  # the start of a worker with a head
     path = "/api/session/" + session["id"]
     stack.net.worker = TimeoutError("timed out")
-    assert stack.call("GET", path) == (200, {"id": session["id"], "state": "starting", "building": True})
+    status, session = stack.call("GET", path)
+    assert (status, session) == (200, {**starting, "estimate": session["estimate"]}) and session["estimate"] > 120
     stack.net.worker, stack.net.body = 200, BUILDING  # it listens, and builds its head behind its start
     status, session = stack.call("GET", path)
     assert (status, session["state"], session["building"]) == (200, "ready", True)
@@ -558,7 +562,42 @@ def test_a_worker_with_a_head_pack_that_does_not_answer_has_not_built_its_head(m
     status, session = stack.call("GET", path)
     assert (status, session["state"], "building" in session) == (200, "ready", False)
     stack.net.worker = 503  # it has stopped: the next start builds the head again
-    assert stack.call("GET", path) == (200, {"id": session["id"], "state": "starting", "building": True})
+    status, session = stack.call("GET", path)
+    assert (status, session["state"], session["building"]) == (200, "starting", True)
+
+
+@fake_clock
+async def test_a_visitor_who_waits_for_the_head_and_goes_is_released_by_the_sweep_of_the_countdowns(monkeypatch, store):
+    """Spec 07, "While the head is built": `?wait` reaches admission through the gateway, and the sweep of every second
+    releases the slot at the end of the countdown, whether or not the page still asks."""
+    wall = [datetime(2026, 12, 10, 12, tzinfo=timezone.utc)]
+
+    class Wall(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return wall[0]
+
+    monkeypatch.setattr(gateway, "datetime", Wall)
+    stack = Stack(monkeypatch, store, env=ENV | {"SAPLEX_HEAD": "/runs/M7-D3/made-up/model.pt"})
+    stack.net.worker, stack.net.body = 200, BUILDING  # ready, the head not built
+    status, session = await stack.post()
+    assert (status, session["state"], session["phase"], session["left"]) == (202, "ready", "choose", 20)
+    status, session = await stack.request("GET", f"/api/session/{session['id']}?wait")
+    assert (status, session["phase"], session["left"], session["estimate"]) == (200, "wait", 60, 35)
+
+    inbox = asyncio.Queue()
+    inbox.put_nowait({"type": "lifespan.startup"})
+    server = asyncio.ensure_future(stack.app({"type": "lifespan"}, inbox.get, lambda event: asyncio.sleep(0)))
+    wall[0] += timedelta(seconds=74)
+    await asyncio.sleep(1.5)
+    assert stack.leases()[0][0] == "reserved"  # 60 s to wait and 15 s to start without the head
+    wall[0] += timedelta(seconds=1)
+    await asyncio.sleep(1)
+    # Billed the 75 s held with the 200 s that follow, a cent a minute begun; no session of its visitor.
+    assert stack.leases() == [("settled", visitor_hash("203.0.113.7"), RESERVED, 5)]
+    assert stack.witness.execute("SELECT epoch FROM lease").fetchall() == [(0,)]
+    inbox.put_nowait({"type": "lifespan.shutdown"})
+    await server
 
 
 def test_a_lease_reserves_the_worst_case_and_a_day_has_an_hour_of_the_worker(stack):
@@ -570,14 +609,14 @@ def test_a_lease_reserves_the_worst_case_and_a_day_has_an_hour_of_the_worker(sta
     assert [status for status, _ in answers] == 6 * [202] + 2 * [403] and answers[-1][1] == {"reason": "budget"}
     assert [lease[2] for lease in stack.leases()] == 6 * [RESERVED]
     assert stack.books()[datetime.now(timezone.utc).strftime("%Y-%m-%d")] == (6 * RESERVED, 0)
-    assert DAY < 7 * RESERVED and RESERVED == -(-(COLD_S + 60 + 60 + 180 + 20) // 60)
+    assert DAY < 7 * RESERVED and RESERVED == -(-(COLD_S + TICKET_S + 60 + 180 + 20) // 60)
 
 
 def test_the_end_of_a_container_is_20_s_of_the_cost(monkeypatch, store):
-    # 0.1 cent a second: a lease of 300 s, 180 s of idle time and 20 s for the end are 50 cents; 10 s would give 49.
+    # 0.1 cent a second: a lease of 340 s, 180 s of idle time and 20 s for the end are 54 cents; 10 s would give 53.
     stack = Stack(monkeypatch, store, price=PRICE * 6)
     assert asyncio.run(stack.post())[0] == 202
-    assert [lease[2] for lease in stack.leases()] == [50]
+    assert [lease[2] for lease in stack.leases()] == [54]
 
 
 def test_a_ticket_is_signed_with_the_ticket_key(stack):
@@ -616,31 +655,33 @@ def limits(monkeypatch):
     return seen
 
 
-def test_the_baseline_on_its_host_reserves_19_cents_of_the_131_of_a_day(monkeypatch, store, limits):
+def test_the_baseline_on_its_host_reserves_20_cents_of_the_131_of_a_day(monkeypatch, store, limits):
     prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
     price = locks.usd_per_second(prices, "A10", 4, 16)  # 1.31 USD an hour (spec 07, "Cost model")
     stack = Stack(monkeypatch, store, price=price)
     assert asyncio.run(stack.post())[0] == 202
-    assert [lease[2] for lease in stack.leases()] == [19]  # 500 s: the lease, the idle time and the end
+    assert [lease[2] for lease in stack.leases()] == [20]  # 540 s: the lease, the idle time and the end
 
-    assert limits == [Limits(day_cents=131, lease_seconds=300.0, month_cents=10_000, visitor_sessions=2, queue=5)]
+    assert limits == [Limits(day_cents=131, lease_seconds=340.0, month_cents=10_000, visitor_sessions=2, queue=5)]
 
 
 def test_an_amount_that_is_a_whole_number_of_cents_is_not_rounded_up(monkeypatch, store, limits):
     stack = Stack(monkeypatch, store, price=Fraction(7, 2000))  # 12.60 USD an hour: 0.35 cents a second
     assert asyncio.run(stack.post())[0] == 202
-    assert [lease[2] for lease in stack.leases()] == [175]  # 500 s; as floats the product is a little above 175
+    assert [lease[2] for lease in stack.leases()] == [189]  # 540 s; as floats the product is a little above 189
     assert limits[0].day_cents == 1260
 
 
 class Sweeper:
-    """The gateway of a ledger whose `reap` is counted, as a server runs it: startup, then shutdown on demand."""
+    """The gateway of a ledger whose `reap` and of an admission whose `expire` are counted, as a server runs them:
+    startup, then shutdown on demand."""
 
     def __init__(self, fails=()):
-        self.reaped, self.fails, self.inbox, self.sent = [], list(fails), asyncio.Queue(), []
+        self.reaped, self.expired, self.fails, self.inbox, self.sent = [], [], list(fails), asyncio.Queue(), []
         self.clock = asyncio.get_running_loop().clock  # `reap` runs in a thread, which has no loop
         self.inbox.put_nowait({"type": "lifespan.startup"})
-        app = gateway.route(None, None, self.reap, b"x-forwarded-for")
+        sweeps = {gateway.SWEEP_S: self.reap, gateway.EXPIRE_S: lambda: self.expired.append(self.clock.now)}
+        app = gateway.route(None, None, sweeps, b"x-forwarded-for")
         self.app = asyncio.ensure_future(app({"type": "lifespan"}, self.inbox.get, self.send))
 
     def reap(self):
@@ -653,16 +694,19 @@ class Sweeper:
 
 
 @fake_clock
-async def test_the_ledger_is_swept_once_a_minute_while_the_server_runs(caplog):
+async def test_the_ledger_is_swept_once_a_minute_and_the_countdowns_every_second_while_the_server_runs(caplog):
     sweeper = Sweeper(fails=[False, True, False])
     await asyncio.sleep(200)
     assert sweeper.sent == ["lifespan.startup.complete"] and sweeper.reaped == [60.0, 120.0, 180.0]
-    assert [record.getMessage() for record in caplog.records] == ["the sweep of the ledger failed"]  # and goes on
+    assert sweeper.expired == [float(second) for second in range(1, 200)]
+    assert [record.getMessage() for record in caplog.records] == ["a sweep failed"]  # and goes on
 
     sweeper.inbox.put_nowait({"type": "lifespan.shutdown"})
     await sweeper.app
+    expired = len(sweeper.expired)
     await asyncio.sleep(200)
     assert sweeper.sent == ["lifespan.startup.complete", "lifespan.shutdown.complete"] and len(sweeper.reaped) == 3
+    assert len(sweeper.expired) == expired
 
 
 @fake_clock

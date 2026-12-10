@@ -109,9 +109,20 @@ async function visit(t, answers, microphone, app = SITE, search = "", texts = {}
   world.told = marked(PAGE, "mic");
   world.buttons = marked(PAGE, "leave");
   world.fills = marked(PAGE, "fill"); // where a text names a number
+  // The paragraphs and buttons of the choice of the head by phase (one with an id is the element that `$` gives),
+  // and the paragraphs of the estimate of a wait.
+  world.phases = [...PAGE.matchAll(/<(\w+)[^>]*?(?: id="([^"]+)")? data-phase="([^"]+)"/g)].map(([, tag, id, phase]) =>
+    Object.assign(id ? world.$(id) : element({}), { tag, id, dataset: { phase } }),
+  );
+  world.$("window").querySelectorAll = () => world.phases;
+  world.estimates = [...PAGE.matchAll(/<p data-estimate hidden>/g)].map(() => {
+    const span = element({});
+    return element({}, { hidden: true, span, querySelector: () => span });
+  });
   const lists = {
     meter: world.meters,
     "[data-fill]": world.fills,
+    "[data-estimate]": world.estimates,
     "[data-state]": world.sections,
     "[data-mic]": world.told,
     "[data-leave]": world.buttons,
@@ -245,6 +256,20 @@ function shown(world) {
   return [section.dataset.state, ...section.reasons.filter((p) => !p.hidden).map((p) => p.dataset.reason)];
 }
 
+/** What the page shows of the choice of the head: null, or the phase of the paragraph that shows, the buttons that
+ * show (a minus before one that is disabled), and the countdown if it shows. */
+function choice(world) {
+  const { $ } = world;
+  if ($("choice").hidden || $("window").hidden) return null;
+  const shows = world.phases.filter((element) => !element.hidden);
+  const buttons = shows.filter(({ tag }) => tag === "button").map(({ id, disabled }) => (disabled ? `-${id}` : id));
+  const lines = shows.filter(({ tag }) => tag === "p").map(({ dataset }) => dataset.phase);
+  return [...lines, ...buttons, ...($("countdown").hidden ? [] : [`${$("left").textContent} s`])];
+}
+
+/** The estimates of a wait that the queue and the start show: whether each is hidden, and its seconds. */
+const estimates = (world) => world.estimates.map(({ hidden, span }) => [hidden, span.textContent]);
+
 /** What the microphone check tells the visitor. */
 const told = (world) => world.told.filter((p) => !p.hidden).map((p) => p.dataset.mic);
 
@@ -375,15 +400,18 @@ test("where the server offers the head, the visitor chooses it before the conver
   }
 });
 
-test("while the server builds its head, the switch is off and disabled with its line, until it has built it", async (t) => {
+const BUILDS = { id: "s2", building: true }; // a session while the server builds its head
+const WAITS = { ...BUILDS, state: "ready", ticket: "T", phase: "wait", left: 60, estimate: 32 };
+
+test("a visitor who wants the head while it is built waits for it and starts with it once it is", async (t) => {
   const waits = timers(t);
   const world = await visit(
     t,
     [
-      { id: "s2", state: "queued", position: 1, building: true },
-      { id: "s2", state: "starting", building: true },
-      { id: "s2", state: "starting" }, // built while the visitor waits: the switch is back as the visitor left it
-      { id: "s2", state: "ready", ticket: "T" },
+      { ...BUILDS, state: "starting", estimate: 128 },
+      { ...BUILDS, state: "starting", estimate: 126 }, // to the GET of the button
+      WAITS,
+      { id: "s2", state: "ready", ticket: "T2", phase: "press", left: 15 },
     ],
     undefined,
     HEADED,
@@ -392,46 +420,109 @@ test("while the server builds its head, the switch is off and disabled with its 
   $("head").checked = true;
   const started = start(world);
   await settle();
-  assert.deepEqual([shown(world), world.choiceIn, $("choice").hidden], [["queued"], "queued", false]);
-  const off = [$("head").checked, $("head").disabled, $("building").hidden];
-  assert.deepEqual(off, [false, true, false]);
-  waits[0][1]();
+  // While the engine starts: its estimate, the owner's line and the two buttons, and no countdown (no extra GPU).
+  assert.deepEqual([shown(world), world.choiceIn, choice(world)], [["starting"], "starting", ["choose", "wait", "without"]]);
+  assert.deepEqual(estimates(world), [[false, 128], [false, 128]]);
+  $("wait").onclick();
   await settle();
-  assert.deepEqual([shown(world), world.choiceIn], [["starting"], "starting"]);
-  assert.deepEqual([$("head").checked, $("head").disabled, $("building").hidden], off);
-  waits[1][1]();
+  assert.deepEqual([world.requests.at(-1), choice(world)], [["GET", `${API}/s2?wait`, undefined], ["choose", "-wait", "without"]]);
+  waits.at(-1)[1](); // every request from now on says that the visitor waits
   await settle();
-  assert.deepEqual([$("head").checked, $("head").disabled, $("building").hidden], [true, false, true]);
-  $("head").checked = false; // the visitor may still change it
-  $("head").checked = true;
-  waits[2][1]();
+  // The engine is ready, its head is not: the estimate of the head and the most to wait, as the server says them.
+  assert.deepEqual([shown(world), world.choiceIn, choice(world)], [["ready"], "ready", ["wait", "-with", "without"]]);
+  assert.deepEqual([$("head-estimate").textContent, $("head-left").textContent], [32, 60]);
+  waits.at(-1)[1]();
+  await settle();
+  assert.deepEqual(choice(world), ["press", "with", "without", "15 s"]);
+  $("with").onclick();
   await started;
+  assert.deepEqual(world.requests.map(([method, url]) => `${method} ${url.slice(API.length)}`), [
+    ...["POST ", "GET /s2?wait", "GET /s2?wait", "GET /s2?wait"],
+  ]);
   const socket = open(world, READY);
-  assert.deepEqual([socket.sent, $("head").disabled, $("building").hidden], [[hello("T", true)], true, true]);
+  assert.deepEqual([socket.sent, $("head").disabled, choice(world)], [[hello("T2", true)], true, null]);
 });
 
-test("a conversation that begins while the server builds its head runs without it, and the page says so", async (t) => {
-  // Admission said so: the page sends no head. The relay says so in `ready` (a race): the page shows the line.
-  for (const [answer, ready] of [
-    [{ id: "s3", state: "ready", ticket: "T", building: true }, { ...READY, building: true }],
-    [{ id: "s3", state: "ready", ticket: "T" }, { ...READY, building: true }],
-  ]) {
-    const world = await visit(t, [answer], undefined, HEAD_ON);
-    const { $ } = world;
-    await start(world);
-    const socket = open(world, ready);
-    assert.deepEqual([shown(world), world.choiceIn, $("choice").hidden], [["conversation"], "conversation", false]);
-    assert.deepEqual([$("head").checked, $("head").disabled, $("building").hidden], [false, true, false]);
-    assert.deepEqual(socket.sent, [hello("T", !answer.building)]);
-    world.mic(2000);
-    assert.deepEqual(packets(socket), [[1, 0, 0]]); // the conversation runs
+test("a visitor whose 60 s for the head run out has 15 s to start without it, and one who does not wait starts at once", async (t) => {
+  const waits = timers(t);
+  const choosing = { ...BUILDS, state: "ready", ticket: "T", phase: "choose", left: 20 };
+  const late = { ...BUILDS, state: "ready", ticket: "T3", phase: "late", left: 15 };
+  let world = await visit(t, [choosing, WAITS, late], undefined, HEADED);
+  world.$("head").checked = true;
+  let started = start(world);
+  await settle();
+  assert.deepEqual([shown(world), choice(world)], [["ready"], ["choose", "wait", "without", "20 s"]]);
+  world.$("wait").onclick();
+  await settle();
+  waits.at(-1)[1]();
+  await settle();
+  assert.deepEqual(choice(world), ["late", "without", "15 s"]);
+  world.$("without").onclick();
+  await started;
+  assert.deepEqual([open(world, READY).sent, world.$("head").checked], [[hello("T3", false)], false]);
+
+  world = await visit(t, [choosing], undefined, HEADED);
+  world.$("head").checked = true;
+  started = start(world);
+  await settle();
+  world.$("without").onclick(); // the switch goes off: the visitor starts as one who never wanted the head
+  await started;
+  assert.deepEqual([open(world, READY).sent, world.$("head").checked, world.requests.length], [[hello("T", false)], false, 1]);
+});
+
+test("a countdown that runs out ends the wait as expired, with the owner's contact, from every phase", async (t) => {
+  for (const phase of ["choose", "wait", "press", "late"]) {
+    const waits = timers(t);
+    const world = await visit(t, [{ ...BUILDS, state: "ready", ticket: "T", phase, left: 1 }, { id: "s2", state: "ended" }], undefined, HEADED);
+    world.$("head").checked = true;
+    const started = start(world);
+    await settle();
+    waits.at(-1)[1]();
+    await started;
+    assert.deepEqual([shown(world), contact(world), world.sockets], [["ended", "expired"], CONTACT, []], phase);
   }
-  // A page that offers no head shows none of it, whatever the server says.
-  const world = await visit(t, [{ id: "s3", state: "ready", ticket: "T", building: true }]);
+});
+
+test("a visitor who closes the tab while the head is built gives the slot up at once, in every phase", async (t) => {
+  for (const phase of ["choose", "wait", "press", "late"]) {
+    timers(t);
+    const world = await visit(t, [{ ...BUILDS, state: "ready", ticket: "T", phase, left: 9 }, {}], undefined, HEADED);
+    world.$("head").checked = true;
+    start(world);
+    await settle();
+    world.listeners.pagehide();
+    assert.deepEqual([world.requests.at(-1), world.kept.at(-1)], [["DELETE", `${API}/s2`, undefined], true], phase);
+    assert.deepEqual([shown(world), world.sockets], [["ended", "cancelled"], []]);
+  }
+});
+
+test("a page that offers no head shows nothing of its choice and connects at once, whatever the server says", async (t) => {
+  const waits = timers(t);
+  const world = await visit(t, [{ ...BUILDS, state: "starting", estimate: 128 }, { ...BUILDS, state: "ready", ticket: "T", phase: "choose", left: 20 }]);
+  const started = start(world);
+  await settle();
+  assert.deepEqual([shown(world), choice(world), estimates(world)], [["starting"], null, [[false, 128], [false, 128]]]);
+  waits.at(-1)[1]();
+  await started;
+  assert.deepEqual([open(world, READY).sent, world.$("choice").hidden], [[hello("T")], true]);
+});
+
+test("a conversation that asked for the head before it was built runs without it, and the page says so", async (t) => {
+  // Admission said the head was built: the page asks for it. The relay says that it was not (a race).
+  const world = await visit(t, [{ id: "s3", state: "ready", ticket: "T" }], undefined, HEAD_ON);
+  const { $ } = world;
   await start(world);
   const socket = open(world, { ...READY, building: true });
-  assert.deepEqual([world.$("choice").hidden, socket.sent], [true, [hello("T")]]);
-  assert.deepEqual(shown(world), ["conversation"]);
+  assert.deepEqual([shown(world), world.choiceIn, $("choice").hidden], [["conversation"], "conversation", false]);
+  assert.deepEqual([$("head").checked, $("head").disabled, $("building").hidden], [false, true, false]);
+  assert.deepEqual(socket.sent, [hello("T", true)]);
+  world.mic(2000);
+  assert.deepEqual(packets(socket), [[1, 0, 0]]); // the conversation runs
+  // A page that offers no head shows none of it, whatever the server says.
+  const plain = await visit(t, [{ id: "s3", state: "ready", ticket: "T" }]);
+  await start(plain);
+  const said = open(plain, { ...READY, building: true });
+  assert.deepEqual([plain.$("choice").hidden, said.sent, shown(plain)], [true, [hello("T")], ["conversation"]]);
 });
 
 test("the switch starts as HEAD_ON says, off in the repository, and the visitor may change it", async (t) => {
@@ -894,14 +985,17 @@ test("a visitor who cancels after `hello` tells the relay and admission, and hea
 });
 
 test("the texts name the limits of the server: its defaults, then those of the answer to a POST", async (t) => {
-  const named = { session_s: 90, silence_s: 45, visitor_sessions: 3 };
+  const named = { session_s: 90, silence_s: 45, visitor_sessions: 3, head_s: 52, head_wait_s: 120 };
   const world = await visit(t, [{ reason: "quota", limits: named }]);
   assert.deepEqual(limits(world), [1, "minutes", 20, 20, 2]); // a session of 60 s reads as 1 minute
   assert.deepEqual(world.fills.map((span) => span.dataset.fill).sort(), [
-    ...["reset", "reset", "session", "silence_s", "silence_s", "visitor_sessions"], // no number is left unwritten
+    ...["head", "head_wait", "reset", "reset", "session", "silence_s", "silence_s", "visitor_sessions"], // all written
   ]);
+  // The owner's line of the head: "about 30 seconds, at most 1 minute", from the estimate of 34.5 s and the 60 s.
+  assert.deepEqual([...filled(world, "head"), ...filled(world, "head_wait")], [30, 1]);
   await start(world);
   assert.deepEqual([shown(world), limits(world)], [["closed", "quota"], [90, "seconds", 45, 45, 3]]);
+  assert.deepEqual([...filled(world, "head"), ...filled(world, "head_wait")], [50, 2]);
 
   const session = { id: "s22", state: "ready", ticket: "T", limits: { ...named, session_s: 120 } };
   const longer = await visit(t, [session]);
@@ -1047,7 +1141,7 @@ for (const [reason, fault, end] of [
   });
 }
 
-test("a wait that admission ends, and a server that does not answer, show the owner's contact", async (t) => {
+test("a wait that admission ends, a countdown that runs out, and a server that does not answer, show the owner's contact", async (t) => {
   const lost = await visit(t, [{ id: "s26", state: "ended" }]);
   await start(lost);
   assert.deepEqual([shown(lost), contact(lost)], [["ended", "ticket"], CONTACT]);

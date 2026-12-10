@@ -135,10 +135,28 @@
         </div>
         <!-- The choice of the head, before the conversation and for all of it (spec 07, "The head's switch"): shown
              only where app.js says that the server offers it (HEAD), on or off at first as HEAD_ON says. app.js
-             moves it into the state that shows, until the conversation is over; the line below it shows while the
-             server builds its head (the owner's words, 2026-12-10). -->
+             moves it into the state that shows, until the conversation is over. -->
         <div id="choice" hidden>
           <p><label><input type="checkbox" id="head" autocomplete="off" /> じっくり答えるモード（試験中）</label></p>
+          <!-- While the server builds its head, to a visitor who wants it (the owner's design of 2026-12-10, spec 07,
+               "While the head is built"): the paragraph and the buttons of the phase of the countdown (data-phase),
+               and the seconds that the server says are left. The first paragraph is the owner's line; the other
+               texts here are the lead's drafts, until the owner rewrites the page text at its redesign. -->
+          <div id="window" hidden>
+            <p data-phase="choose">
+              じっくり答えるモードは準備中です（あと約<span data-fill="head"></span>秒、最大<span data-fill="head_wait"></span>分）。ここで待つか、今回は通常モードで始めて、続けてもう1回話すときに使ってください。
+            </p>
+            <p data-phase="wait">準備中です（あと約<span id="head-estimate"></span>秒、最大<span id="head-left"></span>秒）。</p>
+            <p data-phase="press">準備ができました。</p>
+            <p data-phase="late">準備が間に合いませんでした。</p>
+            <p>
+              <button type="button" id="wait" data-phase="choose">待つ</button>
+              <button type="button" id="with" data-phase="wait press">じっくり答えるモードで始める</button>
+              <button type="button" id="without" data-phase="choose wait press late">通常モードで始める</button>
+            </p>
+            <p id="countdown">残り <span id="left"></span> 秒</p>
+          </div>
+          <!-- A conversation that asked for the head before it was built runs with it off (the owner, 2026-12-10). -->
           <p id="building" hidden>じっくり答えるモードは準備中のため、この会話では使えません</p>
         </div>
         <p><button type="button" id="start" disabled>会話を始める</button></p>
@@ -147,6 +165,7 @@
       <section data-state="queued" hidden>
         <h2 tabindex="-1">順番を待っています</h2>
         <p>あなたは <strong id="position"></strong> 番目です。順番が来ると、自動的に会話が始まります。</p>
+        <p data-estimate hidden>目安：あと約 <span></span> 秒</p>
         <p>待っている間、マイクの音声は送信されません。</p>
         <p><button type="button" data-leave="cancelled">取り消す</button></p>
       </section>
@@ -155,6 +174,14 @@
         <h2 tabindex="-1">AI を起動しています</h2>
         <!-- The cold start: about 2 minutes for the baseline, 2.7 to 3.5 for the paper engine (spec 07). -->
         <p>起動には 3 分ほどかかることがあります。準備ができると、自動的に会話が始まります。</p>
+        <p data-estimate hidden>目安：あと約 <span></span> 秒</p>
+        <p>待っている間、マイクの音声は送信されません。</p>
+        <p><button type="button" data-leave="cancelled">取り消す</button></p>
+      </section>
+
+      <!-- The engine is ready and its head is not, and the visitor wants it: the choice above shows here. -->
+      <section data-state="ready" hidden>
+        <h2 tabindex="-1">会話を始められます</h2>
         <p>待っている間、マイクの音声は送信されません。</p>
         <p><button type="button" data-leave="cancelled">取り消す</button></p>
       </section>
@@ -195,6 +222,7 @@
         </p>
         <p data-reason="sequence">音声の送信に問題が起きたため、会話を終了しました。</p>
         <p data-reason="protocol">通信に問題が起きたため、会話を終了しました。</p>
+        <p data-reason="expired">時間切れのため、受付を終了しました。もう一度お試しください。</p>
         <p data-reason="ticket">
           受付が取り消されたか、受付の有効期限が切れたため、会話を始められませんでした。もう一度お試しください。
         </p>

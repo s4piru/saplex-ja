@@ -20,7 +20,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from saplex.serve.admission import MAX_BODY_BYTES, SESSION_S, TICKET_S, Admission
+from saplex.serve.admission import MAX_BODY_BYTES, SESSION_S, START_S, TICKET_S, Admission
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.relay import relay_app
 from saplex.serve.worker import BUILDING
@@ -59,6 +59,7 @@ FRONT_IDLE_S = TICKET_S + int(SESSION_S) + 60  # and stops itself only when a ti
 FRONT_GRACE_S = int(SESSION_S) + 30  # with this long for what is in flight then: a session, should it stop sooner
 TEARDOWN_S = 20  # and for its end: the provider billed 10 to 20 s more than a job ran (docs/reports/M1b-02-baseline.md)
 SWEEP_S = 60.0  # between two sweeps of the ledger
+EXPIRE_S = 1.0  # and between two looks at the countdowns of admission
 WARM_S = 2.0  # `warm` waits this long for the worker; the proxy answers at once while no container is ready
 BOT_S = 3.0  # and the bot check this long for its verdict
 DIAL_S = 5.0  # the handshake of a connection to the worker ends within this time
@@ -76,7 +77,7 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
     db              the store of the ledger, a DB-API connection
     worker          the address of the worker, which opens only to the proxy token of the secrets
     usd_per_second  the price of the host of the worker
-    cold_s          the seconds that the worker may take to start: a lease has them, the 60 s of a ticket and the
+    cold_s          the seconds that the worker may take to start: a lease has them, the 100 s of a ticket and the
                     60 s of a session
     """
     for name in SECRETS:
@@ -138,6 +139,7 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
         is_open=opening(environ["SAPLEX_OPEN"], environ["SAPLEX_HOURS"]),
         warm=warm,
         building=lambda: building[0],
+        start_s=START_S[headed],
         now=now,
     )
     relay = relay_app(
@@ -147,7 +149,8 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
         slot_epoch=ledger.slot_epoch,
         ended=admission.ended,
     )
-    return route(admission, relay, lambda: ledger.reap(now()), environ["SAPLEX_CLIENT_HEADER"].lower().encode())
+    sweeps = {SWEEP_S: lambda: ledger.reap(now()), EXPIRE_S: lambda: admission.expire(now())}
+    return route(admission, relay, sweeps, environ["SAPLEX_CLIENT_HEADER"].lower().encode())
 
 
 def proxy_token(environ) -> dict:
@@ -320,15 +323,17 @@ class _Serial:
         return call
 
 
-def route(admission, relay, reap, client_header: bytes):
+def route(admission, relay, sweeps: dict, client_header: bytes):
     """Return the ASGI app of the gateway: an HTTP request goes to `admission`, a WebSocket at /ws to `relay`.
 
-    `admission` answers each request in a thread and `reap` runs in one: what they wait for (the store, the bot
+    `admission` answers each request in a thread and each sweep runs in one: what they wait for (the store, the bot
     check, the worker) does not hold up the event loop, on which the relay passes the messages of a conversation
     on. A request without `client_header` is not a visitor's (the probe of the provider sends such): it is
     answered with 200 and reaches nothing.
 
-    reap           settles the leases past their deadline; called once a minute while the server runs
+    sweeps         seconds -> what is called that often while the server runs: `Ledger.reap`, which settles the
+                   leases past their deadline, once a minute, and `Admission.expire`, which releases the slot of a
+                   countdown that is over, every second
     client_header  the header, in lower case, whose last entry is the address of the visitor as the proxy of the
                    provider saw it. Admission finds it in `scope["client"]`; an earlier entry is what the visitor sent.
     """
@@ -336,10 +341,11 @@ def route(admission, relay, reap, client_header: bytes):
     async def app(scope, receive, send) -> None:
         if scope["type"] == "lifespan":
             await receive()  # lifespan.startup
-            sweep = asyncio.ensure_future(_sweep(reap))
+            running = [asyncio.ensure_future(_sweep(call, every)) for every, call in sweeps.items()]
             await send({"type": "lifespan.startup.complete"})
             await receive()  # lifespan.shutdown
-            sweep.cancel()
+            for sweep in running:
+                sweep.cancel()
             await send({"type": "lifespan.shutdown.complete"})
         elif scope["type"] == "http":
             headers = dict(scope["headers"])
@@ -371,15 +377,15 @@ def route(admission, relay, reap, client_header: bytes):
     return app
 
 
-async def _sweep(reap) -> None:
-    """Limit: every lease has its deadline. Call `reap` once a minute, so that the books are current when nobody
-    asks; a sweep that fails is logged and the next one is tried."""
+async def _sweep(call, every: float) -> None:
+    """Limit: every lease has its deadline, and every countdown its end. Call `call` every `every` seconds, so that
+    the books are current when nobody asks; a sweep that fails is logged and the next one is tried."""
     while True:
-        await asyncio.sleep(SWEEP_S)
+        await asyncio.sleep(every)
         try:
-            await asyncio.to_thread(reap)
+            await asyncio.to_thread(call)
         except Exception:
-            log.exception("the sweep of the ledger failed")
+            log.exception("a sweep failed")
 
 
 def opening(switch: str, hours: str):

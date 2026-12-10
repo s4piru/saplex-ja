@@ -12,10 +12,14 @@ import { AGENT, END, MIC, MIC_SAMPLES, SAMPLE_RATE, hello, packAudio, unpackAudi
 //   POST   /api/session       {"key", "bot"}  a new session
 //   GET    /api/session/{id}                  the session, every 2 s while it waits
 //   DELETE /api/session/{id}                  the session is given up before it has begun
+//   GET    /api/session/{id}?wait             the same, from a visitor who waits for the head
 // The answer is the session, {"id", "state"} with "position" while it is `queued` and "ticket" once it is `ready`,
-// or {"reason"} if admission refuses. The answer to a POST has "limits" as well: those in force, as `limits` below.
-// While the server builds its head, the answer of a session that waits or is ready has "building": true, and so has
-// the `ready` of the relay to a conversation that begins meanwhile: that one runs with the head off.
+// or {"reason"} if admission refuses; "estimate", the seconds that the wait has left, while it is `queued` or
+// `starting`. The answer to a POST has "limits" as well: those in force, as `limits` below. While the server builds
+// its head, the answer of a session that waits or is ready has "building": true, and one that is `ready` holds the
+// slot on a countdown, "phase" with the seconds "left" of it (spec 07, "While the head is built"); in the phase
+// `wait`, "estimate" is that of the head. The `ready` of the relay says "building" to a conversation that asked for
+// the head before it was built: that one runs with the head off.
 // The server is on another origin than the page: admission answers a request that names the origin of the page,
 // and a browser names none in a GET to the origin of the page itself. SERVER is the address of the gateway of the
 // deployment; until the owner writes it here, it is a server on the machine of whoever tries the page.
@@ -35,7 +39,7 @@ const BLOG = "";
 // The limits that the texts of the page name: the defaults of the server (tests/serve/test_admission.py holds them
 // equal), until the answer to a POST names those in force. The notice before the start always says these: a
 // deployment with other limits changes them here too (scripts/smoke_deploy.py `refused` compares the two).
-const limits = { session_s: 60, silence_s: 20, visitor_sessions: 2 };
+const limits = { session_s: 60, silence_s: 20, visitor_sessions: 2, head_s: 34.5, head_wait_s: 60 };
 // The owner's contact, in parts: the address is whole only in the page, while a screen that turns the visitor away
 // shows (`contact`), and in no file of the site.
 const CONTACT = ["s4piru", "gmail", "com"];
@@ -62,7 +66,12 @@ async function admission(method, id, request) {
 
 const relay = () => new WebSocket(`${SERVER.replace(/^http/, "ws")}/ws`);
 
-const pause = () => new Promise((resolve) => setTimeout(resolve, POLL_MS));
+/** Wait until the next request to admission; true if `nudge` ended the wait sooner. */
+const pause = () =>
+  new Promise((resolve) => {
+    nudge = () => resolve(true);
+    setTimeout(resolve, POLL_MS, false);
+  });
 
 const MIC_PEAK = 256; // the relay takes a mic packet with a sample beyond this for speech (spec 07)
 const AGENT_PEAK = 1024; // the page shows that the agent speaks for a packet of its audio with a sample beyond this
@@ -93,7 +102,9 @@ let socket; // the connection to the relay
 let seq = null; // `seq` of the next mic packet while a conversation runs
 let ends; // performance.now() at the deadline of the conversation
 let calibration; // measurement mode: the delay of the device
-let chosen; // the visitor's choice of the head, while the server builds its head
+let waiting = false; // the visitor waits for the head
+let pressed = false; // the visitor starts with the head, once it is built
+let nudge; // ends the pause between two requests to admission: a button of the head was pressed
 let lines; // measurement mode: what the playout worklet has told since `ready`
 
 const over = () => state === "ended" || state === "closed";
@@ -107,6 +118,8 @@ function fill() {
   const numbers = {
     ...limits,
     session: whole ? limits.session_s / 60 : limits.session_s,
+    head: Math.round(limits.head_s / 10) * 10, // the owner's line: "about 30 seconds, at most 1 minute"
+    head_wait: limits.head_wait_s / 60,
     reset: new Intl.DateTimeFormat("ja-JP", when).format(reset),
   };
   for (const span of document.querySelectorAll("[data-fill]")) span.textContent = numbers[span.dataset.fill];
@@ -145,15 +158,27 @@ function show(next, reason) {
   }
 }
 
-/** Whether the server builds its head now (`building`: an answer of admission while the visitor waits, or `ready`):
- * meanwhile the head cannot be chosen, and the switch shows off and disabled with its line; once it has built it,
- * the visitor's choice comes back. */
-function building(now) {
-  if (now === !$("building").hidden) return;
-  if (now) chosen = $("head").checked;
-  $("head").checked = !now && chosen;
-  $("head").disabled = now;
-  $("building").hidden = !now;
+/** Show the estimate of the wait that is left, in seconds; none if it is undefined. */
+function estimate(seconds) {
+  for (const p of document.querySelectorAll("[data-estimate]")) {
+    p.hidden = seconds === undefined;
+    p.querySelector("span").textContent = seconds ?? "";
+  }
+}
+
+/** Show the choice of the head to a visitor who `wants` it while the server builds it (spec 07, "While the head is
+ * built"): from the start of the engine, then on the countdown of admission in `session`. */
+function offer(session, wants) {
+  const phase = session.phase ?? (session.state === "starting" && session.building ? "choose" : undefined);
+  $("window").hidden = !wants || !phase;
+  for (const element of $("window").querySelectorAll("[data-phase]")) {
+    element.hidden = !element.dataset.phase.split(" ").includes(phase);
+  }
+  $("wait").disabled = waiting;
+  $("with").disabled = phase !== "press";
+  $("countdown").hidden = session.left === undefined || phase === "wait";
+  $("left").textContent = $("head-left").textContent = session.left ?? "";
+  $("head-estimate").textContent = session.estimate ?? "";
 }
 
 /** Show the paragraph of the microphone check that `outcome` names, and no other. */
@@ -294,7 +319,8 @@ async function post() {
 }
 
 /** Ask admission for a session and wait until it is ready, over or refused. The choice of the head is open until
- * the conversation begins, as far as the server's head lets it be. */
+ * the conversation begins: a session that is ready connects at once, unless the visitor wants the head and the server
+ * still builds it; then the visitor chooses, on the countdown of admission (spec 07, "While the head is built"). */
 async function start() {
   $("start").disabled = true;
   try {
@@ -302,30 +328,40 @@ async function start() {
     if (!session) return;
     lease = session.id;
     if (over()) return giveUp(); // the page was over before admission answered
-    building(session.building === true);
-    while (session.state === "queued" || session.state === "starting") {
+    let counted; // the last answer had a countdown
+    for (;;) {
+      const wants = HEAD && $("head").checked;
+      if (session.state === "ready" && (!wants || !session.phase || pressed)) return connect(session.ticket, wants);
+      if (!["queued", "starting", "ready"].includes(session.state)) break;
       if (state !== session.state) show(session.state);
       $("position").textContent = session.position ?? "";
-      await pause();
+      estimate(session.estimate);
+      offer(session, wants);
+      counted = session.left !== undefined;
+      const nudged = await pause();
       if (over()) return;
-      session = await admission("GET", lease);
+      if (nudged) continue; // a button of the head: the last answer decides
+      session = await admission("GET", waiting ? `${lease}?wait` : lease);
       if (over()) return;
-      building(session.building === true);
     }
-    if (session.state === "ready") connect(session.ticket);
-    else if (session.state) finish("ended", "ticket"); // admission ended the wait: the place or the slot is lost
+    // Admission ended the wait: the countdown ran out, or else the place or the slot is lost.
+    if (session.state) finish("ended", counted ? "expired" : "ticket");
     else finish("closed", session.reason);
   } catch {
     leave("connection");
   }
 }
 
-function connect(ticket) {
+/** Connect to the relay with the ticket, and the head on or off for the whole conversation. */
+function connect(ticket, head) {
   if (state !== "starting") show("starting"); // the engine is warm: what is left to wait for is the relay
+  estimate();
+  $("window").hidden = true;
+  $("head").checked = head;
   $("head").disabled = true; // the choice of the head is fixed now, for the whole conversation
   socket = relay();
   socket.binaryType = "arraybuffer";
-  socket.onopen = () => socket.send(hello(ticket, HEAD && $("head").checked));
+  socket.onopen = () => socket.send(hello(ticket, head));
   socket.onmessage = (event) => {
     try {
       receive(event.data);
@@ -349,7 +385,10 @@ function receive(data) {
   }
   const message = JSON.parse(data);
   if (message.type === "ready") {
-    if (message.building === true) building(true); // the head was asked for before it was built: it runs off
+    if (message.building === true) {
+      $("head").checked = false; // the head was asked for before it was built: it runs off
+      $("building").hidden = false;
+    }
     $("engine").textContent = message.engine;
     $("revision").textContent = message.revision;
     lease = undefined; // the session has begun: it ends on this connection
@@ -414,6 +453,24 @@ $("consent").onchange = () => {
 };
 $("check").onclick = checkMicrophone;
 $("start").onclick = start;
+// The choice of the head while the server builds it: each press is told to the loop of `start` at once.
+$("head").onchange = () => {
+  if (!$("head").checked) waiting = false;
+  nudge?.();
+};
+$("wait").onclick = () => {
+  waiting = true;
+  if (lease) admission("GET", `${lease}?wait`).catch(() => {}); // admission learns it at once
+  nudge?.();
+};
+$("with").onclick = () => {
+  pressed = true;
+  nudge?.();
+};
+$("without").onclick = () => {
+  $("head").checked = waiting = false;
+  nudge?.();
+};
 for (const button of document.querySelectorAll("[data-leave]")) button.onclick = () => leave(button.dataset.leave);
 addEventListener("pagehide", () => {
   if (state !== "available") leave("cancelled"); // a visitor who goes away frees the place or the slot

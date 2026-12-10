@@ -112,24 +112,26 @@ class Worker:
 
 
 class Building(Spy):
-    """The spy with what it has left to build behind its start: `build` does a piece of 0.5 s on the clock `clock`,
-    `count` in all, the second of which fails if `fails`, and notes when each began and whether a conversation ran."""
+    """The spy with what it has left to build behind its start: `build` does a piece of `piece` seconds on the clock
+    `clock`, `count` in all, the second of which fails if `fails`, and notes when each began and whether a
+    conversation ran."""
 
-    def __init__(self, clock, count=6, fails=False):
+    def __init__(self, clock, count=6, fails=False, piece=0.5):
         super().__init__()
         self.clock, self.left, self.fails, self.pieces, self.running = clock, count, fails, [], False
+        self.piece = piece
 
     def start(self, seed):
         self.running, self.began = True, self.clock.now
         super().start(seed)
 
     def end(self):
-        self.running = False
+        self.running, self.ended = False, self.clock.now
         return {}
 
     def build(self):  # in a thread, which the loop waits for (`Joined`): its clock moves on by the piece alone
         self.pieces.append((self.clock.now, self.running))
-        self.clock.now += 0.5
+        self.clock.now += self.piece
         if self.fails and len(self.pieces) == 2:
             raise RuntimeError("out of memory")
         self.left -= 1
@@ -426,12 +428,43 @@ async def test_the_worker_builds_behind_its_start_a_piece_at_a_time_and_never_wh
 
 
 @fake_clock
+async def test_after_a_cold_start_a_visitor_who_waits_for_the_head_behind_a_first_session_has_it_within_60_s():
+    """Spec 07, "While the head is built": the build moves whenever no conversation runs. A first visitor starts at
+    once without the head, 2 s after the worker listens (the page asks every 2 s), and talks the 60 s; the next one
+    wants the head and waits for it from the end of that session. The build's 151 pieces as measured: 32.6 s in all
+    (docs/reports/M7-C7-cold-start.md)."""
+    engine = Building(asyncio.get_running_loop().clock, count=151, piece=32.6 / 151)
+    app = worker_app(engine, "r1", str, engine.build)
+    life = Lifespan(app)
+    await asyncio.sleep(2)
+    first = Peer(app)
+    first.grant(epoch=1, seconds=60.0)
+    speaking = asyncio.ensure_future(first.speak(mic(*[True] * 800)))
+    while not hasattr(engine, "began"):
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(engine.began + 60 - now())
+    first.text(pack_control("end"))  # the gateway ends the session at its 60 s
+    assert told(await first.closed())[-1] == {"type": "closed", "reason": "end"}
+    ended = engine.ended
+    while await answered(app) == BUILDING:  # the next visitor's page asks every 2 s
+        await asyncio.sleep(2)
+    built = engine.pieces[-1][0] + engine.piece
+    before = sum(at < engine.began for at, _ in engine.pieces)
+    assert (before, not any(running for _, running in engine.pieces)) == (11, True)  # 2.4 s before the session
+    assert ended - engine.began == pytest.approx(60.0, abs=0.1)
+    assert built - ended == pytest.approx(32.6 - before * engine.piece, abs=0.01)  # 30.2 s: within the 60 s
+    assert now() - ended <= 32.2  # and the page has seen it 2 s later at most
+    speaking.cancel()
+    await life.stop()
+
+
+@fake_clock
 async def test_a_piece_that_fails_ends_the_build_and_the_worker_serves_on_without_it(caplog):
     engine = Building(asyncio.get_running_loop().clock, fails=True)
     app = worker_app(engine, "r1", str, engine.build)
     life = Lifespan(app)
     await asyncio.sleep(5)
-    assert len(engine.pieces) == 2 and await answered(app) == BUILDING  # it says so on: the page offers no head
+    assert len(engine.pieces) == 2 and await answered(app) == BUILDING  # it says so on
     assert [record.getMessage() for record in caplog.records] == [
         "the rest of the engine's start failed: it serves without it"
     ]
