@@ -29,8 +29,9 @@ voice the backchannels of its own recordings that `backchannels.json` of the run
 composes them with fresh draws (as `scripts/tts_bakeoff.py::records`). No audio of a recorded clip leaves the data
 volume but inside the records, on the volume of the runs. `--again <run>`, with `SAPLEX_SOURCE=<its task>` and the
 options of that run, composes the dialogues of that run again with the table as it is now (the response delay of
-M7-C1's second arm): no reply is made, heard or timed again, the speakers that `<run>-3b` keeps out of training
-stay out (`left_out.json`, the copy of `clean`), and the records go to the folder of a new run.
+M7-C1's second arm): no reply is made, heard or timed again, the speakers that the finished sets of `<run>` keep out
+of training stay out (`left_out.json`, the copy of `clean`), and the records go to the folder of a new run. `--only
+singles` or `--only dialogues` composes that set alone, of a run of its own or composed again.
 
 `mix` prints the folders for `--data` of `scripts/train_thinker.py::train` at the shares of
 `configs/data/user_side.toml` (`saplex.datagen.user_side.mix`).
@@ -357,10 +358,12 @@ def real_job(
     stage: tuple = ("3b",),
     draw: int = 0,
     fewest: int = builds.SIZES[0],
+    only: str = "",
 ) -> dict:
     """The records of `real` (see the top of the file); with `source` and `again`, the task and the run whose
     replies are composed again (`real --again`), the dialogues alone, from the replies in that task's folder,
-    without the speakers that the set `<again>-3b` keeps out of training (`builds.kept_out`). The dialogues are
+    without the speakers that the finished sets of `again` keep out of training (`builds.kept_apart`); with `only`
+    ("singles" or "dialogues") that set alone, of a run of its own or composed again. The dialogues are
     the set `<run>-<first of stage>` of the stages `stage`; for stage 4a or 4b with the backchannels that
     `backchannels.json` of the run of the clips gives the voices, if it has one (`builds.own`); a set's
     `records.json` has `asides`, its records with a backchannel of the user, and `owners`, its voices with clips of
@@ -380,7 +383,7 @@ def real_job(
         scripts.setdefault(row["id"][:4], []).append(row)
     clips = {number: stored[said["first"] + int(number)] for number in scripts}
     usable, by_voice = [number for number in sorted(scripts) if f"{number}-01" in found], {}
-    apart = builds.kept_out(f"{builds.RECORDS}/{again}-3b") if again else set()
+    apart = builds.kept_apart(again) if again else set()
     for number in usable:
         if clips[number]["voice"] not in apart:
             by_voice.setdefault(clips[number]["voice"], []).append(number)
@@ -398,12 +401,15 @@ def real_job(
     gen, results = {"audio": f"{source or TASK}/{again or run_id}", "moshi": "0.2.13", "clips": said["clips"]}, {}
     backs = root / "backchannels.json"
     bank = json.loads(backs.read_text(encoding="utf-8")) if LATE & set(stage) and backs.exists() else None
-    sets = {} if source else {"": ([[number] for number in usable], SINGLE, None)}
-    if all("end" in clips[number] for number in usable):  # `floor`'s clips: a voice is one dialogue, in time order
-        groups = [numbers for numbers in by_voice.values() if len(numbers) >= fewest]
-    else:
-        groups = rules.dialogues(by_voice, seed, (fewest, builds.SIZES[1]), times)
-    sets[f"-{stage[0]}"] = (groups, stage, bank)
+    kinds, sets = only or ("dialogues" if source else "singles,dialogues"), {}
+    if "singles" in kinds:
+        sets[""] = ([[number] for number in usable if clips[number]["voice"] not in apart], SINGLE, None)
+    if "dialogues" in kinds:
+        if all("end" in clips[number] for number in usable):  # `floor`'s clips: a voice is one dialogue, in order
+            groups = [numbers for numbers in by_voice.values() if len(numbers) >= fewest]
+        else:
+            groups = rules.dialogues(by_voice, seed, (fewest, builds.SIZES[1]), times)
+        sets[f"-{stage[0]}"] = (groups, stage, bank)
     for suffix, (groups, stage, bank) in sets.items():
         folder, done = Path(f"{builds.RECORDS}/{run_id}{suffix}"), []
         for at in range(0, len(groups), builds.PART):  # parts of PART records: a restart skips the finished ones
@@ -444,8 +450,6 @@ def real_job(
             shard = folder / "shards" / f"{at // builds.PART:06d}.tar"
             done.append(builds.part(shard, shard.with_suffix(".json"), make, test))
             data.commit()
-        if not done:  # no group: no set
-            continue
         merged = {key: [item for one in done for item in one[key]] for key in ("kept", "frames", "manifest")}
         merged |= {key: sum(one[key] for one in done) for key in ("groups", "back")}
         merged["asides"] = sum(one.get("asides", 0) for one in done)  # a part saved before M7-C8 has no count
@@ -454,6 +458,7 @@ def real_job(
         merged["bytes"] = sum(shard.stat().st_size for shard in (folder / "shards").glob("*.tar"))
         mine = {voice for _, _, voice in merged["manifest"]}  # the voices with backchannels of their own
         merged["owners"] = [sum(bool((bank or {}).get(voice)) for voice in mine), len(mine)]
+        folder.mkdir(parents=True, exist_ok=True)  # a set of no group too: `--again` reads what it kept out
         (folder / "records.json").write_text(json.dumps(merged), encoding="utf-8")
         data.commit()
         results[f"{run_id}{suffix}"] = merged
@@ -536,6 +541,8 @@ def clean_job(run_id: str, replies: dict, named: list) -> dict:
             unfinished.append(str(folder))
             continue
         made = json.loads((folder / "records.json").read_text(encoding="utf-8"))
+        if not made["manifest"]:  # a set of no record: nothing to sweep
+            continue
         gen = next(shards.read_shard(min((folder / "shards").glob("*.tar"))))["meta"].gen
         reply = replies.get(gen["audio"].split("/")[-1]) or replies.get(folder.name.split("-")[0])
         told = [*Path(volume.RUNS_MOUNT).glob(f"*/{reply}/said.json")] if reply else []
@@ -1494,7 +1501,10 @@ def real(
     stage: str = "3b",
     draw: int = 0,
     fewest: int = builds.SIZES[0],
+    only: str = "",
 ):
+    if only not in ("", "singles", "dialogues"):
+        sys.exit("--only names one set: singles or dialogues")
     begin()
     said = json.loads(Path(scripts, "said.json").read_text(encoding="utf-8"))
     who = next(iter(voices.load(CONFIGS / "voices.jsonl").values()))
@@ -1545,6 +1555,7 @@ def real(
             stage.split(","),
             draw,
             fewest,
+            only,
         )
     )
     seconds = sum(one["seconds"]["job"] for one in ((made,) if again else (clips, heard, second, made)))
