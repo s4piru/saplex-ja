@@ -136,23 +136,42 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
 
 
 def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_data_takes(tmp_path, monkeypatch):
-    def read_file(path):
-        rows = [[f"d3b-{n:06d}", "train", "u001"] for n in range(20)] + [["d3b-900000", "dev", "u185"]]
-        return [json.dumps({"manifest": rows, "frames": [450] * 21}).encode()]  # 36 s each
+    sources = {}  # the folder that a processed part was made from
 
-    parts = [SimpleNamespace(path=f"M7-A3/{kind}/{n:03d}") for kind in ("p1", "p2", "p3", "p4") for n in range(2)]
+    def read_file(path):
+        folder = path.removesuffix("/records.json")
+        late = folder.startswith(("M4-02", "M7-A3/p3", "M7-A3/p4")) or folder.endswith("-4a")
+        size = 1000 if folder.startswith("M7-A4") else 600 if late else 20  # the kinds of 4b fill its 12,000 records
+        rows = [[f"d3b-{n:06d}", "train", "u001"] for n in range(size)] + [["d3b-900000", "dev", "u185"]]
+        found = {"manifest": rows, "frames": [450] * (size + 1), "source": sources.get(folder, f"M7-A2/{folder}")}
+        return [json.dumps(found).encode()]  # 36 s each
+
+    count = {"p1": 2, "p2": 2, "p3": 6, "p4": 2}
+    parts = [SimpleNamespace(path=f"M7-A3/{kind}/{n:03d}") for kind in count for n in range(count[kind])]
     monkeypatch.setattr(user_side, "TASK", "M7-A3")
     monkeypatch.setattr(user_side.runs, "read_file", read_file)
     monkeypatch.setattr(user_side.data, "read_file", read_file)
     monkeypatch.setattr(user_side.runs, "listdir", lambda run: [p for p in parts if p.path.startswith(run + "/")])
     out = tmp_path / "mix.json"
     processed = "single=p1,dialogues=p2,bargein=p3,backchannel=p4"
-    user_side.manifest.info.raw_f(processed=processed, real="single=r1,dialogues=r1-3b+r2-3b", out=str(out))
+    real = "single=r1,dialogues=r1-3b+r2-3b,bargein=" + "+".join(f"r{n}-4a" for n in range(6))
+    user_side.manifest.info.raw_f(processed=processed, real=real, out=str(out))
     made = json.loads(out.read_text(encoding="utf-8"))
     assert made["pools"]["single"]["real"] == {"folders": 1, "records": 20, "hours": 0.2}
-    assert made["pools"]["single"]["processed"]["folders"] == 2 and "real" not in made["pools"]["bargein"]
+    assert made["pools"]["single"]["processed"]["folders"] == 2 and made["pools"]["bargein"]["real"]["folders"] == 6
     assert "/data/user-side/records/r1" in made["stages"]["2"]["data"].split(",")
-    assert made["stages"]["4b"]["data"].startswith(made["stages"]["4a"]["data"])
+    # 4b reads as many records as 4b.toml's updates draw (12,000), at least `least_real` of them real: the
+    # barge-in kind and the backchannel kind, which 4a does not read.
+    four = {stage: set(made["stages"][stage]["data"].split(",")) for stage in ("4a", "4b")}
+    assert {"M7-A3/p4/000", "M7-A3/p4/001"} < four["4b"] - four["4a"]
+    read = made["stages"]["4b"]["read"]
+    assert sum(one["records"] for one in read.values()) == pytest.approx(12_000, rel=0.05)
+    assert read["real bargein"]["records"] >= 0.25 * sum(one["records"] for one in read.values())
+    # A processed part beside the folder it was made from in one stage: the same compositions twice.
+    three = made["stages"]["3b"]["data"].split(",")
+    sources.update({part: next(f for f in three if f.startswith("M")) for part in three if "/p2/" in part})
+    with pytest.raises(ValueError, match="stage 3b would read the compositions of"):
+        user_side.manifest.info.raw_f(processed=processed, real=real, out=str(out))
 
 
 def test_survey_counts_the_pauses_and_the_silences_by_stage_and_pool_and_the_onsets_by_sound(

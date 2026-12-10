@@ -83,7 +83,7 @@ class Models:
 
 
 def script(family, *kinds) -> Script:
-    return Script(family, prompts.PERSONAS[0], prompts.TOPICS[0], prompts.STYLES[0], list(kinds))
+    return Script(family, prompts.PERSONAS[0], prompts.topics()[0], prompts.STYLES[0], list(kinds))
 
 
 def test_draw_gives_every_script_its_role_its_topic_and_its_kinds():
@@ -94,7 +94,7 @@ def test_draw_gives_every_script_its_role_its_topic_and_its_kinds():
     assert {len(s.kinds) for s in scripts} == {4, 5, 6, 7, 8}
     assert all(s.kinds[0] != "short" and not s.turns for s in scripts)
     assert all(
-        s.persona in prompts.PERSONAS and s.topic in prompts.TOPICS and s.style in prompts.STYLES for s in scripts
+        s.persona in prompts.PERSONAS and s.topic in prompts.topics() and s.style in prompts.STYLES for s in scripts
     )
     single = textgen.draw("run", 7, 200, single=True)  # one question each, of the same people about the same things
     assert {tuple(s.kinds) for s in single} == {("question",)}
@@ -108,6 +108,23 @@ def test_draw_gives_every_script_its_role_its_topic_and_its_kinds():
     kinds = Counter(kind for s in scripts for kind in s.kinds[1:])
     assert set(kinds) == set(prompts.KINDS)
     assert all(abs(100 * kinds[k] / sum(kinds.values()) - share) < 3 for k, (share, _) in prompts.KINDS.items())
+
+
+def test_the_thinker_writes_the_user_of_about_a_third_of_the_scripts():
+    scripts = textgen.draw("run", 7, 2000)
+    assert abs(sum(s.second for s in scripts) / 2000 - textgen.SECOND) < 0.03
+    assert [s.second for s in scripts] == [s.second for s in textgen.draw("run", 7, 2000)]
+    assert [s.second for s in scripts] != [s.second for s in textgen.draw("run", 8, 2000)]
+
+
+def test_a_pause_is_asked_for_a_quarter_of_the_utterances_that_can_have_one():
+    asked = [textgen.pause(f"run-{n:04d}", exchange, "question") for n in range(1000) for exchange in range(4)]
+    assert abs(sum(asked) / len(asked) - prompts.THINK / 100) < 0.03
+    assert asked[:8] == [textgen.pause(f"run-{n:04d}", exchange, "question") for n in range(2) for exchange in range(4)]
+    assert asked == [textgen.pause(f"run-{n:04d}", e, "trailing") for n in range(1000) for e in range(4)]
+    for kind in ("short", "stop_phrase", "monologue"):  # a word or two, or long enough to pause by itself
+        assert not any(textgen.pause(f"run-{n:04d}", 1, kind) for n in range(200))
+    assert not any(textgen.pause(f"run-{n:04d}", 1, "question", over=True) for n in range(200))
 
 
 def test_utterance_is_the_text_before_the_end_of_the_turn():
@@ -148,7 +165,7 @@ def test_a_monologue_has_its_length_and_its_sentences():
 
 def test_prompt_of_the_simulator_has_one_start():
     ids = textgen.simulator_ids(
-        Gemma(), prompts.simulator(prompts.PERSONAS[0], prompts.TOPICS[0], prompts.STYLES[0], "question", [])
+        Gemma(), prompts.simulator(prompts.PERSONAS[0], prompts.topics()[0], prompts.STYLES[0], "question", [])
     )
     assert ids[0] == textgen.BOS and "最初の発話を書いてください。" in Gemma().decode(ids, skip_special_tokens=True)
 
@@ -226,7 +243,7 @@ def test_converse_writes_an_utterance_again_and_gives_a_script_up():
 
 def test_dialogues_keep_the_ids_of_the_thinker_and_the_readings_of_the_generator():
     scripts = [script("run-0000", "question", "trailing"), script("run-0001", "statement"), script("run-0002", "short")]
-    scripts[1].persona, scripts[1].topic, scripts[1].style = prompts.PERSONAS[1], prompts.TOPICS[1], prompts.STYLES[1]
+    scripts[1].persona, scripts[1].topic, scripts[1].style = prompts.PERSONAS[1], prompts.topics()[1], prompts.STYLES[1]
     models = Models(
         user=[
             written("富士山の高さって、どのくらいでしたっけ？"),
@@ -291,9 +308,9 @@ def test_dialogues_keep_the_ids_of_the_thinker_and_the_readings_of_the_generator
     ]
     assert counts == {"user": {"kept": 4, "characters": 1}, "agent": {"kept": 4, "duplicate": 1, "list_or_bracket": 1}}
     assert rejects == [
-        {"role": "user", "reason": "characters", "text": "ABCを教えて"},
-        {"role": "agent", "reason": "duplicate", "text": "それは大変ですね。"},
-        {"role": "agent", "reason": "list_or_bracket", "text": "一つ目は、(かっこ)です。"},
+        {"role": "user", "reason": "characters", "text": "ABCを教えて", "second": False},
+        {"role": "agent", "reason": "duplicate", "text": "それは大変ですね。", "second": False},
+        {"role": "agent", "reason": "list_or_bracket", "text": "一つ目は、(かっこ)です。", "second": False},
     ]
     # The second prompt of the thinker for the first script holds its first reply as it was written.
     step, last = [asked for asked in models.asked if asked[0] == "agent"][-1]
@@ -305,8 +322,9 @@ def test_dialogues_keep_the_ids_of_the_thinker_and_the_readings_of_the_generator
         textgen.simulator_ids(Gemma(), prompts.simulator(s.persona, s.topic, s.style, s.kinds[0], [])) for s in scripts
     ]
     history = [(first.turns[0].display, first.turns[1].display)]
-    asks = prompts.simulator(first.persona, first.topic, first.style, "trailing", history)
-    assert users[-1] == [textgen.simulator_ids(Gemma(), asks)]
+    assert textgen.pause("run-0000", 1, "trailing") and not textgen.pause("run-0000", 0, "question")
+    asks = prompts.simulator(first.persona, first.topic, first.style, "trailing", history, pause=True)
+    assert users[-1] == [textgen.simulator_ids(Gemma(), asks)] and prompts.PAUSE in asks[1]["content"]
 
 
 def test_dialogues_stop_at_ids_that_do_not_decode_to_the_saved_text():
@@ -345,16 +363,19 @@ def test_run_seeds_every_call_and_samples_the_thinker_as_the_plan_says(tmp_path,
 
     def generate(model, tok, rows, **settings):
         asked = Gemma().decode(rows[0], skip_special_tokens=True) if model == "gemma" else ""
-        step = "agent" if model == "thinker" else "reading" if "言葉：" in asked else "user"
+        step = "reading" if "言葉：" in asked else "user"
+        if model == "thinker":  # the thinker answers, or writes the user of a script of SECOND, with a longer limit
+            step = "agent" if settings["max_new_tokens"] == textgen.THINKER["max_new_tokens"] else "second"
         generated.append((step, settings, seeded[-1]))
         if step == "agent":  # every reply is another text: はい、あですね。 はい、いですね。 ...
             return [
                 reply("はい、" + "".join("あいうえおかきけこさ"[int(d)] for d in str(next(number))) + "ですね。")
                 for _ in rows
             ]
+        said = written if model == "gemma" else reply
         if settings["max_new_tokens"] == textgen.LONG:
-            return [written("きのうはあさからあめがふっていました。" * 6) for _ in rows]
-        return [written("富士山：フジサン" if step == "reading" else "富士山が好きです。") for _ in rows]
+            return [said("きのうはあさからあめがふっていました。" * 6) for _ in rows]
+        return [said("富士山：フジサン" if step == "reading" else "富士山が好きです。") for _ in rows]
 
     monkeypatch.setattr(japanese, "generate", generate)
     out = tmp_path / "run1"
@@ -369,8 +390,12 @@ def test_run_seeds_every_call_and_samples_the_thinker_as_the_plan_says(tmp_path,
     # The sampling of each step; the thinker's is the plan's, with no top-k and under the content mask.
     thinker = {"max_new_tokens": 61, "do_sample": True, "temperature": 0.7, "top_p": 0.9, "top_k": 0}
     used = {"user": textgen.SIMULATOR, "reading": textgen.READING, "agent": thinker | {"banned": "the mask"}}
+    used["second"] = thinker | {"max_new_tokens": 96, "banned": "the mask"}  # as the user, with Gemma's limit
     assert all(settings == used[step] for step, settings, _ in generated)
     assert {step for step, _, _ in generated} == set(used) and not textgen.READING["do_sample"]
+    # The first script of seed 5 is one of SECOND: the thinker writes its user, Gemma the users of the others.
+    assert [drawn["second"] for drawn in record["scripts"]] == [True, False, False]
+    assert result["sampling"]["second"] == thinker | {"max_new_tokens": 96}
     assert json.loads((out / "result.json").read_text(encoding="utf-8"))["counts"] == result["counts"]
     kept = sum(len(drawn["kinds"]) for drawn in record["scripts"])
     assert result["counts"] == {"user": {"kept": kept}, "agent": {"kept": kept}}
@@ -584,7 +609,7 @@ def spoken(family, kinds, *texts) -> Script:
         else Utterance("user", text, "", None, kinds[at // 2], "")
         for at, text in enumerate(texts)
     ]
-    return Script(family, prompts.PERSONAS[0], prompts.TOPICS[0], prompts.STYLES[0], list(kinds), turns)
+    return Script(family, prompts.PERSONAS[0], prompts.topics()[0], prompts.STYLES[0], list(kinds), turns)
 
 
 LONG = "はい、それはとてもいい考えだと思います。まずは近くの公園を歩いてみるのはどうでしょうか。"
@@ -677,3 +702,75 @@ def test_heard_tokens_end_on_a_character_and_before_the_end_of_the_reply():
     assert textgen.heard_tokens(ids, TOKENS, Always()) == 11 == len(ids) - textgen.LEFT
     assert textgen.heard_tokens(ids[:-1], TOKENS, Always()) is None  # only two tokens would stay unsaid
     assert textgen.heard_tokens(list(map(ord, "はい、そうです。")), TOKENS, Always()) is None  # too short
+
+
+def test_the_thinker_writes_the_user_of_a_script_of_second_from_the_same_request(tmp_path):
+    scripts = [script("run-0000", "statement"), script("run-0001", "statement")]
+    scripts[1].second = True
+    models = Models(user=[written("富士山が好きです。")], agent=[reply("いいですね。"), reply("そうなんですね。")])
+    models.rows["second"] = [reply("最近、山に登りました。")]  # what the thinker writes as the user
+    counts, rejects, _ = textgen.dialogues(scripts, PERSONA, TOKENS, Thinker(), Gemma(), models)
+
+    asked = dict(models.asked[:2])  # the users of the first exchange, then their readings and the replies
+    asks = [prompts.simulator(s.persona, s.topic, s.style, "statement", []) for s in scripts]
+    assert asked["user"] == [textgen.simulator_ids(Gemma(), asks[0])]  # Gemma only for the script of Gemma
+    assert asked["second"] == [
+        Thinker()(japanese.chat_prompt(asks[1][0]["content"], asks[1][1]["content"]))["input_ids"]
+    ]
+    assert [turn.display for turn in scripts[1].turns] == ["最近、山に登りました。", "そうなんですね。"]
+    assert scripts[1].turns[0].token_ids is None and counts["user"] == {"kept": 2} and rejects == []
+    # A row of the thinker that did not end within the limit is cut, as one of Gemma.
+    assert textgen.written(TOKENS, [*map(ord, "最近")]) is None
+    assert textgen.written(TOKENS, reply("はい。")) == "はい。"
+
+    names = ("family", "persona", "topic", "style", "kinds", "second")
+    record = {"scripts": [{name: getattr(one, name) for name in names} | {"finished": True} for one in scripts]}
+    textgen.save(tmp_path, scripts, [], {}, record)
+    again, _ = textgen.variants(tmp_path)  # a dialogue of stage 4a keeps the writer of its user
+    assert [(one.family, one.second) for one in again] == [("run-0000", False), ("run-0001", True)]
+    del record["scripts"][1]["second"]  # a run from before the second writer
+    (tmp_path / "record.json").write_text(json.dumps(record), encoding="utf-8")
+    assert [one.second for one in textgen.variants(tmp_path)[0]] == [False, False]
+
+
+def test_topics_keep_the_lines_that_fit_once():
+    asked = []
+
+    def write(rows):
+        asked.extend(rows)
+        lines = ["週末の過ごし方", " 朝ごはんの用意 ", "", "ABCの話", "雨", "雨の日の過ごし方。", "週末の過ごし方"]
+        return [written("\n".join(lines))] + [written("朝ごはんの用意\n夏休みの宿題")] * (len(rows) - 1)
+
+    found = textgen.topics(write, Gemma())
+    first, second = prompts.CATEGORIES[0], prompts.DOMAINS[0]
+    assert len(asked) == len(prompts.CATEGORIES) * len(prompts.DOMAINS) == 120
+    shown = prompts.TOPIC_ASK.format(category=first, domain=second)
+    assert asked[0] == textgen.simulator_ids(Gemma(), [{"role": "user", "content": shown}])
+    assert found == [
+        {"category": first, "domain": second, "topic": "週末の過ごし方"},
+        {"category": first, "domain": second, "topic": "朝ごはんの用意"},
+        {"category": first, "domain": prompts.DOMAINS[1], "topic": "夏休みの宿題"},
+    ]
+
+
+def test_topics_job_writes_the_candidates_of_its_run(tmp_path, monkeypatch):
+    script_ = pytest.importorskip("generate_text")  # needs the extra `cloud`, which make setup does not install
+    seeded = []
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(manual_seed=seeded.append))
+    monkeypatch.setattr(script_.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(script_, "runs", SimpleNamespace(commit=lambda: None))
+    monkeypatch.setattr(script_.textgen, "load_simulator", lambda stand_in: ("gemma", Gemma()))
+    monkeypatch.setattr(script_.japanese, "batched", lambda rows, write, *rest: (write(rows), {}))
+    settings = []
+
+    def generate(model, tok, rows, **asked):
+        settings.append(asked)
+        return [written("朝ごはんの用意")] * len(rows)
+
+    monkeypatch.setattr(script_.japanese, "generate", generate)
+    assert script_.topics_job.local("run1", time.time() + 60, 3) == 1
+    assert seeded == [3] and settings == [textgen.SIMULATOR | {"max_new_tokens": 256}]
+    found = json.loads((tmp_path / "M1-02" / "run1" / "candidates.json").read_text(encoding="utf-8"))
+    assert found == [{"category": prompts.CATEGORIES[0], "domain": prompts.DOMAINS[0], "topic": "朝ごはんの用意"}]
+    with pytest.raises(RuntimeError, match="attempted before"):
+        script_.topics_job.local("run1", time.time() + 60, 3)
