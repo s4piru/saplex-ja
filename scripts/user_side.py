@@ -1570,9 +1570,13 @@ def real(
         print(f"{one['asides']} of {records} records have one ({one['asides'] / max(1, records):.0%})")
 
 
-def trained(store, folder) -> tuple[int, float]:
-    """The training records of the folder `folder` of a volume and their hours, by its `records.json`."""
-    found = json.loads(b"".join(store.read_file(f"{folder}/records.json")))
+def listed(store, folder) -> dict:
+    """The `records.json` of the folder `folder` of a volume."""
+    return json.loads(b"".join(store.read_file(f"{folder}/records.json")))
+
+
+def trained(found) -> tuple[int, float]:
+    """The training records of a folder and their hours, by its `records.json` `found`."""
     frames = [
         count for (_, split, _), count in zip(found["manifest"], found["frames"], strict=True) if split == "train"
     ]
@@ -1580,32 +1584,74 @@ def trained(store, folder) -> tuple[int, float]:
 
 
 @app.local_entrypoint()
-def manifest(processed: str, real: str, seed: int = 0, out: str = str(CONFIGS / "data" / "user_side_mix.json")):
-    """`processed`: `<kind>=<run>,...`, the runs of `process` (of this task, or `<task>/<run>`); `real`:
-    `<kind>=<set>+<set>,...`, the sets of `real` (a run id, `-3b` for its dialogues) below
-    `saplex.cloud.user_side.RECORDS`."""
+def manifest(
+    processed: str,
+    real: str,
+    seed: int = 0,
+    out: str = str(CONFIGS / "data" / "user_side_mix.json"),
+    stages: str = ",".join(rules.NEEDS),
+):
+    """`processed`: `<kind>=<name>+<name>,...`, runs of `process` (of this task, or `<task>/<run>`) with all their
+    parts, or parts alone (`<task>/<run>/<part>`); `real`: `<kind>=<set>+<set>,...`, the sets of `real` (a run id,
+    `-3b` for its dialogues) below `saplex.cloud.user_side.RECORDS`; the plain sets are `[sets]` of
+    `configs/data/user_side.toml`. `stages`: the stages written into `out` (2 and 3a, one mix, together); the others
+    it has stay as they are, drawn with its `seed`; `shares` are those of the last write, and the `pools` of a kind
+    those of the last write that read it. Every kind that a stage written reads needs a processed name, and a part is
+    named once. Prints the folders read whose compositions are known by the folder alone (no `text`, `said` or `run`
+    in its `records.json`)."""
+    only = stages.split(",")
+    if ("2" in only) != ("3a" in only):
+        raise ValueError("stages 2 and 3a are one mix: write them together")
+    made = json.loads(Path(out).read_text(encoding="utf-8")) if Path(out).exists() else {}
+    if set(made.get("stages", {})) - set(only) and made["seed"] != seed:
+        raise ValueError(f"{out} keeps stages drawn with the seed {made['seed']}: write them all for another seed")
     tables = tomllib.loads((CONFIGS / "data" / "user_side.toml").read_text(encoding="utf-8"))
-    kinds = {
-        kind: {"plain": {folder: trained(runs, folder) for folder in found}} for kind, found in tables["sets"].items()
-    }
-    sources = {}  # a processed part and the folder whose compositions it holds
-    for kind, run in (one.split("=") for one in processed.split(",")):
-        named = run if "/" in run else f"{TASK}/{run}"  # a run of `process` of another task as `<task>/<run>`
-        parts = sorted(entry.path for entry in runs.listdir(named) if entry.path.rsplit("/", 1)[-1].isdigit())
-        kinds[kind]["processed"] = {folder: trained(runs, folder) for folder in parts}
-        sources |= {part: json.loads(b"".join(runs.read_file(f"{part}/records.json")))["source"] for part in parts}
+    needed = [kind for kind in tables["sets"] if any(kind in rules.NEEDS[stage] for stage in only)]
+    kinds = {kind: {"plain": {}} for kind in needed}
+    drawn, sources, alone = {}, {}, {}  # each folder's compositions; a part and its source; folders known alone
+
+    def add(kind, pool, folder, found, composed=None):
+        kinds[kind].setdefault(pool, {})[folder] = trained(found)
+        composed, origin = composed or found, sources.get(folder, folder)
+        drawn[folder] = rules.compositions(composed, origin)
+        if not {"text", "said", "run"} & set(composed):
+            alone[folder] = origin
+
+    for kind in needed:
+        for folder in tables["sets"][kind]:
+            add(kind, "plain", folder, listed(runs, folder))
+    for kind, names in (one.split("=") for one in filter(None, processed.split(","))):
+        if kind not in needed:
+            raise ValueError(f"--processed names {kind}, which the stages {stages} do not read")
+        for name in names.split("+"):
+            named = name if "/" in name else f"{TASK}/{name}"  # a run of `process` of another task as `<task>/<run>`
+            whole = not named.rsplit("/", 1)[-1].isdigit()  # a run, not one of its parts
+            parts = [entry.path for entry in runs.listdir(named)] if whole else [named]
+            if not (parts := sorted(part for part in parts if part.rsplit("/", 1)[-1].isdigit())):
+                raise ValueError(f"{named} is no run of `process` nor one of its parts")
+            for part in parts:  # its own records, of its source's dialogues and draw
+                if part in sources:
+                    raise ValueError(f"--processed names {part} twice")
+                found = listed(runs, part)
+                sources[part] = found["source"]
+                add(kind, "processed", part, found, listed(runs, found["source"]) | {"manifest": found["manifest"]})
+    if unnamed := [kind for kind in needed if "processed" not in kinds[kind]]:
+        raise ValueError(f"--processed names no run for {unnamed}, which the stages {stages} read")
     on_data = builds.RECORDS.removeprefix(f"{commonvoice.MOUNT}/")
     for kind, sets in (one.split("=") for one in filter(None, real.split(","))):
-        found = {f"{builds.RECORDS}/{name}": trained(data, f"{on_data}/{name}") for name in sets.split("+")}
-        kinds[kind]["real"] = found
+        if kind not in needed:
+            raise ValueError(f"--real names {kind}, which the stages {stages} do not read")
+        for name in sets.split("+"):
+            add(kind, "real", f"{builds.RECORDS}/{name}", listed(data, f"{on_data}/{name}"))
     kinds = {
         kind: {pool: {f: one for f, one in folders.items() if one[0]} for pool, folders in pools.items()}
         for kind, pools in kinds.items()
     }
     stage = tomllib.loads((CONFIGS / "stages" / "4b.toml").read_text(encoding="utf-8"))
     last = stage["steps"] * stage["batch"] * stage["accumulate"]  # 4b reads each of its records about once
-    made = {"seed": seed, "shares": tables["mix"], "stages": rules.stages(kinds, tables["mix"], seed, last, sources)}
-    made["pools"] = {
+    written = rules.stages(kinds, tables["mix"], seed, last, sources, only, drawn)
+    made |= {"seed": seed, "shares": tables["mix"], "stages": made.get("stages", {}) | written}
+    made["pools"] = made.get("pools", {}) | {
         kind: {
             pool: {
                 "folders": len(f),
@@ -1617,8 +1663,10 @@ def manifest(processed: str, real: str, seed: int = 0, out: str = str(CONFIGS / 
         for kind, pools in kinds.items()
     }
     Path(out).write_text(json.dumps(made, indent=1) + "\n", encoding="utf-8")
-    print(json.dumps(made["pools"], indent=1))
-    print(json.dumps({stage: one["read"] for stage, one in made["stages"].items()}, indent=1))
+    print(json.dumps({kind: made["pools"][kind] for kind in kinds}, indent=1))
+    print(json.dumps({stage: one["read"] for stage, one in written.items()}, indent=1))
+    if read := {alone[f] for one in written.values() for f in one["data"].split(",") if f in alone}:
+        print(f"known by the folder alone (no `text`, `said` or `run`): {', '.join(sorted(read))}")
 
 
 @app.local_entrypoint()

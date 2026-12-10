@@ -142,8 +142,9 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     }
 
 
-def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_data_takes(tmp_path, monkeypatch):
+def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_data_takes(tmp_path, monkeypatch, capsys):
     sources = {}  # the folder that a processed part was made from
+    texts = {}  # the text run of a folder's dialogues
 
     def read_file(path):
         folder = path.removesuffix("/records.json")
@@ -151,7 +152,7 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
         size = 1000 if folder.startswith("M7-A4") else 600 if late else 20  # the kinds of 4b fill its 12,000 records
         rows = [[f"d3b-{n:06d}", "train", "u001"] for n in range(size)] + [["d3b-900000", "dev", "u185"]]
         found = {"manifest": rows, "frames": [450] * (size + 1), "source": sources.get(folder, f"M7-A2/{folder}")}
-        return [json.dumps(found).encode()]  # 36 s each
+        return [json.dumps(found | texts.get(folder, {})).encode()]  # 36 s each
 
     count = {"p1": 2, "p2": 2, "p3": 6}
     parts = [SimpleNamespace(path=f"M7-A3/{kind}/{n:03d}") for kind in count for n in range(count[kind])]
@@ -165,6 +166,7 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
     real = "single=r1,dialogues=r1-3b+r2-3b,bargein=" + "+".join(f"r{n}-4a" for n in range(6))
     user_side.manifest.info.raw_f(processed=processed, real=real, out=str(out))
     made = json.loads(out.read_text(encoding="utf-8"))
+    assert list(made["pools"]) == ["single", "dialogues", "bargein", "backchannel"]  # the order of [sets]
     assert made["pools"]["single"]["real"] == {"folders": 1, "records": 20, "hours": 0.2}
     assert made["pools"]["single"]["processed"]["folders"] == 2 and made["pools"]["bargein"]["real"]["folders"] == 6
     assert "/data/user-side/records/r1" in made["stages"]["2"]["data"].split(",")
@@ -180,6 +182,84 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
     sources.update({part: next(f for f in three if f.startswith("M")) for part in three if "/p2/" in part})
     with pytest.raises(ValueError, match="stage 3b would read the compositions of"):
         user_side.manifest.info.raw_f(processed=processed, real=real, out=str(out))
+    sources.clear()
+    spoken = "dialogues=r1-3b+r2-3b"  # the real sets of the one kind that 3b reads
+    # A stage written alone from the inputs of the whole call: the file as it was, byte for byte.
+    before = out.read_bytes()
+    user_side.manifest.info.raw_f(processed="dialogues=p2", real=spoken, out=str(out), stages="3b")
+    assert out.read_bytes() == before
+    # A stage written alone, from parts named one by one and from two runs: the other stages stay as they were.
+    before = json.loads(before)
+    alone = "dialogues=M7-A3/p2/000+M7-A3/p2/001+M7-C8/p4"
+    user_side.manifest.info.raw_f(processed=alone, real=spoken, out=str(out), stages="3b")
+    after = json.loads(out.read_text(encoding="utf-8"))
+    assert {stage: after["stages"][stage] for stage in ("2", "3a", "4a", "4b")} == {
+        stage: before["stages"][stage] for stage in ("2", "3a", "4a", "4b")
+    }
+    assert (
+        after["pools"]["dialogues"]["processed"]["folders"] == 4
+        and after["pools"]["bargein"] == before["pools"]["bargein"]
+    )
+    # A plain set and a part of another set, composed from the same dialogues of one text run at one draw.
+    three = after["stages"]["3b"]["data"].split(",")
+    numbered = [f for f in three if f.rsplit("/", 1)[-1].isdigit()]
+    plain, part = next(f for f in three if f.startswith("M") and f not in numbered), numbered[0]
+    texts.update({folder: {"text": "T1", "draw": 0} for folder in (plain, f"M7-A2/{part}")})
+    with pytest.raises(ValueError, match="stage 3b would read 20 compositions of a draw twice"):
+        user_side.manifest.info.raw_f(processed=alone, real=spoken, out=str(out), stages="3b")
+    texts.clear()
+    # A part named alone is that part, and its compositions are its own records of its source's dialogues.
+    texts["M7-A2/M7-A3/p2/000"] = {"run": "R1"}  # its source is known by its synthesis run
+    user_side.manifest.info.raw_f(processed="dialogues=M7-A3/p2/000", real=spoken, out=str(out), stages="3b")
+    three = json.loads(out.read_text(encoding="utf-8"))["stages"]["3b"]["data"].split(",")
+    assert "M7-A3/p2/000" in three and "M7-A3/p2/001" not in three
+    plain = next(f for f in three if f.startswith("M") and "/p2/" not in f)
+    known = {plain, "/data/user-side/records/r1-3b"}  # no `text`, `said` or `run` yet
+    printed = set(capsys.readouterr().out.splitlines()[-1].split(": ", 1)[1].split(", "))
+    assert known < printed and "M7-A2/M7-A3/p2/000" not in printed
+
+    def held(first, last) -> dict:  # training records d3b-<first> to d3b-<last - 1> of the text run T1 at draw 0
+        rows = [[f"d3b-{n:06d}", "train", "u001"] for n in range(first, last)]
+        return {"manifest": rows, "frames": [450] * len(rows), "text": "T1", "draw": 0}
+
+    texts.update({plain: held(100, 120), "M7-A2/M7-A3/p2/000": held(0, 120)})  # the part holds 0 to 19 of these
+    # Two real sets of the replies of one fetch: two windows of it hold other dialogues, one window twice the same.
+    for name, first in (("r1-3b", 0), ("r2-3b", 1500)):
+        texts[f"user-side/records/{name}"] = {"said": {"clips": "C1", "first": first}, "draw": 0}
+    user_side.manifest.info.raw_f(processed="dialogues=M7-A3/p2/000", real=spoken, out=str(out), stages="3b")
+    assert "known by the folder alone" not in capsys.readouterr().out  # 3b reads no such folder now
+    texts["user-side/records/r2-3b"]["said"]["first"] = 0
+    with pytest.raises(ValueError, match="stage 3b would read 20 compositions of a draw twice"):
+        user_side.manifest.info.raw_f(processed="dialogues=M7-A3/p2/000", real=spoken, out=str(out), stages="3b")
+    texts.clear()
+    # Refused: a kind that no stage written reads (a wrong one too), a run with no part, 2 or 3a alone, another seed.
+    with pytest.raises(ValueError, match="--processed names dialogue, which the stages 2,3a,3b,4a,4b do not read"):
+        user_side.manifest.info.raw_f(processed=processed.replace("dialogues", "dialogue"), real=real, out=str(out))
+    with pytest.raises(ValueError, match="--real names single, which the stages 3b do not read"):
+        user_side.manifest.info.raw_f(processed="dialogues=p2", real=real, out=str(out), stages="3b")
+    with pytest.raises(ValueError, match="--processed names bargein, which the stages 3b do not read"):
+        user_side.manifest.info.raw_f(processed="dialogues=p2,bargein=p3", real=spoken, out=str(out), stages="3b")
+    with pytest.raises(ValueError, match="M7-A3/p9 is no run of `process` nor one of its parts"):
+        user_side.manifest.info.raw_f(processed="dialogues=p9", real=spoken, out=str(out), stages="3b")
+    with pytest.raises(ValueError, match="stages 2 and 3a are one mix"):
+        user_side.manifest.info.raw_f(processed="single=p1", real="single=r1", out=str(out), stages="2")
+    with pytest.raises(ValueError, match="stages 2 and 3a are one mix"):
+        user_side.manifest.info.raw_f(processed="single=p1", real="single=r1", out=str(out), stages="3a")
+    with pytest.raises(ValueError, match="keeps stages drawn with the seed 0"):
+        user_side.manifest.info.raw_f(processed="dialogues=p2", real=spoken, out=str(out), stages="3b", seed=1)
+    # Refused: a kind read with no processed name (none at all too), and a part named twice, in one kind or two.
+    with pytest.raises(ValueError, match=r"--processed names no run for \['dialogues'\], which the stages 3b read"):
+        user_side.manifest.info.raw_f(processed="", real=spoken, out=str(out), stages="3b")
+    late = real.split(",")[2]  # the real sets of the barge-in kind
+    with pytest.raises(ValueError, match=r"--processed names no run for \['backchannel'\], which the stages 4a,4b"):
+        user_side.manifest.info.raw_f(processed="bargein=p3", real=late, out=str(out), stages="4a,4b")
+    with pytest.raises(ValueError, match="--processed names M7-A3/p2/000 twice"):
+        user_side.manifest.info.raw_f(processed="dialogues=p2+M7-A3/p2/000", real=spoken, out=str(out), stages="3b")
+    twice = "bargein=p3,backchannel=M7-A3/p3/005"  # a run whole under one kind, and one of its parts under another
+    with pytest.raises(ValueError, match="--processed names M7-A3/p3/005 twice"):
+        user_side.manifest.info.raw_f(processed=twice, real=late, out=str(out), stages="4a,4b")
+    user_side.manifest.info.raw_f(processed=processed, real=real, out=str(out), seed=1)  # a full call: any seed
+    assert json.loads(out.read_text(encoding="utf-8"))["seed"] == 1
 
 
 def test_survey_counts_the_pauses_and_the_silences_by_stage_and_pool_and_the_onsets_by_sound(

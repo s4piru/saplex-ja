@@ -687,7 +687,20 @@ of the stage real. From 3b on a stage names no composition twice: no folder twic
 folder it was made from (`source` of its `records.json`: the same compositions, of the same draw). `stages` refuses
 a mix in which 4a or 4b reads less than `least_real` (0.25) real, measured, or 4b lists records more than `ROOM`
 (0.05) of them away from what its updates draw, or a backchannel share more than `ROOM` above `late_backchannel`.
-`scripts/user_side.py::manifest` writes it to `configs/data/user_side_mix.json`; `--data
+It refuses as well a stage that would read two compositions of one dialogue at one draw from two folders
+(`compositions`: the text run of a synthetic set or the clips and first clip (`said`) of the replies of a real one,
+the record's name behind its stage, and `draw` of its `records.json`, 0 for a composition made before `--draw`; a
+processed part has its own records of its source's dialogues and draw); a synthetic set is known by its synthesis
+`run` as well, which a set composed again from its clips keeps. A folder with none of `text`, `said` and `run` is
+known by its own name alone, so this check does not see it beside another folder: `manifest` prints such folders
+that a stage written reads.
+`scripts/user_side.py::manifest` writes it to `configs/data/user_side_mix.json`: the plain pool is `[sets]`, the
+processed pool the runs of `process` or single parts of them that `--processed` names (the partition of the sources
+between the two pools is in what is named), and `--stages` writes those stages alone (each from the kinds it reads;
+2 and 3a together), keeping the others of the file, at its `seed`; `shares` are those of the last write, and the
+`pools` of a kind those of the last write that read it. A kind that no stage written reads, a kind read with no
+processed name, a part named twice, or a name with no part, is refused. 4b written alone takes the barge-in order of
+its own sets, so 4a and 4b are written together when the barge-in sets change. `--data
 configs/data/user_side_mix.json:<stage>` of the trainer names the folders of a stage (`stage_data`).
 
 ## Real conversations (plan v2, A9)
