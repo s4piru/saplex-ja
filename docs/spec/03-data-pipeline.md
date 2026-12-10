@@ -372,7 +372,10 @@ turn that speaks over a reply (4a) and a monologue (4b) have none. `compose` pau
 in its middle, with the room of the clip (`timeline.room`: what the clip holds before and behind its speech, 0.16
 s, two steps of the aligner's grid, away from its first and last word; with less than 0.2 s of that, the middle
 half of the silence; played forth and back; never digital silence), and the event `pause` of the turn has its
-frames. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
+frames. A place is `loud` unless every 20 ms step of what `room` plays there (`timeline.played`, the room or the
+middle half) is 20 dB under the clip's loud steps (its 90th percentile; `records.quiet_fill`): the turn makes no
+pause in a loud place but draws its numbers as if it did, so a pause is never a loop of the clip's own sound and
+no later draw moves. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
 of their own (`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word
 times and the corpus's punctuation; `floor` keeps a turn's longest such pause). `real` gives such a turn the clip's
 `pause` as `natural`, at the clip's speed, and `compose` writes its frames, cut to the speech (behind an answer
