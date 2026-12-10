@@ -455,7 +455,9 @@ the speaker in an order drawn with the seed, or `rs-` and a hash of the clip's n
 speaker: a clip is a voice of its own and enters single turns only). `reply` has the frozen thinker answer
 every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<run id>`, single turns for stages
 1b, 2 and 3a, and `<run id>-3b`, dialogues of one speaker each out of 3 to 6 of those exchanges, with the gaps of
-"Timeline rules" and no new synthesis (`saplex.datagen.user_side.dialogues`). Every record is `train`, has the
+"Timeline rules" and no new synthesis (`saplex.datagen.user_side.dialogues`). A user's turn that ends on a word that
+continues the sentence (`saplex.datagen.user_side.trailing`: `place` "particle", never こと) has the response delay of
+a trailing turn, the others that of a clear one (the owner, 2026-12-10). Every record is `train`, has the
 label as `user_voice` and the row of its source as `rights_id`. The sets lie on the private data volume,
 `user-side/records/<set>/` (`saplex.cloud.user_side.RECORDS`; a trainer names them as `/data/user-side/records/<set>`),
 never on the volume of the runs; the talker's `prepare` refuses a set there (decision 0085).

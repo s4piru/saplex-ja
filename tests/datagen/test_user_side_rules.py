@@ -210,3 +210,9 @@ def test_the_records_left_out_of_training_are_the_dialogues_of_the_held_common_v
     folder = "/data/user-side/records/20261210T005137Z-3b"
     assert user_side.left_out(folder) == {f"d3b-{n:06d}" for n in range(73, 77)}
     assert user_side.left_out("/data/user-side/records/20261210T005141Z-3b") == set()
+
+
+def test_a_recorded_turn_trails_when_its_last_word_continues_the_sentence():
+    assert user_side.trailing("駅まで歩いて行ったんですけど。") and user_side.trailing("それで、雨が降ってきて")
+    assert not user_side.trailing("駅まで歩いて行きました。") and not user_side.trailing("明日は晴れますか？")
+    assert not user_side.trailing("それが一番大事なこと。") and not user_side.trailing("")
