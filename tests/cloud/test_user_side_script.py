@@ -160,3 +160,14 @@ def test_places_counts_the_pauses_and_the_places_by_stage_and_pool_and_the_onset
     assert lines[0] == "3b plain " + json.dumps(counts) and lines[1].startswith("3b processed ")
     assert lines[3] == "4a plain " + json.dumps({key: 2 * value for key, value in counts.items()})  # read twice
     assert lines[6] == "audio [(('barge_in', 1), 3), (('user_turn', 0), 3)]" and lines[-1].startswith("run 2026")
+
+
+def test_natural_gives_the_job_its_split_and_the_clips_to_look_at_and_prints_the_cost(monkeypatch, capsys):
+    job = Job({"run": "r", "split": "dev", "turns": 50, "counts": {}, "lengths": {}, "seconds": {"job": 600.0}})
+    monkeypatch.setattr(user_side, "TASK", "M7-C1")
+    monkeypatch.setattr(user_side, "natural_job", job)
+    user_side.natural.info.raw_f(split="dev", clips="", parts=2, windows=500, most=60, gpu="L4", minutes=30)
+    options, (run, deadline, split, clips, parts, windows, most) = job.asked
+    assert options["gpu"] == "L4" and options["timeout"] == 1800 and deadline > time.time()
+    assert (split, clips, parts, windows, most) == ("dev", [], 2, 500, 60)
+    assert '"usd"' in capsys.readouterr().out

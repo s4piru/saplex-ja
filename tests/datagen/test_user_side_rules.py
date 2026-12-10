@@ -158,3 +158,57 @@ def test_onsets_are_the_frames_from_the_start_a_record_names_to_the_first_loud_f
     ]
     assert user_side.onsets(levels, events) == [("user_turn", 0), ("barge_in", 1), ("user_aizuchi", -2)]
     assert user_side.onsets(np.full(60, 0.0), events[:1]) == [("user_turn", None)]
+
+
+def test_a_pause_falls_after_a_filler_a_particle_or_elsewhere():
+    assert [user_side.place(word) for word in ("えーと", "あのー", "けど", "行って", "から")] == [
+        "filler",
+        "filler",
+        "particle",
+        "particle",
+        "particle",
+    ]
+    assert [user_side.place(word) for word in ("です", "ました", "ね", "東京")] == ["elsewhere"] * 4
+
+
+def speech(spans, length, rate=1000):
+    """A wave at `rate` that is loud in `spans` (s) and quiet elsewhere."""
+    import numpy as np
+
+    wave = np.full(round(length * rate), 0.001)
+    for start, end in spans:
+        wave[round(start * rate) : round(end * rate)] = 0.5
+    return wave
+
+
+def test_pauses_are_silences_of_their_lengths_between_two_words():
+    words = [("今日", 0.0, 0.5), ("は", 0.5, 0.7), ("えー", 0.7, 1.0), ("雨", 1.8, 2.2), ("です", 2.2, 2.6)]
+    loud = user_side.loudness(speech([(0.0, 1.0), (1.8, 2.6)], 3.0), 1000)
+    assert user_side.pauses(words, loud, 0.4, 1.5) == [(2, 1.0, 1.8)]
+    assert user_side.pauses(words, loud, 0.9, 1.5) == []
+    noisy = user_side.loudness(speech([(0.0, 2.6)], 3.0), 1000)  # the aligner's gap is not quiet: no pause
+    assert user_side.pauses(words, noisy, 0.4, 1.5) == []
+
+
+def test_a_turn_is_cut_around_a_pause_after_a_filler_or_particle_from_silence_to_a_word_that_ends():
+    words = [
+        ("前", 0.0, 0.4),  # a silence of 0.5 s behind it: the turn begins behind it
+        ("今日", 0.9, 1.3),
+        ("けど", 1.3, 1.6),  # the pause of 0.8 s
+        ("雨", 2.4, 2.8),
+        ("です", 2.8, 3.2),  # a silence of 0.5 s behind it, and a word that ends: the turn ends here
+        ("次", 3.7, 4.0),
+    ]
+    spans = [(0.0, 0.4), (0.9, 1.6), (2.4, 3.2), (3.7, 4.0)]
+    loud = user_side.loudness(speech(spans, 4.5), 1000)
+    assert user_side.cut_turns(words, loud, 0.4, 1.5) == [(1, 2, 4)]
+    ends_on = [*words[:4], ("から", 2.8, 3.2), words[5]]  # a turn does not end on a word that goes on: the
+    assert user_side.cut_turns(ends_on, loud, 0.4, 1.5) == [(3, 4, 5)]  # pause behind から is the next turn's
+    after_sentence = [words[0], words[1], ("でした", 1.3, 1.6), *words[3:]]  # no pause after a complete sentence
+    assert user_side.cut_turns(after_sentence, loud, 0.4, 1.5) == []
+
+
+def test_a_synthetic_turn_is_paused_behind_the_word_that_goes_on_with_the_longest_silence():
+    words = [("雨", 0.0, 0.3), ("が", 0.3, 0.5), ("降っ", 0.7, 1.0), ("て", 1.0, 1.1), ("寒い", 1.4, 1.8)]
+    assert user_side.boundary(words) == 3  # behind て (0.3 s), not behind が (0.2 s)
+    assert user_side.boundary([("雨", 0.0, 0.3), ("です", 0.8, 1.0), ("ね", 1.0, 1.2)]) is None
