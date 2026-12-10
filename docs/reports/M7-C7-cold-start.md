@@ -1,6 +1,6 @@
 # M7-C7 The worker's cold start
 
-Steps 1 and 2 of 4 and the window (2026-12-10), nothing deployed. `scripts/measure_start.py` starts the closed worker
+Steps 1 to 3 of 4 and the window (2026-12-10), nothing deployed. `scripts/measure_start.py` starts the closed worker
 twice on a new H200 container (first read on that host / read again; seconds since the process began); head pack
 `M7-D3/20261210T010654Z` (provisional). Runs `M7-C7/20261210T045227Z` to `…070718Z`, two a column, the first with
 the head.
@@ -41,6 +41,26 @@ of the mouth, 30 s with the head (Dynamo's tracing, which torch 2.8 does not cac
   ms at 20 and 40% against 22.8 to 26.5 with all, above the about 27 ms that a step of about 53 ms leaves in a frame
   of 80 ms. Behind ready now, fewer would only shorten the window.
 
+## Step 3: the thinker read straight to the device
+
+| Phase (`…094006Z`, the head on; new host / again) | Mouth ready first (step 2) | Step 3 |
+|---|---|---|
+| The cache's file with the imports; the profile hashed (MD5) | 4.2 to 7.0; 1.1 to 1.9 | 6.7 / 4.1; none (decision 0137) |
+| Thinker into host memory; onto the device | 36 to 43 / 21; 12 to 13 | none; 29.2 / 13.2 |
+| **With the head: ready**; the head built | **120.5 / 89.0**; 155.0 / 120.6 | **91.7 / 67.4**; 121.7 / 97.9 |
+| Peaks: device; host memory | 104.3 GiB; 119.7 GiB | 104.4 GiB (113.1 the second start); 24.9 GiB |
+
+- 16 threads read the thinker's 63.4 GB in 64 MiB blocks through page-locked buffers onto its tensors on the device,
+  where transformers builds it (`engines/weights.py`); it then gives back the about 30 GiB that its experts, read one
+  by one and fused, leave in torch's allocator (without: 133.8 GiB, `…091423Z`; 113.1 is that moment of a start).
+  The host could be smaller than 128 GiB (not changed here).
+- **Identical.** The 1,411 tensors equal the authors' loader's to the bit (`…090033Z`; 60.2 GiB allocated at most).
+  Both loaders, one container, one cache (`…090425Z`): identical outputs and `written`. The final code's precompile
+  (`…092304Z`, key 5e7a7f784432b394, `same: true`) equals step 2's `…064721Z` in both.
+- **Outputs vary between containers** with the same code and cache, each consistent in itself: `…084656Z` (key
+  5d1849bd64ec1469) differs from `…064721Z` in all four conversations from frame 62, the A/B in `written` at 2 of 17
+  turns. Not the loader: a check of identical outputs holds within one container.
+
 ## The window: the visitor chooses (the owner, 2026-12-10)
 
 Ready with the head at 120.5 / 89.0 s (294 to 318 before); the mouth alone 93.1 / 70.4. Admission's countdowns
@@ -67,7 +87,10 @@ is the same on every path):
   owner, 2026-12-10; `Limits.visitor_waits`, spec 07 "Quota").
 - **Ticket** 100 s (was 60): the longest hold (98 s, with the grace) and 2 s to ask once ready, so that a
   conversation after the longest wait has its 60 s. A lease of 460 s reserves 206 cents (193); a day still admits 7 cold / 12 warm / 5 at worst
-  (baseline 35 cents, worst 6, was 7). The gateway stays 220 s after its last request.
+  (baseline 35 cents, worst 6, was 7). The gateway stays 220 s after its last request. In the worst case (a cold
+  start that uses its whole allowance, then the longest hold) the conversation can be about 1 s shorter than 60 s.
+  The cut 2 s before the lease's deadline (`CUT_S`, #276) shortens a hold only for an engine ready more than 58 s
+  after its allowance of 300 s (ready + 2 + 98 > 460 - 2): the times above stand (its process is ready in about 92 s).
 - **Second session after a cold start.** A first visitor who starts at once, 2 s after ready, leaves 2.4 s of build
   before the session; the head is built 30.2 s after it ends (`test_worker.py`, 151 pieces as measured): a visitor who
   waits from then has it within the 60 s. Back to back without the head, each gap (0 to 2.5 s) alone moves the build:
@@ -77,4 +100,5 @@ is the same on every path):
 - **Fixed at the connection** (the owner, 2026-12-10). The earlier line stays for the race alone (the coordinator's
   reading, for the owner to confirm). A gateway restart loses the countdowns: the lease's deadline holds.
 
-**Cost** (`task` = M7-C7): step 1 $3.12 (8 starts), step 2 $4.16 (2 cache builds, 8 starts), the window none: $7.28.
+**Cost** (`task` = M7-C7): step 1 $3.12 (8 starts), step 2 $4.16 (2 cache builds, 8 starts), the window none,
+step 3 $4.40 (2 cache builds, a check of the weights, the A/B, 2 measures of 2 starts): $11.68.

@@ -47,10 +47,11 @@ def lines(folder, count) -> list[dict]:
 
 
 def bank(folder, clips) -> dict:
-    """The backchannels that the records of stage 4b can have, of the bank `clips` (`configs/backchannels.json`):
-    under `a` `[item, token ids, file]` for every clip of an item that the thinker writes in one or two tokens
-    (`backchannels` in `result.json` of the text run in `folder`), under `u` `[item, file]` by the user voice."""
-    ids = json.loads(Path(folder, "result.json").read_text(encoding="utf-8"))["backchannels"]
+    """The backchannels that the records of stage 4a and 4b can have, of the bank `clips`
+    (`configs/backchannels.json`): under `a` `[item, token ids, file]` for every clip of an item that the thinker
+    writes in one or two tokens (`backchannels` in `result.json` of the text run in `folder`; a run of dialogues
+    has none), under `u` `[item, file]` by the user voice."""
+    ids = json.loads(Path(folder, "result.json").read_text(encoding="utf-8")).get("backchannels", {})
     users = {}
     for item, files in clips["u"].items():
         for file in files:
