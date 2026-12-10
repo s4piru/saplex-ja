@@ -112,8 +112,9 @@ OPENING = np.concatenate([clip(0.05, 0.0), clip(0.3, 0.4), clip(0.1, 0.0)])  # 0
 
 
 def long(turns, cut=None):
-    """`turns` with every reply of 14 tokens, 3.7 s of sound, and the silence `cut` in every user turn."""
-    answer = Turn("agent", "statement", clip(3.7, 0.5), (0.16, 3.5), stream=LONG, onsets=ONSETS)
+    """`turns` with every reply of 14 tokens, 3.7 s of sound, whose continuation fits, and the silence `cut` in every
+    user turn."""
+    answer = Turn("agent", "statement", clip(3.7, 0.5), (0.16, 3.5), stream=LONG, onsets=ONSETS, fits=True)
     return [answer if turn.role == "agent" else dataclasses.replace(turn, cut=cut) for turn in turns]
 
 
@@ -155,7 +156,7 @@ def test_compose_speaks_over_about_prob_of_the_answers_never_before_a_short_turn
         assert all(e["pause"] for e, before in users if before != "barge_in" and e["kind"] != "short")  # prob 1
     assert abs(over / behind - RULES["prob"]) < 0.05 and min(starts) >= 0.35 and max(starts) <= 0.70
     turns = long(dialogue(3))
-    turns[1] = dialogue(1)[1]  # 7 tokens: nowhere to speak over it; said whole, and the dialogue goes on
+    turns[1] = dataclasses.replace(dialogue(1)[1], fits=True)  # 7 tokens: nowhere to speak over it; said whole
     line = compose(
         turns, np.random.default_rng(1), CFG | {"barge_in": RULES | {"prob": 1.0}}, SPEC, "stage4a", None, True
     )
@@ -214,3 +215,66 @@ def test_a_share_stop_of_the_drawn_barge_ins_opens_with_a_stop_phrase_and_the_ov
                     behind = sound + round(0.4 * RATE)  # the next turn right behind it
                     assert np.all(np.abs(line.user[behind : behind + RATE // 2] - 0.25) < 0.01)
     assert abs(opened / drawn - RULES["stop"]) < 0.05
+
+
+def test_a_drawn_barge_in_comes_only_on_an_answer_whose_continuation_fits():
+    every = CFG | {"barge_in": RULES | {"prob": 1.0}}
+    yielded = []
+    for seed in range(20):
+        turns = long(dialogue(3))
+        turns[1] = dataclasses.replace(turns[1], fits=False)  # what the script says behind it needs the whole answer
+        line = compose(turns, np.random.default_rng(seed), every, SPEC, "stage4a", None, True)
+        yielded.append([event["yielded"] for event in line.events if event["type"] == "agent_turn"])
+    assert {first for first, *_ in yielded} == {False} and sum(second for _, second, _ in yielded) >= 15
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_a_pair_goes_on_to_the_next_drawn_answer_where_the_first_cannot_be_placed(seed):
+    quiet = CFG | {"room_tone_dbfs": {"stage4a": [-120.0, -120.0]}, "barge_in": RULES | {"prob": 1.0}}
+    turns = long(dialogue(3))
+    turns[1] = dataclasses.replace(dialogue(1)[1], fits=True)  # 7 tokens: no place for the opening
+    y, k = (
+        compose(turns, np.random.default_rng(seed), quiet, SPEC, "stage4a", None, True, (half, "うん", OPENING))
+        for half in ("yield", "keep")
+    )
+    assert not y.events[1]["yielded"] and y.events[3]["yielded"] and y.events[:3] == k.events[:3]
+    assert y.events[4]["type"] == "barge_in" and y.events[4]["pair"] and y.events[4]["opening"] == "うん"
+    assert k.events[3]["tokens"] == len(ONSETS) and k.events[4]["type"] == "user_aizuchi" and k.events[4]["pair"]
+
+
+def test_the_halves_of_a_pair_have_the_same_room_tone_up_to_the_place():
+    every = CFG | {"barge_in": RULES | {"prob": 1.0}}  # the room tone of the table
+    for seed in range(10):
+        y, k = (
+            compose(
+                long(dialogue(2)),
+                np.random.default_rng(seed),
+                every,
+                SPEC,
+                "stage4a",
+                None,
+                True,
+                (half, "うん", OPENING),
+            )
+            for half in ("yield", "keep")
+        )
+        start = y.events[2]["user_f"] * SAMPLES
+        assert y.noise_dbfs == k.noise_dbfs and len(y.user) != len(k.user)
+        np.testing.assert_allclose(y.user[:start], k.user[:start], atol=1e-4)  # it is scaled over the whole record
+
+
+def test_a_drawn_barge_in_leaves_left_tokens_unsaid_where_its_ss_comes_behind_the_place():
+    onsets = [0.183, 0.361, 0.635, 0.715, 0.84, 1.233, 1.398, 1.598]  # groups from the tokens 0, 5, 6 and 7
+    reply = dataclasses.replace(REPLY, token_ids=list(range(11, 19)))
+    stream = build_stream(reply, TokenTiming(onsets, [5, 6, 7], [], [], 1.0), SPEC, {})
+    answer = Turn("agent", "statement", clip(1.9, 0.5), (0.183, 1.8), stream=stream, onsets=onsets, fits=True)
+    yielded = {}
+    for overlap in ([0.31, 0.31], RULES["overlap_s"]):  # the SS two frames behind the user's start feeds token 5
+        every = CFG | {"barge_in": RULES | {"prob": 1.0, "overlap_s": overlap}}
+        yielded[overlap[1]] = 0
+        for seed in range(100):
+            turns = [answer if turn.role == "agent" else turn for turn in dialogue(2)]
+            first = compose(turns, np.random.default_rng(seed), every, SPEC, "stage4a", None, True).events[1]
+            assert len(onsets) - first["tokens"] >= LEFT or not first["yielded"]
+            yielded[overlap[1]] += first["yielded"]
+    assert yielded[0.31] == 0 and yielded[RULES["overlap_s"][1]] >= 30

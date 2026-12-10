@@ -312,8 +312,8 @@ def test_a_synthetic_turn_is_never_paused_behind_a_complete_sentence_a_greeting_
 
 def test_the_records_left_out_of_training_are_the_dialogues_of_the_held_common_voice_speaker():
     folder = "/data/user-side/records/20261210T005137Z-3b"
-    assert user_side.left_out(folder) == {f"d3b-{n:06d}" for n in range(73, 77)}
-    assert user_side.left_out("/data/user-side/records/20261210T005141Z-3b") == set()
+    assert {f"d3b-{n:06d}" for n in range(73, 77)} <= user_side.left_out(folder)  # and what `clean` found since
+    assert user_side.left_out("/data/user-side/records/none") == set()  # a folder that it does not name
 
 
 def test_a_recorded_turn_trails_when_its_last_word_continues_the_sentence():
@@ -358,6 +358,18 @@ def test_a_user_turn_is_of_the_first_kind_that_fits():
         "何がいいと思う": "question",
         "何でもいい。": "chit-chat",  # an interrogative word that asks nothing
         "いつも行く": "chit-chat",
+        "道路はどこまでも延びている": "chit-chat",
+        "いつの間にか常連あつかいされてた": "chit-chat",
+        "何度も注意するが、態度を改めない後輩に言ってやる。": "chit-chat",  # the numeral 何
+        "こんなにあった白菜が煮るとこれっぽっちになる": "chit-chat",  # no interrogative word inside another word
+        "ちょっと反省しているところなんです。": "chit-chat",
+        "急ぐほどの話じゃなかった": "chit-chat",
+        "何か知らない？いや、もう帰る": "question",  # a ？ anywhere
+        "そうか、なんでだろう": "question",  # なん of なんで, in the last sentence
+        "誰が来た。それで、もう帰る": "chit-chat",  # the interrogative word is in another sentence
+        "今週の週末、何して過ごそうか？": "question",  # a ？ before an end like そうか
+        "雨が降りそうですか？": "question",
+        "明日の天気はどうなりそうですか。": "question",  # そうですか that is no clause of its own
     }
     assert {text: user_side.kind(text) for text in found} == found
 
