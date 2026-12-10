@@ -22,7 +22,7 @@ import pytest
 from saplex.serve.engines.base import StepOut
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.protocol import AGENT, MAX_CONTROL_BYTES, MIC, VERSION, pack_audio, pack_control, unpack_audio
-from saplex.serve.relay import MIC_PEAK, Grant, conversation, relay_app
+from saplex.serve.relay import MIC_PEAK, Grant, _turns, conversation, relay_app
 
 SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md"
 ORIGIN = "https://demo.example"
@@ -1230,6 +1230,14 @@ async def test_the_log_tells_which_turns_of_the_user_were_answered_and_the_engin
         "turns: 2 of the user, answered 10, after 0.16 s at the median, 0.16 at p90; 1 SS, 1 SE; room tone -70.5 dBFS"
     )
     assert engine.ended == 1
+
+
+def test_the_line_of_the_turns_says_what_the_head_did_in_a_conversation_with_it():
+    seen = {"user": [False] * 4, "agent": [False] * 4, "ss": 0, "se": 0}
+    line = "turns: 0 of the user, answered -; 0 SS, 0 SE; room tone None dBFS"
+    assert _turns(seen, 0.08, {"floor": None}) == line
+    head = {"delegated": 3, "scripts": 2, "confirmed": 1}
+    assert _turns(seen, 0.08, {"floor": None} | head) == line + "; the head: 3 delegated, 2 scripts, 1 confirmed"
 
 
 @pytest.mark.parametrize(("burst", "reason", "frames", "late"), [(25, "end", 68, 480), (75, "stale", 18, 1480)])

@@ -17,13 +17,19 @@ five questions with it over the loopback interface. Nothing is deployed and noth
   memory, no bot check: the page has no widget). `--plain` sessions run without the noise suppression of the
   browser, as a comparison.
 
+With `--head <file>`, the head pack on the volume of the runs (`SAPLEX_HEAD` of the worker, task M7-D4), every
+conversation chooses the head: the first message of level 2 says `"head": true`, and the page of level 3 offers the
+head and has it on. The worker stays that of a closed deployment.
+
 Every conversation is scored as E11 from its recording, which has what the engine heard; the result names the
-recording (`scripts/fetch_recording.py`), and the lines that the worker logged. The WAV of the fake microphone
+recording (`scripts/fetch_recording.py`), the seconds until `ready`, and the lines that the worker logged. Each
+conversation's row is printed as it ends, so that the log of the app keeps it. The WAV of the fake microphone
 stays in the container.
 """
 
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -92,9 +98,10 @@ def kept(before: set) -> Path:
     raise RuntimeError("the worker has written no recording")
 
 
-def talk(epoch: int, clips, room) -> tuple:
-    """One conversation with the worker as the gateway holds one: the mic packets of a visitor who asks `clips`,
-    each at its time. Returns the visitor and the text messages of the worker."""
+def talk(epoch: int, clips, room, head: bool) -> tuple:
+    """One conversation with the worker as the gateway holds one, with the head if `head`: the mic packets of a
+    visitor who asks `clips`, each at its time. Returns the visitor, the text messages of the worker and the
+    seconds until `ready`."""
     import smoke_deploy
     from websockets.exceptions import ConnectionClosed
 
@@ -112,7 +119,8 @@ def talk(epoch: int, clips, room) -> tuple:
             pass
 
     try:
-        socket.send(json.dumps({"epoch": epoch, "seconds": SESSION_S + 4}))
+        asked = time.monotonic()
+        socket.send(json.dumps({"epoch": epoch, "seconds": SESSION_S + 4, "head": head}))
         texts.append(socket.recv(30))  # `ready`
         began = time.monotonic()
         while visitor.sent * live.PACKET < SESSION_S * live.RATE and (packet := visitor.packet()) is not None:
@@ -124,28 +132,32 @@ def talk(epoch: int, clips, room) -> tuple:
         listen(10)
     finally:
         socket.close()
-    return visitor, texts
+    return visitor, texts, began - asked
 
 
 def row(trace: dict, texts, more: dict) -> dict:
-    """What the result says of one conversation: its trace of E11, the delay of each answer and the agent's text."""
+    """What the result says of one conversation: its trace of E11, the delay of each answer and the agent's text.
+    Printed as well, for the log of the app."""
     said = live.said(trace["turns"], live.tokens(texts))
-    return more | trace | {"delays": live.answered(trace), "said": said}
+    found = more | trace | {"delays": live.answered(trace), "said": said}
+    print(json.dumps({key: value for key, value in found.items() if key != "loud"}, ensure_ascii=False), flush=True)
+    return found
 
 
-def level2(sets: dict, ids: dict, ways) -> list:
+def level2(sets: dict, ids: dict, ways, head: bool) -> list:
     rows, used = [], {}
     for name, count, room in ways:
         first = used.get(name, 0)
         used[name] = first + count
         for k in range(first, first + count):
             before = set(os.listdir(recordings.MOUNT))
-            visitor, texts = talk(1000 + len(rows), sets[name][k], live.noise(10.0, k) if room else None)
+            visitor, texts, ready = talk(1000 + len(rows), sets[name][k], live.noise(10.0, k) if room else None, head)
             folder = kept(before)
             heard = live.recorded(folder)
             # The turns are the visitor's own: a pause inside a question splits nothing.
             turns = [[first // live.FRAME, last // live.FRAME] for first, last in visitor.turns if last is not None]
             more = {"way": [name, room], "ids": ids[name][k], "recording": folder.name, "heard": len(heard["turns"])}
+            more["ready_s"] = round(ready, 2)
             rows.append(row(heard | {"turns": turns}, texts, more))
     return rows
 
@@ -211,8 +223,21 @@ def browse(track: np.ndarray, plain: bool, work: Path) -> list:
     return heard
 
 
-def level3(sets: dict, ids: dict, pages: int, plain: int, work: Path) -> list:
-    front()
+def offered(work: Path) -> str:
+    """A copy of the page in `work` that offers the head and has it on, as a deployment with a head pack serves it."""
+    site = work / "site"
+    shutil.copytree("/site", site)
+    text = (site / "app.js").read_text(encoding="utf-8")
+    for name in ("HEAD", "HEAD_ON"):
+        if f"const {name} = false;\n" not in text:
+            raise RuntimeError(f"app.js has no `const {name} = false;`")
+        text = text.replace(f"const {name} = false;\n", f"const {name} = true;\n")
+    (site / "app.js").write_text(text, encoding="utf-8")
+    return str(site)
+
+
+def level3(sets: dict, ids: dict, pages: int, plain: int, work: Path, head: bool) -> list:
+    front(offered(work) if head else "/site")
     rows = []
     for k, bare in [(k, False) for k in range(pages)] + [(k, True) for k in range(plain)]:
         clips = sets["dev"][k]  # a session without the noise suppression asks what one with it has asked
@@ -233,11 +258,12 @@ def level3(sets: dict, ids: dict, pages: int, plain: int, work: Path) -> list:
     volumes=volumes,
     max_containers=1,
     retries=0,
-    timeout=3600,
+    timeout=2700,  # the ceiling of a run: 45 minutes of the host of the worker
 )
-def check_job(folders: list, ways: list, other: dict, pages: int, plain: int, deadline: float) -> dict:
+def check_job(folders: list, ways: list, other: dict, pages: int, plain: int, deadline: float, head: str = "") -> dict:
     began, work = time.time(), Path(tempfile.mkdtemp())
     os.environ["SAPLEX_RECORD"] = "1"  # of the worker, whose deployment is closed: SAPLEX_OPEN is not set
+    os.environ["SAPLEX_HEAD"] = head  # empty: no head pack
     (work / "questions").mkdir()
     dev = max(sum(count for name, count, _ in ways if name == "dev"), pages, plain)
     args = {"folders": folders, "count": dev, "turns": TURNS, "other": other, "out": str(work / "questions")}
@@ -251,14 +277,15 @@ def check_job(folders: list, ways: list, other: dict, pages: int, plain: int, de
         child = cloud_app._paper(log)
         listening = time.time() - began
         try:
-            rows = level2(sets, ids, ways)
-            rows += level3(sets, ids, pages, plain, work) if pages + plain else []
+            rows = level2(sets, ids, ways, bool(head))
+            rows += level3(sets, ids, pages, plain, work, bool(head)) if pages + plain else []
         finally:
             child.terminate()
             child.wait()
     cloud_app.recorded.commit()
     lines = (work / "worker").read_text().splitlines()
-    lines = [line for line in lines if line.startswith(("cold start:", "turns:", "conversation:"))]
+    kept = ("cold start:", "steps:", "turns:", "conversation:", "the head", "the engine")
+    lines = [line for line in lines if line.startswith(kept)]
     by_way = {}
     for one in rows:
         by_way.setdefault(json.dumps(one["way"]), []).append(one)
@@ -270,9 +297,11 @@ def check_job(folders: list, ways: list, other: dict, pages: int, plain: int, de
 
 
 @app.local_entrypoint()
-def main(data: str, ways: str = "[]", other: str = "{}", pages: int = 0, plain: int = 0, minutes: int = 40):
+def main(
+    data: str, ways: str = "[]", other: str = "{}", pages: int = 0, plain: int = 0, minutes: int = 40, head: str = ""
+):
     late = time.time() + 60 * minutes
-    found = check_job.spawn(data.split(","), json.loads(ways), json.loads(other), pages, plain, late).get()
+    found = check_job.spawn(data.split(","), json.loads(ways), json.loads(other), pages, plain, late, head).get()
     print(json.dumps(found, ensure_ascii=False, indent=1))
     prices = json.loads((checkout / "locks" / "prices.json").read_text(encoding="utf-8"))
     host = locks.usd_per_second(prices, cloud_app.GPU, cloud_app.CORES, cloud_app.GIB)
