@@ -265,12 +265,32 @@ def test_a_user_turn_is_of_the_first_kind_that_fits():
         "駅まで歩いて行ったんですけど。": "trailing",
         "違います、三時に来てください。": "correction",
         "いえ、明日ですか？": "correction",
+        "いいえ、違います。": "correction",
+        "えっと、そうじゃなくて三時です。": "correction",
+        "あ、違う違う、四時です。": "correction",
+        "いやー、暑いね。": "chit-chat",  # a filler, not a correction
+        "いえいえ、こちらこそ。": "chit-chat",
         "もう一度説明してください。": "request",
         "一緒に行きましょうか？": "request",
+        "本を読んでください。": "request",
+        "水をください。": "request",
+        "手伝ってもらえますか？": "request",
+        "これ飲んでくれる？": "request",
+        "友達が手伝ってくれた。": "chit-chat",  # a past statement, not a request
+        "来てくれてありがとう。": "chit-chat",
         "明日は晴れますか？": "question",
         "それって何なの。": "question",
         "どこで買ったんですか": "question",
         "今日は天気がいいですね。": "chit-chat",
+        "そっか。": "chit-chat",  # acknowledgements
+        "なるほど、そうですか。": "chit-chat",
+        "部屋が静か。": "chit-chat",  # a na-adjective
+        "外は穏やかで静か": "chit-chat",
+        "そうなのかな": "question",
+        "どうしたらいいでしょう": "question",
+        "何がいいと思う": "question",
+        "何でもいい。": "chit-chat",  # an interrogative word that asks nothing
+        "いつも行く": "chit-chat",
     }
     assert {text: user_side.kind(text) for text in found} == found
 

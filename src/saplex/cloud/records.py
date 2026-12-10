@@ -77,14 +77,36 @@ def monologue(said) -> Turn:
     return Turn("user", said[0].kind, np.concatenate(pieces), speech, ends=ends[:-1], row=said[0].row)
 
 
-def tighten(pcm, words, longest) -> tuple[np.ndarray, list]:
-    """The clip `pcm` with every silence between two of its `words` (the aligner's, (word, start, end) in s)
-    that is longer than `longest` s cut to `longest` in its middle, and the words at their times in that clip."""
+def agent_gap(cfg, draw) -> int:
+    """`agent_gap_f` of the table `cfg` for the composition `draw` of a dialogue: 0 (no cut) for a first one, so
+    that a first composition stays as it was built."""
+    return cfg.get("agent_gap_f", 0) if draw else 0
+
+
+def overlong(words, onsets, cls, gap) -> dict:
+    """By the index of a word of a reply's `words` (the aligner's, (word, start, end) in s), the seconds to cut
+    out of the silence before it, so that neither that silence nor the gap G of the reply's stream (`cls`, its
+    tokens at `onsets`) before a group that starts in it (docs/spec/02-stream-format.md, "One turn") is longer
+    than `gap` frames; never more than the silence."""
+    frames = [t for t, one in enumerate(cls) if one == 2]  # the frame of every token
+    longest, cuts = gap * SAMPLES / RATE, {}
+    for k in range(1, len(words)):
+        before, start = words[k - 1][2], words[k][1]
+        inside = zip(frames[:-1], frames[1:], onsets[1:], strict=True)
+        G = max((b - a - 1 for a, b, at in inside if before - 1e-3 <= at <= start + 1e-3), default=0)
+        cut = min(start - before, max(start - before - longest, (G - gap) * SAMPLES / RATE))
+        if round(cut * RATE) > 0:
+            cuts[k] = cut
+    return cuts
+
+
+def tighten(pcm, words, cuts) -> tuple[np.ndarray, list]:
+    """The clip `pcm` with `cuts[k]` s cut out of the middle of the silence before the word k of its `words` (the
+    aligner's, (word, start, end) in s), and the words at their times in that clip."""
     pieces, moved, at, shift = [], [], 0, 0
     for k, (word, start, end) in enumerate(words):
-        gap = start - words[k - 1][2] if k else 0.0
-        if gap > longest:
-            middle, cut = (words[k - 1][2] + start) / 2 * RATE, (gap - longest) * RATE
+        if k in cuts:
+            middle, cut = (words[k - 1][2] + start) / 2 * RATE, cuts[k] * RATE
             pieces.append(pcm[at : round(middle - cut / 2)])
             at = round(middle - cut / 2) + round(cut)
             shift += round(cut)
@@ -103,8 +125,8 @@ def turns(rows, found, heard, seen, read, spec, gap=0) -> list[Turn]:
     turn that does not speak over a reply has as `cut` the silences behind the words where a thinking pause may go
     (`saplex.datagen.user_side.boundaries`, by the words and the punctuation of its `display`), the longest first,
     if it has any, and is `chosen` if its `display` has a "…" inside it (where its writer asked for a pause). With
-    `gap` (`agent_gap_f` of the table), every silence of more than `gap` frames between two words of a reply is
-    cut to that (`tighten`) before its tokens are timed.
+    `gap` (`agent_gap_f` of the table, `agent_gap`), a reply has no silence between two words and no gap G in its
+    stream above `gap` frames where its clip has the silence to cut (`overlong`, `tighten`, then timed again).
     """
 
     def turn(row, over=False):
@@ -112,18 +134,24 @@ def turns(rows, found, heard, seen, read, spec, gap=0) -> list[Turn]:
         if clip is None or not clip["passes"]:
             return None
         words, pcm = heard[clip["file"]], read(clip["file"])
-        if row["role"] == "agent" and gap:
-            pcm, words = tighten(pcm, words, gap * SAMPLES / RATE)
+        if row["role"] == "agent":
+            spans = [tuple(span) for span in seen[clip["file"]]]
+            said = Utterance("agent", row["display"], row["reading"], row["ids"], row["kind"], clip["voice"])
+            timing = token_onsets(row["display"], row["reading"], spans, words)
+            stream = build_stream(said, timing, spec, {})
+            while (
+                gap and not isinstance(stream, Rejection) and (cuts := overlong(words, timing.onset_s, stream[2], gap))
+            ):
+                pcm, words = tighten(pcm, words, cuts)  # every pass cuts at least a sample: it ends
+                timing = token_onsets(row["display"], row["reading"], spans, words)
+                stream = build_stream(said, timing, spec, {})
         one = Turn(row["role"], row["kind"], pcm, (words[0][1], words[-1][2]), row=row["id"])
         if row["role"] == "user":
             places = [] if over else boundaries(words, row["display"])
             one.cut = [(words[at][2], words[at + 1][1]) for at in places] or None  # behind a filler or a particle
             one.chosen = "…" in row["display"].rstrip("…。、！？!? ")
         if row["role"] == "agent":
-            spans = [tuple(span) for span in seen[clip["file"]]]
-            timing = token_onsets(row["display"], row["reading"], spans, words)
-            said = Utterance("agent", row["display"], row["reading"], row["ids"], row["kind"], clip["voice"])
-            one.stream, one.onsets, one.heard = build_stream(said, timing, spec, {}), timing.onset_s, row.get("heard")
+            one.stream, one.onsets, one.heard = stream, timing.onset_s, row.get("heard")
         return None if isinstance(one.stream, Rejection) else one
 
     kept, asked, over = [], [], False
@@ -173,11 +201,12 @@ def record(
     codec, `pack(user, agent)` the bytes of `audio.flac`, `gen` the revisions for `DialogueMeta.gen`, `stage` the
     stages that train on the record: a record of stage 4a or 4b has the room tone of that stage. `draw` numbers
     the compositions of a dialogue: the record is composed with the seed `seed` + `draw` x OFFSET, and `gen` has
-    `draw` if it is not 0. `bank` are the backchannels that `compose` may lay. A record of stage 4a whose text
-    planned no barge-in has those that `compose` draws (`barge`), and `pair` is as for `compose`. In `echo.share`
-    of the table of its room tone a designed user's channel has the agent's echo (`augment.echo`, before the chain
-    of `line`; `gen.echo` has what was drawn; never a recorded speaker's channel: decision 0134). A record of the
-    split `train` in a held-out voice raises (`saplex.datagen.heldout`).
+    `draw` if it is not 0, and `agent_gap_f` if its replies were cut (`agent_gap`). `bank` are the backchannels
+    that `compose` may lay. A record of stage 4a whose text planned no barge-in has those that `compose` draws
+    (`barge`), and `pair` is as for `compose`. In `echo.share` of the table of its room tone a designed user's
+    channel has the agent's echo (`augment.echo`, before the chain of `line`; `gen.echo` has what was drawn; never
+    a recorded speaker's channel: decision 0134). A record of the split `train` in a held-out voice raises
+    (`saplex.datagen.heldout`).
 
     A user who is a recorded speaker has a label and no designed voice: `recorded` is then the split of the
     record and the row of the rights register for the recording. `line(wave, events)` gives the user's channel
@@ -188,6 +217,8 @@ def record(
         heldout.check([voices[1]])
     tone = f"stage{stage[0]}" if f"stage{stage[0]}" in cfg["room_tone_dbfs"] else "stage3b"
     seed, gen = seed + OFFSET * draw, gen | {"draw": str(draw)} if draw else gen
+    if gap := agent_gap(cfg, draw):
+        gen = gen | {"agent_gap_f": str(gap)}
     barge, rng = stage[0] == "4a" and all(turn.heard is None for turn in said), np.random.default_rng(seed)
     line, change = compose(said, rng, cfg, spec, tone, bank, barge, pair), line
     share = cfg.get("echo", {}).get("share", {}).get(tone, 0.0)
@@ -263,7 +294,7 @@ def build(
         return one
 
     for number, (user, script) in dialogues.items():
-        said = turns(script, found, heard, seen, read, spec, cfg.get("agent_gap_f", 0))
+        said = turns(script, found, heard, seen, read, spec, agent_gap(cfg, draw))
         rows.append([number, len(said) // 2, sum(row["role"] == "agent" for row in script)])
         mine = bank and {"a": bank["a"], "u": bank["u"].get(user, []), "stop": bank.get("stop", {}).get(user, [])}
         drawn = random.Random(f"pair:{number}")

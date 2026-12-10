@@ -251,13 +251,14 @@ def real(
     A user's turn that ends on a word that continues the sentence (`trailing`) has the response delay of one.
     A dialogue is numbered by its place in `groups` after `first`, the place of `groups` in the whole set. With
     `bank` (see `own`), the user says the backchannels of its own voice over some answers (`compose`). `draw` as
-    for `saplex.cloud.records.record`.
+    for `saplex.cloud.records.record`; the speed rates and the chain of the user's channel draw afresh with it.
     """
     records, dropped, kept, kinds = [], {}, [], {}
     for index, group in enumerate(groups):
         number = int(group[0]) if len(group) == 1 else first + index
         name, source = f"d{stage[0]}-{number:06d}", clips[group[0]]["source"]
-        rng = random.Random(f"{number}:{name}")
+        drawn = number + real_records.OFFSET * draw  # the speed and the chain draw afresh in another composition
+        rng = random.Random(f"{drawn}:{name}")
         rates = [round(rng.uniform(*table["speed_rate"]), 3) if rng.random() < table["speed"] else 1.0 for _ in group]
         mine = {f"{n}-00": {"passes": True, "file": clips[n]["file"]} for n in group}
         by_file = {clips[n]["file"]: rate for n, rate in zip(group, rates, strict=True)}
@@ -269,7 +270,7 @@ def real(
             rate = by_file.get(file, 1.0)
             return read(file) if rate == 1.0 else augment.speed(read(file), rate)
 
-        def line(wave, events, rates=rates, number=number, name=name):
+        def line(wave, events, rates=rates, number=drawn, name=name):
             wave, chain = augment.process(wave, spans(events), number_of(number, name), table)
             return wave, [{"step": "speed", "rates": rates}] * (set(rates) != {1.0}) + chain
 
@@ -279,7 +280,7 @@ def real(
             for row in scripts[n]
         ]
         said = real_records.turns(
-            rows, ChainMap(mine, found), ChainMap(speech, heard), seen, hear, spec, cfg.get("agent_gap_f", 0)
+            rows, ChainMap(mine, found), ChainMap(speech, heard), seen, hear, spec, real_records.agent_gap(cfg, draw)
         )
         if not said:
             continue

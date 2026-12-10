@@ -320,10 +320,14 @@ speech, and the room tone of the stage `tone` on the user's channel. It returns 
 library; decision 0033). The barge-in of 4a and the backchannels of 4b (`bank`: their clips) have the next two
 sections.
 
-The silences of a reply (M7-C8, the owner: none above 1.04 s): `saplex.cloud.records.turns` cuts every silence
-between two words of the aligner in an agent's clip that is longer than `agent_gap_f` frames of the table (13,
-1.04 s; 0: none) to that, in its middle, and moves the later words with it (`records.tighten`), before the tokens
-are timed; `real` does the same. A user's clip is never touched.
+The silences of a reply (M7-C8, the owner: none above 1.04 s): `saplex.cloud.records.turns` cuts, in its middle,
+the silence between two words of the aligner in an agent's clip that is longer than `agent_gap_f` frames of the
+table (13, 1.04 s; 0: none) to that, and the silence before a group whose gap G in the reply's stream (spec 02, "One
+turn": the silence plus the speech of the group before it behind its last token) is above it by the frames over
+(`records.overlong`, never more than the silence), moves the later words with it (`records.tighten`) and times the
+tokens again until no such cut is left; `real` does the same. So no gap above pause_12 is left where the clip has a
+silence to cut. Only a composition with `draw` above 0 is cut, and its records name it in `gen.agent_gap_f`
+(`records.agent_gap`): a first composition stays as it was built. A user's clip is never touched.
 
 The place of a thinking pause (M7-C1; the pause had never been built before, as no builder set `cut`):
 `saplex.cloud.records.turns` gives a user's turn as `cut` the silence behind the word of the aligner that is a
@@ -343,7 +347,28 @@ times and the corpus's punctuation; a turn ends at a word the corpus's text ends
 silence of 0.6 s or more inside the window, never at its last word; the diarizer turns of the corpus's manifest,
 read in memory and never stored, show one speaker over the whole turn; the voice of a turn is that speaker of its
 dialogue, `jc-` and a hash of both (`saplex.datagen.user_side.talker`), so that a speaker's turns make dialogues of
-one speaker and neither the corpus's id nor its label is kept). Its `--clips`, runs of `fetch` for `--split train` alone, leave out every clip of a speaker
+one speaker and neither the corpus's id nor its label is kept). With `--floor --names <parts>` (decision 0131) the
+turns are those of one voice instead, cut where the floor passes: of every dialogue of a part that no held-out part
+and no other part of the run has (the same ids are in both subsets), with a voice of three diarizer turns of 1.5 s
+or more, all windows are aligned; a word's voice is the diarizer
+turn that holds its middle (`speakers_of`); a run of one voice goes on through fillers, pauses up to 2.5 s and the
+voice's next sentence, and breaks where the voice changes or is None, at a longer silence or at one of 0.3 s or more
+that is not quiet; it is a turn of 1.5 to 12 s (longer runs are dropped) where the corpus ends a sentence and a proof
+says the speaker stopped (`proof`, tagged in `end`: "floor", the next word is another voice's and the voice's own
+next word in the window starts 0.6 s or more behind it, so a listener's うん between two sentences proves nothing;
+"quiet", 0.6 s of quiet inside the window; "manifest", a window's last word with no word or diarizer turn of the
+manifest starting within 0.6 s, a later word, and the next stored window 0.4 s or more behind, `closed_by`); a
+sentence alone is no end (`floor_turns`); a turn that a diarizer turn of another voice overlaps is dropped
+(`jchat.alone`); its text is the corpus's with its punctuation (`excerpt`). One voice
+of a dialogue is drawn (`taken`: three turns at least, its first six, 300 turns of a show at the most, counted once
+Qwen3-ASR heard them; a voice left with fewer than three heard turns is dropped; in half of the
+dialogues a voice with an acknowledgement of its own first). An acknowledgement (`acknowledgements`: a user item of
+`configs/backchannels.json` that opens its voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s
+behind, 1.2 s at most, heard as its item) of a voice kept goes to the run's `backchannels.json` as that voice's own
+(decision 0129); with `--split dev` every one of the dev parts goes to `backchannels/e5-jchat-dev/` on the data
+volume (no stored set: it has no `index.json`). `ruler` measures how often the speaker encoder hears such a clip
+nearer the other speaker than a control word (counts only; `ruler.json` names a clip's part by its folder below the
+J-CHAT root, a dev part's too). Its `--clips`, runs of `fetch` for `--split train` alone, leave out every clip of a speaker
 one of whose clips a build of M7-B4 holds outside `train`: the same file of the same fetch, or the same sentence of
 the same source (a recording fetched again).
 
@@ -465,7 +490,9 @@ of its script>` and lists the stages that train on it (`--stage`). It is compose
 (1,000,000 more for each variant) plus `--draw` x `saplex.cloud.records.OFFSET` (10,000,000), so that another
 composition of the same clips has fresh draws: `--draw 0` for the first composition of 3b, 1 for that of 4a and
 4b, 2 for a second one of 3b (`gen.draw` of the records and `draw` of `records.json`, which names the text run in
-`text`). A stage lists no two compositions of one dialogue with the same `draw`.
+`text`). A stage lists no two compositions of one dialogue with the same `draw`. A composition never goes into a
+folder of this task that holds a `records.json` (`--into` names a new one); only a run of the task that ended early
+writes its own folder again.
 
 | Set | Scripts | Records |
 |---|---|---|
@@ -521,7 +548,12 @@ every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<r
 `<run id>-4a` (with `--again` the only set), with the voices' own backchannels ("Backchannels"); `--draw` as for
 `records` ("Sets of M1"). The `records.json` of a set has `said` (`said.json` of its reply run: the run of the clips and
 the first clip) and `kinds` (by record, the kind of each user turn: `saplex.datagen.user_side.kind`, the first of
-trailing, correction, request, question, chit-chat that fits). A user's turn that ends on a word that
+trailing, correction (begins with いや、, いえ、, いいえ or 違, or says 、違, 違います, じゃなくて or ではなく; not the
+filler いやー), request (says ください, a te- or de-form with ほしい, くれ or もらえ, お願い, ませんか or ましょう, not followed
+by た or て: 手伝ってくれた is no request), question (a ？, or ends on か behind kana but や or っ, かな, でしょう, an
+interrogative word with a plain form, or の; not on そっか, そうか or そうですか), chit-chat that fits); `asides`, its
+records with a backchannel of the user, and `owners`, its voices with backchannels of their own and all its voices
+(`real` prints both); with `--draw` above 0 the speed rates and the chain of the user's channel draw afresh too. A user's turn that ends on a word that
 continues the sentence (`saplex.datagen.user_side.trailing`: its last spoken morpheme is one of the particles
 `JOINS` and a particle or an auxiliary to UniDic, and no ？ or ！ follows it) has the response delay of a trailing
 turn, the others that of a clear one (the owner, 2026-12-10). Every record is `train`, has the
@@ -600,7 +632,8 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
 `saplex.cloud.jchat`, run by `scripts/jchat.py` (app `saplex-jchat`, one L4 call per archive, three at a time). The
 repository `sarulab-speech/J-CHAT` (gated; the owner accepted it) holds lists only; `transcribed_jchat/<subset>_train.json`
 names, on the authors' storage `s3ds.mdx.jp` (read with no token), the archives of a lhotse Shar: `cuts.<n>.jsonl.gz`
-(per dialogue: the words of reazonspeech-nemo-v2 with times, diarizer turns that are never read, `custom.shard_origin`)
+(per dialogue: the words of reazonspeech-nemo-v2 with times, diarizer turns, read in memory only to tell the speakers of a
+dialogue apart and never stored, `custom.shard_origin`)
 and `recording.<n>.tar` (mono FLAC, 22.05 kHz, one per dialogue). A job streams an archive (at most `hours` of it) and
 keeps, under `/data/jchat/windows/<subset>-<n>/` of the private volume `saplex-data`, the files of the windows of
 stage 1a (`train.npz` with Mimi `codes` of 8 codebooks, made from the dialogue resampled straight from 22.05 to 24 kHz,

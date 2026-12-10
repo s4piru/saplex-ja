@@ -287,6 +287,11 @@ def test_real_composes_a_dialogue_of_one_speaker_and_says_a_clip_faster_before_t
     assert not replay(found[0]["label"], found[0]["fed"], SPEC)
     same = built([["0002", "0000", "0003"], ["0001"]], made, REAL | {"speed": 1.0}, ("3b",))[0]
     assert all(np.array_equal(one["user_codes"], two["user_codes"]) for one, two in zip(found, same, strict=True))
+    # A second composition draws the speed rates and the chain of the user's channel afresh too.
+    again = built([["0002", "0000", "0003"], ["0001"]], made, REAL | {"speed": 1.0}, ("3b",), draw=2)[0][0]["meta"]
+    redrawn, *rechain = json.loads(again.gen["user_side"])
+    assert rechain == augment.draw(user_side.number_of(2 * records.OFFSET, "d3b-000000"), REAL) != chain
+    assert again.id == meta.id and redrawn["rates"] != speed["rates"]
     del made[2]["0000-01"]  # a dialogue ends before the first exchange that cannot be used
     short = built([["0002", "0000", "0003"]], made, REAL, ("3b",))[0][0]["meta"]
     assert [event["type"] for event in short.events] == ["user_turn", "agent_turn"]

@@ -24,7 +24,8 @@ wait for the owner: decide, go ahead with the recommendation, and state each dec
 call for it, as long as the month's total stays within $2,000 with room for the rest of the plan by the lead's
 forecast, recorded in `docs/reports/costs.md`. Where this plan says "the owner decides" or "nothing passes", the
 lead decides with a Fable helper, records it in `docs/decisions` and goes on; the owner can revert. Standing rules:
-no rule-based decoding fixes; Opus 5.5 at xhigh by default, Fable for hard judgments, no Sonnet.
+no rule-based decoding fixes; Opus 5.5 with the effort matched to the task as `CLAUDE.md` says (never below medium),
+Fable for hard judgments, never Sonnet or Haiku.
 
 **Decide these yourself** (record each in the task's report, and in `docs/decisions` when it departs from the
 paper): gates 1 and 2; recipes, data mixes and hyperparameters; the fallbacks listed under each task; whether to
