@@ -581,28 +581,29 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
             for text, talk, span in zip(*jchat.talks(part), jchat.stored(part), strict=True)
             if normalize(text)
         ]
-    found, chosen_windows = [], japanese.spread(listed, windows)
-    for part in sorted({one[0] for one in chosen_windows}):
+    chosen_windows, timed_windows = japanese.spread(listed, windows), 0
+    cut = []  # (source, voice, wave, text) of every turn cut around a pause
+    for part in sorted({one[0] for one in chosen_windows}):  # a part at a time: its windows' audio, then the cuts
         arguments = ["-i", str(part / "audio.flac"), "-f", "f32le", "-ar", str(rate), "-ac", "1"]
         audio = np.frombuffer(augment.ffmpeg(arguments, None), "<f4")
-        found += [
+        found = [
             (audio[first * 3 // 2 : last * 3 // 2].copy(), text, voice)  # 16 kHz to 24 kHz: 3/2 the samples
             for where, text, voice, (first, last) in chosen_windows
             if where == part
         ]
         del audio
-    words = timed([one[0] for one in found], [one[1] for one in found])
-    cut = []  # (source, voice, wave, text) of every turn cut around a pause
-    for (wave, _, voice), said in zip(found, words, strict=True):
-        loud = rules.loudness(wave, rate)
-        for at, _, _ in rules.pauses(said, loud, low, high):
-            count("jchat", "pauses", rules.place(said[at][0]))
-        for first, _, last in rules.cut_turns(said, loud, low, high):
-            start, end = said[first][1], said[last][2]
-            if builds.SECONDS[0] <= end - start <= builds.SECONDS[1]:
-                piece = wave[max(0, round((start - builds.EDGE) * rate)) : round((end + builds.EDGE) * rate)]
-                cut.append(("jchat", voice, piece, "".join(word for word, _, _ in said[first : last + 1])))
-    print(f"{len(found)} windows timed, {len(cut)} turns cut after {time.time() - began:.0f} s", flush=True)
+        words, timed_windows = timed([one[0] for one in found], [one[1] for one in found]), timed_windows + len(found)
+        for (wave, _, voice), said in zip(found, words, strict=True):
+            loud = rules.loudness(wave, rate)
+            for at, _, _ in rules.pauses(said, loud, low, high):
+                count("jchat", "pauses", rules.place(said[at][0]))
+            for first, _, last in rules.cut_turns(said, loud, low, high):
+                start, end = said[first][1], said[last][2]
+                if builds.SECONDS[0] <= end - start <= builds.SECONDS[1]:
+                    piece = wave[max(0, round((start - builds.EDGE) * rate)) : round((end + builds.EDGE) * rate)]
+                    cut.append(("jchat", voice, piece, "".join(word for word, _, _ in said[first : last + 1])))
+        del found
+    print(f"{timed_windows} windows timed, {len(cut)} turns cut after {time.time() - began:.0f} s", flush=True)
 
     # the clips of `fetch`: whole clips of one speaker; none that a B4 build holds out, nor its speaker's
     rows = json.loads(Path(volume.RUNS_MOUNT, "M7-B4/20261209T083652Z/uses.json").read_text(encoding="utf-8"))
