@@ -153,6 +153,11 @@ head's script (`07-serving.md`, "The head"; the records: `03-data-pipeline.md`, 
 - **Provisional.** `result.json` has `"provisional": true` unless the run is started with `--final`, for the
   run on the mouth that is released. `timed` adds `delegate`: the targets that delegate, those given, and the
   other word pieces at which the model delegates.
+- **Log.** `parts.jsonl` in the run folder has a line for every update: `loss`, and for each kind of target
+  `[mean cross-entropy without weights, targets]`: `pad`, `piece` (a word piece where the pack is the
+  reference), `pause`, `ss`, `se`, `delegate` and `read` (a word piece behind a delegation: a filler or a
+  reading); and `kl`, `[mean KL, positions]`. The lines are written with each checkpoint, so that a run taken
+  up from one has no update twice.
 
 ## Trainer
 

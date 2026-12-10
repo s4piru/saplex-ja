@@ -226,6 +226,31 @@ def test_the_runner_puts_the_authors_state_machine_under_the_mask(monkeypatch, t
         assert heard == kinds, (bias, spoke)
 
 
+def test_our_state_machine_says_what_it_read_when_no_row_can_be_sampled(torch):
+    from duplexaudio.inference.thinker import engine
+    from duplexaudio.inference.thinker.state_machine import EventFeed
+
+    from saplex.serve.engines import paper_step
+
+    ids = engine.ThinkerSpec(PAD, EPAD, SS, SE, PAUSE, hidden=4, vocab=ROWS)
+    content, ear = paper_ja.Mask(TOKENS, SS, PAUSE, ROWS, "cpu"), paper_ja.Ear()
+    ear.reset()
+    apply = paper_step.machine(content, ear, ids, "cpu")
+    feed = EventFeed(PAD, EPAD, {token: n for n, token in enumerate(PAUSE)}, SS, SE, events_in_input=True)
+    feed.silent = False
+    content.push(2)  # inside 痩 its second token alone fits, and the rule of repetition bans it behind the first
+    rules = {"no_repeat_ngram": 2, "rep_penalty": 1.0, "rep_window": 8}
+    given = {"content_logits": torch.zeros(1, ROWS), "feeds": [feed], "hist": [[2, 3, 2]], "spec": ids}
+    given |= {"in_user": [False], "speech_temperature": 0.2, "rep_control": rules}
+    with pytest.raises(paper_step.Stuck) as stuck:
+        apply(**given, generators=[torch.Generator().manual_seed(0)])
+    assert str(stuck.value) == (
+        "0 rows left to sample: the open character b'\\xe7\\x97', the mask on, the last word pieces [2, 3, 2], "
+        "the rule {'no_repeat_ngram': 2, 'rep_penalty': 1.0, 'rep_window': 8}"
+    )
+    assert apply(**given | {"rep_control": None}, generators=[torch.Generator().manual_seed(0)])[0] == [3]
+
+
 def test_the_served_profile_lays_a_room_tone_of_its_band_under_the_microphone_and_the_other_none(torch):
     pytest.importorskip("yaml")
     from duplexaudio.serving.realtime.frontend import RoomToneFloor, floor_seed

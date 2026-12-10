@@ -8,6 +8,7 @@ import pytest
 from test_plan import Engine, clip, homes, stored  # noqa: F401
 
 from saplex.eval import headed, outcomes, plan
+from saplex.serve.engines.paper_step import Stuck
 from saplex.serve.engines.script import CONFIRMED, DELEGATE, SCRIPT
 
 FRAME = Engine.frame_samples
@@ -189,8 +190,40 @@ def test_the_plan_of_the_pilot_pairs_the_head_with_the_pack_alone_on_sets_of_dev
     asked = json.loads(file.read_text(encoding="utf-8"))
     hows = {name: [entry["how"] for entry in asked if entry["set"] == name] for name in {e["set"] for e in asked}}
     assert hows == {
-        "facts-common-voice-dev": [{"head": False}, {}, {"delegate": 3.0}, {"net": True}],  # real speech
-        "facts-dev-voices": [{"head": False}, {"delegate": 3.0, "net": True}],
+        # Real speech: the pack alone, then the head at three biases, and under the safety net.
+        "facts-common-voice-dev": [{"head": False}, {}, {"delegate": 3.0}, {"delegate": -3.0}, {"net": True}],
+        "facts-dev-voices": [{"head": False}, {}],
     }
     assert all(entry["native"] == "/runs/M7-A7/20261209T070833Z/result.json" for entry in asked)
-    assert len({entry["count"] for entry in asked if entry["set"] == "facts-dev-voices"}) == 1  # the same items
+    counts = {(entry["set"], entry["count"]) for entry in asked}
+    assert counts == {("facts-common-voice-dev", 20), ("facts-dev-voices", 12)}  # the same items under every setting
+
+
+def test_a_stuck_conversation_is_left_out_on_both_sides_and_a_missing_native_reply_stops_the_plan_before_it_opens(
+    homes,  # noqa: F811
+    tmp_path,
+):
+    check = {"turn": 1, "type": "name", "distance": "next", "answer": ["あああ"]}
+    facts = [
+        {"id": f"f-{k}", "clips": [clip(f"f-{k}", 0, "fact"), clip(f"f-{k}", 1)], "checks": [check]} for k in (0, 1)
+    ]
+    name, native, clock = stored(homes, "facts", facts), tmp_path / "native.json", Clock()
+
+    class Sticky(Headed):
+        def step(self, pcm):
+            if self.calls.count(("start", True)) == 2 and len(self.frames) == 5:
+                raise Stuck("0 rows left to sample: the open character b'\\xe7\\x97'")
+            return super().step(pcm)
+
+    engine, asked = Sticky(clock), [{"set": name, "native": str(native)}]
+    native.write_text(json.dumps({"sets": [{"name": name, "rows": [{"id": "f-0", "reply": "あああ"}]}]}))
+    with pytest.raises(ValueError, match=r"native.json has no reply of native mode for \['f-1'\] of facts-made"):
+        plan.main(headed.Paced(engine, clock, clock.sleep), [], asked, tmp_path / "out")
+    assert engine.calls == []  # nothing was opened: the items of both sides are the same, or there is no run
+    rows = [{"id": "f-0", "reply": "あああ"}, {"id": "f-1", "reply": "あああ"}]
+    native.write_text(json.dumps({"sets": [{"name": name, "rows": rows}]}))
+    (run,) = plan.main(headed.Paced(engine, clock, clock.sleep), [], asked, tmp_path / "out")["runs"]
+    assert run["failed"] == {"f-1": "0 rows left to sample: the open character b'\\xe7\\x97'"}
+    assert run["items"] == 1 and {row["id"] for row in run["rows"]} == {"f-0"}
+    assert run["facts"]["items"] == run["native"]["items"] == 1  # the same turns on both sides
+    assert len(json.loads((tmp_path / "out" / "traces-0.json").read_text(encoding="utf-8"))) == 1

@@ -130,8 +130,14 @@ back in one container, on the engine that is served (`profile_ja_live.yaml`), wh
   median `delay_s` of all turns and of the delegated ones, and `done_ms`, from the moment a frame was due to
   the end of its step (p50, p90, p99, `max_ms`, `over_80`). A run of a set of facts with `"native": <result.json
   of native mode>` has the score `native`: native mode on the same turns by the checks as they are now, and
-  McNemar's test of the run against it. The pack alone and the head are paired as two runs of one name in one
-  result (`paired`). `configs/eval/head_pilot.json` is the plan of the pilot.
+  McNemar's test of the run against it; a native result without a reply for an item of the run stops the plan
+  before the engine is opened, so both sides have the same turns. The pack alone and the head are paired as
+  two runs of one name in one result (`paired`). `configs/eval/head_pilot.json` is the plan of the pilot.
+  A conversation in which the engine can sample nothing (`paper_step.Stuck`: every row is banned, inside a
+  character under the rule of repetition) is left out of the rows of that run and of its native mode alone, and
+  the run has `failed`, by item what the state machine had read: its `items` are fewer than those of the other
+  settings, which `paired` compares on the items that both have. A job that fails or ends at its deadline keeps
+  the runs before it.
 - `nudge` says whether the ear heard the turn end while the agent was silent (the column `ended` of the frame
   log, set whatever the bias): only such a turn can a nudge change.
 - Paired statistics (`saplex.eval.paired`): `python -m saplex.eval.paired first/result.json second/result.json`

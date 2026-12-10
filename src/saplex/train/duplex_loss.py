@@ -15,6 +15,8 @@ from saplex.model import thinker
 from saplex.train import thinker_loss
 from saplex.train.duplex_data import WORD
 
+READ = 7  # the kind of a word piece behind a delegation in the parts of `calm_terms`: beside the classes of `cls`
+
 
 def inputs(model, batch):
     """What the decoder of the thinker `model` reads for a batch of `duplex_data.two_channel`: the row of the token
@@ -54,25 +56,34 @@ def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep):
     return ce, weights.sum(), kl, len(word_index)
 
 
-def calm_terms(h, label, cls, calm, lm_head, ref_logp, w):
+def calm_terms(h, label, cls, calm, lm_head, ref_logp, w, parts):
     """The sums of Eq. 9 for a micro-batch of the head LoRA, as `loss_terms` gives them: the KL is over every id,
     at the positions `calm` [B, T] (`duplex_data.calm`), which in each row are its first targets; `ref_logp`
     [N, vocabulary] are the log-probabilities of the reference there, row by row. The vocabulary is projected
     once, at the targets, for the cross-entropy and the KL: the positions of the KL are slices of it, not copies
-    (all of them at B 2, T 2,560 are 3.1 GB in float32, for each model). ValueError for other positions."""
+    (all of them at B 2, T 2,560 are 3.1 GB in float32, for each model). ValueError for other positions.
+
+    The list `parts` gains what the micro-batch counts, for the log: `nll` and `targets`, the summed cross-entropy
+    without weights and the number of the targets by kind, the class of a target, but READ for a word piece
+    behind the first delegation of its row (a filler or a reading); `kl`, its sum, and `calm`, its positions."""
     at = cls > 0
     counts = calm.sum(1, keepdim=True)
     if not torch.equal(calm, at & (at.cumsum(1) <= counts)):
         raise ValueError("the positions of the KL are not the first targets of their rows")
     logp = log_softmax(lm_head(h[at]).float(), -1)
     weights = w[cls[at]]
-    ce = -(weights * logp.gather(1, label[at][:, None])[:, 0]).sum()
+    nll = -logp.gather(1, label[at][:, None])[:, 0]
+    ce = (weights * nll).sum()
+    kind = torch.where((cls[at] == WORD) & ~calm[at], READ, cls[at])
     kl, first, seen = h.new_zeros((), dtype=torch.float32), 0, 0
     for targets, count in zip(at.sum(1).tolist(), counts[:, 0].tolist(), strict=True):
         if count:  # KL(reference || student)
             wanted = ref_logp[seen : seen + count]
             kl = kl + kl_div(logp[first : first + count], wanted, reduction="sum", log_target=True)
         first, seen = first + targets, seen + count
+    by = torch.zeros(READ + 1, device=nll.device).index_add_(0, kind, nll.detach())
+    parts.append({"nll": by.tolist(), "targets": kind.bincount(minlength=READ + 1).tolist(), "kl": float(kl.detach())})
+    parts[-1]["calm"] = seen
     return ce, weights.sum(), kl, seen
 
 

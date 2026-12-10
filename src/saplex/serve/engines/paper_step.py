@@ -17,6 +17,10 @@ import time
 import numpy as np
 
 
+class Stuck(RuntimeError):
+    """No row of the logits can be sampled; the message has what the state machine had read."""
+
+
 def machine(content, ear, spec, device):
     """The authors' `apply_state_machine` for one conversation at a time, under the content mask `content` and the
     nudge of `ear` (`paper_ja.masked`, `paper_ja.nudged`), as one function with their arguments and their result.
@@ -96,7 +100,14 @@ def machine(content, ear, spec, device):
             if ss_bias is not None:
                 logits[spec.sil_start_id] += float(ss_bias[0])
             logits[illegal] = minus
-            token = sample(logits, temperature if speech_temperature is None else speech_temperature, chance)
+            try:
+                token = sample(logits, temperature if speech_temperature is None else speech_temperature, chance)
+            except RuntimeError as error:  # every row is banned: inside a character, by the rule of repetition
+                left = int(torch.isfinite(logits).sum())
+                raise Stuck(
+                    f"{left} rows left to sample: the open character {content._tail!r}, the mask "
+                    f"{'on' if content.on else 'off'}, the last word pieces {history[-8:]}, the rule {rep_control}"
+                ) from error
         fed, kind = feed.commit(token)
         if kind == "content":
             if not (content.on and token == content.row):  # the token that delegates is no word piece of the reply

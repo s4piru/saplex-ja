@@ -48,6 +48,20 @@ def test_main_prints_the_steps_of_every_conversation_and_the_list_price(monkeypa
     assert last == "{'open_seconds': 150.0, 'device_mib': 107141, 'seconds': 360.0}, $0.64"
 
 
+def test_an_evaluation_that_fails_keeps_what_it_wrote(monkeypatch):
+    done = []
+
+    def evaluate(out, *given):
+        done.append(str(out))
+        raise RuntimeError("evaluate failed: the deadline")
+
+    monkeypatch.setattr(run_paper.paper, "evaluate", evaluate)
+    monkeypatch.setattr(run_paper.runs, "commit", lambda: done.append("commit"))
+    with pytest.raises(RuntimeError, match="the deadline"):
+        run_paper.evaluate_job.local("run", 9.0, [""], 0, 0, 0, "", 0, 0, None, [{"set": "facts"}])
+    assert done == [f"/runs/{run_paper.TASK}/run", "commit"]  # the results of the runs before it are on the volume
+
+
 def test_hear_prints_what_the_recognizer_heard(monkeypatch, capsys):
     job = Job({"rows": [{"record": "s-1", "heard": "はい"}], "kana": [0, 2]})
     monkeypatch.setattr(run_paper, "hear_job", job)
