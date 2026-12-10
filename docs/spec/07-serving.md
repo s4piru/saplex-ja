@@ -929,7 +929,11 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   listens; it has ended if the process ends first, and it ends with the process if that ends later. The process builds the engine of the profile on the pinned
   models (`saplex.serve.engines.paper_ja.served`), opens it, and serves the app of the worker with the server of
   the authors' environment (uvicorn 0.49.0, websockets 16.0). The authors' loader checks every file of the profile
-  against its MD5; the pinned models are not hashed at a start (the files of Qwen3-Omni are about 70 GB). The
+  against its MD5, unless the worker has loaded the compiler's cache of its key: the job that built it hashed the
+  same files then (decision 0129). The pinned models are not hashed at a start (the files of Qwen3-Omni are about
+  70 GB). The thinker of Qwen3-Omni is read straight to the device (`saplex.serve.engines.weights`): 16 threads
+  read its tensors in blocks of 64 MiB, each into a page-locked buffer and from there to the device, and
+  transformers builds the thinker from them there, with no copy of it in host memory. The
   files of the profile are read from the volume of the runs, mounted read-only like the models. The revision that
   a client is told is the run of `pack` that the profile names, as `<task>/<run id>`. While the engine opens, the
   process says every phase of its cold start in a line of the log as it ends (`paper_worker.phases`, the phases

@@ -115,11 +115,13 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
 ):
     events = []
 
-    heads = []  # the head pack of every engine, when it is opened
+    heads = []  # the head pack of every engine and whether it hashes the files of its profile, when it is opened
 
     class Engine:
+        verify = True
+
         def open(self, later=False):
-            heads.append(self.head_pack)
+            heads.append((self.head_pack, self.verify))
             events.append(("open", later))
             self.left = 2  # the pieces of its head that are left
 
@@ -146,7 +148,10 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
     monkeypatch.setattr(paper_worker, "worker_app", lambda engine, revision, text, build: (revision, text(7), build))
     monkeypatch.setitem(sys.modules, "stand_in", types.SimpleNamespace(Engine=Engine))
     monkeypatch.setattr(paper_worker, "POINTS", (("stand_in", "Engine.open", ("the engine has opened",)),))
-    cache = iter(["the compiler's cache 0f is loaded"] + 3 * ["no compiler's cache 0f: the steps are compiled here"])
+    cache = iter(
+        [(True, "the compiler's cache 0f is loaded")]
+        + 3 * [(False, "no compiler's cache 0f: the steps are compiled here")]
+    )
     monkeypatch.setattr(paper_worker.compiled, "load", lambda file: {str(profile): next(cache)}[file])
     profile = tmp_path / "serve" / "profile.yaml"  # as in configs/serve, with configs/persona_ja.txt beside
     profile.parent.mkdir()
@@ -191,7 +196,9 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         *served,
         *[("engine", str(profile), False, None, "話し相手です。"), *served, "build", "build"] * 2,
     ]
-    assert heads == [None, None, str(tmp_path / "pack.pt"), str(tmp_path / "pack.pt")]
+    # Only an engine without the compiler's cache of its key hashes the files of its profile (decision 0129).
+    pack = str(tmp_path / "pack.pt")
+    assert heads == [(None, False), (None, True), (pack, True), (pack, True)]
     said = [line.split(" at ")[0] for line in capsys.readouterr().out.splitlines()]
     assert all(line.startswith("cold start: ") for line in said)
     # The cache of the engine's key first, there or not; then the phases, by a point and by `main`, and with a

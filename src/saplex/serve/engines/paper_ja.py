@@ -32,7 +32,7 @@ import numpy as np
 
 from saplex.serve import recordings
 from saplex.serve.engines import head as heads
-from saplex.serve.engines import paper_step, script
+from saplex.serve.engines import paper_step, script, weights
 from saplex.serve.engines.base import StepOut
 from saplex.serve.relay import MIC_PEAK
 from saplex.text import mask
@@ -204,7 +204,8 @@ def duplex(base, tokens, seen=None):
         def load(self, ckpt):
             import torch
 
-            loaded = super().load(ckpt)
+            with weights.straight(self.dev):  # the thinker of Qwen3-Omni is read to the device
+                loaded = super().load(ckpt)
             spec = loaded.spec
             self.content = Mask(tokens, spec.sil_start_id, spec.pause_ids, spec.vocab, self.dev)
             self.unmasked, self.ear = engine.apply_state_machine, Ear()
@@ -257,6 +258,9 @@ class PaperJaEngine:
     # head (`saplex.serve.paper_worker`); `open` reads it and refuses one that `start` would, or that differs
     # from the profile's thinker in more than its LoRA. None: the engine offers no choice.
     head_pack = None
+    # Whether their loader hashes the files of the profile in `open` (their MD5 pass). The worker leaves it to the
+    # offline job that built the compiler's cache of its key, whose start hashed the same files (decision 0129).
+    verify = True
 
     def __init__(self, profile, base, tokens, device="cuda", watch=False, record=None, head=None):
         self.profile, self.base, self.tokens, self._device = Path(profile), base, tokens, device
@@ -279,7 +283,7 @@ class PaperJaEngine:
         from duplexaudio.serving.realtime.profile import load_profile
 
         profile = self._loaded = load_profile(self.profile)
-        self._engine = engine.RealtimeEngine(profile, device=self._device)
+        self._engine = engine.RealtimeEngine(profile, device=self._device, verify_md5=self.verify)
         theirs = (load.load_talker, engine.TALKER_TEXT_EMB, thinker.ThinkerRunner, codec.StreamingEncoder)
         # Their loader asks for the file of its text table; our talker reads the table from the shard of Qwen.
         load.load_talker, engine.TALKER_TEXT_EMB = self._talker, profile.talker.ckpt
