@@ -311,8 +311,8 @@ def test_a_synthetic_turn_is_never_paused_behind_a_complete_sentence_a_greeting_
 
 def test_the_records_left_out_of_training_are_the_dialogues_of_the_held_common_voice_speaker():
     folder = "/data/user-side/records/20261210T005137Z-3b"
-    assert user_side.left_out(folder) == {f"d3b-{n:06d}" for n in range(73, 77)}
-    assert user_side.left_out("/data/user-side/records/20261210T005141Z-3b") == set()
+    assert {f"d3b-{n:06d}" for n in range(73, 77)} <= user_side.left_out(folder)  # and what `clean` found since
+    assert user_side.left_out("/data/user-side/records/none") == set()  # a folder that it does not name
 
 
 def test_a_recorded_turn_trails_when_its_last_word_continues_the_sentence():
@@ -323,6 +323,33 @@ def test_a_recorded_turn_trails_when_its_last_word_continues_the_sentence():
     # A greeting, an adverb, a hearsay ending, a question or a call ends clear, whatever kana it ends in.
     clear = ("こんにちは。", "こんばんは。", "きっと。", "そうなんだって。", "本当に？", "え、なんで？", "お名前は？")
     assert not any(user_side.trailing(text) for text in (*clear, "感想を教えて！"))
+
+
+def test_a_user_turn_is_of_the_first_kind_that_fits():
+    found = {
+        "いや、雨が降ったら": "trailing",
+        "駅まで歩いて行ったんですけど。": "trailing",
+        "違います、三時に来てください。": "correction",
+        "いえ、明日ですか？": "correction",
+        "いいえ、違います。": "correction",
+        "えっと、そうじゃなくて三時です。": "correction",
+        "あ、違う違う、四時です。": "correction",
+        "いやー、暑いね。": "chit-chat",  # a filler, not a correction
+        "いえいえ、こちらこそ。": "chit-chat",
+        "もう一度説明してください。": "request",
+        "一緒に行きましょうか？": "request",
+        "本を読んでください。": "request",
+        "水をください。": "request",
+        "手伝ってもらえますか？": "request",
+        "これ飲んでくれる？": "request",
+        "友達が手伝ってくれた。": "chit-chat",  # a past statement, not a request
+        "来てくれてありがとう。": "chit-chat",
+        "明日は晴れますか？": "question",
+        "それって何なの。": "question",
+        "どこで買ったんですか": "question",
+        "今日は天気がいいですね。": "chit-chat",
+    }
+    assert {text: user_side.kind(text) for text in found} == found
 
 
 def test_a_speaker_of_jchat_is_an_opaque_label_of_its_dialogue_and_its_diarizer_label():

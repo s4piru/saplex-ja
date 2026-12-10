@@ -105,11 +105,9 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     assert jobs[1].asked[1][0] == "run1" and jobs[1].asked[1][3] == user_side.tts_bakeoff.asked(rows, clips)
     assert [who["id"] for who in spoke] == ["a000"] and planned == cells  # the agent alone speaks: the users are clips
     assert sorted(clip["file"] for clip in jobs[2].asked[1][3]) == sorted(passing)
-    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, source, again, fewest) = jobs[
-        3
-    ].asked
-    assert (options["gpu"], run, voice, times, seed, source, again) == ("L4", "run1", "a000", 2, 0, "", "")
-    assert fewest == 3  # dialogues of 3 to 6 exchanges, but of a run of `floor` (`--fewest 2`)
+    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, *how) = jobs[3].asked
+    assert (options["gpu"], run, voice, times, seed, how) == ("L4", "run1", "a000", 2, 0, ["", "", ["3b"], 0, 3])
+    # how[-1]: dialogues of 3 to 6 exchanges, but of a run of `floor` (`--fewest 2`)
     assert link == {"clips": "20261209T000000Z", "first": 0} and lines == rows
     assert set(by_row) == {row["id"] for row in replies} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" in words
@@ -129,10 +127,11 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     monkeypatch.setattr(user_side, "begin", lambda: "run2")
     for job in jobs:
         job.asked.clear()
-    user_side.real.info.raw_f(scripts=str(scripts), times=2, again="old")
+    user_side.real.info.raw_f(scripts=str(scripts), times=2, again="old", stage="4a,4b", draw=1)
     assert jobs[0].asked == jobs[1].asked == jobs[2].asked == []
-    _, (run, *_, by_row, words, spans, times, seed, source, again, fewest) = jobs[3].asked
-    assert (run, times, seed, source, again, fewest) == ("run2", 2, 0, "M7-A3", "old", 3)
+    _, (run, *_, by_row, words, spans, times, seed, source, again, stage, draw, fewest) = jobs[3].asked
+    assert (run, times, seed, source, again, stage, draw) == ("run2", 2, 0, "M7-A3", "old", ["4a", "4b"], 1)
+    assert fewest == 3
     assert by_row["0000-01"]["file"] == "old/line/a000/0000-01.wav" in words and set(spans) == {
         f"old/{file}" for file in passing
     }
@@ -143,20 +142,21 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
 
     def read_file(path):
         folder = path.removesuffix("/records.json")
-        late = folder.startswith(("M4-02", "M7-A3/p3", "M7-A3/p4")) or folder.endswith("-4a")
+        late = folder.startswith(("M4-02", "M7-A3/p3", "M7-C8/p4")) or folder.endswith("-4a")
         size = 1000 if folder.startswith("M7-A4") else 600 if late else 20  # the kinds of 4b fill its 12,000 records
         rows = [[f"d3b-{n:06d}", "train", "u001"] for n in range(size)] + [["d3b-900000", "dev", "u185"]]
         found = {"manifest": rows, "frames": [450] * (size + 1), "source": sources.get(folder, f"M7-A2/{folder}")}
         return [json.dumps(found).encode()]  # 36 s each
 
-    count = {"p1": 2, "p2": 2, "p3": 6, "p4": 2}
+    count = {"p1": 2, "p2": 2, "p3": 6}
     parts = [SimpleNamespace(path=f"M7-A3/{kind}/{n:03d}") for kind in count for n in range(count[kind])]
+    parts += [SimpleNamespace(path=f"M7-C8/p4/{n:03d}") for n in range(2)]  # a run of `process` of another task
     monkeypatch.setattr(user_side, "TASK", "M7-A3")
     monkeypatch.setattr(user_side.runs, "read_file", read_file)
     monkeypatch.setattr(user_side.data, "read_file", read_file)
     monkeypatch.setattr(user_side.runs, "listdir", lambda run: [p for p in parts if p.path.startswith(run + "/")])
     out = tmp_path / "mix.json"
-    processed = "single=p1,dialogues=p2,bargein=p3,backchannel=p4"
+    processed = "single=p1,dialogues=p2,bargein=p3,backchannel=M7-C8/p4"
     real = "single=r1,dialogues=r1-3b+r2-3b,bargein=" + "+".join(f"r{n}-4a" for n in range(6))
     user_side.manifest.info.raw_f(processed=processed, real=real, out=str(out))
     made = json.loads(out.read_text(encoding="utf-8"))
@@ -166,7 +166,7 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
     # 4b reads as many records as 4b.toml's updates draw (12,000), at least `least_real` of them real: the
     # barge-in kind and the backchannel kind, which 4a does not read.
     four = {stage: set(made["stages"][stage]["data"].split(",")) for stage in ("4a", "4b")}
-    assert {"M7-A3/p4/000", "M7-A3/p4/001"} < four["4b"] - four["4a"]
+    assert {"M7-C8/p4/000", "M7-C8/p4/001"} < four["4b"] - four["4a"]
     read = made["stages"]["4b"]["read"]
     assert sum(one["records"] for one in read.values()) == pytest.approx(12_000, rel=0.05)
     assert read["real bargein"]["records"] >= 0.25 * sum(one["records"] for one in read.values())
@@ -243,22 +243,18 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
 
     def part(shard, done, make, test):
         shard.parent.mkdir(parents=True, exist_ok=True)
-        list(make({}))
-        return {
-            "kept": [],
-            "frames": [],
-            "manifest": [],
-            "groups": 1,
-            "back": 0,
-            "dropped": {},
-            "chains": {},
-            "rights": [],
-        }
+        numbers = {}
+        list(make(numbers))
+        return numbers | {"back": 0}
+
+    def real(*given):
+        made.update(gen=dict(given[13]), stage=given[15], bank=given[17], draw=given[18])
+        return [], {}, [], {f"d{given[15][0]}-000000": ["question"]}
 
     for name, value in (("ROOT", str(root)), ("RECORDS", str(records)), ("part", part)):
         monkeypatch.setattr(user_side.builds, name, value)
     monkeypatch.setattr(user_side.builds, "left_out", lambda folder: {"d3b-000000"} if "old-3b" in folder else set())
-    monkeypatch.setattr(user_side.builds, "real", lambda *given: made.update(gen=dict(given[13])) or ([], {}, []))
+    monkeypatch.setattr(user_side.builds, "real", real)
     sizes = []
     monkeypatch.setattr(
         user_side.rules,
@@ -285,8 +281,20 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     user_side.real_job.local("new", "1", 0.0, *given, "old")
     assert list(asked[-1]) == ["v2"]  # v0 is in left_out.json for old-3b, v1 not in clean's copy of it
     assert made["gen"]["audio"] == "M7-A3/old"  # the folder that holds the replies, not the new run's
-    user_side.real_job.local("newer", "1", 0.0, *given, "old", 2)
-    assert sizes == [(3, 6), (2, 6)]  # a run of `floor`: dialogues of 2 to 6 exchanges
+    found = json.loads((records / "new-3b" / "records.json").read_text(encoding="utf-8"))
+    assert (found["said"], found["kinds"]) == (given[0], {"d3b-000000": ["question"]}) and made["bank"] is None
+    # The second composition, for 4a and 4b: a set of its own, with the backchannels of the voices' own clips.
+    bank = {"v2": [["うん", "clips/bc/000000.wav"]]}
+    (root / "fetch" / "backchannels.json").write_text(json.dumps(bank), encoding="utf-8")
+    user_side.real_job.local("new", "2", 0.0, *given, "old", ("3b",))
+    assert made["bank"] is None  # none for 3b
+    user_side.real_job.local("new", "3", 0.0, *given, "old", ["4a", "4b"], 1)
+    assert (made["stage"], made["bank"], made["draw"]) == (["4a", "4b"], bank, 1)
+    found = json.loads((records / "new-4a" / "records.json").read_text(encoding="utf-8"))
+    assert found["kinds"] == {"d4a-000000": ["question"]} and found["said"] == {"clips": "fetch", "first": 0}
+    assert found["draw"] == 1
+    user_side.real_job.local("newer", "1", 0.0, *given, "old", ("3b",), 0, 2)
+    assert sizes == [(3, 6)] * 3 + [(2, 6)]  # a run of `floor`: dialogues of 2 to 6 exchanges
 
 
 def jchat_part(tmp_path, monkeypatch):
@@ -356,26 +364,28 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_with_a_proven_end_and_no_clip
     monkeypatch.setenv("HF_TOKEN", "token")
     cutter = user_side.cut_job
     monkeypatch.setattr(user_side, "cut_job", SimpleNamespace(starmap=lambda calls: [cutter.local(*c) for c in calls]))
-    # Three fetches of Common Voice: a build of B4 holds clip 0 of f1 (so all of cv-1), another one a recording
-    # of f2's sentence that it fetched before (so all of cv-2): only cv-3 of f3 is left.
+    # Three fetches of Common Voice: a build of B4 holds clip 0 of f1 (cv-1's other clip stays), another one a
+    # recording of f2's sentence that it fetched before under another file (timed 0.05 s longer there).
     root = tmp_path / "user-side"
     clips = {"f1": [("cv-1", "あの、雨です。"), ("cv-1", "あの、晴れです。")], "f2": [("cv-2", "あの、雪です。")]}
     clips["f3"] = [("cv-3", "あの、曇りです。")]
     for name, rows in clips.items():
         (root / name / "clips").mkdir(parents=True)
         listed = [
-            {"file": f"clips/{k:06d}.wav", "source": "common-voice", "voice": v, "text": t}
+            {"file": f"clips/{k:06d}.wav", "source": "common-voice", "voice": v, "text": t, "speech": [0.2, 2.1]}
             for k, (v, t) in enumerate(rows)
         ]
         (root / name / "clips.json").write_text(json.dumps(listed, ensure_ascii=False), encoding="utf-8")
         for row in listed:
             user_side.replay.write_wav(root / name / row["file"], wave([(0.2, 0.5), (1.5, 2.1)], 2.4))
-    held = {"20261209T054946Z": {"root": f"{root}/f1", "file": "clips/000000.wav", "source": "common-voice"}}
-    held["20261209T083652Z"] = {"root": f"{root}/old", "file": "clips/000009.wav", "source": "common-voice"}
-    held["20261209T054946Z"]["text"], held["20261209T083652Z"]["text"] = "あの、雨です。", "あの、雪です。"
-    for build, row in held.items():
+    held = {
+        "20261209T054946Z": ("cv-1", "あの、雨です。", [0.2, 2.1]),
+        "20261209T083652Z": ("cv-2", "あの、雪です。", [0, 1.95]),
+    }
+    for build, (voice, sentence, speech) in held.items():
+        uses = [{"kind": "real", "split": "dev", "voice": voice, "text": sentence, "speech": speech}]
+        uses.append({"kind": "real", "split": "train", "voice": "cv-3", "text": "あの、曇りです。", "speech": [0, 1.9]})
         (tmp_path / "runs" / "M7-B4" / build).mkdir(parents=True)
-        uses = [row | {"split": "dev", "kind": "real"}, {"split": "train", "root": "x", "file": "y"}]
         (tmp_path / "runs" / "M7-B4" / build / "uses.json").write_text(json.dumps(uses, ensure_ascii=False))
 
     def align(model, audio, texts):  # J-CHAT's words are stored: the aligner sees the clips of `fetch` alone
@@ -395,12 +405,14 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_with_a_proven_end_and_no_clip
     made = json.loads((root / "new" / "clips.json").read_text(encoding="utf-8"))
     assert [(row["source"], row["voice"], row["text"], row["proof"]) for row in made] == [
         ("jchat", user_side.rules.talker("c1", "A"), "えっと駅まで行きました", "quiet"),  # A of the dialogue c1
+        ("common-voice", "cv-1", "あの、晴れです。", "clip"),
         ("common-voice", "cv-3", "あの、曇りです。", "clip"),
     ]
     assert made[0]["place"] == "filler" and result["counts"]["jchat, not one speaker"] == 1
+    assert result["counts"]["common-voice, held by M7-B4"] == 2
     assert result["jchat"] == {"voices": {1: 1}, "dialogues": {1: 1}, "shows": 1, "largest show shares": [1.0]}
     assert result["manifest check"] == {"short silences": 0, "passed": 0.0, "used": True}
-    assert result["counts"]["manifest check, quiet ends"] == 2 and result["proofs"] == {"quiet": 1, "clip": 1}
+    assert result["counts"]["manifest check, quiet ends"] == 2 and result["proofs"] == {"quiet": 1, "clip": 2}
     monkeypatch.setattr(user_side, "EPISODE_MOST", 0)  # no turn of a dialogue of the corpus: the cap drops it
     result = user_side.natural_job.local("capped", 1e12, "train", ["f3"], 0, 60)
     made = json.loads((root / "capped" / "clips.json").read_text(encoding="utf-8"))

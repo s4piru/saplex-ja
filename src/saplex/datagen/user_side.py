@@ -181,6 +181,35 @@ def stage_data(data) -> str:
 LEFT_OUT = Path(__file__).resolve().parents[3] / "configs" / "data" / "left_out.json"
 
 
+WITHIN = 0.1  # s between two lengths of the speech of one recording: one fetch times it 0.00-0.08 s apart
+
+
+def matched(clips, held) -> list[int]:
+    """The places in `clips` of those that may be one of the recordings `held` that an evaluation keeps, both as
+    (label, text, seconds of speech): the texts are one (`normalize`: punctuation and width aside) and the lengths
+    WITHIN of each other, for a held clip of the same label or of none (a set of the evaluation names no speaker of
+    the corpus); a held clip without a text is a held voice, and every clip of that label matches it. A clip without
+    a text matches no text. A held length may be a pair, the shortest and the longest it can be (a file's length
+    without the margins it may have, `saplex.eval.sets.lengths`): a clip WITHIN of that range matches."""
+    voices, by_text = set(), {}
+    for label, text, seconds in held:
+        if text is None:
+            voices.add(label)
+        else:
+            shortest, longest = seconds if isinstance(seconds, list | tuple) else (seconds, seconds)
+            by_text.setdefault(normalize(text), []).append((label, shortest, longest))
+    return [
+        at
+        for at, (label, text, seconds) in enumerate(clips)
+        if label in voices
+        or text is not None
+        and any(
+            other in (None, label) and shortest - WITHIN <= seconds <= longest + WITHIN
+            for other, shortest, longest in by_text.get(normalize(text), ())
+        )
+    ]
+
+
 def left_out(folder, path=LEFT_OUT) -> set:
     """The ids of the records of `folder` that no trainer reads, each folder with the reason (`left_out.json`)."""
     return set(json.loads(Path(path).read_text(encoding="utf-8")).get(folder, {}).get("records", []))
@@ -297,6 +326,26 @@ def trailing(text) -> bool:
     last = spoken[-1] if spoken else None
     asks = last is not None and any(mark in "？！?!" for mark in text[last.end :])
     return last is not None and last.surface in JOINS and last.pos.startswith(CONTINUING) and not asks
+
+
+CORRECTS = ("いや、", "いえ、", "いいえ", "違")  # how a turn that corrects the agent begins (not the filler いやー)
+DENIES = ("、違", "違います", "じゃなくて", "ではなく")  # what a turn that corrects the agent says anywhere
+# what a request says (patterns): ください, a te- or de-form with ほしい, くれ or もらえ, お願い, ませんか, ましょう
+ASKS = ("ください", "下さい", "[てで]ほしい", "[てで]くれ", "[てで]もらえ", "お願い", "ませんか", "ましょう")
+DONE = "たて"  # after one of ASKS: a past or a connective form, not a request (手伝ってくれた, 来てくれて)
+
+
+def kind(text) -> str:
+    """The kind of the user turn `text` for the reports, the first that fits: "trailing" (`trailing`),
+    "correction" (it begins with one of CORRECTS or says one of DENIES), "request" (it says one of ASKS, and no
+    character of DONE follows it), "question" (a ？, or a final か or の), else "chit-chat"."""
+    if trailing(text):
+        return "trailing"
+    if text.startswith(CORRECTS) or any(word in text for word in DENIES):
+        return "correction"
+    if re.search(f"({'|'.join(ASKS)})(?![{DONE}])", text):
+        return "request"
+    return "question" if "？" in text or "?" in text or text.rstrip("。.！!… ").endswith(("か", "の")) else "chit-chat"
 
 
 def place(word) -> str:
