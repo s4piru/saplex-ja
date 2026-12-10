@@ -62,7 +62,6 @@ KIND, REVISION, GPU, CORES, GIB, COLD_S = ENGINES[ENGINE]
 # The worker of the paper engine starts from a GPU memory snapshot of its container, taken with the engine open and
 # its head built (decision 0138); a value other than "1" starts it whole every time, as before. No other engine has one.
 SNAPSHOT = os.environ.get("SAPLEX_SNAPSHOT", "1")
-SNAPPED = ENGINE == "paper_ja" and SNAPSHOT == "1"
 # What the worker reads: the pinned models for an engine on a GPU, and the files of the profile for the paper engine
 VOLUMES = ((volume.MOUNT, volume.NAME), (volume.RUNS_MOUNT, volume.RUNS))[: bool(GPU) + (ENGINE == "paper_ja")]
 # Region of the containers of a server -> what pinning them there multiplies every price by
@@ -91,6 +90,7 @@ ROUTING_REGION = NARROWER if REGIONS[NARROWER] == NARROW else "us-east"
 SETTINGS = {name: os.environ.get(name, unset) for name, unset in gateway.SETTINGS.items()}
 SETTINGS |= {"SAPLEX_APP": APP, "SAPLEX_ENGINE": ENGINE, "SAPLEX_SNAPSHOT": SNAPSHOT}
 SETTINGS |= {"SAPLEX_GATEWAY_REGION": GATEWAY_REGION, "SAPLEX_WORKER_REGION": WORKER_REGION}
+SNAPPED = gateway.snapped(SETTINGS)  # read by the gateway too, for the page's estimate of a start
 # Limit: a public visitor is never recorded. A deployment that records and is open stops here.
 RECORD = gateway.recording(SETTINGS) and ENGINE == "paper_ja"
 

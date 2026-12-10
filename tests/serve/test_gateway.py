@@ -567,6 +567,20 @@ def test_a_worker_with_a_head_pack_that_does_not_answer_has_not_built_its_head(m
     assert (status, session["state"], session["building"]) == (200, "starting", True)
 
 
+@pytest.mark.parametrize(
+    ("engine", "snapshot", "head", "estimate"),
+    [("paper_ja", "1", "", 49), ("paper_ja", "1", "/runs/M7-D3/made-up/model.pt", 49), ("paper_ja", "0", "", 101)]
+    + [("paper_ja", "0", "/runs/M7-D3/made-up/model.pt", 128), ("llm_jp_moshi", "1", "", 101)],
+)
+def test_the_page_expects_a_restore_from_the_memory_snapshot_where_the_worker_has_one(
+    monkeypatch, store, engine, snapshot, head, estimate
+):
+    """`estimate` of `starting`: a restore with the head built (`RESTORE_S`), or else a whole start (`START_S`)."""
+    env = ENV | {"SAPLEX_ENGINE": engine, "SAPLEX_SNAPSHOT": snapshot, "SAPLEX_HEAD": head}
+    status, session = asyncio.run(Stack(monkeypatch, store, env=env).post())
+    assert (status, session["state"], session["estimate"]) == (202, "starting", estimate)
+
+
 @fake_clock
 async def test_a_visitor_who_waits_for_the_head_and_goes_is_released_by_the_sweep_of_the_countdowns(monkeypatch, store):
     """Spec 07, "While the head is built": `?wait` reaches admission through the gateway, and the sweep of every second

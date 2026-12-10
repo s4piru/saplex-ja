@@ -186,6 +186,8 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         # process says so on the file it was given, and serves once a line comes on its input, after the snapshot.
         ready, said = os.pipe()
         monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(readline=lambda: events.append("go") or "\n"))
+        write = os.write  # when the line is written: only once the head is built, for the snapshot to hold it
+        monkeypatch.setattr(os, "write", lambda fd, data: (fd == said and events.append("ready")) or write(fd, data))
         paper_worker.main(str(profile), "8000", str(said))
         assert (os.read(ready, 2), os.read(ready, 1)) == (b"\n", b"")  # one line, and the file is closed
         os.close(ready)
@@ -204,7 +206,7 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         *served,
         *[("engine", str(profile), False, None, "話し相手です。"), *served, "build", "build"] * 2,
         ("engine", str(profile), False, None, "話し相手です。"),
-        *[("open", True), "build", "build", "go", served[1]],  # nothing left to build behind the server
+        *[("open", True), "build", "build", "ready", "go", served[1]],  # nothing left to build behind the server
     ]
     # Only an engine without the compiler's cache of its key hashes the files of its profile (decision 0137).
     pack = str(tmp_path / "pack.pt")
@@ -217,6 +219,52 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
     missing = "no compiler's cache 0f: the steps are compiled here"
     assert said[3:6] == [f"cold start: {phase}" for phase in (missing, *OPENED)]
     assert said[6:] == [f"cold start: {phase}" for phase in (missing, *OPENED, "the head is built")] * 3
+
+
+def test_for_the_snapshot_a_piece_of_the_head_that_fails_is_logged_and_the_engine_is_served_with_the_head_off(
+    tmp_path, monkeypatch, capsys, compiler
+):
+    """As behind the server (`worker_app`; spec 07, "While the head is built"): the process still says that it is
+    whole, so that the container takes its snapshot and serves, rather than ending and starting again."""
+    events = []
+
+    class Engine:
+        def open(self, later=False):
+            events.append(("open", later))
+
+        def build(self):
+            events.append("build")
+            raise RuntimeError("a turn of noise of the head failed")
+
+        def token_text(self, token):
+            return f"<{token}>"
+
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda app, **how: events.append(app)))
+    monkeypatch.setattr(paper_worker.paper_ja, "served", lambda profile, watch, record, head: Engine())
+    monkeypatch.setattr(paper_worker, "worker_app", lambda engine, revision, text, build: ("serve", build))
+    monkeypatch.setattr(paper_worker, "POINTS", ())
+    monkeypatch.setattr(paper_worker.compiled, "load", lambda file: (True, "the compiler's cache 0f is loaded"))
+    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(readline=lambda: events.append("go") or "\n"))
+    profile = tmp_path / "serve" / "profile.yaml"
+    profile.parent.mkdir()
+    profile.write_text("thinker:\n  ckpt: /runs/M4-03/20261208T000000Z/checkpoints/thinker/model.pt\n")
+    (tmp_path / "persona_ja.txt").write_text("話し相手です。\n", encoding="utf-8")
+    for name in ("SAPLEX_RECORD", "SAPLEX_OPEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SAPLEX_HEAD", str(tmp_path / "pack.pt"))
+    ready, said = os.pipe()
+    try:
+        paper_worker.main(str(profile), "8000", str(said))
+    finally:
+        logging.getLogger("saplex").handlers.clear()
+        for name in ("saplex.serve.gateway", "saplex.serve.relay"):
+            logging.getLogger(name).setLevel(logging.NOTSET)
+    assert (os.read(ready, 2), os.read(ready, 1)) == (b"\n", b"")
+    os.close(ready)
+    assert events == [("open", True), "build", "go", ("serve", None)]  # nothing left to build behind the server
+    out = capsys.readouterr().out
+    assert "the rest of the engine's start failed: it serves without it" in out and "the head is built" not in out
+    assert "RuntimeError: a turn of noise of the head failed" in out
 
 
 @pytest.mark.parametrize("name", ["profile_ja.yaml", "profile_ja_live.yaml"])

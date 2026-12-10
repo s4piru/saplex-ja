@@ -21,6 +21,8 @@ twice on a new H200 (first read on the host / again; seconds since the process b
   its fused experts leave in torch's allocator (`…091423Z`: 133.8 GiB without; a second start 113.1 GiB at peak).
 - **Identical outputs within one container** (`…064721Z`, `…090033Z`, `…090425Z`, `…092304Z`); between containers
   they vary (`…084656Z` from frame 62), so a run keeps its host (`upstream.host`) beside its hashes.
+- **Admission's estimates** (`admission.py`): `START_S` keeps step 2's whole start on a new host (the mouth alone
+  ready at 93.1 s, with the head 120.5 s) and `HEAD_S` its window (34.5 s); `RESTORE_S` step 4's longer restore.
 
 ## Step 4: a GPU memory snapshot
 
@@ -35,7 +37,9 @@ Calls of the app `saplex-snapshot-check` (`scripts/snapshot_check.py`, deployed 
 
 - **Identical** in each container, across the snapshot, its restores and a cold start on a restore's host, and
   equal to `…092304Z` (CHECK's three conversations). Step p99 after a snapshot or restore 52 to 59 ms, against 50 to
-  52 before it and beside it. Not measured: after a second deploy; a warm host against a new one.
+  52 before it and beside it. Not measured: the worker itself (a server, not this class: `<ready>`, its input,
+  server and proxy after a restore); a snapshotting start with the cache; after a second deploy; a warm host against
+  a new one; the first head-on conversation after a restore (this snapshot came after CHECK, the worker's before).
 - **Adopted** (decision 0138; spec 07, `SAPLEX_SNAPSHOT`). A comment in `engines/paper_ja.py` changed the key: main's
   944e88d5f6f98c63 has no cache until `precompile.py` runs (the release checklist of M7-C5).
 
