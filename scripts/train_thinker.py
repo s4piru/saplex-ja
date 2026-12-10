@@ -745,7 +745,9 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
     is then the pack of 1b, and for the audio adapter `settings` gets the `worst` of 1b too (`spans`). With `gaps`, the
     dialogues of 3b have some gaps of `gap_s` seconds (`duplex_data.long_gaps`, drawn with the id of the record). With
     the stage key `held` (not the loss `held` of 1b), a PAD target inside a pause of the user's turn
-    (`duplex_data.held`) has that weight in a dialogue. From stage 2 on a record has with `student` its `wave`
+    (`duplex_data.held`) has that weight in a dialogue. In the cross-entropy a word piece of a turn of a dialogue
+    whose event has a `weight` (the real conversations) has its class weight times that one (`duplex_data.word_scale`).
+    From stage 2 on a record has with `student` its `wave`
     (`duplex_data.user_wave`), cut and made quiet as its codes are; a record without the audio of its frames
     (`duplex_data.audio_checked`) raises before any example is made."""
 
@@ -829,7 +831,7 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
         alone = tok(thinker_data.PERSONA.format(persona)).input_ids
 
         def cut(i):
-            record = user(i)
+            record = user(i) | {"scale": duplex_data.word_scale(records[i])}  # the word-loss weight of a turn, if any
             if "held" in settings:  # the PAD targets inside a pause of the user's turn are weighed by `held`
                 record = record | {"held": duplex_data.held(record)}
             if settings.get("gaps"):
@@ -1007,6 +1009,21 @@ def gapped(record, settings) -> dict:
 
     rng = np.random.default_rng(zlib.crc32(record["meta"].id.encode()))
     return record | duplex_data.long_gaps(record, SPEC, settings["gaps"], settings["gap_s"], rng)
+
+
+def weighed(records) -> dict:
+    """Of the word pieces of `records`: how many there are, how many of them weigh below 1 in the cross-entropy
+    (`duplex_data.word_scale`) and their mean weight. A run with `--basis` writes it of the real conversations."""
+    import numpy as np
+
+    from saplex.train import duplex_data
+
+    pieces = [np.zeros(0, np.float32)]
+    for one in records:
+        words = duplex_data.classified(np.asarray(one["label"]), SPEC) == duplex_data.WORD
+        pieces.append(duplex_data.word_scale(one)[words])
+    every = np.concatenate(pieces)
+    return {"pieces": len(every), "below": int((every < 1).sum()), "mean": float(every.mean()) if len(every) else None}
 
 
 def frames_of(stage, one, settings) -> int:
@@ -1567,6 +1584,7 @@ def train_job(
         share, named = settings["basis"]
         real = dialogues(named.split(","), "train")
         settings["pools"] = thinker_train.pools(["", "basis"], [len(records), len(real)], {"basis": share})
+        settings["weighed"] = weighed(real)
         records += real
     if records and (student or settings.get("v2") or stage == "head"):  # the longest micro-batch first (`fits`)
         settings["worst"] = longest(stage, records, settings.get("frames", 0), settings)[: settings["batch"]]
@@ -1635,7 +1653,11 @@ def train_job(
         result["questions"] = dict(kinds) | {"paired": sum(row["pair"] is not None for row in asked)}
     if dev:
         result["unheard"] = len(unheard)  # windows of the read-out left out: they hold a recording of a dev question
-    result |= {key: settings[key] for key in ("shares", "every", "pools", "streams", "provisional") if key in settings}
+    result |= {
+        key: settings[key]
+        for key in ("shares", "every", "pools", "weighed", "streams", "provisional")
+        if key in settings
+    }
     result |= {"drawn": drawn} if drawn else {}
     if parts:
         names = sorted(name for found in parts.values() for name in found)

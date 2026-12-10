@@ -100,11 +100,13 @@ back-propagating if the window has no target, so the caller makes no update.
 ## Loss (stage 3 onward)
 
 ```
-L = sum_t w[cls_t] CE(z_t, label_t) / sum_t w[cls_t]
+L = sum_t w[cls_t] s_t CE(z_t, label_t) / sum_t w[cls_t] s_t
   + beta * mean over word-piece positions of KL(p_ref || p_student)
 w: PAD 0.3, SS and SE 1.5, word pieces 1.5 in 3a then 1.0, pause 1.0 [Inferred]
    a PAD inside a pause of the user's turn (the event's `pause`): the stage key `held` of 3b-4b (not the loss
    `held` of 1b), 0.3 [M7-C1]
+s: at a word piece of an agent event with a `weight` (the real conversations, spec 03), that weight; 1 at every
+   other position and in every other record [M7-A9]
 KL vocabulary: renormalized after removing the 17 special rows [Inferred]
 ```
 
@@ -118,6 +120,11 @@ Rules (pseudo-code in `design-plan.md` Appendix C.2):
   target tokens at matched positions are equal.
 - Project to the vocabulary only at positions that need it (all-position logits at B 12, T 2,048 are 7.47 GB in
   bf16, per model).
+- `s` is a float32 per frame (`duplex_data.word_scale`, `scale` of an example and a batch). It goes with the frames
+  through the long gaps (1 in a gap), the cut, the padding of a batch (1) and the split of a window, and weighs
+  numerator and denominator as `w` does: a turn weighted down is a word piece of a smaller class weight, and the
+  loss of a window stays a weighted mean. The KL is not weighted: it holds every word piece to the reference. A
+  record without a weight has `s` 1 everywhere, and its loss is the one before to the bit (x times 1.0 is x).
 
 `saplex.train.duplex_data.two_channel(record, head, spec)` makes the example: the tokens `head` (the persona as
 the engine primes it), then a position for every frame, which reads `fuse(hear(codes[t]), embed(fed[t-1]))` (SS
@@ -406,7 +413,8 @@ over its settings; without it nothing of the table reaches the job, and a stage 
 - **Data.** `--data <manifest>:<stage>` names the folders (spec 03, "User side"): from C2 on, 4a reads only the
   second compositions, which carry the barge-ins, and from 3b on no stage names a composition twice (decision
   0136). The real conversations of M7-A9 are read only with `--basis`: they are a pool of their own with the share
-  `basis` of what is drawn (`thinker_train.pools`).
+  `basis` of what is drawn (`thinker_train.pools`); `weighed` in `result.json` counts their word pieces, those that
+  weigh below 1, and gives their mean weight.
 - **A short run.** `--fraction f` runs `f` of the updates of the stage and writes a checkpoint, with a pack
   `model-<step>.pt`, every `250 f` updates; the warm-up (3%) and the cosine are shares of the run and need nothing.
 - **Losses of work.** The longest micro-batch of every kind (the records, by their frames with the long gaps of

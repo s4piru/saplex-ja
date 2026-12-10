@@ -68,11 +68,11 @@ def single_turn(record, head, tail, spec, end) -> dict:
 
 def batch(examples, pad) -> dict:
     """The examples as arrays of one length: `ids` [B, L] filled up with the token `pad`, `codes` [B, L, 8] with
-    0, `audio` [B, L] with False, `targets` [B, L] with IGNORE and, if the examples have them, `cls` [B, L] with 0
-    and `kl` [B, L] with False. A causal model needs no mask for what is filled in at the end. Whatever else the
-    examples have comes as a list, one entry an example."""
+    0, `audio` [B, L] with False, `targets` [B, L] with IGNORE and, if the examples have them, `cls` [B, L] with 0,
+    `kl` [B, L] with False and `scale` [B, L] with 1. A causal model needs no mask for what is filled in at the end.
+    Whatever else the examples have comes as a list, one entry an example."""
     length, fill = max(len(one["ids"]) for one in examples), {"ids": pad, "codes": 0, "audio": False, "targets": IGNORE}
-    fill |= {name: value for name, value in (("cls", 0), ("kl", False)) if name in examples[0]}
+    fill |= {name: value for name, value in (("cls", 0), ("kl", False), ("scale", 1.0)) if name in examples[0]}
     arrays = {
         name: np.stack(
             [

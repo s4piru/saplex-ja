@@ -572,8 +572,10 @@ def test_the_real_conversations_are_a_share_of_the_draws_only_when_their_folders
 
     settings, result = asked("off")
     assert "pools" not in settings and "pools" not in result and seen == [3] and result["worst"] == 2
+    assert "weighed" not in result
     settings, result = asked("on", basis=[0.25, "/data/basis/records/r"])
     assert seen == [3, 5] and result["pools"] == settings["pools"] == [[0, 3, 750], [3, 2, 250]]
+    assert result["weighed"] == script.weighed([turn(0), turn(1)])  # of the real conversations: no weight here
     drawn = [thinker_train.picks(5, 8, 0, step, settings["pools"]) for step in range(125)]
     assert sum(index >= 3 for step in drawn for index in step) == 250  # a quarter of the 1,000 draws
 

@@ -41,7 +41,8 @@ def turn(index):
         label += [piece, SPEC.pause[forced]] + [IGNORE] * forced
     fed, label = fed + [SPEC.ss, SPEC.pad], label + [SPEC.ss, SPEC.pad]
     codes = rng.integers(thinker.CARD, size=(len(fed), 8))
-    return {"meta": SimpleNamespace(id=f"t{index}", frames=len(fed)), "fed": fed, "label": label, "user_codes": codes}
+    meta = SimpleNamespace(id=f"t{index}", frames=len(fed), events=[])  # as a dialogue has them: no event here
+    return {"meta": meta, "fed": fed, "label": label, "user_codes": codes}
 
 
 def example(index):
