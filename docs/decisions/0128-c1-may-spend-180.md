@@ -9,3 +9,4 @@ Decided by the lead on Fable 5.2 (spending beyond a cap), under the owner's stan
   pause data ($14) and the arm ($10). The other cuts would drop measures she asked for. The month stands near
   $1,090 of $2,000 and what is left of the plan needs about $300 to $350.
 - **Undo:** stop at $150 and cut the weaker temperature to E1 and E11 of the dev voices, then E4's second row.
+- The owner approved the $180 the same day and set $220 with the second arm of step 2 (ask before passing it).
