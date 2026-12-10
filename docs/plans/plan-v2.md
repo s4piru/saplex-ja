@@ -332,13 +332,70 @@ persona.
      with pauses inside them (0.4-1.5 s; designed, processed and real voices) labelled to hold, plus the real-voice
      dialogue mix (report how many such pauses the data had); 3b without the 1b updates and the KL (kept if the
      facts drop).
+  The pause turns of step 2 (the owner, 2026-12-10): an inserted pause carries the recording's own room tone,
+  never digital silence; natural pauses found in real speech (J-CHAT and other real sources, by the recognizer's
+  word times: 0.4-1.5 s inside one speaker's turn, often after fillers or continuing particles) are preferred to
+  inserted ones, and at least half of the pause turns are real voices; inserted pauses go at natural boundaries
+  (after a filler or a continuing particle such as で, けど, から), not after a complete sentence; E1 is reported
+  on real voices too (if E1 has only designed voices, a small E1 set from held-out real speakers with natural
+  pauses, never used in training, and both are reported); enough true turn ends stay in the mix that the model
+  does not learn to wait everywhere (the E11 and latency checks of the adoption rule stay).
   Adoption: the best of the two if E1 improves beyond noise (paired interval wholly below 0 against the student's
   C1 result) and nothing else gets worse: E11 on both sets, the facts (28, 51, 120), both E4 rows, the reply
   latency p50 at or below 1.0 s. It need not tie with Mimi. Then C2 starts with that setting (the nudge off in
   serving if step 1 holds). If nothing passes: side by side, and the owner decides. Note only: "two ears" (the
   student's embedding plus Mimi code embeddings) is the next option if the owner's hands-on check after C4 still
   finds the agent cutting into pauses.
-- **Money**: ceiling $130 (the owner, 2026-12-10; was $100, $120 on fallback): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
+- **C2 starts; step 2 only if needed** (the owner, 2026-12-10, after step 1's first numbers: without the nudge the
+  student's E1 falls to 26 of 100 but it answers 97 of 200 turns of E11 dev voices, 194 with the nudge). C2's
+  stages 2 and 3a start now, at full updates, from the student's 1b with the C1 settings; C2 goes on from its 3a
+  once step 1 (and step 2, if it runs) is decided. Replaced the same day (the owner): the likely cause of the
+  silence without the nudge is the greedy silent decision (`silence_temperature` 0.0 in the profile): if the SE
+  probability after a turn end is 0.2-0.3 a frame while PAD stays higher, greedy never takes the turn; the baseline
+  mouth (Mimi) answered only 0.26-0.37 without the nudge too, so this is not the ear.
+  (a) Free, from the stored traces if they keep the per-frame probabilities of the silent tokens: the SE
+  probability per frame after true turn ends and inside pauses, student and Mimi, and the first-SE times that
+  sampling at temperature 0.8 and 1.0 would give, simulated offline.
+  (b) Evaluation only, the student's 4b without the nudge at `silence_temperature` 0.8 and 1.0 (the engine's
+  existing setting, not a new rule): E1, E11 on both sets, E4, latency (p50, p90), the facts; Mimi at the better
+  temperature if the cap allows.
+  (c) If (a) shows the SE probability inside pauses about as high as after turn ends (the model cannot tell them
+  apart), step 2's training runs (the pause turns, real voices first; the 1b updates and the KL kept) and is
+  evaluated with the chosen temperature; otherwise it is skipped.
+  Adoption as before: E1 better than the student's C1 result beyond noise, nothing else worse (E11 on both sets,
+  the facts, both E4 rows), latency p50 at or below 1.0 s; a mixed result is decided by a Fable helper.
+  Found by the review of the data path: the thinking pause of spec 03 never fired in any 3b data (no code sets
+  the place for it, since M1-08). The owner, 2026-12-10: a defect to fix, not a recipe choice, so (c) is settled
+  and step 2's arm runs: the pause turns as spec 03 says (about 20% of user turns, thinking pauses of 0.6-2.5 s)
+  with the rules below, a quarter of the updates from the student's 3a, the 1b updates and the KL kept; evaluated
+  without the nudge with greedy and with `silence_temperature` 0.8 and 1.0 on E1 (designed and real voices, the
+  answers after true turn ends counted), E11 on both sets, E4, latency and the facts. If it passes the adoption
+  rule, C2's 3b-4b use it; a mixed result goes to a Fable helper. The data builders are audited against every
+  other requirement of spec 03 (each present with its measured share, or missing:
+  `docs/reports/M7-spec03-audit.md`); nothing else is fixed before the owner is told.
+- **A second arm, the response delay** (the owner, 2026-12-10, on the first numbers of (a): the SE logit peaks
+  about 0.24 s behind a true turn end and falls by 0.8 s). The cause is the training data, not the ear: in the
+  composed dialogues (`configs/data/timeline.toml`) SE comes 0-6 frames behind a clear ending and 3-12 behind a
+  trailing one while silences inside a turn are labelled hold, so a silence of more than about 0.5 s with no SE
+  almost always means the user is still talking; greedy misses the short window and the nudge patches it, also in
+  real pauses. Step 2 gets a second arm on the same data build: the same pause turns plus a wider response delay
+  in the composed dialogues (starting values, to adjust with reasons: clear [1, 4, 12] frames, trailing
+  [3, 8, 18]; the median low enough that the reply latency p50 stays at or below 1.0 s), so that the length of a
+  silence alone no longer separates a turn end from a pause. A data change, not a decoding rule. Reported: the
+  delay distribution used and, for both arms, the SE-PAD logit gap by time behind true turn ends and inside
+  pauses. Evaluated like the first arm (no nudge; greedy, 0.8, 1.0; greedy skipped for this arm if the bill is
+  tight). The arms are chosen between with the adoption rule; a mixed result goes to a Fable helper. If the wider
+  delay is adopted, C2 uses it for every composed dialogue of 3b, 4a and 4b, and D2's head data places the mouth's
+  SE by the same rule.
+  The wider delay also goes on the real-voice dialogues (every composed dialogue). The evaluation is staged: E1
+  and E11 of the dev voices first for each arm and decoding, the rest only for decodings still alive. A tail of
+  late starts for the second arm, only if it fits before its build is done (the owner, 2026-12-10): about 5% of
+  the composed agent turns (clear or trailing) with SE 1.5-3.0 s behind the end of the user's speech, so that a
+  true turn end unanswered for 1.5 s still has a reason to be taken while the thinking pauses keep the length of a
+  silence from being the cue; reported: the delay distribution and the reply latency p50 and p90 (the tail should
+  move p90, not p50).
+- **Money**: ceiling $250 (the owner, 2026-12-10: so that the work does not stop overnight; the month's total
+  stays the real limit): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
 - **D2's Stage II**: a proposal in the C1 report, no run. No 720 s sequences (none of ours is that long; 3b would
@@ -427,6 +484,23 @@ release gate. C2 keeps priority on GPUs; at most 10 GPU containers run in all.
   4. Modal's GPU memory snapshot (alpha) in a temporary deployed app of the runs workspace: free what is rebuilt
      cheaply before the snapshot, re-allocate after restore, check the CUDA graphs, the step time (p99) and that a
      restored worker's outputs equal a cold one's; restore time on a warm host, on a new host, after a deploy.
+  The window while the head is still being built (the owner, 2026-12-10, replacing her first design of a disabled
+  switch): the visitor chooses. (1) The choice appears only to a visitor who wants the head: the switch stays
+  clickable; turning it on shows one line,
+  「じっくり答えるモードは準備中です（あと約30秒、最大1分）。ここで待つか、今回は通常モードで始めて、続けてもう1回話すときに使ってください。」,
+  and two buttons, wait for it or start now without it; with the switch off the visitor starts as today. (2) While
+  waiting, the page keeps polling and shows a countdown of the estimate; when the head is ready the button to start
+  with it becomes active; the button to start without it stays available. (3) Every state where the GPU is held for
+  a visitor without a conversation has a visible countdown and the slot is released when it runs out: 20 s to
+  choose, at most 60 s waiting for the head (then only the button to start without the head, with its own 15 s),
+  15 s to press start once it is ready; on release the page says the time ran out and offers to try again, with the
+  contact line. (4) The queue and starting screens show an estimate of the remaining wait (information only).
+  (5) A wait that ends without a conversation does not count toward the visitor's 2 sessions a day; the time the
+  slot was held counts toward the daily GPU budget; the ticket stays valid through the wait. (6) Once the
+  conversation starts, the mode never changes. Tests for each path; the report gives the GPU seconds held per
+  path. The head is ready by the second session after a cold start, even with back-to-back visits. The first
+  line, じっくり答えるモードは準備中のため、この会話では使えません, stays for the race alone (a session that reaches
+  the server asking for the head before it is built runs with the head off, never failed; the lead's reading).
   A step whose outputs are not identical to the current start is not adopted. No retraining. The training path
   (C1, C2, C4, the final D3) keeps priority on GPUs.
 

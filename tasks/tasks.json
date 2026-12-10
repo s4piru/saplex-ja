@@ -2971,7 +2971,7 @@
    "title": "Short runs of stages 3b-4b",
    "size": "M",
    "gpu": true,
-   "budget_usd": 130,
+   "budget_usd": 250,
    "human": false,
    "depends": [
     "M7-A4",
@@ -3131,7 +3131,7 @@
    "title": "Head data",
    "size": "L",
    "gpu": true,
-   "budget_usd": 30,
+   "budget_usd": 50,
    "human": false,
    "depends": [
     "M7-A3",

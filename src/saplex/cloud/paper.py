@@ -5,10 +5,13 @@ package are in the authors' environment alone, so both start the authors' Python
 that child: `pack` writes the files that a profile names, `answer` lets the engine answer spoken questions,
 `evaluate` runs it over the items of JA-FDB-mini (`saplex.eval.run`). `live` starts the worker of a deployment on
 this host, and its child `visit` is the client of that worker, as the gateway is one (`scripts/measure_live.py`).
+`cold` starts that worker several times for the phases of its cold start (`scripts/measure_start.py`).
 """
 
 import io
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -23,6 +26,10 @@ SHOWN = 4000  # characters at the end of a failed child's output that the error 
 LONG_S, SHORT_S = 176.0, 24.0  # of the long conversation of `visit` (2,200 frames) and of each of the three others
 QUESTIONS = 24  # of the split `dev` that `visit` speaks: with their answers each is 8 s or more
 LINES = ("cold start:", "steps:", "conversation:")  # of the worker, that `live` returns
+# A phase of the worker's cold start as it says it (`saplex.serve.paper_worker.phases`): the phase, the seconds since
+# the process began, and of these the seconds of compilation and of the capture of CUDA graphs so far.
+PHASE = re.compile(r"^cold start: (.+) at ([\d.]+) s, ([\d.]+) s of it compiling and ([\d.]+) s capturing", re.M)
+BUILT, BUILT_S = "cold start: the head is built", 120.0  # the last phase of a worker with its head; its wait at most
 
 
 def call(action, args, deadline, sampled=False) -> tuple[str, list]:
@@ -212,6 +219,42 @@ def live(start, folders, port, deadline) -> dict:
     return found | {"listening_s": listening, "worker": lines}
 
 
+def cold(start, count, out, commit, head=False) -> dict:
+    """The worker of the paper engine started `count` times on this host, one start after the other, as a
+    deployment starts it (`live`): the first reads its files for the first time on the host, the next ones read
+    them again. A start ends when the worker listens, or with `head` when it says that its head is built behind
+    that (BUILT), at most BUILT_S later. Returns, and writes to the file `out` after every start (`commit` makes it
+    durable, so a job that is cut keeps what it measured): `booted` and `body`, when the container started and
+    when the job did, and for each start `listening_s`, its `phases` (PHASE, numbers), `cached_kib`, the pages of
+    files that the host held before it, and `peak`, the largest sample of each of `upstream.COLUMNS[1:5]` while it
+    ran. The end of the log of a worker that fails is printed."""
+    body, work = time.time(), Path(tempfile.mkdtemp())
+    found = {"booted": body - float((upstream.PROC / "uptime").read_text().split()[0]), "body": body, "starts": []}
+    found["container"] = {name: os.environ.get(f"MODAL_{name}") for name in ("TASK_ID", "REGION", "CLOUD_PROVIDER")}
+    for k in range(count):
+        cached, began = upstream.sample()[3], time.monotonic()
+        with (work / f"worker{k}").open("w") as log, upstream.sampling(work) as rows:
+            try:
+                child = start(log)
+            except RuntimeError:
+                print((work / f"worker{k}").read_text()[-SHOWN:])
+                raise
+            listening = time.monotonic() - began
+            while head and child.poll() is None and time.monotonic() - began < listening + BUILT_S:
+                if BUILT in (work / f"worker{k}").read_text():
+                    break
+                time.sleep(0.5)
+            child.terminate()
+            child.wait()
+        phases = [[phase, *map(float, seconds)] for phase, *seconds in PHASE.findall((work / f"worker{k}").read_text())]
+        peak = {name: max(row[i] for row in rows) for i, name in enumerate(upstream.COLUMNS[1:5], 1)}
+        found["starts"].append({"listening_s": listening, "phases": phases, "cached_kib": cached, "peak": peak})
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        Path(out).write_text(json.dumps(found), encoding="utf-8")
+        commit()
+    return found
+
+
 def visit(folders, port):
     """The child of `live`: conversations with the worker on this host at real-time pace, over the loopback
     interface, in the voices of the questions of the split `dev` in `folders`. One of LONG_S seconds; then three
@@ -310,6 +353,10 @@ def main(action, args):
         from saplex.cloud import delegated
 
         delegated.main(**args)
+    elif action == "precompile":
+        from saplex.cloud import precompile
+
+        precompile.main(**args)
     else:
         answer(**args)
 

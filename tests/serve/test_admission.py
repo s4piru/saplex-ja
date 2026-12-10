@@ -50,6 +50,7 @@ class Desk:
         self.time = T0  # the wall clock
         self.open = True  # the opening hours and the kill switch
         self.ready = False  # the engine
+        self.building = False  # the engine builds its head behind its start
         self.asked = []  # what `is_open` and `bot_check` were asked
         self.warmed = []  # for every call of `warm`: the holder of the slot and its state, as the witness sees them
         self.witness = sqlite3.connect(store)  # a second connection: it sees what is committed and nothing else
@@ -65,6 +66,7 @@ class Desk:
             bot_check=self.bot_check,
             is_open=self.is_open,
             warm=self.warm,
+            building=lambda: self.building,
             now=lambda: self.time,
         )
 
@@ -327,6 +329,21 @@ def test_visitors_wait_in_a_queue_that_moves_when_its_first_asks(desk):
     desk.wait(30)
     assert desk.get(third) == (200, {"id": third["id"], "state": "ended"})
     assert desk.get(second) == (200, {"id": second["id"], "state": "starting"})
+
+
+def test_while_the_engine_builds_its_head_the_answer_of_a_session_that_waits_or_is_ready_says_so(desk):
+    desk.building = True
+    first, second = desk.arrive(1, 2)
+    assert first == {"id": first["id"], "state": "starting", "building": True}
+    assert second == {"id": second["id"], "state": "queued", "position": 1, "building": True}
+    ticket = desk.ticket(first)
+    assert desk.get(first) == (200, {"id": first["id"], "state": "ready", "ticket": ticket, "building": True})
+    desk.building = False  # built: the answers are as ever, and the page offers the head again
+    assert desk.get(second) == (200, {"id": second["id"], "state": "queued", "position": 1})
+    assert desk.get(first) == (200, {"id": first["id"], "state": "ready", "ticket": ticket})
+    desk.building = True
+    desk.delete(second)
+    assert desk.get(second) == (200, {"id": second["id"], "state": "ended"})  # over: nothing of the head
 
 
 def test_a_post_with_the_same_key_gives_the_same_session(desk):

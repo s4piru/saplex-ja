@@ -14,6 +14,8 @@ import { AGENT, END, MIC, MIC_SAMPLES, SAMPLE_RATE, hello, packAudio, unpackAudi
 //   DELETE /api/session/{id}                  the session is given up before it has begun
 // The answer is the session, {"id", "state"} with "position" while it is `queued` and "ticket" once it is `ready`,
 // or {"reason"} if admission refuses. The answer to a POST has "limits" as well: those in force, as `limits` below.
+// While the server builds its head, the answer of a session that waits or is ready has "building": true, and so has
+// the `ready` of the relay to a conversation that begins meanwhile: that one runs with the head off.
 // The server is on another origin than the page: admission answers a request that names the origin of the page,
 // and a browser names none in a GET to the origin of the page itself. SERVER is the address of the gateway of the
 // deployment; until the owner writes it here, it is a server on the machine of whoever tries the page.
@@ -23,7 +25,8 @@ import { AGENT, END, MIC, MIC_SAMPLES, SAMPLE_RATE, hello, packAudio, unpackAudi
 const SERVER = "http://127.0.0.1:8001";
 const SITE_KEY = "";
 // HEAD says whether the server offers the head: the worker has a head pack (SAPLEX_HEAD). Only then does the page
-// show the choice, on or off at first as HEAD_ON says (decided at M7-D5); else every `hello` says no head.
+// show the choice, on or off at first as HEAD_ON says (decided at M7-D5) and open until the page connects to the
+// relay; else every `hello` says no head.
 const HEAD = false;
 const HEAD_ON = false;
 // BLOG is the address of the owner's blog post about the demo; the text of its link is in index.html. While either
@@ -90,6 +93,7 @@ let socket; // the connection to the relay
 let seq = null; // `seq` of the next mic packet while a conversation runs
 let ends; // performance.now() at the deadline of the conversation
 let calibration; // measurement mode: the delay of the device
+let chosen; // the visitor's choice of the head, while the server builds its head
 let lines; // measurement mode: what the playout worklet has told since `ready`
 
 const over = () => state === "ended" || state === "closed";
@@ -125,6 +129,10 @@ function show(next, reason) {
   state = next;
   fill();
   contact(next === "closed" || (next === "ended" && !NORMAL.includes(reason))); // refused, or ended by a fault
+  // The choice of the head goes with the state that shows, above its button, until the conversation is over.
+  const button = document.querySelector(`[data-state="${next}"] :is(#start, [data-leave])`);
+  $("choice").hidden = !HEAD || !button;
+  button?.parentElement.before($("choice"));
   for (const section of document.querySelectorAll("[data-state]")) {
     section.hidden = section.dataset.state !== next;
     if (section.hidden) continue;
@@ -135,6 +143,17 @@ function show(next, reason) {
     document.title = `${heading.textContent} | ${site}`;
     heading.focus(); // a screen reader announces the new state
   }
+}
+
+/** Whether the server builds its head now (`building`: an answer of admission while the visitor waits, or `ready`):
+ * meanwhile the head cannot be chosen, and the switch shows off and disabled with its line; once it has built it,
+ * the visitor's choice comes back. */
+function building(now) {
+  if (now === !$("building").hidden) return;
+  if (now) chosen = $("head").checked;
+  $("head").checked = !now && chosen;
+  $("head").disabled = now;
+  $("building").hidden = !now;
 }
 
 /** Show the paragraph of the microphone check that `outcome` names, and no other. */
@@ -274,14 +293,16 @@ async function post() {
   }
 }
 
-/** Ask admission for a session and wait until it is ready, over or refused. The choice of the head is fixed now. */
+/** Ask admission for a session and wait until it is ready, over or refused. The choice of the head is open until
+ * the conversation begins, as far as the server's head lets it be. */
 async function start() {
-  $("start").disabled = $("head").disabled = true;
+  $("start").disabled = true;
   try {
     let session = await post();
     if (!session) return;
     lease = session.id;
     if (over()) return giveUp(); // the page was over before admission answered
+    building(session.building === true);
     while (session.state === "queued" || session.state === "starting") {
       if (state !== session.state) show(session.state);
       $("position").textContent = session.position ?? "";
@@ -289,6 +310,7 @@ async function start() {
       if (over()) return;
       session = await admission("GET", lease);
       if (over()) return;
+      building(session.building === true);
     }
     if (session.state === "ready") connect(session.ticket);
     else if (session.state) finish("ended", "ticket"); // admission ended the wait: the place or the slot is lost
@@ -300,6 +322,7 @@ async function start() {
 
 function connect(ticket) {
   if (state !== "starting") show("starting"); // the engine is warm: what is left to wait for is the relay
+  $("head").disabled = true; // the choice of the head is fixed now, for the whole conversation
   socket = relay();
   socket.binaryType = "arraybuffer";
   socket.onopen = () => socket.send(hello(ticket, HEAD && $("head").checked));
@@ -326,6 +349,7 @@ function receive(data) {
   }
   const message = JSON.parse(data);
   if (message.type === "ready") {
+    if (message.building === true) building(true); // the head was asked for before it was built: it runs off
     $("engine").textContent = message.engine;
     $("revision").textContent = message.revision;
     lease = undefined; // the session has begun: it ends on this connection

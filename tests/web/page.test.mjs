@@ -138,9 +138,12 @@ test("the choice of the head comes before the start button, off, and only the sc
   const choice = available.indexOf('<div id="choice" hidden>');
   assert.ok(choice > 0 && choice < available.indexOf('id="start"'));
   assert.match(available, /<input type="checkbox" id="head" autocomplete="off" \/>/); // not `checked`: app.js sets it
-  // The owner's label alone, with no description (2026-12-10).
+  // The owner's label alone, with no description, and the owner's line while the server builds its head, hidden
+  // until the script shows it (2026-12-10).
   const box = available.slice(choice).split("</div>")[0];
-  assert.deepEqual(all(box, />\s*([^<>]*\S)\s*</g), ["じっくり答えるモード（試験中）"]);
+  const line = "じっくり答えるモードは準備中のため、この会話では使えません";
+  assert.deepEqual(all(box, />\s*([^<>]*\S)\s*</g), ["じっくり答えるモード（試験中）", line]);
+  assert.ok(box.includes(`<p id="building" hidden>${line}</p>`));
   assert.match(APP, /^const HEAD_ON = false;$/m); // off until M7-D5 decides
 });
 

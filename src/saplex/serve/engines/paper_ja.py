@@ -242,10 +242,11 @@ class PaperJaEngine:
     agent on the right, and with `frames.json`, the frame log (`watch`). Only a worker whose deployment is closed
     is given one (`saplex.serve.paper_worker`).
     With `head`, the system message of the head, `beside` is the head beside the mouth
-    (`saplex.serve.engines.head.Beside`): the mouth may delegate (`script.DELEGATE`, which is no token of `step`)
-    with the first word piece of a turn of its own, once in a turn of the user, the head hears every frame of
-    the user, and `rest` gives it the time between two steps. `fed` has every position of text that the mouth was
-    fed in the conversation, with the number of the frame it stands before.
+    (`saplex.serve.engines.head.Beside`) once it is built (`open`, `build`; None until then): the mouth may
+    delegate (`script.DELEGATE`, which is no token of `step`) with the first word piece of a turn of its own, once
+    in a turn of the user, the head hears every frame of the user, and `rest` gives it the time between two steps.
+    `fed` has every position of text that the mouth was fed in the conversation, with the number of the frame it
+    stands before.
     `hearing` is the streaming ear of a thinker that has one (`paper_step.Hearing`), else None. What it keeps of
     the user's audio is emptied when a conversation ends and when one starts.
     """
@@ -262,12 +263,17 @@ class PaperJaEngine:
         self.record = None  # set behind the conversation of `open`, which is not kept
         self._record = record
         self._persona, self.beside, self._headed = head, None, False  # `_headed`: this conversation has the head
+        self._build = self._merge = None  # what is left to build of the head (`build`); what renews its positions
         self.net = False  # the safety net is on (`tune`)
         self.hearing = None
         self._session, self._seen = None, [] if watch else None
         self._deltas, self._sets = None, {}  # the trained parts of the thinker that are in place; those read so far
 
-    def open(self) -> None:
+    def open(self, later=False) -> None:
+        """Load and warm the engine. With a head, its pack is read and checked here, and the head is built
+        here too, unless `later`: then `open` ends once the head and its positions of text are built, and
+        `build` does the rest, its turns of noise, a piece at a time. A conversation before the last piece runs
+        with the head off, whatever `start` is asked."""
         from duplexaudio.inference.talker import load
         from duplexaudio.serving.realtime import codec, engine, thinker
         from duplexaudio.serving.realtime.profile import load_profile
@@ -288,7 +294,8 @@ class PaperJaEngine:
             self.step(np.zeros(self.frame_samples, np.float32))
         self._finish("open")
         if self._persona is not None:
-            self._engine.run(self._head)
+            self._build = self._head()
+            self._engine.run(next, self._build)  # the head and its positions of text
             if self.head_pack is not None:  # read and checked here, not in a visitor's conversation
                 import torch
 
@@ -297,15 +304,30 @@ class PaperJaEngine:
                 parts, ours = self._sets[self.head_pack], self._sets[None]
                 if any(not torch.equal(part, ours[key]) for key, part in parts.items() if not key.startswith("lora.")):
                     raise ValueError(f"{self.head_pack}: not a head LoRA of the profile's thinker")
+            while not later and self.build():
+                pass
         self.record = self._record
 
     def _head(self):
-        """The head beside the open mouth, which may delegate from now on; on the thread of the GPU. The talker
-        reads PAD for the token that delegates: the table of a pack that was written before the token has no row
-        for it (`data/talker_canon_ja.json`), and gets it here."""
-        self.beside, self._merge = heads.beside(self, self._persona)
+        """The head beside the open mouth, a piece at a time on the thread of the GPU (`head.beside`), as a
+        generator: from the first piece on its positions of text are renewed with every swap, and behind the
+        last it is `beside` and the mouth may delegate. The talker reads PAD for the token that delegates: the
+        table of a pack that was written before the token has no row for it (`data/talker_canon_ja.json`), and
+        gets it here."""
+        pieces = heads.beside(self, self._persona)
+        self._merge = next(pieces)
+        yield
+        self.beside = yield from pieces
         self._engine.thinker.content.delegate(script.DELEGATE)
         self._engine.canon_table["c1"].setdefault(script.DELEGATE, ("PAD", self._engine.spec.pad_id))
+
+    def build(self) -> bool:
+        """The next piece of the head that `open(later=True)` left, on the thread of the GPU: a turn of its noise,
+        at most 0.5 s on the H200; behind the last one the head is beside the mouth from the next conversation
+        on. Returns whether a piece is left. Call it between two conversations, never during one."""
+        if self.beside is None and self._build is not None:
+            self._engine.run(next, self._build, None)
+        return self.beside is None and self._build is not None
 
     def _encoder(self, theirs):
         """What hears the user in the place of the authors' encoder `theirs`, once the thinker is loaded: `theirs`
@@ -431,7 +453,7 @@ class PaperJaEngine:
         if ears:
             self.hearing.encoder.load_state_dict(ears)
         self._deltas = deltas
-        if self.beside is not None:
+        if self._merge is not None:
             self._merge()  # the positions of text of the head have the LoRA in their weights
 
     def start(self, seed: int, deltas=None, head=True) -> None:
@@ -440,7 +462,8 @@ class PaperJaEngine:
         is fed nothing, as in an engine without one. With the head and a `head_pack`, `deltas` None is the head pack:
         the visitor's head on; head off is the profile's thinker, the start pack, alone. With the head, the mouth
         may delegate with the first word piece of a turn of its own, in a turn of the user that it has not
-        delegated yet, and while the head has not failed.
+        delegated yet, and while the head has not failed. Before the head is built (`build`) there is no head: the
+        head on is the head off.
 
         `deltas` are the trained parts of the thinker that it runs on: None, those of the profile; BARE, those
         without their LoRA, the attention of the base model; or the file of another checkpoint of the trainer, with

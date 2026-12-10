@@ -151,6 +151,27 @@ def test_the_page_of_a_check_with_the_head_offers_it_on_or_off(script, tmp_path,
     )
 
 
+def test_a_check_with_the_head_begins_once_the_worker_has_built_it(script, tmp_path, monkeypatch):
+    log = tmp_path / "worker"
+    log.write_text("cold start: the engine is open at 120.5 s, 14.0 s of it compiling and 1.1 s capturing\n")
+    naps = []
+
+    def nap(seconds):  # the worker builds its head behind its start meanwhile
+        naps.append(seconds)
+        if len(naps) == 3:
+            with log.open("a") as file:
+                file.write(f"{script.paper.BUILT} at 155.0 s, 14.0 s of it compiling and 1.1 s capturing\n")
+
+    monkeypatch.setattr(script.time, "sleep", nap)
+    script.built(log)
+    assert naps == [0.5, 0.5, 0.5]
+    other = tmp_path / "other"
+    other.write_text("cold start: the engine is open at 120.5 s, 14.0 s of it compiling and 1.1 s capturing\n")
+    monkeypatch.setattr(script.paper, "BUILT_S", -1.0)  # its time is over at once
+    with pytest.raises(RuntimeError, match="did not build its head"):
+        script.built(other)
+
+
 def test_main_starts_one_job_and_prints_its_result_and_the_list_price(script, monkeypatch, capsys):
     spawned = []
 

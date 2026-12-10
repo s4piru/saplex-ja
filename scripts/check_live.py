@@ -20,7 +20,8 @@ five questions with it over the loopback interface. Nothing is deployed and noth
 With `--head <file>`, the head pack on the volume of the runs (`SAPLEX_HEAD` of the worker, task M7-D4), every
 conversation chooses the head: the first message of level 2 says `"head": true`, and the page of level 3 offers the
 head and has it on. With `--off` too, every conversation chooses it off on that worker, and the page offers it off.
-The worker stays that of a closed deployment.
+The worker stays that of a closed deployment. The conversations begin once the worker says that it has built its
+head behind its start (`built`): one before that would run with the head off.
 
 Every conversation is scored as E11 from its recording, which has what the engine heard; the result names the
 recording (`scripts/fetch_recording.py`), the seconds until `ready`, and the lines that the worker logged. Each
@@ -225,6 +226,16 @@ def browse(track: np.ndarray, plain: bool, work: Path) -> list:
     return heard
 
 
+def built(log: Path) -> None:
+    """Wait until the worker whose log is the file `log` says that it has built its head behind its start, at most
+    `paper.BUILT_S`: a conversation that begins before that runs with the head off. RuntimeError if it does not."""
+    ends = time.monotonic() + paper.BUILT_S
+    while paper.BUILT not in log.read_text(encoding="utf-8"):
+        if time.monotonic() > ends:
+            raise RuntimeError(f"the worker did not build its head within {paper.BUILT_S:.0f} s")
+        time.sleep(0.5)
+
+
 def offered(work: Path, on: bool) -> str:
     """A copy of the page in `work` that offers the head, on at first if `on`, as a deployment with a head pack
     serves it."""
@@ -286,6 +297,8 @@ def check_job(
             raise
         listening = time.time() - began
         try:
+            if head:
+                built(work / "worker")
             on = bool(head) and not off
             rows = level2(sets, ids, ways, on)
             rows += level3(sets, ids, pages, plain, work, bool(head), on) if pages + plain else []
