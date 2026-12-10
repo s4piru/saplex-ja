@@ -1150,12 +1150,20 @@ class Headed(Spy):
         super().start(seed)
 
 
+class Building(Headed):
+    """The spy with a head pack, while it builds its head behind its start, as the paper engine does (`beside`)."""
+
+    beside = None
+
+
 @pytest.mark.parametrize(
     ("engine", "head", "chosen", "ran"),
     [
         (Headed, True, [True], "on"),
         (Headed, False, [False], "off"),
         (Spy, False, [], "off"),  # an engine without a head pack offers no choice: it starts as ever, without one
+        (Building, True, [False], "off, not built yet"),  # chosen before it is built: it runs with the head off
+        (Building, False, [False], "off"),
     ],
 )
 @fake_clock
@@ -1173,6 +1181,24 @@ async def test_the_head_is_chosen_in_hello_and_the_line_of_the_conversation_says
     assert told(events)[-1] == {"type": "closed", "reason": "protocol"} and engine.seeds == [7]
     assert getattr(engine, "chosen", []) == chosen
     assert caplog.records[-1].getMessage().startswith(f"conversation: protocol after 0.1 s, the head {ran}; ")
+
+
+@pytest.mark.parametrize("head", [True, False])
+@fake_clock
+async def test_a_conversation_that_begins_while_the_head_is_built_runs_with_the_head_off_and_ready_says_so(head):
+    engine = Building()
+    for built in (False, True):
+        desk = Desk()
+        browser = Browser(relay(engine, desk))
+        browser.hello(head=head)  # the head chosen while the engine builds it: never refused, run with the head off
+        await browser.speak(mic(True))
+        browser.text(pack_control("end"))
+        ready, closed = told(await browser.closed())
+        assert closed == {"type": "closed", "reason": "end"} and engine.chosen[-1] == (head and built)
+        assert ready == {"type": "ready", "engine": "fake", "revision": "r1", "frame_samples": FRAME} | {
+            "deadline": ready["deadline"]
+        } | ({} if built else {"building": True})
+        engine.beside = "the head"  # built: the next conversation has the head if it is chosen, and `ready` is as ever
 
 
 @fake_clock

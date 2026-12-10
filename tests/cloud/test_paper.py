@@ -4,7 +4,9 @@ import hashlib
 import json
 import subprocess
 import sys
+import time
 import types
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -269,6 +271,99 @@ def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, m
     assert args == asked | {"folders": [], "count": 0, "paused": 0, "plan": plan, "gate": None}
     paper.main("evaluate", {key: value for key, value in child[3].items() if key != "head"} | {"head": ""})
     assert ran[4][0].profile == file and ran[4][0].head is None  # another pack alone: no head
+
+
+def test_cold_starts_the_worker_again_and_again_and_keeps_the_phases_of_every_start_as_it_goes(
+    tmp_path, monkeypatch, capsys
+):
+    events, out = [], tmp_path / "M7-C7" / "run" / "starts.json"
+
+    class Worker:
+        def terminate(self):
+            events.append("terminate")
+
+        def wait(self):
+            events.append("wait")
+
+    def start(log):
+        if len(events) == 8:
+            log.write("Traceback: the device has no memory left\n")
+            log.flush()
+            raise RuntimeError("the server ended before it listened")
+        log.write("warning of a library\ncold start: the thinker is in host memory at 61.5 s, 0.0 s of it compiling")
+        log.write(" and 0.0 s capturing CUDA graphs\ncold start: the engine is open at 150.2 s, 31.0 s of it")
+        log.write(" compiling and 4.5 s capturing CUDA graphs\nsteps: 25\n")
+        log.flush()
+        events.append("start")
+        return Worker()
+
+    @contextmanager
+    def sampling(cache):
+        assert cache.is_dir()
+        yield [[0.0, 900, 1.0, 50, 20, 30, 0], [0.5, 96000, 9.0, 40, 30, 10, 0]]
+
+    (tmp_path / "uptime").write_text("12.50 3.00\n")
+    monkeypatch.setattr(upstream, "PROC", tmp_path)
+    monkeypatch.setattr(upstream, "sampling", sampling)
+    monkeypatch.setattr(upstream, "sample", lambda: [0.0, 0, 0, 7 + len(events)])
+    monkeypatch.setenv("MODAL_TASK_ID", "ta-1")
+    monkeypatch.setenv("MODAL_REGION", "us-east")
+    monkeypatch.delenv("MODAL_CLOUD_PROVIDER", raising=False)
+    before = time.time()
+    with pytest.raises(RuntimeError, match="ended before it listened"):
+        paper.cold(start, 3, out, lambda: events.append(json.loads(out.read_text(encoding="utf-8"))))
+    found = json.loads(out.read_text(encoding="utf-8"))  # the third start failed: the two before it are kept
+    assert events == ["start", "terminate", "wait", events[3], "start", "terminate", "wait", found]
+    assert len(events[3]["starts"]) == 1 and events[3]["starts"] == found["starts"][:1]
+    assert before <= found["body"] <= time.time() and found["body"] - found["booted"] == pytest.approx(12.5)
+    assert found["container"] == {"TASK_ID": "ta-1", "REGION": "us-east", "CLOUD_PROVIDER": None}
+    first, second = found["starts"]
+    assert first.pop("listening_s") >= 0.0 and second.pop("listening_s") >= 0.0
+    phases = [["the thinker is in host memory", 61.5, 0.0, 0.0], ["the engine is open", 150.2, 31.0, 4.5]]
+    peak = {"gpu_mib": 96000, "cpu_s": 9.0, "used_kib": 50, "anon_kib": 30}
+    assert first == {"phases": phases, "cached_kib": 7, "peak": peak}
+    assert second == first | {"cached_kib": 11}
+    assert capsys.readouterr().out == "Traceback: the device has no memory left\n\n"
+
+
+def test_cold_with_the_head_ends_a_start_when_the_worker_says_its_head_is_built(tmp_path, monkeypatch):
+    events, logs, out = [], [], tmp_path / "starts.json"
+    said = "cold start: the {} at {} s, 1.0 s of it compiling and 0.0 s capturing CUDA graphs\n"
+
+    class Worker:
+        def poll(self):
+            return None  # it serves on
+
+        def terminate(self):
+            events.append("terminate")
+
+        def wait(self):
+            pass
+
+    def start(log):
+        log.write(said.format("engine is open", 70.0))
+        log.flush()
+        logs.append(log)
+        return Worker()
+
+    def sleep(seconds):
+        events.append(seconds)
+        if len(events) % 3 == 2:  # the head is built behind the start, as the worker's lifespan builds it
+            logs[-1].write(said.format("head is built", 101.0))
+            logs[-1].flush()
+
+    @contextmanager
+    def sampling(cache):
+        yield [[0.0, 900, 1.0, 50, 20, 30, 0]]
+
+    (tmp_path / "uptime").write_text("12.50 3.00\n")
+    monkeypatch.setattr(upstream, "PROC", tmp_path)
+    monkeypatch.setattr(upstream, "sampling", sampling)
+    monkeypatch.setattr(upstream, "sample", lambda: [0.0, 0, 0, 7])
+    monkeypatch.setattr("time.sleep", sleep)
+    found = paper.cold(start, 2, out, lambda: None, head=True)
+    assert events == [0.5, 0.5, "terminate"] * 2  # each start waited for the line, then ended
+    assert [start["phases"][-1] for start in found["starts"]] == [["the head is built", 101.0, 1.0, 0.0]] * 2
 
 
 def test_live_starts_the_worker_visits_it_and_returns_its_lines_and_the_seconds_until_it_listened(monkeypatch):

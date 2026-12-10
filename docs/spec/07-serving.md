@@ -78,6 +78,11 @@ body is not the object above, `404` with `unknown` for a session or a route that
   | `active` | has redeemed a ticket: the conversation runs | |
   | `ended` | is over, however it ended | |
 
+  While the worker builds its head behind its start ("The head's switch"), the answer of a session that is
+  `queued`, `starting` or `ready` also has `"building": true`; the gateway knows it from the body of the worker's
+  last answer to HTTP, and with a head pack from no answer at all: a cold start ends with the head to build
+  ("Worker link").
+
 - **Polling.** The answer to the POST has any of the states: `ready` when the slot is free and the engine warm,
   `ended` when the key is that of a session that is over. Unless it is `ready` or `ended`, the browser sends a GET
   every 2 s until the state is one of the two. The GET moves the queue: the first session of the queue takes the
@@ -123,6 +128,8 @@ class Admission:
     bot_check  says whether the token of the bot check is good
     is_open    says whether admission is open at the given time: the opening hours and the kill switch
     warm       asks the engine to start, as often as it is called, and says whether the engine is ready
+    building   says whether the engine, as it said last, builds its head behind its start: a conversation that
+               begins meanwhile runs with the head off (spec 07, "The head's switch")
     now        the wall clock, as an aware datetime
     """
 
@@ -137,13 +144,15 @@ class Admission:
         bot_check: Callable[[str], bool],
         is_open: Callable[[datetime], bool],
         warm: Callable[[], bool],
+        building: Callable[[], bool],
         now: Callable[[], datetime],
     ) -> None:
 ```
 
 - What admission cannot work out itself comes in as an argument, and the gateway passes the real ones (see
   "Deployment"): the bot check of the provider, the opening hours with their time zone and the kill switch behind
-  `is_open`, the prices behind `cost`, and the start of the GPU worker behind `warm`. The relay gets
+  `is_open`, the prices behind `cost`, the start of the GPU worker behind `warm`, and what the worker's last answer
+  said of its head behind `building`. The relay gets
   `redeem=admission.redeem`, `slot_epoch=ledger.slot_epoch`, and an `ended` that closes the connection to the
   worker and then calls `admission.ended`.
 - **No engine before the commit.** `warm` is called in one place only, and a ticket is made there only: for a lease
@@ -286,8 +295,9 @@ compiled token step on it. Its work is cut into slices that a job names before d
 one window, on the host), `hear` (one 8 s window of the ear), `read` and `part` (12 layers over a piece of
 prompt), `step` (one token). `fill(job, kind, due, costs)` runs slices on the mouth's GPU thread and starts one
 only if its budget ends before `due` (`budgets`: 1.25 times the 99th percentile measured). `Beside.warm`
-measures them once, at `open`, on 50 turns of noise, behind one pass over every length that the rest of a turn
-can have (a length that is new is slow once); they stay as they are, so a slice that is slow in a conversation
+measures them once, behind the start (`build`, "The head's switch"), on 50 turns of noise, behind one pass over
+every length that the rest of a turn can have (a length that is new is slow once), a turn at a time; they stay as
+they are, so a slice that is slow in a conversation
 delays the next step by the excess and does not keep its kind from starting again. A slice that raises ends the
 head for the conversation, logged; the mouth goes on.
 
@@ -350,8 +360,8 @@ scripts its step p99 stays under 61 ms, and the rare steps of 80 ms or more are 
 script's first token is fed 0.7 to 0.8 s behind the turn and CONFIRMED 0.12 s a token behind that (3.2 s at the
 median, 20 tokens) on the fastest of three containers, up to 18% later on the others (about 0.14 s a token, a
 median near 3.8 s): a frame holds two tokens of the head or one position (16 ms), not both. The table of the
-report is of the code of M7-B10 (0.136 s a token on its container). The head adds 2 GB
-and 130 to 175 s to `open`. On a slower container (the mouth's step at 54 ms) a position is at the edge of what
+report is of the code of M7-B10 (0.136 s a token on its container). The head adds 2 GB; with the compiler's cache
+about 20 s before the worker listens and 32 to 35 s of turns of noise behind it (`docs/reports/M7-C7-cold-start.md`). On a slower container (the mouth's step at 54 ms) a position is at the edge of what
 a frame leaves, and the head may feed nothing.
 
 ### The head's switch
@@ -372,6 +382,17 @@ in the log: the page offers what the worker lacks (`HEAD` of `app.js` is true an
 shows the choice only where `HEAD` says that the server offers it. The line `conversation` of the log says
 `the head on` or `the head off`.
 
+**While the head is built** (M7-C7). The worker opens the engine with `open(later=True)`: the mouth, then the head
+with its positions of text and the check of its pack, and listens; `Beside.warm`'s turns of noise come behind,
+one turn a piece (`PaperJaEngine.build`), which `worker_app` runs from the server's start (the ASGI lifespan), each
+under the lock of the conversations: a piece never runs while a conversation does, and a connection waits for the
+piece that runs, no more. Until the last piece `beside` is None, and every conversation runs with the head off,
+whatever `hello` chose, never refused: its `ready` has `building: true`, and the line `conversation` says
+`the head off, not built yet` if the head was chosen. Meanwhile the worker's answer to HTTP is
+`{"building": true}`, admission's answers carry `building` (Admission API), and the page shows the switch off and
+disabled with the owner's line ("Web client"). A piece that fails ends the build, logged: the worker serves with
+the head off and goes on saying `building`. `open()` without `later` builds it all, as before.
+
 The head pack of a head LoRA is `paper_ja.head_pack(profile, run)`: the file of the profile's thinker with the
 `lora.*` of the run's `model.pt` in the place of its own, written once as `<run>/pack.pt` (the measures of
 `06-evaluation.md` write it, under another name first); a run whose rows or `proj` are not the profile's is
@@ -388,7 +409,7 @@ failed.
 
 - Binary audio: 16-byte little-endian header `<BBHIQ` = `version=2, kind (1 mic, 2 agent), flags=0, seq,
   first_sample`, then mono PCM16LE at 24 kHz. Uplink packets carry 480 samples (20 ms).
-- JSON control: client `hello{v, ticket, head}`, `end`; server `ready{engine, revision, frame_samples, deadline}`,
+- JSON control: client `hello{v, ticket, head}`, `end`; server `ready{engine, revision, frame_samples, deadline[, building]}`,
   `token{frame, id, kind, text}`, `closed{reason}`.
 - The relay closes on a gap or duplicate in `seq`, when the oldest unread input is 1.5 s old,
   at the deadline, after 20 s without user speech, and on any engine error. It never replays late input fast;
@@ -414,7 +435,7 @@ test vectors are in `tests/serve/protocol_vectors.json`, which the tests of the 
   |---|---|
   | `hello` | `v`: 2, the version of the protocol. `ticket`: the string that admission issued; it travels here, never in the URL. `head`: true or false, the visitor's choice of the head for the whole conversation ("The head's switch") |
   | `end` | none |
-  | `ready` | `engine`, `revision`: the name of the engine and the revision of its weights. `frame_samples`: of the engine. `deadline`: seconds from this message until the relay ends the session |
+  | `ready` | `engine`, `revision`: the name of the engine and the revision of its weights. `frame_samples`: of the engine. `deadline`: seconds from this message until the relay ends the session. `building`: true, only while the engine builds its head: the conversation runs with the head off ("The head's switch") |
   | `token` | `frame`: the `seq` of the agent packet of the same step, which is sent just before. `id`, `kind`: `token` and `kind` of that step. `text`: the token as text, for display |
   | `closed` | `reason`: why the relay closes the connection, one of the reasons under "A connection" |
 
@@ -538,9 +559,12 @@ check, and not before the visitor presses start (see "Bot check" below).
   the address out of the page when it hides. No phone number is on the page.
 - **The head.** Where `HEAD` of `app.js` (next to `SERVER`) is true, the server offers the head ("The head's
   switch") and the page shows a check box for it before the start button, with its label alone; it is on or off at
-  first as `HEAD_ON` says, a setting decided at M7-D5 (off until then). The start button disables it, and `hello`
-  says what it was then. While `HEAD` is false, as in the
-  repository, the page shows no choice and every `hello` says `head: false`.
+  first as `HEAD_ON` says, a setting decided at M7-D5 (off until then). It stays above the button of the state
+  that shows (start, or cancel and end) until the conversation is over; the page disables it when it connects to
+  the relay, and `hello` says what it was then. While an answer of admission or `ready` says `building`, it is off
+  and disabled, with the owner's line under it (じっくり答えるモードは準備中のため、この会話では使えません, set by
+  the owner on 2026-12-10); an answer without `building` before the connection gives the visitor's choice back.
+  While `HEAD` is false, as in the repository, the page shows no choice and every `hello` says `head: false`.
 - **Bot check.** The bot check of a deployment is Turnstile of Cloudflare, and `bot` of the POST is the token of its
   widget. `SITE_KEY` of `app.js`, next to `SERVER`, is the site key of the widget that the owner makes for the host
   name of the page. When the visitor presses start, the page adds the script
@@ -663,7 +687,7 @@ def relay_app(
 The model runs in the worker and the front of the relay in the gateway, on a CPU
 (`docs/decisions/0012-demo-on-modal-servers.md`). The conversation runs in the worker, beside the engine
 (`docs/decisions/0061-relay-beside-the-engine.md`): a frame of 80 ms then pays no way through a network before the
-engine reads it. `saplex.serve.worker.worker_app(engine, revision, token_text)` is the ASGI app that the worker
+engine reads it. `saplex.serve.worker.worker_app(engine, revision, token_text, build)` is the ASGI app that the worker
 serves around its open engine, and `saplex.serve.gateway.forward(url, headers, ping)` is the `converse` of the
 gateway.
 One WebSocket connection is one conversation.
@@ -690,7 +714,11 @@ One WebSocket connection is one conversation.
   ends a connection that is 70 s old with `deadline`, whatever the gateway does, and waits 2 s at most for the
   gateway to take that `closed`, so nothing holds the GPU longer than a session. A first message that grants nothing fails the connection.
 - **Ready.** The worker answers any HTTP request with 200. Its server listens only when the engine is open, so the
-  proxy of the provider answers for it until then, and `warm` reads 200 as ready.
+  proxy of the provider answers for it until then, and `warm` reads 200 as ready. The body is `{"building": true}`
+  while `build` (the rest of the head, "The head's switch") runs, and empty otherwise; the gateway keeps what the
+  last answer said for `building` of admission. With a head pack (`SAPLEX_HEAD`) it holds `building` from its own
+  start and whenever the worker does not answer (a status of the proxy or an error): a worker that does not answer
+  has not built its head, since a cold start always ends with the head still to build.
 - **Kept awake.** The provider stops a server by its HTTP requests: an open WebSocket keeps none (seen on
   2026-12-07). While the gateway holds a conversation it sends the worker the request of `warm`, from a thread, at
   once and then every 30 s. A request that fails is a line of the log with the status or the class of the error,
@@ -903,7 +931,24 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   the authors' environment (uvicorn 0.49.0, websockets 16.0). The authors' loader checks every file of the profile
   against its MD5; the pinned models are not hashed at a start (the files of Qwen3-Omni are about 70 GB). The
   files of the profile are read from the volume of the runs, mounted read-only like the models. The revision that
-  a client is told is the run of `pack` that the profile names, as `<task>/<run id>`.
+  a client is told is the run of `pack` that the profile names, as `<task>/<run id>`. While the engine opens, the
+  process says every phase of its cold start in a line of the log as it ends (`paper_worker.phases`, the phases
+  are `paper_worker.POINTS`): `cold start: <phase> at <seconds since the process began> s`, then how many of these
+  seconds `torch.compile` has compiled and how many it has captured CUDA graphs so far. The last line is `the
+  engine is open`, or with a head `the head is built`, behind it ("The head's switch"). `scripts/measure_start.py` starts the worker on its host and stores these lines by start
+  (`docs/reports/M7-C7-cold-start.md`).
+- **The compiler's cache of the paper engine** (`saplex.serve.engines.compiled`). What `torch.compile` makes of
+  the engine's steps is built offline: `scripts/precompile.py` starts the engine twice in one container of the
+  worker's image and host, saves what the first start compiled as torch's portable cache artifacts
+  (`torch.compiler.save_cache_artifacts`), loads them in the second, and copies the file to the volume of the runs
+  as `compiled/<key>.bin` only if the second start left the tokens, the scripts and the codes of the first in the
+  conversations of its check. The key is a hash of the Python and every package of the environment, torch's CUDA,
+  the GPU, the sources of the authors' package and of `saplex/serve/engines`, and the profile with the MD5 of its
+  files: a worker loads the file of its own key and no other, before it opens the engine, into the compiler's
+  folder of its process, and never writes to the volume. Without that file, or with one that torch cannot read,
+  it compiles as before; the first line of its cold start says which. Torch looks every graph up by its own key
+  too, so a graph that the file has not is compiled. The job is run again after a change of the image, of the
+  compiled code or of the pack, before a deployment.
   `scripts/measure_live.py` runs this worker in one container with a client on the loopback interface, without a
   deployment (`docs/reports/M6-01-live.md`).
 - **Start of the gateway.** It asks the provider for the address of `Worker` by name, reads the price of the host
@@ -938,8 +983,8 @@ exit, lost termination notice, failed connection (still billed), ticket reuse, r
 
 **Operating mode: on demand**, for the baseline demo of M1b and for the paper engine of M6
 (`docs/decisions/0021-operating-mode.md`). The GPU starts for the lease that holds the slot and stops 180 s after
-the last session. The first visitor after a stop waits for the cold start (2.7 to 3.5 minutes on the H200; about 2
-minutes are assumed for the baseline), and visitors who follow within the idle time find the engine warm. Opening
+the last session. The first visitor after a stop waits for the cold start (1.3 to 2.1 minutes on the H200 with the
+compiler's cache, the head built half a minute later; about 2 minutes are assumed for the baseline), and visitors who follow within the idle time find the engine warm. Opening
 hours are a switch of admission (`is_open`): they say when a session may be reserved and keep no container
 running. Every GPU second then belongs to a lease, so the caps of the ledger bound the spend. Keeping a container
 warm for announced hours is not built: its time would be in no lease, and two such hours of an H200 are $12.78,

@@ -10,7 +10,8 @@ Nothing deployed: the levels below ran in a temporary app. Decision: `docs/decis
 | Off = start pack alone, delegate 151657 banned; on = head pack + head | `PaperJaEngine.start`, `head_pack` | `test_paper_engine.py` (tiny engine: off equals the engine without a head, token for token) |
 | Head pack setting `SAPLEX_HEAD`; persona `configs/persona_ja.txt` in the image | `paper_worker.py`, `cloud_app.py` | `test_paper_worker.py`, `test_cloud_app.py` |
 | Mode in the log: `conversation: <reason> after <s> s, the head on/off; ...` | `relay._converse` | `test_relay.py` |
-| Page: check box before start, as `HEAD_ON` (off until D5), disabled from start; shown only with `HEAD = true` | `index.html`, `app.js` | `app.test.mjs`, `page.test.mjs` |
+| Page: check box before start, as `HEAD_ON` (off until D5), disabled from the connection (M7-C7); shown only with `HEAD = true` | `index.html`, `app.js` | `app.test.mjs`, `page.test.mjs` |
+| Page while the head is built (M7-C7): the switch off and disabled, under it じっくり答えるモードは準備中のため、この会話では使えません (set by the owner on 2026-12-10) | `index.html`, `app.js` (`building`) | `app.test.mjs`, `page.test.mjs` |
 | Limits in the texts: `limits` of the answer to a POST, the page's defaults equal to the server's (decision 0122) | `admission.py`, `app.js` (`fill`) | `test_admission.py`, `test_gateway.py`, `app.test.mjs`, `page.test.mjs` |
 | The contact on every screen that turns a visitor away; the address in parts, in no file whole | `app.js` (`contact`) | `app.test.mjs` (each state and reason), `page.test.mjs` |
 
