@@ -347,8 +347,8 @@ def test_floor_passes_the_stored_parts_and_the_users_items_or_cuts_alone(monkeyp
     monkeypatch.setattr(user_side, "TASK", "M7-C8")
     monkeypatch.setattr(user_side, "floor_job", job)
     user_side.floor.info.raw_f(minutes=90)
-    options, (run, deadline, split, names, items) = job.asked
-    assert options["gpu"] == "L4" and options["timeout"] == 5400 and deadline > time.time()
+    options, (run, deadline, split, names, items, taken) = job.asked
+    assert options["gpu"] == "L4" and options["timeout"] == 5400 and deadline > time.time() and taken is None
     assert (split, names) == ("train", ["podcast-00398", "youtube-00996"])
     assert "うん" in items and "はい" in items and '"usd"' in capsys.readouterr().out
     with pytest.raises(SystemExit, match="no stored words for podcast-00002"):
@@ -358,10 +358,19 @@ def test_floor_passes_the_stored_parts_and_the_users_items_or_cuts_alone(monkeyp
     cutter = SimpleNamespace(starmap=lambda calls: asked.extend(calls) or counted * len(calls))
     monkeypatch.setattr(user_side, "floor_cut_job", cutter)
     user_side.floor.info.raw_f(names="youtube-00996", cut_only=True)
-    assert asked == [("train", "youtube-00996", items, False)]
+    assert asked == [("train", "youtube-00996", items, False, None)]
     assert json.loads(capsys.readouterr().out) == {"parts": 1, "turns drawn": 7, "windows": 3} | {
         "turns drawn per part": [7]
     }
+    clips = {
+        "user-side/p1/clips.json": [{"voice": "v", "text": "a"}],
+        "user-side/p2/clips.json": [{"voice": "v", "text": "b"}],
+    }
+    read = lambda path: [json.dumps(clips[path]).encode()]  # noqa: E731
+    monkeypatch.setattr(user_side, "data", SimpleNamespace(listdir=lambda path: stored, read_file=read))
+    asked.clear()
+    user_side.floor.info.raw_f(names="youtube-00996", cut_only=True, paused="p1,p2")
+    assert asked == [("train", "youtube-00996", items, False, {"v": ["a", "b"]})]  # each voice's texts, left out
 
 
 def test_floor_hears_a_part_once_and_not_the_parts_of_an_earlier_run(monkeypatch):
@@ -387,3 +396,38 @@ def test_the_ruler_hears_stretches_of_a_voice_apart_from_the_clip_the_longest_fi
     assert user_side.apart(spans, (16000, 16800)) == [[0, 4000], [17000, 17500], [40000, 100000]]  # 400 joined
     assert user_side.apart(spans, (0, 1)) == [[2000, 4000], [16000, 17500], [40000, 100000]]
     assert user_side.apart([(0, 192000), (300000, 316000)], (400000, 401000)) == [[0, 192000]]  # 10 s are enough
+
+
+@pytest.mark.parametrize("taken", [[], ["雨です。"], ["今日はえっと、雨です。それで。"]])
+def test_floor_paused_takes_the_turns_with_a_pause_of_their_own_that_no_earlier_run_took(
+    jchat_root, monkeypatch, taken
+):
+    def pausing(out, deadline, asr, model, asked, batch, read):  # every clip heard; A's first with its pause
+        rows = heard_all(out, deadline, asr, model, asked, batch, read)
+        words = [["今日は", 0.0, 0.6], ["えっと", 0.6, 0.9], ["雨です", 1.9, 2.5]]  # its clip begins with the window
+        return [
+            row | {"words": words} if "えっと" in one["text"] else row for one, row in zip(asked, rows, strict=True)
+        ]
+
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", pausing)
+    voice = user_side.rules.talker("c1", "A")
+    result = user_side.floor_job.local(
+        "new", 1e12, "train", ["podcast-00002"], ["うん"], {voice: taken} if taken else {}
+    )
+    made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
+    counts = result["counts"]
+    assert counts["turns without a pause"] == 3  # A's other three: one voice with one turn is a dialogue
+    if taken:  # a text of an earlier run's clip of the voice is in the turn's, or holds it
+        assert made == [] and counts["turns taken before"] == 1
+    else:
+        assert [(row["voice"], row["text"], row["pause"]) for row in made] == [
+            (voice, "今日はえっと、雨です。", [0.9, 1.9])
+        ]
+        assert "turns taken before" not in counts and "turns heard without a pause" not in counts
+
+
+def test_floor_paused_keeps_no_turn_whose_pause_the_recognizer_does_not_hear(jchat_root, monkeypatch):
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", heard_all)  # one word a clip: no pause
+    result = user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"], {})
+    assert json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8")) == []
+    assert result["counts"]["turns heard without a pause"] == 1
