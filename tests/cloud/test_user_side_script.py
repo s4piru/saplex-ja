@@ -181,9 +181,11 @@ def test_natural_gives_the_job_its_split_and_the_clips_to_look_at_and_prints_the
     monkeypatch.setattr(user_side, "TASK", "M7-C1")
     monkeypatch.setattr(user_side, "natural_job", job)
     user_side.natural.info.raw_f(split="dev", clips="", parts=2, windows=500, most=60, gpu="L4", minutes=30)
-    options, (run, deadline, split, clips, parts, windows, most) = job.asked
+    options, (run, deadline, split, clips, parts, windows, most, part_range) = job.asked
     assert options["gpu"] == "L4" and options["timeout"] == 1800 and deadline > time.time()
-    assert (split, clips, parts, windows, most) == ("dev", [], 2, 500, 60)
+    assert (split, clips, parts, windows, most, part_range) == ("dev", [], 2, 500, 60, "")
+    user_side.natural.info.raw_f("train", "f1,f2", 2, 10**6, 60, "L4", 30, part_range="22:44")
+    assert job.asked[-1][3:] == (["f1", "f2"], 2, 10**6, 60, "22:44")
     assert '"usd"' in capsys.readouterr().out
 
 
@@ -339,3 +341,11 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and
     result = user_side.natural_job.local("capped", 1e12, "train", ["f3"], 1, 10, 60)
     made = json.loads((root / "capped" / "clips.json").read_text(encoding="utf-8"))
     assert [row["source"] for row in made] == ["common-voice"] and result["counts"]["jchat, episode cap"] == 1
+    monkeypatch.setattr(user_side, "EPISODE_MOST", 4)
+    with pytest.raises(ValueError, match="part range"):  # the range is of the training parts
+        user_side.natural_job.local("dev", 1e12, "dev", [], 1, 10, 60, "0:1")
+    result = user_side.natural_job.local("ranged", 1e12, "train", [], 1, 10, 60, "0:1")  # the one part, as spread
+    assert result["jchat"]["voices"] == {1: 1}
+    result = user_side.natural_job.local("past", 1e12, "train", ["f3"], 1, 10, 60, "1:2")  # no part in the range
+    made = json.loads((root / "past" / "clips.json").read_text(encoding="utf-8"))
+    assert [row["source"] for row in made] == ["common-voice"] and result["jchat"]["voices"] == {}

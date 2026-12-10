@@ -537,7 +537,9 @@ E1_SET = "e1-jchat-dev"  # below /data/sets, where a job of scripts/run_paper.py
 
 
 @app.function(image=ears, secrets=[modal.Secret.from_name("huggingface", required_keys=["HF_TOKEN"])], **PRIVATE)
-def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: int, windows: int, most: int) -> dict:
+def natural_job(
+    run_id: str, deadline: float, split: str, clips: list, parts: int, windows: int, most: int, part_range: str = ""
+) -> dict:
     """Turns with a pause of their own in recorded speech (the owner, 2026-12-10), by the aligner's word times:
     with `split` "train", from `windows` windows of `parts` training parts of J-CHAT (`rules.cut_turns`: pauses of
     PAUSE_S behind a filler or a particle, a turn that ends a sentence of the corpus's text before a silence; the
@@ -557,8 +559,8 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
     from saplex.cloud import jchat
     from saplex.eval import sets
 
-    if split != "train" and clips:
-        raise ValueError("the clips of `fetch` are for `--split train` alone: the set of dev is J-CHAT's held-out dev")
+    if split != "train" and (clips or part_range):
+        raise ValueError("the clips of `fetch` and a part range are for `--split train` alone: dev is J-CHAT's dev")
     began = time.time()
     volume.claim(Path(volume.RUNS_MOUNT, TASK, run_id, "attempt-natural"), runs.commit)
     volume.check_deadline(deadline)
@@ -582,7 +584,9 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
 
     # J-CHAT: the windows with a text of the parts, at 24 kHz, and the dialogue of each
     if split == "train":
-        chosen = japanese.spread(jchat.parts(jchat.ROOT), parts)
+        found = jchat.parts(jchat.ROOT)  # `parts` spread over all, or the training parts `<first>:<end>` in order
+        first, end = map(int, part_range.split(":")) if part_range else (0, 0)
+        chosen = found[first:end] if part_range else japanese.spread(found, parts)
     else:
         chosen = sorted(one.parent for one in Path(jchat.ROOT, "heldout", "dev").glob("*/meta.json"))
     # (part, text, dialogue, first and last sample at 16 kHz, its dialogue in the corpus and its first second there)
@@ -1008,16 +1012,18 @@ def natural(
     most: int = 60,
     gpu: str = "L4",
     minutes: int = 60,
+    part_range: str = "",
 ):
     """`natural_job`: the turns with a pause of their own for training (`--split train`, then `reply --clips <run>`
-    and `real`), or the stored set E1_SET (`--split dev`)."""
+    and `real`), or the stored set E1_SET (`--split dev`). `--part-range <first>:<end>` takes those training
+    parts in their order in place of `--parts` spread over all, so that jobs side by side read all of them."""
     run = begin()
     options, usd = bake.host(gpu, 60 * minutes)
     print(f"run {run}: at most ${60 * minutes * usd:.2f} at list price", flush=True)
     names = [name for name in clips.split(",") if name]
     result = (
         natural_job.with_options(**options)
-        .spawn(run, time.time() + 60 * minutes, split, names, parts, windows, most)
+        .spawn(run, time.time() + 60 * minutes, split, names, parts, windows, most, part_range)
         .get()
     )
     print(json.dumps(result | {"usd": round(result["seconds"]["job"] * usd, 2)}, indent=1, ensure_ascii=False))
