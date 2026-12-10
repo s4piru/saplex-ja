@@ -452,7 +452,9 @@ Variety, in order of value per dollar (dropped from the bottom if the money or t
 real-voice dialogues from J-CHAT, user turns cut from single-speaker stretches with their natural fillers and
 pauses, replies as today, hold-out and sealed checks, a cap per source episode or channel; (2) barge-in as variants
 of stored 3b dialogues, about 3,000 distinct instead of 660 read 8 times (real voices too if decision 0077 leaves a
-way); (3) each 3b dialogue composed a second time from its stored clips with fresh draws of the response delay (the
+way); the new ones use the cut of M7-A4 (0.3-0.8 s of overlap before the agent stops), not M4-01's
+0.8-1.3 s, since E4's target is a stop within 1.0 s and the old records teach a late stop; where old and new
+barge-ins mix, the new ones dominate (the owner, 2026-12-10); (3) each 3b dialogue composed a second time from its stored clips with fresh draws of the response delay (the
 rule C1 adopts), the pause places, room tone and the processing chain; (4) about 1,000 new synthetic dialogues aimed
 at what the real speech lacks (trailing endings, thinking pauses at chosen places, the 500 topics, a second user LLM
 writing 30-40% of their user turns; money moves here if J-CHAT turns fail the gates too often); (5) only if cheap,
