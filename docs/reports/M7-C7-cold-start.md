@@ -45,7 +45,7 @@ of the mouth, 30 s with the head (Dynamo's tracing, which torch 2.8 does not cac
 
 | Phase (`…094006Z`, the head on; new host / again) | Mouth ready first (step 2) | Step 3 |
 |---|---|---|
-| The cache's file with the imports; the profile hashed (MD5) | 4.2 to 7.0; 1.1 to 1.9 | 6.7 / 4.1; none (decision 0129) |
+| The cache's file with the imports; the profile hashed (MD5) | 4.2 to 7.0; 1.1 to 1.9 | 6.7 / 4.1; none (decision 0137) |
 | Thinker into host memory; onto the device | 36 to 43 / 21; 12 to 13 | none; 29.2 / 13.2 |
 | **With the head: ready**; the head built | **120.5 / 89.0**; 155.0 / 120.6 | **91.7 / 67.4**; 121.7 / 97.9 |
 | Peaks: device; host memory | 104.3 GiB; 119.7 GiB | 104.4 GiB (113.1 the second start); 24.9 GiB |
@@ -81,8 +81,10 @@ is the same on every path):
 
 - **Books.** A lease that leaves a countdown without a conversation is billed `cost` of the seconds since its claim
   (cold start and hold, plus 200 s of idle and end), as a session is, the rest of its reservation freed, and its
-  epoch set to 0: the 2 sessions a day do not count it. A DELETE while the engine starts and a reap at the deadline
-  stay as before (the whole reservation, counted: one visitor cannot spend the day on cold starts). No schema change.
+  epoch set to -1: the 2 sessions a day do not count it, but it is one of the visitor's 3 waits a day. A DELETE while
+  the engine starts and a reap at the deadline stay as before (the whole reservation, a counted session). No schema
+  change. Uncounted waits would let one address spend the day's GPU budget: closed by the cap of 3 waits a day (the
+  owner, 2026-12-10; `Limits.visitor_waits`, spec 07 "Quota").
 - **Ticket** 100 s (was 60): the longest hold (98 s, with the grace) and 2 s to ask once ready, so that a
   conversation after the longest wait has its 60 s. A lease of 460 s reserves 206 cents (193); a day still admits 7 cold / 12 warm / 5 at worst
   (baseline 35 cents, worst 6, was 7). The gateway stays 220 s after its last request. In the worst case (a cold

@@ -21,7 +21,7 @@ log. The worker does not start if the deployment is open too (`saplex.serve.gate
 A cold start says every phase in a line as it ends (`phases`, POINTS), with the seconds since the process began.
 The first says whether the compiler's cache of this engine was there (`saplex.serve.engines.compiled`): with it the
 steps are not compiled again and the files of the profile are not hashed (the offline job that built it did,
-decision 0129); without it they are compiled and hashed as before. With a head the server listens before the
+decision 0137); without it they are compiled and hashed as before. With a head the server listens before the
 head is built: the engine opens with the head, its positions of text and its pack checked, and the turns of noise
 of the head follow behind it, each between two conversations (`worker_app`, `paper_ja.PaperJaEngine.build`); the
 last phase is then `the head is built`.
@@ -129,7 +129,7 @@ def main(profile: str, port: str) -> None:
     mark = said.enter_context(phases(POINTS, began))
     cached, line = compiled.load(profile)  # what the offline job compiled for this engine, if it did
     mark(line)
-    engine.verify = not cached  # that job's start hashed the files of the profile (decision 0129)
+    engine.verify = not cached  # that job's start hashed the files of the profile (decision 0137)
     engine.open(later=True)
     mark("the engine is open")
 

@@ -259,7 +259,7 @@ class PaperJaEngine:
     # from the profile's thinker in more than its LoRA. None: the engine offers no choice.
     head_pack = None
     # Whether their loader hashes the files of the profile in `open` (their MD5 pass). The worker leaves it to the
-    # offline job that built the compiler's cache of its key, whose start hashed the same files (decision 0129).
+    # offline job that built the compiler's cache of its key, whose start hashed the same files (decision 0137).
     verify = True
 
     def __init__(self, profile, base, tokens, device="cuda", watch=False, record=None, head=None):

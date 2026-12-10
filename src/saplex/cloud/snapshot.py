@@ -31,7 +31,7 @@ def main(profile, persona, pack, folder, seconds):
     with paper_worker.phases(paper_worker.POINTS, began) as mark:
         cached, line = compiled.load(profile)
         mark(line)
-        engine.verify = not cached  # as the worker (decision 0129)
+        engine.verify = not cached  # as the worker (decision 0137)
         engine.open(later=True)
         mark("the engine is open")
         while engine.build():
