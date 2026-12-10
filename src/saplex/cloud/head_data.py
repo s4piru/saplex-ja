@@ -36,7 +36,9 @@ from saplex.text.segment import analyse
 
 ROOT = f"{commonvoice.MOUNT}/head"  # the head records, on the private data volume (real voices): `<set>/shards/`
 PART = 200  # records of a part of a set, which is written when it is done
-SHARES = {"read": 0.64, "cut": 0.14, "early": 0.10, "none": 0.12}  # of the delegated turns, as planned
+# Of the delegated turns, as planned. A turn `cut` needs a next turn of the user that is no short reaction, so it
+# is planned as `read` in every single turn and in the last turn of a record: about a third of them stay.
+SHARES = {"read": 0.52, "cut": 0.28, "early": 0.10, "none": 0.10}
 FED = (0.6, 8, 3)  # of the turns `cut` have their script cut; the fewest tokens fed, and tokens left unfed
 FILLERS = ("はい", "そうですね", "なるほど", "ええ")  # of the agent's backchannel bank: what the mouth fills with
 HOLD = {  # what the mouth says without a script: the head failed, or the turn was over 32 s

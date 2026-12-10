@@ -132,7 +132,8 @@ frames gives none. Five jobs, each of which goes on from what an earlier start w
    loss a word piece.
 
 Kinds of the agent's turn. A short reaction of the user is answered by the turn of the source (`self`). Every
-other turn is delegated, its kind drawn at 64% `read`, 14% `cut`, 10% `early`, 12% `none`:
+other turn is delegated, its kind drawn at 52% `read`, 28% `cut`, 10% `early`, 10% `none`; a turn `cut` without
+a next turn of the user that is no short reaction is `read` (two in three of them):
 
 | Kind | The mouth | The script |
 |---|---|---|
