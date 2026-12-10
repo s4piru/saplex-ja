@@ -427,21 +427,38 @@ def place(word) -> str:
     return "particle" if bare.endswith(JOINS) else "elsewhere"
 
 
-def marks(words, text) -> list[tuple[bool, str | None]]:
-    """For each of `words` (the aligner's words of `text`: `text` without its punctuation, in order): whether a
-    mark of STOPS follows it in `text`, and the UniDic part of speech of the morpheme of `text` that ends with it
-    (None for a word that `text` does not have there, or that no morpheme ends with)."""
-    from saplex.text.segment import analyse
-
-    ends, found, at = {morph.end: morph.pos for morph in analyse(text)}, [], 0
+def follows(words, text) -> list[tuple[int, str] | None]:
+    """For each of `words` (the aligner's words of `text`: `text` without its punctuation, in order): where it ends
+    in `text` and the marks right behind it there (None for a word that `text` does not have there)."""
+    found, at = [], 0
     for word, *_ in words:
         start = text.find(word, at)
         if start < 0:
-            found.append((False, None))
+            found.append(None)
             continue
         at = start + len(word)
-        found.append((any(mark in STOPS for mark in re.match(r"\W*", text[at:]).group()), ends.get(at)))
+        found.append((at, re.match(r"\W*", text[at:]).group()))
     return found
+
+
+def marks(words, text) -> list[tuple[bool, str | None]]:
+    """For each of `words` (as `follows` takes them): whether a mark of STOPS follows it in `text`, and the UniDic
+    part of speech of the morpheme of `text` that ends with it (None for a word that `text` does not have there, or
+    that no morpheme ends with)."""
+    from saplex.text.segment import analyse
+
+    ends = {morph.end: morph.pos for morph in analyse(text)}
+    return [
+        (any(mark in STOPS for mark in one[1]), ends.get(one[0])) if one else (False, None)
+        for one in follows(words, text)
+    ]
+
+
+def joined(words, text, first, last) -> str:
+    """The words `first` to `last` of `words` (the aligner's words of `text`) joined, with the marks of STOPS that
+    `text` has right behind the word `last` (`follows`): a question or a call stays one (`trailing`, `kind`)."""
+    after = (follows(words, text)[last] or (0, ""))[1]
+    return "".join(word for word, *_ in words[first : last + 1]) + "".join(mark for mark in after if mark in STOPS)
 
 
 def placed(words, text) -> list[str]:
@@ -662,12 +679,12 @@ def floor_turns(words, loud, voices, text, lengths, opened=True) -> list[tuple[i
 
 def excerpt(words, text, first, last) -> str:
     """What `text` says from the word `first` of `words` (the aligner's words of `text`, which leave out its
-    punctuation) to the word `last`, with the marks behind it; the words joined if `text` does not have them."""
+    punctuation) to the word `last`, with the marks behind it; `joined` if `text` does not have them all."""
     ends, at = [], 0
     for word, *_ in words[: last + 1]:
         start = text.find(word, at)
         if start < 0:
-            return "".join(word for word, *_ in words[first : last + 1])
+            return joined(words, text, first, last)
         at = start + len(word)
         ends.append((start, at))
     return text[ends[first][0] : ends[last][1]] + re.match(r"\W*", text[ends[last][1] :]).group()

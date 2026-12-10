@@ -136,6 +136,16 @@ def test_a_turn_says_the_corpus_text_of_its_words_with_the_marks_behind_them():
     assert user_side.excerpt(WORDS, TEXT, 0, 4) == "今日はえっと、雨です。"
     assert user_side.excerpt(WORDS, TEXT, 5, 9) == "次も雨ですよ。"
     assert user_side.excerpt([("雨", 0.0, 0.2), ("晴れ", 0.3, 0.5)], "雨。", 0, 1) == "雨晴れ"  # not in the text
+    assert user_side.excerpt([("雪", 0.0, 0.2), ("雨", 0.3, 0.5)], "雨？", 0, 1) == "雪雨？"  # its last word is
+
+
+def test_joined_words_keep_the_corpus_marks_that_end_a_sentence_behind_the_last_so_a_question_stays_one():
+    words = [("駅", 0.0, 0.3), ("は", 0.3, 0.5), ("次", 0.6, 0.8), ("です", 0.8, 1.0)]
+    assert user_side.joined(words, "駅は…？次です。", 0, 1) == "駅は？"  # not …: it continues
+    assert user_side.trailing("駅は") and not user_side.trailing(user_side.joined(words, "駅は…？次です。", 0, 1))
+    assert user_side.joined(words, "駅は、次です。", 0, 3) == "駅は次です。"  # no mark inside the words
+    assert user_side.joined(words, "駅は、次です", 0, 1) == "駅は"  # a 、 ends nothing
+    assert user_side.joined(words, "駅、次です。", 0, 1) == "駅は"  # a word the text does not have: no mark
 
 
 def test_the_voice_of_a_word_is_the_one_diarizer_turn_that_holds_its_middle():

@@ -374,7 +374,8 @@ of their own (`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a
 times and the corpus's punctuation). `words` aligns every window of the stored parts once and keeps the words on
 the private data volume (`/data/jchat/words/<split>/<part>.json`: for each window in its order, [word, start, end]
 in s of the window); `natural` cuts on the CPU from them (`cut_job`, a part each) and hears only the cut turns
-again. A turn ends at a word the corpus's text ends a sentence with, and never on the sentence alone
+again; a turn's text is its words with the corpus's marks of a sentence end behind its last (`joined`), so a question
+stays one. A turn ends at a word the corpus's text ends a sentence with, and never on the sentence alone
 (`saplex.datagen.user_side.end_proof`, decision 0130): "quiet", 0.6 s or more of unbroken quiet inside the window
 before the next word (`still`); or "manifest", at the window's last word, the window quiet behind it but for the
 aligner's 80 ms, no word or diarizer turn of anyone starting within 0.6 s behind it in the corpus dialogue's
@@ -404,7 +405,7 @@ the window begins a sentence: the stored window of its dialogue before it, or th
 proof that the speaker stopped (`proof`, tagged in `end`: "floor", the next word is another voice's and no word of
 the voice's own or of no one voice in the window starts within 0.6 s behind it, so a listener's うん between two
 sentences proves nothing; else `end_proof`'s "quiet"; "manifest" is not used, its check failing); a turn that a diarizer turn of another voice overlaps is dropped (`jchat.alone`); its text is the
-corpus's with its punctuation (`excerpt`). Every voice of a dialogue with two turns or more gives a dialogue of its
+corpus's with its punctuation (`excerpt`; `joined` where the window's text lacks a word). Every voice of a dialogue with two turns or more gives a dialogue of its
 own (`taken`: its first six; a voice with an acknowledgement of its own first; the lead, 2026-12-10), heard again on
 the GPU (`floor_job`) in batches until a show has 300 turns that Qwen3-ASR heard; a voice left with fewer than two heard
 turns is dropped (`FLOOR_SIZES`: such a run makes dialogues of 2 to 6 exchanges, `real --fewest 2`; every other
