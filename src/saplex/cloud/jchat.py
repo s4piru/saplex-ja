@@ -115,11 +115,16 @@ def alone(turns, start, end) -> str | None:
     return labels.pop() if len(labels) == 1 else None
 
 
-def manifest(part, token, folder, listings) -> dict[str, tuple[list, list]]:
-    """The diarizer turns (`speakers`) and the starts of speech (`spoken`) of every dialogue of the stored part
-    `part` (a folder named
-    `<subset>-<number>`), by its id, from the manifest of the part's archive, read again into `folder`; `listings`
-    keeps the archives of a subset from one call to the next."""
+def turns_and_spoken(cut) -> tuple[list[tuple[float, float, str]], list[float]]:
+    """The diarizer turns (`speakers`) and the starts of speech (`spoken`) of the dialogue `cut`."""
+    return speakers(cut), spoken(cut)
+
+
+def manifest(part, token, folder, listings, read=turns_and_spoken) -> dict:
+    """What `read(cut)` gives (by default the diarizer turns, `speakers`, and the starts of speech, `spoken`) of
+    every dialogue of the stored part `part` (a folder named `<subset>-<number>`), by its id, from the manifest of
+    the part's archive, read again into `folder`; `listings` keeps the archives of a subset from one call to the
+    next."""
     subset, number = Path(part).name.rsplit("-", 1)
     if subset not in listings:
         fetch(BASE + listing(subset), Path(folder, "fields.json"), token)
@@ -130,7 +135,7 @@ def manifest(part, token, folder, listings) -> dict[str, tuple[list, list]]:
         for line in lines:
             cut = json.loads(line)
             if cut["id"] in wanted:
-                found.setdefault(cut["id"], (speakers(cut), spoken(cut)))
+                found.setdefault(cut["id"], read(cut))
     return found
 
 

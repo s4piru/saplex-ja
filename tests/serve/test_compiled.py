@@ -68,7 +68,7 @@ def test_what_one_process_compiled_is_found_by_the_next_which_computes_the_same(
         return torch.tanh(layer(vector)) * 2
 
     graphs = process("first")
-    assert compiled.load("profile", tmp_path) == f"no compiler's cache {NAME}: the steps are compiled here"
+    assert compiled.load("profile", tmp_path) == (False, f"no compiler's cache {NAME}: the steps are compiled here")
     with pytest.raises(RuntimeError, match="compiled nothing"):
         compiled.save("profile", tmp_path)
     first = torch.compile(step)(torch.ones(1, 8))
@@ -77,12 +77,13 @@ def test_what_one_process_compiled_is_found_by_the_next_which_computes_the_same(
     assert [file.name for file in (tmp_path / "root").iterdir()] == [f"{NAME}.bin"]  # whole, and nothing beside it
 
     graphs = process("second")
-    assert compiled.load("profile", tmp_path / "root") == f"the compiler's cache {NAME} is loaded"
+    assert compiled.load("profile", tmp_path / "root") == (True, f"the compiler's cache {NAME} is loaded")
     second = torch.compile(step)(torch.ones(1, 8))
     assert graphs() == (0, 1)
     assert torch.equal(first, second)
 
     graphs = process("third")  # a file that torch cannot read is no cache: the step is compiled as before
     (tmp_path / "root" / f"{NAME}.bin").write_bytes(b"not a cache")
-    assert compiled.load("profile", tmp_path / "root") == f"no compiler's cache {NAME}: the steps are compiled here"
+    missing = f"no compiler's cache {NAME}: the steps are compiled here"
+    assert compiled.load("profile", tmp_path / "root") == (False, missing)
     assert torch.equal(torch.compile(step)(torch.ones(1, 8)), first) and graphs() == (1, 0)

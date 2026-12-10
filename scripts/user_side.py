@@ -718,9 +718,9 @@ def natural_job(
         counts[", ".join(key)] += 1
 
     # J-CHAT: the turns that `cut_job` cuts out of every part on the CPU
-    names = [part.name for part in jchat_parts(split, parts, part_range)]
+    chosen = [part.name for part in jchat_parts(split, parts, part_range)]
     cut, origin = [], {}  # (source, voice, wave, text, proof) of every turn cut at a pause; a voice's dialogue, show
-    for result in cut_job.starmap([(split, name, split == "train") for name in names]):
+    for result in cut_job.starmap([(split, name, split == "train") for name in chosen]):
         counts.update(result["counts"])
         for voice, episode, show, wave, text, proof in result["turns"]:
             origin[voice] = (episode, show)
@@ -735,7 +735,7 @@ def natural_job(
             cut = [one for one in cut if one[4] != "manifest"]
         else:  # the dev set of E1 keeps the turn, with no proof of its end
             cut = [(*one[:4], None) if one[4] == "manifest" else one for one in cut]
-    print(f"{len(names)} parts, {len(cut)} turns cut after {time.time() - began:.0f} s", flush=True)
+    print(f"{len(chosen)} parts, {len(cut)} turns cut after {time.time() - began:.0f} s", flush=True)
 
     # the clips of `fetch`: whole clips of one speaker; none that a B4 build holds out, nor its speaker's
     held = [
