@@ -344,12 +344,12 @@ def real_job(
     seed: int,
     source: str = "",
     again: str = "",
-    singles: bool = True,
+    only: str = "",
 ) -> dict:
     """The records of `real` (see the top of the file); with `source` and `again`, the task and the run whose
     replies are composed again (`real --again`), the dialogues alone, from the replies in that task's folder,
-    without the speakers that the set `<again>-3b` keeps out of training (`builds.kept_out`); without `singles`
-    the dialogues alone too (`real --dialogues`: turns that no stage reads as single turns)."""
+    without the speakers that the set `<again>-3b` keeps out of training (`builds.kept_out`); with `only`
+    ("singles" or "dialogues") that set alone, of a run of its own or composed again."""
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / f"attempt-real-{attempt}", runs.commit)
@@ -378,8 +378,12 @@ def real_job(
     with stream() as step:
         test = encode.encode(step, *encode.tone())
     gen, results = {"audio": f"{source or TASK}/{again or run_id}", "moshi": "0.2.13", "clips": said["clips"]}, {}
-    sets = {} if source or not singles else {"": ([[number] for number in usable], SINGLE)}
-    sets["-3b"] = (rules.dialogues(by_voice, seed, builds.SIZES, times), DIALOGUE)
+    kinds = only or ("dialogues" if source else "singles,dialogues")
+    sets = {}
+    if "singles" in kinds:
+        sets[""] = ([[number] for number in usable if clips[number]["voice"] not in apart], SINGLE)
+    if "dialogues" in kinds:
+        sets["-3b"] = (rules.dialogues(by_voice, seed, builds.SIZES, times), DIALOGUE)
     for suffix, (groups, stage) in sets.items():
         folder, done = Path(f"{builds.RECORDS}/{run_id}{suffix}"), []
         for at in range(0, len(groups), builds.PART):  # parts of PART records: a restart skips the finished ones
@@ -1001,8 +1005,10 @@ def real(
     minutes: int = 30,
     run: str = "",
     again: str = "",
-    dialogues: bool = False,
+    only: str = "",
 ):
+    if only not in ("", "singles", "dialogues"):
+        sys.exit("--only names one set: singles or dialogues")
     begin()
     said = json.loads(Path(scripts, "said.json").read_text(encoding="utf-8"))
     who = next(iter(voices.load(CONFIGS / "voices.jsonl").values()))
@@ -1050,7 +1056,7 @@ def real(
             seed,
             source,
             again,
-            not dialogues,
+            only,
         )
     )
     seconds = sum(one["seconds"]["job"] for one in ((made,) if again else (clips, heard, second, made)))

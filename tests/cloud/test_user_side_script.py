@@ -105,11 +105,10 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     assert jobs[1].asked[1][0] == "run1" and jobs[1].asked[1][3] == user_side.tts_bakeoff.asked(rows, clips)
     assert [who["id"] for who in spoke] == ["a000"] and planned == cells  # the agent alone speaks: the users are clips
     assert sorted(clip["file"] for clip in jobs[2].asked[1][3]) == sorted(passing)
-    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, source, again, singles) = jobs[
+    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, source, again, only) = jobs[
         3
     ].asked
-    assert (options["gpu"], run, voice, times, seed, source, again) == ("L4", "run1", "a000", 2, 0, "", "")
-    assert singles  # the single turns too, unless `--dialogues`
+    assert (options["gpu"], run, voice, times, seed, source, again, only) == ("L4", "run1", "a000", 2, 0, "", "", "")
     assert link == {"clips": "20261209T000000Z", "first": 0} and lines == rows
     assert set(by_row) == {row["id"] for row in replies} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" in words
@@ -241,7 +240,11 @@ def real_world(tmp_path, monkeypatch):
     for name, value in (("ROOT", str(root)), ("RECORDS", str(records)), ("part", part)):
         monkeypatch.setattr(user_side.builds, name, value)
     monkeypatch.setattr(user_side.builds, "left_out", lambda folder: {"d3b-000000"} if "old-3b" in folder else set())
-    monkeypatch.setattr(user_side.builds, "real", lambda *given: made.update(gen=dict(given[13])) or ([], {}, []))
+    monkeypatch.setattr(
+        user_side.builds,
+        "real",
+        lambda *given: made.update(gen=dict(given[13]), chunk=given[0]) or ([], {}, []),
+    )
     monkeypatch.setattr(user_side.rules, "dialogues", lambda by_voice, *rest: asked.append(by_voice) or [["0000"]])
     for name, value in (("RUNS_MOUNT", str(tmp_path / "runs")), ("claim", lambda *a: None)):
         monkeypatch.setattr(user_side.volume, name, value)
@@ -272,13 +275,15 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     assert made["gen"]["audio"] == "M7-A3/old"  # the folder that holds the replies, not the new run's
 
 
-def test_real_with_dialogues_composes_the_dialogues_and_no_single_turns(tmp_path, monkeypatch):
-    _, _, folders, given = real_world(tmp_path, monkeypatch)
+def test_real_with_only_composes_that_set_alone_and_again_leaves_the_kept_out_speakers_out_of_it(tmp_path, monkeypatch):
+    _, made_of, folders, given = real_world(tmp_path, monkeypatch)
     user_side.real_job.local("new", "1", 0.0, *given[:-1], "", "")
     assert folders == ["new", "new-3b"]  # a run of its own: the single turns, then the dialogues
-    folders.clear()
-    user_side.real_job.local("new", "1", 0.0, *given[:-1], "", "", False)
-    assert folders == ["new-3b"]
+    for only, again, made in (("dialogues", "", ["new-3b"]), ("singles", "", ["new"]), ("singles", "old", ["new"])):
+        folders.clear()
+        user_side.real_job.local("new", "1", 0.0, *given[:-1], given[-1] if again else "", again, only)
+        assert folders == made
+    assert made_of["chunk"] == [["0006"], ["0007"], ["0008"]]  # composed again: v0 and v1 are kept out
 
 
 def jchat_part(tmp_path, monkeypatch):
