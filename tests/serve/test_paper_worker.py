@@ -3,6 +3,7 @@ server: neither the authors' environment nor a GPU is here."""
 
 import enum
 import logging
+import os
 import re
 import sys
 import types
@@ -150,7 +151,7 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
     monkeypatch.setattr(paper_worker, "POINTS", (("stand_in", "Engine.open", ("the engine has opened",)),))
     cache = iter(
         [(True, "the compiler's cache 0f is loaded")]
-        + 3 * [(False, "no compiler's cache 0f: the steps are compiled here")]
+        + 4 * [(False, "no compiler's cache 0f: the steps are compiled here")]
     )
     monkeypatch.setattr(paper_worker.compiled, "load", lambda file: {str(profile): next(cache)}[file])
     profile = tmp_path / "serve" / "profile.yaml"  # as in configs/serve, with configs/persona_ja.txt beside
@@ -181,6 +182,13 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         (tmp_path / "result.json").unlink()
         monkeypatch.setenv("SAPLEX_OPEN", "0")  # a closed one serves it: the owner's tests
         paper_worker.main(str(profile), "8000")
+        # For the container's memory snapshot (`cloud_app._paper`) the head is built before the server starts: the
+        # process says so on the file it was given, and serves once a line comes on its input, after the snapshot.
+        ready, said = os.pipe()
+        monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(readline=lambda: events.append("go") or "\n"))
+        paper_worker.main(str(profile), "8000", str(said))
+        assert (os.read(ready, 2), os.read(ready, 1)) == (b"\n", b"")  # one line, and the file is closed
+        os.close(ready)
     finally:
         logging.getLogger("saplex").handlers.clear()
         for name in ("saplex.serve.gateway", "saplex.serve.relay"):
@@ -195,10 +203,12 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         ("engine", str(profile), True, "/recordings", None),
         *served,
         *[("engine", str(profile), False, None, "話し相手です。"), *served, "build", "build"] * 2,
+        ("engine", str(profile), False, None, "話し相手です。"),
+        *[("open", True), "build", "build", "go", served[1]],  # nothing left to build behind the server
     ]
     # Only an engine without the compiler's cache of its key hashes the files of its profile (decision 0137).
     pack = str(tmp_path / "pack.pt")
-    assert heads == [(None, False), (None, True), (pack, True), (pack, True)]
+    assert heads == [(None, False), (None, True), (pack, True), (pack, True), (pack, True)]
     said = [line.split(" at ")[0] for line in capsys.readouterr().out.splitlines()]
     assert all(line.startswith("cold start: ") for line in said)
     # The cache of the engine's key first, there or not; then the phases, by a point and by `main`, and with a
@@ -206,7 +216,7 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
     assert said[:3] == [f"cold start: {phase}" for phase in ("the compiler's cache 0f is loaded", *OPENED)]
     missing = "no compiler's cache 0f: the steps are compiled here"
     assert said[3:6] == [f"cold start: {phase}" for phase in (missing, *OPENED)]
-    assert said[6:] == [f"cold start: {phase}" for phase in (missing, *OPENED, "the head is built")] * 2
+    assert said[6:] == [f"cold start: {phase}" for phase in (missing, *OPENED, "the head is built")] * 3
 
 
 @pytest.mark.parametrize("name", ["profile_ja.yaml", "profile_ja_live.yaml"])

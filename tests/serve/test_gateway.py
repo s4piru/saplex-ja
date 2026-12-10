@@ -161,6 +161,7 @@ def test_spec_07_names_the_settings_and_the_secrets_that_the_gateway_reads():
         "SAPLEX_ENGINE",
         "SAPLEX_GATEWAY_REGION",
         "SAPLEX_WORKER_REGION",
+        "SAPLEX_SNAPSHOT",
     ]  # read by `cloud_app` alone
     assert named == [*deployment, *gateway.SETTINGS, *gateway.SECRETS]
     assert set(ENV) == {*gateway.SETTINGS, *gateway.SECRETS}

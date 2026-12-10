@@ -6,6 +6,9 @@
     SAPLEX_WORKER_REGION=us modal deploy -m saplex.serve.cloud_app       the worker anywhere in the US, not beside
     SAPLEX_ENGINE=paper_ja SAPLEX_RECORD=1 modal deploy -m saplex.serve.cloud_app
                                                                          closed, and the worker keeps its conversations
+    SAPLEX_ENGINE=paper_ja SAPLEX_SNAPSHOT=0 modal deploy -m saplex.serve.cloud_app
+                                                                         the worker starts whole every time, without
+                                                                         its memory snapshot
     SAPLEX_APP=saplex-load modal deploy -m saplex.serve.cloud_app       an app of its own, beside that of the demo
 
 Deploying makes the gateway reachable from the internet: it is the owner's step. The workspace and the environment
@@ -56,6 +59,10 @@ ENGINES = {
 }
 ENGINE = os.environ.get("SAPLEX_ENGINE", "fake")
 KIND, REVISION, GPU, CORES, GIB, COLD_S = ENGINES[ENGINE]
+# The worker of the paper engine starts from a GPU memory snapshot of its container, taken with the engine open and
+# its head built (decision 0138); a value other than "1" starts it whole every time, as before. No other engine has one.
+SNAPSHOT = os.environ.get("SAPLEX_SNAPSHOT", "1")
+SNAPPED = ENGINE == "paper_ja" and SNAPSHOT == "1"
 # What the worker reads: the pinned models for an engine on a GPU, and the files of the profile for the paper engine
 VOLUMES = ((volume.MOUNT, volume.NAME), (volume.RUNS_MOUNT, volume.RUNS))[: bool(GPU) + (ENGINE == "paper_ja")]
 # Region of the containers of a server -> what pinning them there multiplies every price by
@@ -82,7 +89,7 @@ if WIDE and not f"{NARROWER}-".startswith(f"{WIDE}-"):
 # is pinned: the packets of a conversation pass the proxy of the gateway and that of the worker.
 ROUTING_REGION = NARROWER if REGIONS[NARROWER] == NARROW else "us-east"
 SETTINGS = {name: os.environ.get(name, unset) for name, unset in gateway.SETTINGS.items()}
-SETTINGS |= {"SAPLEX_APP": APP, "SAPLEX_ENGINE": ENGINE}
+SETTINGS |= {"SAPLEX_APP": APP, "SAPLEX_ENGINE": ENGINE, "SAPLEX_SNAPSHOT": SNAPSHOT}
 SETTINGS |= {"SAPLEX_GATEWAY_REGION": GATEWAY_REGION, "SAPLEX_WORKER_REGION": WORKER_REGION}
 # Limit: a public visitor is never recorded. A deployment that records and is open stops here.
 RECORD = gateway.recording(SETTINGS) and ENGINE == "paper_ja"
@@ -177,13 +184,40 @@ def _worker():
     return worker_app(engine, REVISION, token_text)
 
 
-def _paper(log=None) -> subprocess.Popen:
-    """Start the process of the paper engine in the authors' Python and return it once it listens. Its lines, which
-    are those of `_worker` and of the package, go to the log of the container, or to the open file `log`."""
+def _paper(log=None, whole=False) -> subprocess.Popen:
+    """Start the process of the paper engine in the authors' Python and return it once it listens; or, `whole`,
+    once it has opened the engine and built its head, and waits for `_listen` to listen: the memory snapshot is
+    taken in between. Its lines, which are those of `_worker` and of the package, go to the log of the container, or
+    to the open file `log`."""
     _where("worker")
     env = upstream.environment(Path(tempfile.mkdtemp())) | {"PYTHONPATH": SOURCES, "PYTHONUNBUFFERED": "1"}
     command = [upstream.BIN / "python", "-m", "saplex.serve.paper_worker", PROFILE, str(PORT)]
-    child = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT if log else None)
+    how = {"stdout": log, "stderr": subprocess.STDOUT if log else None}
+    if not whole:
+        return _listening(subprocess.Popen(command, env=env, **how))
+    # torch.compile compiles in the process itself: no pool of processes of its own for the snapshot to hold.
+    env["TORCHINDUCTOR_COMPILE_THREADS"] = "1"
+    ready, said = os.pipe()  # the process writes a line on it once the engine is whole
+    child = subprocess.Popen([*command, str(said)], env=env, stdin=subprocess.PIPE, pass_fds=(said,), **how)
+    os.close(said)
+    with open(ready, "rb") as line:
+        if not line.read(1):
+            raise RuntimeError("the engine ended before it was whole")
+    return child
+
+
+def _listen(child: subprocess.Popen) -> None:
+    """Tell the process of an engine that `_paper` started whole to listen, and return once it does: after the
+    memory snapshot, in the container that took it and in every one restored from it. Nothing that the process
+    holds is of a conversation: each gets its seed from its lease, and its clocks then."""
+    _where("worker")  # a restored container may run elsewhere than the one that took the snapshot
+    child.stdin.write(b"\n")
+    child.stdin.close()
+    _listening(child)
+
+
+def _listening(child: subprocess.Popen) -> subprocess.Popen:
+    """Return `child`, the process of the paper engine, once it listens."""
     while child.poll() is None:
         try:
             socket.create_connection(("127.0.0.1", PORT), 1).close()
@@ -206,7 +240,8 @@ def _gateway():
 
 
 # Not public: the proxy of the provider refuses a request without a proxy token before it reaches a container, and a
-# refused request starts none. Limit: one GPU container at most, and none 180 s after the last request.
+# refused request starts none. Limit: one GPU container at most, and none 180 s after the last request. With
+# SNAPPED the provider keeps a GPU memory snapshot of the container (an alpha option of Modal 1.7) and restores it.
 @app.server(
     image=worker_image,
     env={**SETTINGS, "HF_HOME": volume.HF_HOME, "HF_HUB_OFFLINE": "1"},
@@ -225,17 +260,26 @@ def _gateway():
     # lease, the idle time and the end at most, which is what a lease reserves.
     startup_timeout=COLD_S + TICKET_S + int(SESSION_S),
     port=PORT,
+    **({"enable_memory_snapshot": True, "experimental_options": {"enable_gpu_snapshot": True}} if SNAPPED else {}),
 )
 class Worker:
-    @modal.enter()
+    # With SNAPPED `start` runs before the snapshot and `listen` after it; without, one after the other.
+    @modal.enter(snap=SNAPPED)
     def start(self) -> None:
         if ENGINE == "paper_ja":
-            # A container whose engine has ended serves nothing: it ends too, and the next request starts another.
-            child = _paper()
-            threading.Thread(target=lambda: os._exit(child.wait() or 1), daemon=True).start()
+            self.child = _paper(whole=SNAPPED)
         else:
             # Limit: the gateway passes on what a client sent, and no message of a client is longer than 1024 bytes.
             _serve(_worker, lifespan="off", ws_max_size=MAX_CONTROL_BYTES)
+
+    @modal.enter()
+    def listen(self) -> None:
+        if ENGINE != "paper_ja":
+            return
+        if SNAPPED:
+            _listen(self.child)
+        # A container whose engine has ended serves nothing: it ends too, and the next request starts another.
+        threading.Thread(target=lambda: os._exit(self.child.wait() or 1), daemon=True).start()
 
 
 # The only public address. It writes no access log: the path of a poll is the lease ID of a visitor.

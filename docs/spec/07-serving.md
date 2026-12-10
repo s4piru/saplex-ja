@@ -767,7 +767,8 @@ One WebSocket connection is one conversation.
   while `build` (the rest of the head, "The head's switch") runs, and empty otherwise; the gateway keeps what the
   last answer said for `building` of admission. With a head pack (`SAPLEX_HEAD`) it holds `building` from its own
   start and whenever the worker does not answer (a status of the proxy or an error): a worker that does not answer
-  has not built its head, since a cold start always ends with the head still to build.
+  has not built its head, since a cold start without the memory snapshot ends with the head still to build (one
+  from the snapshot answers with its head built).
 - **Kept awake.** The provider stops a server by its HTTP requests: an open WebSocket keeps none (seen on
   2026-12-07). While the gateway holds a conversation it sends the worker the request of `warm`, from a thread, at
   once and then every 30 s. A request that fails is a line of the log with the status or the class of the error,
@@ -887,6 +888,7 @@ that sets nothing runs the fake engine and admits nobody.
 | `SAPLEX_ENGINE` | `fake` | the engine of the worker: `fake`, or `llm_jp_moshi` for the baseline |
 | `SAPLEX_GATEWAY_REGION` | `us-west` | the region of the container of the gateway (Oregon; `docs/decisions/0120-release-limits-and-region.md`). Empty pins none |
 | `SAPLEX_WORKER_REGION` | that of the gateway | the region of the container of the worker: beside the gateway unless set; `us` lets it be anywhere in the US. Empty pins none. A pinned region of which neither it nor that of the gateway lies within the other deploys nothing |
+| `SAPLEX_SNAPSHOT` | `1` | `1`: the worker of the paper engine starts from a GPU memory snapshot ("Worker of the paper engine"); any other value starts it whole every time. No other engine has one |
 | `SAPLEX_OPEN` | `0` | the kill switch: admission is open only while this is `1` |
 | `SAPLEX_HOURS` | empty | the opening hours in Japan time, as `19:00-23:00` (from the first minute until just before the second, over midnight if the first is the later one); empty is the whole day |
 | `SAPLEX_ORIGINS` | empty | the origins of the page that may call the gateway, separated by commas; empty lets nobody in |
@@ -981,7 +983,7 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 - **Worker of the paper engine** (`SAPLEX_ENGINE=paper_ja`). The host is that of its evaluation: an H200, 8 cores,
   128 GiB; a lease gives it 300 s to start. Its image is the one of `scripts/run_paper.py`, layer for layer (the
   authors' checkout at the commit of the code lock and their environment), with `configs/serve`. The container
-  starts one process of the authors' Python, `python -m saplex.serve.paper_worker <profile> <port>`, with the
+  starts one process of the authors' Python, `python -m saplex.serve.paper_worker <profile> <port> [<ready>]`, with the
   environment of the authors' processes (`saplex.cloud.upstream.environment`), and is ready when that process
   listens; it has ended if the process ends first, and it ends with the process if that ends later. The process builds the engine of the profile on the pinned
   models (`saplex.serve.engines.paper_ja.served`), opens it, and serves the app of the worker with the server of
@@ -998,6 +1000,26 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   seconds `torch.compile` has compiled and how many it has captured CUDA graphs so far. The last line is `the
   engine is open`, or with a head `the head is built`, behind it ("The head's switch"). `scripts/measure_start.py` starts the worker on its host and stores these lines by start
   (`docs/reports/M7-C7-cold-start.md`).
+- **The memory snapshot of the paper engine's worker** (`SAPLEX_SNAPSHOT=1`, decision 0138). The provider keeps a
+  GPU memory snapshot of the container (`enable_memory_snapshot` with `enable_gpu_snapshot`, an alpha option) and
+  starts a container from it with the engine open and its head built: 42 to 49 s from a call to that engine in
+  the test app of the decision. Before the snapshot (`Worker.start`, `@modal.enter(snap=True)`) the container
+  starts the process with `<ready>`, a pipe on which the process writes a line once the engine is open and the head
+  built, with torch.compile in the process itself (`TORCHINDUCTOR_COMPILE_THREADS=1`). After it (`Worker.listen`),
+  in that container and in every one restored from it, the container writes a line on the process's input, and the
+  process starts its server and listens. The first starts after each deploy take the snapshots (2 to 3 per GPU
+  type): each pays the whole start, the head built before ready, and about 77 s of snapshot. The snapshot holds no
+  conversation, lease, ledger connection or secret: the worker has neither secret nor store, a conversation takes
+  its seeds from its lease's epoch and its clocks when it starts, and the server and its event loop start after the
+  restore. Without the snapshot the process gets no `<ready>` and the container is ready when it listens.
+- **Before a deploy of the paper engine's worker** (the release checklist, M7-C5):
+  - `scripts/precompile.py` has published the compiler's cache of the current key: any change to the engine's
+    files, even a comment, changes the key, and a worker without its cache compiles everything (about 6 minutes to
+    ready, past the 300 s that a lease gives it; with the snapshot about 455 s, against the 460 s after which the
+    provider ends a container that does not listen).
+  - The first starts after each deploy are whole and take the snapshots (2 to 3): about 2 minutes with the cache, 6
+    without, plus about 77 s of snapshot each; a restore then takes 42 to 49 s.
+  - One start and one restore are tried on the deployed worker; `SAPLEX_SNAPSHOT=0` turns the snapshot off.
 - **The compiler's cache of the paper engine** (`saplex.serve.engines.compiled`). What `torch.compile` makes of
   the engine's steps is built offline: `scripts/precompile.py` starts the engine twice in one container of the
   worker's image and host, saves what the first start compiled as torch's portable cache artifacts
@@ -1044,8 +1066,9 @@ exit, lost termination notice, failed connection (still billed), ticket reuse, r
 
 **Operating mode: on demand**, for the baseline demo of M1b and for the paper engine of M6
 (`docs/decisions/0021-operating-mode.md`). The GPU starts for the lease that holds the slot and stops 180 s after
-the last session. The first visitor after a stop waits for the cold start (1.3 to 2.1 minutes on the H200 with the
-compiler's cache, the head built half a minute later; about 2 minutes are assumed for the baseline), and visitors who follow within the idle time find the engine warm. Opening
+the last session. The first visitor after a stop waits for the cold start (42 to 49 s on the H200 from the memory
+snapshot, with the head; without it 1.3 to 2.1 minutes with the compiler's cache, the head built half a minute later;
+about 2 minutes are assumed for the baseline), and visitors who follow within the idle time find the engine warm. Opening
 hours are a switch of admission (`is_open`): they say when a session may be reserved and keep no container
 running. Every GPU second then belongs to a lease, so the caps of the ledger bound the spend. Keeping a container
 warm for announced hours is not built: its time would be in no lease, and two such hours of an H200 are $12.78,
