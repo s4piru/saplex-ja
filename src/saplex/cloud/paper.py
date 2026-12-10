@@ -118,17 +118,19 @@ def evaluate(
     chains=None,
     plan=None,
     gate=None,
+    pack="",
 ):
     """`saplex.eval.run.main` for the paper engine on the GPU: `count` items of the single turns in `folders`
     and `paused` items with a thinking pause or, with `barged`, that many items of E4 from the traces in the
     folder `plain`; with `backs`, of E5, with the backchannels of the bank `bank`; with `monologues`, of E2; with
     `chains`, `[conversations, turns, how]`, of E11 (`saplex.eval.run.main`), by the engine that is served, with
     its frame log; with `plan`, the runs of that plan by the engine that is served (`saplex.eval.plan.main`),
-    and `gate` names the gate that reads a sealed set. Returns its result, the scores; `out` gets it and the
-    traces."""
+    and `gate` names the gate that reads a sealed set; with `pack`, the folder of a pack, the engine that is
+    served has the thinker of that pack (`profile`). Returns its result, the scores; `out` gets it and the traces."""
     args = {"folders": folders, "count": count, "paused": paused, "out": str(out), "barged": barged, "plain": plain}
     args |= {"backs": backs, "bank": bank, "monologues": monologues, "chains": chains}
     args |= {"plan": plan, "gate": gate} if plan else {}
+    args |= {"pack": pack} if pack else {}
     call("evaluate", args, deadline)
     return json.loads((Path(out) / "result.json").read_text(encoding="utf-8"))
 
@@ -272,8 +274,12 @@ def main(action, args):
         from saplex.serve.engines.paper_ja import served
 
         # E11 and a plan are measured on the engine that is served, the others on the profile of the evaluations.
-        live = args["chains"] or args.get("plan")
-        run.main(served(replay.LIVE, watch=True) if live else replay.ENGINES["paper_ja"](), **args)
+        live, pack = args["chains"] or args.get("plan"), args.pop("pack", "")
+        if pack and not live:
+            raise ValueError("a pack is measured on the engine that is served: with chains or a plan")
+        Path(args["out"]).mkdir(parents=True, exist_ok=True)  # the profile of a pack is written there first
+        file = profile(pack, args["out"]) if pack else replay.LIVE
+        run.main(served(file, watch=True) if live else replay.ENGINES["paper_ja"](), **args)
     elif action == "visit":
         visit(**args)
     elif action == "questions":

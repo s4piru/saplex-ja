@@ -1,0 +1,6 @@
+[
+ {"set": "e11-dev-voices", "how": {}, "count": 40},
+ {"set": "e11-common-voice-dev", "how": {}, "count": 40},
+ {"mode": "E1", "how": {}, "count": 100},
+ {"mode": "E4", "how": {}, "count": 60}
+]

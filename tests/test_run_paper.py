@@ -90,3 +90,8 @@ def test_evaluate_runs_the_plan_of_a_file_and_prints_its_scores_without_the_rows
     monkeypatch.setattr(run_paper, "evaluate_job", sealed)
     run_paper.evaluate.info.raw_f(data="", plan=str(tmp_path / "plan.json"), gate=3)  # a sealed set, at gate 3
     assert sealed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, 3)
+    # The thinker of a pack in the engine that is served, for a plan and for the conversations of E11.
+    run_paper.evaluate.info.raw_f(data="M1-10/a", plan=str(tmp_path / "plan.json"), pack="M7-C1/p")
+    assert sealed.spawned[1][2:] == (["M1-10/a"], 1000, 0, 0, "", 0, 0, None, plan, None, "M7-C1/p")
+    run_paper.evaluate.info.raw_f(data="M1-10/a", chains=5, pack="M7-C1/p")
+    assert sealed.spawned[2][9:] == ([5, 5, [{}]], None, None, "M7-C1/p")

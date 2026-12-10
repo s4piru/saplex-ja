@@ -249,6 +249,16 @@ def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, m
     assert child[2] == asked | {"count": 0, "paused": 0, "plan": plan, "gate": 3}
     paper.main("evaluate", child[2])
     assert ran[2] == (("profile_ja_live.yaml", True), child[2])
+    # With a pack, the engine that is served has the thinker of that pack: its profile is written into the run.
+    paper.evaluate(tmp_path, ["M1-10/a"], 0, 0, 99.0, plan=plan, pack="/runs/M7-C1/p")
+    assert child[3] == child[2] | {"gate": None, "pack": "/runs/M7-C1/p"}
+    monkeypatch.setattr(paper, "profile", lambda pack, out: Path(out, Path(pack).name).with_suffix(".yaml"))
+    asked = child[3] | {"out": str(tmp_path / "new")}
+    paper.main("evaluate", dict(asked))
+    assert ran[3] == (("p.yaml", True), {key: value for key, value in asked.items() if key != "pack"})
+    assert (tmp_path / "new").is_dir()  # made before the profile is written
+    with pytest.raises(ValueError, match="a pack is measured on the engine that is served"):
+        paper.main("evaluate", child[0] | {"pack": "/runs/M7-C1/p"})
 
 
 def test_live_starts_the_worker_visits_it_and_returns_its_lines_and_the_seconds_until_it_listened(monkeypatch):

@@ -28,6 +28,8 @@ questions of `dev`, `{"floor": false}` leaves the room tone out, `{"mask": false
 a list of runs, each a stored set, `{"set": "<name or folder>", "how": {"nudge": 0}, "count": 5}`, or a mode over
 the records of `dev` in `--data` or in its own `data`, `{"mode": "E3", "how": {}, "count": 40}`. `result.json` has
 the scores and the outcome of every item of each run; `--gate 3` or `4` lets the plan read a sealed set.
+`--pack <task>/<run id>`, the run of a `pack`, puts the thinker of that pack into the engine that is served, for
+`--chains` and `--plan`: the measure of a model that no profile of the repository names.
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
 """
 
@@ -115,10 +117,13 @@ def evaluate_job(
     chains: list | None = None,
     plan: list | None = None,
     gate: int | None = None,
+    pack: str = "",
 ) -> dict:
     began = time.time()
     out, plain = Path(volume.RUNS_MOUNT, TASK, run_id), str(Path(volume.RUNS_MOUNT, plain))
-    result = paper.evaluate(out, folders, count, paused, deadline, barged, plain, backs, BANK, mono, chains, plan, gate)
+    pack = pack and str(Path(volume.RUNS_MOUNT, pack))
+    args = (out, folders, count, paused, deadline, barged, plain, backs, BANK, mono, chains, plan, gate, pack)
+    result = paper.evaluate(*args)
     runs.commit()
     return result | {"seconds": time.time() - began}
 
@@ -189,6 +194,7 @@ def evaluate(
     how: str = "[{}]",
     plan: str = "",
     gate: int = 0,
+    pack: str = "",
 ):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id}: at most ${usd(60 * minutes, CORES[1], GIB[1]):.2f} at list price")
@@ -197,6 +203,7 @@ def evaluate(
     args = [run_id, late, data.split(","), count, paused, barged, plain, backs, monologues]
     chained = [chains, turns, json.loads(how)] if chains else None
     more = [None, json.loads(Path(plan).read_text(encoding="utf-8")), gate or None] if plan else [chained]
+    more += [None] * (3 - len(more)) + [pack] if pack else []  # the thinker of a pack of `pack` in the engine
     result = job.spawn(*args, *more).get()
     for one in result.get("runs", []):
         del one["rows"]  # the outcome of every item is in `result.json`
