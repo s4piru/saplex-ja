@@ -1595,8 +1595,10 @@ def manifest(
     parts, or parts alone (`<task>/<run>/<part>`); `real`: `<kind>=<set>+<set>,...`, the sets of `real` (a run id,
     `-3b` for its dialogues) below `saplex.cloud.user_side.RECORDS`; the plain sets are `[sets]` of
     `configs/data/user_side.toml`. `stages`: the stages written into `out` (2 and 3a, one mix, together); the others
-    it has stay as they are, drawn with its `seed`; `shares` and `pools` are those of the last write. Prints the
-    folders whose compositions are known by the folder alone (no `text` or `said` in its `records.json`)."""
+    it has stay as they are, drawn with its `seed`; `shares` are those of the last write, and the `pools` of a kind
+    those of the last write that read it. Every kind that a stage written reads needs a processed name, and a part is
+    named once. Prints the folders read whose compositions are known by the folder alone (no `text`, `said` or `run`
+    in its `records.json`)."""
     only = stages.split(",")
     if ("2" in only) != ("3a" in only):
         raise ValueError("stages 2 and 3a are one mix: write them together")
@@ -1606,14 +1608,14 @@ def manifest(
     tables = tomllib.loads((CONFIGS / "data" / "user_side.toml").read_text(encoding="utf-8"))
     needed = [kind for kind in tables["sets"] if any(kind in rules.NEEDS[stage] for stage in only)]
     kinds = {kind: {"plain": {}} for kind in needed}
-    drawn, sources, alone = {}, {}, set()  # each folder's compositions; a part and its source; folders known alone
+    drawn, sources, alone = {}, {}, {}  # each folder's compositions; a part and its source; folders known alone
 
     def add(kind, pool, folder, found, composed=None):
         kinds[kind].setdefault(pool, {})[folder] = trained(found)
         composed, origin = composed or found, sources.get(folder, folder)
         drawn[folder] = rules.compositions(composed, origin)
-        if not {"text", "said"} & set(composed):
-            alone.add(origin)
+        if not {"text", "said", "run"} & set(composed):
+            alone[folder] = origin
 
     for kind in needed:
         for folder in tables["sets"][kind]:
@@ -1628,9 +1630,13 @@ def manifest(
             if not (parts := sorted(part for part in parts if part.rsplit("/", 1)[-1].isdigit())):
                 raise ValueError(f"{named} is no run of `process` nor one of its parts")
             for part in parts:  # its own records, of its source's dialogues and draw
+                if part in sources:
+                    raise ValueError(f"--processed names {part} twice")
                 found = listed(runs, part)
                 sources[part] = found["source"]
                 add(kind, "processed", part, found, listed(runs, found["source"]) | {"manifest": found["manifest"]})
+    if unnamed := [kind for kind in needed if "processed" not in kinds[kind]]:
+        raise ValueError(f"--processed names no run for {unnamed}, which the stages {stages} read")
     on_data = builds.RECORDS.removeprefix(f"{commonvoice.MOUNT}/")
     for kind, sets in (one.split("=") for one in filter(None, real.split(","))):
         if kind not in needed:
@@ -1659,8 +1665,8 @@ def manifest(
     Path(out).write_text(json.dumps(made, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({kind: made["pools"][kind] for kind in kinds}, indent=1))
     print(json.dumps({stage: one["read"] for stage, one in written.items()}, indent=1))
-    if alone:
-        print(f"known by the folder alone (no `text` or `said`): {', '.join(sorted(alone))}")
+    if read := {alone[f] for one in written.values() for f in one["data"].split(",") if f in alone}:
+        print(f"known by the folder alone (no `text`, `said` or `run`): {', '.join(sorted(read))}")
 
 
 @app.local_entrypoint()

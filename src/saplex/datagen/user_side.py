@@ -138,11 +138,13 @@ NEEDS = {  # the kinds of sets that each stage reads
 def compositions(found, folder) -> set:
     """The compositions that the training records of `folder` are, by its `records.json` `found`: (the dialogues
     they are composed from: the text run of a synthetic set, the clips and first clip of the replies of a real one,
-    else the folder; the record's name behind its stage; the draw, 0 for a composition made before `--draw`)."""
+    else the folder; the record's name behind its stage; the draw, 0 for a composition made before `--draw`). A
+    synthetic set is known by its synthesis `run` as well, which a set composed again from its clips keeps."""
     said = found.get("said")
     origin = found.get("text") or (said and f"{said['clips']}:{said['first']}") or folder
-    named = (name.split("-", 1)[1] for name, split, _ in found["manifest"] if split == "train")
-    return {(origin, name, int(found.get("draw", 0))) for name in named}
+    named = [name.split("-", 1)[1] for name, split, _ in found["manifest"] if split == "train"]
+    draw = int(found.get("draw", 0))
+    return {(one, name, draw) for one in (origin, found.get("run")) if one for name in named}
 
 
 def stages(kinds, shares, seed, last, sources=None, only=tuple(NEEDS), drawn=None) -> dict:

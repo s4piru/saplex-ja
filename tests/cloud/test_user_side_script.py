@@ -209,12 +209,14 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
         user_side.manifest.info.raw_f(processed=alone, real=spoken, out=str(out), stages="3b")
     texts.clear()
     # A part named alone is that part, and its compositions are its own records of its source's dialogues.
+    texts["M7-A2/M7-A3/p2/000"] = {"run": "R1"}  # its source is known by its synthesis run
     user_side.manifest.info.raw_f(processed="dialogues=M7-A3/p2/000", real=spoken, out=str(out), stages="3b")
     three = json.loads(out.read_text(encoding="utf-8"))["stages"]["3b"]["data"].split(",")
     assert "M7-A3/p2/000" in three and "M7-A3/p2/001" not in three
     plain = next(f for f in three if f.startswith("M") and "/p2/" not in f)
-    known = {plain, "M7-A2/M7-A3/p2/000", "/data/user-side/records/r1-3b"}  # no `text` or `said` yet
-    assert known < set(capsys.readouterr().out.splitlines()[-1].split(": ", 1)[1].split(", "))
+    known = {plain, "/data/user-side/records/r1-3b"}  # no `text`, `said` or `run` yet
+    printed = set(capsys.readouterr().out.splitlines()[-1].split(": ", 1)[1].split(", "))
+    assert known < printed and "M7-A2/M7-A3/p2/000" not in printed
 
     def held(first, last) -> dict:  # training records d3b-<first> to d3b-<last - 1> of the text run T1 at draw 0
         rows = [[f"d3b-{n:06d}", "train", "u001"] for n in range(first, last)]
@@ -225,8 +227,7 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
     for name, first in (("r1-3b", 0), ("r2-3b", 1500)):
         texts[f"user-side/records/{name}"] = {"said": {"clips": "C1", "first": first}, "draw": 0}
     user_side.manifest.info.raw_f(processed="dialogues=M7-A3/p2/000", real=spoken, out=str(out), stages="3b")
-    line, folders = capsys.readouterr().out.splitlines()[-1].split(": ", 1)
-    assert line == "known by the folder alone (no `text` or `said`)" and not known & set(folders.split(", "))
+    assert "known by the folder alone" not in capsys.readouterr().out  # 3b reads no such folder now
     texts["user-side/records/r2-3b"]["said"]["first"] = 0
     with pytest.raises(ValueError, match="stage 3b would read 20 compositions of a draw twice"):
         user_side.manifest.info.raw_f(processed="dialogues=M7-A3/p2/000", real=spoken, out=str(out), stages="3b")
@@ -242,8 +243,23 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
         user_side.manifest.info.raw_f(processed="dialogues=p9", real=spoken, out=str(out), stages="3b")
     with pytest.raises(ValueError, match="stages 2 and 3a are one mix"):
         user_side.manifest.info.raw_f(processed="single=p1", real="single=r1", out=str(out), stages="2")
+    with pytest.raises(ValueError, match="stages 2 and 3a are one mix"):
+        user_side.manifest.info.raw_f(processed="single=p1", real="single=r1", out=str(out), stages="3a")
     with pytest.raises(ValueError, match="keeps stages drawn with the seed 0"):
         user_side.manifest.info.raw_f(processed="dialogues=p2", real=spoken, out=str(out), stages="3b", seed=1)
+    # Refused: a kind read with no processed name (none at all too), and a part named twice, in one kind or two.
+    with pytest.raises(ValueError, match=r"--processed names no run for \['dialogues'\], which the stages 3b read"):
+        user_side.manifest.info.raw_f(processed="", real=spoken, out=str(out), stages="3b")
+    late = real.split(",")[2]  # the real sets of the barge-in kind
+    with pytest.raises(ValueError, match=r"--processed names no run for \['backchannel'\], which the stages 4a,4b"):
+        user_side.manifest.info.raw_f(processed="bargein=p3", real=late, out=str(out), stages="4a,4b")
+    with pytest.raises(ValueError, match="--processed names M7-A3/p2/000 twice"):
+        user_side.manifest.info.raw_f(processed="dialogues=p2+M7-A3/p2/000", real=spoken, out=str(out), stages="3b")
+    twice = "bargein=p3,backchannel=M7-A3/p3/005"  # a run whole under one kind, and one of its parts under another
+    with pytest.raises(ValueError, match="--processed names M7-A3/p3/005 twice"):
+        user_side.manifest.info.raw_f(processed=twice, real=late, out=str(out), stages="4a,4b")
+    user_side.manifest.info.raw_f(processed=processed, real=real, out=str(out), seed=1)  # a full call: any seed
+    assert json.loads(out.read_text(encoding="utf-8"))["seed"] == 1
 
 
 def test_survey_counts_the_pauses_and_the_silences_by_stage_and_pool_and_the_onsets_by_sound(

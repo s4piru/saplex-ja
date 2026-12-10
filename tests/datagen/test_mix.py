@@ -147,3 +147,18 @@ def test_3b_4a_and_4b_refuse_two_compositions_of_a_dialogue_at_one_draw_in_two_f
             user_side.stages(KINDS, MIX, 0, LAST, only=(stage,), drawn=drawn)
         drawn[two] = {("T1", "000002", 2)}  # the same dialogue at another draw: another composition
         assert user_side.stages(KINDS, MIX, 0, LAST, only=(stage,), drawn=drawn) == {stage: made[stage]}
+
+
+def test_a_synthetic_set_is_known_by_its_synthesis_run_too():
+    rows = [["d3b-000001", "train", "u0"], ["d3b-000002", "train", "u0"]]
+    bare = {"run": "R1", "manifest": rows}  # composed before `text` and `draw` were written
+    assert user_side.compositions(bare, "M/a") == {(one, n, 0) for one in ("M/a", "R1") for n in ("000001", "000002")}
+    again = bare | {"text": "T1"}  # the clips of R1 composed again, with their text run now, at draw 0 too
+    made = user_side.stages(KINDS, MIX, 0, LAST)
+    for stage, kind in (("3b", "d"), ("4a", "b"), ("4b", "b")):
+        one, two = [f for f in listed(made, stage) if f.startswith(f"s{kind}/")][:2]
+        drawn = {one: user_side.compositions(bare, one), two: user_side.compositions(again, two)}
+        with pytest.raises(ValueError, match=f"stage {stage} would read 2 compositions of a draw twice"):
+            user_side.stages(KINDS, MIX, 0, LAST, only=(stage,), drawn=drawn)
+        drawn[two] = user_side.compositions(again | {"draw": 2}, two)  # the same clips at another draw
+        assert user_side.stages(KINDS, MIX, 0, LAST, only=(stage,), drawn=drawn) == {stage: made[stage]}
