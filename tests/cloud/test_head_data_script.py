@@ -32,14 +32,34 @@ def test_write_takes_the_folders_of_the_stages_once_and_bounds_the_job(monkeypat
     monkeypatch.setattr(head_data.side, "TASK", "M7-D2")
     before = time.time()
     head_data.write.info.raw_f(manifest=str(manifest), count=6, minutes=20)
-    options, (run, attempt, deadline, persona, names, count, seed) = job.asked[:2]
+    options, (run, attempt, deadline, persona, names, count, seed, after) = job.asked[:2]
     assert options == {"timeout": 1200} and before + 1080 <= deadline <= time.time() + 1080
-    assert names == ["M1-10/a", "/data/user-side/records/b", "M2-04/c"] and (count, seed) == (6, 0)
+    assert names == ["M1-10/a", "/data/user-side/records/b", "M2-04/c"] and (count, seed, after) == (6, 0, [])
     assert persona.startswith("あなた") or len(persona) > 20
     out = capsys.readouterr().out
     assert f"run {run}: 3 folders, at most $2.05 at" in out and f"Run `{run}`: 360 s, $0.61 at" in out
     head_data.write.info.raw_f(manifest=str(manifest), folders="M7-B4/r/train-000,M7-B4/r/train-001", minutes=20)
     assert job.asked[3][4] == ["M7-B4/r/train-000", "M7-B4/r/train-001"]  # the folders themselves
+    head_data.write.info.raw_f(folders="/data/user-side/records/b", after="r1,r2", minutes=20)
+    assert job.asked[5][7] == ["r1", "r2"]
+
+
+def test_write_job_leaves_out_the_source_records_of_the_runs_after(monkeypatch, tmp_path):
+    monkeypatch.setattr(head_data, "TASK", "M7-D2")
+    monkeypatch.setattr(head_data.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(head_data.volume, "claim", lambda marker, commit: None)
+    monkeypatch.setattr(head_data.side, "table", lambda name: TIMING)
+    for run, ids in (("r1", ["d-1", "d-2"]), ("r2", ["d-3"])):
+        (tmp_path / "M7-D2" / run).mkdir(parents=True)
+        plans = [{"folder": "/data/user-side/records/b", "id": one} for one in ids]
+        (tmp_path / "M7-D2" / run / "plan.json").write_text(json.dumps(plans), encoding="utf-8")
+    asked = []
+    monkeypatch.setattr(head_data.builds, "write", lambda *args: asked.append(args) or {})
+    head_data.write_job.local(
+        "r3", "try", time.time() + 60, "persona", ["/data/user-side/records/b"], 9, 1, ["r1", "r2"]
+    )
+    (*_, timing, taken), folder = asked[0], "/data/user-side/records/b"
+    assert taken == {(folder, "d-1"), (folder, "d-2"), (folder, "d-3")} and timing == TIMING
 
 
 def test_build_names_the_set_after_its_labels_and_gives_the_turns_below_the_margin(monkeypatch, capsys):

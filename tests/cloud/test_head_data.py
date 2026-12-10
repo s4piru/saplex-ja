@@ -120,7 +120,7 @@ def facts(tmp_path, monkeypatch):
 def test_a_folder_of_fresh_questions_gives_its_plain_utterances_as_one_turn_each(tmp_path, monkeypatch):
     asked = facts(tmp_path, monkeypatch)
     ((_, pool, folder),) = head_data.folders(["M7-B4/run/train-000"])
-    silent, spoken = head_data.stored(pool, folder)
+    silent, spoken = head_data.stored("M7-B4/run/train-000", pool, folder)
     assert asked == [str(tmp_path / "data" / "fresh" / "M7-B4" / "run" / "train-000" / "audio.flac")] * 2
     assert [one["meta"].id for one in (silent, spoken)] == ["f-0", "f-2"]
     meta = spoken["meta"]
@@ -170,7 +170,7 @@ def test_a_run_of_users_gives_a_statement_and_its_question_in_one_voice_and_one_
     read, chained, cfg = recall(tmp_path, monkeypatch)
     asked = ASKED
     ((_, pool, where),) = head_data.folders(["M7-D2/run"])
-    (one,) = head_data.stored(pool, where)
+    (one,) = head_data.stored("M7-D2/run", pool, where)
     assert (pool, one["meta"].id, one["meta"].user_voice, one["kinds"], one["asked"]) == (
         "recall",
         "k000000-0",
@@ -237,8 +237,23 @@ def test_the_head_data_draws_the_mouths_se_as_the_composed_dialogues_do(source, 
     ]
     recall(tmp_path, monkeypatch)
     ((_, pool, where),) = head_data.folders(["M7-D2/run"])
-    turns, _ = head_data.parts(next(head_data.stored(pool, where)), later)
+    turns, _ = head_data.parts(next(head_data.stored("M7-D2/run", pool, where)), later)
     assert all(9 <= part["offset"] <= 10 for part in turns) and len(turns) == 2  # a statement and its question
+
+
+def test_stored_leaves_out_the_records_that_left_out_json_names(tmp_path, monkeypatch):
+    (tmp_path / "000000.tar").write_bytes(b"")
+    made = [{"meta": SimpleNamespace(id=one, split="train"), "audio": b"x"} for one in ("d3b-000072", "d3b-000073")]
+    monkeypatch.setattr(head_data.shards, "read_shard", lambda path: iter(made))
+    name = "/data/user-side/records/20261210T005137Z-3b"  # a dialogue of a speaker of a held clip (M7-C1)
+    assert [one["meta"].id for one in head_data.stored(name, "real", tmp_path)] == ["d3b-000072"]
+    assert len(list(head_data.stored("/data/user-side/records/other", "real", tmp_path))) == 2
+
+
+def test_build_goes_on_behind_a_plan_whose_source_is_no_longer_read(tmp_path, source):
+    planned = plans(tmp_path, source[0], ["self", "read"])
+    (one,), counts = built(tmp_path, source, [], planned=[planned[0] | {"id": "gone"}, *planned])
+    assert counts["no source"] == 1 and counts["kept"] == 1 and one["meta"].id == "h-000001"
 
 
 def test_a_script_is_counted_by_what_it_has_to_copy():
@@ -459,7 +474,7 @@ def test_build_makes_a_record_of_an_utterance_of_facts(tmp_path, source, monkeyp
     assert [event.get("head", event["type"]) for event in meta.events] == ["user_turn", "read", "script"]
     assert not replay(one["label"], one["fed"], SPEC) and one["label"].count(script.DELEGATE) == 1
     user = np.frombuffer(one["audio"], np.float32).reshape(-1, 2)[:, 0].reshape(-1, SAMPLES)
-    spoken = list(head_data.stored(*head_data.folders(["M7-B4/run/train-000"])[0][1:]))[1]
+    spoken = list(head_data.stored(*head_data.folders(["M7-B4/run/train-000"])[0]))[1]
     (theirs,), _ = head_data.parts(spoken, TIMING)
     start = meta.events[0]["start_f"]
     assert np.array_equal(user[start : start + len(theirs["user"])], theirs["user"])  # as the head heard it

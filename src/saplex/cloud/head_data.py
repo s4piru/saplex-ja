@@ -29,6 +29,7 @@ from saplex.datagen.quality import check_record
 from saplex.datagen.schema import DialogueMeta, Utterance
 from saplex.datagen.streams import CONFIDENCE, Rejection, build_stream
 from saplex.datagen.timeline import SAMPLES, se_offset
+from saplex.datagen.user_side import left_out
 from saplex.datagen.voices import spoken
 from saplex.eval import factsets
 from saplex.serve.engines import script
@@ -110,9 +111,10 @@ def meta_of(name, seed, voice, frames) -> DialogueMeta:
     )
 
 
-def stored(pool, folder):
+def stored(name, pool, folder):
     """The source records of the training split in a folder of `folders`, as they come: those of its shards that
-    have their audio; for the pool `fact` the plain synthetic utterances of the folder, each one turn: `meta`,
+    have their audio and that `configs/data/left_out.json` does not leave out (`user_side.left_out` of the
+    folder's name, `name`); for the pool `fact` the plain synthetic utterances of the folder, each one turn: `meta`,
     `waves` (the user's audio at 24 kHz; `audio.flac` of the folder below `fresh/` of the data volume has them at
     `fresh.USER_RATE`, one after the other, and `train.npz` their last frames) and `kinds`; for the pool
     `recall` the records of `turns.json` (`users`): a statement and the question that asks back one of its
@@ -131,8 +133,9 @@ def stored(pool, folder):
             yield {"meta": meta, "waves": waves, "kinds": ["statement", "question"], "asked": row["asked"]}
         return
     if pool != "fact":
+        left = left_out(name)
         for record in itertools.chain.from_iterable(map(shards.read_shard, sorted(folder.glob("*.tar")))):
-            if record["meta"].split == "train" and record["audio"]:
+            if record["meta"].split == "train" and record["audio"] and record["meta"].id not in left:
                 yield record
         return
     rows = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
@@ -399,12 +402,12 @@ def readings(written, tok, tokens, ask) -> tuple[list, Counter]:
     return rows, why
 
 
-def write(out, commit, deadline, lock, persona, names, count, seed, timing) -> dict:
+def write(out, commit, deadline, lock, persona, names, count, seed, timing, taken=frozenset()) -> dict:
     """The job `write`: `plan.json` (for every head record its source, its steps and the scripts of the head),
     `rows.json` (the readings and the holding answers, as the synthesis takes them) and `fillers.json` (the
     tokens of FILLERS) below `out`, and the numbers of the run. `names` are the folders of the sources, `count`
-    the records that are planned, from every folder as many. A folder that is done is in `plans/` and a restart
-    reads it there.
+    the records that are planned, from every folder as many, none of `taken` (folder, id: those of other runs). A
+    folder that is done is in `plans/` and a restart reads it there.
 
     Every turn of an utterance of the pools `fact` and `recall` is delegated and read. An utterance of facts is
     planned if the head's script has a number or a name, a record of `recall` if the script of its question
@@ -429,9 +432,11 @@ def write(out, commit, deadline, lock, persona, names, count, seed, timing) -> d
         if not done.exists():
             volume.check_deadline(deadline)
             found = []
-            for record in stored(pool, folder):
+            for record in stored(name, pool, folder):
                 if len(found) == each:
                     break
+                if (name, record["meta"].id) in taken:
+                    continue
                 heldout.check([record["meta"].user_voice])
                 exchanges, quiet = parts(record, timing)
                 rng = np.random.default_rng(zlib.crc32(f"{seed}:{name}:{record['meta'].id}".encode()))
@@ -582,8 +587,11 @@ def build(
     for number, record in enumerate(plans, first):
         name, folder = f"h-{number:06d}", record["folder"]
         if folder not in sources:  # the records of a folder, as they come: the plans follow their order
-            sources = {folder: stored(*folders([folder])[0][1:])}
-        source = next(one for one in sources[folder] if one["meta"].id == record["id"])
+            sources = {folder: stored(*folders([folder])[0])}
+        source = next((one for one in sources[folder] if one["meta"].id == record["id"]), None)
+        if source is None:  # no longer read (`stored`): the next plan reads its folder from the start
+            counts["no source"], sources = counts["no source"] + 1, {}
+            continue
         rng = np.random.default_rng(zlib.crc32(f"{seed}:{name}".encode()))
         exchanges, quiet = parts(source, timing)
         steps, turn, mine, kinds = [], 0, [], Counter()

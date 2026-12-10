@@ -21,7 +21,8 @@
                              `hear` against the served head: the dev fact items of run M7-D1/20261210T052200Z
 
 `write` takes the folders of `--stages` of `--manifest` (`configs/data/user_side_mix.json`: a later manifest
-brings its new folders), or those of `--folders`, on one H200 that holds the thinker, as the head, and Gemma. A
+brings its new folders), or those of `--folders`, but no source record that the plans of the runs `--after` hold
+(another set of the same folders), on one H200 that holds the thinker, as the head, and Gemma. A
 folder of the fresh questions of stage 1b (`M7-B4/<run>/train-NNN`) gives records of the pool `fact`: its plain
 utterances for which the head's script has a number or a name; a run of `users` (`M7-D2/<run>`) gives records
 of the pool `recall` whose question the head's script answers. The sets lie on the private data volume,
@@ -44,7 +45,7 @@ from saplex.cloud import commonvoice, japanese, tts_bakeoff, voice_bank, volume
 from saplex.cloud import head_data as builds
 from saplex.cloud import user_side as parted
 from saplex.datagen import encode, voices
-from saplex.datagen.user_side import stage_data
+from saplex.datagen.user_side import LEFT_OUT, stage_data
 from saplex.stream import Spec
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,16 +68,20 @@ writer = side.image(
     PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True",
 ).add_local_python_source("user_side", "train_thinker")
 composer = side.codec.add_local_python_source("user_side").add_local_file(CONFIGS / "backchannels.json", BANK)
+writer, composer = (one.add_local_file(LEFT_OUT, "/configs/data/left_out.json") for one in (writer, composer))
 app = modal.App("saplex-head-data", tags={"task": TASK})
 app.include(bake.app)  # the synthesis, the recognition and the second hearing of the readings
 
 
 @app.function(image=writer, **(side.PRIVATE | H200))
-def write_job(run: str, attempt: str, deadline: float, persona: str, names: list, count: int, seed: int):
+def write_job(run: str, attempt: str, deadline: float, persona: str, names: list, count: int, seed: int, after: list):
     out = Path(volume.RUNS_MOUNT, TASK, run)
     volume.claim(out / f"attempt-write-{attempt}", runs.commit)
     volume.check_deadline(deadline)
-    return builds.write(out, runs.commit, deadline, side.LOCK, persona, names, count, seed, side.table("timeline"))
+    plans = [json.loads((out.parent / one / "plan.json").read_text(encoding="utf-8")) for one in after]
+    taken = {(plan["folder"], plan["id"]) for one in plans for plan in one}
+    timing = side.table("timeline")
+    return builds.write(out, runs.commit, deadline, side.LOCK, persona, names, count, seed, timing, taken)
 
 
 @app.function(image=writer, **(side.PRIVATE | H200))
@@ -207,6 +212,7 @@ def write(
     seed: int = 0,
     minutes: int = 30,
     run: str = "",
+    after: str = "",
 ):
     names = [name for stage in stages.split(",") for name in stage_data(f"{manifest}:{stage}").split(",")]
     names = folders.split(",") if folders else names
@@ -214,7 +220,8 @@ def write(
     persona = (CONFIGS / "persona_ja.txt").read_text(encoding="utf-8").strip()
     print(f"run {run}: {len(names)} folders, at most ${60 * minutes * price:.2f} at list price")
     job, last = write_job.with_options(timeout=60 * minutes), time.time() + 60 * minutes - 120
-    made = bake.patient(lambda attempt: job.spawn(run, attempt, last, persona, names, count, seed))
+    after = after.split(",") if after else []
+    made = bake.patient(lambda attempt: job.spawn(run, attempt, last, persona, names, count, seed, after))
     seconds = sum(made["seconds"].values())
     print(json.dumps(made, ensure_ascii=False))
     print(f"Run `{run}`: {seconds:.0f} s, ${seconds * price:.2f} at list price")

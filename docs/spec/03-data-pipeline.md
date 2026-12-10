@@ -112,7 +112,7 @@ of the token alone, no audio, no target; the frame still reads `fed[frame - 1]`.
 over the first one to four exchanges of a training record of the user side (the folders of the stages `2` and
 `3b` of a manifest, `--manifest`): the user's turns are its frames, bit for bit, and the frames between them are
 frames of the same record that are quiet to the runtime's rule (peak at most 1/128); a record without eight such
-frames gives none. Five jobs, each of which goes on from what an earlier start wrote:
+frames gives none, and none that `configs/data/left_out.json` names is read (`user_side.left_out`). Five jobs, each of which goes on from what an earlier start wrote:
 
 1. `write` (H200): the plan of every record (`head.plan`) and the scripts. The head hears the user's turns frame
    by frame through `Beside` and `script.advance`, the code that serves it, and keeps its own scripts as the
@@ -126,7 +126,8 @@ frames gives none. Five jobs, each of which goes on from what an earlier start w
    it passes the filters of a reply, has every number of the script with its counter and every proper name that
    the dictionary finds in it (`faithful`; a word in Latin letters is not checked; a reading in kana alone of a
    script with kanji is refused), and gets a kana reading.
-   With `--folders`, the folders are named themselves. A folder of the fresh questions of stage 1b
+   With `--folders`, the folders are named themselves; with `--after <runs>`, no source record that the plans of
+   those runs hold is planned again (another set of the same folders). A folder of the fresh questions of stage 1b
    (`M7-B4/<run>/train-NNN`, never `dev`) gives the pool `fact`: each plain synthetic utterance (the user states
    facts and asks about them) is one turn `read`, in silence. It is planned if the head's script has a number or a name. A run of `users` (`M7-D2/<run>`) gives
    the pool `recall`: a statement of one to three details of the generator of those questions
