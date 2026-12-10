@@ -332,6 +332,14 @@ persona.
      with pauses inside them (0.4-1.5 s; designed, processed and real voices) labelled to hold, plus the real-voice
      dialogue mix (report how many such pauses the data had); 3b without the 1b updates and the KL (kept if the
      facts drop).
+  The pause turns of step 2 (the owner, 2026-12-10): an inserted pause carries the recording's own room tone,
+  never digital silence; natural pauses found in real speech (J-CHAT and other real sources, by the recognizer's
+  word times: 0.4-1.5 s inside one speaker's turn, often after fillers or continuing particles) are preferred to
+  inserted ones, and at least half of the pause turns are real voices; inserted pauses go at natural boundaries
+  (after a filler or a continuing particle such as で, けど, から), not after a complete sentence; E1 is reported
+  on real voices too (if E1 has only designed voices, a small E1 set from held-out real speakers with natural
+  pauses, never used in training, and both are reported); enough true turn ends stay in the mix that the model
+  does not learn to wait everywhere (the E11 and latency checks of the adoption rule stay).
   Adoption: the best of the two if E1 improves beyond noise (paired interval wholly below 0 against the student's
   C1 result) and nothing else gets worse: E11 on both sets, the facts (28, 51, 120), both E4 rows, the reply
   latency p50 at or below 1.0 s. It need not tie with Mimi. Then C2 starts with that setting (the nudge off in
