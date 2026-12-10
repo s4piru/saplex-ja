@@ -84,7 +84,7 @@ def jchat_root(tmp_path, monkeypatch):
 
 def test_natural_floor_takes_one_voice_of_a_dialogue_its_own_acknowledgement_and_no_held_dialogue(jchat_root):
     items = ["うん", "そうですね"]
-    result = user_side.natural_job.local("new", 1e12, "train", [], 0, 0, 0, True, ["podcast-00002"], items)
+    result = user_side.natural_job.local("new", 1e12, "train", [], 0, 0, "", True, ["podcast-00002"], items)
     voice = user_side.rules.talker("c1", "A")
     made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
     assert [(row["voice"], row["part"], row["text"]) for row in made] == [
@@ -128,7 +128,7 @@ def test_natural_floor_drops_a_voice_left_under_three_heard_turns_and_its_acknow
         return [row | {"heard": ""} if "週末" in one["text"] else row for one, row in zip(asked, rows, strict=True)]
 
     monkeypatch.setattr(user_side.tts_bakeoff, "recognize", deaf)
-    result = user_side.natural_job.local("new", 1e12, "train", [], 0, 0, 0, True, ["podcast-00002"], ["うん"])
+    result = user_side.natural_job.local("new", 1e12, "train", [], 0, 0, "", True, ["podcast-00002"], ["うん"])
     assert json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8")) == []
     assert json.loads((jchat_root / "user-side" / "new" / "backchannels.json").read_text(encoding="utf-8")) == {}
     counts = result["counts"]
@@ -142,7 +142,7 @@ def test_natural_floor_keeps_no_turn_with_another_voices_diarizer_turn_inside(jc
     crossed = MANIFEST | {"c1": ([*DIARIZED["c1"], (1.2, 1.6, "B")], STARTS)}  # B in A's pause behind えっと
     monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings, read: crossed)
     monkeypatch.setattr(user_side.tts_bakeoff, "recognize", heard_all)
-    result = user_side.natural_job.local("new", 1e12, "train", [], 0, 0, 0, True, ["podcast-00002"], ["うん"])
+    result = user_side.natural_job.local("new", 1e12, "train", [], 0, 0, "", True, ["podcast-00002"], ["うん"])
     made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
     assert [row["text"] for row in made] == ["次も雨ですよ。", "明日も晴れですね。", "週末も晴れですよ。"]
     assert result["counts"]["turns not one speaker"] == 1
@@ -156,26 +156,26 @@ def test_natural_floor_passes_over_a_dialogue_id_that_two_parts_of_the_run_have(
     (parts[1] / "meta.json").write_text((parts[0] / "meta.json").read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.setattr(jchat, "parts", lambda root, names: parts)
     names = ["podcast-00002", "youtube-00002"]
-    result = user_side.natural_job.local("new", 1e12, "train", [], 0, 0, 0, True, names, ["うん"])
+    result = user_side.natural_job.local("new", 1e12, "train", [], 0, 0, "", True, names, ["うん"])
     assert json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8")) == []
     assert json.loads((jchat_root / "user-side" / "new" / "backchannels.json").read_text(encoding="utf-8")) == {}
     assert (result["counts"]["cuts in two parts"], result["counts"]["cuts eligible"]) == (4, 0)  # c1 and c2, twice
 
 
 def test_natural_floor_dev_keeps_every_acknowledgement_of_the_dev_parts_as_a_set_once(jchat_root):
-    user_side.natural_job.local("dev", 1e12, "dev", [], 0, 0, 0, True, None, ["うん", "そうですね"])
+    user_side.natural_job.local("dev", 1e12, "dev", [], 0, 0, "", True, None, ["うん", "そうですね"])
     folder = jchat_root / "backchannels" / "e5-jchat-dev"  # not below sets/, where every folder has an index.json
     found = json.loads((folder / "backchannels.json").read_text(encoding="utf-8"))
     assert sorted(found.values()) == [[["うん", "clips/bc/000001.wav"]], [["そうですね", "clips/bc/000000.wav"]]]
     assert not (folder / "clips.json").exists() and not (jchat_root / "sets").exists()
     with pytest.raises(FileExistsError):
-        user_side.natural_job.local("dev", 1e12, "dev", [], 0, 0, 0, True, None, ["うん"])
+        user_side.natural_job.local("dev", 1e12, "dev", [], 0, 0, "", True, None, ["うん"])
 
 
 def test_the_ruler_of_a_dev_run_reads_the_audio_of_the_dev_part(jchat_root, monkeypatch):
     import numpy as np
 
-    user_side.natural_job.local("dev", 1e12, "dev", [], 0, 0, 0, True, None, ["うん", "そうですね"])
+    user_side.natural_job.local("dev", 1e12, "dev", [], 0, 0, "", True, None, ["うん", "そうですね"])
     asked, audio = [], np.ones(24000 * 20, dtype=np.float32)
 
     def ffmpeg(arguments, given):
