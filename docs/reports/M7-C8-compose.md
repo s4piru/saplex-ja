@@ -36,8 +36,8 @@ M2-04 runs are of 20261206T and take `--each 3`. No M1-11 run is composed (its t
 
 C1's arms composed all but the 11 marked "new 3b" as `M7-C1/<first>` and `M7-C1/<first>-wide` (draw 0). A copy of a
 text run is its `scripts` and `readings.jsonl` (`modal volume get saplex-runs M2-04/<text run>/...`). One
-composition of all 26 is 4,532 records, less than the 4,644 processed of the 3b target: a third draw of a few runs,
-or a smaller target, is the lead's call.
+composition of all 26 is 4,532 records, less than the 4,644 processed that the 3b target named: accepted by the lead
+(no extra build, nothing read twice); the mix (`stages`) takes what the pools hold.
 
 ## M4-01 barge-ins (the commands of M7-A4): planned barge-ins kept, the overlap of the table (0.3-0.8 s)
 
