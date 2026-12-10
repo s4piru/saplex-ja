@@ -201,9 +201,9 @@ def test_natural_gives_the_job_its_split_and_the_clips_to_look_at_and_prints_the
     monkeypatch.setattr(user_side, "TASK", "M7-C1")
     monkeypatch.setattr(user_side, "natural_job", job)
     user_side.natural.info.raw_f(split="dev", clips="", parts=2, windows=500, most=60, gpu="L4", minutes=30)
-    options, (run, deadline, split, clips, parts, windows, most) = job.asked
+    options, (run, deadline, split, clips, parts, windows, most, floor, *_) = job.asked
     assert options["gpu"] == "L4" and options["timeout"] == 1800 and deadline > time.time()
-    assert (split, clips, parts, windows, most) == ("dev", [], 2, 500, 60)
+    assert (split, clips, parts, windows, most, floor) == ("dev", [], 2, 500, 60, False)
     assert '"usd"' in capsys.readouterr().out
 
 
