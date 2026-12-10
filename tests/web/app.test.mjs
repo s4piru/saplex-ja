@@ -532,6 +532,11 @@ test("a countdown that runs out ends the wait as expired, with the owner's conta
     waits.at(-1)[1]();
     await started;
     assert.deepEqual([shown(world), contact(world), world.sockets], [["ended", "expired"], CONTACT, []], phase);
+    // Past the waits of the day (the owner, 2026-12-10), the visitor who tries again (the page anew) is refused as
+    // when the sessions of the day are used up: that screen, with the contact, and no other text.
+    const again = await visit(t, [{ reason: "quota" }], undefined, HEADED);
+    await start(again);
+    assert.deepEqual([shown(again), contact(again)], [["closed", "quota"], CONTACT], phase);
   }
 });
 
