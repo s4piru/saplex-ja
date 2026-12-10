@@ -1,78 +1,84 @@
 # M7-D2 Head data
 
-Records that teach the mouth when to delegate and how to read the head's script (`docs/spec/03-data-pipeline.md`,
-"Head records" and "Head data"; decisions 0110 and 0114). Sets are on the data volume, `head/<set>/shards/`
-(`/data/head/<set>` in a job). No human listened: the clips pass the gates of every reply (issue #51).
+Records that teach the mouth when to delegate and how to read the head's script (spec 03, "Head data"; decisions
+0110, 0114, 0127). Sets: data volume, `head/<set>/shards/` and `records.json`. No human listened (issue #51).
 
-## Sets
+## Sets (rebuilt for issue #172)
 
-| Set | Records | Hours | self | read | early | cut | none | Scripts whole / cut | Scripts with a number / time / name / none of them | Of 3 tokens at most |
-|---|---|---|---|---|---|---|---|---|---|---|
-| pilot, all delegated `20261210T000106Z` | 218 | 1.98 | 17 | 239 | 44 | 16 | 42 | 293 / 17 | | 0 |
-| pilot, labelled `20261210T000106Z-20261210T005831Z` | 214 | 1.85 | 55 | 183 | 41 | 14 | 41 | 234 / 13 | | 0 |
-| full, all delegated `20261210T005707Z` | 1,350 | 11.16 | 112 | 1,375 | 197 | 137 | 265 | 1,658 / 82 | 136 / 37 / 158 / 1,415 | 46 |
-| full, labelled `20261210T005707Z-20261210T041117Z` | 1,350 | 11.08 | 351 | 1,136 | 197 | 137 | 265 | 1,419 / 82 | 136 / 37 / 158 / 1,176 | 42 |
-| facts `20261210T025454Z` | 806 | 4.34 | 0 | 806 | 0 | 0 | 0 | 806 / 0 | 502 / 294 / 183 / 0 | 9 |
+D3 reads each set once, the labelled copies (the 4b mouth `M4-03/20261208T103018Z`, `--alone 1.0`) or the all
+delegated ones. Turns: read / cut / early / none / the mouth's own (`self`); a fact turn is a turn of the pool recall.
 
-The columns `self` to `none` count the agent's turns by `head` of their event; a script counts once for each
-thing it has. The pilot sets have the old filler (no comma): D3's final run reads the full set, labelled again
-with C2's 4b, and the facts. Labelled full set: self 17%, read 54%, early 9%, cut 7%, none 13%, so **83.2% of the agent's turns are
-delegated** (1,735 of 2,086); 87.9% with the fact set read once beside it. The fact turns are then 32% of the
-delegated turns: for under a quarter, D3 names the full set twice (19%) or reads three of the six fact shards (20%).
+| Set: write run (speech run), labelled copy | Records | Hours | Turns, all delegated (labelled) | Real: records; delegated |
+|---|---|---|---|---|
+| full `20261210T071258Z` (`075637Z`), `-20261210T105607Z` | 1,362 | 10.24 | 1,394 (1,161) / 137 / 201 / 243 / 85 (318) | 311; 454 of 1,975 (453 of 1,742) |
+| real `20261210T081138Z` (`081816Z`), `-20261210T091204Z` | 117 | 0.70 | 128 (125) / 16 / 17 / 31 / 0 (3) | all |
+| real 2 `20261210T110137Z` (`114032Z`), `-20261210T115805Z` | 94 | 0.59 | 105 / 18 / 14 / 21 / 0 (0) | all |
+| recall `20261210T101510Z` (`102807Z`) | 187 | 1.09 | 319 fact turns read | none |
+| recall 2 (users run `20261210T110739Z`) | waiting for GPU (C1 first): 500 lines spoken | | | none |
 
-## Runs (task `M7-D2` on the volume of the runs; list price of the container)
+Real voices, labelled sets and recall read once: records 522 of 1,760 (0.30); turns 804 of 2,729 (0.29): delegated
+800 of 2,089 (0.38), own 4 of 321, fact 0 of 319. The real sets are the user-side folders of 3b to 4b (`--folders`,
+`--after` the runs before). Fact turns: 319 of 2,408 delegated turns (0.13; recall 2 is to bring them to about 1/5);
+questions answered, by type: number 74, time 24, name 34 (55 records end after the statement: the question's reading
+failed the gates). Scripts of 3 tokens or fewer, of those read: full 19 of 1,732 (16 behind a stop, fragments, 0.9%;
+3 whole), real sets 0 of 298, recall 0 of 319 (median 14 tokens); the served head gave none behind a pause (0 of
+29), 3 whole of 16 without. One shard of each set: one delegate on the first word piece of each delegated turn, none
+behind a carried-over cut, every filler ends on its comma with a pause behind, no reading ahead of its script, no
+script over 40 tokens. Records of `left_out.json` (d3b-000073 to -076): 0 in the stored sets and in the rebuild.
 
-| Run | Job | GPU | Result | Seconds | USD |
+## The head of `write` against the served head (decision 0127)
+
+`write` hears at the served head's pace (`head_data.Served`). Check (`served`, run `20261210T063653Z`; twice in one
+process: 45 of 45 the same): the dev fact items that `M7-D1/20261210T052200Z` held on the served engine, at the
+measure's frame and at every start of writing the mouth's own delegation may set, the 1st to 3rd quiet frame (scratch
+run `20261210T070118Z`, 15 of the 29 items with a pause tried at every start):
+
+| Items | Same at the measure's frame | Same at some start | Differ at every start |
+|---|---|---|---|
+| 16 without a pause | 7 | 12 | 4: facts-dev-003, -009, facts-common-voice-dev-003, -009 |
+| 29 with a pause | 8 | 8 of the 15 | 7 of the 15: facts-dev-008, -030, -031, -034, -037, -038, -051 |
+
+The stored rows do not keep where the served mouth delegated by itself; that frame changes a script with no pause
+too. Behind a pause the served head wrote 4 to 10 tokens; `hear` keeps 4 to 18 (median 10), the old rule 1 to 3.
+
+## The mouth's SE (the owner's word of 2026-12-10)
+
+A delegated turn: SE, DELEGATE as the first word piece, the filler (ends on its comma, a pause behind), the reading;
+the mouth's own: SE, the source's answer; `early`: SE 2 to 4 frames before the user's last loud frame (`head.plan`).
+Before, a source record kept the SE of its user-side dialogue (`timeline.compose`), the facts drew 2 + crc32 % 5.
+Now `head_data.parts` draws every offset with `timeline.se_offset`, the function and keys of the composed dialogues
+(`configs/data/timeline.toml` `[se_offset]`: clear [0, 2, 6], trailing [3, 6, 12]), SE = last loud frame + max(1,
+offset). Frames from the user's last loud frame to SE, one shard: median (range) turns.
+
+| Set | read | cut | none | early | self |
 |---|---|---|---|---|---|
-| `20261210T000106Z` | write, pilot (two starts) | H200 | 270 records planned, 817 scripts, 359 of 409 readings kept | 879 + 660 | 2.6 |
-| `20261210T003040Z` | speak, then build (twice), pilot | L4 | 345 of 363 lines pass their gates | 986 + 677 | 0.49 |
-| `20261210T005831Z`, `20261210T012250Z` | label, pilot: the 4b mouth `M4-03/20261208T103018Z`, D3's provisional LoRA | H200 | 238 turns `read` each | 187 + 196 | 0.65 |
-| `20261210T005707Z` | write, full (seed 1) | H200 | 1,800 records planned of 45 folders (plain 720, processed 880, real 200), 5,291 scripts, 2,397 of 2,674 readings kept | 4,782 | 8.15 |
-| `20261210T021737Z` | speak, full | L4 | 2,244 of 2,401 lines pass | 4,504 | 1.32 |
-| `20261210T005707Z` | build, full: all delegated, then labelled | L4 | 1,350 records each (391 have no usable reading for their first delegated turn, 59 are refused); 239 turns made the mouth's own | 2,192 + 2,094 | 1.25 |
-| `20261210T041117Z` | label, full, the 4b mouth | H200 | 1,370 turns `read`, 296 below 1.0 nat alone | 395 | 0.67 |
-| `20261210T024722Z`, `20261210T025454Z` | write, facts (20, then 1,100 planned of `M7-B4/20261209T083652Z/train-000` and `-001`) | H200 | 902 of 1,100 readings kept | 281 + 2,120 | 4.09 |
-| `20261210T033058Z` | speak, then build, facts | L4 | 810 of 906 lines pass; 806 records | 1,760 + 1,087 | 0.84 |
+| before: full, labelled (facts) | 3 (1-7) 85 (4 (2-6) 134) | | 3 (1-6) 19 | -4 (-74..-2) 20 | 3 (1-6) 37 |
+| full, labelled | 3 (1-5) 73 | | 2 (1-4) 21 | -4 (-74..-2) 20 | 3 (1-5) 50 |
+| real / real 2, labelled | 2 (1-6) 125 / 3 (1-5) 105 | 2 (1-4) 16 / 3 (1-6) 18 | 3 (2-5) 31 / 2 (1-5) 21 | -3 / -2 | 4 (2-5) 3 |
+| recall | 3 (1-6) 219 | | | | |
 
-Billed to the task: $20.57 of $30 (`modal billing report`, 2026-12-10).
+No user turn is trailing: a real turn takes its kind from its source (`user_turn.kind`, set by the user-side
+builder; no rule here), and C1's rule (a continuing particle) is not on main. When C1 decides, the build alone runs
+again, under a new name (`build.json` refuses another table): `SAPLEX_TASK=M7-D2 modal run --detach
+scripts/head_data.py::build --run <write run> --audio <speech run> [--labels <label run> --alone 1.0] --tag c1`
+for each set above. Should C1's rule write new user-side folders instead, `write --folders` of those comes first.
+
+## Runs (task `M7-D2`, billed $43.36 on 2026-12-10, $20.57 before this rebuild; list prices)
+
+| Jobs | Runs (`20261210T…`) | Cost |
+|---|---|---|
+| `write` (H200): 1,794, 157, 150, 294 planned; `served` and scratch checks | `071258Z`, `081138Z`, `110137Z`, `101510Z`; `063653Z`, `065534Z`, `070118Z` | $4.36, 0.59, 0.58, 1.10; 0.29 |
+| `users` (L4): 359 of 460 records (number 189, time 84, name 86); a 2nd run | `063657Z`, `110739Z` | $1.49 the last start |
+| `speak` (L4): 2,089 of 2,211, 223 of 228, 228 of 247, 387 of 477 lines pass | `075637Z`, `081816Z`, `114032Z`, `102807Z` | |
+| `label` (H200): 1,390, 128, 105 turns read; `build` (L4) | `105607Z`, `091204Z`, `115805Z` | $0.64, 0.29, 0.29; full 0.69 + 0.61 |
 
 ## What the numbers decide
 
-- **Labels** (decision 0114). With the script as positions the 4b mouth's loss on the reading is higher on 232 of
-  238 pilot turns (1,297 of 1,370 in the full set): it has never read a position, so the plan's rule cannot be
-  asked of it. Deciles of its loss without the script, full set: 0.68, 0.97, 1.15, 1.35, 1.55, 1.79, 2.08, 2.47, 3.12.
-- **The plan's rule on a mouth that reads** (one check): the pilot set labelled with D3's provisional LoRA
-  `M7-D3/20261210T010654Z`, trained on these same records, so the help is overstated. The script lowers its loss
-  on 235 of 238 turns (median 0.32 with, 1.61 without). Turns that each rule makes the mouth's own:
-
-  | Margin of the plan's rule (nats) | Plan's rule | Decision 0114 | Both |
-  |---|---|---|---|
-  | 0.3 / 0.5 / 1.0 | 15 / 29 / 101 | 41 | 12 / 25 / 39 |
-
-  Decision 0114 is counted here on the 4b mouth's losses (run `20261210T005831Z`: 41 turns under 1.0 nat, of which
-  the build made 38 the mouth's own); on the LoRA's own losses it is 46, and Both 12 / 26 / 46.
-- **Rerun the labels** on another mouth (C2's 4b; a pack with `ear.*` keys hears through the streaming ear):
-  `SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::label --data 20261210T005707Z --pack <task>/<run>`,
-  then `...::build --run 20261210T005707Z --audio 20261210T021737Z --labels <label run> --alone 1.0`.
-- **Issue #171** is no defect of prefill: over 38 turns the scripts with and without it are the same on 38 of 38,
-  at either speed of the head; between the speeds 6 of 38 are, because a stopped script stays as the turn before.
-- **A stopped script makes the next ones fragments (the head, not the data).** From the full build on, a script
-  that the user goes on behind keeps what the served head has written by then (1 to 3 tokens behind a pause of
-  0.7 to 1 s). In the pilot, where it stayed whole, 0 of 409 scripts that are read have 3 tokens or fewer; in the
-  full write 118 of 2,674 (100 of the 1,258 whose turn has such a pause): one kana, a bare numeral, as D3 saw.
-- **D3's findings** (decision 0115). (1) Short scripts are in the full sets, as the head writes them; M7-B4's
-  train questions ask to repeat facts and give few more (19 of 1,100), so the pool `fact` takes every plain
-  utterance whose script has a number or a name. (2) The filler was joined to the reading by a pause alone; a
-  reply closes such a phrase with `、` (136 readings start with はい、). Every filler now ends with the comma,
-  and behind another filler, in a quarter of those turns (19% of all), そうですね follows (3 or 6 word pieces).
-  (3) See the table. A delegated turn has at most one delegate, with its first word piece (D3's two rules).
-- **The three stored sets are to be built again** (review of PR #248; not counted in the shards). (a) A turn
-  behind a cut script has a delegate, though the delegation went over to it and the runtime allows none there
-  (`Mask.asks`): 82 turns in each full set, in 78 to 82 records; none in the fact set. (b) A second filler stands
-  right behind the comma of the first, with no pause, 9 to 19 frames before its sound: 19% of the delegated
-  turns, about 370 and 325 turns of the full sets (spread over their 1,350 records) and about 151 records of the
-  fact set. The code now leaves that delegate out and puts the second filler behind a pause, three frames before
-  its sound. Build step only (plan, clips and labels stay; the labels choose the same 296 turns): remove
-  `head/<set>/shards` first, since a build refuses parts that have no `build.json`.
-- **For a later build:** turns in which the user asks for one fact stated earlier (new user speech); fillers of
-  other lengths; a delegate in a pause that ends a turn; a reading of more than two sentences (120 fact scripts).
+- **Labels by another mouth** (C2's 4b): `label --data <all-delegated set> --pack <task>/<run>`, then `build --run
+  <write run> --audio <speech run> --labels <label run> --alone 1.0`, for the full, real and real 2 sets.
+- **J-CHAT's real dialogues** come in by naming their folder, no code change: `write --folders <folder>` (a path is of
+  the pool real; `left_out.json` holds), then `speak`, `build`, `label`, `build --labels`: one more set.
+- **May be deleted** (not deleted): data volume `head/20261210T000106Z`, `head/20261210T000106Z-20261210T005831Z`,
+  `head/20261210T005707Z`, `head/20261210T005707Z-20261210T041117Z`, `head/20261210T025454Z`; runs volume
+  `M7-D2/20261210T` + `000106Z`, `003040Z`, `005703Z`, `005707Z`, `005831Z`, `012250Z`, `021737Z`, `024722Z`,
+  `025454Z`, `033058Z`, `041117Z` (the old sets), `064837Z`, `065534Z`, `070118Z` (scratch).

@@ -203,7 +203,7 @@ def compose(parts, quiet, plan, scripts, rng, spec):
 
     `parts[k]` is the user's turn of the exchange `k`, cut from a source record at its frames: `user` (its
     frames [n, SAMPLES], the first and the last one loud), `tail` (the quiet frames behind it that the head
-    hears with it), `kind`, `offset` (the frames from its last loud frame to the SE of the source) and, for a
+    hears with it), `kind`, `offset` (the frames from its last loud frame to the mouth's SE, as drawn) and, for a
     turn that the mouth answers itself, `rows` (the `(frame from the SE, label, fed)` of the source's turn) and
     `pcm` (the agent's channel from the frame of that SE on).
     `quiet(count)` gives frames of the source in which nobody speaks, for everything between the turns.
