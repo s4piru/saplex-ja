@@ -1,0 +1,5 @@
+[
+ {"set": "e11-common-voice-dev", "how": {"nudge": 0, "silence_temperature": 0.8}, "count": 40},
+ {"set": "facts-common-voice-dev", "how": {"nudge": 0, "silence_temperature": 0.8}},
+ {"set": "facts-dev-voices", "how": {"nudge": 0, "silence_temperature": 0.8}}
+]

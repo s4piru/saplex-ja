@@ -1,0 +1,7 @@
+[
+ {"mode": "E1", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 100},
+ {"set": "e1-jchat-dev", "how": {"nudge": 0, "silence_temperature": 1.0}},
+ {"set": "e11-dev-voices", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40},
+ {"mode": "E4", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 60},
+ {"set": "e11-common-voice-dev", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40}
+]

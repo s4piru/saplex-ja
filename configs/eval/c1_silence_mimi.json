@@ -1,0 +1,5 @@
+[
+ {"mode": "E1", "how": {"nudge": 0}, "count": 100},
+ {"set": "e1-jchat-dev", "how": {"nudge": 0}},
+ {"set": "e1-jchat-dev", "how": {}}
+]
