@@ -1,18 +1,18 @@
-# M7-A9 Real conversations (phase 1: fetch, converter, plumbing test)
+# M7-A9 Real conversations (reader, pilot, conversion)
 
-**Status.** Access to `basis-ai/basis-conversations-1500` is not granted yet: the Hugging Face API answers
-"your request ... is awaiting a review from the repo authors" (403 on every file, 2026-12-09, three tries).
-The owner accepted the license; the authors have not approved the request. Nothing of the data was read, so
-the layout below is from the file listing (metadata only) and the label format and the pilot on two real
-conversations are open.
+**Status.** Access granted; `ja/` is on the private volume (`/data/basis/`, 220 files, `index.json`). Held out:
+pieces 0, 20, 26, 31, 32, 40 and the persons bs-01, -20, -25, -26, -33, -39, -47, -50, -52, -56, -58, -59, -61
+(`configs/eval/heldout.json`). Decision 0141: the records feed a second 4b only.
 
-## Layout (from the listing; no content)
+## Layout (counted on the volume; no content)
 | Item | Value |
 |---|---|
-| Repository | `ja/` has 218 files, 6.76 GB: `ja/metadata.jsonl` (195 KB), `ja/segments.jsonl` (43.6 MB), `ja/audio/<conversation>/<file>.flac` |
-| Conversations | 66 pieces in 51 folders under `ja/audio/` (10 folders with 2 to 4 pieces); 216 FLAC tracks named `<stem>.spk_<key>.flac`, one per person and piece (the files of a folder with one stem); 62 persons, 26 in several folders |
-| Root documents | `ANNOTATIONS.md` (6 KB) and `FIELDS.md` (9 KB) define the labels; `explore` prints them and the type of every field of the two `.jsonl` files, no strings that could be an id, a speaker or a text |
-| Other languages | 13,500 more files (es, ar, hi, en, ...): never downloaded |
+| Tracks, pieces, persons | 216 FLAC tracks `<stem>.spk_<key>.flac`, 66 pieces (`_c<k>`: groups of one range), 62 persons; 42.7 h, 40.7 h in training pieces |
+| `ja/segments.jsonl` | one row per piece: `tracks` (speaker to path, all 216 in the index) and `transcript` rows (speaker, start, end, text, words with times): automatic recognition on each person's own track, one clock for every track of a piece |
+| Labels | none: 0 machine labels, 0 human judgments in the 66 pieces; turns are the rows' times (`read`) |
+| Training pieces | 60; 52 with two usable speakers (30 s or more, not held), 23 of them with exactly two; 4,020 stretches, 30.0 h of records with both agent choices |
+| Echo (`echo`, 0.3 s) | 6 of 408 ordered training pairs over 5% (pieces 3, 17, 21, 36): their pairs are left out |
+| Long agent turn over a stretch's edge | 805 stretches at the end, 308 at the start (most at the 60 s cut): refused |
 
 ## Built
 | Part | Where | Tests |
@@ -20,7 +20,8 @@ conversations are open.
 | `index`: the 6 folders that share a person with the fewest others are held out (6 pieces, 13 persons; 55 of 60 training pieces keep two persons not held out); `refuse` raises in `conversation()`, held persons are never agent or user (0097) | `saplex.datagen.basis` | `tests/datagen/test_basis.py` |
 | Turns, two-party stretches, `lay` (stream of a stretch: SE/SS/pauses from `build_stream`, backchannels, barge-in cut by `barge_in.cut`, weights) | same | same, grammar checker passes |
 | `asked`, `place` (aligner and `token_onsets`), `convert` (records of the schema, `check_record`) with the models as functions | `saplex.cloud.basis` | `tests/cloud/test_basis_convert.py` |
-| Fetch, explore, four jobs (clips CPU, hear H200, place L4, build L4), shard on `/data/basis/records/<run>/` | `scripts/basis.py` (app `saplex-basis`) | not run on the dataset |
+| Fetch (writable cache), explore, turns (CPU), four jobs (clips CPU, hear H200, place L4, build L4, the longest clips first), shard on `/data/basis/records/<run>/` | `scripts/basis.py` (app `saplex-basis`) | pilot below |
+| Reader `read` (turns files, no text), `echo`, `echoed`; `pairs` leaves echoed pairs out; `convert` refuses a record that would lose a long agent turn | `saplex.datagen.basis`, `saplex.cloud.basis` | both test files |
 | Rights row `basis-conversations-1500-ja` with new field `talker: false`; `prepare` refuses it | `configs/rights.jsonl`, `saplex.datagen.rights`, `scripts/train_talker.py::talker_records` | `tests/train/test_talker_train.py` |
 
 Weight rule: 1 up to 8 tokens, 8 / tokens above, floor 0.1; in the event of every agent turn.
@@ -49,7 +50,4 @@ agent audio about 18 h (65,000 s) heard at 14 s per s is 1.3 h of H200, so $9 fo
 aligner and Mimi on L4, one load of the thinker $0.2: about $12 to $20.
 
 ## Open
-1. Access (the owner or the authors). Then: `fetch`, `explore`, a function that turns `segments.jsonl` into
-   `/data/basis/turns/<number>.json` (the contract of `scripts/basis.py`), the pilot on conversations 0 and 1.
-2. The pilot table (stretches used and skipped, agent turns, backchannels per second, overlaps, share placed,
-   seconds in records per hour of source, cost per hour) and the full estimate wait for it.
+1. The pilot on piece 1 (two speakers) and piece 46 (three), then the gate (decision 0141) and the full conversion.

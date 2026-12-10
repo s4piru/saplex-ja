@@ -687,8 +687,8 @@ configs/data/user_side_mix.json:<stage>` of the trainer names the folders of a s
 ## Real conversations (plan v2, A9)
 
 `saplex.datagen.basis` and `saplex.cloud.basis` (`scripts/basis.py`, app `saplex-basis`) make records from the
-Japanese part of Basis Conversations 1500: one track for each speaker, 48 kHz, with labelled turns. The audio stays
-on the private data volume under `/data/basis/`. A conversation is one piece of a folder: the files
+Japanese part of Basis Conversations 1500: one track for each speaker, 48 kHz. The audio stays on the private data
+volume under `/data/basis/`. A conversation is one piece of a folder: the files
 `<stem>.spk_<key>.flac` of a folder that share a stem, one timeline with one file per person (66 pieces in 51 folders,
 10 folders with several). `saplex.datagen.basis.index` gives each piece an opaque number and each person (key) one
 speaker number in every piece (62), labelled `bs-NN`. Hold-out is by person: the pieces of the 6 folders that share
@@ -697,6 +697,16 @@ a person with the fewest other folders are held out and raise at the builder (`r
 as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be equally long within a frame
 (`saplex.cloud.basis.seconds`), or the conversion raises.
 
+- **Turns.** The Japanese part has no labels (no machine labels, no human judgments). The turns are the times of the
+  rows of `ja/segments.jsonl`, automatic recognition on each person's own track, in seconds from the start of the
+  piece's files on one clock for every track. `scripts/basis.py::turns` (`saplex.datagen.basis.read`, CPU) writes
+  `/data/basis/turns/<number>.json` for every piece: `{"segments": [[speaker, start_s, end_s], ...], "echo":
+  [[speaker, other, share], ...]}`, speaker numbers of the index and times only, never text; rows of one speaker
+  that overlap or lie closer than 0.6 s become one turn (`turns`).
+- **Echo.** `echo` is the share of a speaker's rows of which at least half of the words are words of the other
+  speaker said within 0.3 s: the other voice heard on this track. Two speakers of whom one hears the other on more
+  than 5% of its rows (`echoed`) are never agent and user of one record; the text is compared in the Modal function
+  and never stored or printed.
 - **Stretches.** For every ordered pair (agent, user) of speakers with at least 30 s of speech, a stretch is a run
   of turns of these two only (a turn of a third speaker, a 1.5 s overlap of two long turns, or 3 s of silence ends
   it), 10 to 60 s long, with 1 s of room on both sides. Two speakers give records for both choices of the agent.
@@ -706,6 +716,9 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
   `token_onsets` and `build_stream` make the turn, as for every record. A turn whose transcript is empty, has a
   character that the scripts do not allow, or whose alignment confidence is below 0.9 is not placed: a long one (over
   `BACK_S` = 1.2 s) ends the stretch there, a short one is left out of the stream and the agent channel.
+- **No unanswered turn.** A record in which a long agent turn (over 1.2 s) would not sound in full is refused:
+  `lay` dropped it (its SE would fall before the stretch or the previous turn's SS, or its stream past the end), or
+  it crosses the edge of the stretch. Such a record would teach the agent to leave a turn unanswered.
 - **Backchannels, overlaps.** A turn of at most two tokens and 1.2 s is an `agent_backchannel` event, the user's short
   sounds over the agent are `user_aizuchi`. When a long user turn starts in the middle of a long agent turn, the agent
   yields at the next group of its tokens that sounds at least 5 frames after the user's start, within 1.5 s, using

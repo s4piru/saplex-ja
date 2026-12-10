@@ -12,8 +12,9 @@ versions of transformers), and each leaves its result on the private data volume
 4. `convert`: the stretches again, now without the long turns that were lost, laid out
    (`saplex.datagen.basis.lay`), encoded and checked by the grammar checker.
 
-A long turn that cannot be placed ends the stretch around it; a short one (a backchannel) is dropped alone.
-Speakers get labels that say nothing about the dataset.
+A long turn that cannot be placed ends the stretch around it; a short one (a backchannel) is dropped alone. A
+record in which a long turn would not sound in full is refused. Speakers get labels that say nothing about the
+dataset.
 """
 
 from collections import Counter
@@ -53,11 +54,17 @@ def speakers(by_speaker, banned) -> list[int]:
     ]
 
 
-def asked(by_speaker, total, banned) -> list[tuple[int, tuple[float, float]]]:
+def pairs(by_speaker, banned, apart) -> list[tuple[int, int]]:
+    """The ordered pairs (agent, user) of `speakers`, without the two speakers of a pair of `apart`
+    (`saplex.datagen.basis.echoed`: one track holds the other voice)."""
+    found = speakers(by_speaker, banned)
+    return [(a, u) for a in found for u in found if a != u and frozenset((a, u)) not in apart]
+
+
+def asked(by_speaker, total, banned, apart) -> list[tuple[int, tuple[float, float]]]:
     """`(speaker, turn)` of every agent turn inside a stretch of some ordered pair: the clips of steps 2 and 3."""
-    pairs = [(a, u) for a in speakers(by_speaker, banned) for u in speakers(by_speaker, banned) if a != u]
     found = set()
-    for agent, user in pairs:
+    for agent, user in pairs(by_speaker, banned, apart):
         for f0, f1 in basis.windows(by_speaker, agent, user, total)[0]:
             found |= {(agent, turn) for turn in by_speaker[agent] if f0 * FRAME <= turn[0] and turn[1] <= f1 * FRAME}
     return sorted(found)
@@ -90,69 +97,75 @@ def place(spell, words, tok_ids, clips, spec, tokens) -> list[dict | str]:
 
 
 def convert(
-    number, tracks, by_speaker, heard, codes, pack, spec, tokens, gen, banned, seed=0
+    number, tracks, by_speaker, heard, codes, pack, spec, tokens, gen, banned, apart, seed=0
 ) -> tuple[list[dict], dict]:
     """The records of the conversation `number` and what became of its time and its turns. `tracks` maps a speaker
     to its track (float32, 24 kHz, as long as the conversation), `by_speaker` to its turns (`basis.turns`),
     `heard` a `(speaker, turn)` of `asked` to what `place` returned, `codes(user, agent)` gives the Mimi codes of
     two channels, `pack(user, agent)` the bytes of the record's `audio.flac` (the user's audio is always kept),
     `tokens` are as for `place`, and `gen` goes to the meta of every record. The speakers `banned` (held out) are
-    never the agent or the user."""
+    never the agent or the user, the pairs `apart` (`pairs`) never the two of one record. A record in which a long
+    agent turn (over `BACK_S`) would not sound in full, as `lay` dropped it or it crosses the stretch's edge, is
+    refused: it would teach the agent to leave a turn unanswered."""
     total, stats = seconds(tracks), Counter()
     stats["speakers held out"] = len(banned.intersection(tracks))
     stats["agent turns heard"] = len(heard)
     for one in heard.values():
         stats["turns placed" if isinstance(one, dict) else f"turns lost: {one}"] += 1
     records = []
-    for agent in speakers(by_speaker, banned):
+    for agent, user in pairs(by_speaker, banned, apart):
         lost = [
             t for t in by_speaker[agent] if t[1] - t[0] > basis.BACK_S and not isinstance(heard.get((agent, t)), dict)
         ]
-        for user in (who for who in speakers(by_speaker, banned) if who != agent):
-            frames, used = basis.windows(by_speaker, agent, user, total, cuts=lost)
-            stats.update({f"seconds: {why}": seconds for why, seconds in used.items()})
-            for at, (f0, f1) in enumerate(frames):
-                spoken = []
-                for turn in by_speaker[agent]:
-                    one = heard.get((agent, turn))
-                    if isinstance(one, dict) and f0 * FRAME <= turn[0] and turn[1] <= f1 * FRAME:
-                        first, last = basis.clip_range(turn)
-                        pcm = tracks[agent][first:last]
-                        frame = first // SAMPLES - f0
-                        spoken.append(
-                            {"frame": frame, "pcm": pcm, "stream": one["built"]}
-                            | {k: one[k] for k in ("onsets", "end")}
-                        )
-                said = [
-                    (max(s, f0 * FRAME) - f0 * FRAME, min(e, f1 * FRAME) - f0 * FRAME)
-                    for s, e in by_speaker[user]
-                    if s < f1 * FRAME and e > f0 * FRAME
-                ]
-                lay = basis.lay(f1 - f0, tracks[user][f0 * SAMPLES : f1 * SAMPLES], spoken, said, spec)
-                stats["turns dropped: too close"] += len(lay["dropped"])
-                user_codes, agent_codes = codes(lay["user"], lay["agent"])
-                meta = DialogueMeta(
-                    id=f"bs-{number:03d}-{agent:02d}-{user:02d}-{at:03d}",
-                    split="train",
-                    stage=list(STAGE),
-                    seed=seed,
-                    frames=f1 - f0,
-                    persona="persona_ja",
-                    agent_voice=label(agent),
-                    user_voice=label(user),
-                    noise_dbfs=0.0,
-                    events=lay["events"],
-                    heard_tokens=lay["heard"],
-                    gen=gen,
-                    rights_id=basis.RIGHTS,
-                )
-                one = {"meta": meta, "user_codes": user_codes, "agent_codes": agent_codes}
-                one |= {"audio": pack(lay["user"], lay["agent"])}
-                one |= {k: lay[k] for k in ("fed", "label", "cls")}
-                if problems := check_record(one, spec, tokens):
-                    stats["records refused: " + problems[0][:20]] += 1
-                    continue
-                records.append(one)
-                stats.update(f"events: {event['type']}" for event in lay["events"])
-                stats["seconds in records"] += (f1 - f0) * FRAME
+        frames, used = basis.windows(by_speaker, agent, user, total, cuts=lost)
+        stats.update({f"seconds: {why}": seconds for why, seconds in used.items()})
+        for at, (f0, f1) in enumerate(frames):
+            spoken, longs, edge = [], set(), False
+            for turn in by_speaker[agent]:
+                one, long = heard.get((agent, turn)), turn[1] - turn[0] > basis.BACK_S
+                if isinstance(one, dict) and f0 * FRAME <= turn[0] and turn[1] <= f1 * FRAME:
+                    first, last = basis.clip_range(turn)
+                    pcm = tracks[agent][first:last]
+                    frame = first // SAMPLES - f0
+                    spoken.append(
+                        {"frame": frame, "pcm": pcm, "stream": one["built"]} | {k: one[k] for k in ("onsets", "end")}
+                    )
+                    longs |= {frame} if long else set()
+                else:
+                    edge |= long and basis.meets(turn, (f0 * FRAME, f1 * FRAME)) > 0
+            said = [
+                (max(s, f0 * FRAME) - f0 * FRAME, min(e, f1 * FRAME) - f0 * FRAME)
+                for s, e in by_speaker[user]
+                if s < f1 * FRAME and e > f0 * FRAME
+            ]
+            lay = basis.lay(f1 - f0, tracks[user][f0 * SAMPLES : f1 * SAMPLES], spoken, said, spec)
+            stats["turns dropped: too close"] += len(lay["dropped"])
+            if edge or longs.intersection(lay["dropped"]):
+                stats["records refused: long turn " + ("at an edge" if edge else "dropped")] += 1
+                continue
+            user_codes, agent_codes = codes(lay["user"], lay["agent"])
+            meta = DialogueMeta(
+                id=f"bs-{number:03d}-{agent:02d}-{user:02d}-{at:03d}",
+                split="train",
+                stage=list(STAGE),
+                seed=seed,
+                frames=f1 - f0,
+                persona="persona_ja",
+                agent_voice=label(agent),
+                user_voice=label(user),
+                noise_dbfs=0.0,
+                events=lay["events"],
+                heard_tokens=lay["heard"],
+                gen=gen,
+                rights_id=basis.RIGHTS,
+            )
+            one = {"meta": meta, "user_codes": user_codes, "agent_codes": agent_codes}
+            one |= {"audio": pack(lay["user"], lay["agent"])}
+            one |= {k: lay[k] for k in ("fed", "label", "cls")}
+            if problems := check_record(one, spec, tokens):
+                stats["records refused: " + problems[0][:20]] += 1
+                continue
+            records.append(one)
+            stats.update(f"events: {event['type']}" for event in lay["events"])
+            stats["seconds in records"] += (f1 - f0) * FRAME
     return records, dict(stats)

@@ -156,3 +156,89 @@ def test_the_events_of_a_stretch_are_those_of_the_schema():
     one = basis.lay(300, user, [spoken(20, STREAM, 3.0, 2.8)], [(2.3, 8.0)], SPEC)
     args = ("bs-001-000", "train", ["4a"], 1, 300, "persona_ja", "bs-001a", "bs-001b", -60.0)
     assert DialogueMeta(*args, one["events"], one["heard"], {}, basis.RIGHTS).events == one["events"]
+
+
+def row(key, start, end, words, text="x"):
+    return {"speaker": key, "start": start, "end": end, "text": text, "words": words}
+
+
+def said(*timed):
+    return [{"word": word, "start": start, "end": start + 0.2} for word, start in timed]
+
+
+# Made-up pieces for the reader: g0/y_0_300 with two speakers, whose rows overlap and one has no length, and the
+# two groups of g1, _c1 with three speakers and _c2 with two, that share the person pc.
+PIECES = {("g0", "y_0_300"): ("pa", "pb"), ("g1", "y_0_500_c1"): ("pa", "pc", "pd"), ("g1", "y_0_500_c2"): ("pc", "pe")}
+SEGMENTS = [
+    {
+        "tracks": {"pa": name("g0", "y_0_300", "pa"), "pb": name("g0", "y_0_300", "pb")},
+        "transcript": [
+            row("pb", 5.0, 7.0, said(("はい", 5.0))),
+            row("pa", 1.0, 3.0, said(("今日", 1.0), ("は", 1.4))),
+            row("pa", 2.5, 4.0, said(("晴れ", 2.6))),
+            row("pa", 6.0, 6.0, []),
+        ],
+    },
+    {
+        "tracks": {k: name("g1", "y_0_500_c1", k) for k in PIECES["g1", "y_0_500_c1"]},
+        "transcript": [
+            row("pd", 0.5, 1.0, said(("うん", 0.5))),
+            row("pa", 2.0, 3.0, said(("そう", 2.0))),
+            row("pc", 4.0, 5.0, []),
+        ],
+    },
+    {"tracks": {k: name("g1", "y_0_500_c2", k) for k in PIECES["g1", "y_0_500_c2"]}, "transcript": []},
+]
+READ = basis.index([name(*piece, key) for piece, keys in PIECES.items() for key in keys])
+
+
+def numbers(folder, stem):
+    """The number of the made-up piece and the speaker numbers of its keys."""
+    for number, entry in READ["conversations"].items():
+        tracks = {t.split(".spk_")[1].removesuffix(".flac"): int(w) for w, t in entry["tracks"].items()}
+        if f"/{folder}/{stem}.spk_" in next(iter(entry["tracks"].values())):
+            return int(number), tracks
+
+
+def test_the_reader_keeps_times_and_speaker_numbers_of_every_piece_and_no_text():
+    out = basis.read(SEGMENTS, READ)
+    assert sorted(out) == sorted(map(int, READ["conversations"]))
+    (two, k2), (three, k3), (other, _) = (numbers(*piece) for piece in PIECES)
+    assert out[two]["segments"] == sorted([[k2["pa"], 1.0, 3.0], [k2["pa"], 2.5, 4.0], [k2["pb"], 5.0, 7.0]])
+    rows = [(s, e) for who, s, e in out[two]["segments"] if who == k2["pa"]]
+    assert basis.turns(rows) == [(1.0, 4.0)]  # the rows of one speaker that overlap are one turn
+    assert out[three]["segments"] == sorted([[k3["pd"], 0.5, 1.0], [k3["pa"], 2.0, 3.0], [k3["pc"], 4.0, 5.0]])
+    assert len(out[three]["echo"]) == 6 and out[other] == {"segments": [], "echo": []}
+    assert {tuple(p[:2]) for p in out[two]["echo"]} == {(k2["pa"], k2["pb"]), (k2["pb"], k2["pa"])}
+    plain = json.dumps(out, ensure_ascii=False)
+    assert not [word for word in ("今日", "晴れ", "はい", "g0", "g1", "y_0", "pa", "pb", "pc") if word in plain]
+
+
+def test_the_reader_refuses_a_segment_that_is_not_one_piece_without_naming_it():
+    wrong = [
+        {"tracks": {"pa": name("g0", "y_0_300", "pa"), "pz": name("g9", "y_0_1", "pz")}, "transcript": []},
+        {"tracks": {"pa": name("g0", "y_0_300", "pa")}, "transcript": []},
+        {**SEGMENTS[0], "transcript": [row("pq", 1.0, 2.0, [])]},
+    ]
+    for segments in (
+        [wrong[0], *SEGMENTS[1:]],
+        [wrong[1], *SEGMENTS[1:]],
+        [wrong[2], *SEGMENTS[1:]],
+        [*SEGMENTS, SEGMENTS[0]],
+        SEGMENTS[1:],
+    ):
+        with pytest.raises(ValueError) as error:
+            basis.read(segments, READ)
+        assert not [word for word in ("g0", "g9", "y_0", "pa", "pb", "pq", "pz") if word in str(error.value)]
+
+
+def test_echo_is_the_share_of_rows_that_repeat_the_other_track_at_the_same_time():
+    theirs = [[("今日", 1.0), ("は", 1.3), ("晴れ", 1.6)], [("うん", 9.0)]]
+    mine = [
+        [("今日", 1.1), ("は", 1.4), ("。", 1.5)],  # the other voice on this track: two of two words, 0.1 s later
+        [("今日", 1.0), ("雨", 1.3), ("だ", 1.5), ("ね", 1.7)],  # one word of four
+        [("うん", 9.5)],  # the same word 0.5 s later: a reply, no echo
+        [("、", 3.0)],  # no word
+    ]
+    assert basis.echo(mine, theirs) == 0.25 and basis.echo([], theirs) == 0.0
+    assert basis.echoed([[1, 2, 0.25], [2, 1, 0.05], [3, 1, 0.01]]) == {frozenset((1, 2))}
