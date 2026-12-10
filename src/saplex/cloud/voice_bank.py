@@ -84,9 +84,10 @@ def items(role) -> list[dict]:
     ]
 
 
-def lacking(registry, clips) -> list[str]:
-    """The user voices of `registry` of the split `train` that have no backchannel in the bank `clips`."""
-    have = {file.split("/")[-2] for files in clips["u"].values() for file in files}
+def lacking(registry, clips, key="u") -> list[str]:
+    """The user voices of `registry` of the split `train` that have no clip under `key` in the bank `clips`: no
+    backchannel, or (`stop`) no stop phrase."""
+    have = {file.split("/")[-2] for files in clips.get(key, {}).values() for file in files}
     return [name for name in registry if name[0] == "u" and voices.split(name) == "train" and name not in have]
 
 

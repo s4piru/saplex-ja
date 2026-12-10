@@ -306,11 +306,11 @@ def test_backs_adds_the_clips_that_pass_behind_the_bank_for_train_voices_alone(s
     (tmp_path / "configs").mkdir()
     voices.save(tmp_path / "configs" / "voices.jsonl", list(registry.values()))
     (tmp_path / "configs" / "backchannels.json").write_text(json.dumps(old, ensure_ascii=False), "utf-8")
-    jobs = {}
+    jobs, wrong = {}, ["bc/u001/ub01"]
 
     def both(rows, made, cells, gpu, batch, minutes):
         jobs.update(made=made, cells=cells)
-        clips, found = heard(made, cells, rows, {"u000": 8.0, "u001": 8.0}, {}, wrong=("bc/u001/ub01",))
+        clips, found = heard(made, cells, rows, {"u000": 8.0, "u001": 8.0}, {}, wrong=tuple(wrong))
         run = {"run": "run9", "clips": clips, "gpu": "NVIDIA L4", "seconds": {"job": 100.0}}
         return run, {"rows": found, "seconds": {"job": 20.0}}, 0.001
 
@@ -325,6 +325,27 @@ def test_backs_adds_the_clips_that_pass_behind_the_bank_for_train_voices_alone(s
     assert bank["u"]["はい"] == ["M7-C8/run9/bc/u001/ub00.wav"] and "ほんと" not in bank["u"]
     assert bank["stop"]["待って"] == ["M7-C8/run9/stop/u000/sb01.wav", "M7-C8/run9/stop/u001/sb01.wav"]
     assert capsys.readouterr().out.strip().endswith("of 2 train voices 2 have backchannels and 2 stop phrases.")
+    # Again after a run that lost u001's stop phrases: only a voice without any gets them; the lists stay in order.
+    bank["stop"] = {item: [file for file in files if "/u001/" not in file] for item, files in bank["stop"].items()}
+    (tmp_path / "configs" / "backchannels.json").write_text(json.dumps(bank, ensure_ascii=False), "utf-8")
+    assert voice_bank.lacking(registry, bank, "stop") == ["u001"]
+    script.backs.info.raw_f()
+    assert [(cell["name"], cell["voice"]) for cell in jobs["cells"]] == [("stop", "u001")]
+    assert [who["id"] for who in jobs["made"]] == ["u001"]  # no reference made again for a voice that has all
+    again = json.loads((tmp_path / "configs" / "backchannels.json").read_text(encoding="utf-8"))
+    assert again["stop"]["待って"] == ["M7-C8/run9/stop/u000/sb01.wav", "M7-C8/run9/stop/u001/sb01.wav"]
+    capsys.readouterr()
+    # A run in which no stop phrase passes leaves the bank without them and says so.
+    del again["stop"]
+    (tmp_path / "configs" / "backchannels.json").write_text(json.dumps(again, ensure_ascii=False), "utf-8")
+    wrong.append("stop/")
+    script.backs.info.raw_f()
+    assert "stop" not in json.loads((tmp_path / "configs" / "backchannels.json").read_text(encoding="utf-8"))
+    assert capsys.readouterr().out.strip().endswith("of 2 train voices 2 have backchannels and 0 stop phrases.")
+    wrong.remove("stop/")
+    script.backs.info.raw_f()  # the stop phrases again
+    with pytest.raises(SystemExit, match="nothing to make"):  # and then nothing is left to make
+        script.backs.info.raw_f()
     found = [{"voice": "u001", "cell": "reference", "passes": False}]
     found.append({"voice": "u001", "cell": "bc", "row": "ub00", "passes": True, "file": "bc/u001/ub00.wav"})
     assert voice_bank.add(old, found, "M7-C8/r") == old  # a voice whose reference fails gets nothing
