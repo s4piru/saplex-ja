@@ -248,7 +248,7 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
         return numbers | {"back": 0}
 
     def real(*given):
-        made.update(gen=dict(given[13]), stage=given[15], bank=given[17], draw=given[18])
+        made.update(gen=dict(given[13]), stage=given[15], bank=given[17], draw=given[18], groups=given[0])
         return [], {}, [], {f"d{given[15][0]}-000000": ["question"]}
 
     for name, value in (("ROOT", str(root)), ("RECORDS", str(records)), ("part", part)):
@@ -295,6 +295,13 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     assert found["draw"] == 1
     user_side.real_job.local("newer", "1", 0.0, *given, "old", ("3b",), 0, 2)
     assert sizes == [(3, 6)] * 3 + [(2, 6)]  # a run of `floor`: dialogues of 2 to 6 exchanges
+    # The clips of `floor` (with `end`): a voice's exchanges are one dialogue in the order of its clips, uncut.
+    turns = [{"voice": f"f{n // 4}", "file": f"clips/{n:06d}.wav", "end": "floor"} for n in range(9)]
+    (root / "floor").mkdir()
+    (root / "floor" / "clips.json").write_text(json.dumps(turns), encoding="utf-8")
+    user_side.real_job.local("f", "1", 0.0, {"clips": "floor", "first": 0}, *given[1:8], "", "", ("3b",), 0, 2)
+    assert made["groups"] == [[f"{n:04d}" for n in range(4)], [f"{n:04d}" for n in range(4, 8)]]  # f2: one
+    assert len(sizes) == 4  # `rules.dialogues` (drawn order, drawn cuts) is not asked
 
 
 def jchat_part(tmp_path, monkeypatch):

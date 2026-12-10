@@ -220,6 +220,42 @@ def test_floor_draws_a_dialogue_of_a_voice_with_two_long_diarizer_turns_and_two_
     assert (result["counts"]["cuts eligible"], result["counts"]["turns drawn"]) == (1, 2)
 
 
+def test_floor_takes_each_voice_of_a_dialogue_with_its_own_turns_and_counts_cuts_apart_from_dialogues(
+    jchat_root, monkeypatch
+):
+    import numpy as np
+
+    from saplex.cloud import jchat
+
+    said = [("今日", 0.0, 0.4), ("は", 0.4, 0.6), ("雨", 0.6, 1.0), ("です", 1.0, 1.6), ("そう", 2.0, 2.4)]
+    said += [("です", 2.4, 2.8), ("ね", 2.8, 3.0), ("明日", 3.0, 3.4), ("も", 3.4, 3.6), ("雨", 3.6, 4.0)]
+    said += [("です", 4.0, 4.4), ("うん", 4.8, 5.0), ("週末", 5.5, 6.0), ("も", 6.0, 6.2), ("晴れ", 6.2, 6.7)]
+    said += [("です", 6.7, 7.1), ("よ", 7.1, 7.3), ("次", 7.8, 8.2), ("も", 8.2, 8.4), ("雨", 8.4, 8.8)]
+    said += [("です", 8.8, 9.2), ("よ", 9.2, 9.4), ("はい", 9.7, 9.9)]
+    text = "今日は雨です。そうですね、明日も雨です。うん。週末も晴れですよ。次も雨ですよ。はい。"
+    turns = [(0.0, 1.7, "A"), (1.9, 4.5, "B"), (4.7, 5.1, "A"), (5.4, 7.4, "B"), (7.7, 9.5, "A"), (9.6, 10.0, "B")]
+    words = jchat_root / "words" / "train" / "podcast-00002.json"
+    words.write_text(json.dumps({"aligner": "x", "windows": [[list(one) for one in said], [], []]}), "utf-8")
+    manifest = MANIFEST | {"c1": (turns, [start for _, start, _ in said])}
+    monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings: manifest)
+    monkeypatch.setattr(jchat, "talks", lambda one: ([text, "", "雨。"], ["x/0", "x/0", "x/1"]))
+    audio = np.concatenate([wave(said, 10.0), wave([], 10.0)])
+    monkeypatch.setattr(user_side.augment, "ffmpeg", lambda arguments, given: audio.tobytes())
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", heard_all)
+    result = user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"])
+    made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
+    a, b = (user_side.rules.talker("c1", one) for one in "AB")  # A owns the うん: first
+    assert [(row["voice"], row["text"]) for row in made] == [
+        (a, "今日は雨です。"),
+        (a, "次も雨ですよ。"),
+        (b, "そうですね、明日も雨です。"),
+        (b, "週末も晴れですよ。"),
+    ]
+    counts = result["counts"]
+    assert (counts["cuts eligible"], counts["cuts drawn"]) == (1, 1)  # one dialogue of the corpus
+    assert (counts["dialogues drawn"], counts["dialogues taken"], counts["turns per show"]) == (2, 2, [4])
+
+
 def test_floor_begins_no_part_that_cannot_end_before_the_deadline_and_writes_its_results(jchat_root):
     result = user_side.floor_job.local("new", time.time() + 100, "train", ["podcast-00002"], ["うん"])
     assert result["counts"]["parts left for the time"] == 1 and result["counts"]["turns per show"] == []

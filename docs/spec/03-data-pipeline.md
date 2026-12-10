@@ -377,9 +377,10 @@ corpus's with its punctuation (`excerpt`). Every voice of a dialogue with two tu
 own (`taken`: its first six; a voice with an acknowledgement of its own first; the lead, 2026-12-10), heard again on
 the GPU (`floor_job`) in batches until a show has 300 turns that Qwen3-ASR heard; a voice left with fewer than two heard
 turns is dropped (`FLOOR_SIZES`: such a run makes dialogues of 2 to 6 exchanges, `real --fewest 2`; every other
-source 3 to 6). A part is heard once: `floor` refuses a part named twice, and `--after <run,...>` leaves out the
-parts of the clips of earlier finished runs; a part that might not end before the deadline is not begun (counted),
-so a run always writes its results.
+source 3 to 6; `real` makes a voice of such a run, whose clips have `end`, one dialogue of its turns in time order,
+neither drawn nor cut, `--times` not applying). A part is heard once: `floor` refuses a part named twice, and
+`--after <run,...>` leaves out the parts of the clips of earlier finished runs; a part that might not end before the
+deadline is not begun (counted), so a run always writes its results.
 An acknowledgement (`acknowledgements`: a user item of `configs/backchannels.json` that opens its
 voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s behind, 1.2 s at most, heard as its item)
 of a voice kept goes to the run's `backchannels.json` as that voice's own (decision 0129); with `--split dev` every

@@ -364,7 +364,8 @@ def real_job(
     the set `<run>-<first of stage>` of the stages `stage`; for stage 4a or 4b with the backchannels that
     `backchannels.json` of the run of the clips gives the voices, if it has one (`builds.own`). `draw` numbers the
     composition (`saplex.cloud.records.record`). A dialogue has `fewest` to SIZES[1] exchanges (2 for a run of
-    `floor`, FLOOR_SIZES)."""
+    `floor`, FLOOR_SIZES); of a run of `floor` (its clips have `end`), a voice's usable exchanges are one dialogue in
+    the order of its clips, its turns in time order (`times` does not apply)."""
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / f"attempt-real-{attempt}", runs.commit)
@@ -396,7 +397,11 @@ def real_job(
     backs = root / "backchannels.json"
     bank = json.loads(backs.read_text(encoding="utf-8")) if LATE & set(stage) and backs.exists() else None
     sets = {} if source else {"": ([[number] for number in usable], SINGLE, None)}
-    sets[f"-{stage[0]}"] = (rules.dialogues(by_voice, seed, (fewest, builds.SIZES[1]), times), stage, bank)
+    if all("end" in clips[number] for number in usable):  # `floor`'s clips: a voice is one dialogue, in time order
+        groups = [numbers for numbers in by_voice.values() if len(numbers) >= fewest]
+    else:
+        groups = rules.dialogues(by_voice, seed, (fewest, builds.SIZES[1]), times)
+    sets[f"-{stage[0]}"] = (groups, stage, bank)
     for suffix, (groups, stage, bank) in sets.items():
         folder, done = Path(f"{builds.RECORDS}/{run_id}{suffix}"), []
         for at in range(0, len(groups), builds.PART):  # parts of PART records: a restart skips the finished ones
@@ -1110,7 +1115,8 @@ def floor_cut_job(split: str, name: str, items: list, keep: bool = True) -> dict
     found = [nod for nod in found if (nod[1], nod[2]) not in within]  # an acknowledgement that begins a turn is in it
     owned, room = {nod[5] for nod in found}, DRAWN * rules.SHOW_TURNS
     picked = rules.taken(by_cut, 0, FLOOR_SIZES, owned, room) if split == "train" else []
-    counts.update({"cuts drawn": len(picked), "turns drawn": sum(len(turns) for _, _, turns in picked)})
+    counts.update({"cuts drawn": len({cut for cut, _, _ in picked}), "dialogues drawn": len(picked)})
+    counts["turns drawn"] = sum(len(turns) for _, _, turns in picked)
     counts["acknowledgement candidates"] = len(found)
     if not keep:
         return {"dialogues": [], "nods": [], "counts": dict(counts)}
@@ -1209,7 +1215,7 @@ def floor_job(run_id: str, deadline: float, split: str, names: list, items: list
                 batch.append((voice, turns[:left]))
                 left -= len(batch[-1][1])
             drawn = [(voice, *turn) for voice, turns in batch for turn in turns]
-            counts.update({"cuts taken": len(batch), "turns taken": len(drawn)})
+            counts.update({"dialogues taken": len(batch), "turns taken": len(drawn)})
             mine = {}  # the turns of each voice drawn that Qwen3-ASR hears: the show counts these alone
             for (voice, wave, text, end), row in zip(
                 drawn, hear([one[1] for one in drawn], [one[2] for one in drawn]), strict=True
