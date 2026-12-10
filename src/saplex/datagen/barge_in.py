@@ -9,6 +9,7 @@ from saplex.stream import cut_for_barge_in
 
 FADE = 0.03  # s of the fade that ends the clip of every turn
 UNHEARD = 2  # tokens fed and not fully voiced that an example may have
+LEFT = 3  # tokens of an answer that stay unsaid at least: nobody speaks over its last word
 
 
 def place(onsets, starts, heard, clip, overlap) -> tuple[int, tuple[int, int]] | None:

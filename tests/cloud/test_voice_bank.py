@@ -66,6 +66,8 @@ def test_a_monologue_is_a_row_for_each_of_its_sentences_and_the_bank_has_what_th
             "u007": [["うん", "M1-04/run/bc/u007/ub01.wav"], ["へえ", "M1-04/run/bc/u007/ub06.wav"]],
         },
     }
+    (tmp_path / "result.json").write_text(json.dumps({"run": "run"}), "utf-8")  # dialogues: no item of the agent
+    assert voice_bank.bank(tmp_path, clips)["a"] == [] and voice_bank.bank(tmp_path, clips)["u"]["u000"]
 
 
 def test_lines_takes_the_utterances_of_both_roles_with_the_fixed_readings_in_hiragana(tmp_path):

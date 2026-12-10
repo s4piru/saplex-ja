@@ -26,7 +26,7 @@ from saplex.cloud import records as real_records
 from saplex.datagen import augment, heldout, shards
 from saplex.datagen.quality import check_record
 from saplex.datagen.timeline import RATE, SAMPLES
-from saplex.datagen.user_side import label, left_out, refuse, reworked, spans, trailing
+from saplex.datagen.user_side import kind, label, left_out, refuse, reworked, spans, trailing
 from saplex.text import charset
 from saplex.text.cer import cer, normalize
 from saplex.text.kana import numerals, to_kana
@@ -202,12 +202,44 @@ def part(shard, done, make, test) -> dict:
     return numbers
 
 
+def own(bank, voice) -> list:
+    """The backchannels `[item, file]` of the recorded voice `voice` in `bank`, `backchannels.json` of the run of
+    its clips (`{voice: [[item, file], ...]}`): its own recordings, cut out of the same J-CHAT dialogue below
+    `clips/bc/`. A real voice is never cloned or imitated: raises for a clip that is not such a recording (a
+    designed clip), for one that `bank` gives another voice too, and for any clip of a voice that is not of
+    J-CHAT (Common Voice and ReazonSpeech have none)."""
+    mine = bank.get(voice, [])
+    others = {file for who, rows in bank.items() if who != voice for _, file in rows}
+    wrong = [file for _, file in mine if not file.startswith("clips/bc/") or file in others]
+    if wrong or (mine and not voice.startswith("jc-")):
+        raise ValueError(f"backchannels that are not the own recordings of {voice}: {wrong or len(mine)}")
+    return mine
+
+
 def real(
-    groups, scripts, clips, agent, found, heard, seen, read, cfg, table, spec, stream, pack, gen, tokens, stage, first=0
+    groups,
+    scripts,
+    clips,
+    agent,
+    found,
+    heard,
+    seen,
+    read,
+    cfg,
+    table,
+    spec,
+    stream,
+    pack,
+    gen,
+    tokens,
+    stage,
+    first=0,
+    bank=None,
+    draw=0,
 ):
     """Records whose user is a recorded clip: one for each of `groups`, the exchanges of a dialogue (one for a
     single turn) by their numbers. Returns the records, what `check_record` finds in those it drops by their id,
-    and the ids of the replies in the records.
+    the ids of the replies in the records, and by the id of a record the kind of each of its user turns (`kind`).
 
     `scripts` maps the number of an exchange to its two rows (`voice_bank.lines` of a run of `textgen.given`),
     `clips` to its row of `clips.json`; `read(file)` gives a clip, also a file of `clips`. `found`, `heard` and
@@ -217,13 +249,16 @@ def real(
     timeline is composed, and the user's channel of the record goes through a chain of the table. Every record
     is of the split `train`, has the label of its speaker as the user's voice and the rights row of its source.
     A user's turn that ends on a word that continues the sentence (`trailing`) has the response delay of one.
-    A dialogue is numbered by its place in `groups` after `first`, the place of `groups` in the whole set.
+    A dialogue is numbered by its place in `groups` after `first`, the place of `groups` in the whole set. With
+    `bank` (see `own`), the user says the backchannels of its own voice over some answers (`compose`). `draw` as
+    for `saplex.cloud.records.record`; the speed rates and the chain of the user's channel draw afresh with it.
     """
-    records, dropped, kept = [], {}, []
+    records, dropped, kept, kinds = [], {}, [], {}
     for index, group in enumerate(groups):
         number = int(group[0]) if len(group) == 1 else first + index
         name, source = f"d{stage[0]}-{number:06d}", clips[group[0]]["source"]
-        rng = random.Random(f"{number}:{name}")
+        drawn = number + real_records.OFFSET * draw  # the speed and the chain draw afresh in another composition
+        rng = random.Random(f"{drawn}:{name}")
         rates = [round(rng.uniform(*table["speed_rate"]), 3) if rng.random() < table["speed"] else 1.0 for _ in group]
         mine = {f"{n}-00": {"passes": True, "file": clips[n]["file"]} for n in group}
         by_file = {clips[n]["file"]: rate for n, rate in zip(group, rates, strict=True)}
@@ -235,7 +270,7 @@ def real(
             rate = by_file.get(file, 1.0)
             return read(file) if rate == 1.0 else augment.speed(read(file), rate)
 
-        def line(wave, events, rates=rates, number=number, name=name):
+        def line(wave, events, rates=rates, number=drawn, name=name):
             wave, chain = augment.process(wave, spans(events), number_of(number, name), table)
             return wave, [{"step": "speed", "rates": rates}] * (set(rates) != {1.0}) + chain
 
@@ -244,20 +279,25 @@ def real(
             for n in group
             for row in scripts[n]
         ]
-        said = real_records.turns(rows, ChainMap(mine, found), ChainMap(speech, heard), seen, hear, spec)
+        said = real_records.turns(
+            rows, ChainMap(mine, found), ChainMap(speech, heard), seen, hear, spec, real_records.agent_gap(cfg, draw)
+        )
         if not said:
             continue
         voices, recorded = (agent, clips[group[0]]["voice"]), ("train", RIGHTS[source])
+        backs = bank and {"a": [], "u": [(item, read(file)) for item, file in own(bank, voices[1])]}
         with stream() as step:
             one = real_records.record(
-                name, said, number, voices, cfg, spec, step, pack, gen, stage, recorded=recorded, line=line
+                name, said, number, voices, cfg, spec, step, pack, gen, stage, backs, recorded, line, draw
             )
         if problems := check_record(one, spec, tokens):
             dropped[name] = problems
         else:
             records.append(one)
             kept += [turn.row for turn in said if turn.role == "agent"]
-    return records, dropped, kept
+            texts = {row["id"]: row["display"] for row in rows}
+            kinds[name] = [kind(texts[turn.row]) for turn in said if turn.role == "user"]
+    return records, dropped, kept, kinds
 
 
 def kept_audio(one, unpack) -> dict:
