@@ -23,7 +23,8 @@ RATE = 24000  # Hz
 SAMPLES = 1920  # of one frame
 TRAILING = {"trailing"}  # the kinds of a user utterance whose end is not clear; SE waits longer behind them
 HUM = (50.0, 60.0, 100.0, 120.0)  # Hz of the mains hum in three of ten room tones
-ROOM = 0.01  # s of a clip outside its speech at least, to fill a thinking pause with (`room`)
+ROOM = 0.2  # s of a clip outside its speech at least, to fill a thinking pause with (`room`)
+AWAY = 0.16  # s of a clip kept away from its speech by `room`: two steps of the aligner's grid (quality.MARGIN)
 
 
 @dataclass
@@ -74,9 +75,10 @@ def room_tone(samples, rng, low, high) -> tuple[np.ndarray, float]:
 
 def room(pcm, speech, silence, samples) -> np.ndarray:
     """`samples` samples of the room of the clip `pcm`: what it holds before and behind its speech (`speech`, the
-    first and the last sample), or with less than ROOM s of that the middle half of its `silence`, played forth
-    and back as often as needed (no jump where it turns)."""
-    quiet = np.concatenate([pcm[: speech[0]], pcm[speech[1] :]])
+    first and the last sample by the aligner), AWAY s from it, or with less than ROOM s of that the middle half of
+    its `silence`, played forth and back as often as needed (no jump where it turns)."""
+    away = round(AWAY * RATE)
+    quiet = np.concatenate([pcm[: max(0, speech[0] - away)], pcm[speech[1] + away :]])
     if len(quiet) < ROOM * RATE:
         first, last = silence
         quiet = pcm[(3 * first + last) // 4 : (first + 3 * last) // 4]
@@ -134,7 +136,8 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
                 events.append({"type": "agent_backchannel", "se_f": placed[0][0], "ss_f": placed[-1][0], "item": item})
                 floor = placed[-1][0] + 2
             low, middle, high = cfg["se_offset"]["trailing" if turn.kind in TRAILING else "clear"]
-            late = rng.random() < cfg["se_offset"]["late_share"]  # a late start, in place of the usual draw
+            share = cfg["se_offset"]["late_share"]  # a late start, in place of the usual draw; none: no draw for it
+            late = share > 0 and rng.random() < share
             delay = rng.uniform(*cfg["se_offset"]["late"]) if late else rng.triangular(low, middle, high)
             se = max(floor, heard + round(delay))
         else:

@@ -43,7 +43,8 @@ def trace(engine, item) -> dict:
 
 def dev_items(folders, count, paused) -> list[dict]:
     """`count` items for E3 and E7 and then `paused` items for E1, each kind spread over the records with one
-    turn of each side in the split `dev` of the shards of `folders` on the volume of the runs. Every item has
+    turn of each side in the split `dev` of the shards of `folders` on the volume of the runs, but those whose
+    user's turn has a thinking pause of its own (`tasks.item` knows of none). Every item has
     `reference`, the answer of its record; the pause of an item of E1 has a length of E1, drawn with SEED."""
     import soundfile
 
@@ -54,7 +55,13 @@ def dev_items(folders, count, paused) -> list[dict]:
     spec, tokens = Spec.from_first_id(), japanese.vocabulary()
     shards = [shard for folder in folders for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar"))]
     records = (one for shard in shards for one in read_shard(shard))
-    single = [one for one in records if one["meta"].split == "dev" and one["fed"].tolist().count(spec.se) == 1]
+    single = [
+        one
+        for one in records
+        if one["meta"].split == "dev"
+        and one["fed"].tolist().count(spec.se) == 1
+        and not any(event.get("pause") for event in one["meta"].events if event["type"] == "user_turn")
+    ]
     chance, out = random.Random(SEED), []
     plain, more = (japanese.spread(single, wanted) if wanted else [] for wanted in (count, paused))
     for record, pause in [(one, 0) for one in plain] + [(one, chance.randint(*tasks.PAUSE)) for one in more]:

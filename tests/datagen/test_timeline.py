@@ -61,10 +61,11 @@ def test_nobody_speaks_while_the_other_does_and_the_stream_is_legal(seed):
 
 
 def test_a_share_of_the_replies_starts_late_and_the_user_waits_for_them_in_the_room():
-    rules, delays = CFG["se_offset"], {"question": [], "trailing": []}
+    cfg = CFG | {"se_offset": CFG["se_offset"] | {"late_share": 0.05}}
+    rules, delays = cfg["se_offset"], {"question": [], "trailing": []}
     for seed in range(600):
         kind = "trailing" if seed % 2 else "question"
-        timeline = compose(dialogue(kind=kind), np.random.default_rng(seed), CFG, SPEC)
+        timeline = compose(dialogue(kind=kind), np.random.default_rng(seed), cfg, SPEC)
         events = timeline.events
         delays[kind] += [agent["se_f"] - user["end_f"] for user, agent in zip(events[::2], events[1::2], strict=True)]
         for agent, user in zip(events[1::2], events[2::2], strict=False):  # the next turn waits for the reply
@@ -121,6 +122,20 @@ def test_a_thinking_pause_makes_the_silence_of_its_place_as_long_as_drawn_with_t
     loud = np.full(RATE, 0.25, np.float32)
     loud[9600:14400] = 0.001
     assert np.all(room(loud, (0, RATE), (9600, 14400), 5000) == np.float32(0.001))
+
+
+def test_the_room_of_a_clip_keeps_away_from_its_speech_where_the_aligner_is_a_step_off():
+    floor = 0.002 * np.random.default_rng(1).standard_normal(round(3.0 * RATE)).astype(np.float32)
+    pcm = floor.copy()
+    pcm[round(0.4 * RATE) : round(1.6 * RATE)] += 0.25  # speech from 0.4 to 1.6 s, the room to 3.0 s
+    for start, end in ((0.4, 1.52), (0.48, 1.6), (0.48, 1.52)):  # the aligner's first or last word a step off
+        filled = room(pcm, (round(start * RATE), round(end * RATE)), (0, 0), 2 * RATE)
+        assert np.abs(filled).max() < 0.02  # no syllable of the speech in it, only the room
+    short = floor.copy()  # less than ROOM s outside the speech: the middle of the silence that is lengthened
+    short[round(0.05 * RATE) : round(2.95 * RATE)] += 0.25
+    short[round(1.0 * RATE) : round(1.4 * RATE)] = floor[round(1.0 * RATE) : round(1.4 * RATE)]
+    filled = room(short, (round(0.05 * RATE), round(2.95 * RATE)), (round(1.0 * RATE), round(1.4 * RATE)), RATE)
+    assert np.abs(filled).max() < 0.02
 
 
 def test_room_tone_has_its_level_and_its_seed():

@@ -26,7 +26,7 @@ from saplex.cloud import records as real_records
 from saplex.datagen import augment, heldout, shards
 from saplex.datagen.quality import check_record
 from saplex.datagen.timeline import RATE, SAMPLES
-from saplex.datagen.user_side import label, refuse, reworked, spans, trailing
+from saplex.datagen.user_side import label, left_out, refuse, reworked, spans, trailing
 from saplex.text import charset
 from saplex.text.cer import cer, normalize
 from saplex.text.kana import numerals, to_kana
@@ -288,3 +288,15 @@ def held_records(manifest, stored, first, held) -> set[str]:
         for name, _, voice in manifest
         if (stored[first + int(name.rsplit("-", 1)[1])]["file"] in held if name.startswith("d1") else voice in voices)
     }
+
+
+def kept_out(folder) -> set[str]:
+    """The speakers whose records the set `folder` of `real` (a folder of dialogues) keeps out of training: of
+    those that `configs/data/left_out.json` names for it (`left_out`) and, where `clean` made its copy
+    `<folder>-train`, of those that the copy leaves out. A set composed again from its replies leaves them out."""
+    manifest = json.loads(Path(folder, "records.json").read_text(encoding="utf-8"))["manifest"]
+    out, train = left_out(str(folder)), Path(f"{folder}-train", "records.json")
+    if train.exists():
+        kept = {row[0] for row in json.loads(train.read_text(encoding="utf-8"))["manifest"]}
+        out |= {row[0] for row in manifest} - kept
+    return {voice for name, _, voice in manifest if name in out}
