@@ -59,6 +59,7 @@ READ = (
     "- 一文か二文にして、直した文だけを書きます。\n"
     "答え：{written}"
 )
+WRITES = (5, 1.6)  # frames from the start of a script to its first token, and for a token, as the served head has
 PAUSED = 0.5  # of the turns `early` have their SE in a pause of the user, if the turn has one (`head.pause`)
 SLOW, REST = 2, 150  # the comparison of issue #171: slices of the head between two frames, quiet frames behind a turn
 
@@ -100,7 +101,9 @@ def parts(record):
     said, events, made = head.loud(user), meta.events, []
     label, fed = (np.asarray(record[name]).tolist() for name in ("label", "fed"))
     pool = user.reshape(-1, SAMPLES)[np.convolve(said, np.ones(5), "same") == 0]
-    for at in range(0, len(events) - 1, 2 if len(pool) >= script.END else len(events)):
+    if len(pool) < script.END:
+        return [], None
+    for at in range(0, len(events) - 1, 2):
         asked, answer = events[at], events[at + 1]
         if (asked["type"], answer["type"]) != ("user_turn", "agent_turn") or answer.get("yielded"):
             break
@@ -143,15 +146,21 @@ def hear(beside, clips, steps, quiet, rng=None, slow=False) -> list:
     last loud frame in a turn `early` of `steps`; the delegation of a cut script goes over to the next turn.
     With `rng`, a turn `cut` gets `fed`, the tokens that the mouth is fed before the user speaks again (FED;
     None: all); the head then keeps one more of its script as the turn before, as it does when the next turn
-    stops it."""
+    stops it. Where the user goes on inside a clip behind a pause that ends a turn of the rule, the head keeps of
+    its script what the served head would have written until then (WRITES; not with `slow`, which stops it)."""
     beside.start(math.inf)
-    ticks, found = itertools.count(), []
+    ticks, found, began = itertools.count(), [], 0
     for clip, step in zip(clips, steps, strict=True):
         rest = quiet(REST if slow else script.END + 2)
         early = step["early"] if step["kind"] == "early" else -max(1, clip["offset"])
         asks = None if step["kind"] == "self" else len(clip["user"]) + 1 - early  # the frame of DELEGATE
         for at, pcm in enumerate([*clip["user"], *clip["tail"], *rest]):
+            wrote = beside.turn.script
             beside.hear(pcm, bool(np.abs(pcm).max() > MIC_PEAK))
+            began = began if wrote or not beside.turn.script else beside.frame
+            if at and beside.turn.frames == 1 and beside.head.said and not slow:  # a new turn inside the clip
+                ready = int((beside.frame - began - WRITES[0]) / WRITES[1]) + 1
+                beside.head.said -= len(beside.head.written) - min(max(ready, 0), len(beside.head.written))
             beside.asked = beside.asked or at == asks
             if slow:
                 beside.work(next(ticks) + 2 * SLOW, lambda: next(ticks))
@@ -273,8 +282,10 @@ def write(out, commit, deadline, lock, persona, names, count, seed, compare=0) -
                     continue
                 clips = glued(exchanges, steps, quiet)
                 for clip, step in zip(clips, steps, strict=True):
-                    paused = head.pause(head.loud(clip["user"]), rng) if step["kind"] == "early" else None
-                    step["early"] = paused if paused and rng.random() < PAUSED else step.get("early")
+                    said = head.loud(clip["user"])  # a pause of its last turn of the rule: the others end before
+                    paused = head.pause(said[head.turns(said)[-1][0] :], rng) if step["kind"] == "early" else None
+                    if paused and rng.random() < PAUSED:
+                        step["early"] = paused
                 if compare and len(exchanges) > 1:
                     compare -= 1
                     equal += same(beside, late, exchanges, quiet)
@@ -457,18 +468,12 @@ def margins(turns, margin) -> list[tuple[int, int]]:
     return [(record, exchange) for record, exchange, helped, alone, _ in turns if alone - helped < margin]
 
 
-def order(frames, count, head) -> np.ndarray:
-    """Where the `count` positions of an example of `duplex_data.two_channel` stand once the positions of a script
-    are among them: a position of the frames `frames` (rising) stands before the one of its frame, which is
-    `head` positions behind the first."""
-    return np.arange(count) + np.searchsorted(np.asarray(frames) + head, np.arange(count), side="right")
-
-
 def gains(model, record, alone, spec, pad) -> list[list]:
     """For every turn `read` of the head record `record`: its exchange, the loss of the mouth `model` on the word
-    pieces of its reading (nats a token) with the scripts of the record as positions of text, the same without
-    the script of that turn, and the word pieces. `alone` are the tokens of the persona before the frames; a
-    mouth with the streaming ear hears the wave of the record (`duplex_data.user_wave`)."""
+    pieces of its reading (nats a token) with the scripts of the record as positions of text
+    (`duplex_data.scripted`), the same without the script of that turn, and the word pieces. `alone` are the
+    tokens of the persona before the frames; a mouth with the streaming ear hears the wave of the record
+    (`duplex_data.user_wave`)."""
     import torch
     from torch.nn.functional import cross_entropy
 
@@ -477,27 +482,22 @@ def gains(model, record, alone, spec, pad) -> list[list]:
     heard = {"wave": duplex_data.user_wave(record)} if model.ear is not None else {}
     example = duplex_data.two_channel(record | heard, alone, spec)
     device, script, events = model.pin.device, record["script"], record["meta"].events
-    targets = torch.as_tensor(example["targets"], device=device)
-    with torch.no_grad(), torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
-        inputs = duplex_loss.inputs(model, thinker_data.batch([example], pad))[0]
 
-        def loss(rows, at):
-            where = torch.as_tensor(order(rows[:, 0], len(inputs), len(alone)), device=device)
-            whole = inputs.new_zeros(len(inputs) + len(rows), inputs.shape[1])
-            gaps = torch.ones(len(whole), dtype=torch.bool, device=device)
-            gaps[where] = False
-            whole[where] = inputs
-            whole[gaps] = model.embed(torch.as_tensor(rows[:, 1], device=device).long()).float()
-            return float(cross_entropy(model.logits(model(whole[None])[0, where[at]]), targets[at]))
+    def loss(rows, frames):
+        made = duplex_data.scripted(example, rows, len(alone))
+        at = np.flatnonzero(made["audio"])[frames]
+        with torch.no_grad(), torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
+            states = model(duplex_loss.inputs(model, thinker_data.batch([made], pad)))[0, at]
+            return float(cross_entropy(model.logits(states), torch.as_tensor(made["targets"][at], device=device)))
 
-        found = []
-        for k, turn in enumerate(event for event in events if event["type"] == "agent_turn"):
-            mine = [e for e in events if e["type"] == "script" and turn["se_f"] < e["start_f"] <= turn["ss_f"]]
-            words = np.flatnonzero(example["cls"][len(alone) :][: turn["ss_f"] + 1] == duplex_data.WORD)
-            at = words[words >= turn["se_f"]][turn["filler"] :] + len(alone)
-            if turn["head"] == "read" and len(mine) == 1 and len(at):
-                others = script[(script[:, 0] < mine[0]["start_f"]) | (script[:, 0] > mine[0]["end_f"])]
-                found.append([k, loss(script, at), loss(others, at), len(at)])
+    found = []
+    for k, turn in enumerate(event for event in events if event["type"] == "agent_turn"):
+        mine = [e for e in events if e["type"] == "script" and turn["se_f"] < e["start_f"] <= turn["ss_f"]]
+        words = np.flatnonzero(np.asarray(record["cls"])[: turn["ss_f"] + 1] == duplex_data.WORD)
+        frames = words[words >= turn["se_f"]][turn["filler"] :]
+        if turn["head"] == "read" and len(mine) == 1 and len(frames):
+            others = script[(script[:, 0] < mine[0]["start_f"]) | (script[:, 0] > mine[0]["end_f"])]
+            found.append([k, loss(script, frames), loss(others, frames), len(frames)])
     return found
 
 

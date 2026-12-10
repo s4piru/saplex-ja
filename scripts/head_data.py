@@ -189,15 +189,12 @@ def speak(run: str, gpu: str = "L4", batch: int = 16, minutes: int = 60, audio: 
     audio, started = audio or side.begin(), time.time()
     last = started + 60 * minutes
     print(f"run {audio}: {len(rows)} lines, at most ${60 * minutes * price:.2f} a job at list price")
-    # Each job goes on from what an earlier start of the run (`--audio`) wrote. The synthesis stops after four
-    # fifths of the time, and the clips it made are heard.
+    # The synthesis goes on from what an earlier start of the run (`--audio`) wrote and stops after four fifths
+    # of the time; the clips it made are heard.
     cells = [voice_bank.cell("line", agent, 1, rows)]
     clips = bake.synthesize_job.with_options(**options).spawn(audio, started + 48 * minutes, [agent], cells, batch)
     clips = clips.get()
-    asked = tts_bakeoff.asked(rows, clips["clips"])
-    heard = bake.patient(
-        lambda attempt: side.hear_job.with_options(**options).spawn(audio, attempt, last, asked, batch)
-    )
+    heard, _ = bake.hear(rows, clips, gpu, batch, last)
     passed = [
         clip
         for clip in tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"])

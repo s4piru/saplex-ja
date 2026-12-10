@@ -96,6 +96,9 @@ def test_parts_cuts_the_users_turns_of_a_record_at_its_frames(source):
     assert quiet(30).shape == (30, SAMPLES) and 0 < np.abs(quiet(30)).max() <= 1 / 128  # the room, never loud
     noisy = record | {"audio": (np.frombuffer(record["audio"], np.float32) + 0.01).tobytes()}
     assert head_data.parts(noisy)[0] == []  # no frame is quiet to the rule: no turn ends
+    wave = np.frombuffer(record["audio"], np.float32).reshape(-1, SAMPLES, 2).copy()
+    wave[::4, 0, 0] = 0.01  # a click every fourth frame: the turns end, but no frame has quiet neighbours
+    assert head_data.parts(record | {"audio": wave.tobytes()})[0] == []
     glued = head_data.glued(exchanges, [{"kind": "none", "glue": 2}], quiet)
     assert len(glued) == 1 and len(glued[0]["user"]) == sum(len(part["user"]) for part in exchanges) + 4
     assert glued[0]["kind"] == "short" and glued[0]["offset"] == exchanges[1]["offset"] and len(glued[0]["tail"]) == 3
@@ -124,6 +127,25 @@ def test_a_cut_script_stays_with_the_head_as_far_as_it_was_written(monkeypatch):
     assert beside.head.said == 500 + 8 + 1 and beside.asked
     head_data.hear(beside, [clip(20)], [{"kind": "read", "glue": 1}], silence, np.random.default_rng(0))
     assert beside.head.said == 500 + 12 and not beside.asked
+
+
+def test_a_script_that_the_user_goes_on_behind_stays_as_far_as_the_served_head_writes_it():
+    beside = Beside(Head(), lambda token: None, 24000)
+    kept, turn = [], beside.head.turn
+
+    def watched():  # what the head has of the turn before when a turn opens
+        kept.append(beside.head.said)
+        yield from turn()
+
+    beside.head.turn = watched
+    clips = [clip(60, quiet=range(20, 31)), clip(60, quiet=range(20, 46))]  # pauses of 11 and 26 frames
+    found = head_data.hear(beside, clips, [{"kind": "read", "glue": 1}] * 2, silence)
+    assert [len(one) for one in found] == [12] * 4  # the scripts themselves are whole
+    # the first token 5 frames behind the start of the script (3 quiet frames), then one every 1.6 frames
+    assert kept == [0, 500 + 3, 500 + 12, 500 + 12]
+    kept.clear()
+    head_data.hear(beside, clips, [{"kind": "read", "glue": 1}] * 2, silence, slow=True)
+    assert kept == [0, 500 + 12, 500 + 12, 500 + 12]  # the made-up head is as fast as its slices
 
 
 def test_same_counts_the_turns_with_one_script_however_the_head_hears(source):
@@ -224,11 +246,9 @@ def test_build_ends_a_record_before_a_reading_without_a_clip(tmp_path, source):
     assert made == [] and counts == {"no reading": 1}
 
 
-def test_margins_and_the_order_of_the_positions():
+def test_margins_gives_the_turns_that_a_script_helps_too_little():
     turns = [[0, 1, 2.0, 2.4, 10], [0, 2, 1.0, 3.0, 12], [3, 0, 2.0, 1.9, 8]]
     assert head_data.margins(turns, 0.5) == [(0, 1), (3, 0)] and head_data.margins(turns, 0.0) == [(3, 0)]
-    # two positions before frame 2 and one before frame 3, behind a head of 4 tokens
-    assert head_data.order([2, 2, 3], 9, 4).tolist() == [0, 1, 2, 3, 4, 5, 8, 10, 11]
 
 
 @pytest.mark.torch
@@ -259,6 +279,6 @@ def test_gains_reads_the_loss_of_a_reading_with_and_without_its_script(tmp_path,
     (found,) = head_data.gains(Mouth(), one, [7, 8, 9], SPEC, 0)
     exchange, helped, alone, count = found
     assert (exchange, count) == (1, 1) and alone - helped == pytest.approx(4, abs=0.2)  # the script has the token
-    late = one | {"script": one["script"] + [[40, 0]] * 3}  # the same script behind the reading: it helps nothing
-    (found,) = head_data.gains(Mouth(), late, [7, 8, 9], SPEC, 0)
+    other = one | {"script": np.where(one["script"] == 3, 5, one["script"])}  # a script without the token
+    (found,) = head_data.gains(Mouth(), other, [7, 8, 9], SPEC, 0)
     assert found[1] == pytest.approx(found[2]) == pytest.approx(alone)
