@@ -37,6 +37,13 @@ def label(name) -> str:
     return "rs-" + hashlib.sha256(name.encode()).hexdigest()[:10]
 
 
+def talker(dialogue, speaker) -> str:
+    """The label of a speaker of J-CHAT as the voice of recorded turns: the diarizer's `speaker` of the dialogue
+    `dialogue` of the corpus, `jc-` and a hash of both, so that its turns make dialogues of one speaker and
+    neither the corpus's id nor its label is kept."""
+    return "jc-" + hashlib.sha256(f"{dialogue}:{speaker}".encode()).hexdigest()[:10]
+
+
 def reworked(meta, chain, source):
     """The meta of the record `meta` of the run `source` after its user channel went through `chain`: the chain
     and the run are in `gen`, everything else stays (labels, events, split, rights). Refuses a record that is not
