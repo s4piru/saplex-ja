@@ -320,6 +320,20 @@ def test_the_ruler_of_a_dev_run_reads_the_audio_of_the_dev_part(jchat_root, monk
     assert found["clips"] == 2
 
 
+def test_the_ruler_counts_a_stretch_too_short_to_hear_and_hears_the_rest(jchat_root, monkeypatch):
+    import numpy as np
+
+    good = {"part": "windows/podcast-00002", "clip": [[[0, 3200]], [[4000, 8000]], [[9000, 12000]]]}
+    short = good | {"clip": [[[16000, 16000]], [[4000, 8000]], [[9000, 12000]]]}  # a word of no length
+    (jchat_root / "runs" / "M7-C8" / "new" / "ruler.json").write_text(json.dumps([good, short]), encoding="utf-8")
+    monkeypatch.setattr(user_side.augment, "ffmpeg", lambda arguments, given: np.ones(48000, np.float32).tobytes())
+    monkeypatch.setattr(user_side.tts, "load", lambda path: None)
+    monkeypatch.setattr(user_side.tts, "embedding", lambda model, wave: np.array([1.0, len(wave)]))
+    monkeypatch.setattr(user_side.volume, "snapshot", lambda repo: None)
+    found = user_side.ruler_job.local(1e12, ["new"])
+    assert (found["clips"], found["clips too short"]) == (1, 1)
+
+
 def test_the_pilot_cuts_on_the_cpu_and_keeps_no_wave(jchat_root):
     (cut,) = user_side.floor_cut_job.starmap([("train", "podcast-00002", ["うん"], False)])
     assert cut["dialogues"] == cut["nods"] == [] and cut["counts"]["turns drawn"] == 4
