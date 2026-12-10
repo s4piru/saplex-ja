@@ -2,7 +2,8 @@
 job of scripts/generate_text.py writes them.
 
 A script alternates user and agent for 4 to 8 exchanges. Gemma 4 31B writes the user's side from a role, a topic, a
-register and the dialogue so far. The frozen thinker answers under the Japanese persona, sampled under the content
+register and the dialogue so far; in SECOND of the scripts the thinker writes it instead, in text mode, from the same
+request. The frozen thinker answers under the Japanese persona, sampled under the content
 mask; the IDs it wrote are what is saved, and its text is only ever read off them. Gemma is then asked how the
 numbers, dates and names of every utterance are read (`saplex.datagen.readings`).
 
@@ -50,6 +51,9 @@ PACKAGES = ("torch", "transformers", "tokenizers", "fugashi", "unidic-lite")
 USER_REASONS = ("cut", "empty", "characters", "length")  # why an utterance of the simulator is not kept
 MONOLOGUE = (110, 240, 4)  # characters of a monologue, fewest and most (20 to 40 s said), and its fewest sentences
 LONG = 320  # tokens that the simulator may write for a monologue
+# Of the scripts, those whose user the thinker writes, a second writer beside Gemma for the diversity of the user's
+# side (design-plan 5.2 asks for 30% by a second LLM; the thinker is the only confirmed one, decision 0135).
+SECOND = 0.35
 
 
 @dataclass
@@ -61,25 +65,37 @@ class Script:
     kinds: list[str]  # the kind of the user's utterance in each exchange
     turns: list[Utterance] = field(default_factory=list)  # user, agent, user, ...
     heard: dict = field(default_factory=dict)  # stage 4a: {index of a reply the user speaks over: its tokens heard}
+    second: bool = False  # the thinker writes the user's side (SECOND)
 
 
 def draw(run_id, seed, count, single=False, monologue=False) -> list[Script]:
     """`count` scripts without their turns: role, topic, register, the number of exchanges and the kind of each
-    user utterance, drawn with `seed` and the number of the script. A script does not open with a short reaction.
-    With `single` a script is one question and its answer (the single-turn sets), with `monologue` one exchange
-    and then a monologue of the user and what the agent says to it (stage 4b)."""
+    user utterance, drawn with `seed` and the number of the script, and whether the thinker writes its user's side
+    (SECOND). A script does not open with a short reaction. With `single` a script is one question and its answer
+    (the single-turn sets), with `monologue` one exchange and then a monologue of the user and what the agent says
+    to it (stage 4b)."""
     names = list(prompts.KINDS)
     shares = [share for share, _ in prompts.KINDS.values()]
     scripts = []
     for number in range(count):
         rng = random.Random(f"{seed}:{number}")
-        drawn = [rng.choice(texts) for texts in (prompts.PERSONAS, prompts.TOPICS, prompts.STYLES)]
+        drawn = [rng.choice(texts) for texts in (prompts.PERSONAS, prompts.topics(), prompts.STYLES)]
         kinds = ["question"] if single else rng.choices(names, shares, k=rng.randint(*EXCHANGES))
         while kinds[0] == "short":
             kinds[0] = rng.choices(names, shares)[0]
         kinds = [kinds[0], "monologue"] if monologue else kinds
-        scripts.append(Script(f"{run_id}-{number:04d}", *drawn, kinds))
+        scripts.append(Script(f"{run_id}-{number:04d}", *drawn, kinds, second=rng.random() < SECOND))
     return scripts
+
+
+def pause(family, exchange, kind, over=False) -> bool:
+    """Whether the user's utterance of the exchange `exchange` of the script `family`, of the kind `kind`, is asked
+    for a thinking pause at a place of the writer's choosing (`prompts.PAUSE`): THINK percent of the drawn kinds
+    other than `short`, and never one that speaks over a reply (`over`). It depends on these alone, so a check of
+    a run draws it again."""
+    if kind not in prompts.KINDS or kind == "short" or over:
+        return False
+    return random.Random(f"{family}:{exchange}:pause").random() * 100 < prompts.THINK
 
 
 def verify(lock):
@@ -142,6 +158,12 @@ def utterance(tok, row) -> str | None:
     return tok.decode(kept, skip_special_tokens=True).strip()
 
 
+def written(tokens, row) -> str | None:
+    """The text of a row that the thinker wrote as the user (SECOND); None if it did not end within the limit.
+    `tokens` are the bytes of its ordinary tokens."""
+    return japanese.text(tokens, row) if japanese.END in row else None
+
+
 def user_reason(text, kind="") -> str:
     """The rule of USER_REASONS that the utterance `text` of the simulator breaks ("" if none): it did not end,
     it says nothing, it has a character outside the allowed set (a letter, a digit, a line break), or it is of
@@ -194,7 +216,8 @@ def variants(folder) -> tuple[list[Script], dict]:
         if row["finished"]:
             lines = Path(folder, "scripts", f"{row['family']}.jsonl").read_text(encoding="utf-8").splitlines()
             turns = [Utterance.from_json(line) for line in lines]
-            scripts.append(Script(*(row[name] for name in ("family", "persona", "topic", "style", "kinds")), turns))
+            drawn = (row[name] for name in ("family", "persona", "topic", "style", "kinds"))
+            scripts.append(Script(*drawn, turns, second=row.get("second", False)))  # a run before SECOND has none
     known = {(script.family, turn): [] for script in scripts for turn in range(len(script.turns))}
     for line in Path(folder, "readings.jsonl").read_text(encoding="utf-8").splitlines():
         row = json.loads(line)
@@ -261,12 +284,13 @@ def converse(scripts, speak, counts, after=lambda exchange, alive: None):
 
 def dialogues(scripts, persona, tokens, tok, gtok, write, known=None, seed=None) -> tuple[dict, list, list]:
     """Fill `scripts`, and return the outcomes of every utterance that was written (counted by role), the
-    utterances that were not kept, and one row for every span of a finished script whose reading the generator
-    fixed.
+    utterances that were not kept (with the writer of the script's user, `second`), and one row for every span of
+    a finished script whose reading the generator fixed.
 
     `persona` is the system message of the thinker, `tokens` the bytes of its ordinary tokens, `tok` and `gtok` the
     tokenizers of the thinker and of Gemma. `write(step, rows)` gives the ids that the model of the step ("user",
-    "agent", "reading" or "judge") writes after each prompt of `rows`.
+    "second": the thinker as the user of a script of SECOND, "agent", "reading" or "judge") writes after each prompt
+    of `rows`. An utterance of the user is asked for a thinking pause where `pause` says so.
 
     With `seed` the scripts come with their turns and with `known`, the spans of those turns (`variants`), and
     become dialogues of stage 4a: the user speaks over answers that `heard_tokens` draws, and what follows is
@@ -311,7 +335,7 @@ def dialogues(scripts, persona, tokens, tok, gtok, write, known=None, seed=None)
         for n, script in enumerate(pending):
             if reasons[n] or found[n] is None:
                 made.append(reasons[n] or "reading")
-                rejects.append({"role": role, "reason": made[-1], "text": texts[n]})
+                rejects.append({"role": role, "reason": made[-1], "text": texts[n], "second": script.second})
                 continue
             kana, spans[script.family, len(script.turns)] = found[n]
             asked = texts[n].endswith("？")  # the agent has no drawn kind: a reply is a question or a statement
@@ -325,8 +349,18 @@ def dialogues(scripts, persona, tokens, tok, gtok, write, known=None, seed=None)
             said = [turn.display + "…" * (at in script.heard) for at, turn in enumerate(as_heard(script, tokens))]
             kind, last = script.kinds[len(said) // 2], len(said) - 1 in script.heard
             history = list(zip(said[0::2], said[1::2], strict=True))
-            asks.append(prompts.simulator(script.persona, script.topic, script.style, kind, history, last))
-        texts = [utterance(gtok, row) for row in write("user", [simulator_ids(gtok, messages) for messages in asks])]
+            asked = pause(script.family, len(said) // 2, kind, last)
+            asks.append(prompts.simulator(script.persona, script.topic, script.style, kind, history, last, asked))
+        gemma = [n for n, script in enumerate(pending) if not script.second]
+        thinker = [n for n, script in enumerate(pending) if script.second]
+        texts = {}
+        if gemma:
+            rows = write("user", [simulator_ids(gtok, asks[n]) for n in gemma])
+            texts |= {n: utterance(gtok, row) for n, row in zip(gemma, rows, strict=True)}
+        if thinker:  # the same request, in the thinker's chat template: a system and a user message
+            rows = [tok(japanese.chat_prompt(*(one["content"] for one in asks[n])))["input_ids"] for n in thinker]
+            texts |= {n: written(tokens, row) for n, row in zip(thinker, write("second", rows), strict=True)}
+        texts = [texts[n] for n in range(len(pending))]
         kinds = [script.kinds[len(script.turns) // 2] for script in pending]
         reasons = [user_reason(text, kind) for text, kind in zip(texts, kinds, strict=True)]
         return voiced("user", pending, texts, [None] * len(texts), reasons)
@@ -349,7 +383,7 @@ def dialogues(scripts, persona, tokens, tok, gtok, write, known=None, seed=None)
                 keep_reply(found.display, found.token_ids, spec)
             else:
                 made[n] = reason
-                rejects.append({"role": "agent", "reason": reason, "text": found.display})
+                rejects.append({"role": "agent", "reason": reason, "text": found.display, "second": pending[n].second})
         return made
 
     if seed is None:
@@ -431,7 +465,10 @@ def run(
     long = SIMULATOR | {"max_new_tokens": LONG} if monologue else SIMULATOR
     models = {"user": (*simulated, long, *ends), "reading": (*simulated, READING, *ends)}
     models["judge"] = (*simulated, JUDGE, *ends)
-    models["agent"] = (thinker, tok, THINKER | {"banned": japanese.content_mask(tokens)}, japanese.END, japanese.PAD)
+    banned, own = japanese.content_mask(tokens), (japanese.END, japanese.PAD)
+    models["agent"] = (thinker, tok, THINKER | {"banned": banned}, *own)
+    second = THINKER | {"max_new_tokens": long["max_new_tokens"]}  # the thinker as the user, with Gemma's limit
+    models["second"] = (thinker, tok, second | {"banned": banned}, *own)
     steps, calls = {step: {} for step in models}, []
 
     def write(step, rows):
@@ -466,7 +503,7 @@ def run(
         "gen": {"thinker": volume.MODELS[japanese.REPO], "simulator": volume.MODELS[GEMMA], "code_rev": code},
         "seed": seed,
         "source": str(source),
-        "sampling": {"thinker": THINKER, "simulator": SIMULATOR, "reading": READING},
+        "sampling": {"thinker": THINKER, "simulator": SIMULATOR, "reading": READING, "second": second},
         "memory": {"total": total, "thinker": held, "simulator": both - held, "host_thinker": host},
         "seconds": seconds,
         "steps": steps,
@@ -482,7 +519,7 @@ def run(
     result["seconds"]["job"] = time.time() - started
     drawn = [
         {"family": s.family, "persona": s.persona, "topic": s.topic, "style": s.style, "kinds": s.kinds}
-        | {"finished": finished(s)}
+        | {"second": s.second, "finished": finished(s)}
         for s in scripts
     ]
     save(out, scripts, rows, result, {"scripts": drawn, "calls": calls, "rejects": rejects})
@@ -493,6 +530,24 @@ def run(
     for reject in rejects[:20]:
         print(f"not kept, {reject['role']}, {reject['reason']}: {reject['text']}")
     return result
+
+
+def topics(write, gtok) -> list[dict]:
+    """Candidates for `prompts.topics()`, as {category, domain, topic}: Gemma is asked for eight topics of each of
+    `prompts.CATEGORIES` in each of `prompts.DOMAINS` (`prompts.TOPIC_ASK`). `write(rows)` gives the ids that it
+    writes after each prompt of `rows`. A line is kept if it has allowed characters only, 4 to 24 of them and no
+    。, and if no line before it was the same."""
+    asks = [(category, domain) for category in prompts.CATEGORIES for domain in prompts.DOMAINS]
+    shown = [prompts.TOPIC_ASK.format(category=category, domain=domain) for category, domain in asks]
+    rows = write([simulator_ids(gtok, [{"role": "user", "content": text}]) for text in shown])
+    found, seen = [], set()
+    for (category, domain), row in zip(asks, rows, strict=True):
+        for line in (utterance(gtok, row) or "").splitlines():
+            topic = line.strip()
+            if charset.is_allowed_text(topic) and 4 <= len(topic) <= 24 and "。" not in topic and topic not in seen:
+                seen.add(topic)
+                found.append({"category": category, "domain": domain, "topic": topic})
+    return found
 
 
 def estimate(result, dialogues) -> float:
@@ -513,6 +568,7 @@ def render(result, usd_per_second, full=None) -> str:
         return japanese.share(counts[role].get(reason, 0), max(1, written[role]))
 
     names = {"user": "User utterances (Gemma)", "agent": "Agent replies (thinker)", "reading": "Readings (Gemma)"}
+    names["second"] = "User utterances (thinker)"
     names["judge"] = "What follows a barge-in, judged (Gemma)"
     over = counts.get("barge", {})  # stage 4a
     lines = [

@@ -860,7 +860,9 @@ def natural_job(
     } | where
 
 
-E5_SET = "e5-jchat-dev"  # below /data/sets: acknowledgements of the speakers of J-CHAT's dev parts, each its own
+E5_SET = "e5-jchat-dev"  # below /data/backchannels (not /data/sets: no index.json): acknowledgements of the
+# speakers of J-CHAT's dev parts, each its own
+DRAWN = 2  # times SHOW_TURNS that `floor_cut_job` draws of a part for `floor_job` to hear until the show is full
 RULER = 4.0  # s of a diarizer turn inside which a control word of the ruler lies, at the least
 CONTROL = (0.3, 1.2)  # s of a control word of the ruler
 REFERENCE = 10.0  # s of a voice's speech that the ruler hears as the voice, at the most
@@ -894,50 +896,38 @@ def apart(spans, away) -> list:
     return sorted(kept)
 
 
-def manifest_checked(said, text, loud, spoken, second, counts) -> None:
-    """Count in `counts` the check of the proof "manifest" where a window measures the silence (decision 0130):
-    of the sentence ends of the words `said` of a window that begins `second` s into its dialogue with a silence
-    under SHORT_S behind them, and of those with a proof "quiet", how many the manifest (`spoken`) would pass."""
-    stops = rules.marks(said, text)
-    for at in range(len(said) - 1):
-        after = rules.quiet_after(spoken, second + said[at][2])
-        passes = after is not None and after >= rules.END_S
-        if stops[at][0] and said[at + 1][1] - said[at][2] < SHORT_S:
-            counts["manifest check, short silences"] += 1
-            counts["manifest check, short silences passed"] += passes
-        elif stops[at][0] and rules.end_proof(said, at, text, loud) == "quiet":
-            counts["manifest check, quiet ends"] += 1
-            counts["manifest check, quiet ends passed"] += passes
-
-
 @app.function(
     image=ears,
     secrets=[HF],
     max_containers=CUTTERS,
     **(PRIVATE | {"cpu": (4, 4), "memory": 1024 * 16, "timeout": 3600}),
 )
-def floor_cut_job(split: str, name: str, items: list, keep: bool = True, manifest: bool = True) -> dict:
+def floor_cut_job(split: str, name: str, items: list, names: list, keep: bool = True) -> dict:
     """The dialogues of one voice of the J-CHAT part `name` of `split` for `floor` (decision 0131), on the CPU, from
     its stored words (`words_job`) and the manifest of its archive read again in memory (its diarizer turns, whose
-    labels become `rules.talker`, and the starts of its speech). A dialogue of the corpus whose id a held-out part
-    has is passed over (the count is kept); in the others with a voice of SIZES[0] diarizer turns of SECONDS[0] or
-    more, the turns of one voice where the floor passes (`rules.floor_turns`: a sentence with a proof, "floor",
-    "quiet" or, unless `manifest` is False, "manifest"); `rules.taken` draws one voice of each dialogue, SIZES[1]
-    turns, SHOW_TURNS in the part (a part has one show). A turn's text is the corpus's with its punctuation
-    (`rules.excerpt`). The acknowledgements of the user items `items` (`rules.acknowledgements`) outside the turns,
-    each with whether its voice is taken and, for training, an entry of the ruler (`ruler_job`): its stretch, the
-    voice's other speech, the other speaker's, and a control word of the voice. With `split` "dev", every
-    acknowledgement and no turn. Returns the turns (voice, wave, text, proof), the acknowledgements (voice, item,
-    wave, entry, taken) and counts, with `manifest_checked`; without `keep`, the counts alone."""
+    labels become `rules.talker`). A dialogue of the corpus whose id a held-out part has, or another part of
+    `names` (the parts of the run: the same ids are in both subsets), is passed over (the counts are kept); in the
+    others with a voice of SIZES[0] diarizer turns of SECONDS[0] or more, the turns of one voice where the floor
+    passes (`rules.floor_turns`: from a sentence's start to a sentence with a proof, "floor" or "quiet") that no
+    diarizer turn of another voice overlaps (`jchat.alone`); `rules.taken` draws one voice of each dialogue,
+    SIZES[1] turns, DRAWN x SHOW_TURNS in the part (a part has one show), in its order. A turn's text is the
+    corpus's with its punctuation (`rules.excerpt`). The acknowledgements of the user items `items`
+    (`rules.acknowledgements`) outside the turns, each with an entry of the ruler (`ruler_job`): the
+    part's folder below the J-CHAT root, its stretch, the voice's other speech, the other speaker's, and a control
+    word of the voice. With `split` "dev", every acknowledgement and no turn. Returns the drawn dialogues (voice,
+    turns of (wave, text, proof)), the acknowledgements (voice, item, wave, entry) and counts; without `keep`, the
+    counts alone."""
     import random
 
     from saplex.cloud import jchat
 
     root, rate, counts = Path(jchat.ROOT), encode.RATE, Counter()
-    part = jchat.parts(root, [name])[0] if split == "train" else root / "heldout" / "dev" / name
+    run = jchat.parts(root, names) if split == "train" else [root / "heldout" / "dev" / one for one in names]
+    metas = {one.name: json.loads((one / "meta.json").read_text(encoding="utf-8")) for one in run}
+    part, meta = next(one for one in run if one.name == name), metas[name]
     stored = json.loads(Path(WORDS, split, f"{name}.json").read_text(encoding="utf-8"))["windows"]
-    meta = json.loads((part / "meta.json").read_text(encoding="utf-8"))
     texts, spans, cuts, starts = jchat.talks(part)[0], jchat.stored(part), meta["cuts"], meta["starts"]
+    twice = Counter(cut for one in metas.values() for cut in set(one["cuts"]))  # the parts of the run with each id
     held = set()
     if split == "train":
         held = {cut for one in root.glob("heldout/*/*/meta.json") for cut in json.loads(one.read_text("utf-8"))["cuts"]}
@@ -947,23 +937,24 @@ def floor_cut_job(split: str, name: str, items: list, keep: bool = True, manifes
         long = Counter(label for a, b, label in diarized.get(cut, ([], []))[0] if b - a >= builds.SECONDS[0])
         return max(long.values(), default=0) >= builds.SIZES[0]
 
-    eligible = {cut for cut in cuts if cut not in held and (split != "train" or enough(cut))}
+    eligible = {cut for cut in cuts if cut not in held and twice[cut] == 1 and (split != "train" or enough(cut))}
     counts.update({"cuts": len(set(cuts)), "held cuts": len(set(cuts) & held), "cuts eligible": len(eligible)})
+    counts["cuts in two parts"] = sum(twice[cut] > 1 for cut in set(cuts))
     audio = part_audio(part)
     by_cut, found, spoken_by, windows = {}, [], {}, {}  # spoken_by: every word of each voice of a dialogue
     for k, (text, said, (first, last), cut, second) in enumerate(zip(texts, stored, spans, cuts, starts, strict=True)):
         if cut not in eligible or not said:
             continue
-        said, (turns, spoken) = [tuple(one) for one in said], diarized.get(cut, ([], []))
-        following = starts[k + 1] if k + 1 < len(cuts) and cuts[k + 1] == cut else None
-        place = (second, second + (last - first) / jchat.RATE, following) if manifest else None
+        said, turns = [tuple(one) for one in said], diarized.get(cut, ([], []))[0]
         wave = audio[first * 3 // 2 : last * 3 // 2]  # 16 to 24 kHz
         diarizer = [(a, b, rules.talker(cut, label)) for a, b, label in turns]
         voices, loud = rules.speakers_of(said, diarizer, second), rules.loudness(wave, rate)
         windows[k] = (wave, said, text)
         counts["windows"] += 1
-        manifest_checked(said, text, loud, spoken, second, counts)
-        for a, b, end in rules.floor_turns(said, loud, voices, text, builds.SECONDS, spoken, place):
+        for a, b, end in rules.floor_turns(said, loud, voices, text, builds.SECONDS):
+            if jchat.alone(diarizer, second + said[a][1], second + said[b][2]) != voices[a]:
+                counts["turns not one speaker"] += 1  # another voice's diarizer turn inside its span
+                continue
             by_cut.setdefault(cut, {}).setdefault(voices[a], []).append((k, a, b, end))
             counts[f"turns, {end}"] += 1
         found += [
@@ -981,26 +972,28 @@ def floor_cut_job(split: str, name: str, items: list, keep: bool = True, manifes
     }
     counts["acknowledgements inside a turn"] = sum((nod[1], nod[2]) in within for nod in found)
     found = [nod for nod in found if (nod[1], nod[2]) not in within]  # an acknowledgement that begins a turn is in it
-    picked = rules.taken(by_cut, 0, builds.SIZES, {nod[5] for nod in found}) if split == "train" else []
-    counts.update({"cuts taken": len(picked), "turns taken": sum(len(turns) for _, _, turns in picked)})
+    owned, room = {nod[5] for nod in found}, DRAWN * rules.SHOW_TURNS
+    picked = rules.taken(by_cut, 0, builds.SIZES, owned, room) if split == "train" else []
+    counts.update({"cuts drawn": len(picked), "turns drawn": sum(len(turns) for _, _, turns in picked)})
     counts["acknowledgement candidates"] = len(found)
     if not keep:
-        return {"turns": [], "nods": [], "counts": dict(counts)}
-    mine = [
-        (voice, piece(*windows[k][:2], a, b, rate), rules.excerpt(windows[k][1], windows[k][2], a, b), end)
+        return {"dialogues": [], "nods": [], "counts": dict(counts)}
+    drawn = [
+        (
+            voice,
+            [(piece(*windows[k][:2], a, b, rate), rules.excerpt(*windows[k][1:], a, b), end) for k, a, b, end in turns],
+        )
         for _, voice, turns in picked
-        for k, a, b, end in turns
     ]
-    nods, chosen = [], {voice for _, voice, _ in picked}
+    nods = []
     for cut, k, a, b, item, voice, other in found:
         wave, said, _ = windows[k]
         first = spans[k][0]
         span = (first + round(said[a][1] * jchat.RATE), first + round(said[b][2] * jchat.RATE))
         own = [one[1] for one in spoken_by[cut] if one[0] == voice]
         itself, others = apart(own, span), apart([one[1] for one in spoken_by[cut] if one[0] == other], span)
-        entry = (
-            {"part": name, "clip": [[list(span)], itself, others]} if itself and others and split == "train" else None
-        )
+        entry = {"part": str(part.relative_to(root)), "clip": [[list(span)], itself, others]}
+        entry = entry if itself and others else None
         controls = [
             one[1]
             for one in spoken_by[cut]
@@ -1009,76 +1002,101 @@ def floor_cut_job(split: str, name: str, items: list, keep: bool = True, manifes
         if entry and controls:  # a word of the same voice that the diarizer is sure of, against the same speech
             control = random.Random(f"{cut}:{voice}:{span[0]}").choice(controls)
             entry["control"] = [[list(control)], apart(own, control), others]
-        nods.append((voice, item, piece(wave, said, a, b, rate), entry, split != "train" or voice in chosen))
-    return {"turns": mine, "nods": nods, "counts": dict(counts)}
+        nods.append((voice, item, piece(wave, said, a, b, rate), entry))
+    return {"dialogues": drawn, "nods": nods, "counts": dict(counts)}
 
 
 @app.function(image=ears, **PRIVATE)
-def floor_job(run_id: str, deadline: float, split: str, names: list, items: list, manifest: bool = True) -> dict:
-    """`floor`: the parts `names` of `split` cut on the CPU (`floor_cut_job`, side by side), and each part's turns
-    and acknowledgements heard again on the GPU as its cut comes: a turn is kept if Qwen3-ASR hears its text (kana
-    CER up to GATE), with its longest pause of PAUSE_S behind a filler or a particle if it has one; an
-    acknowledgement if it hears its item. For training, below `user-side/<run id>/` as the clips of a run of `fetch`
-    (`clips.json`, each turn with its part, its proof `end` and its pause), the acknowledgements of the voices taken
-    as `clips/bc/` and `backchannels.json` (`{voice: [[item, file]]}`); for dev the acknowledgements alone as the
-    set E5_SET. Both files are written again after every part, so a run stopped by its deadline keeps what it did.
-    On the volume of the runs, `ruler.json` (stretches of audio, no voice) and `result.json` (counts)."""
+def floor_job(run_id: str, deadline: float, split: str, names: list, items: list) -> dict:
+    """`floor`: the parts `names` of `split` cut on the CPU (`floor_cut_job`, side by side), and each part heard on
+    the GPU as its cut comes. Its drawn dialogues are heard in batches, each batch as many turns as the show still
+    has room for (SHOW_TURNS, counted in turns kept), until less than SIZES[0] is left: a turn is heard if
+    Qwen3-ASR hears its text (kana CER up to GATE); a voice with SIZES[0] turns so heard is kept, each turn with its
+    longest pause of PAUSE_S behind a filler or a particle if it has one. An acknowledgement is kept if Qwen3-ASR
+    hears its item, for training only of a voice kept. For training, below `user-side/<run id>/` as the clips of a
+    run of `fetch` (`clips.json`, each turn with its part, its proof `end` and its pause), the acknowledgements as
+    `clips/bc/` and `backchannels.json` (`{voice: [[item, file]]}`); for dev the acknowledgements alone as the
+    folder E5_SET below `backchannels/`. Both files are written again after every part, so a run stopped by its
+    deadline keeps what it did. Every hearing goes longest first: its first batch is its worst. On the volume of
+    the runs, `ruler.json` (stretches of audio and the folder of their part below the J-CHAT root, no voice) and
+    `result.json` (counts)."""
     began = time.time()
     volume.claim(Path(volume.RUNS_MOUNT, TASK, run_id, "attempt-floor"), runs.commit)
     volume.check_deadline(deadline)
-    out = Path(builds.ROOT, run_id) if split == "train" else Path(commonvoice.MOUNT, "sets", E5_SET)
+    out = Path(builds.ROOT, run_id) if split == "train" else Path(commonvoice.MOUNT, "backchannels", E5_SET)
     if out.exists():
         raise FileExistsError(f"{out} is written once")
     tts_bakeoff.verify(LOCK, (tts_bakeoff.ASR, tts_bakeoff.ALIGNER))
     asr, aligner, where = tts_bakeoff.load_ears()
-    rate, counts, listed, bank, ruler = encode.RATE, Counter(), [], {}, []
+    rate, counts, listed, bank, ruler, used = encode.RATE, Counter(), [], {}, [], []
     (out / "clips" / "bc").mkdir(parents=True)
+
+    def hear(waves, texts) -> list:  # the rows of `tts_bakeoff.recognize`, in the order of `waves`
+        order = sorted(range(len(waves)), key=lambda k: -len(waves[k]))
+        asked = [{"file": str(k), "text": texts[k]} for k in order]
+        rows = tts_bakeoff.recognize(
+            Path(tempfile.mkdtemp()), deadline, asr, aligner, asked, 8, lambda path: waves[int(path.name)]
+        )
+        return [row for _, row in sorted(zip(order, rows, strict=True), key=lambda one: one[0])]
 
     def heard(text, row):
         want, got = (normalize(to_kana(numerals(one))) for one in (text, row["heard"]))
         return bool(want) and cer([(want, got)])["distance"] <= builds.GATE * len(want)
 
-    for name, result in zip(
-        names, floor_cut_job.starmap([(split, one, items, True, manifest) for one in names]), strict=True
-    ):
+    def keep(voice, wave, text, end, row, name):  # a turn heard: its clip and its row of `clips.json`
+        said, loud = [tuple(word) for word in row["words"]], rules.loudness(wave, rate)
+        places = rules.placed(said, text)
+        paused = [one for one in rules.pauses(said, loud, *rules.PAUSE_S) if places[one[0]] != "elsewhere"]
+        first = max(0, round((said[0][1] - builds.EDGE) * rate))
+        kept = {"file": f"clips/{len(listed):06d}.wav", "source": "jchat", "voice": voice, "part": name}
+        kept |= {"text": text, "end": end}
+        kept["speech"] = [round(said[0][1] - first / rate, 3), round(said[-1][2] - first / rate, 3)]
+        if paused:
+            k, a, b = max(paused, key=lambda one: one[2] - one[1])
+            kept |= {"pause": [round(a - first / rate, 3), round(b - first / rate, 3)], "place": places[k]}
+        clip = wave[first : round((said[-1][2] + builds.EDGE) * rate)]
+        replay.write_wav(out / kept["file"], augment.levelled(clip, builds.LEVEL))
+        listed.append(kept)
+
+    for name, result in zip(names, floor_cut_job.starmap([(split, one, items, names) for one in names]), strict=True):
         volume.check_deadline(deadline)
         counts.update(result["counts"])
-        mine, nods = result["turns"], result["nods"]
-        waves, texts = (
-            [one[1] for one in mine] + [one[2] for one in nods],
-            [one[2] for one in mine] + [one[1] for one in nods],
-        )
-        asked = [{"file": str(k), "text": text} for k, text in enumerate(texts)]
-        rows = tts_bakeoff.recognize(
-            Path(tempfile.mkdtemp()), deadline, asr, aligner, asked, 8, lambda path, waves=waves: waves[int(path.name)]
-        )
-        for (voice, wave, text, end), row in zip(mine, rows[: len(mine)], strict=True):
-            if not heard(text, row):
-                counts["turns not heard"] += 1
-                continue
-            said, loud = [tuple(word) for word in row["words"]], rules.loudness(wave, rate)
-            places = rules.placed(said, text)
-            paused = [one for one in rules.pauses(said, loud, *rules.PAUSE_S) if places[one[0]] != "elsewhere"]
-            first = max(0, round((said[0][1] - builds.EDGE) * rate))
-            kept = {"file": f"clips/{len(listed):06d}.wav", "source": "jchat", "voice": voice, "part": name}
-            kept |= {
-                "text": text,
-                "end": end,
-                "speech": [round(said[0][1] - first / rate, 3), round(said[-1][2] - first / rate, 3)],
-            }
-            if paused:
-                k, a, b = max(paused, key=lambda one: one[2] - one[1])
-                kept |= {"pause": [round(a - first / rate, 3), round(b - first / rate, 3)], "place": places[k]}
-            clip = wave[first : round((said[-1][2] + builds.EDGE) * rate)]
-            replay.write_wav(out / kept["file"], augment.levelled(clip, builds.LEVEL))
-            listed.append(kept)
-        for (voice, item, wave, entry, taken), row in zip(nods, rows[len(mine) :], strict=True):
+        queue, kept_voices, room = list(result["dialogues"]), set(), rules.SHOW_TURNS
+        while queue and room >= builds.SIZES[0]:
+            batch, left = [], room
+            while queue and left >= builds.SIZES[0]:
+                voice, turns = queue.pop(0)
+                batch.append((voice, turns[:left]))
+                left -= len(batch[-1][1])
+            drawn = [(voice, *turn) for voice, turns in batch for turn in turns]
+            counts.update({"cuts taken": len(batch), "turns taken": len(drawn)})
+            mine = {}  # the turns of each voice drawn that Qwen3-ASR hears: the show counts these alone
+            for (voice, wave, text, end), row in zip(
+                drawn, hear([one[1] for one in drawn], [one[2] for one in drawn]), strict=True
+            ):
+                if heard(text, row):
+                    mine.setdefault(voice, []).append((voice, wave, text, end, row))
+                else:
+                    counts["turns not heard"] += 1
+            for voice, heard_turns in mine.items():
+                if len(heard_turns) < builds.SIZES[0]:  # too few for a dialogue of `real`: not kept, not counted
+                    counts["turns of voices under 3 heard"] += len(heard_turns)
+                    continue
+                room -= len(heard_turns)
+                kept_voices.add(voice)
+                for turn in heard_turns:
+                    keep(*turn, name)
+        used.append(rules.SHOW_TURNS - room)
+        nods = result["nods"]
+        for (voice, item, wave, entry), row in zip(
+            nods, hear([one[2] for one in nods], [one[1] for one in nods]), strict=True
+        ):
             if not heard(item, row):
                 counts["acknowledgements not heard"] += 1
                 continue
             counts["acknowledgements heard"] += 1
             ruler += [entry] if entry else []
-            if taken:
+            if split != "train" or voice in kept_voices:
                 file = f"clips/bc/{sum(map(len, bank.values())):06d}.wav"
                 replay.write_wav(out / file, augment.levelled(wave, builds.LEVEL))
                 bank.setdefault(voice, []).append([item, file])
@@ -1104,7 +1122,7 @@ def floor_job(run_id: str, deadline: float, split: str, names: list, items: list
         "run": run_id,
         "split": split,
         "parts": len(names),
-        "counts": dict(counts),
+        "counts": dict(counts) | {"turns per show": sorted(used, reverse=True)},
         "seconds": {"job": time.time() - began},
     }
     (made / "result.json").write_text(json.dumps(result), encoding="utf-8")
@@ -1141,7 +1159,7 @@ def ruler_job(deadline: float, names: list) -> dict:
     ]
     counts = Counter()
     for part in sorted({one["part"] for one in entries}):
-        arguments = ["-i", str(Path(jchat.ROOT, "windows", part, "audio.flac")), "-f", "f32le", "-ar", "24000"]
+        arguments = ["-i", str(Path(jchat.ROOT, part, "audio.flac")), "-f", "f32le", "-ar", "24000"]  # part: its folder
         audio = np.frombuffer(augment.ffmpeg([*arguments, "-ac", "1"], None), "<f4")
 
         def voice(spans, audio=audio):  # the stretches (samples at 16 kHz) one after the other, as one embedding
@@ -1358,9 +1376,11 @@ def manifest(processed: str, real: str, seed: int = 0, out: str = str(CONFIGS / 
     kinds = {
         kind: {"plain": {folder: trained(runs, folder) for folder in found}} for kind, found in tables["sets"].items()
     }
+    sources = {}  # a processed part and the folder whose compositions it holds
     for kind, run in (one.split("=") for one in processed.split(",")):
         parts = sorted(entry.path for entry in runs.listdir(f"{TASK}/{run}") if entry.path.rsplit("/", 1)[-1].isdigit())
         kinds[kind]["processed"] = {folder: trained(runs, folder) for folder in parts}
+        sources |= {part: json.loads(b"".join(runs.read_file(f"{part}/records.json")))["source"] for part in parts}
     on_data = builds.RECORDS.removeprefix(f"{commonvoice.MOUNT}/")
     for kind, sets in (one.split("=") for one in filter(None, real.split(","))):
         found = {f"{builds.RECORDS}/{name}": trained(data, f"{on_data}/{name}") for name in sets.split("+")}
@@ -1369,7 +1389,9 @@ def manifest(processed: str, real: str, seed: int = 0, out: str = str(CONFIGS / 
         kind: {pool: {f: one for f, one in folders.items() if one[0]} for pool, folders in pools.items()}
         for kind, pools in kinds.items()
     }
-    made = {"seed": seed, "shares": tables["mix"], "stages": rules.stages(kinds, tables["mix"], seed)}
+    stage = tomllib.loads((CONFIGS / "stages" / "4b.toml").read_text(encoding="utf-8"))
+    last = stage["steps"] * stage["batch"] * stage["accumulate"]  # 4b reads each of its records about once
+    made = {"seed": seed, "shares": tables["mix"], "stages": rules.stages(kinds, tables["mix"], seed, last, sources)}
     made["pools"] = {
         kind: {
             pool: {
@@ -1430,34 +1452,29 @@ def natural(
 
 
 @app.local_entrypoint()
-def floor(
-    split: str = "train",
-    names: str = "",
-    cut_only: bool = False,
-    manifest: bool = True,
-    gpu: str = "L4",
-    minutes: int = 240,
-):
+def floor(split: str = "train", names: str = "", cut_only: bool = False, gpu: str = "L4", minutes: int = 240):
     """`floor_job` over the J-CHAT parts `names` of `split` (all whose words `words` stored, without it): the
-    dialogues of one voice for training (then `reply --clips <run>` and `real`), or with `--split dev` the set
-    E5_SET; `--no-manifest` leaves out the proof "manifest". With `--cut-only`, the CPU cut alone
-    (`floor_cut_job`, no wave kept), its counts summed: the pilot. The CPU is not in the price printed."""
+    dialogues of one voice for training (then `reply --clips <run>` and `real`), or with `--split dev` the folder
+    E5_SET. With `--cut-only`, the CPU cut alone (`floor_cut_job`, no wave kept), its counts summed and the turns
+    drawn of each part: the pilot. The CPU is not in the price printed."""
     stored = sorted(Path(one.path).stem for one in data.listdir(f"jchat/words/{split}") if one.path.endswith(".json"))
     parted = [one for one in names.split(",") if one] or stored
     if missing := sorted(set(parted) - set(stored)):
         sys.exit(f"no stored words for {', '.join(missing)}: run `words` for them first")
     items = list(json.loads((CONFIGS / "backchannels.json").read_text(encoding="utf-8"))["u"])
     if cut_only:
-        counts = Counter()
-        for result in floor_cut_job.starmap([(split, one, items, False, manifest) for one in parted]):
+        counts, drawn = Counter(), []
+        for result in floor_cut_job.starmap([(split, one, items, parted, False) for one in parted]):
             counts.update(result["counts"])
-        print(json.dumps({"parts": len(parted)} | dict(sorted(counts.items())), indent=1))
+            drawn.append(result["counts"].get("turns drawn", 0))
+        summed = {"parts": len(parted)} | dict(sorted(counts.items())) | {"turns drawn per part": sorted(drawn)}
+        print(json.dumps(summed, indent=1))
         return
     run = begin()
     options, usd = bake.host(gpu, 60 * minutes)
     print(f"run {run}: {len(parted)} parts, at most ${60 * minutes * usd:.2f} at list price", flush=True)
     job = floor_job.with_options(**options)
-    result = job.spawn(run, time.time() + 60 * minutes, split, parted, items, manifest).get()
+    result = job.spawn(run, time.time() + 60 * minutes, split, parted, items).get()
     print(json.dumps(result | {"usd": round(result["seconds"]["job"] * usd, 2)}, indent=1, ensure_ascii=False))
 
 

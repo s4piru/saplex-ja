@@ -98,27 +98,56 @@ def mix(pools, shares, seed, size=None) -> tuple[list[str], dict]:
     return named, {name: count / sum(read.values()) for name, count in read.items()}
 
 
-BARGE_IN = 8  # times that stage 4a reads the barge-in records over the dialogues of 3b, as in M4-03
+POOLS = ("real", "processed", "plain")  # the pools of `[mix]`
+ROOM = 0.05  # how far 4b may be from its records `last` and above its share `late_backchannel`, as shares of them
 
 
-def stages(kinds, shares, seed) -> dict:
+def stages(kinds, shares, seed, last, sources=None) -> dict:
     """For each stage of the run of plan v2 (2, 3a, 3b, 4a, 4b), the folders that its `--data` names and what it
     then reads: training records and hours by pool and kind. `kinds` maps a kind of set (`single`, `dialogues`,
-    `bargein`, `backchannel`) to its pools, and a pool to its folders with the training records and hours of
-    each. Every kind is a `mix` of its pools at `shares` (a kind without one of the pools at the shares of the
-    others among themselves) of as many records as its plain pool has: a stage reads as much as before the user
-    side, a small pool more than once. 2 and 3a read the single turns, 3b the dialogues, 4a the dialogues and
-    BARGE_IN times the barge-in records, 4b what 4a reads and the backchannel records."""
-    where, mixed = {}, {}
+    `bargein`, `backchannel`) to its pools, and a pool to its folders with the training records and hours of each;
+    `shares` is `[mix]` of `configs/data/user_side.toml`. A kind is a `mix` of its pools (a kind without one of the
+    pools at the shares of the others among themselves), of as many records as read no pool twice (`once`).
+
+    2 and 3a read the single turns at the shares of `[mix]`, as many as the plain pool has (as C2 read them); 3b
+    the dialogues at those shares, once; 4a the barge-in kind alone at the late shares (`late_real` of them real,
+    processed and plain in their ratio), once. 4b reads `last` records: `late_backchannel` of them of the
+    backchannel kind, and of the barge-in kind, of each pool the first folders of the order 4a reads, what makes
+    `late_real` of the stage real.
+
+    From 3b on a stage names no composition twice: no folder twice, and no processed part beside the folder it was
+    made from (`sources` maps a processed part to it: the same compositions, of the same draw). 4a and 4b read at
+    least `least_real` real, measured, and 4b lists `last` records and at most `late_backchannel` of the backchannel
+    kind, each within ROOM; anything else is refused."""
+    early = {pool: shares[pool] for pool in POOLS}
+
+    def late(real) -> dict:  # `real` of the records real, processed and plain in their ratio
+        return {"real": real} | {pool: (1 - real) * early[pool] / (1 - early["real"]) for pool in POOLS[1:]}
+
+    where = {}
     for kind, pools in kinds.items():
-        total = sum(shares[pool] for pool in pools)
-        counts = {pool: {folder: count for folder, (count, _) in folders.items()} for pool, folders in pools.items()}
-        size = sum(counts["plain"].values())
-        mixed[kind] = mix(counts, {pool: shares[pool] / total for pool in pools}, seed, size)[0]
         where |= {folder: (pool, kind, *one) for pool, folders in pools.items() for folder, one in folders.items()}
-    talks = mixed["dialogues"] + BARGE_IN * mixed["bargein"]
-    data = {"2": mixed["single"], "3a": mixed["single"], "3b": mixed["dialogues"], "4a": talks}
-    data["4b"] = talks + mixed["backchannel"]
+
+    def mixed(kind, table, size=None) -> list[str]:
+        counts = {pool: {folder: count for folder, (count, _) in one.items()} for pool, one in kinds[kind].items()}
+        share = {pool: table[pool] / sum(table[one] for one in counts) for pool in counts}
+        once = min(sum(counts[pool].values()) / share[pool] for pool in counts)
+        return mix(counts, share, seed, size or once)[0]
+
+    single = mixed("single", early, sum(count for count, _ in kinds["single"]["plain"].values()))
+    back = mixed("backchannel", early, shares["late_backchannel"] * last)
+    rest = last - sum(where[folder][2] for folder in back)
+    data = {
+        "2": single,
+        "3a": single,
+        "3b": mixed("dialogues", early),
+        "4a": mixed("bargein", late(shares["late_real"])),
+    }
+    data["4b"] = mixed("bargein", late(shares["late_real"] * last / rest), rest) + back
+    for stage in ("3b", "4a", "4b"):
+        made = [(sources or {}).get(folder, folder) for folder in data[stage]]
+        if twice := sorted({folder for folder in made if made.count(folder) > 1}):
+            raise ValueError(f"stage {stage} would read the compositions of {twice} twice")
     out = {}
     for stage, folders in data.items():
         read = {}
@@ -128,6 +157,14 @@ def stages(kinds, shares, seed) -> dict:
             read[f"{pool} {kind}"] = {"records": was["records"] + count, "hours": was["hours"] + hours}
         read = {name: one | {"hours": round(one["hours"], 2)} for name, one in sorted(read.items())}
         out[stage] = {"data": ",".join(folders), "read": read}
+    for stage in ("4a", "4b"):
+        read = out[stage]["read"]
+        records = sum(one["records"] for one in read.values())
+        real = sum(one["records"] for name, one in read.items() if name.startswith("real ")) / records
+        backs = sum(one["records"] for name, one in read.items() if name.endswith(" backchannel")) / records
+        far = stage == "4b" and abs(records - last) > ROOM * last
+        if real < shares["least_real"] or backs > shares["late_backchannel"] + ROOM or far:
+            raise ValueError(f"{stage} would read {records} records ({last} for 4b), real {real:.3f}, back {backs:.3f}")
     return out
 
 
@@ -423,35 +460,40 @@ def speakers_of(words, turns, offset) -> list:
     return found
 
 
-def proof(words, at, text, loud, voices, spoken=(), place=None) -> str | None:
+def proof(words, at, text, loud, voices) -> str | None:
     """How the word `at` of a window (`words`, `text`, `loud` and `voices` as for `floor_turns`) is proven to end a
-    turn: "floor", `text` ends a sentence with it (`marks`) and the next word is another voice's; else the shared
-    proof of M7-C1 (`end_proof`, with `spoken` and `place`: "quiet" or "manifest"). None: a sentence alone is no
-    end."""
+    turn: "floor", `text` ends a sentence with it (`marks`), the next word is another voice's and no later word of
+    its own voice in the window starts within END_S of it (its next sentence that soon is the same turn, whatever a
+    listener says between); else the shared proof of M7-C1 (`end_proof` without the manifest: "quiet"; decision
+    0131). None: a sentence alone is no end."""
     if at + 1 < len(words) and voices[at + 1] not in (None, voices[at]) and marks(words, text)[at][0]:
-        return "floor"
-    return end_proof(words, at, text, loud, spoken, place)
+        later = range(at + 1, len(words))
+        if not any(voices[k] == voices[at] and words[k][1] - words[at][2] < END_S for k in later):
+            return "floor"
+    return end_proof(words, at, text, loud)
 
 
-def floor_turns(words, loud, voices, text, lengths, spoken=(), place=None) -> list[tuple[int, int, str]]:
+def floor_turns(words, loud, voices, text, lengths) -> list[tuple[int, int, str]]:
     """Turns of one voice in a window of a recorded dialogue: `words` the aligner's words of its text `text` (the
-    corpus's, with its punctuation), `voices` the voice of each (`speakers_of`), `loud` its levels (`loudness`),
-    `spoken` and `place` those of `end_proof` (without `place`, no proof "manifest"). A run of words of one voice
-    goes on through fillers, pauses up to PAUSE_S[1] and the voice's next sentence; it breaks where the voice
-    changes or is None, at a longer silence, and at one of BREAK or more that is not quiet (`hushed`). It ends at a
-    word that `proof` proves; a run that breaks elsewhere is no turn. A turn's speech lasts `lengths` (s). The
-    first and the last word of each and the proof."""
+    corpus's, with its punctuation), `voices` the voice of each (`speakers_of`), `loud` its levels (`loudness`). A
+    run of words of one voice goes on through fillers, pauses up to PAUSE_S[1] and the voice's next sentence; it
+    breaks where the voice changes or is None, at a longer silence, and at one of BREAK or more that is not quiet
+    (`hushed`). It is a turn if it begins where `text` begins a sentence (the window's first word, or a word behind
+    a mark that ends one: `marks`) and ends at a word that `proof` proves; its speech lasts `lengths` (s). The first
+    and the last word of each and the proof."""
+    stops = [stop for stop, _ in marks(words, text)]
     made, first = [], 0
     for at, voice in enumerate(voices):
         if voice is None:
             first = at + 1
             continue
-        end = proof(words, at, text, loud, voices, spoken, place)
+        end = proof(words, at, text, loud, voices)
         if not end and at + 1 < len(words) and voices[at + 1] == voice:
             gap = words[at + 1][1] - words[at][2]
             if gap <= PAUSE_S[1] and (gap < BREAK or hushed(loud, words[at][2], words[at + 1][1])):
                 continue
-        if end and lengths[0] <= words[at][2] - words[first][1] <= lengths[1]:
+        opens = first == 0 or stops[first - 1]
+        if end and opens and lengths[0] <= words[at][2] - words[first][1] <= lengths[1]:
             made.append((first, at, end))
         first = at + 1
     return made
@@ -473,19 +515,20 @@ def excerpt(words, text, first, last) -> str:
 def taken(by_cut, seed, sizes, owned=frozenset(), room=SHOW_TURNS) -> list[tuple[str, str, list]]:
     """The turns that a build takes of the dialogues of one show: `by_cut` maps a dialogue of the corpus to the
     turns of each of its voices (`floor_turns`, in time order). The dialogues come in the order of
-    sha256(seed:dialogue) until `room` turns are taken; of each, one voice is drawn with the seed among those with
-    `sizes[0]` turns or more, and its first `sizes[1]` turns are taken. In OWNED of the dialogues (drawn) the voices
-    of `owned`, those with an acknowledgement of their own, go first: "real voices first" (decision 0129)."""
+    sha256(seed:dialogue), `room` turns at the most, until less than `sizes[0]` is left; of each, one voice is
+    drawn with the seed among those with `sizes[0]` turns or more, and its first `sizes[1]` turns (fewer if the
+    room is less) are taken. In OWNED of the dialogues (drawn) the voices of `owned`, those with an acknowledgement
+    of their own, go first: "real voices first" (decision 0129)."""
     made = []
     for cut in sorted(by_cut, key=lambda cut: hashlib.sha256(f"{seed}:{cut}".encode()).hexdigest()):
-        if room <= 0:
+        if room < sizes[0]:
             break
         rng = random.Random(f"{seed}:{cut}")
         enough = sorted(voice for voice, turns in by_cut[cut].items() if len(turns) >= sizes[0])
         first = [voice for voice in enough if voice in owned] if rng.random() < OWNED else []
         if enough:
             voice = rng.choice(first or enough)
-            made.append((cut, voice, by_cut[cut][voice][: sizes[1]]))
+            made.append((cut, voice, by_cut[cut][voice][: min(sizes[1], room)]))
             room -= len(made[-1][2])
     return made
 

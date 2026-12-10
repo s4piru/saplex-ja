@@ -3,8 +3,9 @@
 - **Choice:** `floor` cuts J-CHAT turns where the floor passes: one diarizer voice per corpus dialogue
   (labels read in memory, written only as `talker`'s hash), its first 6 turns, 300 turns per show (a part has one
   show: the cap per show is the cap per part), text from the corpus with its punctuation, Qwen3-ASR kana CER ≤ 0.20.
-- A turn ends at a sentence of the corpus with a proof (floor, or decision 0130's `end_proof`), the rule of 2026-12-10;
-  runs over 12 s are dropped (no "hold" clips: `real` has no turn without an answer).
+- A turn begins where the corpus text begins a sentence and ends at one with a proof (floor, or decision 0130's
+  "quiet"; not "manifest": its check passed 31.7% of short silences against 5%, the lead, 2026-12-10); runs over
+  12 s are dropped (no "hold" clips: `real` has no turn without an answer).
 - Real backchannels come only from the same voice of the same dialogue (decision 0129); in half of the dialogues a
   voice with such a clip goes first. The speaker encoder is a ruler only (`ruler_job`: counts, nothing stored).
 - No `jc-<part>` check in `heldout.check`: the voice is a hash; `jchat.parts` refuses held parts, held cut ids are skipped.
