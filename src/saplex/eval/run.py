@@ -37,7 +37,8 @@ def trace(engine, item) -> dict:
         said += [] if out.token is None else [text(out.token)]
     found = {key: value for key, value in item.items() if not isinstance(value, np.ndarray)}
     found |= {"at": at, "clip_frames": clip.size // n, "text_at": before} if clip is not None else {}
-    return found | {"loud": loud, "text": "".join(said)}
+    watched = getattr(engine, "frames", None)
+    return found | {"loud": loud, "text": "".join(said)} | ({"frames": watched} if isinstance(watched, list) else {})
 
 
 def dev_items(folders, count, paused) -> list[dict]:
