@@ -1,4 +1,4 @@
-# 0135 Aimed synthetic dialogues: a second writer, new kinds, asked pauses, 500 topics (M7-C8)
+# 0135 Aimed synthetic dialogues: a second writer, new kinds, asked pauses, 467 topics (M7-C8)
 
 Decided by Track C of M7-C8 under the owner's order of 2026-12-10 (aimed dialogues) and the standing delegation.
 

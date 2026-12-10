@@ -117,6 +117,23 @@ def test_the_thinker_writes_the_user_of_about_a_third_of_the_scripts():
     assert [s.second for s in scripts] != [s.second for s in textgen.draw("run", 8, 2000)]
 
 
+def test_the_fillers_shown_for_a_pause_are_drawn_per_script_and_spread():
+    drawn = [textgen.fillers(f"run-{n:04d}") for n in range(700)]
+    assert drawn[:3] == [textgen.fillers(f"run-{n:04d}") for n in range(3)]
+    assert all(len(set(two)) == 2 and set(two) <= set(prompts.FILLERS) for two in drawn)
+    counts = Counter(filler for two in drawn for filler in two)
+    assert set(counts) == set(prompts.FILLERS) and max(counts.values()) < 0.36 * len(drawn)  # 2 of 7 is 0.29
+
+
+def test_the_endings_shown_for_a_trailing_turn_are_drawn_per_script_and_spread():
+    drawn = [textgen.endings(f"run-{n:04d}") for n in range(900)]
+    assert drawn[:3] == [textgen.endings(f"run-{n:04d}") for n in range(3)]
+    assert all(len(set(two)) == 2 and set(two) <= set(prompts.ENDINGS) for two in drawn)
+    counts = Counter(ending for two in drawn for ending in two)
+    assert set(counts) == set(prompts.ENDINGS) and max(counts.values()) < 0.3 * len(drawn)  # 2 of 9 is 0.22
+    assert [textgen.fillers(f"run-{n:04d}") for n in range(3)] != drawn[:3]  # a key of its own
+
+
 def test_a_pause_is_asked_for_a_quarter_of_the_utterances_that_can_have_one():
     asked = [textgen.pause(f"run-{n:04d}", exchange, "question") for n in range(1000) for exchange in range(4)]
     assert abs(sum(asked) / len(asked) - prompts.THINK / 100) < 0.03
@@ -318,13 +335,18 @@ def test_dialogues_keep_the_ids_of_the_thinker_and_the_readings_of_the_generator
     assert str(first.turns[1].token_ids)[1:-1] in str(last[0])
     # The simulator is asked with the role, the topic, the style and the kind of each script, and shown the dialogue.
     users = [rows for step, rows in models.asked if step == "user"]
-    assert users[0] == [
-        textgen.simulator_ids(Gemma(), prompts.simulator(s.persona, s.topic, s.style, s.kinds[0], [])) for s in scripts
+    opening = [
+        prompts.simulator(s.persona, s.topic, s.style, s.kinds[0], [], endings=textgen.endings(s.family))
+        for s in scripts
     ]
+    assert users[0] == [textgen.simulator_ids(Gemma(), asks) for asks in opening]
     history = [(first.turns[0].display, first.turns[1].display)]
     assert textgen.pause("run-0000", 1, "trailing") and not textgen.pause("run-0000", 0, "question")
-    asks = prompts.simulator(first.persona, first.topic, first.style, "trailing", history, pause=True)
-    assert users[-1] == [textgen.simulator_ids(Gemma(), asks)] and prompts.PAUSE in asks[1]["content"]
+    shown = textgen.fillers("run-0000")
+    ends = textgen.endings("run-0000")
+    asks = prompts.simulator(first.persona, first.topic, first.style, "trailing", history, False, shown, ends)
+    assert users[-1] == [textgen.simulator_ids(Gemma(), asks)] and prompts.PAUSE.format(*shown) in asks[1]["content"]
+    assert "「{}」や「{}」のような言葉".format(*ends) in asks[1]["content"]
 
 
 def test_dialogues_stop_at_ids_that_do_not_decode_to_the_saved_text():
