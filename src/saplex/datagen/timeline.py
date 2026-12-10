@@ -120,13 +120,14 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pa
     longest first) holds a thinking pause with the probability `thinking_pause.prob`: a silence of `cut` is made
     `thinking_pause.dur_s` long in all, in its middle, with the room of the clip (`room`), never digital silence. It
     is the longest; with `thinking_pause.drawn` it is drawn among them, and a turn whose writer chose one of them
-    (`chosen`) always pauses, there. A user turn with `natural` (a recorded one) holds that pause as it is, cut to
-    its speech, and draws no number for it. The events are `user_turn` (`start_f`, `end_f`, `kind`, `pause`: the
-    frames [first, last) of a thinking or a natural pause) and `agent_turn` (`se_f`, `first_tok_f`, `ss_f`,
-    `yielded`, `tokens`, and `late`: its tokens fed more than one frame behind their sound). The user speaks over an
-    agent turn with `heard`, `barge_in.overlap_s` of `cfg` before the agent yields (`barge_in.place`): the event
-    `barge_in` behind the turn has `user_f` and `cut_f`. Where that cannot be done the turn is said to its end and
-    the dialogue ends with it: what follows was written for the turn as heard.
+    (`chosen`) always pauses, there. A user turn with `natural` (a recorded one, without `cut` or `ends`) holds that
+    pause as it is, cut to its speech and, behind an answer it speaks over, to the frames from two behind its SS on
+    (the agent silent again), and draws no number for it. The events are `user_turn` (`start_f`, `end_f`, `kind`,
+    `pause`: the frames [first, last) of a thinking or a natural pause) and `agent_turn` (`se_f`, `first_tok_f`,
+    `ss_f`, `yielded`, `tokens`, and `late`: its tokens fed more than one frame behind their sound). The user speaks
+    over an agent turn with `heard`, `barge_in.overlap_s` of `cfg` before the agent yields (`barge_in.place`): the
+    event `barge_in` behind the turn has `user_f` and `cut_f`. Where that cannot be done the turn is said to its end
+    and the dialogue ends with it: what follows was written for the turn as heard.
 
     With `barge` (stage 4a, a dialogue whose text planned no barge-in) the user also speaks over answers that the
     text left alone, drawn in the audio: `barge_in.prob` of the answers with an utterance behind them, only on
@@ -173,6 +174,7 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pa
                 pause, end = [[(at + first) // SAMPLES, (at + last + gap) // SAMPLES]], end + gap
             if turn.natural is not None:
                 first, last = (min(max(round(second * RATE), start), end) for second in turn.natural)
+                first = max(first, floor * SAMPLES - at)  # not while an answer that the turn speaks over sounds
                 pause += [[(at + first) // SAMPLES, (at + last) // SAMPLES]] if first < last else []
             marks = []
             if turn.ends:

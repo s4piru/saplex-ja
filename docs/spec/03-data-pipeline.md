@@ -375,8 +375,9 @@ half of the silence; played forth and back; never digital silence), and the even
 frames. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
 of their own (`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word
 times and the corpus's punctuation; `floor` keeps a turn's longest such pause). `real` gives such a turn the clip's
-`pause` as `natural`, at the clip's speed, and `compose` writes its frames, cut to the speech, into the event
-`pause` without drawing a number. `words` aligns every window of the stored parts once and keeps the words on
+`pause` as `natural`, at the clip's speed, and `compose` writes its frames, cut to the speech (behind an answer
+that the turn speaks over, to the frames from two behind its SS), into the event `pause` without drawing a
+number. `words` aligns every window of the stored parts once and keeps the words on
 the private data volume (`/data/jchat/words/<split>/<part>.json`: for each window in its order, [word, start, end]
 in s of the window); `natural` cuts on the CPU from them (`cut_job`, a part each) and hears only the cut turns
 again; a turn's text is its words with the corpus's marks of a sentence end behind its last (`joined`), so a question
@@ -588,7 +589,7 @@ plain 0.25; starting values, settled in C1):
 |---|---|---|
 | plain | a synthetic record as the sets above make it | `scripts/tts_bakeoff.py::records` |
 | processed | a synthetic training record whose user channel went through a drawn chain and was encoded again; labels, agent codes, events and split are those of the record | `scripts/user_side.py::process` |
-| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT turns with a pause of their own, `jchat-ja`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch` (or `::natural`), `::reply`, `::real` (`--again`: a run's stored replies composed again with the table as it is, without the speakers that its finished sets (single turns, `-3b`) keep out: `left_out.json`, `clean`'s copy; `--only singles` or `--only dialogues`: that set alone, of a run of its own or composed again; a set of no record still has its `records.json`) |
+| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT turns with a pause of their own, `jchat-ja`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch` (or `::natural`), `::reply`, `::real` (`--again`: a run's stored replies composed again with the table as it is, without the speakers that its finished sets (single turns, `-3b`, `-4a`, `-4b`) keep out: `left_out.json`, `clean`'s copy; `--only singles` or `--only dialogues`: that set alone, of a run of its own or composed again; a set of no record still has its `records.json`) |
 
 `saplex.datagen.augment` has the steps. Each keeps the length of the channel and the place of every sound (tests:
 within 12 ms), so the frames keep their labels. A chain has them in this order, each with the probability and

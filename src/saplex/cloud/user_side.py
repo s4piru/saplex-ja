@@ -422,9 +422,9 @@ def sources(manifest, plan) -> dict[str, tuple[str, str]]:
 
 def kept_apart(run) -> set[str]:
     """The speakers that the finished sets of the run `run` of `real` keep out of training (`kept_out`): of its
-    single turns and of its dialogues `-3b`, each that has a `records.json` (a set that `--only` left out has
-    none). FileNotFoundError for a run with neither: what it kept out is not known."""
-    finished = [Path(f"{RECORDS}/{run}{suffix}") for suffix in ("", "-3b")]
+    single turns and of its dialogues (`-3b`, `-4a` or `-4b`), each that has a `records.json` (a set that `--only`
+    left out has none). FileNotFoundError for a run with none: what it kept out is not known."""
+    finished = [Path(f"{RECORDS}/{run}{suffix}") for suffix in ("", "-3b", "-4a", "-4b")]
     finished = [folder for folder in finished if (folder / "records.json").exists()]
     if not finished:
         raise FileNotFoundError(f"no finished set of the run {run} below {RECORDS}")
@@ -432,8 +432,8 @@ def kept_apart(run) -> set[str]:
 
 
 def kept_out(folder) -> set[str]:
-    """The speakers whose records the set `folder` of `real` (a folder of dialogues) keeps out of training: of
-    those that `configs/data/left_out.json` names for it (`left_out`) and, where `clean` made its copy
+    """The speakers whose records the set `folder` of `real` (its single turns or its dialogues) keeps out of
+    training: of those that `configs/data/left_out.json` names for it (`left_out`) and, where `clean` made its copy
     `<folder>-train`, of those that the copy leaves out. A set composed again from its replies leaves them out."""
     manifest = json.loads(Path(folder, "records.json").read_text(encoding="utf-8"))["manifest"]
     out, train = left_out(str(folder)), Path(f"{folder}-train", "records.json")

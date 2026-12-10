@@ -375,6 +375,14 @@ def test_real_with_only_composes_that_set_alone_and_again_leaves_out_what_its_fi
         (records / name / "records.json").write_text(json.dumps({"manifest": kept}), encoding="utf-8")
     user_side.real_job.local("re", "1", 0.0, *given, task, "pre", ("3b",), 0, 3, "singles")
     assert made["groups"] == [[f"{n:04d}"] for n in range(6)]
+    # with dialogues of 4a too, of whose copy `clean` left v0 out: what both sets keep out stays out
+    rows = [[f"d4a-{n:06d}", "train", f"v{n}"] for n in range(3)]
+    for name, kept in (("pre-4a", rows), ("pre-4a-train", rows[1:])):
+        (records / name).mkdir()
+        (records / name / "records.json").write_text(json.dumps({"manifest": kept}), encoding="utf-8")
+    assert user_side.builds.kept_apart("pre") == {"v0", "v2"}
+    user_side.real_job.local("re2", "1", 0.0, *given, task, "pre", ("3b",), 0, 3, "singles")
+    assert made["groups"] == [[f"{n:04d}"] for n in range(3, 6)]
     # a set of no group still has its records.json, so that `--again` knows what it kept out
     monkeypatch.setattr(user_side.rules, "dialogues", lambda by_voice, seed, size, times: [])
     user_side.real_job.local("none", "1", 0.0, *given, "", "", ("3b",), 0, 3, "dialogues")

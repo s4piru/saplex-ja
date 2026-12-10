@@ -230,6 +230,13 @@ def heard(file):
     return np.concatenate([np.zeros(3600), np.full(20400, 0.1), np.zeros(3600)]).astype(np.float32)
 
 
+def long_heard(file):
+    """A recorded clip of 3.8 s that sounds from 0.15 to 3.65 s, or a reply of the agent."""
+    if not file.startswith("clips/"):
+        return read(file)
+    return np.concatenate([np.zeros(3600), np.full(84000, 0.1), np.zeros(3600)]).astype(np.float32)
+
+
 def built(groups, made, table=REAL, stage=("1b", "2", "3a"), bank=None, draw=0):
     scripts, clips, found, words, spans = made
     pack, gen = lambda user, agent: user, {"audio": "M7-A3/run"}  # noqa: E731
@@ -309,19 +316,14 @@ def test_a_recorded_turn_that_ends_on_a_continuing_word_has_the_delay_of_a_trail
 
 @pytest.mark.parametrize("rate", [0.9, 1.1])
 def test_a_recorded_pause_is_held_at_the_speed_of_its_clip_inside_the_turn_on_pad_targets(rate):
-    def long(file):  # a recorded clip of 3.8 s that sounds from 0.15 to 3.65 s, or a reply of the agent
-        if not file.startswith("clips/"):
-            return read(file)
-        return np.concatenate([np.zeros(3600), np.full(84000, 0.1), np.zeros(3600)]).astype(np.float32)
-
     scripts, clips, found, words, spans = exchanges(3, "jchat", "jc-000001")
     for number, pause in (("0000", [1.0, 3.0]), ("0001", [3.0, 3.75])):  # the second runs behind the speech
         clips[number] |= {"speech": [0.15, 3.65], "pause": pause}
     clips["0002"] |= {"speech": [0.15, 3.65], "source": "common-voice", "voice": "cv-00007"}  # no pause stored
     table = REAL | {"speed": 1.0, "speed_rate": [rate] * 2}
     pack, gen = lambda user, agent: user, {"audio": "M7-A3/run"}  # noqa: E731
-    args = (scripts, clips, "a000", found, words, spans, long, CFG, table, SPEC, stream, pack, gen, TOKENS, ("3b",))
-    made, dropped, _, _ = user_side.real([["0000"], ["0001"], ["0002"]], *args, 0, None, 0)
+    args = (scripts, clips, "a000", found, words, spans, long_heard, CFG, table, SPEC, stream, pack, gen, TOKENS)
+    made, dropped, _, _ = user_side.real([["0000"], ["0001"], ["0002"]], *args, ("3b",), 0, None, 0)
     assert [one["meta"].id for one in made] == ["d3b-000000", "d3b-000001", "d3b-000002"] and dropped == {}
     (inside, behind, plain) = (one["meta"].events[0] for one in made)
     ((first, last),) = inside["pause"]
@@ -335,6 +337,24 @@ def test_a_recorded_pause_is_held_at_the_speed_of_its_clip_inside_the_turn_on_pa
         for first, last in event["pause"]:  # the agent waits through the user's pause
             assert (label[first:last] == SPEC.pad).all()
         assert not np.isin(label[event["start_f"] : event["end_f"]], [SPEC.se, SPEC.ss]).any()
+
+
+def test_each_turn_of_a_recorded_dialogue_holds_the_pause_of_its_own_clip_at_its_own_speed():
+    scripts, clips, found, words, spans = exchanges(2, "jchat", "jc-000001")
+    pauses = {"0000": [1.0, 1.5], "0001": [2.0, 3.0]}
+    for number, pause in pauses.items():
+        clips[number] |= {"speech": [0.15, 3.65], "pause": pause}
+    table = REAL | {"speed": 1.0, "speed_rate": [0.85, 1.15]}
+    pack, gen = lambda user, agent: user, {"audio": "M7-A3/run"}  # noqa: E731
+    args = (scripts, clips, "a000", found, words, spans, long_heard, CFG, table, SPEC, stream, pack, gen, TOKENS)
+    (one,), dropped, _, _ = user_side.real([["0000", "0001"]], *args, ("3b",), 0, None, 0)
+    rates = json.loads(one["meta"].gen["user_side"])[0]["rates"]
+    assert dropped == {} and abs(rates[0] - rates[1]) > 0.05  # the two turns are said at speeds of their own
+    turns = [event for event in one["meta"].events if event["type"] == "user_turn"]
+    for event, (start, end), rate in zip(turns, pauses.values(), rates, strict=True):
+        ((first, last),) = event["pause"]
+        assert abs(first - event["start_f"] - (start - 0.15) / rate / 0.08) <= 1
+        assert abs(last - first - (end - start) / rate / 0.08) <= 1
 
 
 def test_a_real_voice_says_backchannels_of_its_own_recordings_only_and_in_a_composition_of_its_own(monkeypatch):
