@@ -249,7 +249,7 @@ def real(
         if not said:
             continue
         for turn in said:  # the clip's own pause, at the speed at which the clip is said
-            clip = clips.get(turn.row[:-3], {}) if turn.role == "user" else {}
+            clip = clips[turn.row[:-3]] if turn.role == "user" else {}
             if clip.get("pause"):
                 turn.natural = tuple(second / by_file[clip["file"]] for second in clip["pause"])
         voices, recorded = (agent, clips[group[0]]["voice"]), ("train", RIGHTS[source])

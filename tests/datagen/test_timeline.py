@@ -102,6 +102,8 @@ def test_a_recorded_pause_is_held_as_it_is_inside_the_turn_and_draws_no_number()
         wanted = [(at + round(at_s * RATE)) // SAMPLES for at_s in seconds]
         assert abs(start - wanted[0]) <= 1 and abs(end - wanted[1]) <= 1
     assert second["pause"][0][1] == second["end_f"]  # never a frame behind the turn's last loud one
+    turns[0].natural = (0.0, 0.5)  # a pause that begins before the speech begins with it
+    assert compose(turns, np.random.default_rng(3), CFG, SPEC).events[0]["pause"][0][0] == first["start_f"]
     assert [{k: v for k, v in event.items() if k != "pause"} for event in held.events] == [
         {k: v for k, v in event.items() if k != "pause"} for event in plain.events
     ]  # the same draws: only the pauses are new

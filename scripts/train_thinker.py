@@ -744,9 +744,10 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
     of `uttered`. With `hold` in `settings`, stage 1b is read inside a later stage and its loss is `held`: `state`
     is then the pack of 1b, and for the audio adapter `settings` gets the `worst` of 1b too (`spans`). With `gaps`, the
     dialogues of 3b have some gaps of `gap_s` seconds (`duplex_data.long_gaps`, drawn with the id of the record). With
-    `held`, a PAD target inside a pause of the user's turn (`duplex_data.held`) has that weight in a dialogue. From
-    stage 2 on a record has with `student` its `wave` (`duplex_data.user_wave`), cut and made quiet as its codes
-    are; a record without the audio of its frames (`duplex_data.audio_checked`) raises before any example is made."""
+    the stage key `held` (not the loss `held` of 1b), a PAD target inside a pause of the user's turn
+    (`duplex_data.held`) has that weight in a dialogue. From stage 2 on a record has with `student` its `wave`
+    (`duplex_data.user_wave`), cut and made quiet as its codes are; a record without the audio of its frames
+    (`duplex_data.audio_checked`) raises before any example is made."""
 
     from saplex.train import duplex_data, duplex_loss, thinker_data, thinker_loss, thinker_train
 

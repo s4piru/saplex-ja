@@ -264,7 +264,7 @@ def test_a_pad_inside_a_users_pause_weighs_held_and_the_default_leaves_the_loss_
     def paused(index, pause):
         """`record(index)` as composed before (no pause) or again with its PAD before the SE inside a pause."""
         one, se = record(index), record(index)["fed"].index(SPEC.se)
-        one["meta"].events = [{"type": "user_turn", "start_f": 0, "end_f": se, "pause": [[1, se]] if pause else []}]
+        one["meta"].events = [{"type": "user_turn", "start_f": 0, "end_f": se, "pause": [[0, se + 2]] if pause else []}]
         return one
 
     def update(records, more):
@@ -285,7 +285,8 @@ def test_a_pad_inside_a_users_pause_weighs_held_and_the_default_leaves_the_loss_
     for batch, records in zip(window, (after[:2], after[2:]), strict=True):
         rated, cls = np.asarray(seen[-1])[batch["cls"]], batch["cls"]
         for row, one in enumerate(records):
-            assert (cls[row] == duplex_data.HELD).sum() == one["fed"].index(SPEC.se) - 1  # the PAD of the pause
+            se = one["fed"].index(SPEC.se)  # the pause covers frame 0, the SE and the EPAD too: PAD alone is marked
+            assert (cls[row] == duplex_data.HELD).sum() == one["label"][: se + 2].count(SPEC.pad)
         assert (rated[cls == duplex_data.HELD] == 1.0).all() and (rated[cls == 1] == 0.3).all() and (cls == 1).any()
     assert value != update(after, {"held": 1.0})[0]
 
