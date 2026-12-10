@@ -34,6 +34,10 @@
       dt {
         font-weight: bold;
       }
+      #remaining {
+        font-size: 2rem; /* the time left of a session of 60 s, to be read at a glance, also on a phone */
+        font-variant-numeric: tabular-nums;
+      }
       pre {
         white-space: pre-wrap;
       }
@@ -84,7 +88,7 @@
           <li>音声も会話の内容も保存しません。記録するのは、応答の速さなどの数値だけです。</li>
           <li>AI の返答は、不正確なことや不適切なことがあります。</li>
           <li>緊急のときや、医療・法律・お金に関する判断には使わないでください。</li>
-          <li>1 回の会話は最長 3 分です。45 秒間あなたの声が聞こえないと、会話は自動的に終了します。</li>
+          <li>1 回の会話は最長 1 分です。20 秒間あなたの声が聞こえないと、会話は自動的に終了します。</li>
           <li>
             ほかのタブやアプリに切り替えても、会話は続きます。終えるときは「会話を終了する」を押してください。
           </li>
@@ -177,7 +181,7 @@
         <p data-reason="end">会話を終了しました。ご利用ありがとうございました。</p>
         <p data-reason="cancelled">取り消しました。</p>
         <p data-reason="deadline">制限時間になったため、会話を終了しました。ご利用ありがとうございました。</p>
-        <p data-reason="silence">45 秒間声が聞こえなかったため、会話を終了しました。</p>
+        <p data-reason="silence">20 秒間声が聞こえなかったため、会話を終了しました。</p>
         <p data-reason="stale">
           マイクの音声がサーバーに届くのが遅れたため、会話を終了しました。通信が不安定か、パソコンの動作が重くなっている可能性があります。
         </p>

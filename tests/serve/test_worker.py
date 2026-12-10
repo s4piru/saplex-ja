@@ -183,7 +183,7 @@ async def stalls(peer):
 
 
 async def stays_quiet(peer):
-    await peer.speak(mic(*[False] * 570))  # 45.6 s
+    await peer.speak(mic(*[False] * 260))  # 20.8 s
 
 
 async def sends_a_long_packet(peer):
@@ -198,7 +198,7 @@ async def skips_a_packet(peer):
     ("does", "reason", "closes_at"),
     [
         (stalls, "stale", 1.5),
-        (stays_quiet, "silence", 45.0),
+        (stays_quiet, "silence", 20.0),
         (sends_a_long_packet, "protocol", 0.0),
         (skips_a_packet, "sequence", 0.0),
     ],

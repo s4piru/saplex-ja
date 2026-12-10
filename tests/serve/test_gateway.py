@@ -12,7 +12,9 @@ import hmac
 import io
 import json
 import logging
+import os
 import sqlite3
+import subprocess
 import sys
 import threading
 import types
@@ -30,11 +32,12 @@ from test_worker import Talker, Worker
 
 from saplex import locks
 from saplex.serve import gateway
+from saplex.serve.admission import SESSION_S
 from saplex.serve.engines.base import StepOut
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.protocol import MIC, pack_audio, pack_control
-from saplex.serve.relay import relay_app
+from saplex.serve.relay import SILENCE_S, relay_app
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC_07 = ROOT / "docs" / "spec" / "07-serving.md"
@@ -50,6 +53,8 @@ ENV = {
     "SAPLEX_VISITOR_SESSIONS": "",
     "SAPLEX_RECORD": "0",
     "SAPLEX_HEAD": "",
+    "SAPLEX_SESSION_S": "",
+    "SAPLEX_SILENCE_S": "",
     "SAPLEX_TICKET_KEY": "a made-up key for the tickets",
     "SAPLEX_VISITOR_SALT": "a made-up salt",
     "SAPLEX_LEDGER_DSN": "not read by the gateway",
@@ -59,7 +64,7 @@ ENV = {
 }
 PRICE = Fraction(1, 6000)  # USD per second: a cent a minute
 COLD_S = 180.0
-RESERVED = 11  # a cent for each of the 420 s of a lease and the 200 s after it, a minute begun counts
+RESERVED = 9  # a cent for each of the 300 s of a lease and the 200 s after it, a minute begun counts
 DAY = 60  # cents: an hour of the worker
 
 
@@ -155,6 +160,24 @@ def test_spec_07_names_the_settings_and_the_secrets_that_the_gateway_reads():
     assert set(ENV) == {*gateway.SETTINGS, *gateway.SECRETS}
 
 
+def test_a_session_has_60_s_and_20_s_of_silence_unless_the_deployment_names_other_limits():
+    """Each process reads the two limits where it imports the package: a new one is asked for each pair."""
+    code = "from saplex.serve import admission as a, gateway as g, relay as r, worker as w\n"
+    code += "print(a.SESSION_S, r.SILENCE_S, w.WATCHDOG_S, g.FRONT_IDLE_S, g.FRONT_GRACE_S)"
+
+    def limits(session, silence):
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+        env |= {"SAPLEX_SESSION_S": session, "SAPLEX_SILENCE_S": silence}
+        printed = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+        return [float(number) for number in printed.stdout.split()]
+
+    # The cap, the silence, the age at which the worker ends a connection, and how long the gateway stays.
+    assert limits("", "") == [60, 20, 70, 180, 90]  # the release (decision 0120)
+    assert limits("180", "45") == [180, 45, 190, 300, 210]  # `scripts/check_live.py`: the sessions of M6-08
+    row = f"| 4 | Session | {SESSION_S:.0f} s cap, a hard stop (`SAPLEX_SESSION_S`), {SILENCE_S:.0f} s without speech"
+    assert row in SPEC_07.read_text(encoding="utf-8")  # the page states what this row says (tests/web)
+
+
 def test_conversations_are_kept_only_on_request_and_never_in_an_open_deployment():
     assert not gateway.recording({}) and not gateway.recording({"SAPLEX_RECORD": "0", "SAPLEX_OPEN": "1"})
     assert gateway.recording({"SAPLEX_RECORD": "1"}) and gateway.recording({"SAPLEX_RECORD": "1", "SAPLEX_OPEN": "0"})
@@ -185,7 +208,7 @@ async def test_a_visit_goes_from_the_page_through_the_gateway_to_the_worker_and_
 
     assert kinds(events) == "aR....Cc"
     assert told(events) == [
-        {"type": "ready", "engine": "fake", "revision": "r1", "frame_samples": 1920, "deadline": 180.0},
+        {"type": "ready", "engine": "fake", "revision": "r1", "frame_samples": 1920, "deadline": 60.0},
         {"type": "closed", "reason": "end"},
     ]
     answered = [bool(np.frombuffer(event["bytes"], "<i2", offset=16).any()) for event in events[2:6]]
@@ -501,20 +524,21 @@ def test_warm_reads_200_as_ready_and_anything_else_as_not_ready(stack, caplog, w
 
 def test_a_lease_reserves_the_worst_case_and_a_day_has_an_hour_of_the_worker(stack):
     async def arrive():
-        return [(await stack.post(f"key-{n}", address=f"198.51.100.{n}"))[0] for n in range(7)]
+        return [await stack.post(f"key-{n}", address=f"198.51.100.{n}") for n in range(8)]
 
-    # One holds the slot and five wait: six reservations of 11 cents are 66, above the 60 of the day.
-    assert asyncio.run(arrive()) == [202, 202, 202, 202, 202, 403, 403]
-    assert [lease[2] for lease in stack.leases()] == 5 * [RESERVED]
-    assert stack.books()[datetime.now(timezone.utc).strftime("%Y-%m-%d")] == (5 * RESERVED, 0)
-    assert DAY < 6 * RESERVED and RESERVED == -(-(COLD_S + 60 + 180 + 180 + 20) // 60)
+    # One holds the slot and five wait: seven reservations of 9 cents are 63, above the 60 of the day.
+    answers = asyncio.run(arrive())
+    assert [status for status, _ in answers] == 6 * [202] + 2 * [403] and answers[-1][1] == {"reason": "budget"}
+    assert [lease[2] for lease in stack.leases()] == 6 * [RESERVED]
+    assert stack.books()[datetime.now(timezone.utc).strftime("%Y-%m-%d")] == (6 * RESERVED, 0)
+    assert DAY < 7 * RESERVED and RESERVED == -(-(COLD_S + 60 + 60 + 180 + 20) // 60)
 
 
 def test_the_end_of_a_container_is_20_s_of_the_cost(monkeypatch, store):
-    # 0.1 cent a second: a lease of 420 s, 180 s of idle time and 20 s for the end are 62 cents; 10 s would give 61.
+    # 0.1 cent a second: a lease of 300 s, 180 s of idle time and 20 s for the end are 50 cents; 10 s would give 49.
     stack = Stack(monkeypatch, store, price=PRICE * 6)
     assert asyncio.run(stack.post())[0] == 202
-    assert [lease[2] for lease in stack.leases()] == [62]
+    assert [lease[2] for lease in stack.leases()] == [50]
 
 
 def test_a_ticket_is_signed_with_the_ticket_key(stack):
@@ -553,20 +577,20 @@ def limits(monkeypatch):
     return seen
 
 
-def test_the_baseline_on_its_host_reserves_23_cents_of_the_131_of_a_day(monkeypatch, store, limits):
+def test_the_baseline_on_its_host_reserves_19_cents_of_the_131_of_a_day(monkeypatch, store, limits):
     prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
     price = locks.usd_per_second(prices, "A10", 4, 16)  # 1.31 USD an hour (spec 07, "Cost model")
     stack = Stack(monkeypatch, store, price=price)
     assert asyncio.run(stack.post())[0] == 202
-    assert [lease[2] for lease in stack.leases()] == [23]  # 620 s: the lease, the idle time and the end
+    assert [lease[2] for lease in stack.leases()] == [19]  # 500 s: the lease, the idle time and the end
 
-    assert limits == [Limits(day_cents=131, lease_seconds=420.0, month_cents=10_000, visitor_sessions=2, queue=5)]
+    assert limits == [Limits(day_cents=131, lease_seconds=300.0, month_cents=10_000, visitor_sessions=2, queue=5)]
 
 
 def test_an_amount_that_is_a_whole_number_of_cents_is_not_rounded_up(monkeypatch, store, limits):
     stack = Stack(monkeypatch, store, price=Fraction(7, 2000))  # 12.60 USD an hour: 0.35 cents a second
     assert asyncio.run(stack.post())[0] == 202
-    assert [lease[2] for lease in stack.leases()] == [217]  # 620 s; as floats the product is a little above 217
+    assert [lease[2] for lease in stack.leases()] == [175]  # 500 s; as floats the product is a little above 175
     assert limits[0].day_cents == 1260
 
 
@@ -612,7 +636,7 @@ async def test_the_sweep_of_a_gateway_settles_a_lease_whose_visitor_has_left(sta
         pass
 
     server = asyncio.ensure_future(stack.app({"type": "lifespan"}, inbox.get, send))
-    past = datetime.now(timezone.utc) - timedelta(seconds=COLD_S + 241)
+    past = datetime.now(timezone.utc) - timedelta(seconds=COLD_S + 121)
     stack.witness.execute("UPDATE lease SET deadline_at = ?", (past.isoformat(timespec="microseconds"),))
     stack.witness.commit()
     await asyncio.sleep(61)

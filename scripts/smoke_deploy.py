@@ -9,7 +9,8 @@ WebSocket handshake without the token are refused with 401 and start no containe
 the token, and holds a conversation of 4 s with the worker as the gateway does.
 
 `visit` needs the connection string of the ledger in SAPLEX_LEDGER_DSN and an open admission. It is one visitor:
-it asks for a session, waits for its ticket, speaks a tone for 160 s in real time, ends the session, and reads in
+it asks for a session, waits for its ticket, speaks a tone for 50 s in real time (a session has 60 s from its
+ticket on, and the relay ends a longer one with `deadline`), ends the session, and reads in
 the ledger that the lease is settled. Before it speaks it measures what a transaction of the ledger costs a poll.
 A session that ends without `closed` is named by its close code: 1006 is how a server that the provider stops shows.
 
@@ -392,7 +393,7 @@ def main(argv=None) -> int:
     command.add_argument("url", help="the address of the gateway")
     command.add_argument("--origin", required=True, help="an origin that the gateway allows")
     command.add_argument("--bot", default=DUMMY, help="the token of the bot check (default: Turnstile's test token)")
-    command.add_argument("--seconds", type=float, default=160, help="how long to speak (default: 160)")
+    command.add_argument("--seconds", type=float, default=50, help="how long to speak (default: 50)")
     command.add_argument("--count", type=int, default=1, help="sessions, one behind the other (default: 1)")
     command.add_argument("--dropouts", type=float, help="the share of the agent's audio that a session may lose")
     command = commands.add_parser("refused", help="a request that admission must refuse, and no container for it")
