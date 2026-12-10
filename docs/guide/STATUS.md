@@ -77,7 +77,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-00 | Plan v2 in the repository | M6-08 | done | #152, PR #177 |
 | M7-A1 | Evaluation sets | M7-00 | done | #153, PRs #185, #186, #191, #195, #200, #203: 16 synthetic sets, the Common Voice sets (facts pruned to 51 dev and 45 sealed items), variants; two Open JTalk fact clips are left out of scores |
 | M7-A2 | Baselines | M7-A1 | done | #154, PR #181 and the baselines' pull request: harness, and the baselines of the served model on the dev sets (`docs/reports/M7-A2-baseline-results.md`) |
-| M7-A3 | A voice-diverse user side | M7-00 | doing | #155, PRs #180, #236 (decision 0107): the full build and the mix; the Common Voice dialogues for stages 3b-4b are being built |
+| M7-A3 | A voice-diverse user side | M7-00 | doing | #155, PRs #180, #236, #250 (decisions 0107, 0123): the full build with 1,876 real Common Voice dialogues; 3b reads 42% real records, 4a 20%, 4b 17%; J-CHAT user turns are still open |
 | M7-A4 | Barge-in data | M7-00 | done | #156, PR #182: 675 records with an overlap of 0.40 to 0.80 s (median 0.56 s), no new synthesis |
 | M7-A5 | Mouth speed-up | M7-00 | done | #157, PR #187: step p99 86 to 59 ms with equal outputs (Mimi under CUDA graphs, own tick), trained parts swapped per session |
 | M7-A6 | Co-location of the head | M7-A5 | done | #158, PR #211: head and mouth fit one H200 inside 80 ms, the head in slices between the mouth's steps (decision 0100) |
@@ -94,16 +94,17 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-B11 | Stage 1a on the student, short | M7-B6, M7-B7, M7-B1 | done | #218, PR #228: 1,000 updates with stream batches; no pack is worse on jchat-dev (rule 2, capped) and the pack of 750 is the lowest on cv-dev, so 1b starts from it unless M7-B8's base passes its own rule (decision 0103); the pull request waits for the merge |
 | M7-B8 | The student once more, with read speech | M7-B11, M7-B7 | done | #219, PR #233 (code on branch `exp/M7-B8-student-read-speech`, PR #232 closed): neither file is lower on cv-dev (+1.74, +3.11); the base student stays (decision 0105) |
 | M7-B3 | Gate 2: how much J-CHAT | M7-B2, M7-B5 | done | #163: closed without a run, decision 0099 is gate 2 |
-| M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B11, M7-B9, M7-A3, M7-A2, M7-B5 | doing | #164, PR #234: 27,845 questions built (`M7-B4/20261209T083652Z`); the 1b run on the student from the 1a pack of 750 (decision 0103) is running (`M7-B4/20261209T222420Z`) |
-| M7-C1 | Short runs of stages 3b-4b | M7-A4, M7-A3, M7-B4, M7-B10 | doing | #165, PR #239: the settings of the re-run and `--fraction`; the Mimi arm runs first; the facts are measured after every stage of both arms (the owner, 2026-12-10) |
+| M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B11, M7-B9, M7-A3, M7-A2, M7-B5 | done | #164, PR #234: the new 1b of the streaming ear is `M7-B4/20261209T222420Z/model-001000.pt` (decision 0106): dev fact test v2 142 of 171, the Mimi 1b 22; hearing not worse than 1a |
+| M7-C1 | Short runs of stages 3b-4b | M7-A4, M7-A3, M7-B4, M7-B10 | doing | #165, PR #239: the settings of the re-run and `--fraction`; the Mimi and the student arm with the facts after every stage; lean by the owner's word of 2026-12-10: no second mix, C2 starts when the student arm's measures are in |
 | M7-C2 | The run: stages 2 to 4b | M7-C1 | todo | |
 | M7-C3 | Control: the new ear with the data of M4-03 | M7-B4, M7-B9 | todo | |
 | M7-C4 | Evaluation of the stage-C mouth, and the nudge | M7-C2, M7-C3 | todo | #168: decides, without the owner, whether stage D builds on this mouth |
 | M7-C6 | Gate 3: release 1 | M7-C4 | skipped | #170: dropped by the owner on 2026-12-09 (one release, after stage D; the gate is M7-D5) |
 | M7-D1 | The head's runtime | M7-A6, M7-A7 | done | #171, PR #225: confirmation rule, script between frames (decision 0101); a whole script is there 1.7-5.9 s after the turn, the first token at 0.7 s (see #172) |
-| M7-D2 | Head data | M7-A3, M7-A7 | doing | #172 |
-| M7-D3 | The head LoRA | M7-D1, M7-D2, M7-C2, M7-C4 | doing | #173, PR #245 in review: the pipeline (training stage, serving, measures); the pilot on a provisional mouth follows (never released); the final run waits for C2's 4b and C4 |
-| M7-D4 | The page's switch | M7-D1 | doing | #174, PRs #241, #243: protocol version 2 with `hello.head`, the page's switch with the owner's label, decision 0112; the owner's refusal messages and contact line are in work; levels 2 and 3 on a temporary server wait for a head LoRA |
-| M7-C5 | Release preparation | M7-D3, M7-D4 | doing | #169, PRs #240, #244: one region (`us-west`, the owner's), `STALE_S` 1.5 s, sessions of 60 s, 20 s of silence (decisions 0113, 0120); the load test once, on the final engine |
+| M7-D2 | Head data | M7-A3, M7-A7 | doing | #172, PR #248: the pilot sets exist (218 records; labelled 214; decision 0114); the full build of 1,800 records is running |
+| M7-D3 | The head LoRA | M7-D1, M7-D2, M7-C2, M7-C4 | doing | #173, PRs #245, #249: the pipeline and the pilot on a provisional mouth (200 updates: the mouth delegates, does not yet read the script; never released); the final run waits for C2's 4b and C4 |
+| M7-D4 | The page's switch | M7-D1 | done | #174, PRs #241, #243, #247, #251 (decisions 0112, 0122): the switch end to end; levels 2 and 3 with the head on and off ran on a temporary server with the provisional head pack; the page's texts as the owner set them |
+| M7-C7 | The worker's cold start | M7-D4 | doing | #253: set by the owner on 2026-12-10; phases, the head behind the mouth, loading, GPU memory snapshot; outputs must stay identical; $50 |
+| M7-C5 | Release preparation | M7-D3, M7-D4, M7-C7 | doing | #169, PRs #240, #244: one region (`us-west`, the owner's), `STALE_S` 1.5 s, sessions of 60 s, 20 s of silence (decisions 0113, 0120); the load test once, on the final engine |
 | M7-D5 | The release gate | M7-D3, M7-D4, M7-C5 | todo | #175: the one release gate, the head behind its switch |
 | M7-E1 | Final comparison | M7-C4 | todo | |

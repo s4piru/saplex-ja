@@ -9,10 +9,11 @@ This plan replaces the "Plan for after M6" and the retraining plan in `docs/repo
 them. When a task is done, start the next one. Run independent tasks in parallel. Do not wait for the owner except
 for the items listed under "Owner only" below, and never let one of those block other work.
 
-**Budget.** The total for this plan is **$800 of GPU** in the Modal runs workspace (the public demo's serving cost,
+**Budget.** Set by the owner on 2026-12-10: the plan's own total of $800 is lifted; the one cap is **$2,000 for the
+month's total in the Modal runs workspace**, this plan and all other work together (the public demo's serving cost,
 capped at $40 a month, is separate). The stage estimates in section 9 are a guide: move money between stages as the
 results call for. Before each job, estimate its cost; after it, record the billed cost in `docs/reports/costs.md`.
-Stop and ask the owner only when the plan's total spend would pass $800, or when the workspace cap blocks a job
+Stop and ask the owner only when the month's total would pass $2,000, which is also the workspace's limit
 (then say how much you need). Keep jobs lean: load the engine once per container and run every conversation of a
 task in it; pilot with a small set before scaling up; do on CPU everything that does not load the engine; stop
 every temporary app when its run ends.
@@ -316,6 +317,9 @@ persona.
   real-speech fact items after every stage (2, 3a, 3b, 4a, 4b) and on each arm's 1b pack, not only at the end, so
   that the stage where content is lost shows. Report whether the hold KL at weight 1.0 keeps the facts near 1b
   without hurting the timing measures; C2's weight is set from that.
+- **Lean** (set by the owner on 2026-12-10): C1 ends with the student arm, its facts by stage and the timing check.
+  No second mix unless the student arm shows a problem that another mix would fix. C2 starts as soon as those
+  measures are in, with the settings they support, on the user side of A3 as it stands in main.
 - **Money**: ceiling $100 ($120 on fallback): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
@@ -394,6 +398,20 @@ release gate. C2 keeps priority on GPUs; at most 10 GPU containers run in all.
   - levels 2 and 3 of A8 with the head on and off;
   - move the release script (`deploy7`) to the new commit; prepare the checks for iPhone and Android.
 
+- **C7** The worker's cold start (set by the owner on 2026-12-10; $50 at list price; done before C5's load test, which
+  then runs with the faster start). The worker starts in 291-307 s with the head, about 150 s with the mouth alone.
+  In this order, time and cost reported after each step, never the demo app:
+  1. measure the phases of the worker's start, with and without the head;
+  2. the head: build offline whatever its `open` builds (if identical), and let the mouth become ready first while
+     the head finishes behind it (a session in that window runs as if no script came);
+  3. weight loading: concurrent large-block reads straight to the device if the measure shows that reads dominate;
+     the weights' checks stay out of the start (decision 0009);
+  4. Modal's GPU memory snapshot (alpha) in a temporary deployed app of the runs workspace: free what is rebuilt
+     cheaply before the snapshot, re-allocate after restore, check the CUDA graphs, the step time (p99) and that a
+     restored worker's outputs equal a cold one's; restore time on a warm host, on a new host, after a deploy.
+  A step whose outputs are not identical to the current start is not adopted. No retraining. The training path
+  (C1, C2, C4, the final D3) keeps priority on GPUs.
+
 ### D5 The release gate (one release, the head behind its switch)
 
 The only release gate. The sealed voices are used here once.
@@ -439,7 +457,7 @@ API key. Write the final report: what each change bought, with paired comparison
 | C re-run | $95-155 | data, short runs, the run, control ($35), Basis with and without, evaluation |
 | D the head and the release | $95-175 | head data, head LoRA, evaluation, release preparation (C5, $15), checks |
 | E final comparison | $20-40 | six systems |
-| **Total** | **$455-800** | the plan's cap is $800; B5 is paid from what B2-B3 do not use if it is adopted |
+| **Total** | **$455-800** | the estimate; the cap is the month's $2,000 (the owner, 2026-12-10); B5 is paid from what B2-B3 do not use if it is adopted |
 
 After decision 0099 (spent $200.38 by 2026-12-09, $599.62 left; `docs/reports/costs.md`), at measured rates:
 
@@ -452,6 +470,7 @@ After decision 0099 (spent $200.38 by 2026-12-09, $599.62 left; `docs/reports/co
 | C2, C3 | $45, $35 | tasks |
 | C4 | $45 | about $15 a run (A2), three runs |
 | D1-D5, C5 (after D4), E1 | $130, $15, $30 | tasks |
+| C7 (the cold start) | $50 | set by the owner on 2026-12-10, from the reserve |
 | **All** | **about $480-500** | reserve about $100-120 |
 
 Stop line: when C1 ends, at least $300 must be left for C2 to E1. If not, cut in this order: the C3 control, the
@@ -483,4 +502,4 @@ second nudge setting of C4, E1 to four systems. Nothing above is priced to run t
 | Basis is multi-party chit-chat that does not fit the persona | two-party stretches, down-weighted word loss on long turns, C1 with and without |
 | Basis Japanese is small (42.7 h) | at most 10-20% of 4b batches |
 | Network jitter in the demo | same region, review `STALE_S`, load test again |
-| Spend | reallocate within $800; stop and ask only before passing it |
+| Spend | reallocate freely; stop and ask only before the month's total passes $2,000 |

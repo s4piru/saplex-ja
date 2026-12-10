@@ -3224,6 +3224,39 @@
    "branch": "feat/M7-D4-page-switch"
   },
   {
+   "id": "M7-C7",
+   "milestone": "M7",
+   "title": "The worker's cold start",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 50,
+   "human": false,
+   "depends": [
+    "M7-D4"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "Shorten the worker's start (291-307 s with the head, about 150 s with the mouth alone) without changing the model's outputs; set by the owner on 2026-12-10.",
+   "files": [
+    "src/saplex/serve/",
+    "docs/reports/M7-C7-cold-start.md"
+   ],
+   "steps": [
+    "Measure the phases of the worker's start, with and without the head.",
+    "The head: build offline whatever its `open` builds (if identical); the mouth becomes ready first while the head finishes behind it (a session in that window runs as if no script came).",
+    "Weight loading: concurrent large-block reads straight to the device if the measure shows reads dominate; the weights' checks stay out of the start (decision 0009).",
+    "GPU memory snapshot in a temporary deployed app of the runs workspace: free what is rebuilt cheaply before the snapshot, re-allocate after restore; restore time on a warm host, on a new host, and the first start after a deploy."
+   ],
+   "tests": [
+    "Each adopted step gives outputs identical to the current start on the tiny engine; a session while the head is not ready runs as if no script came."
+   ],
+   "done": [
+    "Time and cost reported after each step; only steps with identical outputs adopted; nothing of the demo app touched; within $50 at list price"
+   ],
+   "branch": "feat/M7-C7-cold-start"
+  },
+  {
    "id": "M7-C5",
    "milestone": "M7",
    "title": "Release preparation",
@@ -3233,7 +3266,8 @@
    "human": false,
    "depends": [
     "M7-D3",
-    "M7-D4"
+    "M7-D4",
+    "M7-C7"
    ],
    "spec": [
     "07-serving.md"
