@@ -49,6 +49,8 @@ Billed to the task: $20.57 of $30 (`modal billing report`, 2026-12-10).
   |---|---|---|---|
   | 0.3 / 0.5 / 1.0 | 15 / 29 / 101 | 41 | 12 / 25 / 39 |
 
+  Decision 0114 is counted here on the 4b mouth's losses (run `20261210T005831Z`: 41 turns under 1.0 nat, of which
+  the build made 38 the mouth's own); on the LoRA's own losses it is 46, and Both 12 / 26 / 46.
 - **Rerun the labels** on another mouth (C2's 4b; a pack with `ear.*` keys hears through the streaming ear):
   `SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::label --data 20261210T005707Z --pack <task>/<run>`,
   then `...::build --run 20261210T005707Z --audio 20261210T021737Z --labels <label run> --alone 1.0`.
@@ -62,8 +64,15 @@ Billed to the task: $20.57 of $30 (`modal billing report`, 2026-12-10).
   train questions ask to repeat facts and give few more (19 of 1,100), so the pool `fact` takes every plain
   utterance whose script has a number or a name. (2) The filler was joined to the reading by a pause alone; a
   reply closes such a phrase with `、` (136 readings start with はい、). Every filler now ends with the comma,
-  and in a quarter of the turns そうですね follows another one (3 or 6 word pieces). (3) See the table. A shard
-  of the full set (286 delegated turns) has one delegate in each, with the first word piece of the turn (D3's
-  two rules, by construction), a comma behind every filler and a pause behind it.
+  and behind another filler, in a quarter of those turns (19% of all), そうですね follows (3 or 6 word pieces).
+  (3) See the table. A delegated turn has at most one delegate, with its first word piece (D3's two rules).
+- **The three stored sets are to be built again** (review of PR #248; not counted in the shards). (a) A turn
+  behind a cut script has a delegate, though the delegation went over to it and the runtime allows none there
+  (`Mask.asks`): 82 turns in each full set, in 78 to 82 records; none in the fact set. (b) A second filler stands
+  right behind the comma of the first, with no pause, 9 to 19 frames before its sound: 19% of the delegated
+  turns, about 370 and 325 turns of the full sets (spread over their 1,350 records) and about 151 records of the
+  fact set. The code now leaves that delegate out and puts the second filler behind a pause, three frames before
+  its sound. Build step only (plan, clips and labels stay; the labels choose the same 296 turns): remove
+  `head/<set>/shards` first, since a build refuses parts that have no `build.json`.
 - **For a later build:** turns in which the user asks for one fact stated earlier (new user speech); fillers of
   other lengths; a delegate in a pause that ends a turn; a reading of more than two sentences (120 fact scripts).

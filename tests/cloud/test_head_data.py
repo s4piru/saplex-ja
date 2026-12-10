@@ -296,10 +296,10 @@ def test_build_makes_a_head_record_of_a_plan(tmp_path, source):
     assert (told["start_f"], told["tokens"], told["confirmed"]) == (last + 9, 1, True)
     said = one["label"].index(3)  # the reading, behind its script
     assert said >= fed and one["label"].count(script.DELEGATE) == 1 and one["label"].count(3) == 1
-    asks = one["label"].index(script.DELEGATE)  # the filler and the comma that closes it, then a pause
-    filler = [1, 2, 5, 1, 2, 5] if one["label"][asks + 4] == 1 else [1, 2, 5]
-    assert one["label"][asks + 1 : asks + 1 + len(filler)] == filler and meta.events[3]["filler"] == len(filler)
-    assert one["label"][asks + 1 + len(filler)] in SPEC.pause
+    asks = one["label"].index(script.DELEGATE)  # a filler and the comma that closes it, then a pause
+    assert meta.events[3]["filler"] in (3, 6)
+    for at in (1, 8)[: meta.events[3]["filler"] // 3]:  # a second one 3 frames before its sound, as the first
+        assert one["label"][asks + at : asks + at + 3] == [1, 2, 5] and one["label"][asks + at + 3] in SPEC.pause
     user, agent = np.frombuffer(one["audio"], np.float32).reshape(-1, 2).T
     theirs = head_data.parts(source[0])[0][1]["user"]  # the frames that the head heard, bit for bit
     start = meta.events[2]["start_f"]
@@ -314,9 +314,14 @@ def test_build_lets_the_filler_of_twice_follow_another_one_in_its_share_of_the_t
     for first in range(12):
         (one,), _ = built(tmp_path, source, ["self", "read"], first=first)
         asks, pieces = one["label"].index(script.DELEGATE), one["meta"].events[3]["filler"]
-        found[pieces] = one["label"][asks + 1 : asks + 1 + pieces]
+        found[pieces] = one["label"][asks + 1 : asks + 12]
         assert not replay(one["label"], one["fed"], SPEC)
-    assert found == {3: [1, 2, 5], 6: [1, 2, 5, 1, 2, 5]}
+        agent = np.frombuffer(one["audio"], np.float32).reshape(-1, 2)[:, 1].reshape(-1, SAMPLES)
+        sounds = np.abs(agent[asks + 4 : asks + 11]).max(1) > 0  # the first filler, 3 frames behind its word piece
+        assert pieces == 3 or sounds.tolist() == [True] * 5 + [False, True]  # 0.4 s, and 0.15 s later the second
+    assert set(found) == {3, 6} and found[3][:3] == [1, 2, 5] and found[3][3] in SPEC.pause
+    # a pause behind each comma: the second filler stands 3 frames before the frame in which it sounds most
+    assert found[6][:10] == [1, 2, 5, SPEC.pause[3], -100, -100, -100, 1, 2, 5] and found[6][10] in SPEC.pause
 
 
 def test_build_makes_a_record_of_an_utterance_of_facts(tmp_path, source, monkeypatch):
@@ -359,6 +364,34 @@ def test_margins_gives_the_turns_that_a_script_helps_too_little():
     turns = [[0, 1, 2.0, 2.4, 10], [0, 2, 1.0, 3.0, 12], [3, 0, 2.0, 1.9, 8]]
     assert head_data.margins(turns, 0.5) == [(0, 1), (3, 0)] and head_data.margins(turns, 0.0) == [(3, 0)]
     assert head_data.margins(turns, 0.5, 2.0) == [(3, 0)] and head_data.margins(turns, 9.0, 2.5) == [(0, 1), (3, 0)]
+    # with `alone` the loss without the script decides, whether the script helps or not (decision 0114)
+    assert head_data.margins([[0, 0, 0.4, 0.5, 10], [0, 1, 0.9, 0.5, 10], [0, 2, 0.4, 1.5, 10]], 0.0, 1.0) == [
+        (0, 0),
+        (0, 1),
+    ]
+
+
+def test_label_goes_on_from_the_parts_of_a_start_with_the_same_set_and_pack_alone(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())
+    monkeypatch.setattr(head_data, "ROOT", str(tmp_path))
+    (tmp_path / "set" / "shards").mkdir(parents=True)
+    (tmp_path / "set" / "shards" / "000000.tar").touch()
+    out = tmp_path / "run"
+
+    def label(pack, name="set"):
+        return head_data.label(out, lambda: None, 0.0, None, [], name, pack, SPEC, 0)
+
+    head_data.started(out / "label.json", {"set": "set", "pack": "M4-03/a"}, out / "labels")
+    (out / "labels").mkdir()
+    (out / "labels" / "000000.json").write_text("[[0, 1, 2.0, 2.5, 9]]", encoding="utf-8")  # a part that is done
+    assert label("M4-03/a") == {"set": "set", "pack": "M4-03/a", "read": 1, "left": 0, "deciles": [0.5] * 9}
+    assert json.loads((out / "labels.json").read_text(encoding="utf-8"))["pack"] == "M4-03/a"
+    for pack, name in (("M7-C2/b", "set"), ("M4-03/a", "other")):  # the part is of another mouth, or set
+        with pytest.raises(ValueError, match="label.json"):
+            label(pack, name)
+    (out / "label.json").unlink()  # nor are parts of a start that did not say what it was started with
+    with pytest.raises(ValueError, match="label.json"):
+        label("M4-03/a")
 
 
 @pytest.mark.torch

@@ -22,6 +22,7 @@ from saplex.align.mapping import token_onsets
 from saplex.cloud import commonvoice, japanese, volume
 from saplex.datagen import fresh, head, heldout, shards, textgen
 from saplex.datagen.augment import resampled
+from saplex.datagen.backchannel import sound
 from saplex.datagen.encode import RATE, encode
 from saplex.datagen.filters import ReplySpec, accept_reply
 from saplex.datagen.quality import check_record
@@ -457,7 +458,8 @@ def build(plans, rows, found, heard, seen, read, fillers, selves, spec, stream, 
     `rows` are the rows of `rows.json` by id, and `found`, `heard`, `seen`, `read` what `saplex.cloud.records.turns`
     takes for their clips. `fillers` has for each of FILLERS the `(ids, clip)` of the mouth's fillers: a turn
     starts with one of them and the comma that closes it, as a phrase of a reply is closed before a pause, and in
-    the share of TWICE the filler of TWICE follows another one. `selves` has `(record, exchange)`
+    the share of TWICE the filler of TWICE follows another one, behind a pause of its own. `selves` has
+    `(record, exchange)`
     of the delegated turns that the mouth answers by itself after all, with the reading (`margins`); a turn whose
     script has a number or a name (`details`) stays delegated. A record
     ends before the first delegated exchange whose reading has no usable clip. `spec`, `stream`, `pack`, `gen`
@@ -471,10 +473,13 @@ def build(plans, rows, found, heard, seen, read, fillers, selves, spec, stream, 
         again, share, gap = TWICE
         name = sorted(fillers)[int(rng.integers(len(fillers)))]
         ids, clip = fillers[name][int(rng.integers(len(fillers[name])))]
+        second = None  # of a second filler: the token with which it starts, the sample at which it sounds
         if name != again and rng.random() < share:
-            more, second = fillers[again][int(rng.integers(len(fillers[again])))]
-            ids, clip = [*ids, comma, *more], np.concatenate([clip, np.zeros(round(gap * RATE), np.float32), second])
-        return [*ids, comma], clip
+            more, other = fillers[again][int(rng.integers(len(fillers[again])))]
+            quiet = np.zeros(round(gap * RATE), np.float32)
+            second = (len(ids) + 1, len(clip) + len(quiet) + sound(other)[0])
+            ids, clip = [*ids, comma, *more], np.concatenate([clip, quiet, other])
+        return [*ids, comma], clip, second
 
     def ready(row, written=None):
         clip = found.get(row)
@@ -560,13 +565,25 @@ def build(plans, rows, found, heard, seen, read, fillers, selves, spec, stream, 
 def margins(turns, margin, alone=None) -> list[tuple[int, int]]:
     """The delegated turns that the mouth answers by itself: `(record, exchange)` of the rows `turns` of
     `labels.json`, `[record, exchange, loss with the script, loss without, tokens]`, whose script lowers the
-    mouth's loss on the reading (nats a token) by less than `margin` and, with `alone`, whose reading the mouth
-    gives a loss below `alone` without the script."""
+    mouth's loss on the reading (nats a token) by less than `margin` or, with `alone`, whose reading the mouth
+    gives a loss below `alone` without the script, whatever the script does (decision 0114)."""
     return [
         (record, exchange)
         for record, exchange, helped, without, _ in turns
-        if without - helped < margin and (alone is None or without < alone)
+        if (without - helped < margin if alone is None else without < alone)
     ]
+
+
+def started(path, told, parts) -> None:
+    """Keeps in the file `path` what a job was started with, `told`, beside the folder `parts` of what it has
+    done. ValueError if the parts there are of a start with something else, or of one that kept nothing: a job
+    goes on from the parts that it finds, and would take them for its own."""
+    path = Path(path)
+    before = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if before != told and (before is not None or Path(parts).exists()):
+        raise ValueError(f"{parts} was not made by a start with {path.name} as now: remove it, or start as before")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(told), encoding="utf-8")
 
 
 def gains(model, record, alone, spec, pad) -> list[list]:
@@ -602,13 +619,15 @@ def gains(model, record, alone, spec, pad) -> list[list]:
     return found
 
 
-def label(out, commit, deadline, model, alone, name, spec, pad) -> dict:
-    """The job `label` for the set `name` of head records: `labels.json` below `out` with `turns`, the rows
-    `[record, exchange, loss with the script, loss without, word pieces]` of every turn `read` (`gains`), and the
-    deciles of what the script takes off the loss. A shard that is done is in `labels/` and a restart reads it
-    there; a record that the memory of the GPU does not hold is left out and counted."""
+def label(out, commit, deadline, model, alone, name, pack, spec, pad) -> dict:
+    """The job `label` for the set `name` of head records and the mouth `model` of the pack `pack`: `labels.json`
+    below `out` with `turns`, the rows `[record, exchange, loss with the script, loss without, word pieces]` of
+    every turn `read` (`gains`), and the deciles of what the script takes off the loss. A shard that is done is in
+    `labels/` and a restart reads it there, for the same set and pack alone (`started`); a record that the memory
+    of the GPU does not hold is left out and counted."""
     import torch
 
+    started(Path(out, "label.json"), {"set": name, "pack": pack}, Path(out, "labels"))
     turns, left = [], 0
     for path in sorted(Path(ROOT, name, "shards").glob("*.tar")):
         done = Path(out, "labels", f"{path.stem}.json")
@@ -626,7 +645,7 @@ def label(out, commit, deadline, model, alone, name, spec, pad) -> dict:
             commit()
         turns += json.loads(done.read_text(encoding="utf-8"))
     taken = sorted(alone - helped for _, _, helped, alone, _ in turns)
-    result = {"set": name, "read": len(turns), "left": left}
+    result = {"set": name, "pack": pack, "read": len(turns), "left": left}
     result |= {"deciles": [round(taken[len(taken) * q // 10], 3) for q in range(1, 10) if taken]}
     Path(out, "labels.json").write_text(json.dumps(result | {"turns": turns}), encoding="utf-8")
     commit()

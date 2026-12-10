@@ -42,7 +42,7 @@ def said(count):
 
 
 def step(kind, count=12, **more):
-    return {"kind": kind, "filler": ([60, 61], clip(0.5)), "said": said(count)} | more
+    return {"kind": kind, "filler": ([60, 61], clip(0.5), None), "said": said(count)} | more
 
 
 def part(frames, quiet=()):
@@ -141,9 +141,35 @@ def test_a_script_that_the_user_cuts_is_not_confirmed_and_the_next_one_starts_ag
     assert over["user_f"] + 4 <= over["cut_f"] == turn["ss_f"] and later[0] > over["cut_f"]
     fed, heard = made["heard"]["1"]
     assert 0 < heard <= fed < 2 + 14  # the filler and a part of the reading
+    # the delegation went over to the next turn: the mouth cannot delegate there (`Mask.asks`) and fills at once
+    se, label = made["events"][4]["se_f"], made["label"]
+    assert [frame for frame, token in enumerate(label) if token == DELEGATE] == [turn["se_f"] + 2]
+    assert label[se : se + 4] == [SPEC.se, -100, 60, 61] and label[se + 4] in SPEC.pause
+    assert made["agent"][(se + 5) * SAMPLES] > 0 and not made["agent"][(se + 5) * SAMPLES - 1]  # 3 frames behind 60
+    made, scripts = composed([step("cut", 14, fed=12), step("none", 6, need=[])])  # nor before a holding answer
+    assert made["label"].count(DELEGATE) == 1 and [one["confirmed"] for one in scripts] == [False]
     made, scripts = composed([step("cut", 30, fed=None), {"kind": "self"}])  # the user speaks behind CONFIRMED
     assert [one["confirmed"] for one in scripts] == [True] and made["events"][1]["yielded"]
     assert made["events"][2]["user_f"] > made["scripts"][0][0][-1]
+    made, scripts = composed([step("cut", 30, fed=None), step("read", 8)])  # a new turn, delegated again
+    delegates = [frame for frame, token in enumerate(made["label"]) if token == DELEGATE]
+    assert delegates == [made["events"][at]["se_f"] + 2 for at in (1, 4)]
+    assert [one["confirmed"] for one in scripts] == [True, True]
+
+
+def test_a_second_filler_stands_before_its_own_sound_behind_a_pause():
+    both = np.concatenate([clip(0.5), np.zeros(round(0.15 * RATE), np.float32), clip(0.7)])
+    sounds = round(0.65 * RATE) + 2400  # the sample of the clip at which its second filler sounds
+    made, _ = composed([step("read") | {"filler": ([60, 9, 61, 62, 9], both, (2, sounds))}], [part(40)])
+    turn, label, agent = made["events"][1], made["label"], made["agent"]
+    se = turn["se_f"]
+    assert label[se : se + 5] == [SPEC.se, -100, DELEGATE, 60, 9] and label[se + 5] in SPEC.pause
+    assert label[se + 11 : se + 14] == [61, 62, 9] and label[se + 14] in SPEC.pause and turn["filler"] == 5
+    assert agent[(se + 6) * SAMPLES] > 0 and not agent[(se + 6) * SAMPLES - 1]  # 60 sounds 3 frames behind it
+    onset = (se + 6) * SAMPLES - 2400 + sounds
+    assert agent[onset] > 0 and not agent[onset - 1] and round(onset / SAMPLES) == se + 11 + 3  # and so does 61
+    read = [frame for frame, token in enumerate(label) if 100 <= token < 112]
+    assert len(read) == 12 and read[0] > se + 14
 
 
 def test_without_a_script_the_mouth_gives_a_holding_answer():

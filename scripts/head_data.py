@@ -10,7 +10,7 @@
                              how much each script lowers the loss of that mouth on its reading
     SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::build --run <..> --audio <..> --labels <run id of label>
                              the set `<run id of write>-<run id of label>`: the mouth answers by itself where the
-                             script helps it by less than --margin (and, with --alone, where its loss without the
+                             script helps it by less than --margin (or, with --alone, where its loss without the
                              script is below that)
 
 `write` takes the folders of `--stages` of `--manifest` (`configs/data/user_side_mix.json`: a later manifest
@@ -18,7 +18,8 @@ brings its new folders), or those of `--folders`, on one H200 that holds the thi
 folder of the fresh questions of stage 1b (`M7-B4/<run>/train-NNN`) gives records of the pool `fact`: its plain
 utterances for which the head's script has a number or a name. The sets lie on the private data volume,
 `head/<set>/shards/` with `records.json` (`saplex.cloud.head_data.ROOT`): a trainer names one as
-`/data/head/<set>`. Every job goes on from what an earlier start of its run wrote.
+`/data/head/<set>`. Every job goes on from what an earlier start of its run wrote; `build` and `label` refuse
+parts that another start made with other arguments, or before `build.json` and `label.json` were kept.
 """
 
 import json
@@ -80,8 +81,8 @@ def label_job(run: str, attempt: str, deadline: float, persona: str, name: str, 
     volume.check_deadline(deadline)
     model, tok, _ = trainer.loaded(False, pack)
     alone = tok(thinker_data.PERSONA.format(persona)).input_ids
-    made = builds.label(out, runs.commit, deadline, model.eval(), alone, name, trainer.SPEC, japanese.PAD)
-    return made | {"pack": pack, "seconds": time.time() - began}
+    made = builds.label(out, runs.commit, deadline, model.eval(), alone, name, pack, trainer.SPEC, japanese.PAD)
+    return made | {"seconds": time.time() - began}
 
 
 @app.function(image=composer, **side.PRIVATE)
@@ -89,6 +90,8 @@ def build_job(name: str, attempt: str, deadline: float, run: str, audio: str, se
     began, folder, out = time.time(), Path(volume.RUNS_MOUNT, TASK), Path(builds.ROOT, name)
     volume.claim(folder / run / f"attempt-build-{name}-{attempt}", runs.commit)
     volume.check_deadline(deadline)
+    told = {"run": run, "audio": audio, "seed": seed, "selves": sorted(list(one) for one in selves)}
+    builds.started(out / "build.json", told, out / "shards")
     where = side.device()
 
     def load(path):

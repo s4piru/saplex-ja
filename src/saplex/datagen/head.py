@@ -156,29 +156,36 @@ def needs(written, ends, reading, stops) -> list[int]:
     return found
 
 
-def delegated(se, filler, said, wanted, spec, start=0):
+def delegated(se, filler, said, wanted, spec, start=0, asks=True):
     """The turn in which the mouth delegates, fills and says `said`: its rows `(frame, label, fed)` from the SE
     in the frame `se` on, the sample at which the clip of `said` starts, and the seconds of every token of the
     turn in that clip; or a Rejection.
 
-    `filler` is `(ids, sample)`: the tokens of the filler and the sample of the timeline at which its sound
-    ends. `said` has `ids`, `onsets` (the seconds of its tokens in its clip), `cand` and `pauses` (as
-    `TokenTiming` has the starts and the pauses). `wanted[j]` is the frame before which the token `j` of `said`
-    may not stand (the script is not fed so far), `start` one for the first. The turn is SE, EPAD, DELEGATE,
-    the filler, gaps, `said`, SS; a token stands LEAD frames before its sound, or earlier in its group.
+    `filler` is `(ids, sample, second)`: the tokens of the filler, the sample of the timeline at which its sound
+    ends and, if a second filler follows the first, the token with which it starts and the sample at which it
+    sounds (else None). `said` has `ids`, `onsets` (the seconds of its tokens in its clip), `cand` and `pauses`
+    (as `TokenTiming` has the starts and the pauses). `wanted[j]` is the frame before which the token `j` of
+    `said` may not stand (the script is not fed so far), `start` one for the first. The turn is SE, EPAD,
+    DELEGATE (none without `asks`: the delegation of a cut script went over to the turn), the filler, gaps,
+    `said`, SS; a token stands LEAD frames before its sound, or earlier in its group, and so does the second
+    filler, behind a pause.
     """
-    ids, quiet = filler
-    lead, real = 1 + len(ids), []
+    ids, quiet, second = filler
+    lead, real = asks + len(ids), []
+    fill = list(range(3, 3 + lead))  # the frames of DELEGATE and the filler; frames count from the SE at 1
+    cand = {int(asks): 1, lead: 1} | {lead + int(k): tier for k, tier in said["cand"].items()}
+    if second:
+        at, again = asks + second[0], round(second[1] / SAMPLES) - LEAD - se + 1
+        fill[at:], cand[at] = range(again, again + lead - at), 1
     for k, onset in enumerate(said["onsets"]):
         real.append(real[-1] + 1 if k and onset == said["onsets"][k - 1] else round(onset / FRAME) - LEAD)
-    low = max(lead + 4, -(-quiet // SAMPLES) + 1 - LEAD - se + 1, start - se + 1)  # frames count from the SE at 1
+    low = max(fill[-1] + 2, -(-quiet // SAMPLES) + 1 - LEAD - se + 1, start - se + 1)
     first = max([low, *(frame - se + 1 - (one - real[0]) for frame, one in zip(wanted, real, strict=False))])
-    cand = {1: 1, lead: 1} | {lead + int(k): tier for k, tier in said["cand"].items()}
     pauses = [False] * lead + [k in said["pauses"] for k in range(len(real))]
     special = {IGNORE, spec.pad, spec.epad, spec.ss, spec.se, *spec.pause}
     for _ in range(8):
-        wants = [3, *range(4, 3 + lead), *(first + one - real[0] for one in real)]
-        rows, why = build_agent_turn([DELEGATE, *ids, *said["ids"]], wants, cand, pauses, spec)
+        wants = [*fill, *(first + one - real[0] for one in real)]
+        rows, why = build_agent_turn([*[DELEGATE] * asks, *ids, *said["ids"]], wants, cand, pauses, spec)
         if rows is None:
             return Rejection(why)
         frames = [se - 1 + frame for frame, y, _ in rows if y not in special][lead:]
@@ -200,11 +207,13 @@ def compose(parts, quiet, plan, scripts, rng, spec):
     turn that the mouth answers itself, `rows` (the `(frame from the SE, label, fed)` of the source's turn) and
     `pcm` (the agent's channel from the frame of that SE on).
     `quiet(count)` gives frames of the source in which nobody speaks, for everything between the turns.
-    `plan[k]` has the `kind` of the agent's turn (KINDS) and, unless it is `self`, `filler` (`(ids, clip)`) and
+    `plan[k]` has the `kind` of the agent's turn (KINDS) and, unless it is `self`, `filler` (`(ids, clip, second)`:
+    for a second filler in the clip the token with which it starts and the sample at which it sounds, else None) and
     `said`: the reading of the script, or the holding answer of `none`, with `pcm`, `end` (the seconds at which its
     speech ends), `need` (`needs`) and what `delegated` reads. A turn `cut` has `fed`: the tokens of the script that
-    are fed before the user's next turn starts (None: the user speaks behind CONFIRMED), and the mouth yields where
-    a group of the reading starts, OVERLAP frames later or more; a turn `early` has `early`, the frames from its SE
+    are fed before the user's next turn starts (None: the user speaks behind CONFIRMED; else the delegation goes
+    over to the next turn, in which the mouth does not delegate again), and the mouth yields where a group of the
+    reading starts, OVERLAP frames later or more; a turn `early` has `early`, the frames from its SE
     to the user's last loud frame (`pause`: the user goes on behind a pause). `scripts` are the tokens that the head
     wrote for every turn of the rule (`turns` over the user's frames; None for a turn over 32 s), and the head is
     off from a turn `none` on.
@@ -216,6 +225,7 @@ def compose(parts, quiet, plan, scripts, rng, spec):
     pace, late = rng.uniform(*PACE), int(rng.integers(1, SLOW[1] + 1)) if rng.random() < SLOW[0] else 0
     at, floor, count, dead = int(rng.integers(*LEAD_IN)), 1, 0, None
     said, rows, clips, events, heard, asked, read = np.zeros(0, bool), [], [], [], {}, set(), []
+    asks = True  # whether the mouth delegates in a turn that it does not answer itself
     placed = []  # the frames of the user's turns, by their first frame
     for k, (part, step) in enumerate(zip(parts, plan, strict=True)):
         said = np.concatenate([said, np.zeros(at - len(said), bool), loud(part["user"])])
@@ -230,20 +240,22 @@ def compose(parts, quiet, plan, scripts, rng, spec):
             turn, pcm, counts = [(se + frame, y, x) for frame, y, x in part["rows"]], part["pcm"], None
             start, over = se * SAMPLES, None
         else:
-            asked.add(se + 2)
+            if asks:
+                asked.add(se + 2)
             dead = count - 1 if step["kind"] == "none" and dead is None else dead
             ahead = np.concatenate([said, np.zeros(4 * script.LATE, bool)])
             fed = [one for one in feeds(ahead, asked, scripts, pace, late, dead) if one["turn"] == count - 1]
             if (step["kind"] != "none") != bool(fed and len(fed[0]["frames"]) == len(fed[0]["tokens"]) + 2):
                 return Rejection("the script of a turn is not fed whole, or one is fed in a turn without")
-            ids, clip = step["filler"]
+            ids, clip, second = step["filler"]
             begin, stop = sound(clip)
-            first = (se + 3 + LEAD) * SAMPLES - begin  # of the filler's clip: it sounds LEAD behind its token
+            first = (se + 2 + asks + LEAD) * SAMPLES - begin  # of the filler's clip: it sounds LEAD behind its token
+            second = second and (second[0], first + second[1])
             clips.append((first, clip))
             frames = fed[0]["frames"] if fed else []
             wanted = [frames[need] for need in step["said"]["need"]] if fed else []
             hold = 0 if fed else max(last + script.END + 1, se + 4) + int(rng.integers(*WAIT))
-            made = delegated(se, (ids, first + stop), step["said"], wanted, spec, hold)
+            made = delegated(se, (ids, first + stop, second), step["said"], wanted, spec, hold, asks)
             if isinstance(made, Rejection):
                 return made
             turn, start, onsets = made
@@ -282,6 +294,7 @@ def compose(parts, quiet, plan, scripts, rng, spec):
             heard[str(len(events) - 1)] = counts
             events.append({"type": "barge_in", "user_f": over[0], "cut_f": turn[-1][0]})
             at, floor = over[0], turn[-1][0] + 2
+        asks = over is None or step["fed"] is None  # a cut script leaves its delegation to the next turn
     total = max([len(said), *(-(-(start + len(pcm)) // SAMPLES) for start, pcm in clips)]) + TAIL
     user, agent = quiet(total), np.zeros(total * SAMPLES, np.float32)
     for frame, frames in placed:
