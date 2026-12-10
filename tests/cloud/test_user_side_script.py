@@ -218,11 +218,13 @@ def test_natural_and_words_give_their_jobs_the_split_the_clips_and_the_parts_and
     monkeypatch.setattr(user_side, "TASK", "M7-C1")
     monkeypatch.setattr(user_side, "natural_job", job)
     user_side.natural.info.raw_f(split="dev", clips="", parts=2, most=60, gpu="L4", minutes=30)
-    options, (run, deadline, split, clips, parts, most, part_range) = job.asked
+    options, (run, deadline, split, clips, parts, most, part_range, stored_as) = job.asked
     assert options["gpu"] == "L4" and options["timeout"] == 1800 and deadline > time.time()
-    assert (split, clips, parts, most, part_range) == ("dev", [], 2, 60, "")
+    assert (split, clips, parts, most, part_range, stored_as) == ("dev", [], 2, 60, "", "e1-jchat-dev")
     user_side.natural.info.raw_f("train", "f1,f2", 0, 60, "L4", 30, part_range="22:44")
-    assert job.asked[-1][3:] == (["f1", "f2"], 0, 60, "22:44")
+    assert job.asked[-1][3:] == (["f1", "f2"], 0, 60, "22:44", "e1-jchat-dev")
+    user_side.natural.info.raw_f(split="dev", stored_as="e1-jchat-dev-v2")
+    assert job.asked[-1][-1] == "e1-jchat-dev-v2"
     assert '"usd"' in capsys.readouterr().out
     job = Job({"run": "w", "split": "train", "parts": [], "windows": 0, "seconds": {"job": 60.0}})
     monkeypatch.setattr(user_side, "words_job", job)
@@ -503,6 +505,11 @@ def test_natural_proves_an_end_at_a_windows_last_word_by_the_manifest_only_where
     monkeypatch.setattr(user_side, "MANIFEST_MOST", 0.05)  # dev needs no end: a failed check unproves, never drops
     result = user_side.natural_job.local("dev", 1e12, "dev", [], 0, 60)
     index = json.loads((tmp_path / "cv" / "sets" / user_side.E1_SET / "index.json").read_text(encoding="utf-8"))
+    with pytest.raises(FileExistsError, match="written once"):  # never over a set that runs are read with
+        user_side.natural_job.local("again", 1e12, "dev", [], 0, 60)
+    user_side.natural_job.local("larger", 1e12, "dev", [], 0, 60, "", "e1-jchat-dev-v2")  # under a new name
+    larger = json.loads((tmp_path / "cv" / "sets" / "e1-jchat-dev-v2" / "index.json").read_text(encoding="utf-8"))
+    assert larger["name"] == "e1-jchat-dev-v2" and larger["items"] == index["items"]
     voices = {user_side.rules.talker(name, "A"): name for name in ("c1", "c2")}
     assert sorted((voices[item["dialogue"]], item["clips"][0]["proof"]) for item in index["items"]) == [
         ("c1", None),
