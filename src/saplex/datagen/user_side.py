@@ -238,6 +238,15 @@ JOINS = (
 )
 
 
+def trailing(text) -> bool:
+    """Whether the recorded turn `text` ends on a word that continues the sentence (`place`, never こと): its end
+    is drawn as that of a trailing turn (`se_offset` of `configs/data/timeline.toml`; the owner, 2026-12-10)."""
+    from saplex.text.segment import analyse
+
+    words = [morph.surface for morph in analyse(text) if morph.reading]
+    return bool(words) and words[-1] != "こと" and place(words[-1]) == "particle"
+
+
 def place(word) -> str:
     """Where a pause behind `word` falls: "filler", "particle" (a word that continues the sentence) or
     "elsewhere" (after a complete sentence, or a word that ends nothing)."""

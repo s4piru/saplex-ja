@@ -26,7 +26,7 @@ from saplex.cloud import records as real_records
 from saplex.datagen import augment, heldout, shards
 from saplex.datagen.quality import check_record
 from saplex.datagen.timeline import RATE, SAMPLES
-from saplex.datagen.user_side import label, refuse, reworked, spans
+from saplex.datagen.user_side import label, refuse, reworked, spans, trailing
 from saplex.text import charset
 from saplex.text.cer import cer, normalize
 from saplex.text.kana import numerals, to_kana
@@ -216,6 +216,7 @@ def real(
     of `configs/data/user_side.toml`: `speed` of the clips are said `speed_rate` times as fast before the
     timeline is composed, and the user's channel of the record goes through a chain of the table. Every record
     is of the split `train`, has the label of its speaker as the user's voice and the rights row of its source.
+    A user's turn that ends on a word that continues the sentence (`trailing`) has the response delay of one.
     A dialogue is numbered by its place in `groups` after `first`, the place of `groups` in the whole set.
     """
     records, dropped, kept = [], {}, []
@@ -238,7 +239,11 @@ def real(
             wave, chain = augment.process(wave, spans(events), number_of(number, name), table)
             return wave, [{"step": "speed", "rates": rates}] * (set(rates) != {1.0}) + chain
 
-        rows = [row for n in group for row in scripts[n]]
+        rows = [  # a turn that ends on a word that continues the sentence ends as a trailing one
+            row | {"kind": "trailing"} if row["role"] == "user" and trailing(row["display"]) else row
+            for n in group
+            for row in scripts[n]
+        ]
         said = real_records.turns(rows, ChainMap(mine, found), ChainMap(speech, heard), seen, hear, spec)
         if not said:
             continue
