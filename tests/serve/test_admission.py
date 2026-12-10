@@ -11,6 +11,7 @@ import inspect
 import json
 import logging
 import math
+import re
 import sqlite3
 from datetime import timedelta
 from pathlib import Path
@@ -25,9 +26,10 @@ from saplex.serve.admission import Admission
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.protocol import pack_control
-from saplex.serve.relay import Grant, conversation, relay_app
+from saplex.serve.relay import SILENCE_S, Grant, conversation, relay_app
 
 SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md"
+PAGE = Path(__file__).resolve().parents[2] / "web" / "site" / "app.js"
 KEY, SALT = b"a made-up key for the tickets", b"a made-up salt"
 ADDRESS = "203.0.113.7"
 LEASE_S = 420.0  # the seconds of a lease in these tests: a cold start of 300 s, the ticket and the session
@@ -84,8 +86,8 @@ class Desk:
 
     async def request(self, method, path, body=None, *, origin=ORIGIN, address=ADDRESS, chunks=None, hold=None):
         """Send one request and return the status and the body of the answer. Its headers are kept in `headers`,
-        and the pieces of the body that the app did not read in `chunks`. A piece of the body comes when `hold`,
-        if there is one, has returned."""
+        the limits that the answer to a POST names for the page in `limits`, and the pieces of the body that the
+        app did not read in `chunks`. A piece of the body comes when `hold`, if there is one, has returned."""
         self.chunks = chunks = [json.dumps(body).encode() if body is not None else b""] if chunks is None else [*chunks]
         sent = []
 
@@ -103,7 +105,9 @@ class Desk:
         start, end = sent
         assert start["type"] == "http.response.start" and end["type"] == "http.response.body"
         self.headers = dict(start["headers"])
-        return start["status"], json.loads(end["body"])
+        answer = json.loads(end["body"])
+        self.limits = answer.pop("limits", None)
+        return start["status"], answer
 
     def call(self, method, path, body=None, **how):
         return asyncio.run(self.request(method, path, body, **how))
@@ -508,6 +512,28 @@ def test_a_body_may_have_4096_bytes_and_come_in_pieces(desk):
     # The limit holds too where a piece ends exactly at it and more is to come.
     assert desk.call("POST", "/api/session", chunks=[longer[:4096], longer[4096:]]) == (400, {"reason": "request"})
     assert desk.leases() == 1
+
+
+def test_the_answer_to_a_post_names_the_limits_in_force_for_the_texts_of_the_page(store):
+    desk = Desk(store, visitor_sessions=1)
+    limits = {"session_s": admission_module.SESSION_S, "silence_s": SILENCE_S, "visitor_sessions": 1}
+    status, session = desk.post()
+    assert status == 202 and desk.limits == limits  # with the session
+    assert desk.post("key-2") == (403, {"reason": "quota"}) and desk.limits == limits  # with a refusal of the ledger
+    desk.open = False
+    assert desk.post("key-3") == (403, {"reason": "closed"}) and desk.limits == limits  # and with one before it
+    assert desk.call("POST", "/api/session", {"key": "key-4"}) == (400, {"reason": "request"}) and desk.limits == limits
+    # The page has them by then: no other answer names them, and none to another origin.
+    assert desk.get(session) == (200, session) and desk.limits is None
+    assert desk.delete(session)[0] == 200 and desk.limits is None
+    assert desk.post("key-5", origin="https://evil.example") == (403, {"reason": "origin"}) and desk.limits is None
+
+
+def test_the_page_has_the_defaults_of_the_server_for_the_limits_that_its_texts_name():
+    line = r"^const limits = \{ session_s: (\d+), silence_s: (\d+), visitor_sessions: (\d+) \};$"
+    (defaults,) = re.findall(line, PAGE.read_text(encoding="utf-8"), re.MULTILINE)
+    sessions = Limits(day_cents=0, lease_seconds=0).visitor_sessions  # what a deployment that names none has
+    assert [float(number) for number in defaults] == [admission_module.SESSION_S, SILENCE_S, sessions]
 
 
 def test_what_is_no_session_and_no_route_is_unknown(desk):

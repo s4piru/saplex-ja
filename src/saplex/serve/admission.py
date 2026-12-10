@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection
 from datetime import datetime
 
 from saplex.serve.ledger import Lease, Ledger, Refusal
-from saplex.serve.relay import Grant
+from saplex.serve.relay import SILENCE_S, Grant
 
 TICKET_S = 60  # a ticket is valid this long
 # The cap of a session, a hard stop: 60 s unless the deployment names another (`saplex.serve.gateway.SETTINGS`).
@@ -69,6 +69,9 @@ class Admission:
                 (b"vary", b"origin"),
             ]
             status, answer = await self._answer(scope, receive)
+            if scope["method"] == "POST":  # the limits in force, which the texts of the page name (spec 07)
+                sessions = self.ledger.limits.visitor_sessions
+                answer["limits"] = {"session_s": SESSION_S, "silence_s": SILENCE_S, "visitor_sessions": sessions}
         await send({"type": "http.response.start", "status": status, "headers": headers})
         await send({"type": "http.response.body", "body": json.dumps(answer).encode()})
 

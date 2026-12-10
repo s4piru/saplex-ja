@@ -26,11 +26,13 @@ session ID is printed. The packages of the extra `serve` are needed.
 import argparse
 import json
 import os
+import re
 import secrets
 import statistics
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -44,6 +46,7 @@ WORKER_S = 4.0  # the conversation with the worker
 QUIET_S = 20  # between the refused requests and the second look at the containers
 START_S = 600  # a worker or a session that is not ready by then has failed
 MIN_S, MAX_S = 0.06, 0.24  # what waits in the playout of the page before it is played (web/site/playout-worklet.js)
+PAGE = Path(__file__).resolve().parent.parent / "web/site/app.js"  # its `limits` are what the notice of the page says
 DUMMY = "XXXX.DUMMY.TOKEN.XXXX"  # the token that the test keys of Turnstile accept and a real key refuses
 
 
@@ -369,15 +372,18 @@ def visit(
 def refused(url: str, origin: str, bot: str, reason: str) -> list:
     """Ask for a session that admission must refuse with `reason` (`budget` at a cap), and see that the refusal
     starts no container. The gateway alone must run before it: a worker that still runs would hide one that
-    is asked for."""
+    is asked for. The answer names the limits in force: they must be those of the page, whose notice is read before
+    any request and so says its own."""
     ask("GET", url, {})  # the gateway runs from here on
     before = containers()
     ok = [check(len(before) == 1, f"{len(before)} container(s) of {APP} run before the request (1: the gateway alone)")]
     headers = {"Origin": origin, "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.250"}
     status, answer = ask("POST", url + "/api/session", headers, {"key": secrets.token_urlsafe(16), "bot": bot})
-    ok.append(
-        check((status, answer) == (403, {"reason": reason}), f"POST /api/session is answered with {status} {answer}")
-    )
+    said, limits = (answer or {}).get("reason"), (answer or {}).get("limits")
+    ok.append(check((status, said) == (403, reason), f"POST /api/session is answered with {status} {answer}"))
+    (line,) = re.findall(r"^const limits = \{(.*)\};$", PAGE.read_text(encoding="utf-8"), re.MULTILINE)
+    page = {name: int(number) for name, number in re.findall(r"(\w+): (\d+)", line)}
+    ok.append(check(limits == page, f"the limits in force are {limits} (the page's, `limits` of app.js: {page})"))
     time.sleep(QUIET_S)
     started = len(containers() - before)
     ok.append(check(not started, f"{started} container(s) of {APP} started in the {QUIET_S} s after the refusal"))
