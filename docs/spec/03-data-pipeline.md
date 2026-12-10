@@ -347,7 +347,7 @@ nearest to an episode, as the cap per source of plan v2's C2; the job reports ho
 give how many turns, without a name; `--part-range <first>:<end>` takes those training parts in order. `floor`
 (decision 0131) cuts the turns of one voice instead, where the floor passes, on the CPU from the same stored words
 (`floor_cut_job`, a part each; `--cut-only` returns its counts alone, a pilot): of every dialogue of a part that no
-held-out part and no other part of the run has (the same ids are in both subsets), with a voice of three diarizer
+held-out part and no other part of the run has (the same ids are in both subsets), with a voice of two diarizer
 turns of 1.5 s or more, a word's voice is the diarizer turn that holds its middle (`speakers_of`); a run of one
 voice goes on through fillers, pauses up to 2.5 s and the voice's next sentence, and breaks where the voice changes
 or is None, at a longer silence or at one of 0.3 s or more that is not quiet; it is a turn of 1.5 to 12 s (longer
@@ -356,10 +356,11 @@ mark that ends one) and ends where it ends one with a proof that the speaker sto
 "floor", the next word is another voice's and the voice's own next word in the window starts 0.6 s or more behind
 it, so a listener's うん between two sentences proves nothing; else `end_proof`'s "quiet"; "manifest" is not used,
 its check failing); a turn that a diarizer turn of another voice overlaps is dropped (`jchat.alone`); its text is the
-corpus's with its punctuation (`excerpt`). One voice of a dialogue is drawn (`taken`: three turns at least, its
+corpus's with its punctuation (`excerpt`). One voice of a dialogue is drawn (`taken`: two turns at least, its
 first six; in half of the dialogues a voice with an acknowledgement of its own first) and heard again on the GPU
-(`floor_job`) in batches until a show has 300 turns that Qwen3-ASR heard; a voice left with fewer than three heard
-turns is dropped. An acknowledgement (`acknowledgements`: a user item of `configs/backchannels.json` that opens its
+(`floor_job`) in batches until a show has 300 turns that Qwen3-ASR heard; a voice left with fewer than two heard
+turns is dropped (`FLOOR_SIZES`: such a run makes dialogues of 2 to 6 exchanges, `real --fewest 2`; every other
+source 3 to 6). An acknowledgement (`acknowledgements`: a user item of `configs/backchannels.json` that opens its
 voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s behind, 1.2 s at most, heard as its item)
 of a voice kept goes to the run's `backchannels.json` as that voice's own (decision 0129); with `--split dev` every
 one of the dev parts goes to `backchannels/e5-jchat-dev/` on the data volume (no stored set: it has no

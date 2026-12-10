@@ -135,19 +135,22 @@ def heard_all(out, deadline, asr, model, asked, batch, read):
     ]
 
 
-def test_floor_drops_a_voice_left_under_three_heard_turns_and_its_acknowledgement(jchat_root, monkeypatch):
+def test_floor_drops_a_voice_left_under_two_heard_turns_and_its_acknowledgement(jchat_root, monkeypatch):
     recognize = user_side.tts_bakeoff.recognize
 
-    def deaf(out, deadline, asr, model, asked, batch, read):  # A's fourth sentence is not heard either
+    def deaf(out, deadline, asr, model, asked, batch, read):  # A's second and fourth sentences are not heard either
         rows = recognize(out, deadline, asr, model, asked, batch, read)
-        return [row | {"heard": ""} if "週末" in one["text"] else row for one, row in zip(asked, rows, strict=True)]
+        lost = ("週末", "次も")
+        return [
+            row | {"heard": ""} if one["text"].startswith(lost) else row for one, row in zip(asked, rows, strict=True)
+        ]
 
     monkeypatch.setattr(user_side.tts_bakeoff, "recognize", deaf)
     result = user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"])
     assert json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8")) == []
     assert json.loads((jchat_root / "user-side" / "new" / "backchannels.json").read_text(encoding="utf-8")) == {}
     counts = result["counts"]
-    assert (counts["turns taken"], counts["turns not heard"], counts["turns of voices under 3 heard"]) == (4, 2, 2)
+    assert (counts["turns taken"], counts["turns not heard"], counts["turns of voices under 2 heard"]) == (4, 3, 1)
     assert counts["turns per show"] == [0]  # nothing counted against the show
 
 

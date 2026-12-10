@@ -868,6 +868,7 @@ def natural_job(
 E5_SET = "e5-jchat-dev"  # below /data/backchannels (not /data/sets: no index.json): acknowledgements of the
 # speakers of J-CHAT's dev parts, each its own
 DRAWN = 2  # times SHOW_TURNS that `floor_cut_job` draws of a part for `floor_job` to hear until the show is full
+FLOOR_SIZES = (2, 6)  # exchanges of a dialogue of `floor` (decision 0131; every other source has builds.SIZES)
 RULER = 4.0  # s of a diarizer turn inside which a control word of the ruler lies, at the least
 CONTROL = (0.3, 1.2)  # s of a control word of the ruler
 REFERENCE = 10.0  # s of a voice's speech that the ruler hears as the voice, at the most
@@ -912,10 +913,10 @@ def floor_cut_job(split: str, name: str, items: list, names: list, keep: bool = 
     its stored words (`words_job`) and the manifest of its archive read again in memory (its diarizer turns, whose
     labels become `rules.talker`). A dialogue of the corpus whose id a held-out part has, or another part of
     `names` (the parts of the run: the same ids are in both subsets), is passed over (the counts are kept); in the
-    others with a voice of SIZES[0] diarizer turns of SECONDS[0] or more, the turns of one voice where the floor
+    others with a voice of FLOOR_SIZES[0] diarizer turns of SECONDS[0] or more, the turns of one voice where the
     passes (`rules.floor_turns`: from a sentence's start to a sentence with a proof, "floor" or "quiet") that no
     diarizer turn of another voice overlaps (`jchat.alone`); `rules.taken` draws one voice of each dialogue,
-    SIZES[1] turns, DRAWN x SHOW_TURNS in the part (a part has one show), in its order. A turn's text is the
+    FLOOR_SIZES turns, DRAWN x SHOW_TURNS in the part (a part has one show), in its order. A turn's text is the
     corpus's with its punctuation (`rules.excerpt`). The acknowledgements of the user items `items`
     (`rules.acknowledgements`) outside the turns, each with an entry of the ruler (`ruler_job`): the
     part's folder below the J-CHAT root, its stretch, the voice's other speech, the other speaker's, and a control
@@ -940,7 +941,7 @@ def floor_cut_job(split: str, name: str, items: list, names: list, keep: bool = 
 
     def enough(cut):
         long = Counter(label for a, b, label in diarized.get(cut, ([], []))[0] if b - a >= builds.SECONDS[0])
-        return max(long.values(), default=0) >= builds.SIZES[0]
+        return max(long.values(), default=0) >= FLOOR_SIZES[0]
 
     eligible = {cut for cut in cuts if cut not in held and twice[cut] == 1 and (split != "train" or enough(cut))}
     counts.update({"cuts": len(set(cuts)), "held cuts": len(set(cuts) & held), "cuts eligible": len(eligible)})
@@ -971,14 +972,14 @@ def floor_cut_job(split: str, name: str, items: list, names: list, keep: bool = 
             inside = any(a <= middle < b and b - a >= RULER for a, b, one in diarizer if one == voice)
             span = (first + round(word[1] * jchat.RATE), first + round(word[2] * jchat.RATE))
             spoken_by.setdefault(cut, []).append((voice, span, inside, word[2] - word[1]))
-    counts["voices with 3 turns"] = sum(len(t) >= builds.SIZES[0] for v in by_cut.values() for t in v.values())
+    counts["voices with 2 turns"] = sum(len(t) >= FLOOR_SIZES[0] for v in by_cut.values() for t in v.values())
     within = {
         (k, at) for one in by_cut.values() for turns in one.values() for k, a, b, _ in turns for at in range(a, b + 1)
     }
     counts["acknowledgements inside a turn"] = sum((nod[1], nod[2]) in within for nod in found)
     found = [nod for nod in found if (nod[1], nod[2]) not in within]  # an acknowledgement that begins a turn is in it
     owned, room = {nod[5] for nod in found}, DRAWN * rules.SHOW_TURNS
-    picked = rules.taken(by_cut, 0, builds.SIZES, owned, room) if split == "train" else []
+    picked = rules.taken(by_cut, 0, FLOOR_SIZES, owned, room) if split == "train" else []
     counts.update({"cuts drawn": len(picked), "turns drawn": sum(len(turns) for _, _, turns in picked)})
     counts["acknowledgement candidates"] = len(found)
     if not keep:
@@ -1015,12 +1016,13 @@ def floor_cut_job(split: str, name: str, items: list, names: list, keep: bool = 
 def floor_job(run_id: str, deadline: float, split: str, names: list, items: list) -> dict:
     """`floor`: the parts `names` of `split` cut on the CPU (`floor_cut_job`, side by side), and each part heard on
     the GPU as its cut comes. Its drawn dialogues are heard in batches, each batch as many turns as the show still
-    has room for (SHOW_TURNS, counted in turns kept), until less than SIZES[0] is left: a turn is heard if
-    Qwen3-ASR hears its text (kana CER up to GATE); a voice with SIZES[0] turns so heard is kept, each turn with its
-    longest pause of PAUSE_S behind a filler or a particle if it has one. An acknowledgement is kept if Qwen3-ASR
-    hears its item, for training only of a voice kept. For training, below `user-side/<run id>/` as the clips of a
-    run of `fetch` (`clips.json`, each turn with its part, its proof `end` and its pause), the acknowledgements as
-    `clips/bc/` and `backchannels.json` (`{voice: [[item, file]]}`); for dev the acknowledgements alone as the
+    has room for (SHOW_TURNS, counted in turns kept), until less than FLOOR_SIZES[0] is left: a turn is heard if
+    Qwen3-ASR hears its text (kana CER up to GATE); a voice with FLOOR_SIZES[0] turns so heard is kept, each turn
+    with its longest pause of PAUSE_S behind a filler or a particle if it has one. An acknowledgement is kept if
+    Qwen3-ASR hears its item, for training only of a voice kept. For training, below `user-side/<run id>/` as the
+    clips of a run of `fetch` (`clips.json`, each turn with its part, its proof `end` and its pause), the
+    acknowledgements as `clips/bc/` and `backchannels.json` (`{voice: [[item, file]]}`); for dev the
+    acknowledgements alone as the
     folder E5_SET below `backchannels/`. Both files are written again after every part, so a run stopped by its
     deadline keeps what it did. Every hearing goes longest first: its first batch is its worst. On the volume of
     the runs, `ruler.json` (stretches of audio and the folder of their part below the J-CHAT root, no voice) and
@@ -1067,9 +1069,9 @@ def floor_job(run_id: str, deadline: float, split: str, names: list, items: list
         volume.check_deadline(deadline)
         counts.update(result["counts"])
         queue, kept_voices, room = list(result["dialogues"]), set(), rules.SHOW_TURNS
-        while queue and room >= builds.SIZES[0]:
+        while queue and room >= FLOOR_SIZES[0]:
             batch, left = [], room
-            while queue and left >= builds.SIZES[0]:
+            while queue and left >= FLOOR_SIZES[0]:
                 voice, turns = queue.pop(0)
                 batch.append((voice, turns[:left]))
                 left -= len(batch[-1][1])
@@ -1084,8 +1086,8 @@ def floor_job(run_id: str, deadline: float, split: str, names: list, items: list
                 else:
                     counts["turns not heard"] += 1
             for voice, heard_turns in mine.items():
-                if len(heard_turns) < builds.SIZES[0]:  # too few for a dialogue of `real`: not kept, not counted
-                    counts["turns of voices under 3 heard"] += len(heard_turns)
+                if len(heard_turns) < FLOOR_SIZES[0]:  # too few for a dialogue of `real`: not kept, not counted
+                    counts["turns of voices under 2 heard"] += len(heard_turns)
                     continue
                 room -= len(heard_turns)
                 kept_voices.add(voice)

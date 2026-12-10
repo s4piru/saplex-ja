@@ -9,5 +9,7 @@
 - Real backchannels come only from the same voice of the same dialogue (decision 0129); in half of the dialogues a
   voice with such a clip goes first. The speaker encoder is a ruler only (`ruler_job`: counts, nothing stored).
 - No `jc-<part>` check in `heldout.check`: the voice is a hash; `jchat.parts` refuses held parts, held cut ids are skipped.
+- Its dialogues have 2 to 6 exchanges (`FLOOR_SIZES`, `real --fewest 2`; other sources 3): 3 to 6 gave about 1,500
+  of the owner's about 5,000 (the lead, 2026-12-10). Undo: 3 again; drop the 2-exchange dialogues by `records.json`.
 - **Reason:** the owner's 2026-12-10 order (about 5,000 dialogues, natural fillers and pauses, caps per source).
 - **Undo:** do not name a `floor` run in the manifest; leave the run's `backchannels.json` unread.
