@@ -324,16 +324,53 @@ def pauses(words, loud, lowest, highest) -> list[tuple[int, float, float]]:
     return found
 
 
-def cut_turns(words, loud, lowest, highest, text) -> list[tuple[int, int, int]]:
+END_S = 0.6  # s of silence behind a complete sentence that prove that its speaker stopped (decision 0130)
+APART_S = 0.4  # s between a window's stop and the next stored window of its dialogue, for the proof "manifest"
+
+
+def quiet_after(spoken, moment) -> float | None:
+    """The seconds from `moment` to the first of `spoken` (the starts, in s of a dialogue of the corpus, of every
+    word of its recognizer and every turn of its diarizer, of any speaker) after it; None if none follows."""
+    later = [start for start in spoken if start > moment]
+    return min(later) - moment if later else None
+
+
+def end_proof(words, at, text, loud, spoken=(), place=None) -> str | None:
+    """How a turn that ends at the word `at` of a window is proved to end (decision 0130): never by a sentence
+    alone. `words` are the aligner's words of the window's text `text` (the corpus's, with its punctuation;
+    (word, start, end) in s of the window), `loud` the window's levels (`loudness`), `spoken` the starts of
+    `quiet_after` in the window's dialogue, and `place` the window's first and last second in its dialogue and
+    the first second of the next stored window of that dialogue (None if none). "quiet": `text` ends a sentence
+    with the word (`marks`), and END_S or more of silence follow it inside the window (`hushed`). "manifest": the
+    same sentence end at the window's last word, no word or turn of any speaker starts within END_S behind it by
+    the manifest (and one does start later: nothing is known behind a dialogue's last word), and the next stored
+    window starts APART_S or more behind the window's stop. None for anything else. Pure: no I/O."""
+    if not marks(words, text)[at][0]:
+        return None
+    end = words[at][2]
+    if at < len(words) - 1:
+        start = words[at + 1][1]
+        return "quiet" if start - end >= END_S and hushed(loud, end, start) else None
+    if place is None:
+        return None
+    first, stop, following = place
+    after = quiet_after(spoken, first + end)
+    if after is None or after < END_S or (following is not None and following - stop < APART_S):
+        return None
+    return "manifest"
+
+
+def cut_turns(words, loud, lowest, highest, text, spoken=(), place=None, ended=True) -> list[tuple]:
     """Turns of one speaker cut out of a window of a recorded dialogue, `words` the aligner's words of its text
     `text` (the corpus's, with its punctuation), around its pauses (`pauses` of `lowest` to `highest` s behind a
-    filler or a particle as `text` says it, `placed`): the first word, the word before the pause and the last word
-    of each. A turn begins at the window's first word or behind a silence of BREAK or more (`hushed`); it ends at
-    a word that `text` ends a sentence with (`marks`) and before a silence of `lowest` or more inside the window
-    (`hushed`; never at the window's last word, behind which the speaker may go on). It has LONGEST s of speech at
-    the most on either side of the pause and no other silence of BREAK. Turns do not overlap."""
+    filler or a particle as `text` says it, `placed`): the first word, the word before the pause, the last word
+    of each and the proof of its end (`end_proof` with `spoken` and `place`). A turn begins at the window's first
+    word or behind a silence of BREAK or more (`hushed`); it ends before the next silence of BREAK, at the
+    window's last word or where LONGEST s of speech behind the pause end, and only with a proof unless `ended` is
+    False (a set that scores only the pause). It has LONGEST s of speech at the most on either side of the pause
+    and no other silence of BREAK. Turns do not overlap."""
     gaps = [words[at + 1][1] - words[at][2] for at in range(len(words) - 1)]
-    places, stops = placed(words, text), [stop for stop, _ in marks(words, text)]
+    places = placed(words, text)
     made, after = [], -1
     for at, _, _ in pauses(words, loud, lowest, highest):
         if at <= after or places[at] == "elsewhere":
@@ -344,9 +381,9 @@ def cut_turns(words, loud, lowest, highest, text) -> list[tuple[int, int, int]]:
         while last < len(words) - 1 and gaps[last] < BREAK and words[last + 1][2] - words[at + 1][1] <= LONGEST:
             last += 1
         begins = first == 0 or (gaps[first - 1] >= BREAK and hushed(loud, words[first - 1][2], words[first][1]))
-        ends = last < len(words) - 1 and stops[last] and gaps[last] >= lowest
-        if begins and ends and hushed(loud, words[last][2], words[last + 1][1]):
-            made.append((first, at, last))
+        proof = end_proof(words, last, text, loud, spoken, place)
+        if begins and (proof or not ended):
+            made.append((first, at, last, proof))
             after = last
     return made
 
@@ -386,50 +423,30 @@ def speakers_of(words, turns, offset) -> list:
     return found
 
 
-ENDED = (0.6, 0.4)  # s of quiet behind a sentence that prove its speaker stopped; s between two stored windows
-
-
-def proof(words, at, loud, voices, stops, closed) -> str | None:
-    """How the word `at` of a window (`words`, `loud` and `voices` as for `floor_turns`) is proven to end a turn (the
-    end rule of 2026-12-10, one for M7-C1 and M7-C8): the corpus's text ends a sentence with it (`stops`, of
-    `marks`), and its speaker stopped: "floor", the next word is another voice's; "quiet", ENDED[0] s of quiet
-    behind it inside the window (`hushed`); "manifest", it is the window's last word and `closed` (`closed_by`).
-    None: a sentence alone is no end."""
-    if not stops[at]:
-        return None
-    if at + 1 == len(words):
-        return "manifest" if closed else None
-    if voices[at + 1] not in (None, voices[at]):
+def proof(words, at, text, loud, voices, spoken=(), place=None) -> str | None:
+    """How the word `at` of a window (`words`, `text`, `loud` and `voices` as for `floor_turns`) is proven to end a
+    turn: "floor", `text` ends a sentence with it (`marks`) and the next word is another voice's; else the shared
+    proof of M7-C1 (`end_proof`, with `spoken` and `place`: "quiet" or "manifest"). None: a sentence alone is no
+    end."""
+    if at + 1 < len(words) and voices[at + 1] not in (None, voices[at]) and marks(words, text)[at][0]:
         return "floor"
-    quiet = words[at + 1][1] - words[at][2] >= ENDED[0] and hushed(loud, words[at][2], words[at + 1][1])
-    return "quiet" if quiet else None
+    return end_proof(words, at, text, loud, spoken, place)
 
 
-def closed_by(said, turns, end, stop, following) -> bool:
-    """The proof "manifest" for the last word of a stored window, which ends `end` s into its dialogue: a word of
-    the corpus starts after it (a dialogue's last word is refused), and neither a word (`said`, the starts of the
-    corpus's words) nor a diarizer turn (`turns`, their starts) starts within ENDED[0] s of it; the next stored
-    window of the dialogue (`following`, its start; None: none) begins ENDED[1] s or more after this one's `stop`."""
-    later = any(start > end for start in said)
-    near = any(end < start < end + ENDED[0] for start in (*said, *turns))
-    return later and not near and (following is None or following - stop >= ENDED[1])
-
-
-def floor_turns(words, loud, voices, text, lengths, closed=False) -> list[tuple[int, int, str]]:
+def floor_turns(words, loud, voices, text, lengths, spoken=(), place=None) -> list[tuple[int, int, str]]:
     """Turns of one voice in a window of a recorded dialogue: `words` the aligner's words of its text `text` (the
     corpus's, with its punctuation), `voices` the voice of each (`speakers_of`), `loud` its levels (`loudness`),
-    `closed` whether its last word has the proof "manifest". A run of words of one voice goes on through fillers,
-    pauses up to PAUSE_S[1] and the voice's next sentence; it breaks where the voice changes or is None, at a longer
-    silence, and at one of BREAK or more that is not quiet (`hushed`). It ends at a word that `proof` proves; a run
-    that breaks elsewhere is no turn. A turn's speech lasts `lengths` (s). The first and the last word of each and
-    the proof."""
-    stops = [stop for stop, _ in marks(words, text)]
+    `spoken` and `place` those of `end_proof` (without `place`, no proof "manifest"). A run of words of one voice
+    goes on through fillers, pauses up to PAUSE_S[1] and the voice's next sentence; it breaks where the voice
+    changes or is None, at a longer silence, and at one of BREAK or more that is not quiet (`hushed`). It ends at a
+    word that `proof` proves; a run that breaks elsewhere is no turn. A turn's speech lasts `lengths` (s). The
+    first and the last word of each and the proof."""
     made, first = [], 0
     for at, voice in enumerate(voices):
         if voice is None:
             first = at + 1
             continue
-        end = proof(words, at, loud, voices, stops, closed)
+        end = proof(words, at, text, loud, voices, spoken, place)
         if not end and at + 1 < len(words) and voices[at + 1] == voice:
             gap = words[at + 1][1] - words[at][2]
             if gap <= PAUSE_S[1] and (gap < BREAK or hushed(loud, words[at][2], words[at + 1][1])):

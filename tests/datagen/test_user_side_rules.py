@@ -182,33 +182,60 @@ def test_pauses_are_silences_of_their_lengths_between_two_words():
     assert user_side.pauses(words, noisy, 0.4, 1.5) == []
 
 
-def test_a_turn_is_cut_around_a_pause_after_a_filler_or_particle_from_silence_to_the_end_of_a_sentence():
+def test_a_turn_is_cut_around_a_pause_after_a_filler_or_particle_from_silence_to_a_proven_end():
     words = [
         ("前", 0.0, 0.4),  # a silence of 0.5 s behind it: the turn begins behind it
         ("今日", 0.9, 1.3),
         ("けど", 1.3, 1.6),  # the pause of 0.8 s
         ("雨", 2.4, 2.8),
-        ("です", 2.8, 3.2),  # the end of a sentence and a silence of 0.5 s behind it: the turn ends here
-        ("次", 3.7, 4.0),
+        ("です", 2.8, 3.2),  # the end of a sentence and a silence of 0.7 s behind it: the turn ends here
+        ("次", 3.9, 4.2),
     ]
-    spans = [(0.0, 0.4), (0.9, 1.6), (2.4, 3.2), (3.7, 4.0)]
-    loud = user_side.loudness(speech(spans, 4.5), 1000)
-    assert user_side.cut_turns(words, loud, 0.4, 1.5, "前。今日けど、雨です。次。") == [(1, 2, 4)]
-    # A turn ends at the end of a sentence of the text, before a silence: not on a word that goes on, not before
-    # the comma of a sentence that goes on, not at the window's last word (the speaker may go on behind it).
+    spans = [(0.0, 0.4), (0.9, 1.6), (2.4, 3.2), (3.9, 4.2)]
+    loud = user_side.loudness(speech(spans, 4.7), 1000)
+    text = "前。今日けど、雨です。次。"
+    assert user_side.cut_turns(words, loud, 0.4, 1.5, text) == [(1, 2, 4, "quiet")]
+    # A turn ends at the end of a sentence of the text with a proof: not on a word that goes on, not before the
+    # comma of a sentence that goes on (unless no end is asked for), not at the window's last word without the
+    # manifest's word, not before a silence shorter than END_S or not quiet.
     ends_on = [*words[:4], ("から", 2.8, 3.2), words[5]]
     assert user_side.cut_turns(ends_on, loud, 0.4, 1.5, "前。今日けど、雨から次。") == []
     assert user_side.cut_turns(words, loud, 0.4, 1.5, "前。今日けど、雨です、次。") == []
+    assert user_side.cut_turns(words, loud, 0.4, 1.5, "前。今日けど、雨です、次。", ended=False) == [(1, 2, 4, None)]
     assert user_side.cut_turns(words[:5], loud, 0.4, 1.5, "前。今日けど、雨です。") == []
-    # The silence behind the end is as long as a pause at least, and quiet in the audio.
-    assert user_side.cut_turns([*words[:5], ("次", 3.5, 4.0)], loud, 0.4, 1.5, "前。今日けど、雨です。次。") == []
-    filled = user_side.loudness(speech([(0.0, 0.4), (0.9, 1.6), (2.4, 4.0)], 4.5), 1000)
-    assert user_side.cut_turns(words, filled, 0.4, 1.5, "前。今日けど、雨です。次。") == []
+    assert user_side.cut_turns([*words[:5], ("次", 3.6, 4.0)], loud, 0.4, 1.5, text) == []
+    filled = user_side.loudness(speech([(0.0, 0.4), (0.9, 1.6), (2.4, 4.2)], 4.7), 1000)
+    assert user_side.cut_turns(words, filled, 0.4, 1.5, text) == []
+    # The window ends at です, at 13.2 s of its dialogue; the next word of anyone starts at 14.0 s.
+    spoken, place = [10.0, 10.9, 11.3, 12.4, 12.8, 14.0], (10.0, 13.4, None)
+    assert user_side.cut_turns(words[:5], loud, 0.4, 1.5, "前。今日けど、雨です。", spoken, place) == [
+        (1, 2, 4, "manifest")
+    ]
     after_sentence = [words[0], words[1], ("でした", 1.3, 1.6), *words[3:]]  # no pause after a complete sentence
     assert user_side.cut_turns(after_sentence, loud, 0.4, 1.5, "前。今日でした、雨です。次。") == []
     asked = [words[0], ("なんで", 0.9, 1.6), *words[3:]]  # nor after a question: the other speaker answers it
     assert user_side.cut_turns(asked, loud, 0.4, 1.5, "前。なんで？雨です。次。") == []
-    assert user_side.cut_turns(asked, loud, 0.4, 1.5, "前。なんで、雨です。次。") == [(1, 1, 3)]
+    assert user_side.cut_turns(asked, loud, 0.4, 1.5, "前。なんで、雨です。次。") == [(1, 1, 3, "quiet")]
+
+
+def test_the_end_of_a_turn_is_proved_by_a_quiet_silence_or_at_a_windows_edge_by_the_manifest():
+    words = [("雨", 0.0, 0.4), ("です", 0.4, 0.8), ("次", 1.5, 1.8)]
+    loud = user_side.loudness(speech([(0.0, 0.8), (1.5, 1.8)], 2.2), 1000)
+    text = "雨です。次。"
+    assert user_side.end_proof(words, 1, text, loud) == "quiet"  # 0.7 s of quiet behind a sentence
+    assert user_side.end_proof(words, 0, text, loud) is None  # no sentence ends with 雨
+    assert user_side.end_proof(words, 1, "雨です、次。", loud) is None  # a sentence alone is never a proof
+    noisy = user_side.loudness(speech([(0.0, 1.8)], 2.2), 1000)
+    assert user_side.end_proof(words, 1, text, noisy) is None
+    # The window's last word, at 21.8 s of its dialogue (the window from 20.0 s to 22.0 s): only the manifest
+    # proves its end, by the starts of every word and turn of anyone behind it, and a next stored window apart.
+    assert user_side.end_proof(words, 2, text, loud) is None
+    assert user_side.end_proof(words, 2, text, loud, [20.0, 21.5, 22.5], (20.0, 22.0, None)) == "manifest"
+    assert user_side.end_proof(words, 2, text, loud, [20.0, 21.5, 22.3], (20.0, 22.0, None)) is None  # 0.5 s
+    assert user_side.end_proof(words, 2, text, loud, [20.0, 21.5], (20.0, 22.0, None)) is None  # nothing behind
+    assert user_side.end_proof(words, 2, text, loud, [20.0, 22.5], (20.0, 22.0, 22.3)) is None  # next window
+    assert user_side.end_proof(words, 2, text, loud, [20.0, 22.5], (20.0, 22.0, 22.5)) == "manifest"
+    assert user_side.quiet_after([1.0, 2.0, 3.5], 2.0) == 1.5 and user_side.quiet_after([1.0], 2.0) is None
 
 
 def test_a_synthetic_turn_is_paused_behind_the_word_that_goes_on_with_the_longest_silence():

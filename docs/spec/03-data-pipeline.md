@@ -317,26 +317,37 @@ s, two steps of the aligner's grid, away from its first and last word; with less
 half of the silence; played forth and back; never digital silence), and the event `pause` of the turn has its
 frames. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
 of their own (`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word
-times and the corpus's punctuation; a turn ends at a word the corpus's text ends a sentence with, before a quiet
-silence of 0.6 s or more inside the window, never at its last word; the diarizer turns of the corpus's manifest,
-read in memory and never stored, show one speaker over the whole turn; the voice of a turn is that speaker of its
-dialogue, `jc-` and a hash of both (`saplex.datagen.user_side.talker`), so that a speaker's turns make dialogues of
-one speaker and neither the corpus's id nor its label is kept). With `--floor --names <parts>` (decision 0131) the
-turns are those of one voice instead, cut where the floor passes: of every dialogue of a part that no held-out part
-has, with a voice of three diarizer turns of 1.5 s or more, all windows are aligned; a word's voice is the diarizer
-turn that holds its middle (`speakers_of`); a run of one voice goes on through fillers, pauses up to 2.5 s and the
-voice's next sentence, and breaks where the voice changes or is None, at a longer silence or at one of 0.3 s or more
-that is not quiet; it is a turn of 1.5 to 12 s (longer runs are dropped) where the corpus ends a sentence and a proof
-says the speaker stopped (`proof`, tagged in `end`: "floor", the next word is another voice's; "quiet", 0.6 s of
-quiet inside the window; "manifest", a window's last word with no word or diarizer turn of the manifest starting
-within 0.6 s, a later word, and the next stored window 0.4 s or more behind, `closed_by`); a sentence alone is no
-end (`floor_turns`); its text is the corpus's with its punctuation (`excerpt`). One voice
-of a dialogue is drawn (`taken`: three turns at least, its first six, 300 turns of a show at the most; in half of the
-dialogues a voice with an acknowledgement of its own first). An acknowledgement (`acknowledgements`: a user item of
+times and the corpus's punctuation). `words` aligns every window of the stored parts once and keeps the words on
+the private data volume (`/data/jchat/words/<split>/<part>.json`: for each window in its order, [word, start, end]
+in s of the window); `natural` cuts on the CPU from them (`cut_job`, a part each) and hears only the cut turns
+again. A turn ends at a word the corpus's text ends a sentence with, and never on the sentence alone
+(`saplex.datagen.user_side.end_proof`, decision 0130): "quiet", 0.6 s or more of quiet inside the window; or
+"manifest", at the window's last word, no word or diarizer turn of anyone within 0.6 s behind it in the corpus
+dialogue's manifest, one later (never a dialogue's last word), and the next stored window 0.4 s or more behind the
+window's stop. "manifest" is used only where it passes at most 5% of the sentence ends inside windows with a
+measured silence under 0.4 s (the job reports the share). Each clip names its `proof` ("clip" for a whole clip of
+`fetch`); the E1 set of dev requires no end. The diarizer turns and the starts of the manifest, read in memory and
+never stored, show one speaker over the whole turn; the voice of a turn is that speaker of its dialogue, `jc-` and
+a hash of both (`saplex.datagen.user_side.talker`), so that a speaker's turns make dialogues of one speaker and
+neither the corpus's id nor its label is kept; at most `EPISODE_MOST` turns of one dialogue of the corpus, its
+nearest to an episode, as the cap per source of plan v2's C2; the job reports how many voices, dialogues and shows
+give how many turns, without a name; `--part-range <first>:<end>` takes those training parts in order. `floor`
+(decision 0131) cuts the turns of one voice instead, where the floor passes, on the CPU from the same stored words
+(`floor_cut_job`, a part each; `--cut-only` returns its counts alone, a pilot): of every dialogue of a part that no
+held-out part has, with a voice of three diarizer turns of 1.5 s or more, a word's voice is the diarizer turn that
+holds its middle (`speakers_of`); a run of one voice goes on through fillers, pauses up to 2.5 s and the voice's next
+sentence, and breaks where the voice changes or is None, at a longer silence or at one of 0.3 s or more that is not
+quiet; it is a turn of 1.5 to 12 s (longer runs are dropped) where the corpus ends a sentence and a proof says the
+speaker stopped (`proof`, tagged in `end`: "floor", the next word is another voice's, else `end_proof`; `--no-manifest`
+leaves "manifest" out); its text is the corpus's with its punctuation (`excerpt`). One voice of a dialogue is drawn
+(`taken`: three turns at least, its first six, 300 turns of a part at the most; in half of the dialogues a voice with
+an acknowledgement of its own first). An acknowledgement (`acknowledgements`: a user item of
 `configs/backchannels.json` that opens its voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s
 behind, 1.2 s at most, heard as its item) of a voice taken goes to the run's `backchannels.json` as that voice's own
-(decision 0129); with `--split dev` every one of the dev parts makes the set `e5-jchat-dev`. `ruler` measures how
-often the speaker encoder hears such a clip nearer the other speaker than a control word (counts only). Its `--clips`, runs of `fetch` for `--split train` alone, leave out every clip of a speaker
+(decision 0129); with `--split dev` every one of the dev parts makes the set `e5-jchat-dev`. Only the turns and
+acknowledgements cut are heard again (`floor_job`, the GPU). `ruler` measures how often the speaker encoder hears
+such a clip nearer the other speaker than a control word (counts only). Its `--clips`, runs of `fetch` for
+`--split train` alone, leave out every clip of a speaker
 one of whose clips a build of M7-B4 holds outside `train`: the same file of the same fetch, or the same sentence of
 the same source (a recording fetched again).
 

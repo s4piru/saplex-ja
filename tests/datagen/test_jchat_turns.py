@@ -13,22 +13,24 @@ TEXT = "今日はえっと、雨です。次も雨ですよ。"
 LOUD = user_side.loudness(speech([(0.0, 0.9), (1.9, 2.5), (3.0, 4.6)], 5.0), 1000)
 LATER = [(w, a + 0.3, b + 0.3) for w, a, b in WORDS[5:]]  # the second sentence 0.8 s behind the first
 QUIET = user_side.loudness(speech([(0.0, 0.9), (1.9, 2.5), (3.3, 4.9)], 5.3), 1000)
+# The window begins 10 s into its dialogue and stops at 17 s; the manifest has the next word at 20 s, no window behind.
+CLOSED = {"spoken": [10.0, 20.0], "place": (10.0, 17.0, None)}
 
 
 def test_a_turn_ends_at_a_sentence_its_speaker_is_proven_to_have_ended():
     # The next sentence 0.5 s behind: one turn, whose end the manifest proves at the window's last word, or none.
-    assert user_side.floor_turns(WORDS, LOUD, ["A"] * 10, TEXT, LENGTHS, closed=True) == [(0, 9, "manifest")]
+    assert user_side.floor_turns(WORDS, LOUD, ["A"] * 10, TEXT, LENGTHS, **CLOSED) == [(0, 9, "manifest")]
     assert user_side.floor_turns(WORDS, LOUD, ["A"] * 10, TEXT, LENGTHS) == []
     # 0.8 s of quiet behind the first sentence prove its end; the pause of 1 s behind えっと stays inside.
-    quiet = user_side.floor_turns([*WORDS[:5], *LATER], QUIET, ["A"] * 10, TEXT, LENGTHS, closed=True)
+    quiet = user_side.floor_turns([*WORDS[:5], *LATER], QUIET, ["A"] * 10, TEXT, LENGTHS, **CLOSED)
     assert quiet == [(0, 4, "quiet"), (5, 9, "manifest")]
     # A silence longer than a pause behind the filler breaks the run, and the first part ends nothing.
     late = [*WORDS[:3], *((w, a + 2.0, b + 2.0) for w, a, b in WORDS[3:])]
     loud = user_side.loudness(speech([(0.0, 0.9), (3.9, 4.5), (5.0, 6.6)], 7.0), 1000)
-    assert user_side.floor_turns(late, loud, ["A"] * 10, TEXT, LENGTHS, closed=True) == [(3, 9, "manifest")]
+    assert user_side.floor_turns(late, loud, ["A"] * 10, TEXT, LENGTHS, **CLOSED) == [(3, 9, "manifest")]
     # A gap that is not quiet (someone the recognizer did not write down) breaks it too.
     noisy = user_side.loudness(speech([(0.0, 2.5), (3.0, 4.6)], 5.0), 1000)
-    assert user_side.floor_turns(WORDS, noisy, ["A"] * 10, TEXT, LENGTHS, closed=True) == [(3, 9, "manifest")]
+    assert user_side.floor_turns(WORDS, noisy, ["A"] * 10, TEXT, LENGTHS, **CLOSED) == [(3, 9, "manifest")]
 
 
 def test_another_voice_proves_an_end_behind_a_sentence_and_never_on_a_word_that_goes_on():
@@ -48,24 +50,33 @@ def test_an_overlapped_or_unattributed_word_breaks_the_run():
     words, text = [*WORDS[:5], *LATER], TEXT
     assert user_side.floor_turns(words, QUIET, ["A", None, *["A"] * 8], text, LENGTHS) == [(2, 4, "quiet")]
     # Behind a word of no one voice: the end is proven by the quiet before it; the run behind it is too short here.
-    assert user_side.floor_turns(words, QUIET, [*["A"] * 5, None, *["A"] * 4], text, LENGTHS, True) == [(0, 4, "quiet")]
-    assert user_side.floor_turns(words, QUIET, [None] * 10, text, LENGTHS, True) == []
+    assert user_side.floor_turns(words, QUIET, [*["A"] * 5, None, *["A"] * 4], text, LENGTHS, **CLOSED) == [
+        (0, 4, "quiet")
+    ]
+    assert user_side.floor_turns(words, QUIET, [None] * 10, text, LENGTHS, **CLOSED) == []
 
 
 def test_a_turn_has_its_length_of_speech():
     words = [*WORDS[:5], *LATER]
-    assert user_side.floor_turns(words, QUIET, ["A"] * 10, TEXT, (1.5, 2.0), True) == [(5, 9, "manifest")]
-    assert user_side.floor_turns(words, QUIET, ["A"] * 10, TEXT, (2.0, 12.0), True) == [(0, 4, "quiet")]
+    assert user_side.floor_turns(words, QUIET, ["A"] * 10, TEXT, (1.5, 2.0), **CLOSED) == [(5, 9, "manifest")]
+    assert user_side.floor_turns(words, QUIET, ["A"] * 10, TEXT, (2.0, 12.0), **CLOSED) == [(0, 4, "quiet")]
 
 
-def test_the_manifest_proves_the_end_of_a_windows_last_word():
-    said, turns = [10.0, 13.0], [12.9]  # starts of the corpus's words and of the diarizer's turns
-    assert user_side.closed_by(said, turns, 12.0, 12.1, 13.0)  # nothing starts within 0.6 s, the next window 0.9 s on
-    assert not user_side.closed_by(said, turns, 12.5, 12.6, 13.0)  # a turn starts 0.4 s behind it
-    assert not user_side.closed_by(said, [], 12.5, 12.6, 13.0)  # a word does
-    assert not user_side.closed_by(said, turns, 12.0, 12.8, 13.0)  # the next window begins 0.2 s on
-    assert not user_side.closed_by(said, [], 13.5, 13.6, None)  # the dialogue's last word
-    assert user_side.closed_by([*said, 20.0], [], 13.5, 13.6, None)
+def test_the_manifest_proves_the_end_of_a_windows_last_word_and_not_of_a_dialogues_last():
+    words, text, loud = (
+        [("雨", 0.0, 1.0), ("です", 1.0, 2.0)],
+        "雨です。",
+        user_side.loudness(speech([(0, 2)], 2.1), 1000),
+    )
+
+    def proven(spoken, place):
+        return user_side.proof(words, 1, text, loud, ["A", "A"], spoken, place)
+
+    assert proven([10.0, 13.0], (10.0, 12.1, 13.0)) == "manifest"  # nothing within 0.6 s, the next window 0.9 s on
+    assert proven([10.0, 12.4, 13.0], (10.0, 12.1, 13.0)) is None  # a word or a turn starts 0.4 s behind it
+    assert proven([10.0, 13.0], (10.0, 12.1, 12.3)) is None  # the next window begins 0.2 s on
+    assert proven([10.0], (10.0, 12.1, None)) is None  # the dialogue's last word
+    assert proven([10.0, 13.0], None) is None  # no place: no proof "manifest"
 
 
 def test_a_turn_says_the_corpus_text_of_its_words_with_the_marks_behind_them():
