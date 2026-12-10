@@ -105,8 +105,8 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     assert jobs[1].asked[1][0] == "run1" and jobs[1].asked[1][3] == user_side.tts_bakeoff.asked(rows, clips)
     assert [who["id"] for who in spoke] == ["a000"] and planned == cells  # the agent alone speaks: the users are clips
     assert sorted(clip["file"] for clip in jobs[2].asked[1][3]) == sorted(passing)
-    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed) = jobs[3].asked
-    assert (options["gpu"], run, voice, times, seed) == ("L4", "run1", "a000", 2, 0)
+    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, source) = jobs[3].asked
+    assert (options["gpu"], run, voice, times, seed, source) == ("L4", "run1", "a000", 2, 0, "")
     assert link == {"clips": "20261209T000000Z", "first": 0} and lines == rows
     assert set(by_row) == {row["id"] for row in replies} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" in words
@@ -119,6 +119,20 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
         job.asked.clear()
     user_side.real.info.raw_f(scripts=str(scripts), run="run1")
     assert jobs[0].asked[1][0] == jobs[1].asked[1][0] == jobs[3].asked[1][0] == "run1" and jobs[2].asked == []
+    # Composed again from the replies of a finished run of another task: nothing is made, heard or timed again.
+    stored = {"synthesis": said, "recognition": {"rows": found, "seconds": {"job": 20.0}}, "alignment": aligned}
+    monkeypatch.setattr(user_side.bake, "stored", lambda run, name: stored[name] if run == "old" else None)
+    monkeypatch.setattr(user_side.bake, "SOURCE", "M7-A3")
+    monkeypatch.setattr(user_side, "begin", lambda: "run2")
+    for job in jobs:
+        job.asked.clear()
+    user_side.real.info.raw_f(scripts=str(scripts), times=2, again="old")
+    assert jobs[0].asked == jobs[1].asked == jobs[2].asked == []
+    _, (run, *_, by_row, words, spans, times, seed, source) = jobs[3].asked
+    assert (run, times, seed, source) == ("run2", 2, 0, "M7-A3")
+    assert by_row["0000-01"]["file"] == "old/line/a000/0000-01.wav" in words and set(spans) == {
+        f"old/{file}" for file in passing
+    }
 
 
 def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_data_takes(tmp_path, monkeypatch):

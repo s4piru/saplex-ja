@@ -25,7 +25,9 @@ saplex-runs M7-A3/<run id>`), has the agent's voice say the replies, times them 
 does (its jobs, included here; a reply whose clip fails its gates is not made again) and composes the records:
 `<run id>` holds the single turns (stages 1b, 2, 3a), `<run id>-3b` dialogues of one speaker each, out of the
 same exchanges (`--times` cuts of every speaker's exchanges). No audio of a recorded clip leaves the data volume
-but inside the records, on the volume of the runs.
+but inside the records, on the volume of the runs. `--again <run>`, with `SAPLEX_SOURCE=<its task>` and the
+options of that run, composes the dialogues of that run again with the table as it is now (the response delay of
+M7-C1's second arm): no reply is made, heard or timed again, and the records go to the folder of a new run.
 
 `mix` prints the folders for `--data` of `scripts/train_thinker.py::train` at the shares of
 `configs/data/user_side.toml` (`saplex.datagen.user_side.mix`).
@@ -336,7 +338,10 @@ def real_job(
     seen: dict,
     times: int,
     seed: int,
+    source: str = "",
 ) -> dict:
+    """The records of `real` (see the top of the file); with `source`, the task of a run whose replies are
+    composed again (`real --again`), the dialogues alone, from the replies in that task's folder."""
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / f"attempt-real-{attempt}", runs.commit)
@@ -356,12 +361,14 @@ def real_job(
         return encode.streaming(volume.snapshot(encode.REPO) / encode.FILE, where)
 
     def read(file):  # a recorded clip on the data volume, or a reply below the folder of its run
-        return replay.read_wav(root / file if file.startswith("clips/") else out.parent / file)
+        return replay.read_wav(
+            root / file if file.startswith("clips/") else Path(volume.RUNS_MOUNT, source or TASK, file)
+        )
 
     with stream() as step:
         test = encode.encode(step, *encode.tone())
     gen, results = {"audio": f"{TASK}/{run_id}", "moshi": "0.2.13", "clips": said["clips"]}, {}
-    sets = {"": ([[number] for number in usable], SINGLE)}
+    sets = {} if source else {"": ([[number] for number in usable], SINGLE)}
     sets["-3b"] = (rules.dialogues(by_voice, seed, builds.SIZES, times), DIALOGUE)
     for suffix, (groups, stage) in sets.items():
         folder, done = Path(f"{builds.RECORDS}/{run_id}{suffix}"), []
@@ -829,7 +836,14 @@ def reply(clips: str, first: int = 0, count: int = 10_000, minutes: int = 20):
 
 @app.local_entrypoint()
 def real(
-    scripts: str, times: int = 1, seed: int = 0, gpu: str = "L4", batch: int = 16, minutes: int = 30, run: str = ""
+    scripts: str,
+    times: int = 1,
+    seed: int = 0,
+    gpu: str = "L4",
+    batch: int = 16,
+    minutes: int = 30,
+    run: str = "",
+    again: str = "",
 ):
     begin()
     said = json.loads(Path(scripts, "said.json").read_text(encoding="utf-8"))
@@ -842,26 +856,31 @@ def real(
     options, usd = bake.host(gpu, 60 * minutes)
     run, last = run or begin(), started + 60 * minutes
     print(f"run {run}: {len(replies)} replies, at most ${60 * minutes * usd:.2f} a job at list price")
-    # Each job goes on from what an earlier start of the run (`--run`) wrote. The synthesis stops after four
-    # fifths of the time, and the clips it made are heard.
-    clips = bake.synthesize_job.with_options(**options).spawn(run, started + 48 * minutes, [agent], cells, batch)
-    clips = clips.get()
-    asked = tts_bakeoff.asked(rows, clips["clips"])
-    heard = bake.patient(lambda attempt: hear_job.with_options(**options).spawn(run, attempt, last, asked, batch))
+    if again:  # the replies of the run `again` of the task SAPLEX_SOURCE as they were made, heard and timed
+        clips, heard, second = (bake.stored(again, name) for name in ("synthesis", "recognition", "alignment"))
+    else:
+        # Each job goes on from what an earlier start of the run (`--run`) wrote. The synthesis stops after four
+        # fifths of the time, and the clips it made are heard.
+        clips = bake.synthesize_job.with_options(**options).spawn(run, started + 48 * minutes, [agent], cells, batch)
+        clips = clips.get()
+        asked = tts_bakeoff.asked(rows, clips["clips"])
+        heard = bake.patient(lambda attempt: hear_job.with_options(**options).spawn(run, attempt, last, asked, batch))
     passed = [
         clip
         for clip in tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"])
         if clip["cell"] == "line" and clip["passes"]
     ]
-    second = bake.left(run, "alignment") or bake.again(replies, passed, run, gpu, batch, last)
-    found = {clip["row"]: clip | {"file": f"{run}/{clip['file']}"} for clip in passed}
-    words = {f"{run}/{row['file']}": row["words"] for row in heard["rows"]}
-    spans = {f"{run}/{row['file']}": row["spans"] for row in second["rows"]}
-    job = real_job.with_options(**bake.host(gpu, 60 * minutes)[0])
+    if not again:
+        second = bake.left(run, "alignment") or bake.again(replies, passed, run, gpu, batch, last)
+    made_in = again or run  # the run whose folder holds the replies
+    found = {clip["row"]: clip | {"file": f"{made_in}/{clip['file']}"} for clip in passed}
+    words = {f"{made_in}/{row['file']}": row["words"] for row in heard["rows"]}
+    spans = {f"{made_in}/{row['file']}": row["spans"] for row in second["rows"]}
+    job, source = real_job.with_options(**bake.host(gpu, 60 * minutes)[0]), again and (bake.SOURCE or TASK)
     made = bake.patient(
-        lambda attempt: job.spawn(run, attempt, last, said, rows, agent["id"], found, words, spans, times, seed)
+        lambda attempt: job.spawn(run, attempt, last, said, rows, agent["id"], found, words, spans, times, seed, source)
     )
-    seconds = sum(one["seconds"]["job"] for one in (clips, heard, second, made))
+    seconds = sum(one["seconds"]["job"] for one in ((made,) if again else (clips, heard, second, made)))
     print(f"Run `{run}` on `{made['device']}`: {len(replies)} replies, {len(passed)} clips pass their gates,")
     print(f"{made['exchanges']} exchanges; {seconds:.0f} s for the four jobs, ${seconds * usd:.2f} at list price.")
     for name, one in made["sets"].items():
