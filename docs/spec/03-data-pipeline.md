@@ -352,9 +352,9 @@ behind, 1.2 s at most, heard as its item) of a voice kept goes to the run's `bac
 (decision 0129); with `--split dev` every one of the dev parts goes to `backchannels/e5-jchat-dev/` on the data
 volume (no stored set: it has no `index.json`). `ruler` measures how often the speaker encoder hears such a clip
 nearer the other speaker than a control word (counts only; `ruler.json` names a clip's part by its folder below the
-J-CHAT root, a dev part's too). Its `--clips`, runs of `fetch` for `--split train` alone, leave out every clip of a speaker
-one of whose clips a build of M7-B4 holds outside `train`: the same file of the same fetch, or the same sentence of
-the same source (a recording fetched again).
+J-CHAT root, a dev part's too). Of its `--clips`, runs of `fetch` for `--split train` alone, a clip that a build of
+M7-B4 holds outside `train` is left out (`matched`: label, text and seconds of speech, so a recording fetched again
+too); its speaker's other clips stay (the owner, 2026-12-10).
 
 ## Barge-in on the data side
 
@@ -508,12 +508,18 @@ A trainer reads no record that `configs/data/left_out.json` names for its folder
 a sweep of every set below RECORDS, every folder of the stages of the manifest and every head set for the records
 that may speak a recording an evaluation keeps, known by label, text and seconds of speech within 0.1 s
 (`matched`; a set of the evaluation has no label). Held: the recorded clips of M7-B4 builds outside `train`, those
-of the recorded sets below `/data/sets` but their variants (index texts and spans, or wav-header lengths), and the
-voices of `heldout.json`. A single turn of a held clip is out, and every dialogue of its speaker in a set that
-holds it (`leaks`, `held_records`); a head record is out where its source is (`sources`). Folders that only stages
-2 and 3a read keep their entry, so that trained stages go on as they began; there, in the 1b questions and in the
-read-out windows (by text alone) matches are counted, in `clean.json` of the run. `clean` never stops on a match.
-A set whose `records.json` does not name its clips (`said`) needs its reply run (`--replies`), and gets `said`.
+of the recorded sets below `/data/sets` but their variants (index texts and spans, or wav-header lengths as the
+range from less both margins to the whole file; a fact said with its question less the gap and that question's
+clip, of any set of facts), and the voices of `heldout.json`. The sets of Common Voice (`APART`) are not held: their
+speakers, of dev.tsv and test.tsv, are in no fetch and no read-out window, so a match there is another speaker
+reading the same sentence, counted as such and never left out. A single turn of a held clip is out, and every
+dialogue of its speaker in a set that holds it (`leaks`, `held_records`); a head record is out where its source is
+(`sources`). Folders that only stages 2 and 3a read keep their entry, so that trained stages go on as they began;
+there, in the 1b questions and in the read-out windows (a window that holds a held text: an upper bound by text)
+matches are counted, in `clean.json` of the run. `clean` never stops on a match. A set's clips are those of the
+reply run that `--replies` names for it, else its `records.json`'s `said`, which is then written; they must fit the
+set (`replied_from`: the run of clips its records name, the voices of its single turns and dialogues), or nothing
+is written. A set built after the last sweep is swept before a manifest names it.
 
 Builds are in parts that are written when done (`saplex.cloud.user_side.part`: the shard, read back, then its
 numbers; the leak check `saplex.datagen.heldout.check` sees every user voice first) and that a restart skips.

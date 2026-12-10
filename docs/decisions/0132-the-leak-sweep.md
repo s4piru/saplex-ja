@@ -2,9 +2,9 @@
 
 - **Choice:** `clean` sweeps every set of `real`, every folder of the manifest's stages and every head set for records
   that may speak a held recording (label, text, speech seconds within 0.1 s); held: M7-B4 outside `train`, the recorded
-  sets of `/data/sets` (sealed ones by index and lengths, gate "leak" in `sets.USED`), `heldout.json`'s voices. It
-  rewrites `left_out.json` for what is still to be trained (3b-4b, head data), keeps the entries of folders only stages
-  2 and 3a read, counts matches there, in 1b and in read-out windows, never exits. Supersedes point 2 of decision 0123:
-  no new `-train` copies (`shards.without` is gone); a held recording in a set still leaves out its speaker's dialogues.
-- **Reason:** a recording fetched again matched no file name (cv-00039); the lead's ruling of 2026-12-10.
+  sets of `/data/sets` (sealed ones by index and lengths, gate "leak") but Common Voice's, whose dev/test speakers no
+  fetch takes (counted as "same sentence, other speaker", never dropped), the voices of `heldout.json`. It rewrites
+  `left_out.json` for 3b-4b and head data, keeps the entries of folders only 2 and 3a read, counts matches there, in 1b
+  and in read-out windows, never exits; `natural` drops a B4-held clip. Supersedes point 2 of decision 0123.
+- **Reason:** a recording fetched again matched no file name (cv-00039); the lead's ruling of 2026-12-10; #285's review.
 - **Undo:** revert `clean` and restore the earlier `left_out.json`.

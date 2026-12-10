@@ -20,6 +20,11 @@ def test_a_held_clip_without_a_label_matches_by_text_and_length():
     assert user_side.matched(clips, [(None, "明日は晴れです。", 2.40)]) == [0]
 
 
+def test_a_held_length_of_a_file_is_a_range_from_its_length_less_both_margins_to_its_whole_length():
+    clips = [(f"cv-{k}", "雪です。", seconds) for k, seconds in enumerate((2.25, 2.5, 2.6, 2.15, 2.65))]
+    assert user_side.matched(clips, [(None, "雪です。", (2.32, 2.52))]) == [0, 1, 2]  # 2.5: its sound to its ends
+
+
 def test_a_held_voice_matches_every_clip_of_it_and_a_clip_without_text_no_text():
     clips = [("u183", "何でも。", 1.0), ("u183", None, 3.0), ("cv-1", None, 2.40), ("u001", "明日は晴れです。", 9.0)]
     assert user_side.matched(clips, [("u183", None, None), *HELD]) == [0, 1]

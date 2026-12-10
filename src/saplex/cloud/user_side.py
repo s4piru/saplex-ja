@@ -290,32 +290,63 @@ def held_records(manifest, stored, first, held) -> set[str]:
     }
 
 
+def replied_from(manifest, said, gen, stored) -> bool:
+    """Whether a set of `real` (the rows `manifest` of its `records.json`, `gen` that of its first record) was
+    replied from the clips that `said` names (`clips`, `first`), whose rows of `clips.json` are `stored`: its records
+    name that run of clips, a single turn `d1b-<n>` has the voice of the clip `first + n` and a dialogue the voice of
+    one of the clips from `first` on."""
+    first = said["first"]
+    voices = {row["voice"] for row in stored[first:]}
+
+    def voice_of(name):  # of the clip of a single turn
+        at = first + int(name.rsplit("-", 1)[1])
+        return stored[at]["voice"] if at < len(stored) else None
+
+    return gen.get("clips") == said["clips"] and all(
+        voice == voice_of(name) if name.startswith("d1") else voice in voices for name, _, voice in manifest
+    )
+
+
 def clips_of(rows) -> list[tuple]:
     """The rows of a `clips.json` (or of a `uses.json`) as `saplex.datagen.user_side.matched` takes them: the label,
     the text and the seconds of the speech of each."""
     return [(row["voice"], row["text"], row["speech"][1] - row["speech"][0]) for row in rows]
 
 
-def held_of(index, edge, gap) -> list[tuple]:
-    """The recordings that the evaluation set `index` keeps (`saplex.eval.sets.lengths`: each clip with its
-    `seconds`), as `matched` takes them, without a label (a set names no speaker of the corpus): every clip with a
-    text; of a set of facts, whose questions are synthesized, the recording of a fact alone, also where one clip
-    says it and a question of the set behind `gap` s (the distance `same`): the clip less the question, whose
-    length with `edge` s at each end a clip of the question alone gives."""
-    facts = index["kind"] == "facts"
-    asked = {
-        c["text"]: c["seconds"] for item in index["items"] for c in item["clips"] if facts and c["role"] == "question"
+def questions(indexes) -> dict[str, list]:
+    """The synthesized questions of the sets of facts among `indexes` (of `saplex.eval.sets.lengths`), which every
+    such set says alike: the `seconds` of a clip of each, by its text."""
+    return {
+        clip["text"]: clip["seconds"]
+        for index in indexes
+        if index["kind"] == "facts"
+        for item in index["items"]
+        for clip in item["clips"]
+        if clip["role"] == "question"
     }
-    found = []
+
+
+def held_of(index, gap, asked) -> list[tuple]:
+    """The recordings that the evaluation set `index` keeps (`saplex.eval.sets.lengths`: each clip with its
+    `seconds`, the shortest and the longest), as `matched` takes them, without a label (a set names no speaker of
+    the corpus): every clip with a text; of a set of facts, whose questions `asked` (`questions`, of every set) are
+    synthesized, the recording of a fact alone, also where one clip says it and its question behind `gap` s (the
+    distance `same`): the clip less the gap and the whole clip of the question (its longest). ValueError for an item
+    of the distance `same` whose question no set has a clip of."""
+    facts, found = index["kind"] == "facts", []
     for item in index["items"]:
+        same = facts and any(check["distance"] == "same" for check in item["checks"])
         for clip in item["clips"]:
             text, seconds = clip.get("text"), clip["seconds"]
-            if not text or text in asked:
+            if not text or facts and clip["role"] == "question":
                 continue
-            question = next((q for q in asked if facts and len(item["clips"]) == 1 and text.endswith(q)), None)
-            if question:
-                text, seconds = text[: -len(question)], seconds - gap - asked[question] - 2 * edge
-            found.append((None, text, seconds))
+            if same:
+                question = next((q for q in asked if text.endswith(q)), None)
+                if question is None:
+                    raise ValueError(f"no set of facts has a clip of the question of {item['id']}")
+                text, cut = text[: -len(question)], gap + asked[question][1]
+                seconds = [seconds[0] - cut, seconds[1] - cut]
+            found.append((None, text, tuple(seconds)))
     return found
 
 
