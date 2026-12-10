@@ -7,6 +7,11 @@ conversations of `saplex.cloud.delegated`: turns of the stored dev sets `--e11` 
 the mouth, and the conversations of task M7-A5 over `--questions` without the head and with a head that is never
 asked. It writes `result.json` below `<task>/<run id>/` on the volume of the runs after every row and prints it.
 The job ends at its deadline, `--minutes` after the command.
+
+    SAPLEX_TASK=M7-D1 modal run --detach scripts/delegate.py::stopped --minutes 38
+
+The same container for decision 0125 (`saplex.cloud.delegated.stopped`): the items of the dev fact sets `--facts`,
+each held as the code was and as it is; `result.json` after every item.
 """
 
 import json
@@ -29,9 +34,8 @@ def delegate_job(run_id: str, deadline: float, args: dict) -> dict:
     out.mkdir(parents=True)
     failed = None
     try:
-        paper.call(
-            "delegated", args | {"out": str(out), "deadline": deadline}, deadline
-        )  # `saplex.cloud.delegated.main`
+        # `saplex.cloud.delegated.main`, or `stopped`
+        paper.call(args.pop("action", "delegated"), args | {"out": str(out), "deadline": deadline}, deadline)
     except Exception as error:  # the rows before a failure are in the file
         failed = str(error)[-paper.SHOWN :]
     finally:
@@ -53,3 +57,14 @@ def main(questions: str = OJT, e11: str = "e11-dev-voices", facts: str = "facts-
         one.pop("scripts", None)
     print(json.dumps(result, ensure_ascii=False, indent=1))
     print(f"${usd(result['seconds'], CORES[0], GIB[0]):.2f}")
+
+
+@app.local_entrypoint()
+def stopped(facts: str = "facts-dev-voices,facts-common-voice-dev", minutes: int = 38):
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    print(f"run {run_id}: at most ${usd(60 * minutes + 300, CORES[1], GIB[1]):.2f} at list price")
+    persona = (ROOT / "configs" / "persona_ja.txt").read_text(encoding="utf-8").strip()
+    args = {"action": "stopped", "facts": facts.split(","), "persona": persona}
+    job = delegate_job.with_options(timeout=60 * minutes + 300)
+    result = job.spawn(run_id, time.time() + 60 * minutes, args).get()
+    print(f"{len(result.get('items', []))} items, ${usd(result['seconds'], CORES[0], GIB[0]):.2f}")

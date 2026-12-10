@@ -41,24 +41,25 @@ class Turn(NamedTuple):
     sent: int = 0  # positions of the script that the mouth was fed: SCRIPT, then its tokens
 
 
-def advance(turn, loud, asked):
+def advance(turn, loud, asked, done):
     """The turn a frame later, and what the head does at that frame: None, or
 
-    - "open": the user speaks after a turn that has ended. A script that is not confirmed yet never will be; a
-      delegation without an answer goes over to the new turn.
-    - "drop": the user goes on before the turn has ended: the script was written from a part of the turn and is
-      thrown away.
+    - "open": the user speaks after a turn that has ended and whose script is whole (or that has none: over CAP).
+      A script that is not confirmed yet never will be; a delegation without an answer goes over to the new turn.
+    - "drop": the user goes on before the turn has ended, or before its script is whole: the turn goes on (one
+      that had ended keeps END - 1 of its quiet frames), the script was written from a part of it and is thrown
+      away, and the mouth is fed the next one from SCRIPT (docs/decisions/0125-a-stopped-script-is-not-history.md).
     - "write": the head starts a script from the turn so far: at the first quiet frame of a turn that is delegated,
       at the LIKELY-th of any other. A turn of more than CAP frames gets none.
 
-    `loud` says whether the user's frame is speech, `asked` whether the mouth has delegated since the last frame.
+    `loud` says whether the user's frame is speech, `asked` whether the mouth has delegated since the last frame,
+    `done` whether the script that the head wrote last is whole.
     """
     asked = turn.asked or asked
     if loud:
-        if not turn.frames or turn.quiet >= END:
+        if not turn.frames or turn.quiet >= END and (done or not turn.script):
             return Turn(frames=1, asked=asked), "open"
-        turn = turn._replace(frames=turn.frames + 1, quiet=0, asked=asked)
-        return turn._replace(script=False), "drop" if turn.script else None
+        return Turn(frames=turn.frames + 1, asked=asked), "drop" if turn.script else None
     if not turn.frames:
         return turn, None  # a delegation before anybody has spoken has no turn to answer: it is dropped
     quiet = turn.quiet + 1

@@ -12,7 +12,7 @@ from test_cloud_profile_step import Engine
 
 from saplex.cloud import colocate, delegated, profile_step
 from saplex.serve.engines import paper_ja
-from saplex.serve.engines.script import CONFIRMED, SCRIPT
+from saplex.serve.engines.script import CONFIRMED, END, SCRIPT, Turn
 
 RATE, FRAME = delegated.RATE, delegated.FRAME
 
@@ -188,3 +188,70 @@ def test_main_leaves_out_what_passes_the_deadline_and_stops_when_the_device_is_f
     result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
     assert list(result["rows"]) == ["alone", "off", "unasked", "worst"] and result["stopped"].startswith("3.0 GB")
     assert calls[-2:] == [(152, 1, 4, True, True), "close"]
+
+
+def test_a_pause_inside_a_turn_is_one_of_the_rule_that_no_turn_ends_at():
+    turns = [
+        np.concatenate([clip(1.0), clip(0.8, 0.0), clip(1.0)]),
+        np.concatenate([clip(1.0), clip(0.48, 0.0), clip(0.5)]),
+    ]
+    assert (
+        delegated.inside(*delegated.laid(turns, rest=3.0)) == 1
+    )  # the 0.8 s: not the 0.48 s, nor the 3 s behind a turn
+    assert delegated.inside(*delegated.laid(turns[1:])) == 0
+
+
+def test_stopped_holds_every_item_as_the_code_was_and_as_it_is(tmp_path, monkeypatch):
+    calls, rule = [], delegated.script.advance
+    engine = types.SimpleNamespace(open=lambda: calls.append("open"), close=lambda: calls.append("close"), tokens={})
+
+    def held(engine, pcm, seed, asked=(), head=True):
+        """A script of two tokens, with the fact, if a turn goes on behind a stopped script; else one of one."""
+        on = delegated.script.advance(Turn(frames=5, quiet=END, script=True), True, False, False)[1] == "drop"
+        calls.append((round(len(pcm) / RATE), on))
+        if len(pcm) > 25 * RATE:
+            raise RuntimeError("no room")
+        (end,) = ((frame - delegated.ASKED + 1) * FRAME / RATE for frame in asked)
+        fed = [(end + 0.8 + k / 10, token) for k, token in enumerate((SCRIPT, 7, 8, CONFIRMED) if on else (SCRIPT, 8))]
+        return {}, {"dead": False}, fed
+
+    def item(name, *clips):
+        check = {"turn": len(clips) - 1, "type": "topic", "answer": ["書道"]}
+        return {"id": name, "clips": [{"pcm": pcm} for pcm in (*clips, clip(9.0))], "checks": [check]}
+
+    halting, plain = np.concatenate([clip(1.0), clip(0.8, 0.0), clip(1.0)]), clip(2.0)
+    stored = {
+        "a": {
+            "items": [item("a0", plain), item("a1", halting), item("a2", plain, halting), item("a3", plain, clip(10.0))]
+        },
+        "b": {"items": [item("b0", halting), item("b1", clip(11.0))]},
+    }
+    monkeypatch.setitem(sys.modules, "replay", types.SimpleNamespace(LIVE="profile_ja_live.yaml"))
+    monkeypatch.setattr(paper_ja, "served", lambda profile, head: calls.append((profile, head)) or engine)
+    monkeypatch.setattr(delegated, "held", held)
+    monkeypatch.setattr(delegated.sets, "find", lambda name: name)
+    monkeypatch.setattr(delegated.sets, "load", lambda name: stored[name])
+    monkeypatch.setattr("saplex.cloud.japanese.text", lambda tokens, ids: "書道です" if 7 in ids else "です")
+    delegated.stopped(str(tmp_path), ["a", "b"], "話し相手です。", time.time() + 1e6)
+    assert calls[:2] == [("profile_ja_live.yaml", "話し相手です。"), "open"] and calls[-1] == "close"
+    assert delegated.script.advance is rule
+    # Each conversation twice, as the code was and as it is: 2 s, the turns with 6 s behind each, 3 s more. The
+    # clip behind the check is not said.
+    assert calls[2:6] == [(14, False), (14, True)] * 2 and calls[12:] == [(29, False), "close"]
+    items = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["items"]
+    # Two items with a pause inside a turn, then one without, the sets in turn.
+    assert [row["id"] for row in items] == ["b0", "a1", "a0", "a2", "b1", "a3"]
+    assert [row["pauses"] for row in items] == [1, 1, 0, 1, 0, 0]
+    assert items[0] == {
+        "set": "b",
+        "id": "b0",
+        "type": "topic",
+        "pauses": 1,
+        "before": {"first": 0.9, "confirmed": None, "ids": [8], "text": "です", "right": False, "dead": False},
+        "after": {"first": 0.9, "confirmed": 1.1, "ids": [7, 8], "text": "書道です", "right": True, "dead": False},
+    }
+    assert items[5]["error"] == "RuntimeError: no room" and "before" not in items[5] and "after" in items[4]
+    # An item whose two conversations would pass the deadline is not begun, nor any behind it.
+    del calls[:]
+    delegated.stopped(str(tmp_path / "late"), ["a", "b"], "話し相手です。", time.time() + 40)
+    assert calls[2:] == ["close"] and not (tmp_path / "late").exists() and delegated.script.advance is rule

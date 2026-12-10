@@ -68,3 +68,27 @@ says behind a script is not judged. No human listened.
 
 Cost at list price: 8 runs, $13.86 (three pilots and the slow container, the first table's run, four for the
 outputs); the table's run, under M7-B10, $3.45.
+
+## A stopped script in the history (run `M7-D1/20261210T052200Z`, `scripts/delegate.py::stopped`, $4.02 billed)
+
+The engine as served with its head, real-time pace: all 29 items of `facts-dev-voices` (25) and
+`facts-common-voice-dev` (4) with a pause of 0.64 s or more inside a turn, and 16 without; the checked turn is
+delegated 0.4 s behind its end. Before: the user who goes on opens a new turn, the stopped script stays as the turn
+before. After: the turn goes on, the next script is of both parts. No human listened.
+
+| the checked turn's script | before | after |
+|---|---|---|
+| 29 with a pause: 3 tokens or fewer / with the checked fact | 0 / 27 | 0 / 27 |
+| tokens; first token and CONFIRMED behind the turn, s (medians) | 9; 0.71, 1.83 | 14; 0.71, 2.39 |
+| s a token (CONFIRMED less first token) | 0.124 | 0.121 |
+| 16 without a pause: 3 tokens or fewer | 3 | 3 |
+
+- The same script both ways: 16 of 16 without a pause, 2 of 29 with one (16 and 17 quiet frames: a whole first script).
+- **No fragment comes from the stopped script on the served head** (0 of 27); hearing both parts as one turn changes
+  no fact, and the script answers the statement too: 5 tokens and 0.56 s more at the median.
+- **The scripts of 3 tokens or fewer are the head's own**: the numeral alone, with the fact, to 3 of 4 questions about
+  a number in real-speech items without a pause (M7-D3's 七, 百), the same both ways.
+- **M7-D2's fragments stand behind a script that its builder cut to 1 to 4 tokens**: in its plans 0 of 3,331 scripts
+  with no stopped one before have 3 tokens or fewer, 429 of 3,028 right behind one. Its pace (`WRITES`, 1.6 frames a
+  token) is of a script that is fed; before the turn has ended a frame holds two token steps: about 2 tokens behind
+  8 quiet frames, 6 behind 10, 10 behind 12 (from the budgets above, not measured).

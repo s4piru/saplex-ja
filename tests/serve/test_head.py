@@ -4,10 +4,11 @@ stand-ins, and the head itself on a tiny thinker of the library (`pytest -m torc
 import itertools
 import re
 
+import numpy as np
 import pytest
 
 from saplex.cloud import japanese
-from saplex.serve.engines import head
+from saplex.serve.engines import head, script
 
 FRAME, STEP = 0.08, 0.055  # of the stand-in mouth: a step every 80 ms that takes 55
 COSTS = {"read": 0.012, "step": 0.007}  # what a slice of the stand-in head takes, and what `fill` allows for it
@@ -311,6 +312,38 @@ def test_the_head_answers_behind_the_turns_before_as_the_runner_of_gate_1_does(t
     list(one.answer(third, 5))
     turns = [[first], [second], [third], [turn(8.0, 9)], [third]]
     assert one.written == held(one.lm, extractor, turns, [*said, one.written, []], 5)
+
+
+@pytest.mark.torch
+def test_a_turn_that_goes_on_behind_a_stopped_script_is_heard_whole_and_the_stopped_script_is_no_history(thinker):
+    _, extractor, one = thinker
+    beside, ticks, samples = head.Beside(one, lambda token: None, 16000), itertools.count(), 1280  # of a frame
+
+    def hear(wave, slices):
+        """The frames of `wave`, speech unless they are zeros, and `slices` slices of the head behind each."""
+        for pcm in wave.reshape(-1, samples):
+            beside.hear(pcm, bool(pcm.any()))
+            beside.work(next(ticks) + 2 * slices, lambda: next(ticks))  # `fill` reads the clock twice a slice
+
+    first, second, third = turn(2.0, 6), turn(1.6, 7), turn(2.0, 8)
+    quiet = np.zeros(30 * samples, np.float32)
+    hear(first, 99)
+    hear(quiet[: 9 * samples], 1)  # a pause of 0.72 s: the turn has ended, the script is at its second token
+    stopped = list(one.written)
+    assert len(stopped) == 2 and not one.done and beside.turn.quiet > script.END
+    hear(np.concatenate([second, quiet]), 99)
+    # The user went on: the script is of both parts as one turn (a turn that has ended keeps 7 quiet frames),
+    # behind nothing but the persona, and has its 40 tokens.
+    whole = np.concatenate([first, quiet[: 7 * samples], second, quiet[: 3 * samples]])
+    said = list(one.written)
+    assert one.done and len(said) == head.MOST and said == held(one.lm, extractor, [[whole]], [], head.MOST)
+    # Before decision 0125 it was of the second part, behind the first with what the stopped script had in the cache.
+    parts = [[np.concatenate([part, quiet[: 3 * samples]])] for part in (first, second)]
+    assert said != held(one.lm, extractor, parts, [stopped[:1]], head.MOST)
+    # A whole script is the turn before of the next turn, as it was.
+    hear(np.concatenate([third, quiet]), 99)
+    turns = [[whole], [np.concatenate([third, quiet[: 3 * samples]])]]
+    assert one.written == held(one.lm, extractor, turns, [said], head.MOST)
 
 
 @pytest.mark.torch

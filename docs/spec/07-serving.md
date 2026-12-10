@@ -299,10 +299,12 @@ head for the conversation, logged; the mouth goes on.
   (`script.CAP`, 32 s, the quiet frames before the script is written included: 1 of a delegated turn, else 3): a
   longer one gets no script, and its first 32 s stay in the cache as a turn.
 - **History.** The cache keeps the conversation in the layout of the native runner (`saplex.eval.native`): each
-  turn of the user and behind it the script that the head wrote for it, whole or as far as it got; a turn without
-  a script keeps its whole windows. When a new turn might not fit (`ROOM`, 512 slots), everything but the persona
-  is forgotten. When a conversation starts or ends, the slots behind the persona are zeroed and the last script
-  is dropped (`Head.clear`, on the GPU thread): nothing of a conversation stays in the head for the next one.
+  turn of the user and behind it the whole script that the head wrote for it; a turn without a script keeps its
+  whole windows. A script that was stopped is no history: its turn goes on (the rule below,
+  `docs/decisions/0125-a-stopped-script-is-not-history.md`). When a new turn might not fit (`ROOM`, 512 slots),
+  everything but the persona is forgotten. When a conversation starts or ends, the slots behind the persona are
+  zeroed and the last script is dropped (`Head.clear`, on the GPU thread): nothing of a conversation stays in the
+  head for the next one.
 - **The three tokens** (`saplex.serve.engines.script`, `docs/decisions/0101-the-script-as-text-between-two-frames.md`):
   delegate `<tool_call>` 151657, script-start `<tool_response>` 151665, confirmed `</tool_response>` 151666. The
   mouth emits delegate as a word piece of its channel: the content mask allows it where the turn may end, in a
@@ -315,14 +317,17 @@ head for the conversation, logged; the mouth goes on.
   gets the row once the head is built (`Mask.delegate`, `PaperJaEngine._head`): until then the engine is the one
   without a head to the last tensor on the device, which the mouth's sampled tokens depend on.
 - **The turn and the rule** (`script.advance`, `script.feed`, pure). A frame is loud above `MIC_PEAK`. The head
-  starts a script behind 3 quiet frames (`LIKELY`), or behind 1 if the mouth has delegated. A loud frame before
-  8 quiet ones (`END`) throws the script away: it was written from half a turn. Behind 8 quiet frames the turn
-  has ended, and a loud frame opens the next turn. The mouth is fed only if it has delegated, the script is of
-  the whole turn and the turn has ended: script-start, the tokens as they are written, and confirmed only behind
-  the last token of a whole script. A script that the next turn overtakes is never confirmed; the delegation
-  goes over to that turn. Behind 100 frames (`LATE`, 8 s: a whole script at a position every other frame) of
-  waiting the delegation is given up, and one made before anybody has spoken is dropped at once: there is no
-  turn to answer. The mouth is never held: with no script it goes on by itself.
+  starts a script behind 3 quiet frames (`LIKELY`), or behind 1 if the mouth has delegated. A loud frame before 8
+  quiet ones (`END`) throws the script away: it was written from half a turn. Behind 8 quiet frames the turn has
+  ended, and a loud frame opens the next turn if the script is whole (or the turn has none). If the head still
+  writes it, the turn goes on as it does before the 8 frames, with 7 of its quiet frames: the script is thrown
+  away and the next one is written from both parts, behind 3 quiet frames again (1 if delegated); the frames
+  count towards `CAP` together. The mouth is fed only if it has delegated, the script is of the whole turn and
+  the turn has ended: script-start, the tokens as they are written, and confirmed only behind the last token of a
+  whole script. A script that the user speaks over is never confirmed; the delegation goes over to the script
+  that follows, which is fed from script-start. Behind 100 frames (`LATE`, 8 s: a whole script at a position
+  every other frame) of waiting the delegation is given up, and one made before anybody has spoken is dropped at
+  once: there is no turn to answer. The mouth is never held: with no script it goes on by itself.
 - **The feed.** A position of the script is text between two frames, as the prompt is read: the token's own
   embedding through the mouth's layers into the mouth's cache, no user frame, nothing sampled, the talker not
   stepped (`position`: a twin of the mouth's tree with the token's 8 routed experts and each LoRA merged into

@@ -437,7 +437,7 @@ class Beside:
         self.frame += 1
         if self.dead:
             return
-        self.turn, act = script.advance(self.turn, loud, self.asked)
+        self.turn, act = script.advance(self.turn, loud, self.asked, self.head.done)
         self.asked = False
         if act in ("open", "drop"):  # the script is of a part of what the user says: it is not written on
             if self.script is not None:

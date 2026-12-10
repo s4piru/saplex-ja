@@ -10,7 +10,7 @@ import pytest
 
 from saplex.serve.engines import head as heads
 from saplex.serve.engines import script
-from saplex.serve.engines.script import CONFIRMED, END, LATE, SCRIPT, Turn
+from saplex.serve.engines.script import CONFIRMED, END, LATE, LIKELY, SCRIPT, Turn
 from saplex.stream import Spec
 
 FRAME = np.zeros(1920, np.float32)
@@ -164,13 +164,36 @@ def test_a_barge_in_while_the_mouth_reads_starts_a_turn_that_must_be_delegated_a
     assert scripts(converse(events + "D" + "." * 5)[1]) == [([7, 8, 9, 10], True), ([6, 7, 8, 9], True)]
 
 
-def test_a_second_turn_before_the_first_script_is_whole_leaves_it_unconfirmed_and_takes_the_delegation():
-    _, fed = converse("SSSZ" + "." * 12 + "SSS" + "." * 30, slices=1, tokens=9)
+def test_a_turn_goes_on_behind_a_script_that_was_not_whole_and_takes_the_delegation():
+    one, fed = converse("SSSZ" + "." * 12 + "SSS" + "." * 30, slices=1, tokens=9)
     first, second = scripts(fed)
     assert first == ([5, 6, 7, 8], False)  # what was fed of the first script when the user spoke again
-    assert second == ([4, 5, 6, 7, 8, 9, 10, 11, 12], True)  # the mouth still waits: no second delegation
+    # The stopped script is no turn before (no second "turn"): the next is of both parts, the 4 frames and their
+    # 7 quiet ones, then the 3 and 1. The mouth still waits: no second delegation.
+    assert one.head.did == ["turn", ("answer", 5), ("answer", 15)]
+    assert second == ([15, 16, 17, 18, 19, 20, 21, 22, 23], True)
     # One slice a frame: once the mouth has what was written, a token is written in one frame and fed in the next.
     assert [frame for frame, _ in fed[-5:]] == [33, 35, 37, 39, 40]
+
+
+def test_a_whole_script_stays_the_turn_before_and_stopped_ones_leave_nothing():
+    # Not delegated, so nothing is fed: the head writes from the third quiet frame, a token a frame.
+    one, _ = converse("SSSS" + "." * 30 + "SSS" + "." * 30, slices=1)
+    assert one.head.did == ["turn", ("answer", 7), "turn", ("answer", 6)]  # whole: the turn before, as it was
+    # Two stops in a row: each script is of everything the user has said since the last whole one.
+    one, _ = converse("SSSS" + "." * 9 + "SSS" + "." * 9 + "SS" + "." * 30, slices=1, tokens=9)
+    assert one.head.did == ["turn", ("answer", 7), ("answer", 4 + 7 + 3 + 3), ("answer", 4 + 7 + 3 + 7 + 2 + 3)]
+    assert one.head.written == list(range(26, 35)) and one.head.done
+    # A stop, then silence: one loud frame stops the script, and the next is of the turn with that frame.
+    one, _ = converse("SSSS" + "." * 9 + "S" + "." * 30, slices=1, tokens=9)
+    assert one.head.did == ["turn", ("answer", 7), ("answer", 4 + 7 + 1 + 3)] and one.head.done
+    # The user speaks after all of it: the whole script closes the turn, of both parts.
+    one, _ = converse("SSSS" + "." * 9 + "SSS" + "." * 30 + "SS" + "." * 30, slices=1, tokens=9)
+    assert one.head.did == ["turn", ("answer", 7), ("answer", 17), "turn", ("answer", 5)]
+    # A turn that goes on is capped as any other: over CAP frames with its parts, it gets no script and ends.
+    events = "SSSS" + "." * 9 + "S" * script.CAP + "." * 30 + "SS" + "." * 30
+    one, _ = converse(events, slices=1, tokens=9)
+    assert [did for did in one.head.did if did[0] != "listen"] == ["turn", ("answer", 7), "turn", ("answer", 5)]
 
 
 def test_a_head_that_fails_feeds_nothing_and_holds_nobody_up(caplog):
@@ -217,11 +240,11 @@ def test_no_script_is_begun_when_the_cache_of_the_mouth_has_no_room_for_a_whole_
 
 
 def test_a_turn_moves_on_frame_by_frame():
-    turn, act = script.advance(Turn(), False, True)  # a delegation before anybody has spoken has no turn: dropped
+    turn, act = script.advance(Turn(), False, True, False)  # a delegation before anybody has spoken: dropped
     assert (turn, act) == (Turn(), None)
-    turn, act = script.advance(turn, True, True)
+    turn, act = script.advance(turn, True, True, False)
     assert (turn, act) == (Turn(frames=1, asked=True), "open")
-    turn, act = script.advance(turn, False, False)
+    turn, act = script.advance(turn, False, False, False)
     assert (turn, act) == (Turn(frames=2, quiet=1, asked=True, script=True), "write")
     assert script.feed(turn, [5], True) == (turn, None)  # the turn has not ended
     turn = turn._replace(quiet=END)
@@ -230,15 +253,22 @@ def test_a_turn_moves_on_frame_by_frame():
     assert script.feed(turn, [], False) == (turn, None)  # nothing is written yet
     turn, token = script.feed(turn, [5], False)
     assert (token, turn.sent) == (5, 2) and script.feed(turn, [5], False) == (turn, None)
+    # The user speaks again. The script is not whole: the turn goes on, and its script will be fed from SCRIPT.
+    assert script.advance(turn, True, False, False) == (Turn(frames=3, asked=True), "drop")
+    # It is whole, or the turn has none (over CAP): a new turn, which takes a delegation without an answer.
+    assert script.advance(turn, True, False, True) == (Turn(frames=1, asked=True), "open")
+    assert script.advance(turn._replace(script=False), True, False, False) == (Turn(frames=1, asked=True), "open")
     turn, token = script.feed(turn, [5], True)
     assert token == CONFIRMED and not turn.asked
     assert script.feed(turn, [5], True) == (turn, None)
-    again, act = script.advance(turn, False, True)  # one script a turn: a second delegation is not answered
+    again, act = script.advance(turn, False, True, True)  # one script a turn: a second delegation is not answered
     assert act is None and not again.asked and script.feed(again, [5], True) == (again, None)
 
 
-@pytest.mark.parametrize("seed", range(40))
-def test_in_any_order_of_events_the_mouth_is_fed_a_confirmed_script_of_the_whole_turn_or_none(seed):
+@pytest.mark.parametrize("seed", range(120))  # 15 confirmed scripts are of a turn that went on behind a stopped one
+def test_in_any_order_of_events_the_mouth_is_fed_a_confirmed_script_of_the_whole_turn_or_none(seed, monkeypatch):
+    rule, moved = script.advance, []  # the turn at every frame
+    monkeypatch.setattr(script, "advance", lambda *given: moved.append(rule(*given)) or moved[-1])
     chance = random.Random(seed)
     events = ""
     while len(events) < 400:
@@ -259,7 +289,8 @@ def test_in_any_order_of_events_the_mouth_is_fed_a_confirmed_script_of_the_whole
             first -= 1
         if whole:  # all of the script, written from every frame of the turn and the quiet ones behind it
             assert len(tokens) == one.head.tokens
-            assert not tokens or last - first + 1 <= tokens[0] < last - first + 1 + END
+            heard = moved[last - 1][0].frames  # the turn began at `first`, or before a script that was not whole
+            assert not tokens or last - first + 1 <= heard < tokens[0] <= heard + LIKELY
             assert any(event in "DZ" for event in events[at:frame])  # and the mouth had asked for it
             at = frame - 1  # a delegation in the step before the script was confirmed is one for the next turn
     assert not one.dead or seed % 10 == 9

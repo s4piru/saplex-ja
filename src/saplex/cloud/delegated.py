@@ -270,3 +270,53 @@ def main(out, questions, e11, facts, persona, deadline):
     result["delegated"] = numbers(every) if every else None
     save()
     engine.close()
+
+
+def inside(pcm, ends) -> int:
+    """How often the user pauses for `script.END` frames or more inside a turn of `pcm` (`laid`, with the last loud
+    frame of every turn in `ends`): a turn of the rule ends there, and the user goes on."""
+    loud = np.flatnonzero(np.abs(pcm[: pcm.size // FRAME * FRAME].reshape(-1, FRAME)).max(1) > MIC_PEAK)
+    return sum(int(b - a) > script.END and a not in ends for a, b in zip(loud, loud[1:], strict=False))
+
+
+def stopped(out, facts, persona, deadline):
+    """Decision 0125 on the engine as it is served, with its head: every item of the dev fact sets `facts` is a
+    conversation (each clip up to its check a turn, the last one delegated) that is held as the code was
+    (`before`: a user who speaks behind a turn that has ended opens a new one, whatever its script) and as it is
+    (`after`). `out` gets `result.json` after every item: how often the user pauses inside its turns (`inside`)
+    and, each way, the script of the checked turn (`scripts`) and whether it has the fact (`right`). Two items
+    with such a pause, then one without, the sets in turn, until `deadline`. An item that fails has `error`."""
+    import replay
+
+    from saplex.serve.engines.paper_ja import served
+
+    waiting, items, rule = {True: [], False: []}, [], script.advance
+    for name in facts:
+        for at, item in enumerate(sets.load(sets.find(name))["items"]):
+            check = item["checks"][0]
+            pcm, ends = laid([clip["pcm"] for clip in item["clips"][: check["turn"] + 1]], rest=6.0)
+            pcm = np.concatenate([pcm, np.zeros(int((REST_S - 6.0) * RATE), np.float32)])  # for the longest script
+            row = {"set": name, "id": item["id"], "type": check["type"], "pauses": inside(pcm, ends)}
+            waiting[row["pauses"] > 0].append((at, row, pcm, ends[-1], check["answer"]))
+    queue = [sorted(rows, key=lambda one: one[0]) for rows in (waiting[True], waiting[False])]
+    engine = served(replay.LIVE, head=persona)
+    engine.open()
+    ways = {"before": lambda turn, loud, asked, done: rule(turn, loud, asked, True), "after": rule}
+    try:
+        while any(queue):
+            for _, row, pcm, end, answer in queue[0][:2] + queue[1][:1]:
+                if time.time() + 2 * (len(pcm) / RATE + 10) > deadline:
+                    return
+                try:
+                    for way, script.advance in ways.items():  # the rule of `Beside.hear` for this conversation
+                        _, times, fed = held(engine, pcm, profile_step.SEED, {end + ASKED})
+                        (one,) = scripts(fed, [end], engine.tokens)
+                        row[way] = one | {"right": sets.right(one["text"], answer), "dead": times["dead"]}
+                except Exception as error:  # an item that fails does not end the job
+                    row["error"] = f"{type(error).__name__}: {error}"[:600]
+                items.append(row)
+                Path(out, "result.json").write_text(json.dumps({"items": items}, ensure_ascii=False), encoding="utf-8")
+            del queue[0][:2], queue[1][:1]
+    finally:
+        script.advance = rule
+        engine.close()

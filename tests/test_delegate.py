@@ -37,3 +37,18 @@ def test_the_job_returns_the_rows_that_a_failed_child_left(tmp_path, monkeypatch
     out = str(tmp_path / "M2-07" / "run")
     assert calls == [("delegated", {"e11": "e11-dev-voices", "out": out, "deadline": 99.0}, 99.0), "commit"]
     assert result["open_s"] == 250.0 and result["failed"] == "delegated failed: no set" and result["seconds"] >= 0
+    del calls[:]
+    delegate.delegate_job.local("next", 99.0, {"action": "stopped", "facts": ["facts-dev-voices"]})  # decision 0125
+    assert calls[0] == ("stopped", {"facts": ["facts-dev-voices"], "out": out[:-3] + "next", "deadline": 99.0}, 99.0)
+
+
+def test_stopped_starts_the_job_with_a_time_limit_that_holds_its_price(monkeypatch, capsys):
+    job = Job({"items": [{}, {}], "seconds": 360.0})
+    monkeypatch.setattr(delegate, "delegate_job", job)
+    delegate.stopped.info.raw_f(minutes=38)
+    head, last = capsys.readouterr().out.splitlines()
+    ((run_id, deadline, args),) = job.spawned
+    assert head == f"run {run_id}: at most $5.49 at list price" and job.timeout == 2580  # the limit, not the deadline
+    assert args.pop("persona").startswith("あなたは") and time.time() + 2270 < deadline <= time.time() + 2280
+    assert args == {"action": "stopped", "facts": ["facts-dev-voices", "facts-common-voice-dev"]}
+    assert last == "2 items, $0.64"

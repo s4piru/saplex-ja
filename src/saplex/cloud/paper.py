@@ -306,10 +306,10 @@ def main(action, args):
         from saplex.cloud import colocate
 
         colocate.main(**args)
-    elif action == "delegated":
+    elif action in ("delegated", "stopped"):
         from saplex.cloud import delegated
 
-        delegated.main(**args)
+        (delegated.main if action == "delegated" else delegated.stopped)(**args)
     else:
         answer(**args)
 

@@ -221,6 +221,15 @@ def test_the_child_measures_the_head_beside_the_mouth(monkeypatch):
     assert ran == [{"out": "/runs/M7-A6/x", "folder": "/runs/M6-06/inputs/ojt"}]
 
 
+def test_the_child_holds_the_delegated_turns_and_the_items_of_decision_0125(monkeypatch):
+    ran = []
+    monkeypatch.setattr("saplex.cloud.delegated.main", lambda **args: ran.append(("main", args)))
+    monkeypatch.setattr("saplex.cloud.delegated.stopped", lambda **args: ran.append(("stopped", args)))
+    paper.main("delegated", {"out": "/runs/M7-D1/x"})
+    paper.main("stopped", {"out": "/runs/M7-D1/y"})
+    assert ran == [("main", {"out": "/runs/M7-D1/x"}), ("stopped", {"out": "/runs/M7-D1/y"})]
+
+
 def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, monkeypatch):
     def run(command, env, log, deadline):
         child.append(json.loads(command[-1]))
