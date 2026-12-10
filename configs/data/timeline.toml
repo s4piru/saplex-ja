@@ -16,7 +16,7 @@ long = [2.0, 4.0]
 long_prob = 0.05
 
 [thinking_pause]  # inside a user utterance that has a place for one
-prob = 0.20
+prob = 0.10  # decision 0144: the share C1's arm 2 was trained at (0.20 before)
 dur_s = [0.6, 2.5]
 drawn = true  # the place drawn among the candidates, and always one behind which the writer put "…" (M7-C8; false: the longest)
 
