@@ -320,7 +320,25 @@ persona.
 - **Lean** (set by the owner on 2026-12-10): C1 ends with the student arm, its facts by stage and the timing check.
   No second mix unless the student arm shows a problem that another mix would fix. C2 starts as soon as those
   measures are in, with the settings they support, on the user side of A3 as it stands in main.
-- **Money**: ceiling $100 ($120 on fallback): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
+- **No fallback; the pauses** (set by the owner on 2026-12-10, after C1's timing check: the student arm takes the
+  turn in the pause of 70 of 100 items of E1 against 41 for the Mimi arm, and answers fewer barge-ins of E4, while
+  the Mimi arm hears 3 of 51 facts on real speech against 28). Do not fall back to the Mimi ear; C2 waits for the
+  two steps below. No rule-based fix (no new decoding rule); the nudge of decision 0072 is itself a rule (+4 to SE
+  from 0.64 to 2 s after the user's speech, where pauses inside a turn fall).
+  1. Evaluation only, both 4b packs, the nudge off: E1, E4, E11 (both sets), the reply latency; from the stored
+     traces, how long the student waits in E1 before SE against Mimi, and whether the barge-in records 4a read for
+     the student have user audio aligned to its frames.
+  2. One training arm at a quarter of the updates from the student's 3a, evaluated with the nudge off: user turns
+     with pauses inside them (0.4-1.5 s; designed, processed and real voices) labelled to hold, plus the real-voice
+     dialogue mix (report how many such pauses the data had); 3b without the 1b updates and the KL (kept if the
+     facts drop).
+  Adoption: the best of the two if E1 improves beyond noise (paired interval wholly below 0 against the student's
+  C1 result) and nothing else gets worse: E11 on both sets, the facts (28, 51, 120), both E4 rows, the reply
+  latency p50 at or below 1.0 s. It need not tie with Mimi. Then C2 starts with that setting (the nudge off in
+  serving if step 1 holds). If nothing passes: side by side, and the owner decides. Note only: "two ears" (the
+  student's embedding plus Mimi code embeddings) is the next option if the owner's hands-on check after C4 still
+  finds the agent cutting into pauses.
+- **Money**: ceiling $130 (the owner, 2026-12-10; was $100, $120 on fallback): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
 - **D2's Stage II**: a proposal in the C1 report, no run. No 720 s sequences (none of ours is that long; 3b would
