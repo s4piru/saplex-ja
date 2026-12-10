@@ -257,6 +257,22 @@ def test_a_recorded_turn_trails_when_its_last_word_continues_the_sentence():
     assert not any(user_side.trailing(text) for text in (*clear, "感想を教えて！"))
 
 
+def test_a_user_turn_is_of_the_first_kind_that_fits():
+    found = {
+        "いや、雨が降ったら": "trailing",
+        "駅まで歩いて行ったんですけど。": "trailing",
+        "違います、三時に来てください。": "correction",
+        "いえ、明日ですか？": "correction",
+        "もう一度説明してください。": "request",
+        "一緒に行きましょうか？": "request",
+        "明日は晴れますか？": "question",
+        "それって何なの。": "question",
+        "どこで買ったんですか": "question",
+        "今日は天気がいいですね。": "chit-chat",
+    }
+    assert {text: user_side.kind(text) for text in found} == found
+
+
 def test_a_speaker_of_jchat_is_an_opaque_label_of_its_dialogue_and_its_diarizer_label():
     one = user_side.talker("podcast-00002/c1", "SPEAKER_00")
     assert one == user_side.talker("podcast-00002/c1", "SPEAKER_00") and one.startswith("jc-") and len(one) == 13

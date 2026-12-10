@@ -30,6 +30,7 @@ from saplex.datagen.voices import split
 RIGHTS = "synthetic-ja-v0"  # the row of configs/rights.jsonl for speech and text that the confirmed models made
 SILENT = 0.5  # s of a user's turn in which nobody speaks, before a sentence of a script without a user
 ROOM = 0.05  # s of a sentence's clip that a monologue keeps before its first and behind its last word
+OFFSET = 10_000_000  # more on the seed of a record of stage 4a or 4b: a second composition of a dialogue draws afresh
 
 
 def plan(spoken, registry, count, first=0, each=1) -> tuple[list, list, dict]:
@@ -132,8 +133,9 @@ def record(
     """The record `name` of a dialogue with the turns `said`, as `saplex.datagen.shards` takes it. `voices` are
     the ids of the agent's and of the user's voice, whose number gives the split; `step` is a new stream of the
     codec, `pack(user, agent)` the bytes of `audio.flac`, `gen` the revisions for `DialogueMeta.gen`, `stage` the
-    stages that train on the record: a record of stage 4a or 4b has the room tone of that stage. `bank` are the
-    backchannels that `compose` may lay. A record of the split `train` in a held-out voice raises
+    stages that train on the record: a record of stage 4a or 4b has the room tone of that stage, and its draws
+    the seed `seed` + OFFSET, so that it is composed apart from the record of 3b of the same dialogue. `bank` are
+    the backchannels that `compose` may lay. A record of the split `train` in a held-out voice raises
     (`saplex.datagen.heldout`).
 
     A user who is a recorded speaker has a label and no designed voice: `recorded` is then the split of the
@@ -144,6 +146,7 @@ def record(
     if part == "train" and not recorded:
         heldout.check([voices[1]])
     tone = f"stage{stage[0]}" if f"stage{stage[0]}" in cfg["room_tone_dbfs"] else "stage3b"
+    seed += OFFSET * stage[0].startswith("4")
     line, change = compose(said, np.random.default_rng(seed), cfg, spec, tone, bank), line
     if change:
         line.user, chain = change(line.user, line.events)

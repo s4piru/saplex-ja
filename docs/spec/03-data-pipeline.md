@@ -382,7 +382,11 @@ As built (decision 0059), in `saplex.datagen.backchannel`; the clips are those o
 4. **Answer** (`backchannel.over`). With probability 0.30 the user says a backchannel in the user's own voice
    over an answer of 3 s or more that nobody speaks over: 0.1 to 0.5 s behind the start of a group of the
    answer, not in the first or the last second of its speech. The streams do not change. Event `user_aizuchi`:
-   `start_f`, `end_f`, `item`.
+   `start_f`, `end_f`, `item`. Records of 4a and 4b have them in dialogues too (`records --stage 4a,4b`, `real
+   --stage 4a,4b`). A recorded voice says only clips of its own recordings in the same J-CHAT dialogue, which
+   `backchannels.json` of the run of its clips lists by voice (`{voice: [[item, "clips/bc/<n>.wav"]]}`);
+   `saplex.cloud.user_side.own` refuses any other clip for it: a designed one, another speaker's, any for Common
+   Voice or ReazonSpeech (decision 0129).
 5. **Variants.** A dialogue is composed `--variants` times with other seeds (silences, places, items, room
    tone): `d4b-00NNNN` is the parent, `d4b-00NNNN-v1` and `-v2` are its variants, in its family and its split.
 
@@ -413,7 +417,10 @@ runs are one set, whose gates it judges over all of them.
 ## Sets of M1
 
 `scripts/tts_bakeoff.py::records` makes every set from a folder of scripts; a record is named `d<first stage>-<number
-of its script>` and lists the stages that train on it (`--stage`).
+of its script>` and lists the stages that train on it (`--stage`). It is composed with the seed `<number>`
+(1,000,000 more for each variant); a record whose first stage is 4a or 4b draws with `saplex.cloud.records.OFFSET`
+(10,000,000) more, so that a second composition of a dialogue of 3b for those stages has fresh draws. Its
+`records.json` names the text run in `text`.
 
 | Set | Scripts | Records |
 |---|---|---|
@@ -465,7 +472,11 @@ the speaker in an order drawn with the seed, or `rs-` and a hash of the clip's n
 speaker: a clip is a voice of its own and enters single turns only). `reply` has the frozen thinker answer
 every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<run id>`, single turns for stages
 1b, 2 and 3a, and `<run id>-3b`, dialogues of one speaker each out of 3 to 6 of those exchanges, with the gaps of
-"Timeline rules" and no new synthesis (`saplex.datagen.user_side.dialogues`). A user's turn that ends on a word that
+"Timeline rules" and no new synthesis (`saplex.datagen.user_side.dialogues`); `--stage 4a,4b` names the dialogues
+`<run id>-4a` (with `--again` the only set), drawn as records of 4a are, with the voices' own backchannels
+("Backchannels"). The `records.json` of a set has `said` (`said.json` of its reply run: the run of the clips and
+the first clip) and `kinds` (by record, the kind of each user turn: `saplex.datagen.user_side.kind`, the first of
+trailing, correction, request, question, chit-chat that fits). A user's turn that ends on a word that
 continues the sentence (`saplex.datagen.user_side.trailing`: its last spoken morpheme is one of the particles
 `JOINS` and a particle or an auxiliary to UniDic, and no ？ or ！ follows it) has the response delay of a trailing
 turn, the others that of a clear one (the owner, 2026-12-10). Every record is `train`, has the

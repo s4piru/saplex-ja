@@ -41,14 +41,14 @@ seeds for the agent's voice, the full run takes the seed it is given. `onsets` m
 voice, has the aligner hear each for its text and for its reading, and prints the table of
 `docs/reports/M1-05-alignment.md`; what the third job returned stays on the volume as `alignment.json`.
 `records` has the voices of the registry say whole dialogues (`--count` of them from the dialogue `--first` on,
-`--each` after one another for a user voice; docs/spec/03-data-pipeline.md, "Sets of M1"; with `--stage 4b` the
-dialogues have the backchannels of the bank, each is composed `--variants` times, and `<folder>` holds
-`result.json` too), makes a clip that
-fails its gates (`saplex.datagen.quality`) again in a run of its own, up to three times, and a last job composes
-the dialogues, encodes the two channels with Mimi and writes `shards/000000.tar` and `records.json`, which
-`scripts/quality_report.py` reads (`saplex.cloud.records`). `--resume` names the first run of a command with the
-same options that ended early: the clips that it left are not made again (a clip that a run did not reach is
-made in a later run and keeps its tries), and neither is what its recognition and its third job left. The runs
+`--each` after one another for a user voice; docs/spec/03-data-pipeline.md, "Sets of M1"; with 4a or 4b in
+`--stage` the dialogues have the backchannels of the bank, each is composed `--variants` times, and `<folder>`
+holds `result.json` too), makes a clip that fails its gates (`saplex.datagen.quality`) again in a run of its own,
+up to three times, and a last job composes the dialogues, encodes the two channels with Mimi and writes
+`shards/000000.tar` and `records.json` (with `text`, the id of the text run), which `scripts/quality_report.py`
+reads (`saplex.cloud.records`). `--resume` names the first run of a command with the same options that ended
+early: the clips that it left are not made again (a clip that a run did not reach is made in a later run and
+keeps its tries), and neither is what its recognition and its third job left. The runs
 of its later tries may follow it, in their order and with commas between them: with all of them nothing is made
 again, and the last job alone runs. `--overlap <lowest>,<highest>` composes the barge-ins of stage 4a with that
 overlap in seconds, in the place of `barge_in.overlap_s` of `configs/data/timeline.toml`; `gen` of the records
@@ -216,6 +216,7 @@ def records_job(
     variants: int = 1,
     overlap: list | None = None,
     into: str = "",
+    text: str = "",
 ) -> dict:
     import numpy as np
     import soundfile
@@ -273,6 +274,7 @@ def records_job(
     ]
     result = {
         "run": run_id,
+        "text": text,
         "rows": rows,
         "dropped": dropped,
         "kept": kept,
@@ -445,8 +447,8 @@ def records(
         sys.exit("the records are task M1-08: run it with SAPLEX_TASK=M1-08")
     registry = voices.load(CONFIGS / "voices.jsonl")
     made, cells, dialogues = real.plan(voice_bank.lines(scripts, 10**9), registry, count, first, each)
-    backs = None
-    if stage == "4b":  # with the backchannels of the bank
+    backs, stages = None, stage.split(",")
+    if {"4a", "4b"} & set(stages):  # with the backchannels of the bank
         backs = voice_bank.bank(scripts, json.loads((CONFIGS / "backchannels.json").read_text(encoding="utf-8")))
     rows = [row | {"target": "", "yomi": ""} for _, script in dialogues.values() for row in script]
     replies = [row for row in rows if row["role"] == "agent"]
@@ -482,7 +484,7 @@ def records(
     items = [[row["id"], row["kind"], speaker[row["id"]], tried[row["id"]]] for row in rows]
     job = records_job.with_options(**host(gpu, 60 * minutes)[0])
     spent = [sum(one["seconds"]["job"] for one in jobs), usd]
-    last, stages = time.time() + 60 * minutes, stage.split(",")
+    last, text = time.time() + 60 * minutes, min(Path(scripts, "scripts").glob("*.jsonl")).stem[:-5]
     over = [float(second) for second in overlap.split(",")] if overlap else None
     packed = patient(
         lambda attempt: job.spawn(
@@ -501,6 +503,7 @@ def records(
             variants,
             over,
             into,
+            text,
         )
     )
     seconds = packed["spent"][0]

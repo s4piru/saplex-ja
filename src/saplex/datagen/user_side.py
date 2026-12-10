@@ -261,6 +261,23 @@ def trailing(text) -> bool:
     return last is not None and last.surface in JOINS and last.pos.startswith(CONTINUING) and not asks
 
 
+CORRECTS = ("いや", "いえ", "違", "じゃなくて", "ではなく")  # how a turn that corrects the agent begins
+ASKS = ("てください", "てくれ", "てほしい", "お願い", "ませんか", "ましょう")  # what a request says
+
+
+def kind(text) -> str:
+    """The kind of the user turn `text` for the reports, the first that fits: "trailing" (`trailing`),
+    "correction" (it begins with one of CORRECTS), "request" (it says one of ASKS), "question" (a ？, or a final
+    か or の), else "chit-chat"."""
+    if trailing(text):
+        return "trailing"
+    if text.startswith(CORRECTS):
+        return "correction"
+    if any(ask in text for ask in ASKS):
+        return "request"
+    return "question" if "？" in text or "?" in text or text.rstrip("。.！!… ").endswith(("か", "の")) else "chit-chat"
+
+
 def place(word) -> str:
     """Where a pause behind `word` falls: "filler", "particle" (a word that continues the sentence) or
     "elsewhere" (after a complete sentence, or a word that ends nothing)."""

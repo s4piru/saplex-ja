@@ -105,8 +105,8 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     assert jobs[1].asked[1][0] == "run1" and jobs[1].asked[1][3] == user_side.tts_bakeoff.asked(rows, clips)
     assert [who["id"] for who in spoke] == ["a000"] and planned == cells  # the agent alone speaks: the users are clips
     assert sorted(clip["file"] for clip in jobs[2].asked[1][3]) == sorted(passing)
-    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, source, again) = jobs[3].asked
-    assert (options["gpu"], run, voice, times, seed, source, again) == ("L4", "run1", "a000", 2, 0, "", "")
+    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, *how) = jobs[3].asked
+    assert (options["gpu"], run, voice, times, seed, how) == ("L4", "run1", "a000", 2, 0, ["", "", ["3b"]])
     assert link == {"clips": "20261209T000000Z", "first": 0} and lines == rows
     assert set(by_row) == {row["id"] for row in replies} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" in words
@@ -126,10 +126,10 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     monkeypatch.setattr(user_side, "begin", lambda: "run2")
     for job in jobs:
         job.asked.clear()
-    user_side.real.info.raw_f(scripts=str(scripts), times=2, again="old")
+    user_side.real.info.raw_f(scripts=str(scripts), times=2, again="old", stage="4a,4b")
     assert jobs[0].asked == jobs[1].asked == jobs[2].asked == []
-    _, (run, *_, by_row, words, spans, times, seed, source, again) = jobs[3].asked
-    assert (run, times, seed, source, again) == ("run2", 2, 0, "M7-A3", "old")
+    _, (run, *_, by_row, words, spans, times, seed, source, again, stage) = jobs[3].asked
+    assert (run, times, seed, source, again, stage) == ("run2", 2, 0, "M7-A3", "old", ["4a", "4b"])
     assert by_row["0000-01"]["file"] == "old/line/a000/0000-01.wav" in words and set(spans) == {
         f"old/{file}" for file in passing
     }
@@ -141,16 +141,18 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
         return [json.dumps({"manifest": rows, "frames": [450] * 21}).encode()]  # 36 s each
 
     parts = [SimpleNamespace(path=f"M7-A3/{kind}/{n:03d}") for kind in ("p1", "p2", "p3", "p4") for n in range(2)]
+    parts.append(SimpleNamespace(path="M7-C8/p5/000"))  # a run of `process` of another task
     monkeypatch.setattr(user_side, "TASK", "M7-A3")
     monkeypatch.setattr(user_side.runs, "read_file", read_file)
     monkeypatch.setattr(user_side.data, "read_file", read_file)
     monkeypatch.setattr(user_side.runs, "listdir", lambda run: [p for p in parts if p.path.startswith(run + "/")])
     out = tmp_path / "mix.json"
-    processed = "single=p1,dialogues=p2,bargein=p3,backchannel=p4"
+    processed = "single=p1,dialogues=p2,bargein=p3,backchannel=M7-C8/p5"
     user_side.manifest.info.raw_f(processed=processed, real="single=r1,dialogues=r1-3b+r2-3b", out=str(out))
     made = json.loads(out.read_text(encoding="utf-8"))
     assert made["pools"]["single"]["real"] == {"folders": 1, "records": 20, "hours": 0.2}
     assert made["pools"]["single"]["processed"]["folders"] == 2 and "real" not in made["pools"]["bargein"]
+    assert made["pools"]["backchannel"]["processed"] == {"folders": 1, "records": 20, "hours": 0.2}
     assert "/data/user-side/records/r1" in made["stages"]["2"]["data"].split(",")
     assert made["stages"]["4b"]["data"].startswith(made["stages"]["4a"]["data"])
 
@@ -212,22 +214,18 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
 
     def part(shard, done, make, test):
         shard.parent.mkdir(parents=True, exist_ok=True)
-        list(make({}))
-        return {
-            "kept": [],
-            "frames": [],
-            "manifest": [],
-            "groups": 1,
-            "back": 0,
-            "dropped": {},
-            "chains": {},
-            "rights": [],
-        }
+        numbers = {}
+        list(make(numbers))
+        return numbers | {"back": 0}
+
+    def real(*given):
+        made.update(gen=dict(given[13]), stage=given[15], bank=given[17])
+        return [], {}, [], {f"d{given[15][0]}-000000": ["question"]}
 
     for name, value in (("ROOT", str(root)), ("RECORDS", str(records)), ("part", part)):
         monkeypatch.setattr(user_side.builds, name, value)
     monkeypatch.setattr(user_side.builds, "left_out", lambda folder: {"d3b-000000"} if "old-3b" in folder else set())
-    monkeypatch.setattr(user_side.builds, "real", lambda *given: made.update(gen=dict(given[13])) or ([], {}, []))
+    monkeypatch.setattr(user_side.builds, "real", real)
     monkeypatch.setattr(user_side.rules, "dialogues", lambda by_voice, *rest: asked.append(by_voice) or [["0000"]])
     for name, value in (("RUNS_MOUNT", str(tmp_path / "runs")), ("claim", lambda *a: None)):
         monkeypatch.setattr(user_side.volume, name, value)
@@ -249,6 +247,17 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     user_side.real_job.local("new", "1", 0.0, *given, "old")
     assert list(asked[-1]) == ["v2"]  # v0 is in left_out.json for old-3b, v1 not in clean's copy of it
     assert made["gen"]["audio"] == "M7-A3/old"  # the folder that holds the replies, not the new run's
+    found = json.loads((records / "new-3b" / "records.json").read_text(encoding="utf-8"))
+    assert (found["said"], found["kinds"]) == (given[0], {"d3b-000000": ["question"]}) and made["bank"] is None
+    # The second composition, for 4a and 4b: a set of its own, with the backchannels of the voices' own clips.
+    bank = {"v2": [["うん", "clips/bc/000000.wav"]]}
+    (root / "fetch" / "backchannels.json").write_text(json.dumps(bank), encoding="utf-8")
+    user_side.real_job.local("new", "2", 0.0, *given, "old", ("3b",))
+    assert made["bank"] is None  # none for 3b
+    user_side.real_job.local("new", "3", 0.0, *given, "old", ["4a", "4b"])
+    assert (made["stage"], made["bank"]) == (["4a", "4b"], bank)
+    found = json.loads((records / "new-4a" / "records.json").read_text(encoding="utf-8"))
+    assert found["kinds"] == {"d4a-000000": ["question"]} and found["said"] == {"clips": "fetch", "first": 0}
 
 
 def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and_no_clip_a_b4_build_holds(

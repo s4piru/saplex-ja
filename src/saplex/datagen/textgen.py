@@ -22,6 +22,7 @@ from pathlib import Path
 
 from saplex.cloud import japanese, volume
 from saplex.datagen import prompts, readings
+from saplex.datagen.barge_in import LEFT
 from saplex.datagen.filters import MAX_TOKENS, REASONS, ReplySpec, accept_reply, keep_reply, sentences
 from saplex.datagen.schema import Utterance
 from saplex.datagen.voices import BACKCHANNELS
@@ -43,7 +44,7 @@ JUDGE = STOP | {"max_new_tokens": 4, "do_sample": False}  # yes or no
 # starts at STARTS of the tokens of the answer; the agent says about OVER tokens more, a second, before it yields.
 # At least LEFT tokens stay unsaid: nobody speaks over the last word of an answer. SHORT of the utterances that
 # are written to speak over an answer are a stop phrase.
-BARGE, STARTS, OVER, LEFT, SHORT = 0.35, (0.35, 0.70), 5, 3, 0.15
+BARGE, STARTS, OVER, SHORT = 0.35, (0.35, 0.70), 5, 0.15
 EXCHANGES = (4, 8)  # of a script, user then agent each
 TRIES = 5  # how often an utterance is written before its script is given up
 PACKAGES = ("torch", "transformers", "tokenizers", "fugashi", "unidic-lite")

@@ -24,7 +24,9 @@ text run for them (`saplex.datagen.textgen.given`), and `real`, given that run a
 saplex-runs M7-A3/<run id>`), has the agent's voice say the replies, times them as `scripts/tts_bakeoff.py::records`
 does (its jobs, included here; a reply whose clip fails its gates is not made again) and composes the records:
 `<run id>` holds the single turns (stages 1b, 2, 3a), `<run id>-3b` dialogues of one speaker each, out of the
-same exchanges (`--times` cuts of every speaker's exchanges). No audio of a recorded clip leaves the data volume
+same exchanges (`--times` cuts of every speaker's exchanges); `--stage 4a,4b` names them `<run id>-4a`, draws them
+apart from those of 3b and gives a voice the backchannels of its own recordings that `backchannels.json` of the
+run of the clips lists. No audio of a recorded clip leaves the data volume
 but inside the records, on the volume of the runs. `--again <run>`, with `SAPLEX_SOURCE=<its task>` and the
 options of that run, composes the dialogues of that run again with the table as it is now (the response delay of
 M7-C1's second arm): no reply is made, heard or timed again, the speakers that `<run>-3b` keeps out of training
@@ -62,7 +64,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIGS = ROOT / "configs"
 TASK = bake.TASK  # SAPLEX_TASK: the folder of the runs on the volume and the tag of the bill
 LOCK = "/root/locks/models.json"
-SINGLE, DIALOGUE = ["1b", "2", "3a"], ["3b"]  # the stages of the two sets of `real`
+SINGLE = ["1b", "2", "3a"]  # the stages of the single turns of `real`
+LATE = {"4a", "4b"}  # the stages whose dialogues of `real` have the backchannels of the voice's own recordings
 HEARD = 200  # replies that `hear_job` writes at once
 
 data = modal.Volume.from_name(commonvoice.NAME)
@@ -342,10 +345,13 @@ def real_job(
     seed: int,
     source: str = "",
     again: str = "",
+    stage: tuple = ("3b",),
 ) -> dict:
     """The records of `real` (see the top of the file); with `source` and `again`, the task and the run whose
     replies are composed again (`real --again`), the dialogues alone, from the replies in that task's folder,
-    without the speakers that the set `<again>-3b` keeps out of training (`builds.kept_out`)."""
+    without the speakers that the set `<again>-3b` keeps out of training (`builds.kept_out`). The dialogues are
+    the set `<run>-<first of stage>` of the stages `stage`; for stage 4a or 4b with the backchannels that
+    `backchannels.json` of the run of the clips gives the voices, if it has one (`builds.own`)."""
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / f"attempt-real-{attempt}", runs.commit)
@@ -374,15 +380,17 @@ def real_job(
     with stream() as step:
         test = encode.encode(step, *encode.tone())
     gen, results = {"audio": f"{source or TASK}/{again or run_id}", "moshi": "0.2.13", "clips": said["clips"]}, {}
-    sets = {} if source else {"": ([[number] for number in usable], SINGLE)}
-    sets["-3b"] = (rules.dialogues(by_voice, seed, builds.SIZES, times), DIALOGUE)
-    for suffix, (groups, stage) in sets.items():
+    backs = root / "backchannels.json"
+    bank = json.loads(backs.read_text(encoding="utf-8")) if LATE & set(stage) and backs.exists() else None
+    sets = {} if source else {"": ([[number] for number in usable], SINGLE, None)}
+    sets[f"-{stage[0]}"] = (rules.dialogues(by_voice, seed, builds.SIZES, times), stage, bank)
+    for suffix, (groups, stage, bank) in sets.items():
         folder, done = Path(f"{builds.RECORDS}/{run_id}{suffix}"), []
         for at in range(0, len(groups), builds.PART):  # parts of PART records: a restart skips the finished ones
             volume.check_deadline(deadline)
 
-            def make(numbers, chunk=groups[at : at + builds.PART], at=at, stage=stage):
-                made, dropped, kept = builds.real(
+            def make(numbers, chunk=groups[at : at + builds.PART], at=at, stage=stage, bank=bank):
+                made, dropped, kept, kinds = builds.real(
                     chunk,
                     scripts,
                     clips,
@@ -400,6 +408,7 @@ def real_job(
                     japanese.vocabulary(),
                     stage,
                     at,
+                    bank,
                 )
                 metas = [one["meta"] for one in made]
                 numbers |= {"groups": len(chunk), "dropped": dropped, "kept": kept, "frames": [m.frames for m in metas]}
@@ -407,7 +416,7 @@ def real_job(
                     "manifest": [[m.id, m.split, m.user_voice] for m in metas],
                     "rights": [m.rights_id for m in metas],
                 }
-                numbers |= {"chains": {meta.id: meta.gen["user_side"] for meta in metas}}
+                numbers |= {"chains": {meta.id: meta.gen["user_side"] for meta in metas}, "kinds": kinds}
                 yield from made
 
             shard = folder / "shards" / f"{at // builds.PART:06d}.tar"
@@ -417,8 +426,8 @@ def real_job(
             continue
         merged = {key: [item for one in done for item in one[key]] for key in ("kept", "frames", "manifest")}
         merged |= {key: sum(one[key] for one in done) for key in ("groups", "back")}
-        merged |= {key: {k: v for one in done for k, v in one[key].items()} for key in ("dropped", "chains")}
-        merged |= {"rights": sorted({r for one in done for r in one["rights"]})}
+        merged |= {key: {k: v for one in done for k, v in one[key].items()} for key in ("dropped", "chains", "kinds")}
+        merged |= {"rights": sorted({r for one in done for r in one["rights"]}), "said": said}
         merged["bytes"] = sum(shard.stat().st_size for shard in (folder / "shards").glob("*.tar"))
         (folder / "records.json").write_text(json.dumps(merged), encoding="utf-8")
         data.commit()
@@ -872,6 +881,7 @@ def real(
     minutes: int = 30,
     run: str = "",
     again: str = "",
+    stage: str = "3b",
 ):
     begin()
     said = json.loads(Path(scripts, "said.json").read_text(encoding="utf-8"))
@@ -907,7 +917,20 @@ def real(
     job, source = real_job.with_options(**bake.host(gpu, 60 * minutes)[0]), again and (bake.SOURCE or TASK)
     made = bake.patient(
         lambda attempt: job.spawn(
-            run, attempt, last, said, rows, agent["id"], found, words, spans, times, seed, source, again
+            run,
+            attempt,
+            last,
+            said,
+            rows,
+            agent["id"],
+            found,
+            words,
+            spans,
+            times,
+            seed,
+            source,
+            again,
+            stage.split(","),
         )
     )
     seconds = sum(one["seconds"]["job"] for one in ((made,) if again else (clips, heard, second, made)))
@@ -930,14 +953,16 @@ def trained(store, folder) -> tuple[int, float]:
 
 @app.local_entrypoint()
 def manifest(processed: str, real: str, seed: int = 0, out: str = str(CONFIGS / "data" / "user_side_mix.json")):
-    """`processed`: `<kind>=<run>,...`, the runs of `process`; `real`: `<kind>=<set>+<set>,...`, the sets of
-    `real` (a run id, `-3b` for its dialogues) below `saplex.cloud.user_side.RECORDS`."""
+    """`processed`: `<kind>=<run>,...`, the runs of `process` (of this task, or `<task>/<run>`); `real`:
+    `<kind>=<set>+<set>,...`, the sets of `real` (a run id, `-3b` for its dialogues) below
+    `saplex.cloud.user_side.RECORDS`."""
     tables = tomllib.loads((CONFIGS / "data" / "user_side.toml").read_text(encoding="utf-8"))
     kinds = {
         kind: {"plain": {folder: trained(runs, folder) for folder in found}} for kind, found in tables["sets"].items()
     }
     for kind, run in (one.split("=") for one in processed.split(",")):
-        parts = sorted(entry.path for entry in runs.listdir(f"{TASK}/{run}") if entry.path.rsplit("/", 1)[-1].isdigit())
+        named = run if "/" in run else f"{TASK}/{run}"  # a run of `process` of another task as `<task>/<run>`
+        parts = sorted(entry.path for entry in runs.listdir(named) if entry.path.rsplit("/", 1)[-1].isdigit())
         kinds[kind]["processed"] = {folder: trained(runs, folder) for folder in parts}
     on_data = builds.RECORDS.removeprefix(f"{commonvoice.MOUNT}/")
     for kind, sets in (one.split("=") for one in filter(None, real.split(","))):
