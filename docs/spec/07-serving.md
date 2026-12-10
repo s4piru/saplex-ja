@@ -903,7 +903,12 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   the authors' environment (uvicorn 0.49.0, websockets 16.0). The authors' loader checks every file of the profile
   against its MD5; the pinned models are not hashed at a start (the files of Qwen3-Omni are about 70 GB). The
   files of the profile are read from the volume of the runs, mounted read-only like the models. The revision that
-  a client is told is the run of `pack` that the profile names, as `<task>/<run id>`.
+  a client is told is the run of `pack` that the profile names, as `<task>/<run id>`. While the engine opens, the
+  process says every phase of its cold start in a line of the log as it ends (`paper_worker.phases`, the phases
+  are `paper_worker.POINTS`): `cold start: <phase> at <seconds since the process began> s`, then how many of these
+  seconds `torch.compile` has compiled and how many it has captured CUDA graphs so far. The last line is `the
+  engine is open`. `scripts/measure_start.py` starts the worker on its host and stores these lines by start
+  (`docs/reports/M7-C7-cold-start.md`).
   `scripts/measure_live.py` runs this worker in one container with a client on the loopback interface, without a
   deployment (`docs/reports/M6-01-live.md`).
 - **Start of the gateway.** It asks the provider for the address of `Worker` by name, reads the price of the host
