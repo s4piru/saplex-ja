@@ -127,3 +127,12 @@ def stage_data(data) -> str:
         return data
     file, stage = data.rsplit(":", 1)
     return json.loads(Path(file).read_text(encoding="utf-8"))["stages"][stage]["data"]
+
+
+# Beside the manifests, and in an image that has the package at /root and the file at /configs/data.
+LEFT_OUT = Path(__file__).resolve().parents[3] / "configs" / "data" / "left_out.json"
+
+
+def left_out(folder, path=LEFT_OUT) -> set:
+    """The ids of the records of `folder` that no trainer reads, each folder with the reason (`left_out.json`)."""
+    return set(json.loads(Path(path).read_text(encoding="utf-8")).get(folder, {}).get("records", []))

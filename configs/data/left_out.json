@@ -1,0 +1,6 @@
+{
+ "/data/user-side/records/20261210T005137Z-3b": {
+  "records": ["d3b-000073", "d3b-000074", "d3b-000075", "d3b-000076"],
+  "why": "every dialogue of the speaker cv-00039: its clip 183 of fetch 20261210T000043Z is the Common Voice recording that the build M7-B4/20261209T054946Z holds outside train (docs/reports/M7-spec03-audit.md)"
+ }
+}
