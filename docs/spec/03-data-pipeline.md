@@ -321,7 +321,9 @@ times and the corpus's punctuation; a turn ends at a word the corpus's text ends
 silence of 0.6 s or more inside the window, never at its last word; the diarizer turns of the corpus's manifest,
 read in memory and never stored, show one speaker over the whole turn; the voice of a turn is that speaker of its
 dialogue, `jc-` and a hash of both (`saplex.datagen.user_side.talker`), so that a speaker's turns make dialogues of
-one speaker and neither the corpus's id nor its label is kept). Its `--clips`, runs of `fetch` for `--split train` alone, leave out every clip of a speaker
+one speaker and neither the corpus's id nor its label is kept; at most `EPISODE_MOST` turns of one dialogue of the
+corpus, its nearest to an episode, as the cap per source of plan v2's C2; the job reports how many voices,
+dialogues and shows give how many turns, without a name). Its `--clips`, runs of `fetch` for `--split train` alone, leave out every clip of a speaker
 one of whose clips a build of M7-B4 holds outside `train`: the same file of the same fetch, or the same sentence of
 the same source (a recording fetched again).
 

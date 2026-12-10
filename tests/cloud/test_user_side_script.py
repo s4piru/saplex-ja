@@ -275,7 +275,7 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and
     window = wave([(0.0, 0.4), (0.9, 1.3), (2.3, 3.4), (4.2, 4.6)], 5.0)
     part = tmp_path / "jchat" / "windows" / "podcast-00002"
     part.mkdir(parents=True)
-    meta = {"shows": ["show-1"], "cuts": ["c1", "c2"], "starts": [10.0, 0.0]}
+    meta = {"shows": ["show-1", "show-1"], "cuts": ["c1", "c2"], "starts": [10.0, 0.0]}
     (part / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     monkeypatch.setattr(jchat, "parts", lambda root: [part])
     monkeypatch.setattr(jchat, "held", lambda show: None)
@@ -334,3 +334,8 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and
         ("common-voice", "cv-3", "あの、曇りです。"),
     ]
     assert made[0]["place"] == "filler" and result["counts"]["jchat, not one speaker"] == 1
+    assert result["jchat"] == {"voices": {1: 1}, "dialogues": {1: 1}, "shows": 1, "largest show shares": [1.0]}
+    monkeypatch.setattr(user_side, "EPISODE_MOST", 0)  # no turn of a dialogue of the corpus: the cap drops it
+    result = user_side.natural_job.local("capped", 1e12, "train", ["f3"], 1, 10, 60)
+    made = json.loads((root / "capped" / "clips.json").read_text(encoding="utf-8"))
+    assert [row["source"] for row in made] == ["common-voice"] and result["counts"]["jchat, episode cap"] == 1
