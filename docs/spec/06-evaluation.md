@@ -99,7 +99,9 @@ or, with audio of real people, on the private data volume below `sets/<name>/` (
 - `sets.check` rejects any other index, and `sets.load` reads the clips. A set of the split `sealed` is read only
   when the caller names gate 4, the release gate (M7-D5; the evaluation of stage C reads no sealed set); every such use adds a line (set, gate, time, run) to one file on the runs
   volume, `/runs/M7-A1/used.jsonl` (`sets.USED`), whichever volume holds the set, so that no job mounts the data
-  volume to write. `native.read` reads by the same function.
+  volume to write. `native.read` reads by the same function. The leak sweep of the training data (`sets.lengths`,
+  for `scripts/user_side.py::clean`) reads a sealed set's index and the lengths of its clips (its stored spans, else
+  wav headers, never a sample) and adds a line with the gate "leak"; an audit of D5 counts the lines of gate 4.
 
 Plans (`saplex.eval.plan`, since M7-A2): `run_paper.py::evaluate --plan <file>` runs a JSON list of runs back to
 back in one container, on the engine that is served (`profile_ja_live.yaml`), which is opened once.

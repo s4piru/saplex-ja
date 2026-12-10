@@ -373,26 +373,28 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_with_a_proven_end_and_no_clip
     monkeypatch.setenv("HF_TOKEN", "token")
     cutter = user_side.cut_job
     monkeypatch.setattr(user_side, "cut_job", SimpleNamespace(starmap=lambda calls: [cutter.local(*c) for c in calls]))
-    # Three fetches of Common Voice: a build of B4 holds clip 0 of f1 (so all of cv-1), another one a recording
-    # of f2's sentence that it fetched before (so all of cv-2): only cv-3 of f3 is left.
+    # Three fetches of Common Voice: a build of B4 holds clip 0 of f1 (cv-1's other clip stays), another one a
+    # recording of f2's sentence that it fetched before under another file (timed 0.05 s longer there).
     root = tmp_path / "user-side"
     clips = {"f1": [("cv-1", "あの、雨です。"), ("cv-1", "あの、晴れです。")], "f2": [("cv-2", "あの、雪です。")]}
     clips["f3"] = [("cv-3", "あの、曇りです。")]
     for name, rows in clips.items():
         (root / name / "clips").mkdir(parents=True)
         listed = [
-            {"file": f"clips/{k:06d}.wav", "source": "common-voice", "voice": v, "text": t}
+            {"file": f"clips/{k:06d}.wav", "source": "common-voice", "voice": v, "text": t, "speech": [0.2, 2.1]}
             for k, (v, t) in enumerate(rows)
         ]
         (root / name / "clips.json").write_text(json.dumps(listed, ensure_ascii=False), encoding="utf-8")
         for row in listed:
             user_side.replay.write_wav(root / name / row["file"], wave([(0.2, 0.5), (1.5, 2.1)], 2.4))
-    held = {"20261209T054946Z": {"root": f"{root}/f1", "file": "clips/000000.wav", "source": "common-voice"}}
-    held["20261209T083652Z"] = {"root": f"{root}/old", "file": "clips/000009.wav", "source": "common-voice"}
-    held["20261209T054946Z"]["text"], held["20261209T083652Z"]["text"] = "あの、雨です。", "あの、雪です。"
-    for build, row in held.items():
+    held = {
+        "20261209T054946Z": ("cv-1", "あの、雨です。", [0.2, 2.1]),
+        "20261209T083652Z": ("cv-2", "あの、雪です。", [0, 1.95]),
+    }
+    for build, (voice, sentence, speech) in held.items():
+        uses = [{"kind": "real", "split": "dev", "voice": voice, "text": sentence, "speech": speech}]
+        uses.append({"kind": "real", "split": "train", "voice": "cv-3", "text": "あの、曇りです。", "speech": [0, 1.9]})
         (tmp_path / "runs" / "M7-B4" / build).mkdir(parents=True)
-        uses = [row | {"split": "dev", "kind": "real"}, {"split": "train", "root": "x", "file": "y"}]
         (tmp_path / "runs" / "M7-B4" / build / "uses.json").write_text(json.dumps(uses, ensure_ascii=False))
 
     def align(model, audio, texts):  # J-CHAT's words are stored: the aligner sees the clips of `fetch` alone
@@ -412,12 +414,14 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_with_a_proven_end_and_no_clip
     made = json.loads((root / "new" / "clips.json").read_text(encoding="utf-8"))
     assert [(row["source"], row["voice"], row["text"], row["proof"]) for row in made] == [
         ("jchat", user_side.rules.talker("c1", "A"), "えっと駅まで行きました", "quiet"),  # A of the dialogue c1
+        ("common-voice", "cv-1", "あの、晴れです。", "clip"),
         ("common-voice", "cv-3", "あの、曇りです。", "clip"),
     ]
     assert made[0]["place"] == "filler" and result["counts"]["jchat, not one speaker"] == 1
+    assert result["counts"]["common-voice, held by M7-B4"] == 2
     assert result["jchat"] == {"voices": {1: 1}, "dialogues": {1: 1}, "shows": 1, "largest show shares": [1.0]}
     assert result["manifest check"] == {"short silences": 0, "passed": 0.0, "used": True}
-    assert result["counts"]["manifest check, quiet ends"] == 2 and result["proofs"] == {"quiet": 1, "clip": 1}
+    assert result["counts"]["manifest check, quiet ends"] == 2 and result["proofs"] == {"quiet": 1, "clip": 2}
     monkeypatch.setattr(user_side, "EPISODE_MOST", 0)  # no turn of a dialogue of the corpus: the cap drops it
     result = user_side.natural_job.local("capped", 1e12, "train", ["f3"], 0, 60)
     made = json.loads((root / "capped" / "clips.json").read_text(encoding="utf-8"))
