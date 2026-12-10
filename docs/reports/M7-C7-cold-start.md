@@ -1,60 +1,62 @@
 # M7-C7 The worker's cold start
 
-Step 1 of 4: the phases as they are (measured on 2026-12-10). Nothing is changed yet; the steps after it add their
-columns. Nothing deployed: `scripts/measure_start.py` starts the worker of a closed deployment in a temporary app.
+Steps 1 and 2 of 4 (2026-12-10), nothing deployed. `scripts/measure_start.py` starts the closed worker twice on a
+new H200 container: first read of the files on that host / read again. Seconds since the process began
+(`paper_worker.phases`); head pack `M7-D3/20261210T010654Z` (provisional). Runs `M7-C7/20261210T045227Z`, `…050926Z`,
+`…050313Z`, `…051920Z` (before), apps `ap-S0BvssHL6NOinK5SuUTBAC`, `ap-7lVddPlB9lGokWTGlYV4zG` (cache), runs
+`…070150Z`, `…070718Z` (mouth ready first); the first of each pair with the head.
 
-## Phases before any change
-
-Four new containers (H200, 8 cores, 128 GiB, us-west at AWS), two with the head pack `M7-D3/20261210T010654Z`
-(provisional) and two with the mouth alone; each started the worker twice: the first start reads its files for
-the first time on that host, the second reads them again. Seconds, as the worker says them
-(`paper_worker.phases`); the mouth's phases are those of all eight starts, the head's of the four with the head.
-Runs `M7-C7/20261210T045227Z` and `…050926Z` (head), `…050313Z` and `…051920Z` (mouth alone).
-
-| Phase | First read on a host | Read again on that host | Of it compiling; capturing CUDA graphs |
+| Phase | Before | With the cache | Mouth ready first |
 |---|---|---|---|
-| Call to the start of the container; to the job; the process until `main` and from `open` to listening | 3.8 to 4.8; 1.4 to 2.2; 0.5 to 1.0 | same | |
-| The authors' loader hashes the 7 files of the profile (MD5) | 8.1 to 8.7 | 5.1 to 6.2 | |
-| Thinker from the volume into host memory (70.5 GB) | 36.1 to 45.7 | 20.1 to 20.6 | |
-| Thinker to the device, with the LoRA and the dense experts | 12.9 to 13.7 | 11.1 to 13.2 | |
-| Talker built on the device (reads Moshi and the shard of Qwen) | 7.8 to 9.8 | 4.6 to 5.3 | |
-| Ear and codec on the device | 0.8 to 1.0 | 0.7 to 0.9 | |
-| Mouth: first prefill of the persona | 1.0 to 1.1 | 0.9 to 1.0 | |
-| Mouth: the step compiled and warm (20 steps) | 67.3 to 73.4 | 67.4 to 72.4 | 62.9 to 67.3; 0.9 to 1.6 |
-| Mouth: second prefill (the warm steps purged) | 0.7 | 0.7 | |
-| Talker warm (moshi captures its own graphs here) | 6.2 to 7.1 | 5.9 to 7.1 | 2.4 to 2.7; 0 |
-| Codec warm (two frames through both Mimi, their graphs) | 8.4 to 10.5 | 7.9 to 10.6 | 2.5 to 2.7; 0 |
-| First conversation: its start and first step; its other 24 steps | 1.5 to 1.6; 1.2 to 1.3 | same | |
-| **Mouth alone, `open`** | **152.8 and 170.5** | **127.6 and 134.2** | 67.9 to 72.6; 0.9 to 1.2 |
-| Head: persona read, its step compiled and warm | 49.5 to 53.9 | 50.0 to 53.4 | 47.8 to 51.8; 0.8 to 1.4 |
-| Head: the positions of text merged, compiled and warm | 52.7 to 55.9 | 52.4 to 53.5 | 51.0 to 54.3; 0.9 to 1.1 |
-| Head: 50 turns of noise that set the costs of its slices | 32.3 to 34.1 | 31.9 to 33.4 | |
-| Head pack read, swapped in, checked, swapped back | 0.9 to 1.0 | 0.5 to 0.8 | |
-| **With the head, `open`** | **294.1 and 318.3** | **269.5 and 280.8** | 167.4 to 178.8; 3.1 to 4.0 |
+| The cache's file (39 MB) with the imports; the profile hashed (MD5) | none; 8.1 to 8.7 / 5.1 to 6.2 with the imports | 4.5 to 7.7; 1.1 to 1.6 | 4.2 to 7.0; 1.1 to 1.9 |
+| Thinker into host memory (70.5 GB); onto the device | 36 to 46 / 20 to 21; 11 to 14 | 41 to 44 / 19 to 21; 11 to 12 | 36 to 43 / 21; 12 to 13 |
+| Talker, ear and codec onto the device | 8.6 to 10.8 / 5.3 to 6.2 | 9.1 to 9.5 / 5.1 to 5.3 | 9.0 to 9.6 / 5.4 to 6.1 |
+| Mouth: its step compiled and warm | 67.3 to 73.4 | 15.4 to 16.3 / 14.8 to 15.0 | 16.0 to 16.2 / 15.3 |
+| Talker warm; codec warm | 6.2 to 7.1; 7.9 to 10.6 | 2.8 to 2.9; 2.7 to 3.5 | 2.9 to 3.1; 3.1 to 3.5 |
+| Prefills and the first conversation (decision 0020) | 4.4 to 4.7 | 4.3 to 4.6 | 4.2 to 4.4 |
+| **Mouth alone: ready** | **153 to 171 / 128 to 134** | **99.6 / 68.9** | **93.1 / 70.4** |
+| Head: persona read, its step compiled and warm | 49.5 to 53.9 | 9.1 / 8.5 | 9.7 / 9.0 |
+| Head: the positions of text merged, compiled and warm | 52.4 to 55.9 | 8.5 / 8.5 | 9.8 / 9.3 |
+| Head pack read, swapped in, checked, swapped back | 0.5 to 1.0 | 2.3 / 0.5 | 0.8 / 0.6 |
+| **With the head: ready** | **294 to 318 / 270 to 281** | **146.6 / 113.2** | **120.5 / 89.0** |
+| Head: 150 turns of noise (100 lengths untimed, 50 timed) | 32 to 34, before ready | 29.2 / 29.1, before ready | 34.5 / 31.6, behind ready |
+| **With the head: the head built** | = ready | = ready | **155.0 / 120.6** |
 
-Peaks, the same in all eight starts: 106,839 to 106,841 MiB on the device (the head adds none during the start),
-119.7 to 120.2 GiB of host memory in use, 55.1 to 55.5 GiB of it anonymous.
+Plus 6 to 8 s of container and job. Peaks with the cache: 104.3 GiB on the device (106.8 before), 119.7 GiB of
+host memory. Compiling left: 14 s of the mouth, 30 s with the head (Dynamo's tracing, which torch 2.8 does not cache).
 
 ## What the measure says
 
-- **Compilation is the largest part**: 68 to 73 s of the mouth alone (43 to 45% of a first start, 53% on a host
-  that has the files) and 167 to 179 s with the head (56 to 62%). Each of the three compiled steps of the thinker costs 48
-  to 67 s. Capturing the CUDA graphs is 1 to 4 s. The worker compiles into a new folder at every start
-  (`upstream.environment`); in M0-10 a second process with the folder of the first compiled nothing.
-- **The head adds 135 to 145 s**: 99 to 106 s are two compilations, 32 to 34 s the turns of noise, 4 to 5 s the
-  rest. Its persona, its merged weights and its pack are about 2 s together: building those offline saves nothing.
-- **Three phases depend on the host's file cache**: the hashing, the thinker into host memory and the talker's
-  files, 53 to 64 s on a new host and 30 to 32 s on one that read them before: a first start is 25 to 38 s longer.
-  The cache is the host's, below the container: the container's own page cache held 0.1 to 4.1 GiB before the
-  second start. With the cache the thinker still takes 20 s into host memory and 11 to 13 s to the device.
-- Container, image and imports are 6 to 8 s. The conversation that `open` runs first (decision 0020) is 3 s.
+- Step 1: compiling was the largest part; a new host reads the files 25 to 38 s slower than a warm one.
+- **The compiler's cache** (`engines/compiled.py`, built offline by `scripts/precompile.py`, one file per key of
+  code, environment, GPU and profile) takes 53 to 71 s off the mouth alone, 147 to 171 s off the start with the head.
+  **Mouth ready first**: 26 / 24 s sooner again. The turns of noise run behind ready, one turn a piece (151 pieces,
+  the longest 0.47 s), each only while no conversation runs: a conversation waits for one piece at most.
+- **Identical outputs** (`scripts/precompile.py`, run `…064721Z`, `same: true`): a start that loads the cache and
+  holds a conversation in the window (head chosen, run off: step p99 57.4 ms, longest 73.8) leaves the tokens,
+  codes, scripts and head's answer of the start that compiled and built the head in `open`; its three other
+  conversations equal run `…054519Z` (the code before step 2) to the token; step p99 55.3 to 56.8 ms (53.6 to 56.7).
+- **The window** (ready until the head is built): **34.5 s on a new host, 31.6 s on a warm one**, plus every
+  conversation held in it, which the build waits for. It reads no files.
+
+## The first visitor of a cold worker
+
+- **Gains**: with the head the worker is ready at 120.5 s on a new host (294 to 318 before, 146.6 with the cache
+  alone) and 89.0 s on a warm one (270 to 281; 113.2). The mouth alone, with nothing to build behind: 93.1 / 70.4.
+- **Loses**: the head for that conversation. Connecting 1 to 4 s after ready (the page asks every 2 s), it runs
+  with the head off; `ready` and admission's answers say `building`, and the page shows the switch off and disabled
+  with the owner's line. The head comes after it; with a queue the build moves only in the gaps between sessions.
 
 ## Not adopted
 
-Nothing yet.
+- **Fewer turns of noise.** They set the budgets of the head's slices; the first 10, 20 or 40% of them give other
+  ones (`read` 20.4, 22.3, 35.4 ms against 25.0 with all; `mel` 8.2 to 9.8 against 10.7), so scripts could reach the
+  mouth at other frames: not identical. Behind ready now, fewer would only shorten the window.
 
 ## Cost
 
-| Step | Containers | List price | Billed (`task` = M7-C7) |
+| Step | Jobs | List price | Billed (`task` = M7-C7) |
 |---|---|---|---|
-| 1 | 4 (8 starts) | $3.15 | $3.12 |
+| 1 | 4 containers, 8 starts | $3.15 | $3.12 |
+| 2 | 2 cache builds ($1.11, $1.26), 4 containers of starts ($0.30 to $0.50) | $3.95 | $4.16 |
+| Task so far | | $7.10 | $7.28 |

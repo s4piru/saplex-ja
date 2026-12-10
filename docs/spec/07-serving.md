@@ -359,8 +359,8 @@ scripts its step p99 stays under 61 ms, and the rare steps of 80 ms or more are 
 script's first token is fed 0.7 to 0.8 s behind the turn and CONFIRMED 0.12 s a token behind that (3.2 s at the
 median, 20 tokens) on the fastest of three containers, up to 18% later on the others (about 0.14 s a token, a
 median near 3.8 s): a frame holds two tokens of the head or one position (16 ms), not both. The table of the
-report is of the code of M7-B10 (0.136 s a token on its container). The head adds 2 GB
-and 130 to 175 s to `open`. On a slower container (the mouth's step at 54 ms) a position is at the edge of what
+report is of the code of M7-B10 (0.136 s a token on its container). The head adds 2 GB; with the compiler's cache
+about 20 s before the worker listens and 32 to 35 s of turns of noise behind it (`docs/reports/M7-C7-cold-start.md`). On a slower container (the mouth's step at 54 ms) a position is at the edge of what
 a frame leaves, and the head may feed nothing.
 
 ### The head's switch
@@ -932,7 +932,7 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   process says every phase of its cold start in a line of the log as it ends (`paper_worker.phases`, the phases
   are `paper_worker.POINTS`): `cold start: <phase> at <seconds since the process began> s`, then how many of these
   seconds `torch.compile` has compiled and how many it has captured CUDA graphs so far. The last line is `the
-  engine is open`. `scripts/measure_start.py` starts the worker on its host and stores these lines by start
+  engine is open`, or with a head `the head is built`, behind it ("The head's switch"). `scripts/measure_start.py` starts the worker on its host and stores these lines by start
   (`docs/reports/M7-C7-cold-start.md`).
 - **The compiler's cache of the paper engine** (`saplex.serve.engines.compiled`). What `torch.compile` makes of
   the engine's steps is built offline: `scripts/precompile.py` starts the engine twice in one container of the
@@ -980,8 +980,8 @@ exit, lost termination notice, failed connection (still billed), ticket reuse, r
 
 **Operating mode: on demand**, for the baseline demo of M1b and for the paper engine of M6
 (`docs/decisions/0021-operating-mode.md`). The GPU starts for the lease that holds the slot and stops 180 s after
-the last session. The first visitor after a stop waits for the cold start (2.7 to 3.5 minutes on the H200; about 2
-minutes are assumed for the baseline), and visitors who follow within the idle time find the engine warm. Opening
+the last session. The first visitor after a stop waits for the cold start (1.3 to 2.1 minutes on the H200 with the
+compiler's cache, the head built half a minute later; about 2 minutes are assumed for the baseline), and visitors who follow within the idle time find the engine warm. Opening
 hours are a switch of admission (`is_open`): they say when a session may be reserved and keep no container
 running. Every GPU second then belongs to a lease, so the caps of the ledger bound the spend. Keeping a container
 warm for announced hours is not built: its time would be in no lease, and two such hours of an H200 are $12.78,
