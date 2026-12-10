@@ -139,7 +139,9 @@ frames gives none, and none that `configs/data/left_out.json` names is read (`us
    counter, 七時 for 七人), however short.
 2. `speak` (L4): the agent's voice says the readings and four holding answers; the clips pass the gates of every
    reply and are timed by the aligner.
-3. `build` (L4): `head.compose` lays out each record and `with_scripts` checks it. The mouth's SE in a turn that
+3. `build` (L4): `head.compose` lays out each record and `with_scripts` checks it; a plan whose user's turns of
+   the rule differ from those that `write` counted (a frame at the loudness threshold) is left out (`turns
+   differ`). The mouth's SE in a turn that
    is not `early` stands `se_offset` frames behind the user's last loud frame (1 at least), drawn as the composed
    dialogues draw theirs (`timeline.se_offset`, the table of `configs/data/timeline.toml`) from a seed of the
    record and the exchange, for every pool: the SE of a source is not kept. Where the mouth delegates changes no

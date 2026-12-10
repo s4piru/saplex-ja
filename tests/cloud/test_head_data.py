@@ -570,6 +570,13 @@ def test_build_lets_the_mouth_answer_by_itself_where_the_labels_say_so(tmp_path,
     assert not replay(one["label"], one["fed"], SPEC)
 
 
+def test_build_leaves_out_a_plan_whose_turns_of_the_rule_it_hears_otherwise(tmp_path, source):
+    planned = plans(tmp_path, source[0], ["self", "read"])
+    planned[0] |= {"scripts": [[1, 2], [1, 2], [3]], "turns": [2, 1]}  # `write` heard the first clip as two turns
+    made, counts = built(tmp_path, source, [], planned=planned)
+    assert made == [] and counts == {"turns differ": 1}  # else the mouth reads [3] behind the script [1, 2]
+
+
 def test_build_ends_a_record_before_a_reading_without_a_clip(tmp_path, source):
     (one,), counts = built(tmp_path, source, ["self", "read"], passes=False)
     assert counts == {"kept": 1, "turn self": 1}
