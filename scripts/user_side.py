@@ -26,8 +26,8 @@ does (its jobs, included here; a reply whose clip fails its gates is not made ag
 `<run id>` holds the single turns (stages 1b, 2, 3a), `<run id>-3b` dialogues of one speaker each, out of the
 same exchanges (`--times` cuts of every speaker's exchanges). No audio of a recorded clip leaves the data volume
 but inside the records, on the volume of the runs. `--again <run>`, with `SAPLEX_SOURCE=<its task>` and the
-options of that run, composes the dialogues of that run again with the table as it is now (the response delay of
-M7-C1's second arm): no reply is made, heard or timed again, and the records go to the folder of a new run.
+options of that run, composes its single turns and dialogues again with the table as it is now (the response delay
+of M7-C1's second arm): no reply is made, heard or timed again, and the records go to the folders of a new run.
 
 `mix` prints the folders for `--data` of `scripts/train_thinker.py::train` at the shares of
 `configs/data/user_side.toml` (`saplex.datagen.user_side.mix`).
@@ -341,7 +341,7 @@ def real_job(
     source: str = "",
 ) -> dict:
     """The records of `real` (see the top of the file); with `source`, the task of a run whose replies are
-    composed again (`real --again`), the dialogues alone, from the replies in that task's folder."""
+    composed again (`real --again`) from the replies in that task's folder."""
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / f"attempt-real-{attempt}", runs.commit)
@@ -368,7 +368,7 @@ def real_job(
     with stream() as step:
         test = encode.encode(step, *encode.tone())
     gen, results = {"audio": f"{TASK}/{run_id}", "moshi": "0.2.13", "clips": said["clips"]}, {}
-    sets = {} if source else {"": ([[number] for number in usable], SINGLE)}
+    sets = {"": ([[number] for number in usable], SINGLE)}
     sets["-3b"] = (rules.dialogues(by_voice, seed, builds.SIZES, times), DIALOGUE)
     for suffix, (groups, stage) in sets.items():
         folder, done = Path(f"{builds.RECORDS}/{run_id}{suffix}"), []

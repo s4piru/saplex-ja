@@ -1,0 +1,8 @@
+[
+ {"mode": "E1", "how": {"nudge": 0}, "count": 100},
+ {"set": "e11-dev-voices", "how": {"nudge": 0}, "count": 40},
+ {"mode": "E1", "how": {"nudge": 0, "silence_temperature": 0.8}, "count": 100},
+ {"set": "e11-dev-voices", "how": {"nudge": 0, "silence_temperature": 0.8}, "count": 40},
+ {"mode": "E1", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 100},
+ {"set": "e11-dev-voices", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40}
+]
