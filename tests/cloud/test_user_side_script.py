@@ -107,7 +107,7 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     assert [who["id"] for who in spoke] == ["a000"] and planned == cells  # the agent alone speaks: the users are clips
     assert sorted(clip["file"] for clip in jobs[2].asked[1][3]) == sorted(passing)
     options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, *how) = jobs[3].asked
-    assert (options["gpu"], run, voice, times, seed, how) == ("L4", "run1", "a000", 2, 0, ["", "", ["3b"], 0, 3])
+    assert (options["gpu"], run, voice, times, seed, how) == ("L4", "run1", "a000", 2, 0, ["", "", ["3b"], 0, 3, ""])
     # how[-1]: dialogues of 3 to 6 exchanges, but of a run of `floor` (`--fewest 2`)
     assert link == {"clips": "20261209T000000Z", "first": 0} and lines == rows
     assert set(by_row) == {row["id"] for row in replies} - {"0001-03"}
@@ -120,8 +120,11 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     monkeypatch.setattr(user_side.bake, "left", lambda run, name: aligned)  # a run that was aligned before
     for job in jobs:
         job.asked.clear()
-    user_side.real.info.raw_f(scripts=str(scripts), run="run1")
+    user_side.real.info.raw_f(scripts=str(scripts), run="run1", only="dialogues")
     assert jobs[0].asked[1][0] == jobs[1].asked[1][0] == jobs[3].asked[1][0] == "run1" and jobs[2].asked == []
+    assert jobs[3].asked[1][-1] == "dialogues"  # that set alone
+    with pytest.raises(SystemExit, match="singles or dialogues"):
+        user_side.real.info.raw_f(scripts=str(scripts), run="run1", only="both")
     # Composed again from the replies of a finished run of another task: nothing is made, heard or timed again.
     stored = {"synthesis": said, "recognition": {"rows": found, "seconds": {"job": 20.0}}, "alignment": aligned}
     monkeypatch.setattr(user_side.bake, "stored", lambda run, name: stored[name] if run == "old" else None)
@@ -131,7 +134,7 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
         job.asked.clear()
     user_side.real.info.raw_f(scripts=str(scripts), times=2, again="old", stage="4a,4b", draw=1)
     assert jobs[0].asked == jobs[1].asked == jobs[2].asked == []
-    _, (run, *_, by_row, words, spans, times, seed, source, again, stage, draw, fewest) = jobs[3].asked
+    _, (run, *_, by_row, words, spans, times, seed, source, again, stage, draw, fewest, _) = jobs[3].asked
     assert (run, times, seed, source, again, stage, draw) == ("run2", 2, 0, "M7-A3", "old", ["4a", "4b"], 1)
     assert fewest == 3
     assert by_row["0000-01"]["file"] == "old/line/a000/0000-01.wav" in words and set(spans) == {
@@ -248,9 +251,10 @@ class Within:
         return False
 
 
-def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_names_where_the_replies_are(
-    tmp_path, monkeypatch
-):
+def real_world(tmp_path, monkeypatch):
+    """A fetch of 9 clips of 3 voices, the set `old-3b` of `real` with its copy by `clean`, and `real_job` with
+    nothing heavy: what `rules.dialogues` was asked and `builds.real` given, the folders of the parts written, the
+    folders, the part writer and the arguments of a job of `real --again` of M7-A3 but the run."""
     root, records = tmp_path / "user-side", tmp_path / "user-side" / "records"
     (root / "fetch").mkdir(parents=True)
     stored = [{"voice": f"v{n // 3}", "file": f"clips/{n:06d}.wav", "source": "common-voice"} for n in range(9)]
@@ -259,9 +263,10 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     for name, rows in (("old-3b", manifest), ("old-3b-train", [manifest[0], manifest[2]])):  # clean left out v1
         (records / name).mkdir(parents=True)
         (records / name / "records.json").write_text(json.dumps({"manifest": rows}), encoding="utf-8")
-    asked, made = [], {}
+    asked, made, folders = [], {}, []
 
     def part(shard, done, make, test):
+        folders.append(shard.parent.parent.name)
         shard.parent.mkdir(parents=True, exist_ok=True)
         numbers = {}
         list(make(numbers))
@@ -298,6 +303,24 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     monkeypatch.setattr(user_side, "TASK", "M7-C1")
     rows = [{"id": f"{n:04d}-{k:02d}", "role": role} for n in range(9) for k, role in ((0, "user"), (1, "agent"))]
     given = ({"clips": "fetch", "first": 0}, rows, "a", {f"{n:04d}-01": {} for n in range(9)}, {}, {}, 1, 0, "M7-A3")
+    return SimpleNamespace(
+        asked=asked, made=made, sizes=sizes, folders=folders, root=root, records=records, part=part, given=given
+    )
+
+
+def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_names_where_the_replies_are(
+    tmp_path, monkeypatch
+):
+    world = real_world(tmp_path, monkeypatch)
+    asked, made, sizes, root, records, part, given = (
+        world.asked,
+        world.made,
+        world.sizes,
+        world.root,
+        world.records,
+        world.part,
+        world.given,
+    )
     with pytest.raises(OSError):  # without the source set, what it kept out is not known: nothing is made
         user_side.real_job.local("new", "1", 0.0, *given, "gone")
     user_side.real_job.local("new", "1", 0.0, *given, "old")
@@ -332,6 +355,42 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     monkeypatch.setattr(user_side.builds, "part", saved)
     user_side.real_job.local("new", "4", 0.0, *given, "old", ["4a", "4b"], 1)
     assert json.loads((records / "new-4a" / "records.json").read_text(encoding="utf-8"))["asides"] == 0
+
+
+def test_real_with_only_composes_that_set_alone_and_again_leaves_out_what_its_finished_sets_keep_out(
+    tmp_path, monkeypatch
+):
+    world = real_world(tmp_path, monkeypatch)
+    records, folders, made, (*given, task) = world.records, world.folders, world.made, world.given
+    user_side.real_job.local("new", "1", 0.0, *given, "", "", ("3b",), 0, 3, "dialogues")
+    assert set(folders) == {"new-3b"} and not (records / "new").exists()
+    folders.clear()
+    user_side.real_job.local("pre", "1", 0.0, *given, "", "", ("3b",), 0, 3, "singles")
+    assert set(folders) == {"pre"} and not (records / "pre-3b").exists()
+    # `clean` left clip 8 (v2) out of the copy of the singles `pre`: composed again, v2 stays out of them too,
+    # and a run without dialogues is composed again
+    rows = [[f"d1b-{n:06d}", "train", f"v{n // 3}"] for n in range(9)]
+    for name, kept in (("pre", rows), ("pre-train", rows[:8])):
+        (records / name).mkdir(exist_ok=True)
+        (records / name / "records.json").write_text(json.dumps({"manifest": kept}), encoding="utf-8")
+    user_side.real_job.local("re", "1", 0.0, *given, task, "pre", ("3b",), 0, 3, "singles")
+    assert made["groups"] == [[f"{n:04d}"] for n in range(6)]
+    # with dialogues of 4a too, of whose copy `clean` left v0 out: what both sets keep out stays out
+    rows = [[f"d4a-{n:06d}", "train", f"v{n}"] for n in range(3)]
+    for name, kept in (("pre-4a", rows), ("pre-4a-train", rows[1:])):
+        (records / name).mkdir()
+        (records / name / "records.json").write_text(json.dumps({"manifest": kept}), encoding="utf-8")
+    assert user_side.builds.kept_apart("pre") == {"v0", "v2"}
+    user_side.real_job.local("re2", "1", 0.0, *given, task, "pre", ("3b",), 0, 3, "singles")
+    assert made["groups"] == [[f"{n:04d}"] for n in range(3, 6)]
+    # a set of no group still has its records.json, so that `--again` knows what it kept out
+    monkeypatch.setattr(user_side.rules, "dialogues", lambda by_voice, seed, size, times: [])
+    user_side.real_job.local("none", "1", 0.0, *given, "", "", ("3b",), 0, 3, "dialogues")
+    found = json.loads((records / "none-3b" / "records.json").read_text(encoding="utf-8"))
+    assert (found["manifest"], found["groups"], found["owners"]) == ([], 0, [0, 0])
+    assert user_side.builds.kept_apart("none") == set()
+    with pytest.raises(FileNotFoundError):  # neither set finished: what it kept out is not known
+        user_side.builds.kept_apart("gone")
 
 
 def jchat_part(tmp_path, monkeypatch):

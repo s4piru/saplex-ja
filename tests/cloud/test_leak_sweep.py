@@ -139,6 +139,8 @@ def built(tmp_path, monkeypatch):
         (records / name / "records.json").write_text(json.dumps(made), encoding="utf-8")
         (records / name / "shards" / "000000.tar").touch()
     (records / "r2").mkdir()  # no records.json yet
+    (records / "r3-3b").mkdir()  # a set of no record (`real --only`): its records.json and no shard
+    (records / "r3-3b" / "records.json").write_text(json.dumps({"manifest": [], "frames": []}), encoding="utf-8")
     (runs / "M7-C1" / "rep1").mkdir(parents=True)
     (runs / "M7-C1" / "rep1" / "said.json").write_text(json.dumps({"clips": "f1", "first": 1}), encoding="utf-8")
     (runs / "M7-A3" / "x" / "0").mkdir(parents=True)

@@ -170,6 +170,28 @@ def test_compose_speaks_over_about_prob_of_the_answers_never_before_a_short_turn
     )  # without `barge` nothing is drawn
 
 
+def test_a_recorded_pause_of_a_turn_that_speaks_over_an_answer_holds_only_frames_where_the_agent_is_silent():
+    held = 0
+    for seed in range(40):
+        plain = long(dialogue(4))
+        if seed % 2:  # a barge-in that the text planned, on the first answer
+            plain[1] = dataclasses.replace(dialogue(1)[1], heard=2)
+        turns = [dataclasses.replace(turn, natural=(0.3, 1.0)) if turn.role == "user" else turn for turn in plain]
+        line, before = (
+            compose(said, np.random.default_rng(seed), CFG, SPEC, "stage4a", None, True) for said in (turns, plain)
+        )
+        for k, event in enumerate(line.events):
+            if event["type"] == "barge_in":  # the pause begins once the agent is silent again
+                assert all(first >= event["cut_f"] + 2 for first, _ in line.events[k + 1]["pause"])
+                held += bool(line.events[k + 1]["pause"])
+            for first, last in event.get("pause", []):
+                assert line.label[first:last] == [SPEC.pad] * (last - first)
+        assert [{k: v for k, v in event.items() if k != "pause"} for event in line.events] == [
+            {k: v for k, v in event.items() if k != "pause"} for event in before.events
+        ] and line.label == before.label  # the same draws: only the pauses are new
+    assert held > 10  # the part of a pause behind the agent's SS is kept
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_the_halves_of_a_pair_have_the_opening_in_one_place_and_only_one_yields(seed):
     quiet = CFG | {"room_tone_dbfs": {"stage4a": [-120.0, -120.0]}, "barge_in": RULES | {"prob": 1.0}}
