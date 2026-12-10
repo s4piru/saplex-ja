@@ -373,7 +373,21 @@ persona.
   rule, C2's 3b-4b use it; a mixed result goes to a Fable helper. The data builders are audited against every
   other requirement of spec 03 (each present with its measured share, or missing:
   `docs/reports/M7-spec03-audit.md`); nothing else is fixed before the owner is told.
-- **Money**: ceiling $180 (decision 0128; the owner's $150 of 2026-12-10, was $100, then $130): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
+- **A second arm, the response delay** (the owner, 2026-12-10, on the first numbers of (a): the SE logit peaks
+  about 0.24 s behind a true turn end and falls by 0.8 s). The cause is the training data, not the ear: in the
+  composed dialogues (`configs/data/timeline.toml`) SE comes 0-6 frames behind a clear ending and 3-12 behind a
+  trailing one while silences inside a turn are labelled hold, so a silence of more than about 0.5 s with no SE
+  almost always means the user is still talking; greedy misses the short window and the nudge patches it, also in
+  real pauses. Step 2 gets a second arm on the same data build: the same pause turns plus a wider response delay
+  in the composed dialogues (starting values, to adjust with reasons: clear [1, 4, 12] frames, trailing
+  [3, 8, 18]; the median low enough that the reply latency p50 stays at or below 1.0 s), so that the length of a
+  silence alone no longer separates a turn end from a pause. A data change, not a decoding rule. Reported: the
+  delay distribution used and, for both arms, the SE-PAD logit gap by time behind true turn ends and inside
+  pauses. Evaluated like the first arm (no nudge; greedy, 0.8, 1.0; greedy skipped for this arm if the bill is
+  tight). The arms are chosen between with the adoption rule; a mixed result goes to a Fable helper. If the wider
+  delay is adopted, C2 uses it for every composed dialogue of 3b, 4a and 4b, and D2's head data places the mouth's
+  SE by the same rule.
+- **Money**: ceiling $220 (the owner, 2026-12-10: $180 approved, $220 with the second arm; ask before passing it): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
 - **D2's Stage II**: a proposal in the C1 report, no run. No 720 s sequences (none of ours is that long; 3b would
