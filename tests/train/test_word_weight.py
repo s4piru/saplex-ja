@@ -5,6 +5,8 @@ to the bit."""
 
 import copy
 import functools
+import platform
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,7 +14,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 from test_duplex_loss import state_of  # noqa: E402
-from test_thinker_train import PAD, SPEC, Tok, model, script  # noqa: E402, F401
+from test_thinker_train import PAD, SETTINGS, SPEC, Tok, model, script, turn  # noqa: E402, F401
 from torch.nn.functional import cross_entropy, log_softmax  # noqa: E402
 
 from saplex.datagen import basis  # noqa: E402
@@ -200,7 +202,8 @@ def test_a_record_without_a_weight_trains_to_the_bit_as_before(script, monkeypat
     for seed, before in enumerate(BEFORE[path]):
         value, grads, window = updated(script, path, seed)
         assert all(batch["scale"].dtype == np.float32 and (batch["scale"] == 1).all() for batch in window)
-        assert value == pytest.approx(before, rel=1e-5)  # main's number: another CPU sums in another order
+        # Main's number, to the bit on the arm64 it was taken on; another CPU sums in another order.
+        assert value == before if platform.machine() == "arm64" else value == pytest.approx(before, rel=1e-5)
         with monkeypatch.context() as old:  # main's loss on this CPU, to the bit
             old.setattr(duplex_loss, "loss_terms", terms_before)
             old.setattr(duplex_loss, "window", window_before)
@@ -244,8 +247,39 @@ def test_a_window_of_turns_weighted_down_and_plain_records_has_the_loss_by_hand(
     assert value == pytest.approx(sum(ce) / sum(weights) + 0.4 * kl / words, rel=1e-5)
 
 
+def test_the_head_lora_weighs_a_word_piece_as_the_other_stages_do():
+    torch.manual_seed(0)
+    h, head, w = torch.randn(1, 6, 8), torch.nn.Linear(8, 20), torch.tensor(WEIGHTS)
+    label, cls = torch.randint(20, (1, 6)), torch.tensor([[0, 1, 2, 2, 5, 4]])  # PAD, two word pieces, SE, SS
+    calm = torch.tensor([[False, True, True, False, False, False]])  # the first two targets
+    ref_logp = log_softmax(torch.randn(2, 20), -1)
+    scale = torch.ones(1, 6)
+    scale[0, 3] = 0.5  # the second word piece, of a turn weighted down
+    with torch.no_grad():
+        ce, weights, kl, count = duplex_loss.calm_terms(h, label, cls, calm, head, ref_logp, w, [], scale)
+        _, _, plain, _ = duplex_loss.calm_terms(h, label, cls, calm, head, ref_logp, w, [], torch.ones(1, 6))
+        at = cls > 0
+        rated = w[cls[at]] * scale[at]
+        nll = cross_entropy(head(h[at]), label[at], reduction="none")
+    assert float(weights) == pytest.approx(float(w[cls[at]].sum()) - 0.5, rel=1e-6)
+    assert float(ce) == pytest.approx(float((rated * nll).sum()), rel=1e-6)
+    assert count == 2 and float(kl) == float(plain)  # the KL is not weighted
+
+
 def test_a_run_with_basis_counts_the_word_pieces_that_weigh_less(script):  # noqa: F811
     found = script.weighed([conversation(0), conversation(1), conversation(2, False)])
     pieces = 2 + 20 + 2 + 16 + 2 + 12
     assert found == {"pieces": pieces, "below": 36, "mean": pytest.approx((pieces - 20 * 0.6 - 16 * 0.5) / pieces)}
     assert script.weighed([]) == {"pieces": 0, "below": 0, "mean": None}
+
+
+def test_a_run_with_basis_started_without_the_weights_is_not_resumed_with_them(script, tmp_path):  # noqa: F811
+    records, late = [turn(index) for index in range(8)], time.time() + 600
+    made = script.staged("2", records, None, Tok(), "persona")
+    settings = SETTINGS | {"steps": 2, "pools": [[0, 4, 500], [4, 4, 500]]}
+    weighed = {"weighed": script.weighed([conversation(0)])}
+    script.run(tmp_path / "before", model(), "2", settings, made, 0, 0, late, print)  # started before the weights
+    with pytest.raises(ValueError, match="is of the run"):
+        script.run(tmp_path / "before", model(), "2", settings | weighed, made, 0, 0, late, print)
+    script.run(tmp_path / "after", model(), "2", settings | weighed, made, 0, 0, late, print)
+    assert script.run(tmp_path / "after", model(), "2", settings | weighed, made, 0, 0, late, print)["reached"] == 2

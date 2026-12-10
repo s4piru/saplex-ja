@@ -414,7 +414,8 @@ over its settings; without it nothing of the table reaches the job, and a stage 
   second compositions, which carry the barge-ins, and from 3b on no stage names a composition twice (decision
   0136). The real conversations of M7-A9 are read only with `--basis`: they are a pool of their own with the share
   `basis` of what is drawn (`thinker_train.pools`); `weighed` in `result.json` counts their word pieces, those that
-  weigh below 1, and gives their mean weight.
+  weigh below 1, and gives their mean weight. `weighed` is part of the manifest: a `--basis` run started without
+  the weights, or with others, is not resumed with them (a run without `--basis` keeps its manifest).
 - **A short run.** `--fraction f` runs `f` of the updates of the stage and writes a checkpoint, with a pack
   `model-<step>.pt`, every `250 f` updates; the warm-up (3%) and the cosine are shares of the run and need nothing.
 - **Losses of work.** The longest micro-batch of every kind (the records, by their frames with the long gaps of

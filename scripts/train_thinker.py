@@ -949,6 +949,7 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit, watc
     count = min(overfit or len(lines), len(lines))
     pooled = f"\n{settings['pools']}" if settings.get("pools") else ""  # a run with other shares is another run
     pooled += f"\nstreams {settings['streams']}" if settings.get("streams") else ""  # and one with other streams
+    pooled += f"\nweighed {settings['weighed']}" if settings.get("weighed") else ""  # or other word-loss weights
     manifest = hashlib.sha256(("\n".join(lines[:count]) + pooled).encode()).hexdigest()
     asked = (count, example, japanese.PAD, seed, manifest, deadline, spared(update, out, stage != "1b"), snapshot)
     reached = None if watch and watch() else thinker_train.run(out, model, stage, settings, *asked, *aside)
