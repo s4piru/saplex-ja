@@ -226,6 +226,7 @@ def test_the_settings_of_the_stages_are_those_of_the_spec():
         "4a": (2048, 0.4, read["3b"]["weights"]),
         "4b": (2560, 0.4, read["3b"]["weights"]),
     }
+    assert {s: read[s]["held"] for s in ("3b", "4a", "4b")} == dict.fromkeys(("3b", "4a", "4b"), 0.3)  # as any PAD
     # The head LoRA: the cuts of 4b, the KL as heavy as the cross-entropy, a weight for the token that delegates.
     assert (read["head"]["frames"], read["head"]["beta"], read["head"]["every"]) == (2560, 1.0, 100)
     assert read["head"]["weights"] == [*read["3b"]["weights"], 1.5] and "student" not in read["head"]

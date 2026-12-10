@@ -216,7 +216,8 @@ def real(
     of `configs/data/user_side.toml`: `speed` of the clips are said `speed_rate` times as fast before the
     timeline is composed, and the user's channel of the record goes through a chain of the table. Every record
     is of the split `train`, has the label of its speaker as the user's voice and the rights row of its source.
-    A user's turn that ends on a word that continues the sentence (`trailing`) has the response delay of one.
+    A user's turn that ends on a word that continues the sentence (`trailing`) has the response delay of one, and
+    one whose clip has a `pause` (s in the clip) holds it as its `natural` pause (`timeline.compose`).
     A dialogue is numbered by its place in `groups` after `first`, the place of `groups` in the whole set.
     """
     records, dropped, kept = [], {}, []
@@ -247,6 +248,10 @@ def real(
         said = real_records.turns(rows, ChainMap(mine, found), ChainMap(speech, heard), seen, hear, spec)
         if not said:
             continue
+        for turn in said:  # the clip's own pause, at the speed at which the clip is said
+            clip = clips.get(turn.row[:-3], {}) if turn.role == "user" else {}
+            if clip.get("pause"):
+                turn.natural = tuple(second / by_file[clip["file"]] for second in clip["pause"])
         voices, recorded = (agent, clips[group[0]]["voice"]), ("train", RIGHTS[source])
         with stream() as step:
             one = real_records.record(

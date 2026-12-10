@@ -743,7 +743,8 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
     the windows that start the longest streams. With `details` in `settings`, the answers of 1b have the weights
     of `uttered`. With `hold` in `settings`, stage 1b is read inside a later stage and its loss is `held`: `state`
     is then the pack of 1b, and for the audio adapter `settings` gets the `worst` of 1b too (`spans`). With `gaps`, the
-    dialogues of 3b have some gaps of `gap_s` seconds (`duplex_data.long_gaps`, drawn with the id of the record). From
+    dialogues of 3b have some gaps of `gap_s` seconds (`duplex_data.long_gaps`, drawn with the id of the record). With
+    `held`, a PAD target inside a pause of the user's turn (`duplex_data.held`) has that weight in a dialogue. From
     stage 2 on a record has with `student` its `wave` (`duplex_data.user_wave`), cut and made quiet as its codes
     are; a record without the audio of its frames (`duplex_data.audio_checked`) raises before any example is made."""
 
@@ -828,6 +829,8 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
 
         def cut(i):
             record = user(i)
+            if "held" in settings:  # the PAD targets inside a pause of the user's turn are weighed by `held`
+                record = record | {"held": duplex_data.held(record)}
             if settings.get("gaps"):
                 record = gapped(record, settings)
             whole = duplex_data.two_channel(record, alone, SPEC)
@@ -837,6 +840,8 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
             return example | ({"kl": duplex_data.calm(example)} if stage == "head" else {"reference": example})
 
         weights, beta, read = settings["weights"], settings["beta"], duplex_loss.inputs
+        if "held" in settings:
+            weights = duplex_data.rated(weights, settings["held"])
         parts = [] if stage == "head" else None
         return lines, cut, thinker_train.two_channels(state, weights, beta, japanese.PAD, read, parts)
     raise ValueError(f"this script has no examples for stage {stage}")

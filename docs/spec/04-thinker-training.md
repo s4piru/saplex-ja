@@ -103,6 +103,7 @@ back-propagating if the window has no target, so the caller makes no update.
 L = sum_t w[cls_t] CE(z_t, label_t) / sum_t w[cls_t]
   + beta * mean over word-piece positions of KL(p_ref || p_student)
 w: PAD 0.3, SS and SE 1.5, word pieces 1.5 in 3a then 1.0, pause 1.0 [Inferred]
+   a PAD inside a pause of the user's turn (the event's `pause`): `held` of 3b-4b, 0.3 [M7-C1]
 KL vocabulary: renormalized after removing the 17 special rows [Inferred]
 ```
 

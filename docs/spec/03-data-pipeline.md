@@ -317,7 +317,9 @@ s, two steps of the aligner's grid, away from its first and last word; with less
 half of the silence; played forth and back; never digital silence), and the event `pause` of the turn has its
 frames. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
 of their own (`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word
-times and the corpus's punctuation). `words` aligns every window of the stored parts once and keeps the words on
+times and the corpus's punctuation). `real` gives such a turn the clip's `pause` as `natural`, at the clip's
+speed, and `compose` writes its frames, cut to the speech, into the event `pause` without drawing a number.
+`words` aligns every window of the stored parts once and keeps the words on
 the private data volume (`/data/jchat/words/<split>/<part>.json`: for each window in its order, [word, start, end]
 in s of the window); `natural` cuts on the CPU from them (`cut_job`, a part each) and hears only the cut turns
 again. A turn ends at a word the corpus's text ends a sentence with, and never on the sentence alone

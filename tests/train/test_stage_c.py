@@ -213,6 +213,9 @@ def test_a_long_gap_repeats_the_users_channel_behind_the_agents_turn_and_keeps_w
         assert np.array_equal(made[name][: step * at], before[: step * at])
         assert np.array_equal(made[name][step * (at + more) :], before[step * at :])
     assert made["wave"].dtype == np.float32 and len(one["fed"]) == frames  # the record is not changed
+    marks = np.arange(frames) % 2 == 0  # the frames inside a pause of the user's turn (`held`) keep their marks
+    held = duplex_data.long_gaps(one | {"held": marks}, SPEC, 1.0, (2.0, 2.0), np.random.default_rng(0))["held"]
+    assert np.array_equal(held, np.concatenate([marks[:at], np.zeros(more, bool), marks[at:]]))  # none put in
     # No gap is made longer: with a share of 0, where it is as long already, and where the user speaks over the turn.
     for share, seconds, start in ((0.0, (2.0, 2.0), ss + 5), (1.0, (0.2, 0.3), ss + 5), (1.0, (2.0, 2.0), ss - 1)):
         second["start_f"] = start

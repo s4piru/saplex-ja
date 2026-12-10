@@ -302,6 +302,62 @@ def test_a_recorded_turn_that_ends_on_a_continuing_word_has_the_delay_of_a_trail
     assert [row["kind"] for row in asked[0]] == ["statement", "statement", "trailing", "statement"]
 
 
+def weighed(one, held=1.0):
+    """The weight of the target of every frame of `one` in a stage of dialogues with `held` (`duplex_data`), and
+    whether the target is a PAD."""
+    from saplex.train import duplex_data
+
+    example = duplex_data.two_channel(one | {"held": duplex_data.held(one)}, [], SPEC)
+    rated = np.asarray(duplex_data.rated([0.0, 0.3, 1.0, 1.0, 1.5, 1.5], held))[example["cls"]]
+    return rated, example["targets"] == SPEC.pad
+
+
+@pytest.mark.parametrize("rate", [0.9, 1.1])
+def test_a_recorded_pause_is_held_at_the_speed_of_its_clip_inside_the_turn_and_weighed_as_held(rate):
+    def long(file):  # a recorded clip of 3.8 s that sounds from 0.15 to 3.65 s, or a reply of the agent
+        if not file.startswith("clips/"):
+            return read(file)
+        return np.concatenate([np.zeros(3600), np.full(84000, 0.1), np.zeros(3600)]).astype(np.float32)
+
+    scripts, clips, found, words, spans = exchanges(3, "jchat", "jc-000001")
+    for number, pause in (("0000", [1.0, 3.0]), ("0001", [3.0, 3.75])):  # the second runs behind the speech
+        clips[number] |= {"speech": [0.15, 3.65], "pause": pause}
+    clips["0002"] |= {"speech": [0.15, 3.65], "source": "common-voice", "voice": "cv-00007"}  # no pause stored
+    args = (scripts, clips, "a000", found, words, spans, long, CFG, REAL | {"speed": 1.0, "speed_rate": [rate] * 2})
+    pack, gen = lambda user, agent: user, {"audio": "M7-A3/run"}  # noqa: E731
+    made, dropped, _ = user_side.real([["0000"], ["0001"], ["0002"]], *args, SPEC, stream, pack, gen, TOKENS, ("3b",))
+    assert [one["meta"].id for one in made] == ["d3b-000000", "d3b-000001", "d3b-000002"] and dropped == {}
+    (inside, behind, plain) = (one["meta"].events[0] for one in made)
+    ((first, last),) = inside["pause"]
+    assert abs(last - first - 2.0 / rate / 0.08) <= 1 and abs(last - first - 2.0 / 0.08) > 1  # the scaled pause
+    assert abs(first - inside["start_f"] - 0.85 / rate / 0.08) <= 1
+    ((first, last),) = behind["pause"]
+    assert last == behind["end_f"] and abs(last - first - 0.65 / rate / 0.08) <= 1  # cut at the turn's end
+    assert plain["pause"] == []
+    for one, event in zip(made, (inside, behind, plain), strict=True):
+        rated, pad = weighed(one)
+        frames = np.zeros(len(rated), bool)
+        for first, last in event["pause"]:
+            frames[first:last] = True
+        assert (rated[pad & frames] == 1.0).all() and (rated[pad & ~frames] == 0.3).all() and pad[~frames].any()
+        assert (pad & frames).sum() == sum(last - first for first, last in event["pause"])  # PAD all through
+        assert (weighed(one, 0.3)[0] == weighed({**one, "meta": dataclasses.replace(one["meta"], events=[])})[0]).all()
+
+
+def test_a_thinking_pause_of_a_designed_voice_is_weighed_as_held(tmp_path):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    said = records.turns(dialogues["0000"][1], found, words, spans, read, SPEC)
+    start, end = said[0].speech
+    said[0].cut = (start + 0.4 * (end - start), start + 0.5 * (end - start))
+    always = CFG | {"thinking_pause": {"prob": 1.0, "dur_s": [1.0, 1.0]}}
+    with stream() as step:
+        one = records.record("d3b-000000", said, 0, ("a000", "u185"), always, SPEC, step, lambda *pcm: b"", {})
+    ((first, last),) = one["meta"].events[0]["pause"]
+    rated, pad = weighed(one)
+    assert last - first >= 12 and (rated[first:last] == 1.0).all() and (rated[:first][pad[:first]] == 0.3).all()
+    assert sorted(set(rated[pad].tolist())) == [0.3, 1.0]
+
+
 def test_a_record_of_a_designed_voice_keeps_its_split_and_its_rights(tmp_path):
     _, _, dialogues, found, words, spans = run(tmp_path)
     said = records.turns(dialogues["0000"][1], found, words, spans, read, SPEC)

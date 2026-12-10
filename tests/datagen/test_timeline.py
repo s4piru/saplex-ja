@@ -90,6 +90,24 @@ def test_compose_is_the_same_for_a_seed_and_puts_every_clip_where_its_events_say
     assert np.sqrt(np.mean(one.user**2)) > 0.1 and one.events[0]["pause"] == []
 
 
+def test_a_recorded_pause_is_held_as_it_is_inside_the_turn_and_draws_no_number():
+    turns = [*dialogue(1), *dialogue(1)]
+    plain = compose(turns, np.random.default_rng(3), CFG, SPEC)
+    turns[0].natural, turns[2].natural = (0.9, 1.1), (1.5, 2.0)  # the second runs behind the speech: cut there
+    held = compose(turns, np.random.default_rng(3), CFG, SPEC)
+    first, second = (event for event in held.events if event["type"] == "user_turn")
+    for event, seconds in ((first, (0.9, 1.1)), (second, (1.5, 1.8))):  # the speech is 0.1 to 1.8 s
+        at = event["start_f"] * SAMPLES - round(0.1 * RATE)  # the clip's first sample, to a frame
+        ((start, end),) = event["pause"]
+        wanted = [(at + round(at_s * RATE)) // SAMPLES for at_s in seconds]
+        assert abs(start - wanted[0]) <= 1 and abs(end - wanted[1]) <= 1
+    assert second["pause"][0][1] == second["end_f"]  # never a frame behind the turn's last loud one
+    assert [{k: v for k, v in event.items() if k != "pause"} for event in held.events] == [
+        {k: v for k, v in event.items() if k != "pause"} for event in plain.events
+    ]  # the same draws: only the pauses are new
+    assert held.label == plain.label and np.array_equal(held.user, plain.user)
+
+
 def test_a_thinking_pause_makes_the_silence_of_its_place_as_long_as_drawn_with_the_room_of_the_clip():
     always = CFG | {"thinking_pause": {"prob": 1.0, "dur_s": [1.0, 1.0]}}
     quiet = always | {"room_tone_dbfs": {"stage3b": [-120.0, -120.0]}}
