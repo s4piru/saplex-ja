@@ -1,7 +1,9 @@
 import importlib
 import json
 import re
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -9,7 +11,7 @@ import pytest
 from saplex.cloud import basis as cloud
 from saplex.datagen import basis
 from saplex.datagen.schema import TokenTiming, Utterance
-from saplex.datagen.streams import build_stream
+from saplex.datagen.streams import LEAD, build_stream
 from saplex.datagen.timeline import RATE, SAMPLES
 from saplex.stream import Spec
 
@@ -47,7 +49,8 @@ def spell(ids):
 def heard(tracks, by, timed=words):
     keys = cloud.asked(by, len(next(iter(tracks.values()))) / RATE, set(), set(), [])
     clips = [tracks[who][slice(*basis.clip_range(turn))] for who, turn in keys]
-    return dict(zip(keys, cloud.place(spell, timed, hear(clips), clips, SPEC, TOKENS), strict=True))
+    turns = [turn for _, turn in keys]
+    return dict(zip(keys, cloud.place(spell, timed, hear(clips), clips, turns, SPEC, TOKENS), strict=True))
 
 
 def tracks(seconds=100):
@@ -200,6 +203,72 @@ def test_a_record_ends_before_the_se_of_the_agent_turn_behind_it(monkeypatch, by
     assert not [name for name in stats if name.startswith("records refused")]
 
 
+@pytest.mark.parametrize(
+    ("by", "lost", "holders"),
+    [
+        # the reply crosses the end that the lost long turn behind it gives: the record ends before the reply's SE
+        ({0: [(2.0, 4.6), (12.42, 13.15), (13.76, 18.0)], 1: [(5.0, 12.96), (18.5, 25.0)]}, [(13.76, 18.0)], 0),
+        # the reply crosses the end of a stretch cut at 60 s: its SE is in the next record only
+        ({0: [(2.0, 4.6), (59.3, 60.4), (70.5, 73.0)], 1: [(5.0, 50.0), (51.0, 59.0), (61.0, 70.0)]}, [], 1),
+    ],
+)
+def test_a_short_reply_over_the_end_of_a_record_has_its_se_as_se_in_every_record_that_holds_it(
+    monkeypatch, by, lost, holders
+):
+    monkeypatch.setattr(cloud, "SPEECH", 1.0)
+    records, _ = run(by, {(0, turn): "alignment" if turn in lost else EARLIEST for turn in by[0]})
+    starts = [f0 for f0, _ in basis.windows(by, 0, 1, 90.0, cuts=lost)[0]]
+    se = basis.clip_range(by[0][1])[0] // SAMPLES - EARLIEST["built"][3]["clip"]
+    labels = []
+    for one in records:  # the agent 0's
+        f0 = starts[int(one["meta"].id.removeprefix("bs-003-00-01-"))]
+        labels += [one["label"][se - f0]] if f0 <= se < f0 + one["meta"].frames else []
+    assert labels == [SPEC.se] * holders
+
+
+@pytest.mark.parametrize(
+    ("answer", "frames"),
+    [
+        ((12.3, 13.0), [134, 213]),  # behind the end of the user's turn: the first record ends at its earliest SE
+        ((11.8, 12.5), [214]),  # over it: that user turn is left out too, as for a lost long turn
+    ],
+)
+@pytest.mark.parametrize("why", ["alignment", "unended", None])  # None: never heard
+def test_a_short_answer_to_a_long_user_turn_that_is_not_placed_ends_the_stretch(monkeypatch, answer, frames, why):
+    monkeypatch.setattr(cloud, "SPEECH", 1.0)
+    by = {0: [(2.0, 4.6), answer, (20.5, 23.0)], 1: [(5.0, 12.0), (14.0, 20.0), (23.5, 30.0)]}
+    heard_ = {(0, turn): PLACED for turn in by[0] if turn != answer} | ({(0, answer): why} if why else {})
+    records, stats = run(by, heard_ | {(1, turn): "alignment" for turn in by[1]})  # 1's turns: heard, not placed
+    starts = [f0 for f0, _ in basis.windows(by, 0, 1, 90.0, cuts=[answer])[0]]
+    se = basis.clip_range(answer)[0] // SAMPLES - LEAD - 2  # the earliest that its SE can be
+    assert [one["meta"].frames for one in records] == frames  # no record of the agent 1: its turns are lost
+    assert all(not f0 <= se < f0 + one["meta"].frames for f0, one in zip(starts, records, strict=True))
+    assert stats["short turns lost in records"] == 0 and stats["turns not heard in stretches"] == (why is None)
+
+
+@pytest.mark.parametrize(
+    ("turn", "untimed", "placed"),
+    [
+        ((0.0, 3.0), (1.15, 0.0), False),  # at the track's start: the clip has no PAD before the turn
+        ((26.5, 29.9), (0.0, 1.05), False),  # at the track's end, which cuts the clip
+        ((26.5, 29.6), (0.0, 0.95), True),
+        ((5.07, 8.0), (0.95, 0.0), True),  # off the frame grid: the clip starts 0.27 s before the turn
+    ],
+)
+def test_the_untimed_time_of_a_turn_is_measured_from_the_turn_not_from_its_clip(turn, untimed, placed):
+    clip = np.full(30 * RATE, 0.1, "float32")[slice(*basis.clip_range(turn))]  # a track of 30 s
+    first = basis.clip_range(turn)[0] / RATE
+    span = (turn[0] - first + untimed[0], turn[1] - first - untimed[1])  # the timed words, in the clip
+    ids = [list(range(1000, 1004))]
+    [found] = cloud.place(spell, lambda clips, texts: [[(texts[0], *span)]], ids, [clip], [turn], SPEC, TOKENS)
+    assert (found if isinstance(found, str) else "placed") == ("placed" if placed else "coverage")
+
+
+def test_a_transcript_that_did_not_end_is_unended_and_an_empty_one_silent():
+    clips = [np.full(3 * RATE, 0.1, "float32")] * 2
+    assert cloud.place(spell, words, [None, []], clips, [(0.2, 2.8)] * 2, SPEC, TOKENS) == ["unended", "silent"]
+
+
 def test_a_turn_whose_transcript_misses_part_of_its_speech_is_not_placed(monkeypatch):
     clips = [np.full(3 * RATE, 0.1, "float32")] * 5
 
@@ -207,14 +276,14 @@ def test_a_turn_whose_transcript_misses_part_of_its_speech_is_not_placed(monkeyp
         spans = [[(0.2, 2.8)], [(0.2, 1.9)], [(0.2, 1.5)], [(1.4, 2.8)], []]  # from 1.2 s after its start, nothing
         return [[(text, *span) for span in one] for text, one in zip(texts, spans, strict=True)]
 
-    found = cloud.place(spell, timed, hear(clips), clips, SPEC, TOKENS)
+    found = cloud.place(spell, timed, hear(clips), clips, [(0.2, 2.8)] * 5, SPEC, TOKENS)
     assert [one if isinstance(one, str) else "placed" for one in found] == ["placed"] * 2 + ["coverage"] * 3
     # in a conversation, such a long turn is lost and ends the stretch: its time is in no record of its agent
     monkeypatch.setattr(cloud, "SPEECH", 5.0)
     by, tracks_, turn = {who: basis.turns(rows) for who, rows in BY.items()}, tracks(), (15.0, 18.0)
     tracks_[1][int(15.4 * RATE) : int(17.6 * RATE)] = 0.7  # the user's track at that time
     clip = [tracks_[0][slice(*basis.clip_range(turn))]]
-    half = cloud.place(spell, lambda clips, texts: [[(texts[0], 0.2, 1.8)]], hear(clip), clip, SPEC, TOKENS)
+    half = cloud.place(spell, lambda clips, texts: [[(texts[0], 0.2, 1.8)]], hear(clip), clip, [turn], SPEC, TOKENS)
     for one, marked in ((None, True), (half[0], False)):
         heard_ = heard(tracks_, by) | ({(0, turn): one} if one else {})
         records, stats = cloud.convert(12, tracks_, by, heard_, codes, pack, SPEC, TOKENS, {}, set(), set(), [])
@@ -223,14 +292,17 @@ def test_a_turn_whose_transcript_misses_part_of_its_speech_is_not_placed(monkeyp
     assert half == ["coverage"] and stats["turns lost: coverage"] == 1
 
 
-@pytest.mark.parametrize(("why", "counted"), [("alignment", 1), ("characters", 1), ("silent", 0)])
+@pytest.mark.parametrize(("why", "counted"), [("alignment", 1), ("characters", 1), ("silent", 0), (None, 1)])
 def test_short_agent_turns_lost_inside_a_record_are_counted_unless_silent(monkeypatch, why, counted):
     monkeypatch.setattr(cloud, "SPEECH", 1.0)
-    # the agent's short turn at 10 s is lost; the one at 15 s is lost too but meets the user's turn
-    by = {0: [(2.0, 4.6), (10.0, 10.6), (15.0, 15.5), (20.5, 23.0)], 1: [(6.5, 9.5), (11.5, 20.0), (23.5, 30.0)]}
+    # the agent's short turn at 10 s, behind a short turn of the user, is lost; the one at 15 s is lost too but meets
+    # the user's turn (and starts long before its end: it answers nothing)
+    by = {0: [(2.0, 4.6), (10.0, 10.6), (15.0, 15.5), (20.5, 23.0)], 1: [(6.5, 7.5), (11.5, 20.0), (23.5, 30.0)]}
     heard_ = {(0, turn): why if turn[1] - turn[0] < 1 else PLACED for turn in by[0]}
-    records, stats = run(by, heard_)
+    heard_ = {key: one for key, one in heard_.items() if one} | {(1, turn): "alignment" for turn in by[1]}
+    records, stats = run(by, heard_)  # None: never heard; 1's turns are heard and not placed
     assert len(records) == 1 and stats["short turns lost in records"] == counted
+    assert stats["turns not heard in stretches"] == 2 * (why is None)
 
 
 def test_echo_rows_of_a_pair_under_the_share_are_in_no_record(monkeypatch):
@@ -269,19 +341,78 @@ def test_two_speakers_whose_tracks_echo_are_never_agent_and_user_of_one_record(m
     assert not [one for one in records if {one["meta"].agent_voice, one["meta"].user_voice} == {"bs-00", "bs-01"}]
 
 
-def test_the_builder_reads_the_echo_pairs_and_the_cuts_of_a_turns_file(tmp_path, monkeypatch):
+def script_module():
     pytest.importorskip("modal")  # the extra `cloud`, which make setup does not install
-    script = importlib.import_module("basis")  # scripts/basis.py
+    return importlib.import_module("basis")  # scripts/basis.py
+
+
+def test_the_builder_reads_the_echo_pairs_and_the_cuts_of_a_turns_file_of_the_piece_s_tracks(tmp_path, monkeypatch):
+    script = script_module()
     found = {"segments": [[3, 1.0, 2.0], [5, 2.5, 3.0], [3, 3.5, 4.0]], "echo": [[3, 5, 0.2], [5, 3, 0.0]]}
-    (tmp_path / "turns").mkdir()
-    (tmp_path / "turns" / "7.json").write_text(json.dumps(found | {"cuts": [[2.5, 3.0]]}), encoding="utf-8")
+    found |= {"cuts": [[2.5, 3.0]]}
     entry = {"folder": "f", "held": False, "tracks": {"3": "a.flac", "5": "b.flac"}}
+    (tmp_path / "turns").mkdir()
     monkeypatch.setattr(script, "BASE", str(tmp_path))
     monkeypatch.setattr(script, "index", lambda: {"conversations": {"7": entry}})
     monkeypatch.setattr(script, "read_track", lambda path: Path(path).name)
+    for tracks_ in ({"3": "a.flac", "9": "b.flac"}, None):  # a file of other tracks, or of before `tracks`
+        (tmp_path / "turns" / "7.json").write_text(json.dumps(found | {"tracks": tracks_}), encoding="utf-8")
+        with pytest.raises(ValueError, match="run `turns` again"):
+            script.conversation(7)
+    (tmp_path / "turns" / "7.json").write_text(json.dumps(found | {"tracks": entry["tracks"]}), encoding="utf-8")
     tracks_, by, apart, cuts = script.conversation(7)
     assert tracks_ == {3: "a.flac", 5: "b.flac"} and by == {3: [(1.0, 2.0), (3.5, 4.0)], 5: [(2.5, 3.0)]}
     assert apart == {frozenset((3, 5))} and cuts == [[2.5, 3.0]]
+
+
+def test_convert_builds_a_piece_named_twice_once_and_gives_hearing_its_whole_time(monkeypatch):
+    script, calls, clock = script_module(), {}, [1000.0]
+
+    class Job:  # in the place of a cloud function
+        def __init__(self, name):
+            self.name = name
+
+        def with_options(self, timeout):
+            return self
+
+        def remote(self, *arguments):
+            calls[self.name] = arguments
+            clock[0] += 600.0 * (self.name == "clips")  # the clips take 10 minutes
+            return {}
+
+    for name in ("clips", "hear", "place", "build"):
+        monkeypatch.setattr(script, f"{name}_job", Job(name))
+    monkeypatch.setattr(script.time, "time", lambda: clock[0])
+    script.convert.info.raw_f(numbers="3,1,3", minutes=5)
+    assert calls["clips"][1] == calls["build"][1] == [1, 3] and calls["hear"][1] == 1600.0 + 300
+
+
+def test_hearing_saves_what_it_heard_at_the_deadline(tmp_path, monkeypatch):
+    script, checks = script_module(), []
+    monkeypatch.setitem(sys.modules, "soxr", SimpleNamespace(resample=lambda wave, rate, to: wave))
+    (tmp_path / "work" / "r").mkdir(parents=True)
+    np.savez(tmp_path / "work" / "r" / "clips.npz", **{f"1:0:{k}.0:{k}.5": np.zeros(100 + k) for k in range(50)})
+    monkeypatch.setattr(script, "BASE", str(tmp_path))
+    monkeypatch.setattr(script, "data", SimpleNamespace(commit=lambda: None))
+    japanese = script.japanese
+    monkeypatch.setattr(japanese, "verify", lambda lock, weights: None)
+    monkeypatch.setattr(japanese, "load", lambda stand_in: (None, None, None))
+    monkeypatch.setattr(japanese, "features", lambda thinker, extractor, waves: ([1] * len(waves), None))
+    monkeypatch.setattr(japanese, "asr_prompt", lambda count: count)
+    monkeypatch.setattr(  # every second clip's transcript ends
+        japanese, "generate", lambda *_, **__: [[1000, japanese.END][: 1 + k % 2] for k in range(len(_[2]))]
+    )
+
+    def check(deadline):  # the deadline passes after two batches (8 and 32 clips)
+        checks.append(deadline)
+        if len(checks) > 2:
+            raise TimeoutError
+
+    monkeypatch.setattr(script.volume, "check_deadline", check)
+    found = script.hear_job.local("r", 99.0)
+    ids = json.loads((tmp_path / "work" / "r" / "ids.json").read_text(encoding="utf-8"))
+    assert (found["clips"], found["left"], found["unended"], len(ids)) == (40, 10, 20, 40)
+    assert {"1:0:49.0:49.5", "1:0:10.0:10.5"} <= set(ids) and "1:0:0.0:0.5" not in ids  # the longest first
 
 
 def test_a_long_agent_turn_that_starts_shortly_before_the_user_ends_is_kept(monkeypatch):

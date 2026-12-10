@@ -203,7 +203,8 @@ def windows(by_speaker, agent, user, total, cuts=()) -> tuple[list[tuple[int, in
     reason. A stretch holds turns of the two only: a turn that meets a turn of a third speaker (GUARD around it),
     a long overlap of two long turns, or one of `cuts` (intervals in s) is left out and ends the stretch.
     A stretch also ends at IDLE seconds without speech or when it would pass MAX_S, and has both speakers,
-    MARGIN s of room on both sides (as far as nothing forbidden lies there) and at least MIN_S."""
+    MARGIN s of room on both sides (as far as nothing forbidden lies there: no frame of it holds a forbidden time) and
+    at least MIN_S."""
     mine = sorted([(s, e, who) for who in (agent, user) for s, e in by_speaker[who]])
     forbidden = [
         (s - GUARD, e + GUARD) for who, rows in by_speaker.items() if who not in (agent, user) for s, e in rows
@@ -231,11 +232,16 @@ def windows(by_speaker, agent, user, total, cuts=()) -> tuple[list[tuple[int, in
         run.append(row)
     runs += [run] * bool(run)
     out = []
-    for run in runs:
+    for run in runs:  # whole frames: out at the MARGIN, in at a forbidden time (1e-6: 73.04 / 0.08 > 913)
         first, last = run[0][0], max(r[1] for r in run)
-        start = max([first - MARGIN, *(f[1] for f in forbidden if f[1] <= first)])
-        end = min([last + MARGIN, *(f[0] for f in forbidden if f[0] >= last)])
-        begin, stop = max(0, math.floor(start / FRAME)), min(int(total / FRAME), math.ceil(end / FRAME))
+        begin = max(
+            [0, math.floor((first - MARGIN) / FRAME)]
+            + [math.ceil(f[1] / FRAME - 1e-6) for f in forbidden if f[1] <= first]
+        )
+        stop = min(
+            [int(total / FRAME), math.ceil((last + MARGIN) / FRAME)]
+            + [math.floor(f[0] / FRAME + 1e-6) for f in forbidden if f[0] >= last]
+        )
         if {who for *_, who in run} == {agent, user} and (stop - begin) * FRAME >= MIN_S:
             out.append((begin, stop))
             used["used"] += (stop - begin) * FRAME

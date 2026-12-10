@@ -98,6 +98,16 @@ def test_a_long_overlap_and_the_cuts_end_a_stretch():
     assert len(basis.windows(two, 0, 1, 30.0, cuts=[(9.2, 9.8)])[0]) == 0  # the parts are under MIN_S
 
 
+def test_no_frame_of_a_stretch_holds_a_cut():
+    # 0 and 1 take turns every 3 s; the cuts lie in two pauses, the second one's ends on the frame grid, where float
+    # division puts 35.52 a little behind frame 444 and 35.76 a little before frame 447
+    by = {0: [(6.0 * k, 6.0 * k + 2.0) for k in range(20)], 1: [(6.0 * k + 3.0, 6.0 * k + 5.0) for k in range(20)]}
+    cuts = [(14.2, 14.7), (35.52, 35.76)]
+    found = basis.windows(by, 0, 1, 130.0, cuts=cuts)[0]
+    assert found[:3] == [(0, 177), (184, 444), (447, 1163)]
+    assert all(basis.meets((b * FRAME, s * FRAME), cut) < 1e-9 for b, s in found for cut in cuts)
+
+
 UNUSED = {"too short or one-sided": 0.0, "used": 0.0}
 
 

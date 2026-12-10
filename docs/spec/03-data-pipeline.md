@@ -707,8 +707,9 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
   rows of `ja/segments.jsonl`, automatic recognition on each person's own track, in seconds from the start of the
   piece's files on one clock for every track. `scripts/basis.py::turns` (`saplex.datagen.basis.read`, CPU) writes
   `/data/basis/turns/<number>.json` for every piece: `{"segments": [[speaker, start_s, end_s], ...], "echo":
-  [[speaker, other, share], ...], "cuts": [[start_s, end_s], ...]}`, speaker numbers of the index and times only,
-  never text; rows of one speaker that overlap or lie closer than 0.6 s become one turn (`turns`).
+  [[speaker, other, share], ...], "cuts": [[start_s, end_s], ...], "tracks": {...}}`, speaker numbers of the index
+  and times only, never text, and the piece's `tracks` of index.json (the builder refuses a file whose tracks are not
+  those of index.json now); rows of one speaker that overlap or lie closer than 0.6 s become one turn (`turns`).
 - **Echo.** A row is echo when at least half of its words are words of another speaker said within 0.3 s: the
   other voice heard on this track (a one-word row too). `echo` is the share of a speaker's echo rows against the
   other. Two speakers of whom one hears the other on more than 5% of its rows (`echoed`) are never agent and user of
@@ -716,24 +717,31 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
   holds them, as for a lost long turn. The text is compared in the Modal function and never stored or printed.
 - **Stretches.** For every ordered pair (agent, user) of speakers with at least 30 s of speech, a stretch is a run
   of turns of these two only (a turn of a third speaker, a 1.5 s overlap of two long turns, or 3 s of silence ends
-  it), 10 to 60 s long, with 1 s of room on both sides. Two speakers give records for both choices of the agent.
+  it), 10 to 60 s long, with 1 s of room on both sides, in whole frames of which none holds a forbidden time. Two
+  speakers give records for both choices of the agent.
   Nothing of a third speaker enters the user's channel: such a stretch is skipped (`docs/decisions/0084-*.md`).
 - **The agent's text** is not the bundled transcript. The frozen thinker hears each agent turn's clip
-  (`japanese.transcribe`, greedy, 512 ids at most), its ids are the turn's tokens, the aligner times the text and
-  `token_onsets` and `build_stream` make the turn, as for every record. A turn whose transcript is empty, has a
-  character that the scripts do not allow, whose timed words leave more than 1 s of the turn before the first or
-  behind the last (`coverage`: speech with no tokens), or whose alignment confidence is below 0.9 is not placed: a
-  long one (over `BACK_S` = 1.2 s) ends the stretch there, a short one is left out of the stream and the agent
-  channel (`short turns lost in records` counts those lost for another reason than `silent` that meet no user turn).
+  (`japanese.transcribe`, greedy, 512 ids at most; `ids.json` is saved after every batch, and the clips left at
+  the deadline are not heard), its ids are the turn's tokens, the aligner times the text and `token_onsets` and
+  `build_stream` make the turn, as for every record. A turn whose transcript did not end (`unended`), is empty
+  (`silent`), has a character that the scripts do not allow, whose timed words leave more than 1 s of the turn (its
+  own times, not its clip's) before the first or behind the last (`coverage`: speech with no tokens), or whose
+  alignment confidence is below 0.9 is not placed, nor is a turn that was not heard. A long one (over `BACK_S` =
+  1.2 s) ends the stretch there, and so does a short one, unless `silent`, that answers a long user turn (the user's
+  last turn before it is long and ends at most 0.8 s after its start), as its SE would be PAD. Another short one is
+  left out of the stream and the agent channel (`short turns lost in records` counts those lost for another reason
+  than `silent` that meet no user turn; `turns not heard in stretches` the agent turns that `asked` gave no step
+  and that lie in a stretch that the heard turns leave).
 - **No unanswered long turn, no talking over.** A record in which a long agent turn (over 1.2 s) would not sound in
   full is refused: `lay` dropped it (its SE would fall before the stretch or the previous turn's SS, or its stream
   past the end), or it crosses the edge of the stretch (beyond the first frame, whose label is IGNORE). Such a record
   would teach the agent to leave a turn unanswered. So is a record in which a long agent turn starts more than 0.8 s
   (`TALK_OVER`) before the end of a long user turn: it would teach the agent to talk over the user; a later start
   (latching) stays. One rule, `saplex.datagen.basis.kept`, ends a record: before the earliest SE (LEAD + 2 frames
-  before the start of the turn's clip) of an agent turn, placed or not, that starts in its last frame or behind it
-  (that SE is no PAD of it), and one frame behind its last user turn when no agent event reaches past it (what the
-  agent did after it is not in the record).
+  before the start of the turn's clip) of an agent turn, placed or not, that starts in its last frame or behind it,
+  or is short and crosses its end (again at the new end, until there is none: that SE is no PAD of it), and one
+  frame behind its last user turn when no agent event reaches past it (what the agent did after it is not in the
+  record).
 - **Backchannels, overlaps.** A turn of at most two tokens and 1.2 s is an `agent_backchannel` event, the user's short
   sounds over the agent are `user_aizuchi`. When a long user turn starts in the middle of a long agent turn, the agent
   yields at the next group of its tokens that sounds at least 5 frames after the user's start, within 1.5 s, using
