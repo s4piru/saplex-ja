@@ -575,7 +575,7 @@ def test_an_update_that_the_memory_fails_is_left_out_and_counted(script, tmp_pat
 
     def failing(model, window):
         calls.append(len(window))
-        if len(calls) == 2:
+        if len(calls) in (2, 3):
             update(model, window)  # the gradients of a window that then fails
             raise torch.OutOfMemoryError("out of memory")
         return update(model, window)
@@ -585,13 +585,25 @@ def test_an_update_that_the_memory_fails_is_left_out_and_counted(script, tmp_pat
     result = script.run(
         tmp_path / "run", tiny, "1a", settings, (texts, made, failing), 0, 0, late, lambda: steps.append(1)
     )
-    assert result["reached"] == 3 and result["skipped"] == 1 and calls == [2, 2, 2]
+    # The second window fails, and fails again as four micro-batches of one example: it is left out.
+    assert result["reached"] == 3 and result["skipped"] == 1 and calls == [2, 2, 4, 2]
     assert (tmp_path / "run/skipped.txt").read_text(encoding="utf-8") == "out of memory\n"
     assert not torch.equal(tiny.ear.conv_out.weight, before)  # the other two updates were made
     spared = script.spared(failing, tmp_path / "run")
     calls[:] = [1]
     assert spared(tiny, [thinker_data.batch([made(0), made(1)], PAD)]) is None
     assert all(parameter.grad is None for parameter in tiny.parameters())  # nothing of it reaches the next update
+    # A window that fits as micro-batches of one example makes its update, the one it would have made whole.
+    whole, grads = [thinker_data.batch([made(0), made(1)], PAD), thinker_data.batch([made(2), made(3)], PAD)], []
+    tiny.eval()  # without the dropout of the ear's LoRA, which another split draws anew
+    for fails in (False, True):
+        tiny.zero_grad(set_to_none=True)
+        calls[:] = [1, 1] if fails else [0] * 5  # the next call is the third, which fails, or the sixth
+        value = script.spared(failing, tmp_path / "split")(tiny, whole)
+        grads.append((value, tiny.ear.conv_out.weight.grad.clone()))
+    assert calls[-2:] == [2, 4] and not (tmp_path / "split").exists()  # nothing was left out
+    assert grads[1][0] == pytest.approx(grads[0][0]) and torch.allclose(grads[1][1], grads[0][1], atol=1e-6)
+    assert [len(one["ids"]) for one in thinker_data.split(whole[0])] == [1, 1]
 
     # Updates that the memory fails one after the other end the run: the last of them raises.
     def never(model, window):
@@ -599,7 +611,7 @@ def test_an_update_that_the_memory_fails_is_left_out_and_counted(script, tmp_pat
 
     (tmp_path / "run/skipped.txt").unlink()
     spared, window = script.spared(lambda model, window: calls.pop() and never(model, window), tmp_path / "run"), []
-    calls[:] = [1, 0, 1, 1, 1, 1]  # four failures, an update, a failure: none of them the ROW-th in a row
+    calls[:] = [1, 1, 0, *[1] * 8]  # four windows that fail twice, an update, one that fails: none the ROW-th in a row
     assert script.ROW == 5 and [spared(tiny, window) for _ in range(6)] == [None, None, None, None, 0, None]
     with pytest.raises(torch.OutOfMemoryError):
         script.run(tmp_path / "all", tiny, "1a", settings | {"steps": 9}, (texts, made, never), 0, 0, late, print)

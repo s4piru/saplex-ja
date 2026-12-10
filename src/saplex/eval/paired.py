@@ -14,7 +14,7 @@ from saplex.eval import scoring
 from saplex.text.cer import edit_distance, normalize
 
 RESAMPLES = 2000  # of the bootstrap
-KEYS = ("id", "turn", "text", "type", "distance", "reply", "said", "heard")  # of a row, that are no outcome
+KEYS = ("id", "turn", "text", "type", "distance", "reply", "said", "heard", "script")  # of a row: no outcome
 SPLITS = (None, "turn", "type", "distance")  # all pairs, then the pairs by each of these keys
 
 

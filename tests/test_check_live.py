@@ -3,6 +3,7 @@ of the result and the gateway of level 3."""
 
 import importlib
 import json
+import os
 import sys
 import types
 
@@ -28,6 +29,8 @@ def script():
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("SAPLEX_ENGINE", "fake")  # the script sets the engine; the context puts the variable back
+        patch.setenv("SAPLEX_SESSION_S", "")  # and the two limits of a session
+        patch.setenv("SAPLEX_SILENCE_S", "")
         forget()
         yield importlib.import_module("check_live")
     forget()
@@ -68,6 +71,9 @@ def test_the_client_of_level_2_sends_the_packets_of_a_visitor_and_hears_the_work
     clips = [np.full(10 * P, 0.5, np.float32), np.full(5 * P, 0.25, np.float32)]
     visitor, texts = script.talk(7, clips, None)
     assert json.loads(worker.sent[0]) == {"epoch": 7, "seconds": 180.0} and worker.sent[-1] == pack_control("end")
+    # A conversation is longer than the release allows, and its visitor waits 20 s for an answer: the script asks
+    # the worker and the gateway that it starts for the limits of M6-08.
+    assert (os.environ["SAPLEX_SESSION_S"], os.environ["SAPLEX_SILENCE_S"]) == ("180", "45")
     packets = [unpack_audio(message) for message in worker.sent[1:-1]]
     assert [(kind, seq, first) for kind, seq, first, _ in packets] == [(MIC, k, k * P) for k in range(len(packets))]
     # The agent's last loud packet comes behind the mic packet 239: the second question starts 1.5 s behind it,

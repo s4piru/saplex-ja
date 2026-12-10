@@ -1,7 +1,9 @@
 """Tests of the script of the head for the mouth (docs/spec/07-serving.md, "The head"): the rule that confirms a
 script, and the feed, on a stand-in head and a stand-in mouth."""
 
+import json
 import random
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,6 +11,7 @@ import pytest
 from saplex.serve.engines import head as heads
 from saplex.serve.engines import script
 from saplex.serve.engines.script import CONFIRMED, END, LATE, SCRIPT, Turn
+from saplex.stream import Spec
 
 FRAME = np.zeros(1920, np.float32)
 SLICE = 0.01  # what a slice of the stand-in head and a position of the stand-in mouth take
@@ -260,3 +263,37 @@ def test_in_any_order_of_events_the_mouth_is_fed_a_confirmed_script_of_the_whole
             assert any(event in "DZ" for event in events[at:frame])  # and the mouth had asked for it
             at = frame - 1  # a delegation in the step before the script was confirmed is one for the next turn
     assert not one.dead or seed % 10 == 9
+
+
+@pytest.mark.parametrize(
+    ("text", "fact"),
+    [
+        ("3時に出ます。", True),
+        ("１５分です。", True),
+        ("二十人です。", True),
+        ("三人で行きました。", True),  # one numeral before a counter
+        ("田中さんです。", True),
+        ("それはカレーですね。", True),  # a loan word: the net delegates too often, never too seldom
+        ("はい、そうですね。", False),
+        ("一緒に行きましょう。", False),
+        ("お母さんは元気です。", False),
+        ("", False),
+    ],
+)
+def test_the_safety_net_takes_a_number_a_time_or_a_name_in_the_script(text, fact):
+    assert script.must(script.Turn(frames=9, quiet=4, script=True), text) == fact
+
+
+def test_the_safety_net_holds_while_the_script_is_of_the_whole_turn_and_the_turn_was_not_delegated():
+    turn, text = script.Turn(frames=9, quiet=4, script=True), "3時です。"
+    assert script.must(turn, text) and script.must(turn._replace(quiet=40), text)  # until the user speaks again
+    assert not script.must(turn._replace(script=False), text)  # the user goes on, or a new turn: no script of it
+    assert not script.must(turn._replace(asked=True), text)  # delegated: the mouth waits for the script
+    assert not script.must(turn._replace(sent=1), text)  # the script is fed, or was: the mouth reads it
+    assert not script.must(turn._replace(waited=script.LATE + 1), text)  # given up: the mouth answers by itself
+    assert not script.must(script.Turn(), text)  # nobody has spoken
+
+
+def test_the_talker_reads_pad_for_the_token_that_delegates():
+    table = json.loads((Path(__file__).parents[2] / "data" / "talker_canon_ja.json").read_text(encoding="utf-8"))
+    assert table["c1"][str(script.DELEGATE)] == ["PAD", Spec.from_first_id().pad]

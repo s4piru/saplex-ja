@@ -1,6 +1,7 @@
 """The examples of the thinker for the stages with two channels (docs/spec/04-thinker-training.md, "Stages" and
 "Loss (stage 3 onward)"): a position for every frame, which reads the user's audio and the token that was fed
-before it, and the mapping of the word pieces to those of the reference model.
+before it, and the mapping of the word pieces to those of the reference model. For the head LoRA ("The head
+LoRA"), also the positions of text of a head record and the positions of its KL.
 """
 
 import io
@@ -13,6 +14,7 @@ from saplex.stream import IGNORE
 from saplex.train import thinker_data
 
 WORD = 2  # the class of a word piece in `cls` (`saplex.datagen.streams.classes`)
+DELEGATE = 6  # the class of the token with which the mouth asks its head (`saplex.datagen.head.CLASS`)
 
 
 def two_channel(record, head, spec) -> dict:
@@ -29,6 +31,28 @@ def two_channel(record, head, spec) -> dict:
     targets = np.array([IGNORE] * len(head) + label, np.int64)
     made = {"ids": ids, "codes": codes, "audio": audio, "targets": targets, "cls": classified(targets, spec)}
     return made | ({"wave": record["wave"]} if "wave" in record else {})
+
+
+def scripted(example, script, head) -> dict:
+    """The example of `two_channel` with the positions of text of a head record (`saplex.datagen.head`): `script`
+    are its rows (frame, token), and `head` is the number of positions before the first frame. The token of a
+    row stands before the position of its frame: it is read as its own row alone, with no audio of the user and
+    no target, and the frame behind it reads the token fed in the frame before, as ever. The `wave` stays: it has
+    the samples of the frames of audio. ValueError unless the frames rise from 1 and are of the example."""
+    frames = [int(frame) for frame, _ in script]
+    if frames != sorted(set(frames)) or (frames and not 1 <= frames[0] <= frames[-1] < len(example["ids"]) - head):
+        raise ValueError(f"positions of text before the frames {frames}: not rising frames of the example from 1")
+    at = [head + frame for frame in frames]
+    fill = {"ids": [int(token) for _, token in script], "codes": 0, "audio": False, "targets": IGNORE, "cls": 0}
+    return example | {name: np.insert(example[name], at, value, axis=0) for name, value in fill.items()}
+
+
+def calm(example) -> np.ndarray:
+    """`kl` of an example of the head LoRA: True at the positions with a target before the first one at which the
+    mouth delegates. Up to there the pack that the LoRA starts from has read nothing that is new to it, and the
+    mouth is to behave as that pack does; a record in which the mouth never delegates has them all."""
+    cls = np.asarray(example["cls"])
+    return (cls > 0) & (np.cumsum(cls == DELEGATE) == 0)
 
 
 def cropped(example, length) -> dict:

@@ -93,7 +93,7 @@ records into 4b (C1); how to split work into PRs.
 | Common Voice CER | ours 50.9%, native 15.9% | at least 5 points lower after 1,000 h | B |
 | Facts (fact test v2) | to be measured in A | C: not worse than M4-03; D: numbers, times and names >= 80% of native | A, C, D |
 | Mouth step p99 (frame 80 ms) | about 70-72 ms | < 64 ms alone; < 80 ms with the head running | A, D |
-| Load test (60 s x 20) | 18/20 | 20/20 | C |
+| Load test (20 sessions; 60 s each in M6-03, 50 s under the cap of 60 s, decision 0120) | 18/20 | 20/20 | C |
 
 ## 3. Stage A: preparation (in parallel; about $70-150)
 
@@ -312,6 +312,10 @@ persona.
   80 conversations), E1 (100), E4 (60), paired on the same items. If the student is clearly worse (paired) on any
   of them, report it and fall back to the Mimi ear before C2 (a Mimi-ear 1b on B4's questions first, about $20);
   a tie goes to the student.
+- **Facts by stage** (set by the owner on 2026-12-10): on both arms, the 28-item facts probe and the 51
+  real-speech fact items after every stage (2, 3a, 3b, 4a, 4b) and on each arm's 1b pack, not only at the end, so
+  that the stage where content is lost shows. Report whether the hold KL at weight 1.0 keeps the facts near 1b
+  without hurting the timing measures; C2's weight is set from that.
 - **Money**: ceiling $100 ($120 on fallback): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
@@ -332,7 +336,9 @@ settings of M4-03 and only these changes; the 1a/1b batches read window audio:
 | 4a | the dialogues of 3b and the barge-in records | the overlap of A4 |
 | 4b | the data of 4a and the 2,133 backchannel records | user side of A3; the Basis records at 10-20% of batches if C1 favours them |
 
-Hold answer tokens with a KL to the 1b model. Split the LoRA into content and timing only if facts still drop.
+Hold answer tokens with a KL to the 1b model, at the weight C1 reports. Stages 4a and 4b have no 1a/1b batches and
+no hold KL; if C1's facts by stage drop there, both are extended to 4a and 4b in this run. Split the LoRA into
+content and timing only if facts still drop.
 
 ### C3 Control (about $35)
 
@@ -461,7 +467,7 @@ second nudge setting of C4, E1 to four systems. Nothing above is priced to run t
 | The streaming student is no better than the Mimi ear, or hurts timing | the Mimi-ear path, which stays loadable either way; the C1 check of E11, E1 and E4 before C2 |
 | Folding the ear's LoRA into its weights loses a small delta | B10 measures the folded bf16 ear against the unfolded one; serve it unfolded if folding costs more than noise |
 | Digital silence reaches the ear (mel flat), unlike training | served with the room tone its records were built with; C1 runs both arms with the same setting |
-| The ear drifts deep into a long stream (up to 180 s) | stream rows at B6's step 0 and at B4's kept pack; stream batches in 1a/1b if a row is worse |
+| The ear drifts deep into a long stream (up to 180 s; a released session has 60 s, decision 0120) | stream rows at B6's step 0 and at B4's kept pack; stream batches in 1a/1b if a row is worse |
 | A build drops the user's audio, so the other ear cannot train on it | every build keeps 16 kHz audio or is recomputable; gaps are listed in the B5 report |
 | 1b memorizes or learns shortcuts | fresh audio, weighted details, minimal pairs, early stopping on dev, the swap test |
 | Facts drop in stages 2-4 | 1a/1b batches and a KL to 1b; split the LoRA only if needed |

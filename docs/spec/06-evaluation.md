@@ -118,6 +118,20 @@ back in one container, on the engine that is served (`profile_ja_live.yaml`), wh
   `backchannels`, `placed` and `takeover`. E11 is scored by turn. The checked turn of an item of `facts` has
   `right`, `type` and `distance`: right is an accepted spelling in the agent's text of that turn, as `sets.right` spells them
   (`saplex.text.canon.fold`, and kanji numerals as digits: 五時半, 5時半 and ５時半 are one; digits with 千 or 万 and thousands commas are read as one number, 100万 and 1,500; a numeral is not matched inside a longer number, 二 in 二十; katakana as hiragana); the score is by type and by distance. `traces-<k>.json` has the traces of run `k`.
+- The head (`saplex.eval.headed`, since M7-D3): `evaluate --plan <file> --head <task>/<run>` runs the plan on
+  the engine with its head and the head pack of that head LoRA (`paper_ja.head_pack`, written into the run as
+  `pack.pt`), `--pack <task>/<run>` on the thinker of another pack than the profile's. The engine is stepped at
+  real-time pace, the time between two steps given to the head (`Paced`), as the relay does. `how` also takes
+  `"head": false` (the pack alone, delegate banned), `"delegate": <bias>` and `"net": true` (`07-serving.md`).
+  A row of a conversation gains `delegated`, `script` (the text the mouth was fed: of the last script of the
+  turn, not of one that the user cut), `script_s` (from the end of the question to its first position) and, for a checked turn with a script, `script_right` and, if the script
+  is right, `copied`: whether the mouth's text is right too. The score `head` of a run: `rate` (delegated turns
+  of all), `copy` by type `[scripts with the fact that the mouth did not copy, scripts with the fact]`, the
+  median `delay_s` of all turns and of the delegated ones, and `done_ms`, from the moment a frame was due to
+  the end of its step (p50, p90, p99, `max_ms`, `over_80`). A run of a set of facts with `"native": <result.json
+  of native mode>` has the score `native`: native mode on the same turns by the checks as they are now, and
+  McNemar's test of the run against it. The pack alone and the head are paired as two runs of one name in one
+  result (`paired`). `configs/eval/head_pilot.json` is the plan of the pilot.
 - `nudge` says whether the ear heard the turn end while the agent was silent (the column `ended` of the frame
   log, set whatever the bias): only such a turn can a nudge change.
 - Paired statistics (`saplex.eval.paired`): `python -m saplex.eval.paired first/result.json second/result.json`

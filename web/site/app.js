@@ -21,6 +21,13 @@ import { AGENT, END, MIC, MIC_SAMPLES, SAMPLE_RATE, hello, packAudio, unpackAudi
 // widget, loads nothing from Cloudflare and sends an empty "bot": for a server whose bot check is a stand-in.
 const SERVER = "http://127.0.0.1:8001";
 const SITE_KEY = "";
+// HEAD says whether the server offers the head: the worker has a head pack (SAPLEX_HEAD). Only then does the page
+// show the choice, on or off at first as HEAD_ON says (decided at M7-D5); else every `hello` says no head.
+const HEAD = false;
+const HEAD_ON = false;
+// BLOG is the address of the owner's blog post about the demo; the text of its link is in index.html. While either
+// is empty the page shows no link.
+const BLOG = "";
 const TURNSTILE = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 const POLL_MS = 2000; // between two requests to admission
 // A POST without an answer is sent again until this long after the first one. While the gateway has no container,
@@ -226,9 +233,9 @@ async function post() {
   }
 }
 
-/** Ask admission for a session and wait until it is ready, over or refused. */
+/** Ask admission for a session and wait until it is ready, over or refused. The choice of the head is fixed now. */
 async function start() {
-  $("start").disabled = true;
+  $("start").disabled = $("head").disabled = true;
   try {
     let session = await post();
     if (!session) return;
@@ -254,7 +261,7 @@ function connect(ticket) {
   if (state !== "starting") show("starting"); // the engine is warm: what is left to wait for is the relay
   socket = relay();
   socket.binaryType = "arraybuffer";
-  socket.onopen = () => socket.send(hello(ticket));
+  socket.onopen = () => socket.send(hello(ticket, HEAD && $("head").checked));
   socket.onmessage = (event) => {
     try {
       receive(event.data);
@@ -295,7 +302,7 @@ function receive(data) {
   } else if (message.type === "closed") {
     finish("ended", message.reason);
   } else {
-    throw new RangeError("a message that protocol v1 does not have");
+    throw new RangeError("a message that protocol v2 does not have");
   }
 }
 
@@ -332,6 +339,10 @@ function giveUp() {
   lease = undefined;
 }
 
+$("choice").hidden = !HEAD;
+$("head").checked = HEAD_ON;
+$("blog").href = BLOG;
+$("blog").hidden = !BLOG || !$("blog").textContent.trim();
 $("consent").onchange = () => {
   $("check").disabled = !$("consent").checked;
 };

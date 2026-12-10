@@ -9,11 +9,15 @@ WebSocket handshake without the token are refused with 401 and start no containe
 the token, and holds a conversation of 4 s with the worker as the gateway does.
 
 `visit` needs the connection string of the ledger in SAPLEX_LEDGER_DSN and an open admission. It is one visitor:
-it asks for a session, waits for its ticket, speaks a tone for 160 s in real time, ends the session, and reads in
+it asks for a session, waits for its ticket, speaks a tone for 50 s in real time (a session has 60 s from its
+ticket on, and the relay ends a longer one with `deadline`), ends the session, and reads in
 the ledger that the lease is settled. Before it speaks it measures what a transaction of the ledger costs a poll.
 A session that ends without `closed` is named by its close code: 1006 is how a server that the provider stops shows.
 
 Both say how long after the end of a frame of the tone its answer came: the time of the way there and back.
+
+`worker` and `refused` count the containers of the app `saplex-demo`: for a deployment under another name, set
+SAPLEX_APP as its `modal deploy` had it, or a container that starts there is not seen.
 
 A line begins with `ok` or `FAIL`, and the status of the command is 1 if any check failed. No secret, ticket or
 session ID is printed. The packages of the extra `serve` are needed.
@@ -35,7 +39,7 @@ import numpy as np
 from saplex.serve import gateway, store
 from saplex.serve.protocol import MIC, MIC_SAMPLES, SAMPLE_RATE, VERSION, pack_audio, pack_control, unpack_audio
 
-APP = "saplex-demo"
+APP = os.environ.get("SAPLEX_APP", "saplex-demo")  # the app whose containers are counted
 WORKER_S = 4.0  # the conversation with the worker
 QUIET_S = 20  # between the refused requests and the second look at the containers
 START_S = 600  # a worker or a session that is not ready by then has failed
@@ -329,7 +333,7 @@ def visit(
 
         socket = dial(url.replace("http", "ws", 1) + "/ws", {"Origin": origin})
         try:
-            hello = pack_control("hello", v=VERSION, ticket=session["ticket"])
+            hello = pack_control("hello", v=VERSION, ticket=session["ticket"], head=False)
             found = summary(converse(socket, hello, seconds, hold))
         finally:
             socket.close()
@@ -389,7 +393,7 @@ def main(argv=None) -> int:
     command.add_argument("url", help="the address of the gateway")
     command.add_argument("--origin", required=True, help="an origin that the gateway allows")
     command.add_argument("--bot", default=DUMMY, help="the token of the bot check (default: Turnstile's test token)")
-    command.add_argument("--seconds", type=float, default=160, help="how long to speak (default: 160)")
+    command.add_argument("--seconds", type=float, default=50, help="how long to speak (default: 50)")
     command.add_argument("--count", type=int, default=1, help="sessions, one behind the other (default: 1)")
     command.add_argument("--dropouts", type=float, help="the share of the agent's audio that a session may lose")
     command = commands.add_parser("refused", help="a request that admission must refuse, and no container for it")

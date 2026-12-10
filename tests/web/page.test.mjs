@@ -65,6 +65,12 @@ test("the reasons for which admission refuses a visitor have their texts, and an
   assert.deepEqual(texts, ["budget", "closed", "quota", "full", "bot", "other"]);
 });
 
+test("the page states the limits of a session of spec 07: the cap in minutes, the silence in seconds", () => {
+  const [, cap, quiet] = SPEC_07.match(/^\| 4 \| Session \| (\d+) s cap, .*, (\d+) s without speech/m);
+  assert.deepEqual(all(PAGE, /最長 (\d+)\s+分/g), [String(cap / 60)]); // the terms
+  assert.deepEqual(all(PAGE, /(\d+) 秒間/g), [quiet, quiet]); // the terms and the text of the reason `silence`
+});
+
 test("the page takes for speech what the relay takes for speech (spec 07)", () => {
   const [level] = all(SPEC_07, /^\| `silence` \|.* a sample beyond ±(\d+), which is 1\/128 of full scale/gm);
   assert.deepEqual(all(APP, /^const MIC_PEAK = (\d+);/gm), [level]);
@@ -79,6 +85,25 @@ test("every outcome of the microphone check has its text", () => {
   const outcomes = [...told, ...failed].sort();
   assert.deepEqual(outcomes, ["denied", "failed", "heard", "missing", "quiet", "speak", "unsupported"]);
   assert.deepEqual(all(PAGE, /data-mic="([^"]+)"/g).sort(), outcomes);
+});
+
+test("the choice of the head comes before the start button, off, and only the script shows it", () => {
+  const available = section("available");
+  const choice = available.indexOf('<div id="choice" hidden>');
+  assert.ok(choice > 0 && choice < available.indexOf('id="start"'));
+  assert.match(available, /<input type="checkbox" id="head" autocomplete="off" \/>/); // not `checked`: app.js sets it
+  // The owner's label alone, with no description (2026-12-10).
+  const box = available.slice(choice).split("</div>")[0];
+  assert.deepEqual(all(box, />\s*([^<>]*\S)\s*</g), ["じっくり答えるモード（試験中）"]);
+  assert.match(APP, /^const HEAD_ON = false;$/m); // off until M7-D5 decides
+});
+
+test("before the start button, the owner's line of usage, then the link to the blog post, empty until it has an address", () => {
+  const [top] = PAGE.split('<section data-state="available"');
+  const usage = "ヘッドホンをお使いください（スピーカーだと自分の声を拾って止まることがあります）";
+  assert.ok(top.includes(`<p>${usage}</p>`)); // the owner's words, character for character
+  assert.ok(top.includes('<a id="blog" hidden></a>')); // no text and no address yet: the owner gives both
+  assert.match(APP, /^const BLOG = "";$/m);
 });
 
 test("the text for visitors is Japanese and all of it is in index.html: the scripts are ASCII", () => {

@@ -30,6 +30,23 @@ const [before, ...rest] = readFileSync(SITE, "utf8").split('const SITE_KEY = "";
 assert.equal(rest.length, 1); // app.js as it is has no site key
 writeFileSync(join(copy, "site/app.js"), `${before}const SITE_KEY = "${SITE_KEY}";\n${rest[0]}`);
 const KEYED = pathToFileURL(join(copy, "site/app.js")); // the page of a deployment whose bot check is Turnstile
+const [plain, ...others] = readFileSync(SITE, "utf8").split("const HEAD = false;\n");
+assert.equal(others.length, 1); // app.js as it is offers no head
+writeFileSync(join(copy, "site/headed.js"), `${plain}const HEAD = true;\n${others[0]}`);
+const HEADED = pathToFileURL(join(copy, "site/headed.js")); // the page of a deployment that offers the head
+/** A copy of app.js named `name` in which every line `const X = ...;` of `settings` is set as given. */
+function variant(name, settings) {
+  let text = readFileSync(SITE, "utf8");
+  for (const [line, set] of settings) {
+    assert.equal(text.split(`${line}\n`).length, 2, line); // app.js has the line once
+    text = text.replace(`${line}\n`, `${set}\n`);
+  }
+  writeFileSync(join(copy, `site/${name}`), text);
+  return pathToFileURL(join(copy, `site/${name}`));
+}
+const HEAD_ON = variant("head-on.js", [["const HEAD = false;", "const HEAD = true;"], ["const HEAD_ON = false;", "const HEAD_ON = true;"]]);
+const BLOG = "https://blog.example/saplex-ja"; // a stand-in for the owner's post
+const BLOGGED = variant("blogged.js", [['const BLOG = "";', `const BLOG = "${BLOG}";`]]);
 
 /** An element of the page, as far as app.js looks at one. */
 const element = (dataset, more) => ({
@@ -53,8 +70,9 @@ const marked = (html, name) =>
 
 /** A browser that has loaded the page `app`. `answers` are those of admission, in order: NONE for a request without
  * an answer, a SyntaxError for an answer that is not JSON, a promise for an answer that comes when the test says.
- * `microphone` is getUserMedia. A test that sets `world.deviceRateOnly` has a browser without a context at 24 kHz. */
-async function visit(t, answers, microphone, app = SITE, search = "") {
+ * `microphone` is getUserMedia. A test that sets `world.deviceRateOnly` has a browser without a context at 24 kHz.
+ * `texts` are the texts that the page has in its elements, by id. */
+async function visit(t, answers, microphone, app = SITE, search = "", texts = {}) {
   globalThis.location = { search }; // of the address of the page
   const world = { now: 0, requests: [], sockets: [], micStopped: false, contextClosed: false, nodes: {}, sources: [] };
   Object.assign(world, { contexts: [], meters: [element({}, { min: -60 }), element({}, { min: -60 })] });
@@ -65,7 +83,8 @@ async function visit(t, answers, microphone, app = SITE, search = "") {
   t.mock.method(performance, "now", () => world.now);
   const ids = {};
   const has = (id, attribute) => PAGE.includes(`id="${id}" ${attribute}`);
-  world.$ = (id) => (ids[id] ??= element({}, { hidden: has(id, "hidden"), disabled: has(id, "disabled") }));
+  const first = (id) => ({ hidden: has(id, "hidden"), disabled: has(id, "disabled"), textContent: texts[id] ?? "" });
+  world.$ = (id) => (ids[id] ??= element({}, first(id)));
   world.sections = PAGE.split("<section ")
     .slice(1)
     .map((html) => {
@@ -241,6 +260,7 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   const world = await visit(t, [{ id: "s1", state: "ready", ticket: "T" }]);
   const { $ } = world;
   assert.deepEqual([$("check").disabled, $("start").disabled, shown(world)], [true, true, ["available"]]);
+  assert.equal($("choice").hidden, true); // the server offers no head: the page shows no choice
   for (const checked of [true, false, true]) {
     $("consent").checked = checked;
     $("consent").onchange();
@@ -270,6 +290,7 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   const socket = open(world);
   world.mic(2000); // before `ready`: not sent
   assert.deepEqual([socket.sent, shown(world)], [[hello("T")], ["starting"]]);
+  assert.equal(JSON.parse(socket.sent[0]).head, false);
 
   socket.onmessage({ data: JSON.stringify(READY) });
   assert.deepEqual(shown(world), ["conversation"]);
@@ -295,6 +316,45 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   const options = { numberOfInputs: 0, outputChannelCount: [1], processorOptions: { measure: false } };
   assert.deepEqual([world.nodes.playout.options, world.sources.map((source) => source.to)], [options, [["capture"]]]);
   assert.deepEqual([world.nodes.playout.port.onmessage, $("measured").hidden], [undefined, true]);
+});
+
+test("where the server offers the head, the visitor chooses it before start, once for the conversation", async (t) => {
+  for (const chosen of [false, true]) {
+    const world = await visit(t, [{ id: "s1", state: "ready", ticket: "T" }], undefined, HEADED);
+    const { $ } = world;
+    assert.deepEqual([$("choice").hidden, $("head").disabled], [false, false]);
+    $("head").checked = chosen;
+    await start(world);
+    assert.equal($("head").disabled, true); // from the start button on, the choice is fixed
+    const socket = open(world, READY);
+    $("head").checked = !chosen; // in mid-conversation: nothing is said of it
+    world.mic(2000);
+    world.buttons.find((button) => button.dataset.leave === "end").onclick();
+    assert.deepEqual(socket.sent.filter((data) => typeof data === "string"), [hello("T", chosen), END]);
+  }
+});
+
+test("the switch starts as HEAD_ON says, off in the repository, and the visitor may change it", async (t) => {
+  for (const [app, on] of [[HEADED, false], [HEAD_ON, true]]) {
+    const world = await visit(t, [{ id: "s1", state: "ready", ticket: "T" }], undefined, app);
+    assert.equal(world.$("head").checked, on);
+    await start(world);
+    assert.deepEqual(open(world, READY).sent, [hello("T", on)]); // the visitor has not touched it
+  }
+  const world = await visit(t, [], undefined, SITE);
+  assert.equal(world.$("head").checked, false); // HEAD_ON of app.js as it is
+});
+
+test("the link to the blog post shows only once it has both an address and a text", async (t) => {
+  const named = { blog: "the post" }; // a stand-in for the text that the owner writes in index.html
+  const plain = await visit(t, [], undefined, SITE, "", named);
+  assert.equal(plain.$("blog").hidden, true); // app.js as it is has no address: nothing is shown
+  for (const texts of [{}, { blog: " \n " }]) {
+    const nameless = await visit(t, [], undefined, BLOGGED, "", texts);
+    assert.equal(nameless.$("blog").hidden, true, JSON.stringify(texts)); // no link that has nothing to read
+  }
+  const blogged = await visit(t, [], undefined, BLOGGED, "", named);
+  assert.deepEqual([blogged.$("blog").hidden, blogged.$("blog").href], [false, BLOG]);
 });
 
 test("with ?measure the page finds the delay of the device, then shows the latencies of the session; it sends none", async (t) => {
@@ -484,7 +544,7 @@ test("a session that waits shows its place and asks every 2 s; a mic packet from
 });
 
 for (const text of ['{"type":"pong"}', hello("T"), "5", "not JSON"]) {
-  test(`a text that protocol v1 does not have ends the session as connection: ${text}`, async (t) => {
+  test(`a text that protocol v2 does not have ends the session as connection: ${text}`, async (t) => {
     const world = await visit(t, [{ id: "s6", state: "ready", ticket: "T" }]);
     await start(world);
     const socket = open(world, READY);
