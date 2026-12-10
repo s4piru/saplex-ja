@@ -22,7 +22,7 @@ from test_relay import ORIGIN, Browser, told
 
 from saplex.serve import admission as admission_module
 from saplex.serve import ledger as ledger_module
-from saplex.serve.admission import CHOOSE_S, GRACE_S, HEAD_WAIT_S, PRESS_S, TICKET_S, Admission
+from saplex.serve.admission import CHOOSE_S, CUT_S, GRACE_S, HEAD_WAIT_S, PRESS_S, TICKET_S, Admission
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.protocol import pack_control
@@ -438,6 +438,16 @@ def test_a_countdown_that_runs_out_releases_the_slot_whether_or_not_the_page_ask
     assert desk.app.redeem(ticket["ticket"]) is None
 
 
+def test_a_countdown_ends_before_the_deadline_of_its_lease_as_a_wait(store):
+    """An engine ready 400 s after the claim of a lease of 420 s: the countdown ends `CUT_S` before the deadline,
+    and the lease is a wait billed the time held, not reaped at its deadline as a session."""
+    desk = Desk(store, visitor_sessions=1)
+    session = desk.visitor(1)
+    desk.wait(398)
+    assert window(desk, session)["left"] == 15  # not 20: the slot goes at 418 s, `GRACE_S` after the page shows 0
+    released(desk, session, T0 + timedelta(seconds=LEASE_S - CUT_S), cost(LEASE_S - CUT_S))
+
+
 @pytest.mark.parametrize(
     ("phase", "billed"),
     # Without a countdown as before: nothing in the queue, the whole reservation while the engine starts.
@@ -665,6 +675,8 @@ def test_a_visitor_has_three_waits_for_the_head_a_day_and_then_the_answer_of_a_u
         status, session = desk.post(f"key-{k}")
         assert status == 202, end
         assert window(desk, session)["phase"] == "choose"
+        if k == 2:  # a second tab while the third holds the slot: that lease may yet end as a fourth wait
+            assert desk.post("tab") == (403, {"reason": "quota"})
         if end == "closed tab":
             assert desk.delete(session) == (200, {"id": session["id"], "state": "ended"})
         else:

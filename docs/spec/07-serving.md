@@ -421,7 +421,9 @@ DELETE gives the slot up at once. A lease whose countdown ends without a convers
 since its claim, as a session is, and is no session of its visitor but one of its 3 waits of the day
 (`Ledger.cancel` with `held_cents`; "Quota" of "Ledger"); the
 countdown goes only once the ledger has done so, so that a transaction that fails is tried again by the next sweep.
-The countdowns live in the gateway's memory: a restart of the gateway leaves the lease its deadline, as before. The
+The countdowns live in the gateway's memory: a restart of the gateway leaves the lease its deadline, as before. A
+countdown ends `CUT_S` (2 s) before the deadline of its lease at the latest, and its `left` reaches 0 `GRACE_S`
+before that: an engine ready late leaves a wait, not a lease that the reaper settles at its deadline as a session. The
 longest hold without a conversation is 20 + 60 + 15 + 3 = 98 s; `TICKET_S` is 100 s, those and 2 s for the page to
 ask once the engine is ready, so that a conversation after it has its 60 s within the lease. The build moves whenever
 no conversation runs, the countdowns and the gaps between sessions included: after a cold start, a visitor who waits
@@ -843,7 +845,8 @@ stateDiagram-v2
   epoch -1) is no session either, but a visitor hash gets `Limits.visitor_waits` of them a day (the owner,
   2026-12-10); its held time is billed to the day as any. With the sessions or the waits of its day used up, a
   visitor hash is refused with `quota` until the next day (UTC), sessions left or not; a wait that has begun is
-  never cut by it. A lease that held the slot and was cancelled while the engine started, or reaped at its
+  never cut by it. A lease that is not settled counts as a session and as a wait, since it may end as either: a
+  second tab gets no wait past the cap. A lease that held the slot and was cancelled while the engine started, or reaped at its
   deadline, is a session, as before.
 - **Books.** The books agree when every row of `period` is the sum over the leases of its day or month (the
   reservations of those not settled, the bills of those settled), every lease has the rows of its day and its

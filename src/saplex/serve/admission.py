@@ -25,6 +25,9 @@ from saplex.serve.relay import SILENCE_S, Grant
 # after a countdown's end: the page shows the seconds left of its last answer, up to a poll (2 s) old and rounded up
 # (1 s), and a press while it shows some is not refused.
 CHOOSE_S, HEAD_WAIT_S, PRESS_S, GRACE_S = 20, 60, 15, 3
+# A countdown ends so long before the deadline of its lease at the latest: the gateway looks at the countdowns every
+# second, so `expire` releases the slot as a wait before the reaper settles the lease as a session.
+CUT_S = 2
 # A ticket is valid this long, and a lease has these seconds between the ready engine and its session: 2 s for the
 # page to ask again once the engine is ready, and the longest of those waits with the grace at its end.
 TICKET_S = 2 + CHOOSE_S + HEAD_WAIT_S + PRESS_S + GRACE_S
@@ -151,7 +154,8 @@ class Admission:
             session.update(state="ready", ticket=f"{body}.{self._mac(body.encode())}")
             hold = self._hold(lease, at, wait)
             if hold:
-                session.update(phase=hold.phase, left=max(0, _whole_seconds(hold.until - at)))
+                ends = min(hold.until, hold.cut - timedelta(seconds=GRACE_S))  # the slot goes `GRACE_S` later
+                session.update(phase=hold.phase, left=max(0, _whole_seconds(ends - at)))
             if hold and hold.phase == "wait":
                 session["estimate"] = max(0, _whole_seconds(hold.since + timedelta(seconds=HEAD_S) - at))
         elif lease.state == "reserved":  # the engine starts
@@ -170,7 +174,8 @@ class Admission:
             hold = self._holds.get(lease.id)
             if hold is None and building:
                 claimed = lease.deadline - timedelta(seconds=self.ledger.limits.lease_seconds)
-                hold = self._holds[lease.id] = _Hold(claimed, at, "choose", at + timedelta(seconds=CHOOSE_S))
+                cut = lease.deadline - timedelta(seconds=CUT_S)
+                hold = self._holds[lease.id] = _Hold(claimed, at, "choose", at + timedelta(seconds=CHOOSE_S), cut)
             if hold:
                 hold.move(at, building, wait)
             return hold
@@ -238,6 +243,7 @@ class _Hold:
     since: datetime  # when the countdown began: the estimate of the head counts from then
     phase: str  # choose | wait | press | late
     until: datetime  # the end of the phase: the slot goes `GRACE_S` later, or for `wait` once `late` is over
+    cut: datetime  # the slot goes then at the latest: `CUT_S` before the deadline of the lease
 
     def move(self, at: datetime, building: bool, wait: bool) -> None:
         """Move on to `at`, at which the head is still `building` or not, and the visitor waits for it or not."""
@@ -249,8 +255,10 @@ class _Hold:
             self.phase, self.until = "wait", min(at, self.until) + timedelta(seconds=HEAD_WAIT_S)
 
     def over(self, at: datetime) -> bool:
-        """Whether the slot goes at `at`: the grace after the end of the phase, or of the `late` after a `wait`."""
-        return at >= self.until + timedelta(seconds=(PRESS_S if self.phase == "wait" else 0) + GRACE_S)
+        """Whether the slot goes at `at`: the grace after the end of the phase, or of the `late` after a `wait`, or
+        the cut before the deadline of the lease if that is sooner."""
+        ends = self.until + timedelta(seconds=(PRESS_S if self.phase == "wait" else 0) + GRACE_S)
+        return at >= min(ends, self.cut)
 
 
 def _whole_seconds(left: timedelta) -> int:

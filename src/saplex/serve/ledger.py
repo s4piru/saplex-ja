@@ -87,10 +87,12 @@ class Ledger:
                 return Refusal("budget")
             # Limit: sessions per visitor hash per day. A lease that left the queue without the slot is no session,
             # and neither is one that gave up the slot unused at the end of its wait for the head (`cancel`): that is
-            # a wait, and waits per visitor hash per day are a limit of their own (the owner, 2026-12-10).
+            # a wait, and waits per visitor hash per day are a limit of their own (the owner, 2026-12-10). A lease
+            # that is not settled may end as either, so it counts as both: a second tab gets no wait past the cap.
             cur.execute(
                 "SELECT COUNT(CASE WHEN epoch > 0 OR settled_at IS NULL THEN 1 END),"
-                " COUNT(CASE WHEN epoch < 0 THEN 1 END) FROM lease WHERE visitor_hash = ? AND created_at LIKE ?",
+                " COUNT(CASE WHEN epoch < 0 OR settled_at IS NULL THEN 1 END)"
+                " FROM lease WHERE visitor_hash = ? AND created_at LIKE ?",
                 (visitor_hash, stamp[:10] + "%"),
             )
             sessions, waits = cur.fetchone()
