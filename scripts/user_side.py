@@ -344,10 +344,12 @@ def real_job(
     seed: int,
     source: str = "",
     again: str = "",
+    fewest: int = builds.SIZES[0],
 ) -> dict:
     """The records of `real` (see the top of the file); with `source` and `again`, the task and the run whose
     replies are composed again (`real --again`), the dialogues alone, from the replies in that task's folder,
-    without the speakers that the set `<again>-3b` keeps out of training (`builds.kept_out`)."""
+    without the speakers that the set `<again>-3b` keeps out of training (`builds.kept_out`). A dialogue has
+    `fewest` to SIZES[1] exchanges (2 for a run of `floor`, FLOOR_SIZES)."""
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / f"attempt-real-{attempt}", runs.commit)
@@ -377,7 +379,7 @@ def real_job(
         test = encode.encode(step, *encode.tone())
     gen, results = {"audio": f"{source or TASK}/{again or run_id}", "moshi": "0.2.13", "clips": said["clips"]}, {}
     sets = {} if source else {"": ([[number] for number in usable], SINGLE)}
-    sets["-3b"] = (rules.dialogues(by_voice, seed, builds.SIZES, times), DIALOGUE)
+    sets["-3b"] = (rules.dialogues(by_voice, seed, (fewest, builds.SIZES[1]), times), DIALOGUE)
     for suffix, (groups, stage) in sets.items():
         folder, done = Path(f"{builds.RECORDS}/{run_id}{suffix}"), []
         for at in range(0, len(groups), builds.PART):  # parts of PART records: a restart skips the finished ones
@@ -1319,6 +1321,7 @@ def real(
     minutes: int = 30,
     run: str = "",
     again: str = "",
+    fewest: int = builds.SIZES[0],
 ):
     begin()
     said = json.loads(Path(scripts, "said.json").read_text(encoding="utf-8"))
@@ -1354,7 +1357,7 @@ def real(
     job, source = real_job.with_options(**bake.host(gpu, 60 * minutes)[0]), again and (bake.SOURCE or TASK)
     made = bake.patient(
         lambda attempt: job.spawn(
-            run, attempt, last, said, rows, agent["id"], found, words, spans, times, seed, source, again
+            run, attempt, last, said, rows, agent["id"], found, words, spans, times, seed, source, again, fewest
         )
     )
     seconds = sum(one["seconds"]["job"] for one in ((made,) if again else (clips, heard, second, made)))

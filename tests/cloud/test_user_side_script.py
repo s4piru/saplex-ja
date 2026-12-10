@@ -105,8 +105,11 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     assert jobs[1].asked[1][0] == "run1" and jobs[1].asked[1][3] == user_side.tts_bakeoff.asked(rows, clips)
     assert [who["id"] for who in spoke] == ["a000"] and planned == cells  # the agent alone speaks: the users are clips
     assert sorted(clip["file"] for clip in jobs[2].asked[1][3]) == sorted(passing)
-    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, source, again) = jobs[3].asked
+    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, source, again, fewest) = jobs[
+        3
+    ].asked
     assert (options["gpu"], run, voice, times, seed, source, again) == ("L4", "run1", "a000", 2, 0, "", "")
+    assert fewest == 3  # dialogues of 3 to 6 exchanges, but of a run of `floor` (`--fewest 2`)
     assert link == {"clips": "20261209T000000Z", "first": 0} and lines == rows
     assert set(by_row) == {row["id"] for row in replies} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" in words
@@ -128,8 +131,8 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
         job.asked.clear()
     user_side.real.info.raw_f(scripts=str(scripts), times=2, again="old")
     assert jobs[0].asked == jobs[1].asked == jobs[2].asked == []
-    _, (run, *_, by_row, words, spans, times, seed, source, again) = jobs[3].asked
-    assert (run, times, seed, source, again) == ("run2", 2, 0, "M7-A3", "old")
+    _, (run, *_, by_row, words, spans, times, seed, source, again, fewest) = jobs[3].asked
+    assert (run, times, seed, source, again, fewest) == ("run2", 2, 0, "M7-A3", "old", 3)
     assert by_row["0000-01"]["file"] == "old/line/a000/0000-01.wav" in words and set(spans) == {
         f"old/{file}" for file in passing
     }
@@ -256,7 +259,12 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
         monkeypatch.setattr(user_side.builds, name, value)
     monkeypatch.setattr(user_side.builds, "left_out", lambda folder: {"d3b-000000"} if "old-3b" in folder else set())
     monkeypatch.setattr(user_side.builds, "real", lambda *given: made.update(gen=dict(given[13])) or ([], {}, []))
-    monkeypatch.setattr(user_side.rules, "dialogues", lambda by_voice, *rest: asked.append(by_voice) or [["0000"]])
+    sizes = []
+    monkeypatch.setattr(
+        user_side.rules,
+        "dialogues",
+        lambda by_voice, seed, size, times: asked.append(by_voice) or sizes.append(size) or [["0000"]],
+    )
     for name, value in (("RUNS_MOUNT", str(tmp_path / "runs")), ("claim", lambda *a: None)):
         monkeypatch.setattr(user_side.volume, name, value)
     monkeypatch.setattr(user_side.volume, "check_deadline", lambda deadline: None)
@@ -277,6 +285,8 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     user_side.real_job.local("new", "1", 0.0, *given, "old")
     assert list(asked[-1]) == ["v2"]  # v0 is in left_out.json for old-3b, v1 not in clean's copy of it
     assert made["gen"]["audio"] == "M7-A3/old"  # the folder that holds the replies, not the new run's
+    user_side.real_job.local("newer", "1", 0.0, *given, "old", 2)
+    assert sizes == [(3, 6), (2, 6)]  # a run of `floor`: dialogues of 2 to 6 exchanges
 
 
 def jchat_part(tmp_path, monkeypatch):
