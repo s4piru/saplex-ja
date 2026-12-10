@@ -69,3 +69,7 @@ Step 6: the 11 `-3b`, the 26 `-3b2`, `real --again <run> --times 2 --seed 0 --st
 `SAPLEX_TASK=M7-C8 modal run --detach scripts/user_side.py::process --data M7-C8/<first>-3b2,... --count 0 --jobs 3
 --minutes 90`. Step 7, after `fits` of the 13 text runs: the 26 `-4a`, the 8 `-c8`, the 5 `real`, then `process` of
 the 26 `-4a` and 8 `-c8` folders (real ones are not processed); a dialogue is listed plain or processed, not both.
+
+Bank (`backs` run `M7-C8/20261210T115500Z`): 152 of 157 train voices have backchannels of their own, 151 stop
+phrases. u075, u094, u116, u133 and u152 failed every clip at the fixed seed: the second `backs` run is dropped
+(undo: a `--seed` option of `backs`, about $0.05).
