@@ -361,7 +361,8 @@ manifest and no diarizer turn running into those 0.6 s (`unheard`), one start la
 and the next stored window 0.4 s or more behind the window's stop. "manifest" is used only where `unheard` passes
 at most 5% of the sentence ends inside windows with a measured silence under 0.4 s (the job reports the share);
 else its turns are dropped. Each clip names its `proof` ("clip" for a whole clip of `fetch`); the E1 set of dev
-requires no end (a turn whose "manifest" fails the check stays with no proof), but its turns too end where the
+(`e1-jchat-dev`, or a new name with `--stored-as`: a stored set is written once, so the runs that read it keep their
+items) requires no end (a turn whose "manifest" fails the check stays with no proof), but its turns too end where the
 speaker stops: at the window's last word or before a quiet silence of 0.3 s, never inside running speech. The
 diarizer turns and the starts of the manifest, read in memory and never stored, show one speaker over the whole turn; the voice of a turn is that speaker of its dialogue, `jc-` and
 a hash of both (`saplex.datagen.user_side.talker`), so that a speaker's turns make dialogues of one speaker and
