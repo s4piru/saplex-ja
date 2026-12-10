@@ -413,6 +413,13 @@ persona.
   match dropped, the counts reported. For both arms the SE-PAD curves behind true turn ends and inside pauses and
   the 2 s simulations at 0.8 and 1.0 are reported beside Mimi's step-1 numbers. A mixed result: the lead decides
   with a Fable helper.
+- **A third quarter arm** (the owner, 2026-12-10; about $35), because the pause turns did not move E1 at matched
+  decoding: from the student's 3a on the first arm's data, all else equal, with the PAD frames inside a user's pause
+  weighted 1.0 instead of 0.3 (SS and SE stay 1.5; spec 04's weights are inferred, not the paper's). Before it, with
+  no GPU: no SE or SS inside a pause of the pause turns, their share and lengths as built, against E1's pauses; a
+  label fault is fixed first and folded into this arm. Evaluated at 0.8 and 1.0 with the start rate inside pauses,
+  paired against the first arm. Adopted for C2 only if E11 on both sets is not lower at matched decoding; a lower
+  E1 alone is not enough. If it is not done when C2's data is ready, C2 starts with the first arm.
 - **Money**: guide $250 (estimate about $215) (the owner, 2026-12-10: so that the work does not stop overnight; the month's total
   stays the real limit): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
@@ -592,6 +599,9 @@ API key. Write the final report: what each change bought, with paired comparison
   (J-CHAT by show) and the owner's recordings.
 - **Paired comparisons** on the same items (McNemar or a paired bootstrap) with 95% CIs. No clear difference is a
   tie: take the simpler or cheaper option.
+- **When in doubt, the agent speaks** (the owner, 2026-12-10): a turn left unanswered is worse than an early start,
+  which the user can talk over. In every timing trade-off E11 outranks E1 (for example a temperature of 1.0 over
+  0.8 where the two trade them), and E4, stopping when the user keeps talking, matters all the more.
 - **Size**: E11 has 200 turns per voice group (about ±4 points at 0.9).
 - **Break down**: facts by type, E11 by turn.
 - **Record**: every run's ID and billed cost in the reports.
