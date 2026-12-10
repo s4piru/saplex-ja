@@ -321,13 +321,16 @@ times and the corpus's punctuation). `words` aligns every window of the stored p
 the private data volume (`/data/jchat/words/<split>/<part>.json`: for each window in its order, [word, start, end]
 in s of the window); `natural` cuts on the CPU from them (`cut_job`, a part each) and hears only the cut turns
 again. A turn ends at a word the corpus's text ends a sentence with, and never on the sentence alone
-(`saplex.datagen.user_side.end_proof`, decision 0130): "quiet", 0.6 s or more of quiet inside the window; or
-"manifest", at the window's last word, no word or diarizer turn of anyone within 0.6 s behind it in the corpus
-dialogue's manifest, one later (never a dialogue's last word), and the next stored window 0.4 s or more behind the
-window's stop. "manifest" is used only where it passes at most 5% of the sentence ends inside windows with a
-measured silence under 0.4 s (the job reports the share). Each clip names its `proof` ("clip" for a whole clip of
-`fetch`); the E1 set of dev requires no end. The diarizer turns and the starts of the manifest, read in memory and
-never stored, show one speaker over the whole turn; the voice of a turn is that speaker of its dialogue, `jc-` and
+(`saplex.datagen.user_side.end_proof`, decision 0130): "quiet", 0.6 s or more of unbroken quiet inside the window
+before the next word (`still`); or "manifest", at the window's last word, the window quiet behind it but for the
+aligner's 80 ms, no word or diarizer turn of anyone starting within 0.6 s behind it in the corpus dialogue's
+manifest and no diarizer turn running into those 0.6 s (`unheard`), one start later (never a dialogue's last word),
+and the next stored window 0.4 s or more behind the window's stop. "manifest" is used only where `unheard` passes
+at most 5% of the sentence ends inside windows with a measured silence under 0.4 s (the job reports the share);
+else its turns are dropped. Each clip names its `proof` ("clip" for a whole clip of `fetch`); the E1 set of dev
+requires no end (a turn whose "manifest" fails the check stays with no proof), but its turns too end where the
+speaker stops: at the window's last word or before a quiet silence of 0.3 s, never inside running speech. The
+diarizer turns and the starts of the manifest, read in memory and never stored, show one speaker over the whole turn; the voice of a turn is that speaker of its dialogue, `jc-` and
 a hash of both (`saplex.datagen.user_side.talker`), so that a speaker's turns make dialogues of one speaker and
 neither the corpus's id nor its label is kept; at most `EPISODE_MOST` turns of one dialogue of the corpus, its
 nearest to an episode, as the cap per source of plan v2's C2; the job reports how many voices, dialogues and shows
