@@ -181,6 +181,35 @@ def stage_data(data) -> str:
 LEFT_OUT = Path(__file__).resolve().parents[3] / "configs" / "data" / "left_out.json"
 
 
+WITHIN = 0.1  # s between two lengths of the speech of one recording: one fetch times it 0.00-0.08 s apart
+
+
+def matched(clips, held) -> list[int]:
+    """The places in `clips` of those that may be one of the recordings `held` that an evaluation keeps, both as
+    (label, text, seconds of speech): the texts are one (`normalize`: punctuation and width aside) and the lengths
+    WITHIN of each other, for a held clip of the same label or of none (a set of the evaluation names no speaker of
+    the corpus); a held clip without a text is a held voice, and every clip of that label matches it. A clip without
+    a text matches no text. A held length may be a pair, the shortest and the longest it can be (a file's length
+    without the margins it may have, `saplex.eval.sets.lengths`): a clip WITHIN of that range matches."""
+    voices, by_text = set(), {}
+    for label, text, seconds in held:
+        if text is None:
+            voices.add(label)
+        else:
+            shortest, longest = seconds if isinstance(seconds, list | tuple) else (seconds, seconds)
+            by_text.setdefault(normalize(text), []).append((label, shortest, longest))
+    return [
+        at
+        for at, (label, text, seconds) in enumerate(clips)
+        if label in voices
+        or text is not None
+        and any(
+            other in (None, label) and shortest - WITHIN <= seconds <= longest + WITHIN
+            for other, shortest, longest in by_text.get(normalize(text), ())
+        )
+    ]
+
+
 def left_out(folder, path=LEFT_OUT) -> set:
     """The ids of the records of `folder` that no trainer reads, each folder with the reason (`left_out.json`)."""
     return set(json.loads(Path(path).read_text(encoding="utf-8")).get(folder, {}).get("records", []))

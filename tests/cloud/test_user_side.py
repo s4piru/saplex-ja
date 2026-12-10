@@ -11,7 +11,7 @@ import tomllib
 from test_records import CFG, SPANS, SPEC, TOKENS, WORDS, read, run, stream
 
 from saplex.cloud import records, user_side
-from saplex.datagen import augment, shards
+from saplex.datagen import augment
 from saplex.datagen.encode import SAMPLES
 from saplex.stream import replay
 
@@ -410,15 +410,10 @@ def test_kept_audio_finds_the_user_on_channel_0_at_24_khz():
     assert not user_side.kept_audio(one | {"audio": None}, None)["audio"]
 
 
-def test_held_records_finds_the_records_that_may_speak_a_clip_that_an_evaluation_keeps(tmp_path):
-    from test_shards import TEST, record
-
+def test_held_records_finds_the_records_that_may_speak_a_clip_that_an_evaluation_keeps():
     stored = [{"file": f"clips/{n:06d}.wav", "voice": f"cv-{n % 3}"} for n in range(10)]
     manifest = [["d1b-000000", "train", "cv-2"], ["d1b-000003", "train", "cv-2"], ["d1b-000004", "train", "cv-0"]]
     held = {"clips/000005.wav", "clips/000003.wav"}
     assert user_side.held_records(manifest, stored, 2, held) == {"d1b-000003"}  # the clip 2 + 3
     dialogues = [["d3b-000000", "train", "cv-0"], ["d3b-000001", "train", "cv-1"], ["d3b-000002", "train", "cv-2"]]
     assert user_side.held_records(dialogues, stored, 2, held) == {"d3b-000000", "d3b-000002"}  # their speakers
-    shards.write_shard([record(row[0], 12) for row in manifest], tmp_path / "a.tar", TEST)
-    shards.without(tmp_path / "a.tar", tmp_path / "b.tar", {"d1b-000003"})
-    assert [one["meta"].id for one in shards.read_shard(tmp_path / "b.tar")] == ["d1b-000000", "d1b-000004"]

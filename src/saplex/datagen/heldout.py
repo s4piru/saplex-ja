@@ -23,14 +23,20 @@ def load(path=RULES) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def check(voices, path=RULES):
-    """Raise ValueError if one of `voices`, the user voices of the records of the split `train` that a build
-    writes or a trainer loads, is held out by the rules of `path`. A build that cannot read the rules fails too."""
+def voices(path=RULES) -> set[str]:
+    """The voices that the rules of `path` hold out: the designed voices of `dev` and `sealed` (D5's sealed voices
+    among them), Open JTalk where it is `never` a training voice, and the persons of `basis`."""
     rules = load(path)
     held = {name for names in rules["qwen3_tts"].values() for name in names}
     held |= {JTALK} if rules["open_jtalk"] == "never" else set()
-    held |= set(rules.get("basis") or [])
-    if leaked := sorted(held.intersection(voices)):
+    return held | set(rules.get("basis") or [])
+
+
+def check(names, path=RULES):
+    """Raise ValueError if one of `names`, the user voices of the records of the split `train` that a build
+    writes or a trainer loads, is held out by the rules of `path` (`voices`). A build that cannot read the rules
+    fails too."""
+    if leaked := sorted(voices(path).intersection(names)):
         raise ValueError(f"held-out voices in training data: {', '.join(leaked)} ({path})")
 
 
