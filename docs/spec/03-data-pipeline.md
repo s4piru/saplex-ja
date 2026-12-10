@@ -270,8 +270,14 @@ that is dropped after the filter (for its reading) does not count against the tw
 - **Text given to the engine**: the display text with every span whose reading the script fixed written in
   hiragana (`voices.spoken`). An utterance with a thinking pause is synthesized whole; the timeline cuts it.
 - **Backchannel bank**: `configs/backchannels.json`, `{role: {item: [clip, ...]}}` with the clips that the
-  recognizer heard as written: 20 items for the agent, 15 for the users.
+  recognizer heard as written: 20 items for the agent, 15 for the users, and under `stop` the stop phrases of the
+  users (ちょっと待って, 待って; `voice_bank.STOPS`), which only open a barge-in of 4a.
 - `scripts/tts_bakeoff.py::bank` makes all of them in one run (`saplex.cloud.voice_bank`); nobody listened.
+  `backs` (M7-C8) gives every train user voice of the registry clips: the 14 user items but ほんと to each voice
+  without one (`lacking`), the stop phrases to each voice without one (`lacking(..., "stop")`), one try each, for a
+  voice whose reference passes; `add` puts the clips that pass behind those of the bank, so a clip's place in its
+  list does not change, and `backs` again makes only what a run before it did not. A dev or sealed
+  voice gets none; a real voice speaks only its own recordings (`real`, decision 0129).
 - **GPU memory** (`tts_bakeoff.synthesize`, `recognize`): the largest batch runs first; a TTS batch whose clips times
   frame limit pass `FRAMES` (6,000), or any batch that runs out of GPU memory, is made in halves, each with the seed of
   its own first row. A synthesis or recognition job started again goes on from what it saved and pays nothing twice.

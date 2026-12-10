@@ -484,11 +484,13 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     for name, job in (("stored", kept), ("synthesize_job", None), ("recognize_job", None), ("second_job", None)):
         monkeypatch.setattr(script, name, job)
     fourth.asked.clear()  # stage 4a has the users' backchannels; a text run of dialogues has none of the agent
-    (tmp_path / "backchannels.json").write_text(json.dumps({"a": {}, "u": {"うん": ["M1-04/run/bc/u000/ub01.wav"]}}))
+    clips = {"a": {}, "u": {"うん": ["M1-04/run/bc/u000/ub01.wav"]}, "stop": {"待って": ["M7-C8/r/stop/u000/sb01.wav"]}}
+    (tmp_path / "backchannels.json").write_text(json.dumps(clips))
     (tmp_path / "result.json").write_text(json.dumps({"run": "run"}), encoding="utf-8")
     script.records.info.raw_f(scripts=str(tmp_path), stage="4a,4b", resume="run1,run2,run3", overlap="0.3,0.8", draw=1)
     assert fourth.asked[1][0] == "run1" and fourth.asked[1][5:8] == (by_row, words, spans)
     bank = {"a": [], "u": {"u000": [["うん", "M1-04/run/bc/u000/ub01.wav"]]}}
+    bank["stop"] = {"u000": [["待って", "M7-C8/r/stop/u000/sb01.wav"]]}
     assert fourth.asked[1][10:] == (["4a", "4b"], bank, 1, [0.3, 0.8], "", "run", 1)
     fourth.asked.clear()  # a second composition of the same clips beside the first
     folders.add("M1-08/run1")
