@@ -184,32 +184,46 @@ def test_a_users_turn_may_pause_in_the_silence_behind_a_filler_unless_it_speaks_
     assert [turn.cut for turn in greeting] == [None] * 4
 
 
-def test_a_users_turn_pauses_only_where_the_pause_is_filled_with_quiet(tmp_path):
+def test_a_place_is_loud_where_the_room_would_loop_the_clips_own_sound(tmp_path):
     _, _, dialogues, found, words, spans = run(tmp_path)
-    script = [
-        row | {"display": "えっと、三本ください。"} if row["display"] == "三本ください。" else row
-        for row in dialogues["0000"][1]
-    ]
-    whole = [["えっと", 0.1, 0.3], ["三本", 0.5, 1.4], ["ください", 1.4, 2.4]]  # no 0.2 s of the clip outside it
 
-    def clip(gap):  # the user sounds all through the clip of 2.5 s, but at the level `gap` behind えっと
+    def user(display, *said):  # the turn of the user's line shown as `display`, said with the aligner's words `said`
+        script = [
+            row | {"display": display} if row["display"] == "三本ください。" else row for row in dialogues["0000"][1]
+        ]
+        heard = {file: list(said) if one == WORDS["三本ください。"] else one for file, one in words.items()}
+        return lambda *quiet: records.turns(script, found, heard, spans, clip(*quiet), SPEC)[2]
+
+    def clip(*quiet):  # the user sounds all through the clip of 2.5 s at 0.1, but at 0.001 (-40 dB) in `quiet`
         def made(file):
             if "a000" in file:
                 return read(file)
             pcm = np.full(60000, 0.1, np.float32)
-            pcm[7200:12000] = gap  # 0.3 to 0.5 s
+            for first, last in quiet:
+                pcm[first:last] = 0.001
             return pcm
 
         return made
 
-    for gap, cut in ((0.1, None), (0.001, [(0.3, 0.5)])):  # its own sound in the pause, -40 dB: a silence
-        heard = {file: whole if one == WORDS["三本ください。"] else one for file, one in words.items()}
-        assert records.turns(script, found, heard, spans, clip(gap), SPEC)[2].cut == cut
-    paused = {
-        file: [*whole[:2], ["ください", 1.4, 1.9]] if one == WORDS["三本ください。"] else one
-        for file, one in words.items()
-    }
-    assert records.turns(script, found, paused, spans, clip(0.1), SPEC)[2].cut == [(0.3, 0.5)]  # room behind it
+    said = ["えっと", 0.1, 0.3], ["三本", 0.5, 1.4]
+    whole = user("えっと、三本ください。", *said, ["ください", 1.4, 2.4])  # no 0.2 s of the clip outside its speech
+    room = user("えっと、三本ください。", *said, ["ください", 1.4, 1.9])  # its room: 2.06 to 2.5 s
+    gap, early, behind = (7200, 12000), (7200, 10320), (45600, 60000)  # 0.3 to 0.5 s, to 0.43 s; from 1.9 s
+    for turn, quiet, loud in (
+        (whole, [], (0,)),  # the middle half of the silence (0.35 to 0.45 s) at the level of the speech
+        (whole, [gap], ()),
+        (whole, [early], (0,)),  # the next word sounds from 0.43 s: one loud step in the middle half
+        (room, [gap], (0,)),  # the room is played, not the silence: here at the level of the speech
+        (room, [behind], ()),
+    ):
+        made = turn(*quiet)
+        assert (made.cut, made.loud) == ([(0.3, 0.5)], loud)  # every place stays: the same numbers are drawn
+    edge = user("えっと、三本ください。", said[0], ["三本", 0.51, 1.4], ["ください", 1.4, 2.4])
+    assert edge((7200, 10860)).loud == (0,)  # the middle half (8460 to 10980) sounds in its last 5 ms, under a step
+    # Two places, the longest quiet (0.3 to 0.5 s) and the writer's loud: each is judged by what is played in it.
+    two = user("えっと、三本は…ください。", said[0], ["三本", 0.5, 0.7], ["は", 0.7, 0.8], ["ください", 0.95, 2.4])
+    made = two(gap)
+    assert (made.cut, made.chosen, made.loud) == ([(0.3, 0.5), (0.8, 0.95)], 1, (1,))
 
 
 def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):

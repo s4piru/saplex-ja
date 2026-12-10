@@ -10,7 +10,7 @@ from test_streams import REPLY, SPEC, TIMING
 
 from saplex.datagen.barge_in import FADE
 from saplex.datagen.streams import build_stream, classes
-from saplex.datagen.timeline import RATE, SAMPLES, Turn, compose, room, room_tone
+from saplex.datagen.timeline import RATE, SAMPLES, Turn, compose, played, room, room_tone
 from saplex.stream import replay
 
 CFG = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "timeline.toml").read_text(encoding="utf-8"))
@@ -207,8 +207,29 @@ def test_a_thinking_pause_makes_the_silence_of_its_place_as_long_as_drawn_with_t
     long = compose(turns([(0.5, 1.6)]), np.random.default_rng(3), quiet, SPEC)
     assert long.events[0]["end_f"] == plain.events[0]["end_f"] and len(long.events[0]["pause"]) == 1
     loud = np.full(RATE, 0.25, np.float32)
-    loud[9600:14400] = 0.001
+    loud[10800:13200] = 0.001  # the middle half of the silence from 9600 to 14400, what `played` gives of it
+    assert played(loud, (0, RATE), (9600, 14400))[1] == (10800, 13200)
     assert np.all(room(loud, (0, RATE), (9600, 14400), 5000) == np.float32(0.001))
+
+
+def test_a_loud_place_gets_no_pause_and_every_later_number_is_drawn_as_without_it():
+    def moved(event, frames):  # the event with every frame `frames` later
+        pause = [[first + frames, last + frames] for first, last in event.get("pause", [])]
+        return {k: v + frames if k.endswith("_f") else pause if k == "pause" else v for k, v in event.items()}
+
+    paused = 0
+    for seed in range(60):
+        for chosen in (None, 1):  # drawn among the two places, or the writer's place: always
+            turns = dialogue(3, cut=[(0.9, 1.1), (0.4, 0.5)])
+            turns[0] = dataclasses.replace(turns[0], chosen=chosen)
+            quiet = compose(turns, np.random.default_rng(seed), CFG, SPEC)
+            turns[0] = dataclasses.replace(turns[0], loud=(0, 1))
+            loud = compose(turns, np.random.default_rng(seed), CFG, SPEC)
+            frames = quiet.events[0]["end_f"] - loud.events[0]["end_f"]  # the pause that the loud turn does not make
+            paused += frames > 0
+            assert loud.events[0]["pause"] == [] and loud.noise_dbfs == quiet.noise_dbfs
+            assert [moved(event, frames) for event in loud.events[1:]] == quiet.events[1:]  # the same delays, pauses
+    assert paused >= 60  # every chosen turn, and some drawn ones
 
 
 def test_the_room_of_a_clip_keeps_away_from_its_speech_where_the_aligner_is_a_step_off():
