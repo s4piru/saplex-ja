@@ -362,9 +362,10 @@ def real_job(
     replies are composed again (`real --again`), the dialogues alone, from the replies in that task's folder,
     without the speakers that the set `<again>-3b` keeps out of training (`builds.kept_out`). The dialogues are
     the set `<run>-<first of stage>` of the stages `stage`; for stage 4a or 4b with the backchannels that
-    `backchannels.json` of the run of the clips gives the voices, if it has one (`builds.own`). `draw` numbers the
-    composition (`saplex.cloud.records.record`). A dialogue has `fewest` to SIZES[1] exchanges (2 for a run of
-    `floor`, FLOOR_SIZES)."""
+    `backchannels.json` of the run of the clips gives the voices, if it has one (`builds.own`); a set's
+    `records.json` has `asides`, its records with a backchannel of the user, and `owners`, its voices with clips of
+    their own and all its voices. `draw` numbers the composition (`saplex.cloud.records.record`). A dialogue has
+    `fewest` to SIZES[1] exchanges (2 for a run of `floor`, FLOOR_SIZES)."""
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / f"attempt-real-{attempt}", runs.commit)
@@ -431,6 +432,7 @@ def real_job(
                     "rights": [m.rights_id for m in metas],
                 }
                 numbers |= {"chains": {meta.id: meta.gen["user_side"] for meta in metas}, "kinds": kinds}
+                numbers["asides"] = sum(any(e["type"] == "user_aizuchi" for e in meta.events) for meta in metas)
                 yield from made
 
             shard = folder / "shards" / f"{at // builds.PART:06d}.tar"
@@ -440,9 +442,12 @@ def real_job(
             continue
         merged = {key: [item for one in done for item in one[key]] for key in ("kept", "frames", "manifest")}
         merged |= {key: sum(one[key] for one in done) for key in ("groups", "back")}
+        merged["asides"] = sum(one.get("asides", 0) for one in done)  # a part saved before M7-C8 has no count
         merged |= {key: {k: v for one in done for k, v in one[key].items()} for key in ("dropped", "chains", "kinds")}
         merged |= {"rights": sorted({r for one in done for r in one["rights"]}), "said": said, "draw": draw}
         merged["bytes"] = sum(shard.stat().st_size for shard in (folder / "shards").glob("*.tar"))
+        mine = {voice for _, _, voice in merged["manifest"]}  # the voices with backchannels of their own
+        merged["owners"] = [sum(bool((bank or {}).get(voice)) for voice in mine), len(mine)]
         (folder / "records.json").write_text(json.dumps(merged), encoding="utf-8")
         data.commit()
         results[f"{run_id}{suffix}"] = merged
@@ -618,7 +623,8 @@ def scanned(asked) -> dict:
     record with audio, how many frames the user's sounds start behind the frame the record names for them
     (`rules.onsets`), by kind of sound, in the audio at 24 kHz and in the 16 kHz audio the streaming ear is given
     (`duplex_data.user_wave`), and for the first `decoded` of those records in the audio that the codec makes of
-    the record's codes of the user."""
+    the record's codes of the user. `over` has `rules.spoken_over` of the records summed by kind of user voice
+    (`designed`, `cv`, `rs`, `jc`)."""
     import numpy as np
     import soundfile
     import torch
@@ -628,7 +634,7 @@ def scanned(asked) -> dict:
     folder, every, decoded = asked
     torch.set_num_threads(1)
     pad, mimi = Spec.from_first_id().pad, None
-    found = {"records": 0, "turns": 0, "pauses": [], "quiet": []}
+    found = {"records": 0, "turns": 0, "pauses": [], "quiet": [], "over": {}}
     found["onsets"] = {"audio": [], "wave": [], "codes": []}
     for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar")):
         for one in shards.read_shard(shard):
@@ -639,6 +645,10 @@ def scanned(asked) -> dict:
             found["records"] += 1
             found["turns"] += sum(event["type"] == "user_turn" for event in events)
             found["pauses"] += rules.held(events, label, pad)
+            voice = "designed" if meta.user_voice.startswith("u") else meta.user_voice[:2]
+            mine = found["over"].setdefault(voice, {})
+            for name, value in rules.spoken_over(events, label, Spec.from_first_id().pause).items():
+                mine[name] = mine.get(name, [] if isinstance(value, list) else 0) + value
             if not one["audio"]:
                 continue
             user = soundfile.read(io.BytesIO(one["audio"]), dtype="float32", always_2d=True)[0][:, 0]
@@ -1517,6 +1527,9 @@ def real(
         hours = encode.SAMPLES * sum(one["frames"]) / encode.RATE / 3600
         print(f"{name}: {len(one['frames'])} records of {one['groups']} ({one['back']} read back), {hours:.2f} h")
         print(f"  dropped {one['dropped']}, rights {one['rights']}, {one['bytes'] / 1e6:.0f} MB")
+        owners, records = one["owners"], len(one["frames"])
+        print(f"  user backchannels: {owners[0]} of {owners[1]} voices have clips of their own, ", end="")
+        print(f"{one['asides']} of {records} records have one ({one['asides'] / max(1, records):.0%})")
 
 
 def trained(store, folder) -> tuple[int, float]:
@@ -1705,14 +1718,22 @@ def survey(manifest: str, stages: str = "3b,4a,4b", every: int = 20, decoded: in
     pool of the user side, the turns of the user (each has one true end), those with a thinking pause that the
     builder made (and with one of 1.0 s or more), those through which the agent's target does not hold, and those
     whose longest silence is 0.4 to 1.0 s, 1.0 to 2.5 s and longer; and how many frames the user's sounds start
-    behind the frame their record names, by kind of sound."""
+    behind the frame their record names, by kind of sound. By stage and kind of user voice, what the records have
+    of speaking over the agent (`rules.spoken_over`): barge-ins as planned and as drawn (their share of the answers
+    with an utterance behind them), pairs, stop phrases, the user's backchannels over long answers said whole,
+    gaps of the agent above pause_12, and the quartiles of where the user starts and of the overlaps."""
+    import numpy as np
+
     named = json.loads(Path(manifest).read_text(encoding="utf-8"))["stages"]
     data = {stage: named[stage]["data"].split(",") for stage in stages.split(",")}
     run_id = begin()
     found = survey_job.spawn(
         run_id, sorted({folder for folders in data.values() for folder in folders}), every, decoded
     ).get()
-    pool = lambda folder: "real" if folder.startswith("/") else "processed" if folder.startswith("M7-A3/") else "plain"  # noqa: E731
+
+    def pool(folder) -> str:  # a processed part is a numbered folder of a run of `process`
+        return "real" if folder.startswith("/") else "processed" if folder.rsplit("/", 1)[-1].isdigit() else "plain"
+
     for stage, folders in data.items():
         for name in ("plain", "processed", "real"):
             mine = [found[folder] for folder in folders if pool(folder) == name]  # a folder as often as it is read
@@ -1725,6 +1746,20 @@ def survey(manifest: str, stages: str = "3b,4a,4b", every: int = 20, decoded: in
             counts |= {"silence 1.0-2.5 s": sum(13 <= frames <= 31 for frames in quiet)}
             counts |= {"silence longer": sum(frames > 31 for frames in quiet)}
             print(stage, name, json.dumps(counts))
+    for stage, folders in data.items():  # speaking over the agent, by kind of user voice (M7-C8)
+        for voice in sorted({voice for folder in folders for voice in found[folder]["over"]}):
+            mine = [found[folder]["over"][voice] for folder in folders if voice in found[folder]["over"]]
+            total = {name: sum((one[name] for one in mine), type(mine[0][name])()) for name in mine[0]}
+            counts = {name: total[name] for name in ("answers", "planned", "drawn", "pairs", "stops", "keeps")}
+            counts |= {"drawn share": round(total["drawn"] / max(1, total["answers"]), 3)}
+            counts |= {"asides": total["asides"], "of long answers": total["long"]}
+            counts |= {"aside share": round(total["asides"] / max(1, total["long"]), 3)}
+            counts |= {"long gaps": total["long gaps"], "of gaps": total["gaps"]}
+            for name in ("starts", "overlaps"):  # quartiles; overlaps in frames
+                counts[name] = (
+                    np.quantile(total[name], [0, 0.25, 0.5, 0.75, 1]).round(2).tolist() if total[name] else []
+                )
+            print(stage, voice, json.dumps(counts))
     for kind in ("audio", "wave", "codes"):
         rows = Counter((sound, offset) for one in found.values() for sound, offset in one["onsets"][kind])
         print(kind, sorted(rows.items(), key=str))

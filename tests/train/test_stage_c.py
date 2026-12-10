@@ -663,11 +663,15 @@ def test_the_survey_of_a_folder_has_the_pauses_the_silences_and_the_onsets_of_it
     audio[5:8] = 1e-4  # with three quiet frames between two words
     FLAC[one["audio"]] = (np.repeat(audio.reshape(-1, 1), 2, axis=1), 24000)
     one["meta"].split, other["meta"].split = "train", "dev"  # the second is not a training record: not read
+    one["meta"].user_voice = "u000"  # a designed voice, whose one answer is short and has nothing behind it
+    one["meta"].events[1] |= {"first_tok_f": end + 3, "ss_f": end + 4}
     (tmp_path / "M2-04/a/shards").mkdir(parents=True)
     (tmp_path / "M2-04/a/shards/000000.tar").touch()
     monkeypatch.setattr(survey.volume, "RUNS_MOUNT", str(tmp_path))
     monkeypatch.setattr(survey.shards, "read_shard", lambda shard: iter([one, other]))
     found = survey.scanned(("M2-04/a", 1, 0))
+    nothing = dict.fromkeys(("answers", "planned", "drawn", "pairs", "stops", "keeps", "long", "asides", "gaps"), 0)
+    assert found.pop("over") == {"designed": {"starts": [], "overlaps": []} | nothing | {"long gaps": 0}}
     assert found == {
         "records": 1,
         "turns": 1,

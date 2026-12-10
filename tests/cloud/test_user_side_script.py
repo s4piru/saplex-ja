@@ -91,6 +91,7 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     said = {"run": "run1", "clips": clips, "gpu": "NVIDIA L4", "seconds": {"job": 60.0}}
     aligned = {"rows": [{"file": file, "kana": [], "spans": [[0, 1]]} for file in passing], "seconds": {"job": 10.0}}
     one = {"groups": 5, "dropped": {}, "rights": ["common-voice-27.0-ja"], "frames": [250, 250], "back": 2}
+    one |= {"asides": 1, "owners": [1, 2]}
     made = {"sets": {"run1": one | {"bytes": 2_000_000}}, "exchanges": 5, "seconds": {"job": 30.0}, "device": "cuda"}
     jobs = [Job(said), Job({"rows": found, "seconds": {"job": 20.0}}), Job(aligned), Job(made)]
     monkeypatch.setattr(user_side.bake, "synthesize_job", jobs[0])
@@ -115,6 +116,7 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     out = capsys.readouterr().out
     assert "6 replies, 5 clips pass their gates" in out and "120 s for the four jobs, $0.04 at list price" in out
     assert "run1: 2 records of 5 (2 read back), 0.01 h" in out
+    assert "user backchannels: 1 of 2 voices have clips of their own, 1 of 2 records have one (50%)" in out
     monkeypatch.setattr(user_side.bake, "left", lambda run, name: aligned)  # a run that was aligned before
     for job in jobs:
         job.asked.clear()
@@ -182,7 +184,9 @@ def test_survey_counts_the_pauses_and_the_silences_by_stage_and_pool_and_the_ons
 ):
     one = {"records": 2, "turns": 5, "pauses": [[7, True], [30, False]], "quiet": [0, 6, 20, 13, 40]}
     one["onsets"] = {"audio": [["user_turn", 0], ["barge_in", 1]], "wave": [["user_turn", 0]], "codes": []}
-    folders = ["M2-04/a", "M7-A3/p/000", "/data/user-side/records/r-3b"]
+    over = {"answers": 10, "planned": 1, "drawn": 3, "pairs": 1, "stops": 0, "keeps": 1, "long": 4, "asides": 1}
+    one["over"] = {"designed": over | {"gaps": 50, "long gaps": 1, "starts": [0.4, 0.6], "overlaps": [5, 9]}}
+    folders = ["M2-04/a", "M7-C8/p/000", "/data/user-side/records/r-3b"]
     job = Job({folder: one for folder in folders})
     monkeypatch.setattr(user_side, "TASK", "M7-C1")
     monkeypatch.setattr(user_side, "survey_job", job)
@@ -195,7 +199,18 @@ def test_survey_counts_the_pauses_and_the_silences_by_stage_and_pool_and_the_ons
     counts |= {"silence 0.4-1.0 s": 1, "silence 1.0-2.5 s": 2, "silence longer": 1}
     assert lines[0] == "3b plain " + json.dumps(counts) and lines[1].startswith("3b processed ")
     assert lines[3] == "4a plain " + json.dumps({key: 2 * value for key, value in counts.items()})  # read twice
-    assert lines[6] == "audio [(('barge_in', 1), 3), (('user_turn', 0), 3)]" and lines[-1].startswith("run 2026")
+    over = {name: 3 * over[name] for name in ("answers", "planned", "drawn", "pairs", "stops", "keeps")}  # 3 folders
+    over |= {
+        "drawn share": 0.3,
+        "asides": 3,
+        "of long answers": 12,
+        "aside share": 0.25,
+        "long gaps": 3,
+        "of gaps": 150,
+    }
+    over |= {"starts": [0.4, 0.4, 0.5, 0.6, 0.6], "overlaps": [5.0, 5.0, 7.0, 9.0, 9.0]}
+    assert lines[6] == "3b designed " + json.dumps(over) and lines[7].startswith('4a designed {"answers": 40')
+    assert lines[8] == "audio [(('barge_in', 1), 3), (('user_turn', 0), 3)]" and lines[-1].startswith("run 2026")
 
 
 def test_natural_and_words_give_their_jobs_the_split_the_clips_and_the_parts_and_print_the_cost(monkeypatch, capsys):
@@ -249,7 +264,9 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
 
     def real(*given):
         made.update(gen=dict(given[13]), stage=given[15], bank=given[17], draw=given[18])
-        return [], {}, [], {f"d{given[15][0]}-000000": ["question"]}
+        meta = SimpleNamespace(id=f"d{given[15][0]}-000000", split="train", user_voice="v2", frames=10, rights_id="")
+        meta.gen, meta.events = {"user_side": "[]"}, [{"type": "user_aizuchi"}] * (given[17] is not None)
+        return [{"meta": meta}], {}, [], {meta.id: ["question"]}
 
     for name, value in (("ROOT", str(root)), ("RECORDS", str(records)), ("part", part)):
         monkeypatch.setattr(user_side.builds, name, value)
@@ -283,6 +300,7 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     assert made["gen"]["audio"] == "M7-A3/old"  # the folder that holds the replies, not the new run's
     found = json.loads((records / "new-3b" / "records.json").read_text(encoding="utf-8"))
     assert (found["said"], found["kinds"]) == (given[0], {"d3b-000000": ["question"]}) and made["bank"] is None
+    assert (found["asides"], found["owners"]) == (0, [0, 1])  # no backchannels.json: no voice has clips, said so
     # The second composition, for 4a and 4b: a set of its own, with the backchannels of the voices' own clips.
     bank = {"v2": [["うん", "clips/bc/000000.wav"]]}
     (root / "fetch" / "backchannels.json").write_text(json.dumps(bank), encoding="utf-8")
@@ -292,9 +310,16 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     assert (made["stage"], made["bank"], made["draw"]) == (["4a", "4b"], bank, 1)
     found = json.loads((records / "new-4a" / "records.json").read_text(encoding="utf-8"))
     assert found["kinds"] == {"d4a-000000": ["question"]} and found["said"] == {"clips": "fetch", "first": 0}
-    assert found["draw"] == 1
+    assert found["draw"] == 1 and (found["asides"], found["owners"]) == (1, [1, 1])
     user_side.real_job.local("newer", "1", 0.0, *given, "old", ("3b",), 0, 2)
     assert sizes == [(3, 6)] * 3 + [(2, 6)]  # a run of `floor`: dialogues of 2 to 6 exchanges
+
+    def saved(*args):  # a part that an earlier start saved before M7-C8: it has no count of `asides`
+        return {key: value for key, value in part(*args).items() if key != "asides"}
+
+    monkeypatch.setattr(user_side.builds, "part", saved)
+    user_side.real_job.local("new", "4", 0.0, *given, "old", ["4a", "4b"], 1)
+    assert json.loads((records / "new-4a" / "records.json").read_text(encoding="utf-8"))["asides"] == 0
 
 
 def jchat_part(tmp_path, monkeypatch):

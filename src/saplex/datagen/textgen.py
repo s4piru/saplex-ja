@@ -12,6 +12,7 @@ functions that run in a container.
 """
 
 import json
+import math
 import random
 import resource
 import time
@@ -268,6 +269,31 @@ def as_heard(script, tokens) -> list[Utterance]:
             ids = said[turn].token_ids[:count]
             said[turn] = replace(said[turn], display=japanese.text(tokens, ids), token_ids=ids)
     return said
+
+
+def fitting(scripts, tokens, gtok, write) -> dict:
+    """{family: {reply: whether what the script says behind it fits}} for every reply of `scripts` with a turn
+    behind it: whether the user's next utterance and all that follows fit the dialogue as heard where the composer
+    lets the user speak over the reply (stage 4a, a barge-in drawn in the audio, `saplex.datagen.timeline`). The
+    judge (`prompts.judge`) reads the reply as the user hears it at the earliest place drawn, its first STARTS[0]
+    of tokens (to a whole character) and "…"; a later place lets the user hear more of it. `tokens` are the bytes
+    of the thinker's tokens, `gtok` the tokenizer of Gemma, and `write(rows)` the ids that Gemma writes after each
+    prompt of `rows`."""
+    asked = []
+    for script in scripts:
+        said = [(turn.role, turn.display) for turn in script.turns]
+        for reply in range(1, len(said) - 1, 2):
+            ids = script.turns[reply].token_ids
+            count = math.ceil(len(ids) * STARTS[0])
+            while count and invalid_sequences(b"".join(tokens[one] for one in ids[:count])):
+                count -= 1
+            heard = [*said[:reply], ("agent", japanese.text(tokens, ids[:count]) + "…")]
+            asked.append((script.family, reply, prompts.judge(heard, said[reply + 1 :])))
+    rows = write([simulator_ids(gtok, messages) for _, _, messages in asked]) if asked else []
+    found = {}
+    for (family, reply, _), row in zip(asked, rows, strict=True):
+        found.setdefault(family, {})[str(reply)] = "はい" in gtok.decode(row, skip_special_tokens=True)
+    return found
 
 
 def converse(scripts, speak, counts, after=lambda exchange, alive: None):
