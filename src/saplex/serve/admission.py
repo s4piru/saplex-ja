@@ -36,6 +36,8 @@ class Admission:
     bot_check  says whether the token of the bot check is good
     is_open    says whether admission is open at the given time: the opening hours and the kill switch
     warm       asks the engine to start, as often as it is called, and says whether the engine is ready
+    building   says whether the engine, as it said last, builds its head behind its start: a conversation that
+               begins meanwhile runs with the head off (spec 07, "The head's switch")
     now        the wall clock, as an aware datetime
     """
 
@@ -50,10 +52,11 @@ class Admission:
         bot_check: Callable[[str], bool],
         is_open: Callable[[datetime], bool],
         warm: Callable[[], bool],
+        building: Callable[[], bool],
         now: Callable[[], datetime],
     ) -> None:
         self.ledger, self.key, self.salt, self.origins, self.cost = ledger, key, salt, origins, cost
-        self.bot_check, self.is_open, self.warm, self.now = bot_check, is_open, warm, now
+        self.bot_check, self.is_open, self.warm, self.building, self.now = bot_check, is_open, warm, building, now
 
     async def __call__(self, scope, receive, send) -> None:
         origin = dict(scope["headers"]).get(b"origin", b"")
@@ -103,7 +106,8 @@ class Admission:
         return (200, self._session(lease, at)) if lease else (404, {"reason": "unknown"})
 
     def _session(self, lease: Lease, at: datetime) -> dict:
-        """Return the session of the lease as the page sees it.
+        """Return the session of the lease as the page sees it. While it waits or is ready, `building` is there,
+        true, if the engine builds its head: the page then offers no head (spec 07, "The head's switch").
 
         Nothing else asks the engine to start or makes a ticket. A `Lease` comes out of a transaction of the ledger
         that has committed, so the engine starts for no lease whose claim of the slot is not in the store.
@@ -114,6 +118,8 @@ class Admission:
         elif lease.state == "reserved" and self.warm():
             body = f"{lease.id}.{lease.epoch}.{int(at.timestamp()) + TICKET_S}"
             session.update(state="ready", ticket=f"{body}.{self._mac(body.encode())}")
+        if lease.state in ("queued", "reserved") and self.building():
+            session["building"] = True
         return session
 
     def redeem(self, ticket: str) -> Grant | None:

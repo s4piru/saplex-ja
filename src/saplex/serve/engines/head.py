@@ -384,17 +384,19 @@ class Beside:
         self.turn, self.asked, self.dead, self.room = script.Turn(), False, False, room
         self.heard, self.fed, self.frame = [], [], 0
 
-    def warm(self, wave) -> None:
-        """Before the first conversation, on the window `wave` of noise: the rest of a turn is heard and read
-        once in every length that it can have, not timed (a length that is new is slow once); then the window
-        is heard, answered and fed as a turn, DRY times, and a slice of each kind may take what these took
-        (`budgets`). The costs stay as they are here: a slice that is slow in a conversation delays a step, and
-        does not keep its kind from ever starting again."""
+    def warm(self, wave):
+        """Before the first conversation, on the window `wave` of noise, a turn at a time: a generator that yields
+        behind every turn, where a conversation of the mouth may run (`saplex.serve.engines.paper_ja`). The rest
+        of a turn is heard and read once in every length that it can have, not timed (a length that is new is
+        slow once); then the window is heard, answered and fed as a turn, DRY times, and a slice of each kind
+        may take what these took (`budgets`). The costs stay as they are here: a slice that is slow in a
+        conversation delays a step, and does not keep its kind from ever starting again."""
         turns, most = DRY
         for frames in range(1, WINDOW + 1):
             self.head.forget()
             for _ in self._job(self.head.answer(wave[: frames * len(wave) // WINDOW], 1, self.rate)):
                 pass
+            yield
         for _ in range(turns):
             self.head.forget()
             del self.head.written[:]
@@ -406,6 +408,7 @@ class Beside:
             ]
             while self.turn.asked and (self.jobs or self.head.done) and not self.dead:
                 self.work(math.inf)
+            yield
         costs = budgets({kind: seconds for kind, seconds in self.seen.items() if seconds})
         self.costs = dict.fromkeys(TIMED, max(costs.values(), default=0.0)) | costs  # a kind not seen: the dearest
         self.start(0)
@@ -485,11 +488,13 @@ class Beside:
 
 
 def beside(engine, persona, graph=True, prefill=True):
-    """The head beside the open paper engine `engine` (`saplex.serve.engines.paper_ja.PaperJaEngine`), on the
-    thread of its GPU: the head on its thinker with the system message `persona`, and the positions of text for
-    its mouth; returned with what renews those positions when the LoRA of the mouth has changed
-    (`position`). Turns of noise are heard, answered and fed, so that every kind of slice has its cost before the
-    first conversation (`Beside.warm`); the cache of the mouth is read again when one starts."""
+    """The head beside the open paper engine `engine` (`saplex.serve.engines.paper_ja.PaperJaEngine`), built a
+    piece at a time on the thread of its GPU: a generator. The first piece is the head on its thinker with the
+    system message `persona` and the positions of text for its mouth, and yields what renews those positions
+    when the LoRA of the mouth has changed (`position`). Every later piece is a turn of noise that is heard,
+    answered and fed, so that every kind of slice has its cost before the first conversation (`Beside.warm`);
+    behind the last one the generator returns the head. The cache of the mouth is read again when a
+    conversation starts, so one may run between two pieces."""
     from transformers import WhisperFeatureExtractor
 
     from saplex.cloud import volume
@@ -500,5 +505,7 @@ def beside(engine, persona, graph=True, prefill=True):
     head.open(graph)
     feed, merge = position(mouth, graph)
     one = Beside(head, feed, SAMPLE_RATE, prefill)
-    one.warm(np.random.default_rng(0).standard_normal(WINDOW * engine.frame_samples).astype(np.float32) / 8)
-    return one, merge
+    yield merge
+    noise = np.random.default_rng(0).standard_normal(WINDOW * engine.frame_samples).astype(np.float32) / 8
+    yield from one.warm(noise)
+    return one

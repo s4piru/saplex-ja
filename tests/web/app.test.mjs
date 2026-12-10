@@ -101,6 +101,11 @@ async function visit(t, answers, microphone, app = SITE, search = "", texts = {}
       const inside = { reasons, querySelectorAll: () => reasons, querySelector: () => heading };
       return Object.assign(marked(html, "state")[0], inside);
     });
+  // The states whose section has a button: the choice of the head goes above it (`world.choiceIn`).
+  world.buttoned = PAGE.split("<section ")
+    .slice(1)
+    .filter((html) => /id="start"|data-leave="/.test(html.split("</section>")[0]))
+    .map((html) => marked(html, "state")[0].dataset.state);
   world.told = marked(PAGE, "mic");
   world.buttons = marked(PAGE, "leave");
   world.fills = marked(PAGE, "fill"); // where a text names a number
@@ -115,6 +120,10 @@ async function visit(t, answers, microphone, app = SITE, search = "", texts = {}
     title: "site",
     getElementById: world.$,
     querySelectorAll: (selector) => lists[selector],
+    querySelector(selector) {
+      const [, state] = selector.match(/^\[data-state="(\w+)"\] :is\(#start, \[data-leave\]\)$/);
+      return world.buttoned.includes(state) ? { parentElement: { before: () => (world.choiceIn = state) } } : null;
+    },
     createElement(tag) {
       const made = element({});
       if (tag === "script") world.scripts.push(made);
@@ -348,20 +357,81 @@ test("nothing leaves the device before consent, a voice and start; then mic pack
   assert.deepEqual([world.nodes.playout.port.onmessage, $("measured").hidden], [undefined, true]);
 });
 
-test("where the server offers the head, the visitor chooses it before start, once for the conversation", async (t) => {
+test("where the server offers the head, the visitor chooses it before the conversation, once for all of it", async (t) => {
   for (const chosen of [false, true]) {
     const world = await visit(t, [{ id: "s1", state: "ready", ticket: "T" }], undefined, HEADED);
     const { $ } = world;
-    assert.deepEqual([$("choice").hidden, $("head").disabled], [false, false]);
+    assert.deepEqual([$("choice").hidden, $("head").disabled, $("building").hidden], [false, false, true]);
     $("head").checked = chosen;
     await start(world);
-    assert.equal($("head").disabled, true); // from the start button on, the choice is fixed
+    assert.equal($("head").disabled, true); // from the connection on, the choice is fixed
     const socket = open(world, READY);
+    assert.deepEqual([world.choiceIn, $("choice").hidden, $("building").hidden], ["conversation", false, true]);
     $("head").checked = !chosen; // in mid-conversation: nothing is said of it
     world.mic(2000);
     world.buttons.find((button) => button.dataset.leave === "end").onclick();
     assert.deepEqual(socket.sent.filter((data) => typeof data === "string"), [hello("T", chosen), END]);
+    assert.deepEqual([shown(world), $("choice").hidden], [["ended", "end"], true]); // no choice once it is over
   }
+});
+
+test("while the server builds its head, the switch is off and disabled with its line, until it has built it", async (t) => {
+  const waits = timers(t);
+  const world = await visit(
+    t,
+    [
+      { id: "s2", state: "queued", position: 1, building: true },
+      { id: "s2", state: "starting", building: true },
+      { id: "s2", state: "starting" }, // built while the visitor waits: the switch is back as the visitor left it
+      { id: "s2", state: "ready", ticket: "T" },
+    ],
+    undefined,
+    HEADED,
+  );
+  const { $ } = world;
+  $("head").checked = true;
+  const started = start(world);
+  await settle();
+  assert.deepEqual([shown(world), world.choiceIn, $("choice").hidden], [["queued"], "queued", false]);
+  const off = [$("head").checked, $("head").disabled, $("building").hidden];
+  assert.deepEqual(off, [false, true, false]);
+  waits[0][1]();
+  await settle();
+  assert.deepEqual([shown(world), world.choiceIn], [["starting"], "starting"]);
+  assert.deepEqual([$("head").checked, $("head").disabled, $("building").hidden], off);
+  waits[1][1]();
+  await settle();
+  assert.deepEqual([$("head").checked, $("head").disabled, $("building").hidden], [true, false, true]);
+  $("head").checked = false; // the visitor may still change it
+  $("head").checked = true;
+  waits[2][1]();
+  await started;
+  const socket = open(world, READY);
+  assert.deepEqual([socket.sent, $("head").disabled, $("building").hidden], [[hello("T", true)], true, true]);
+});
+
+test("a conversation that begins while the server builds its head runs without it, and the page says so", async (t) => {
+  // Admission said so: the page sends no head. The relay says so in `ready` (a race): the page shows the line.
+  for (const [answer, ready] of [
+    [{ id: "s3", state: "ready", ticket: "T", building: true }, { ...READY, building: true }],
+    [{ id: "s3", state: "ready", ticket: "T" }, { ...READY, building: true }],
+  ]) {
+    const world = await visit(t, [answer], undefined, HEAD_ON);
+    const { $ } = world;
+    await start(world);
+    const socket = open(world, ready);
+    assert.deepEqual([shown(world), world.choiceIn, $("choice").hidden], [["conversation"], "conversation", false]);
+    assert.deepEqual([$("head").checked, $("head").disabled, $("building").hidden], [false, true, false]);
+    assert.deepEqual(socket.sent, [hello("T", !answer.building)]);
+    world.mic(2000);
+    assert.deepEqual(packets(socket), [[1, 0, 0]]); // the conversation runs
+  }
+  // A page that offers no head shows none of it, whatever the server says.
+  const world = await visit(t, [{ id: "s3", state: "ready", ticket: "T", building: true }]);
+  await start(world);
+  const socket = open(world, { ...READY, building: true });
+  assert.deepEqual([world.$("choice").hidden, socket.sent], [true, [hello("T")]]);
+  assert.deepEqual(shown(world), ["conversation"]);
 });
 
 test("the switch starts as HEAD_ON says, off in the repository, and the visitor may change it", async (t) => {

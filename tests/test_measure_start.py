@@ -36,7 +36,8 @@ def test_the_job_starts_the_worker_of_a_closed_deployment_with_the_head_pack_it_
     monkeypatch.setattr(script, "runs", types.SimpleNamespace(commit="the commit of the runs"))
     assert script.start_job.local("/runs/M7-C7/x/starts.json", "/runs/M7-D3/y/pack.pt", 2) == {}
     start, out = script.cloud_app._paper, "/runs/M7-C7/x/starts.json"
-    assert calls == [(start, 2, out, "the commit of the runs", "/runs/M7-D3/y/pack.pt")]
+    # With a head pack a start ends once the worker has built its head behind its start.
+    assert calls == [(start, 2, out, "the commit of the runs", True, "/runs/M7-D3/y/pack.pt")]
     assert "SAPLEX_OPEN" not in os.environ and script.cloud_app.GPU == "H200"
 
 

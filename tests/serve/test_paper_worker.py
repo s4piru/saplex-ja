@@ -118,9 +118,15 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
     heads = []  # the head pack of every engine, when it is opened
 
     class Engine:
-        def open(self):
+        def open(self, later=False):
             heads.append(self.head_pack)
-            events.append("open")
+            events.append(("open", later))
+            self.left = 2  # the pieces of its head that are left
+
+        def build(self):
+            events.append("build")
+            self.left -= 1
+            return self.left > 0
 
         def token_text(self, token):
             return f"<{token}>"
@@ -130,11 +136,14 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         return Engine()
 
     def run(app, **how):
-        events.append(("serve", app, how))
+        *app, build = app
+        events.append(("serve", tuple(app), how))
+        while build and build():  # as the worker's lifespan does, behind its start
+            pass
 
     monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=run))
     monkeypatch.setattr(paper_worker.paper_ja, "served", served)
-    monkeypatch.setattr(paper_worker, "worker_app", lambda engine, revision, token_text: (revision, token_text(7)))
+    monkeypatch.setattr(paper_worker, "worker_app", lambda engine, revision, text, build: (revision, text(7), build))
     monkeypatch.setitem(sys.modules, "stand_in", types.SimpleNamespace(Engine=Engine))
     monkeypatch.setattr(paper_worker, "POINTS", (("stand_in", "Engine.open", ("the engine has opened",)),))
     cache = iter(["the compiler's cache 0f is loaded"] + 3 * ["no compiler's cache 0f: the steps are compiled here"])
@@ -172,22 +181,25 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         for name in ("saplex.serve.gateway", "saplex.serve.relay"):
             logging.getLogger(name).setLevel(logging.NOTSET)
 
-    how = {"host": "0.0.0.0", "port": 8000, "access_log": False, "log_level": "warning", "lifespan": "off"}
-    served = ["open", ("serve", ("M4-03/20261208T000000Z", "<7>"), how | {"ws_max_size": 1024})]
+    # The engine is open and served before its head is built: the server builds it behind its start (lifespan).
+    how = {"host": "0.0.0.0", "port": 8000, "access_log": False, "log_level": "warning", "lifespan": "on"}
+    served = [("open", True), ("serve", ("M4-03/20261208T000000Z", "<7>"), how | {"ws_max_size": 1024})]
     assert events == [
         ("engine", str(profile), False, None, None),
         *served,
         ("engine", str(profile), True, "/recordings", None),
         *served,
-        *[("engine", str(profile), False, None, "話し相手です。"), *served] * 2,
+        *[("engine", str(profile), False, None, "話し相手です。"), *served, "build", "build"] * 2,
     ]
     assert heads == [None, None, str(tmp_path / "pack.pt"), str(tmp_path / "pack.pt")]
     said = [line.split(" at ")[0] for line in capsys.readouterr().out.splitlines()]
     assert all(line.startswith("cold start: ") for line in said)
-    # The cache of the engine's key first, there or not; then the phases, by a point and by `main`.
+    # The cache of the engine's key first, there or not; then the phases, by a point and by `main`, and with a
+    # head the end of its build.
     assert said[:3] == [f"cold start: {phase}" for phase in ("the compiler's cache 0f is loaded", *OPENED)]
     missing = "no compiler's cache 0f: the steps are compiled here"
-    assert said[3:] == [f"cold start: {phase}" for phase in (missing, *OPENED)] * 3
+    assert said[3:6] == [f"cold start: {phase}" for phase in (missing, *OPENED)]
+    assert said[6:] == [f"cold start: {phase}" for phase in (missing, *OPENED, "the head is built")] * 2
 
 
 @pytest.mark.parametrize("name", ["profile_ja.yaml", "profile_ja_live.yaml"])

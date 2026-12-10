@@ -34,7 +34,7 @@ from saplex.serve.admission import SESSION_S
 from saplex.serve.engines.base import StepOut
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.protocol import MIC, pack_audio, pack_control
-from saplex.serve.worker import LAST_S, WATCHDOG_S, worker_app
+from saplex.serve.worker import BUILDING, LAST_S, WATCHDOG_S, worker_app
 
 
 class Peer(Browser):
@@ -109,6 +109,60 @@ class Worker:
     def connect(self, delay=0.0):
         self.links.append(Link(self.app, delay))
         return self.links[-1]
+
+
+class Building(Spy):
+    """The spy with what it has left to build behind its start: `build` does a piece of 0.5 s on the clock `clock`,
+    `count` in all, the second of which fails if `fails`, and notes when each began and whether a conversation ran."""
+
+    def __init__(self, clock, count=6, fails=False):
+        super().__init__()
+        self.clock, self.left, self.fails, self.pieces, self.running = clock, count, fails, [], False
+
+    def start(self, seed):
+        self.running, self.began = True, self.clock.now
+        super().start(seed)
+
+    def end(self):
+        self.running = False
+        return {}
+
+    def build(self):  # in a thread, which the loop waits for (`Joined`): its clock moves on by the piece alone
+        self.pieces.append((self.clock.now, self.running))
+        self.clock.now += 0.5
+        if self.fails and len(self.pieces) == 2:
+            raise RuntimeError("out of memory")
+        self.left -= 1
+        return self.left > 0
+
+
+class Lifespan:
+    """The start and the end of the server around an app (the ASGI lifespan), as uvicorn drives them."""
+
+    def __init__(self, app):
+        self.inbox, self.said = asyncio.Queue(), []
+        self.inbox.put_nowait({"type": "lifespan.startup"})
+        self.task = asyncio.ensure_future(app({"type": "lifespan"}, self.inbox.get, self.send))
+
+    async def send(self, event):
+        self.said.append(event["type"])
+
+    async def stop(self):
+        self.inbox.put_nowait({"type": "lifespan.shutdown"})
+        await self.task
+        return self.said
+
+
+async def answered(app):
+    """The body of the app's answer to an HTTP request, whose status is 200."""
+    events = []
+
+    async def send(event):
+        events.append(event)
+
+    await app({"type": "http", "path": "/", "headers": []}, None, send)
+    assert events[0] == {"type": "http.response.start", "status": 200, "headers": []}
+    return events[1]["body"]
 
 
 class Talker(FakeEngine):
@@ -347,6 +401,45 @@ def test_the_worker_answers_an_http_request_with_200():
         {"type": "http.response.start", "status": 200, "headers": []},
         {"type": "http.response.body", "body": b""},
     ]
+
+
+@fake_clock
+async def test_the_worker_builds_behind_its_start_a_piece_at_a_time_and_never_while_a_conversation_runs():
+    engine = Building(asyncio.get_running_loop().clock)
+    app = worker_app(engine, "r1", str, engine.build)
+    assert await answered(app) == BUILDING
+    life = Lifespan(app)
+    await asyncio.sleep(0.7)
+    assert await answered(app) == BUILDING and life.said == ["lifespan.startup.complete"]  # the server serves
+    peer, asked = Peer(app), now()
+    peer.grant(epoch=7, seconds=60.0)
+    await peer.speak(mic(True, False, True))
+    peer.text(pack_control("end"))
+    assert told(await peer.closed())[-1] == {"type": "closed", "reason": "end"}
+    await asyncio.sleep(5)
+    assert engine.began - asked <= 0.5  # the conversation waited for the piece that ran, no more
+    began = [at for at, _ in engine.pieces]
+    assert len(began) == 6 and min(began) < engine.began < max(began)  # it came between two pieces
+    assert not any(running for _, running in engine.pieces)  # none ran while it ran
+    assert await answered(app) == b""  # built
+    assert await life.stop() == ["lifespan.startup.complete", "lifespan.shutdown.complete"]
+
+
+@fake_clock
+async def test_a_piece_that_fails_ends_the_build_and_the_worker_serves_on_without_it(caplog):
+    engine = Building(asyncio.get_running_loop().clock, fails=True)
+    app = worker_app(engine, "r1", str, engine.build)
+    life = Lifespan(app)
+    await asyncio.sleep(5)
+    assert len(engine.pieces) == 2 and await answered(app) == BUILDING  # it says so on: the page offers no head
+    assert [record.getMessage() for record in caplog.records] == [
+        "the rest of the engine's start failed: it serves without it"
+    ]
+    peer = Peer(app)
+    peer.grant(epoch=7, seconds=60.0)
+    peer.text(pack_control("end"))
+    assert told(await peer.closed())[-1] == {"type": "closed", "reason": "end"} and engine.seeds == [7]
+    assert await life.stop() == ["lifespan.startup.complete", "lifespan.shutdown.complete"]
 
 
 @fake_clock

@@ -394,7 +394,8 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
 
     def build(engine, persona):
         one = Beside()
-        return one, lambda: one.did.append("merge")
+        yield lambda: one.did.append("merge")
+        return one
 
     monkeypatch.setattr(paper_ja.heads, "beside", build)
     plain = paper_ja.PaperJaEngine("profile_ja.yaml", {}, TOKENS, "cpu")
@@ -916,7 +917,7 @@ def tiny(monkeypatch, tmp_path, torch):
             self._active = session.DuplexSession(self, name=name, seeds={}, floor=floor, rec_dir=None, cap_frames=900)
             return self._active
 
-    def make(watch=False, decoding=DECODING, head=None, ckpt=files[0]):
+    def make(watch=False, decoding=DECODING, head=None, ckpt=files[0], later=False):
         loaded = types.SimpleNamespace(talker=types.SimpleNamespace(ckpt="talker.st"))
         loaded.thinker = types.SimpleNamespace(ckpt=str(ckpt), decode=decoding)
         profile = types.SimpleNamespace(load_profile=lambda path: loaded, with_overrides=lambda prof, **dotted: prof)
@@ -926,7 +927,7 @@ def tiny(monkeypatch, tmp_path, torch):
         monkeypatch.setattr(codec, "StreamingEncoder", lambda device, **settings: Codec())
         place(monkeypatch, engine=engine, thinker=thinker, profile=profile)
         ours = paper_ja.PaperJaEngine("profile_ja_live.yaml", {}, TOKENS, "cpu", watch=watch, head=head)
-        ours.open()
+        ours.open(later=later)
         return ours
 
     make.students = students
@@ -967,6 +968,22 @@ def test_our_state_machine_samples_what_the_authors_does_under_the_mask_and_the_
     assert runs[: len(runs) // 2] == runs[len(runs) // 2 :]
     kinds = [one[1][0] for one in runs[:1201] if len(one) == 3]
     assert kinds.count("content") > 20 and {"ss", "se", "pend", "pause", "pad"} <= set(kinds), set(kinds)
+
+
+def built(heard, did=None, turns=3):
+    """In the place of `head.beside`: the head `heard`, built in a first piece and `turns` turns of noise. `did`
+    gets each piece, and ("merge", the trained parts in place) for every renewal of the positions of text."""
+    did = [] if did is None else did
+
+    def beside(engine, persona):
+        did.append("head")
+        yield lambda: did.append(("merge", engine._deltas))
+        for turn in range(turns):
+            did.append(turn)
+            yield
+        return heard
+
+    return beside
 
 
 def held(ours, frames=260, seed=3, deltas=None, **start):
@@ -1074,7 +1091,7 @@ def test_both_served_profiles_run_mimi_under_cuda_graphs(torch):
 def test_a_conversation_without_the_head_leaves_what_an_engine_without_one_leaves(tiny, monkeypatch):
     make, _ = tiny
     heard = types.SimpleNamespace(start=lambda room: None, jobs=[], turn=types.SimpleNamespace(asked=False))
-    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+    monkeypatch.setattr(paper_ja.heads, "beside", built(heard))
     plain = held(make(watch=True))
     ours = make(watch=True, head="話し相手です。")
     ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
@@ -1086,7 +1103,7 @@ def test_with_a_head_pack_the_head_off_is_the_start_pack_alone_and_on_the_head_l
     make, (start, pack) = tiny
     heard = types.SimpleNamespace(start=lambda room: None, jobs=[], turn=script.Turn(), dead=False)
     heard.hear = lambda pcm, loud: None
-    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+    monkeypatch.setattr(paper_ja.heads, "beside", built(heard))
 
     def headed(ckpt):
         ours = make(watch=True, head="話し相手です。", ckpt=ckpt)
@@ -1104,6 +1121,61 @@ def test_with_a_head_pack_the_head_off_is_the_start_pack_alone_and_on_the_head_l
     ours.start(3)
     assert ours._engine.thinker.content.asks  # with the head the mouth may delegate
     assert held(ours, head=False) == mouth  # behind the head LoRA: the start pack is back
+
+
+def test_the_mouth_is_ready_before_its_head_and_a_conversation_meanwhile_runs_with_the_head_off(
+    tiny, torch, monkeypatch
+):
+    """`open(later=True)`, as the worker opens: the head and the check of its pack come before the engine is ready,
+    its turns of noise behind (`build`), and the engine ends as `open` leaves it."""
+    make, (start, other) = tiny
+    heard = types.SimpleNamespace(start=lambda room: None, jobs=[], turn=script.Turn(), dead=False)
+    heard.hear = lambda pcm, loud: None
+    pack = start.with_name("pack.pt")  # a head pack: the start pack with another LoRA
+    torch.save(torch.load(start) | {key: part for key, part in torch.load(other).items() if "lora." in key}, pack)
+    monkeypatch.setattr(paper_ja.PaperJaEngine, "head_pack", str(pack))  # as the worker sets it: before `open`
+
+    def headed(later, did):
+        monkeypatch.setattr(paper_ja.heads, "beside", built(heard, did))
+        ours = make(watch=True, head="話し相手です。", later=later)
+        ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
+        return ours
+
+    def weights(ours):  # what a swap copies in place: the LoRA of the backbone, its two tables and its projection
+        model = ours._engine.thinker.eng.model
+        found = {"pin": model._pin, "pout": model.agent_head.pout, "proj": model._proj.weight}
+        return {key: part.clone() for key, part in (found | dict(model._lm.state_dict())).items()}
+
+    # An engine that is opened puts its state machine in place for all: the one under test is opened last.
+    mouth, whole = held(make(watch=True)), []  # the start pack alone, in an engine without a head
+    today = headed(False, whole)
+    opened, was = list(whole), weights(today)
+    assert opened == ["head", ("merge", str(pack)), ("merge", None), 0, 1, 2] and today.beside is heard
+    on, off = held(today, seed=4, head=True), held(today, head=False)  # with seed 3 the tiny mouth is stuck
+    assert on != off
+    # A pack that the head may not run on is refused before the engine is ready, as in `open` of today.
+    changed = torch.load(pack)
+    changed["proj.weight"] = changed["proj.weight"] + 1e-3
+    torch.save(changed, pack.with_name("other.pt"))
+    with monkeypatch.context() as patch:
+        patch.setattr(paper_ja.PaperJaEngine, "head_pack", str(pack.with_name("other.pt")))
+        with pytest.raises(ValueError, match="other.pt: not a head LoRA of the profile's thinker"):
+            headed(True, [])
+    did = []
+    ours = headed(True, did)
+    # Ready: the head is open and its pack checked; its turns of noise are left, and the mouth cannot delegate.
+    assert did == opened[:3] and ours.beside is None and ours._deltas is None
+    assert held(ours, head=True) == off == mouth and not ours._engine.thinker.content.asks  # the head off
+    assert did == opened[:3]  # nothing of the head ran in that conversation
+    pieces = 0
+    while ours.build():
+        pieces += 1
+    assert (pieces, did, ours.beside) == (3, opened, heard) and not ours.build()  # a piece a turn, then the end
+    final = weights(ours)
+    assert final.keys() == was.keys() and all(torch.equal(part, was[key]) for key, part in final.items())
+    assert set(ours._sets) == set(today._sets) == {None, str(pack)}
+    assert held(ours, seed=4, head=True) == on and held(ours, head=False) == off  # today's conversations
+    assert did == whole
 
 
 def test_the_head_pack_of_a_head_lora_is_the_pack_it_started_from_with_its_lora_for_either_ear(
@@ -1160,7 +1232,7 @@ def test_the_head_pack_of_a_head_lora_is_the_pack_it_started_from_with_its_lora_
     # The engine takes it as its head pack: with the head it runs on that LoRA, without on the start pack.
     heard = types.SimpleNamespace(start=lambda room: None, jobs=[], turn=script.Turn(), hear=lambda pcm, loud: None)
     heard.dead = False
-    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+    monkeypatch.setattr(paper_ja.heads, "beside", built(heard))
     mouth = held(make(watch=True))
     monkeypatch.setattr(paper_ja.PaperJaEngine, "head_pack", str(tmp_path / "mimi" / "pack.pt"))
     ours = make(watch=True, head="話し相手です。")
@@ -1172,7 +1244,7 @@ def test_the_bias_and_the_net_make_the_mouth_delegate_first_and_once_in_a_turn(t
     make, _ = tiny
     heard = types.SimpleNamespace(start=lambda room: None, jobs=[], hear=lambda pcm, loud: None, fed=[], dead=False)
     heard.turn, heard.head = script.Turn(frames=9, quiet=4, script=True), types.SimpleNamespace(written=[0, 6])
-    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+    monkeypatch.setattr(paper_ja.heads, "beside", built(heard))
     ours = make(watch=True, head="話し相手です。")
     ours._engine.thinker.p.max_cache_len = 4096  # the tiny thinker has no compiled cache
     ours.tokens = TOKENS | {6: "３時".encode()}
@@ -1218,7 +1290,7 @@ def test_the_bias_and_the_net_make_the_mouth_delegate_first_and_once_in_a_turn(t
 def test_open_reads_the_head_pack_and_stops_for_one_that_is_missing_or_of_another_ear_or_pack(tiny, torch, monkeypatch):
     make, (start, other) = tiny
     heard = types.SimpleNamespace(start=lambda room: None, jobs=[], turn=types.SimpleNamespace(asked=False))
-    monkeypatch.setattr(paper_ja.heads, "beside", lambda engine, persona: (heard, lambda: None))
+    monkeypatch.setattr(paper_ja.heads, "beside", built(heard))
     mouth = held(make(watch=True))  # the start pack alone, in an engine without a head
     pack = start.with_name("pack.pt")  # a head pack: the start pack with another LoRA
     lora = {key: part for key, part in torch.load(other).items() if key.startswith("lora.")}

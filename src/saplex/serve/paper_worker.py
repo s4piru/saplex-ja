@@ -20,7 +20,10 @@ log. The worker does not start if the deployment is open too (`saplex.serve.gate
 
 A cold start says every phase in a line as it ends (`phases`, POINTS), with the seconds since the process began.
 The first says whether the compiler's cache of this engine was there (`saplex.serve.engines.compiled`): with it the
-steps are not compiled again, without it they are compiled as before.
+steps are not compiled again, without it they are compiled as before. With a head the server listens before the
+head is built: the engine opens with the head, its positions of text and its pack checked, and the turns of noise
+of the head follow behind it, each between two conversations (`worker_app`, `paper_ja.PaperJaEngine.build`); the
+last phase is then `the head is built`.
 """
 
 import contextlib
@@ -41,7 +44,7 @@ PACK = r"ckpt: /runs/(\S+)/checkpoints/thinker/"  # in a profile: the run whose 
 THEIRS, OURS = "duplexaudio.serving.realtime.", "saplex.serve.engines."
 QWEN, STEP = "transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe", "duplexaudio.inference.thinker.fast_thinker"
 # Where the phases of a cold start end, in their order: a module, a function of it or of a class of it, and the
-# phases that its first calls end (None: that call ends none). The last four are of a worker with SAPLEX_HEAD.
+# phases that its first calls end (None: that call ends none). The last three are of a worker with SAPLEX_HEAD.
 POINTS = (
     (THEIRS + "engine", "check_md5s", ("the files of the profile are hashed",)),
     (QWEN, "Qwen3OmniMoeThinkerForConditionalGeneration.from_pretrained", ("the thinker is in host memory",)),
@@ -57,7 +60,6 @@ POINTS = (
     (OURS + "paper_ja", "PaperJaEngine._finish", (None, "the first conversation is over")),
     (OURS + "head", "Head.open", ("the head has read its persona and its step is warm",)),
     (OURS + "head", "position", ("the positions of text are warm",)),
-    (OURS + "head", "Beside.warm", ("the head has heard its turns of noise",)),
     (OURS + "paper_ja", "PaperJaEngine._swap", ("the head pack is in place", "the start pack is in place again")),
 )
 
@@ -122,17 +124,29 @@ def main(profile: str, port: str) -> None:
     persona = head_pack and (Path(profile).parents[1] / "persona_ja.txt").read_text(encoding="utf-8").strip()
     engine = paper_ja.served(profile, watch=record, record=recordings.MOUNT if record else None, head=persona)
     engine.head_pack = head_pack
-    with phases(POINTS, began) as mark:
-        mark(compiled.load(profile))  # what the offline job compiled for this engine, if it did
-        engine.open()  # their loader checks every file of the profile against its MD5
-        mark("the engine is open")
+    said = contextlib.ExitStack()  # the phases are said until the engine is whole
+    mark = said.enter_context(phases(POINTS, began))
+    mark(compiled.load(profile))  # what the offline job compiled for this engine, if it did
+    engine.open(later=True)  # their loader checks every file of the profile against its MD5
+    mark("the engine is open")
+
+    def build() -> bool:
+        """The next piece of the head behind the open mouth (`worker_app`); behind the last one the phases end."""
+        if engine.build():
+            return True
+        mark("the head is built")
+        said.close()
+        return False
+
+    if not persona:
+        said.close()
     uvicorn.run(
-        worker_app(engine, revision, engine.token_text),
+        worker_app(engine, revision, engine.token_text, build if persona else None),
         host="0.0.0.0",
         port=int(port),
         access_log=False,
         log_level="warning",
-        lifespan="off",
+        lifespan="on",  # the head is built behind the start of the server
         ws_max_size=MAX_CONTROL_BYTES,  # Limit: no message of a client is longer than 1024 bytes
     )
 

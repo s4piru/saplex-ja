@@ -326,6 +326,46 @@ def test_cold_starts_the_worker_again_and_again_and_keeps_the_phases_of_every_st
     assert capsys.readouterr().out == "Traceback: the device has no memory left\n\n"
 
 
+def test_cold_with_the_head_ends_a_start_when_the_worker_says_its_head_is_built(tmp_path, monkeypatch):
+    events, logs, out = [], [], tmp_path / "starts.json"
+    said = "cold start: the {} at {} s, 1.0 s of it compiling and 0.0 s capturing CUDA graphs\n"
+
+    class Worker:
+        def poll(self):
+            return None  # it serves on
+
+        def terminate(self):
+            events.append("terminate")
+
+        def wait(self):
+            pass
+
+    def start(log):
+        log.write(said.format("engine is open", 70.0))
+        log.flush()
+        logs.append(log)
+        return Worker()
+
+    def sleep(seconds):
+        events.append(seconds)
+        if len(events) % 3 == 2:  # the head is built behind the start, as the worker's lifespan builds it
+            logs[-1].write(said.format("head is built", 101.0))
+            logs[-1].flush()
+
+    @contextmanager
+    def sampling(cache):
+        yield [[0.0, 900, 1.0, 50, 20, 30, 0]]
+
+    (tmp_path / "uptime").write_text("12.50 3.00\n")
+    monkeypatch.setattr(upstream, "PROC", tmp_path)
+    monkeypatch.setattr(upstream, "sampling", sampling)
+    monkeypatch.setattr(upstream, "sample", lambda: [0.0, 0, 0, 7])
+    monkeypatch.setattr("time.sleep", sleep)
+    found = paper.cold(start, 2, out, lambda: None, head=True)
+    assert events == [0.5, 0.5, "terminate"] * 2  # each start waited for the line, then ended
+    assert [start["phases"][-1] for start in found["starts"]] == [["the head is built", 101.0, 1.0, 0.0]] * 2
+
+
 def test_live_starts_the_worker_visits_it_and_returns_its_lines_and_the_seconds_until_it_listened(monkeypatch):
     events = []
 

@@ -1,10 +1,12 @@
 """The compiler's cache of the served engine, built and checked offline (task M7-C7).
 
-`build` runs in the container of the job of `scripts/precompile.py`: two starts of the engine as the worker starts
-it, with its head, each a process of the authors' Python (`main`, through `saplex.cloud.paper.call`). The first
-compiles its steps and saves their cache (`saplex.serve.engines.compiled`) in the container, the second loads it.
-Both hold the check, CHECK: conversations and an answer of the head with fixed questions and seeds. The cache goes
-to the volume only if the second start left what the first left.
+`build` runs in the container of the job of `scripts/precompile.py`: two starts of the engine with its head, each a
+process of the authors' Python (`main`, through `saplex.cloud.paper.call`). The first compiles its steps and saves
+their cache (`saplex.serve.engines.compiled`) in the container, and builds the head in `open`, as before. The second
+loads the cache and starts as the worker does: the mouth, a conversation before the head is built (WINDOW), then
+the rest of the head. Both hold the check, CHECK: conversations and an answer of the head with fixed questions and
+seeds, and WINDOW, which asks for the head in the second start and has the head off in the first. The cache goes to
+the volume only if the second start left what the first left.
 
 Nothing of a conversation is kept but its tokens, its codes, a hash of its sound and the times of its steps.
 """
@@ -24,6 +26,7 @@ LEAN = 20.0  # on the logit of the token that delegates, in the conversation who
 # frame is given when it is due (the times of its steps count) or the head gets all its time before each step
 # (what it writes and what the mouth is fed never depend on the clock).
 CHECK = {"head": (True, 0.0, False), "delegated": (True, LEAN, False), "mouth": (False, 0.0, True)}
+WINDOW = "window"  # the conversation that asks for the head before it is built, paced; the questions after CHECK
 SHARES = (10, 20, 40, 100)  # of the turns of noise, for the budgets that fewer of them would have set
 SAME = ("outputs", "written")  # what a start with the cache must leave as the one that compiled
 
@@ -70,11 +73,13 @@ def main(out, root, save, profile, persona, pack, folder, seconds):
     """One start and the check. `profile` is the served profile, `persona` the head's system message, `pack` the
     head pack or None, `folder` has the audio files of the questions (three for each conversation of `seconds`
     seconds). The cache of the process's key below `root` is loaded if it is there; with `save`, what this
-    process compiled is written there behind the check. The phases of the start are printed as the worker
-    prints them. `out` gets: the `key`, the `outputs` of the conversations (what `profile_step.converse` leaves,
-    the scripts the mouth was fed, its delegations), `written`, `steps` (the spread of the step times in ms),
-    `noise`, `graphs` (how many graphs torch found in its cache and how many it compiled) and `bytes`, the size of
-    the cache that was written."""
+    process compiled is written there behind the check, and the head is built in `open`; without it the
+    conversation WINDOW runs before the rest of the head is built. The phases of the start are printed as the
+    worker prints them. `out` gets: the `key`, the `outputs` of the conversations (what `profile_step.converse`
+    leaves, the scripts the mouth was fed, its delegations), `written`, `steps` (the spread of the step times in
+    ms), `pieces` (of the head built behind: how many, their seconds, the longest in ms), `noise`, `graphs` (how
+    many graphs torch found in its cache and how many it compiled) and `bytes`, the size of the cache that was
+    written."""
     from torch._dynamo.utils import counters
 
     from saplex.cloud import profile_step
@@ -86,14 +91,28 @@ def main(out, root, save, profile, persona, pack, folder, seconds):
     began = time.monotonic()
     engine = served(profile, head=persona)
     engine.head_pack = pack
+    items = run.heard_items(folder, len(CHECK) + 1, 3)
+    paced = lambda due: time.sleep(max(0.0, due - time.perf_counter()))  # noqa: E731
+    found = {"key": compiled.key(profile), "outputs": {}, "steps": {}, "pieces": None}
     with paper_worker.phases(paper_worker.POINTS, began) as mark:
         mark(compiled.load(profile, root))
-        engine.open()
+        engine.open(later=not save)
         mark("the engine is open")
-    found = {"key": compiled.key(profile), "noise": noise(engine.beside), "outputs": {}, "steps": {}}
-    items = run.heard_items(folder, len(CHECK), 3)
-    paced = lambda due: time.sleep(max(0.0, due - time.perf_counter()))  # noqa: E731
-    for k, (item, (name, (head, lean, clock))) in enumerate(zip(items, CHECK.items(), strict=True)):
+        # The head is asked for while it is built, and runs off: as in the start that built it, with the head off.
+        heard, seed = profile_step.timeline(items[len(CHECK)]["clips"], seconds), profile_step.SEED + len(CHECK)
+        left, times, noted = profile_step.converse(engine, heard, seed, {}, paced, fed, head=engine.beside is None)
+        found["outputs"][WINDOW], found["steps"][WINDOW] = left | noted, profile_step.spread(times["step"])
+        if not save:
+            pieces, more = [], True
+            while more:
+                piece = time.perf_counter()
+                more = engine.build()
+                pieces.append(time.perf_counter() - piece)
+            found["pieces"] = {"count": len(pieces), "seconds": round(sum(pieces), 1)}
+            found["pieces"]["longest_ms"] = round(1000 * max(pieces), 1)
+            mark("the head is built")
+    found["noise"] = noise(engine.beside)
+    for k, (item, (name, (head, lean, clock))) in enumerate(zip(items[: len(CHECK)], CHECK.items(), strict=True)):
         engine.tune(delegate=lean)
         wait = paced if clock else lambda due: engine.rest(math.inf)
         heard = profile_step.timeline(item["clips"], seconds)

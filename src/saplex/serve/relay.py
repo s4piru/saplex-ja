@@ -130,12 +130,13 @@ def conversation(engine: Engine, revision: str, token_text: Callable[[int], str]
 async def _converse(engine, revision, token_text, grant, began, receive, send) -> str:
     """Run the conversation of one grant and return why it ended. Its end is three lines of the log, of numbers
     only: how long the engine took for a step, which turns of the user the agent answered (`_turns`), and how the
-    mic packets came, which is what `stale` judges, with whether the head ran. An engine with `end` is told there
-    that the conversation is over; what it returns is of the second line."""
+    mic packets came, which is what `stale` judges, with whether the head ran: on, off, or off but chosen while the
+    paper engine was still building it. An engine with `end` is told there that the conversation is over; what it
+    returns is of the second line."""
     loop = asyncio.get_running_loop()
     seen = {"packets": 0, "gap": 0.0, "gap_at": 0.0, "earliest": 0.0, "latest": 0.0, "frames": 0, "left out": 0}
     seen |= {"user": [], "agent": [], "ss": 0, "se": 0}  # by step: whether each side spoke; the turn tokens
-    seen["head"] = False  # whether the conversation runs with the head
+    seen["head"] = "off"  # whether the conversation runs with the head, in words
     steps = seen["steps"] = []  # the seconds that the engine took for each step
     reason = "cut off"  # from outside: the cap of the session, or the watchdog of the worker
     try:
@@ -166,7 +167,7 @@ async def _converse(engine, revision, token_text, grant, began, receive, send) -
             " at most %.0f ms later than the earliest; %d frames, %d late frames of silence left out",
             reason,
             loop.time() - began,
-            "on" if seen["head"] else "off",
+            seen["head"],
             seen["packets"],
             1000 * seen["gap"],
             seen["gap_at"],
@@ -214,19 +215,24 @@ async def _paced(engine, revision, token_text, grant, began, receive, send, seen
     woke = began  # the time that the last wait which ran out was to end at
     rest = getattr(engine, "rest", None)
     # Limit: no switch in mid-conversation. The head is chosen once, in `hello`; an engine without a head pack
-    # offers no choice, and a visitor who chose the head is not given a conversation without it.
+    # offers no choice, and a visitor who chose the head is not given a conversation without it, but one that
+    # begins while the paper engine builds its head behind its start: that one runs with the head off, and `ready`
+    # says so (`building`), never refused.
     offered = getattr(engine, "head_pack", None) is not None
     if grant.head and not offered:
         log.error("the head is chosen and the engine has no head pack: the page offers what the worker lacks")
         return "protocol"
-    seen["head"] = grant.head
+    building = offered and getattr(engine, "beside", True) is None
+    head = grant.head and not building
+    seen["head"] = "on" if head else "off, not built yet" if grant.head else "off"
     try:
-        engine.start(grant.epoch, head=seen["head"]) if offered else engine.start(grant.epoch)
+        engine.start(grant.epoch, head=head) if offered else engine.start(grant.epoch)
     except Exception:
         log.exception("the engine did not start")
         return "engine"
     left = began + grant.seconds - loop.time()
-    await _say(send, "ready", engine=engine.name, revision=revision, frame_samples=frame, deadline=left)
+    told = {"building": True} if building else {}
+    await _say(send, "ready", engine=engine.name, revision=revision, frame_samples=frame, deadline=left, **told)
     while True:
         now = max(loop.time(), woke)  # a timer may run out a tick of the clock early: its time has come all the same
         # Limits: SILENCE_S without user speech, and input that has waited 1.5 s to be read.

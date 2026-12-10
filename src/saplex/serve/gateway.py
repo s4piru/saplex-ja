@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 from saplex.serve.admission import MAX_BODY_BYTES, SESSION_S, TICKET_S, Admission
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.relay import relay_app
+from saplex.serve.worker import BUILDING
 
 # The settings of a deployment and what each is when the command of the deployment does not set it: closed.
 SETTINGS = {
@@ -91,11 +92,15 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
     def now() -> datetime:
         return datetime.now(timezone.utc)
 
+    building = [False]  # what the worker said last: it builds its head behind its start
+
     def ask() -> str | None:
         """Ask the worker by HTTP: that starts it, and keeps it. Return None if it answered, or else what came in
-        place of its answer: a status of the proxy, or the name of an error."""
+        place of its answer: a status of the proxy, or the name of an error. An answer says whether the worker
+        builds its head (`building`)."""
         try:
-            urlopen(Request(worker, headers=token), timeout=WARM_S).close()
+            with urlopen(Request(worker, headers=token), timeout=WARM_S) as answer:
+                building[0] = answer.read() == BUILDING
         except HTTPError as error:
             return str(error.code)
         except OSError as error:
@@ -127,6 +132,7 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
         bot_check=turnstile(environ["SAPLEX_TURNSTILE_SECRET"]),
         is_open=opening(environ["SAPLEX_OPEN"], environ["SAPLEX_HOURS"]),
         warm=warm,
+        building=lambda: building[0],
         now=now,
     )
     relay = relay_app(

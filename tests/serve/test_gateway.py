@@ -38,6 +38,7 @@ from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.protocol import MIC, pack_audio, pack_control
 from saplex.serve.relay import SILENCE_S, relay_app
+from saplex.serve.worker import BUILDING
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC_07 = ROOT / "docs" / "spec" / "07-serving.md"
@@ -69,11 +70,11 @@ DAY = 60  # cents: an hour of the worker
 
 
 class Net:
-    """Answers the HTTP requests of the gateway: those to the worker with `worker` (a status), those to the bot
-    check with a yes for the token "human"."""
+    """Answers the HTTP requests of the gateway: those to the worker with `worker` (a status) and, for 200, the
+    body `body`; those to the bot check with a yes for the token "human"."""
 
     def __init__(self):
-        self.worker, self.verdict, self.requests = 503, None, []
+        self.worker, self.body, self.verdict, self.requests = 503, b"", None, []
 
     def urlopen(self, request, timeout):
         self.requests.append((request.full_url, dict(request.header_items()), request.data, timeout))
@@ -82,7 +83,7 @@ class Net:
                 raise self.worker
             if self.worker != 200:
                 raise HTTPError(WORKER, self.worker, "refused", {}, None)
-            return io.BytesIO()
+            return io.BytesIO(self.body)
         assert request.full_url == "https://challenges.cloudflare.com/turnstile/v0/siteverify"
         if isinstance(self.verdict, Exception):
             raise self.verdict
@@ -525,6 +526,20 @@ def test_warm_reads_200_as_ready_and_anything_else_as_not_ready(stack, caplog, w
     assert [record.getMessage() for record in caplog.records] == logged
     assert all(record.levelno == logging.WARNING for record in caplog.records)
     assert "made-up" not in caplog.text
+
+
+def test_while_the_worker_says_that_it_builds_its_head_the_answers_of_admission_say_so(stack):
+    stack.net.worker, stack.net.body = 200, BUILDING
+    status, first = asyncio.run(stack.post())
+    assert (status, first["state"], first["building"]) == (202, "ready", True)
+    stack.net.worker = 503  # an answer of the proxy says nothing of the head: what the worker said last holds
+    status, second = asyncio.run(stack.post("key-2", address="198.51.100.2"))
+    assert (status, second) == (202, {"id": second["id"], "state": "queued", "position": 1, "building": True})
+    stack.net.worker, stack.net.body = 200, b""  # built
+    status, first = asyncio.run(stack.request("GET", "/api/session/" + first["id"]))
+    assert (status, first["state"], "building" in first) == (200, "ready", False)
+    status, second = asyncio.run(stack.request("GET", "/api/session/" + second["id"]))
+    assert (status, second) == (200, {"id": second["id"], "state": "queued", "position": 1})
 
 
 def test_a_lease_reserves_the_worst_case_and_a_day_has_an_hour_of_the_worker(stack):

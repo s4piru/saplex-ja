@@ -134,9 +134,12 @@
           </p>
         </div>
         <!-- The choice of the head, before the conversation and for all of it (spec 07, "The head's switch"): shown
-             only where app.js says that the server offers it (HEAD), on or off at first as HEAD_ON says. -->
+             only where app.js says that the server offers it (HEAD), on or off at first as HEAD_ON says. app.js
+             moves it into the state that shows, until the conversation is over; the line below it shows while the
+             server builds its head (the owner's words, 2026-12-10). -->
         <div id="choice" hidden>
           <p><label><input type="checkbox" id="head" autocomplete="off" /> じっくり答えるモード（試験中）</label></p>
+          <p id="building" hidden>じっくり答えるモードは準備中のため、この会話では使えません</p>
         </div>
         <p><button type="button" id="start" disabled>会話を始める</button></p>
       </section>

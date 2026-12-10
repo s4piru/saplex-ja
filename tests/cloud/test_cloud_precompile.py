@@ -99,11 +99,20 @@ def test_main_opens_the_engine_as_the_worker_does_holds_the_check_and_saves_what
         fed = [(30, 5), (31, 6)]
 
         def __init__(self):
-            self.beside = types.SimpleNamespace(seen={"mel": [0.004]}, costs={"mel": 0.005}, head=Head())
             self._engine = types.SimpleNamespace(run=lambda call: call())
 
-        def open(self):
-            events.append(("open", self.head_pack))
+        def open(self, later=False):
+            events.append(("open", self.head_pack, later))
+            self.beside, self.left = None, 2  # the head is built in two pieces
+            while not later and self.build():
+                pass
+
+        def build(self):
+            events.append("build")
+            self.left -= 1
+            if not self.left:
+                self.beside = types.SimpleNamespace(seen={"mel": [0.004]}, costs={"mel": 0.005}, head=Head())
+            return self.left > 0
 
         def tune(self, **how):
             events.append(("tune", how))
@@ -124,7 +133,7 @@ def test_main_opens_the_engine_as_the_worker_does_holds_the_check_and_saves_what
         yield lambda phase: print(f"cold start: {phase} at 1.0 s")
 
     engine = Engine()
-    items = [{"clips": [np.full(9 * 24000, 0.1 * k, np.float32)] * 3} for k in range(3)]
+    items = [{"clips": [np.full(9 * 24000, 0.1 * k, np.float32)] * 3} for k in range(4)]
     counters = {"inductor": Counter(fxgraph_cache_hit=4)}
     monkeypatch.setitem(sys.modules, "torch._dynamo.utils", types.SimpleNamespace(counters=counters))
     monkeypatch.setattr(
@@ -135,15 +144,16 @@ def test_main_opens_the_engine_as_the_worker_does_holds_the_check_and_saves_what
     monkeypatch.setattr(compiled, "key", lambda profile: "0f")
     monkeypatch.setattr(compiled, "save", lambda profile, root: events.append("save") or Path(__file__))
     monkeypatch.setattr(
-        run, "heard_items", lambda folder, count, turns: {("/runs/ojt", 3, 3): items}[folder, count, turns]
+        run, "heard_items", lambda folder, count, turns: {("/runs/ojt", 4, 3): items}[folder, count, turns]
     )
     monkeypatch.setattr(profile_step, "converse", converse)
     monkeypatch.setattr("time.sleep", lambda seconds: events.append("sleep"))
     how = {"profile": "live.yaml", "persona": "話し相手です。", "pack": "/runs/pack.pt", "folder": "/runs/ojt"}
     precompile.main(str(tmp_path / "out.json"), "/tmp/root", True, seconds=36.0, **how)
     frames = 36 * 24000
+    # The start that compiles builds the head in `open`; the window's conversation has the head off.
     assert events == [
-        ("open", "/runs/pack.pt"),
+        *[("open", "/runs/pack.pt", False), "build", "build", ("converse", frames, 4, False), "sleep"],
         *[("tune", {"delegate": 0.0}), ("converse", frames, 1, True), ("rest", math.inf)],  # the head, unpaced
         *[("tune", {"delegate": precompile.LEAN}), ("converse", frames, 2, True), ("rest", math.inf)],
         *[("tune", {"delegate": 0.0}), ("converse", frames, 3, False), "sleep"],  # the mouth alone, on the clock
@@ -151,20 +161,32 @@ def test_main_opens_the_engine_as_the_worker_does_holds_the_check_and_saves_what
         *["forget", ("answer", 8 * 24000, 40, 24000)],
         "save",
     ]
+    kept = events[5:]
     assert capsys.readouterr().out.splitlines() == [
         "cold start: no compiler's cache 0f below /tmp/root at 1.0 s",
         "cold start: the engine is open at 1.0 s",
     ]
     found = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
     left = {"words": "はい", "scripts": [[30, 5], [31, 6]], "delegated": 2}
-    assert found["outputs"] == {name: left | {"fed": [k]} for k, name in enumerate(precompile.CHECK, 1)}
+    names = [*precompile.CHECK, precompile.WINDOW]
+    assert found["outputs"] == {name: left | {"fed": [k]} for k, name in enumerate(names, 1)}
     assert found["steps"]["mouth"] == profile_step.spread([50.0, 60.0, 70.0]) and found["written"] == [11, 12]
     assert found["key"] == "0f" and found["graphs"] == {"cached": 4, "compiled": 0}
     assert found["noise"]["costs"] == {"mel": 5.0} and found["bytes"] == Path(__file__).stat().st_size
-    # A start that only loads writes no cache.
+    assert found["pieces"] is None
+    # A start that only loads writes no cache, and starts as the worker does: the window's conversation asks for the
+    # head before it is built, then the rest of the head is built, a piece at a time.
     del events[:]
     precompile.main(str(tmp_path / "out.json"), "/tmp/root", False, seconds=36.0, **how)
-    assert "save" not in events and json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))["bytes"] is None
+    assert events[:5] == [("open", "/runs/pack.pt", True), ("converse", frames, 4, True), "sleep", "build", "build"]
+    assert "save" not in events and events[5:] == [event for event in kept if event != "save"]
+    found = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert (
+        found["bytes"] is None
+        and found["pieces"]["count"] == 2
+        and found["outputs"][precompile.WINDOW] == left | {"fed": [4]}
+    )
+    assert capsys.readouterr().out.splitlines()[-1] == "cold start: the head is built at 1.0 s"
 
 
 def test_the_child_builds_the_cache(monkeypatch):
