@@ -1,40 +1,70 @@
-# M7-C1: the settings of stage C, their smoke and the projected arms (no arm has run)
+# M7-C1: short runs of stage C (the Mimi arm and the student arm, one mix)
 
-Smoke on one H200 on 2026-12-09: 10 updates of each stage with `--v2 --seed 1` on the data of
-`configs/data/user_side_mix.json`, in a chain from the Mimi pack of 1b `M4-03/20261208T060151Z` (also `--anchor`);
-the student row from `M7-B11/20261209T181846Z/model-000750.pt`, in the place of its 1b. Runs under `/runs/M7-C1/`;
-billed under the tag M7-C1: $3.24 (seven jobs). Settings: spec 04, "Stage C of plan v2".
+**Outcome: the student arm is clearly worse than the Mimi arm on E1 and on E4; by the owner's fallback rule
+C2 was not started (decision 0124).** Stages 2, 3a, 3b, 4a, 4b at a quarter of the updates (`--v2 --fraction
+0.25`, seed 0), data `configs/data/user_side_mix.json` as of `431d344` (no real dialogue in 3b to 4b), one H200 a
+job, runs under `/runs/M7-C1/`. Mimi arm from the 1b pack `M4-03/20261208T060151Z`, student arm from
+`M7-B4/20261209T222420Z/model-001000.pt`; the 1b pack is also `--anchor`, hold weight 1.0. Code: `431d344` (stages
+2 and 3a of the Mimi arm on `a1de35a` and `d84daf9`, the same trainer); main was merged behind the runs. No human
+listened.
 
-| Stage (ear) | Run | `fits` peak, GiB of 140: records / 1b questions / streams | Seconds an update: stage / 1b | Updates: stage / 1b | KL to the pack of 1b before the first update, nats an id |
-|---|---|---|---|---|---|
-| 2 (Mimi) | `20261209T224517Z` | 93.2 / 76.4 / none | 0.46 / 1.10 | 8 / 2 | 0.000 (the model is the pack) |
-| 3a (Mimi) | `20261209T224851Z` | 96.4 / 76.4 / none | 0.70 / 1.08 | 8 / 2 | 0.116 |
-| 3b (Mimi) | `20261209T225203Z` | 93.3 / 77.3 / none | 3.25 / 6.43 | 8 / 2 | 0.064 |
-| 4a (Mimi) | `20261209T225612Z` | 93.2 | 3.41 | 10 / none | no table `[v2]` |
-| 4b (Mimi) | `20261209T230012Z` | 99.0 | 3.35 | 10 / none | Basis off |
-| 3b (student) | `20261209T231421Z` | 94.0 / 77.5 / 87.6 | 4.02 / 8.05 | 8 / 2 | 0.000 (the model is the pack) |
+| Stage | Updates: stage / of 1b | Mimi: run; `fits` peak GiB; s an update; KL to 1b at the start; job | Student: the same |
+|---|---|---|---|
+| 2 | 636 / 114 | `20261209T234640Z`; 93.2 / 76.4; 0.44 / 0.98; 0.000; 624 s, $1.06 | `20261210T010618Z`; 94.5 / 77.4 / 87.5; 0.48 / 1.32; 0.000; 801 s, $1.36 |
+| 3a | 717 / 127 | `20261209T235746Z`; 96.4 / 76.4; 0.67 / 1.04; 0.238; 896 s, $1.53 | `20261210T012010Z`; 97.7 / 77.4 / 87.5; 0.78 / 1.33; 0.035; 1,061 s, $1.81 |
+| 3b | 313 / 62 | `20261210T001630Z`; 93.3 / 77.3; 3.50 / 6.60; 0.337; 1,758 s, $3.00 | `20261210T013835Z`; 94.0 / 77.5 / 87.6; 4.16 / 7.79; 0.036; 2,233 s, $3.81 |
+| 4a | 250 | `20261210T004656Z`; 93.2; 3.22; 1,026 s, $1.75 | `20261210T021622Z`; 93.9; 4.59; 1,379 s, $2.35 |
+| 4b | 250 | `20261210T010432Z`; 99.0; 3.47; 1,028 s, $1.75 | `20261210T023955Z`; 99.7; 4.79; 1,315 s, $2.24 |
 
-- The limit of `fits` is 0.8 of the GPU (112 GiB); no update was left out. A job loads in 138 to 285 s.
-- Seconds: the update alone (4a, 4b: the log); with its batches 0.64 s in 2, 4.03 s in 3b, 5.64 s in the student's 3b.
-- With seed 1, steps 3 and 8 of the first ten are updates of 1b; of every 1,000 updates exactly 150 are (tested).
-- The KL of 3a and 3b is what ten updates before moved the answers; a run from the pack stops above 1e-4.
-- The student's run left out 48 windows of the read-out with a recording of a dev question. A first student run
-  (`20261209T225931Z`, same numbers within 2%) ran before that rule; its pack is not to be used.
+`fits`: records / questions / streams, of 140 GiB (112 allowed); no update was left out. Training: Mimi 1.48 h,
+$9.09; student 1.89 h, $11.57 (list price). The longest example of 3b reaches the cut of 2,048 frames on the real
+data. The student's read-out left out 48 windows with a recording of a dev question; the Mimi arm's windows of
+codes name no clip, so B4's dev recordings cannot be left out of its read-out.
 
-## Projected arms of C1 (a quarter: 750, 844, 375, 250, 250 updates; a checkpoint and a pack every 62)
+## Facts by stage (the trainer's path, turn by turn; every pack of an arm in one container, paired with its 1b)
 
-Mean seconds an update at 15% updates of 1b, batches included: 0.60, 0.79, 3.86, 3.41, 3.35 (Mimi); the student
-1.40 times that (measured in 3b alone). H200 at $6.39 an hour and $0.09 a job to start. Evaluation at the prices of
-M7-A2: timing check (E11 80 conversations, E1 100, E4 60) $13.3; E3 138, E2 60, E5 60 $11.1.
+Probe: the 28 records of `M3-03/20261206T150254Z`, answered as `answer` asks the new ear. Real speech:
+`facts-common-voice-dev`. Designed: `facts-dev-voices`. Difference to the arm's 1b over the 199 items [95%]; runs
+`20261210T001348Z`, `012216Z` (Mimi), `030224Z` (student).
 
-| Arm | Trains | Hours | Training | Evaluation | Total |
-|---|---|---|---|---|---|
-| Mimi | 2 to 4b from `M4-03/20261208T060151Z` | 1.4 | $9.5 | timing check $13.3 | $22.8 |
-| Student | 2 to 4b from B4's 1b | 2.0 | $13.3 | timing check, E3, E2, E5 $24.4 | $37.7 |
-| Second mix (student) | 3b to 4b from the student's 3a | 1.4 | $9.3 | as the student $24.4 | $33.7 |
-| All | | 4.8 | $32.1 | $62.1 | $94.2 of $100 |
+| Pack | Mimi: probe of 28; real speech of 51; designed of 120 | all less 1b | Student: the same | all less 1b |
+|---|---|---|---|---|
+| 1b | 10; 1; 21 | | 27; 28; 114 | |
+| 2 | 16; 3; 41 | +0.141 [+0.085, +0.201] | 28; 27; 111 | -0.015 [-0.050, +0.020] |
+| 3a | 18; 3; 44 | +0.166 [+0.095, +0.236] | 28; 30; 118 | +0.035 [-0.005, +0.080] |
+| 3b | 16; 4; 42 | +0.151 [+0.085, +0.216] | 28; 28; 114 | +0.005 [-0.035, +0.045] |
+| 4a | 18; 2; 43 | +0.156 [+0.095, +0.221] | 28; 28; 113 | +0.000 [-0.040, +0.045] |
+| 4b | 18; 3; 43 | +0.161 [+0.095, +0.226] | 28; 28; 113 | +0.000 [-0.040, +0.040] |
 
-- It fits with nothing to spare: a third mix or an arm with the Basis records ($34 each) does not. If the bill runs
-  ahead, the plan's order leaves E3, E2 and E5 of the second mix out first: $83.1.
-- Not in the numbers: the writing of the packs; 2 and 3a in whole, as the plan's price list reads (plus $6.0 for
-  the Mimi arm, $8.4 for the student); the evaluation of a student pack through the engine. From ten updates a stage.
+- **No stage loses content** in either arm. The student keeps what its 1b has through 4b, also in 4a and 4b,
+  which have no update of 1b and no KL (probe and real speech, 79 items: 4a and 4b each 56, lost 2 and won 2
+  against 3b's 56; 3b less 1b +0.013 [-0.076, +0.101]). The Mimi arm's 1b never held the facts (22 of 171); it
+  gains with the updates of 1b (M4-03 without them: 10 to 8 of the probe after stage 2).
+
+## Timing check (the 4b packs in the served engine; `configs/eval/c1_timing.json`, the same items, paired)
+
+Packs `20261210T013428Z` (Mimi) and `031732Z` (student); runs `013505Z` and `031900Z`; baseline: the served
+model in M7-A2 (`20261209T071119Z`, `071255Z`). Turns of E11 are 200 in 40 conversations.
+
+| Measure | Baseline | Mimi arm | Student arm | Student less Mimi [95%], p |
+|---|---|---|---|---|
+| E11 dev voices: turns answered; conversations all answered | 191; 32 | 193; 34 | 194; 35 | +0.005 [-0.025, +0.040], 1.00 |
+| E11 Common Voice dev: turns answered; conversations | 162; 16 | 174; 22 | 177; 23 | +0.015 [-0.030, +0.060], 0.48 |
+| E11 Common Voice dev: turns answered early | 2 | 4 | 10 | +0.030 [+0.005, +0.060], 0.13 |
+| **E1: taken over in the pause, of 100 (lower is better)** | 32 | 41 | **70** | **+0.290 [+0.180, +0.400], < 0.0001** |
+| E4: stopped, of 60 (of those interrupted) | 46 (49) | 45 (48) | 37 (46) | -0.133 [-0.283, +0.000], 0.10 |
+| **E4: responded behind the barge-in, of 60** | 46 | 44 | **35** | **-0.150 [-0.300, -0.017], 0.06** |
+
+## The rules of 2026-12-10 for C2
+
+1. **Fallback: fired.** E11 is a tie (median delay 0.88 s against 0.80), but the student takes the turn in the
+   thinking pause of 70 of 100 items and responds behind fewer barge-ins: intervals wholly on the worse side.
+2. 4a and 4b lose nothing (0 of 79 net): no updates of 1b and no KL in 4a and 4b.
+3. The facts after 3b are not below 1b: the hold weight stays 1.0. Its cost to timing was not separated (no
+   ablation): timing holds with it in the Mimi arm (against the baseline E1 +0.09 [-0.02, +0.20]), not in the
+   student arm, and nothing here says whether the KL or the ear is the cause.
+4. No miss that the mix explains: both arms heard the same mix and tie on E11 Common Voice; the 28 of 51 on real
+   speech is the 1b pack's own. The second mix was not measured: its 3b (`20261210T033645Z`, main's manifest,
+   $3.86) ran and its 4a was stopped when the owner cut it. No ablation, no E3, E2, E5.
+
+Billed for M7-C1: $55.82 of $100 at 05:24 UTC on 2026-12-10 (the smoke included).
