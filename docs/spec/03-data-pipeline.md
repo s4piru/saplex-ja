@@ -493,6 +493,8 @@ the agent's energy and `echo.delay_s` (0.08-0.40 s, the round trip and the buffe
 events do not change; `gen.echo` has what was drawn. The draws follow `compose`, which they leave as it was. A
 processed copy of such a record (`user_side.processed`) has no step `voice` (it would move the echo off the agent's
 voice) and its `level` is measured on the user's own speech (`augment.process`), not on the echo.
+Every record of a `4a,4b` composition has the room tone, and so the echo share, of its first stage: stage4a's
+0.29; 0.32 applies only where 4b is the first stage (M4-02's monologues).
 
 ## Backchannels
 
