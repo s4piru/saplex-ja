@@ -165,7 +165,9 @@ later.
 ## Text generation
 
 - User side: Gemma 4 31B with topic, persona and style prompts; spoken Japanese, no ASCII, kanji numerals. The
-  second LLM that the plan names for 30% of the user side (`design-plan.md` section 5.2) is not chosen yet.
+  second LLM that the plan names for 30% of the user side (`design-plan.md` section 5.2) is the frozen thinker in
+  text mode, for 35% of the scripts (`textgen.SECOND`, drawn per script; decision 0135): the only confirmed text
+  model besides Gemma.
 - Agent side: the **frozen Qwen3-Omni thinker itself** in text mode with the Japanese persona
   (`configs/persona_ja.txt`). Save the generated token IDs; never re-tokenize the reply.
 - Filters: 1 to 2 sentences and at most 60 tokens; allowed characters only; no lists, brackets or stage
@@ -201,7 +203,13 @@ that is dropped after the filter (for its reading) does not count against the tw
 
 - A script is one dialogue: 4 to 8 exchanges, the user first. Its role, its topic, its register and the kind of
   each user utterance are drawn from the lists of `saplex.datagen.prompts` with the seed of the run and the number
-  of the script: question 45%, statement 25%, trailing 15%, short 15%, and no short reaction as the opening.
+  of the script: question 40%, statement 10%, trailing 35%, short 15% (aimed at what recorded speech lacks; the
+  plan's 45/25/15/15 until M7-C8), and no short reaction as the opening. The topics are the lines of
+  `configs/data/topics.txt` (the 30 typed for the dry run, then those that Gemma wrote, `generate_text.py::topics`,
+  and a review that no human read kept), read only by the image of the text generation. `THINK` (25%) of the
+  utterances of a kind other than `short` that do not speak over a reply are asked for a thinking pause: one "…"
+  inside the utterance, behind a filler or a form that goes on (`textgen.pause`, drawn from the family and the
+  exchange). Whether the thinker writes the user's side is drawn per script (`second`).
   Every Japanese text that a model is shown is in `prompts`, and none shows a character that an utterance may
   not have (a model copies the spelling it sees).
 - **Script family.** The id of a script family is `<run id>-<number of the script in its run, four digits>`, for
@@ -209,10 +217,12 @@ that is dropped after the filter (for its reading) does not count against the tw
   its text keeps the id (`check_splits` below compares it): a dialogue of stage 4a keeps the family of the
   dialogue it was made from ("Barge-in on the data side").
 - **User.** `google/gemma-4-31B-it`, sampled as its model card says (temperature 1.0, top-p 0.95, top-k 64), with
-  thinking off and at most 96 new tokens. The system message gives the role, the topic and the register; the user
-  message gives the dialogue so far and the kind of the next utterance. An utterance is kept unless it did not
-  end within the limit (`cut`), is empty (`empty`) or has a character outside the allowed set (`characters`: a
-  letter, a digit, a bracket, a line break).
+  thinking off and at most 96 new tokens; in a script of `second` the thinker, from the same system and user
+  message in its own chat template, sampled as for its replies under the content mask, with 96 new tokens at
+  most. The system message gives the role, the topic and the register; the user message gives the dialogue so far
+  and the kind of the next utterance. An utterance is kept unless it did not end within the limit (`cut`), is
+  empty (`empty`) or has a character outside the allowed set (`characters`: a letter, a digit, a bracket, a line
+  break).
 - **Agent.** The frozen thinker under the persona, with the whole dialogue so far as its prompt. An earlier reply
   enters the prompt as the IDs that were saved for it. Sampling: temperature 0.7, top-p 0.9, no top-k (the value
   0, because the library would otherwise keep the 50 most likely IDs), the content mask on, at most 61 new tokens
@@ -242,8 +252,8 @@ that is dropped after the filter (for its reading) does not count against the tw
 - **Files** on the volume of the runs, below `/runs/M1-02/<run id>/`: `attempt` (the marker),
   `scripts/<family>.jsonl` (one `Utterance` a line, user and agent in turn), `readings.jsonl`, `result.json` (the
   numbers of the report, the revisions of both models and of the code, the versions, the sampling) and
-  `record.json` (every script as drawn, every call with its seed, every utterance that was not kept with its
-  reason).
+  `record.json` (every script as drawn with `second`, every call with its seed, every utterance that was not kept
+  with its reason and `second`).
 
 ## Voices and synthesis
 
