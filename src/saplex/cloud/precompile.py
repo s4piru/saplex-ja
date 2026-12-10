@@ -8,7 +8,8 @@ the rest of the head. Both hold the check, CHECK: conversations and an answer of
 seeds, and WINDOW, which asks for the head in the second start and has the head off in the first. The cache goes to
 the volume only if the second start left what the first left.
 
-Nothing of a conversation is kept but its tokens, its codes, a hash of its sound and the times of its steps.
+Nothing of a conversation is kept but its tokens, its codes, a hash of its sound and the times of its steps. The
+job keeps the host it ran on beside them (`upstream.host`): the outputs vary between containers.
 """
 
 import json
@@ -19,7 +20,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from saplex.cloud import paper
+from saplex.cloud import paper, upstream
 
 LEAN = 20.0  # on the logit of the token that delegates, in the conversation whose mouth is to delegate every turn
 # The conversations of the check: whether with the head, what the token that delegates gains, and whether every
@@ -69,6 +70,31 @@ def noise(beside) -> dict:
     return found | {"budgets": {share: ms(heads.budgets(some)) for share, some in first.items()}}
 
 
+def paced(due):
+    """For `profile_step.converse`: a frame is given when it is due."""
+    time.sleep(max(0.0, due - time.perf_counter()))
+
+
+def check(engine, items, seconds) -> dict:
+    """CHECK on the open engine, with the questions `items` (`run.heard_items`, three turns of each conversation of
+    `seconds` seconds) and fixed seeds, then the head's answer to the first turn. Returns the `outputs` of the
+    conversations (what `profile_step.converse` leaves, the scripts the mouth was fed, its delegations), `steps`
+    (the spread of their step times in ms) and `written`."""
+    from saplex.cloud import profile_step
+
+    found = {"outputs": {}, "steps": {}}
+    for k, (item, (name, (head, lean, clock))) in enumerate(zip(items[: len(CHECK)], CHECK.items(), strict=True)):
+        engine.tune(delegate=lean)
+        wait = paced if clock else lambda due: engine.rest(math.inf)
+        heard = profile_step.timeline(item["clips"], seconds)
+        left, times, noted = profile_step.converse(engine, heard, profile_step.SEED + k, {}, wait, fed, head=head)
+        found["outputs"][name] = left | noted
+        found["steps"][name] = profile_step.spread(times["step"])
+    engine.tune()
+    turn = items[0]["clips"][0][: 8 * profile_step.RATE]
+    return found | {"written": written(engine, turn, profile_step.RATE)}
+
+
 def main(out, root, save, profile, persona, pack, folder, seconds):
     """One start and the check. `profile` is the served profile, `persona` the head's system message, `pack` the
     head pack or None, `folder` has the audio files of the questions (three for each conversation of `seconds`
@@ -92,7 +118,6 @@ def main(out, root, save, profile, persona, pack, folder, seconds):
     engine = served(profile, head=persona)
     engine.head_pack = pack
     items = run.heard_items(folder, len(CHECK) + 1, 3)
-    paced = lambda due: time.sleep(max(0.0, due - time.perf_counter()))  # noqa: E731
     found = {"key": compiled.key(profile), "outputs": {}, "steps": {}, "pieces": None}
     with paper_worker.phases(paper_worker.POINTS, began) as mark:
         mark(compiled.load(profile, root)[1])
@@ -112,16 +137,10 @@ def main(out, root, save, profile, persona, pack, folder, seconds):
             found["pieces"]["longest_ms"] = round(1000 * max(pieces), 1)
             mark("the head is built")
     found["noise"] = noise(engine.beside)
-    for k, (item, (name, (head, lean, clock))) in enumerate(zip(items[: len(CHECK)], CHECK.items(), strict=True)):
-        engine.tune(delegate=lean)
-        wait = paced if clock else lambda due: engine.rest(math.inf)
-        heard = profile_step.timeline(item["clips"], seconds)
-        left, times, noted = profile_step.converse(engine, heard, profile_step.SEED + k, {}, wait, fed, head=head)
-        found["outputs"][name] = left | noted
-        found["steps"][name] = profile_step.spread(times["step"])
-    engine.tune()
-    turn = items[0]["clips"][0][: 8 * profile_step.RATE]
-    found["written"] = written(engine, turn, profile_step.RATE)
+    checked = check(engine, items, seconds)
+    found["outputs"] |= checked["outputs"]
+    found["steps"] |= checked["steps"]
+    found["written"] = checked["written"]
     graphs = counters["inductor"]
     found["graphs"] = {"cached": graphs["fxgraph_cache_hit"], "compiled": graphs["fxgraph_cache_miss"]}
     found["bytes"] = compiled.save(profile, root).stat().st_size if save else None
@@ -133,10 +152,11 @@ def build(out, published, args, deadline, commit) -> dict:
     saved. Returns, and writes to `out`/result.json after each (`commit` makes it durable): for `compiled` and
     `loaded` the `phases` of the start (as `paper.cold` has them) and what `main` found without the outputs,
     which are in `out`/<name>.json; `same`, whether both left the same (SAME); and `published`, the file of the
-    cache below the folder `published`, where it is copied only if `same`, whole or not at all."""
+    cache below the folder `published`, where it is copied only if `same`, whole or not at all; and `host`, the
+    host of both starts."""
     out, work = Path(out), Path(tempfile.mkdtemp())
     out.mkdir(parents=True, exist_ok=True)
-    found, kept = {}, {}
+    found, kept = {"host": upstream.host()}, {}
     for name, save in (("compiled", True), ("loaded", False)):
         one = args | {"out": str(out / f"{name}.json"), "root": str(work), "save": save}
         printed, _ = paper.call("precompile", one, deadline)

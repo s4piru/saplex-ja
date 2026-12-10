@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -455,3 +456,25 @@ def test_estimate_grows_both_sessions_with_the_recording():
     # 12 s were fed, 48 s will be: the paced session takes 36 s longer and the offline session 24 s
     assert upstream.estimate(start(), 45.0) == pytest.approx(40.0 + 36.0 + 24.0)
     assert upstream.estimate(start(), 9.0) == pytest.approx(40.0)
+
+
+def test_host_says_what_the_outputs_of_the_container_may_depend_on(proc, tmp_path, monkeypatch):
+    (proc / "cpuinfo").write_text("processor\t: 0\nmodel name\t: AMD EPYC 9654 96-Core Processor\nflags\t\t: fpu\n")
+    version = tmp_path / "awaken" / ".venv" / "lib" / "python3.10" / "site-packages" / "torch" / "version.py"
+    version.parent.mkdir(parents=True)
+    version.write_text("__version__ = '2.8.0+cu128'\ndebug = False\ncuda: Optional[str] = '12.8'\nhip = None\n")
+    printed = {(*upstream.SMI, "--query-gpu=name,driver_version"): "NVIDIA H200, 570.172.08\n"}
+    monkeypatch.setattr(upstream, "CHECKOUT", tmp_path / "awaken")
+    monkeypatch.setattr(
+        upstream.subprocess, "run", lambda command, **how: types.SimpleNamespace(stdout=printed[tuple(command)])
+    )
+    monkeypatch.setenv("MODAL_CLOUD_PROVIDER", "CLOUD_PROVIDER_AWS")
+    monkeypatch.setenv("MODAL_REGION", "us-west")
+    assert upstream.host() == {
+        "cloud": "CLOUD_PROVIDER_AWS",
+        "region": "us-west",
+        "gpu": "NVIDIA H200",
+        "driver": "570.172.08",
+        "torch": "2.8.0+cu128 (CUDA 12.8)",
+        "cpu": "AMD EPYC 9654 96-Core Processor",
+    }
