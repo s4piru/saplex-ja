@@ -448,7 +448,7 @@ plain 0.25; starting values, settled in C1):
 |---|---|---|
 | plain | a synthetic record as the sets above make it | `scripts/tts_bakeoff.py::records` |
 | processed | a synthetic training record whose user channel went through a drawn chain and was encoded again; labels, agent codes, events and split are those of the record | `scripts/user_side.py::process` |
-| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT turns with a pause of their own, `jchat-ja`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch` (or `::natural`), `::reply`, `::real` (`--again`: a run's stored replies composed again with the table as it is, without the speakers that its set `-3b` keeps out: `left_out.json`, `clean`'s copy; `--dialogues`: the set `-3b` alone, for turns that no stage reads as single turns) |
+| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT turns with a pause of their own, `jchat-ja`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch` (or `::natural`), `::reply`, `::real` (`--again`: a run's stored replies composed again with the table as it is, without the speakers that its set `-3b` keeps out: `left_out.json`, `clean`'s copy; `--only singles` or `--only dialogues`: that set alone, of a run of its own or composed again, e.g. J-CHAT's single-speaker turns, of which few speakers have the 3 exchanges of a dialogue) |
 
 `saplex.datagen.augment` has the steps. Each keeps the length of the channel and the place of every sound (tests:
 within 12 ms), so the frames keep their labels. A chain has them in this order, each with the probability and
