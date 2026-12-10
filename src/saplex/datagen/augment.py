@@ -112,9 +112,9 @@ def levelled(wave, dbfs, spans=None) -> np.ndarray:
 
 def silenced(wave, spans, pauses=()) -> np.ndarray:
     """`wave` with digital silence outside `spans`, the (first, behind the last) samples of what the user says,
-    and inside `pauses`, the quiet pauses within them: what a line gives that sends nothing while nobody speaks.
-    MARGIN s around a span and inside either edge of a pause stay, with a fade: a pause of 2 MARGIN s or less
-    stays whole."""
+    and inside `pauses`, the quiet pauses within them (`user_side.quiet_pauses`: from behind the frame in which the
+    speech before a pause ends): what a line gives that sends nothing while nobody speaks. MARGIN s around a span
+    and inside either edge of a pause stay, with a fade: a pause of 2 MARGIN s or less stays whole."""
     keep, edge = np.zeros(len(wave), np.float32), round(MARGIN * RATE)
     for start, end in spans:
         keep[max(0, start - edge) : end + edge] = 1.0

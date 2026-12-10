@@ -36,8 +36,27 @@ def test_quiet_pauses_are_the_pauses_of_a_users_turn_that_are_a_silence_against_
         {"type": "user_aizuchi", "start_f": 60, "end_f": 69},
         {"type": "user_turn", "start_f": 80, "end_f": 90},  # a turn without the key `pause`
     ]
-    assert user_side.quiet_pauses(events, wave) == [(20 * SAMPLES, 30 * SAMPLES)]
+    assert user_side.quiet_pauses(events, wave) == [(21 * SAMPLES, 30 * SAMPLES)]  # behind the frame of the word end
     assert user_side.spans(events)[0] == (10 * SAMPLES, 50 * SAMPLES)  # the turn's span stays whole
+
+
+def test_a_quiet_pause_is_silenced_as_if_the_turn_ended_at_the_word_before_it_and_began_again_behind_it():
+    import numpy as np
+
+    from saplex.datagen import augment
+
+    word = 20 * SAMPLES - 40  # the aligner's end of the word before the pause, late in its frame, 19
+    tail = word + round(user_side.GRID_S * augment.RATE)  # the word may sound that far past its end
+    wave = np.full(60 * SAMPLES, 0.001, np.float32)
+    wave[10 * SAMPLES : tail], wave[40 * SAMPLES : 50 * SAMPLES] = 0.5, 0.5
+    paused = [{"type": "user_turn", "start_f": 10, "end_f": 49, "pause": [[word // SAMPLES, 40]]}]
+    ended = [
+        {"type": "user_turn", "start_f": 10, "end_f": word // SAMPLES},
+        {"type": "user_turn", "start_f": 40, "end_f": 49},
+    ]
+    out = augment.silenced(wave, user_side.spans(paused), user_side.quiet_pauses(paused, wave))
+    assert np.array_equal(out[10 * SAMPLES : tail], wave[10 * SAMPLES : tail])  # the word's tail stays whole
+    assert np.array_equal(out, augment.silenced(wave, user_side.spans(ended)))  # zeros begin as behind a turn's end
 
 
 def test_refuse_fails_a_build_with_anything_of_the_evaluation_and_names_nobody():

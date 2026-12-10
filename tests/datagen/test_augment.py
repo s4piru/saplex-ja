@@ -233,6 +233,7 @@ def test_process_is_a_function_of_its_seed():
 def test_pauses_change_neither_the_chain_nor_a_channel_whose_chain_has_no_step_silence():
     wave, at = bursts(), lambda second: round(second * RATE)
     turn, pause, table, silenced = [(at(0.5), at(1.6))], [(at(0.7), at(1.4))], CFG["processed"] | {"opus": 0.0}, 0
+    wave[at(0.75) : at(1.35)] += 0.01 * np.random.default_rng(1).standard_normal(at(1.35) - at(0.75))  # hushed
     for seed in range(40):
         out, chain = augment.process(wave, turn, seed, table, seed % 2 == 1, pause)
         before, drawn = augment.process(wave, turn, seed, table, seed % 2 == 1)  # the path without pauses

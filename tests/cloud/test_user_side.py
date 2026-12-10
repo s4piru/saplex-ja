@@ -376,9 +376,9 @@ def test_a_quiet_recorded_pause_is_silenced_like_the_outside_of_its_turn_and_a_l
     for one, quiet in zip(made, (True, False), strict=True):
         turn = one["meta"].events[0]
         ((first, last),) = turn["pause"]
-        inside = one["audio"][first * SAMPLES + margin : last * SAMPLES - margin]
+        inside = one["audio"][(first + 1) * SAMPLES + margin : last * SAMPLES - margin]  # first: the word's end
         assert not inside.any() if quiet else inside.all()
-        assert one["audio"][turn["start_f"] * SAMPLES : first * SAMPLES].all()  # the speech on either side
+        assert one["audio"][turn["start_f"] * SAMPLES : (first + 1) * SAMPLES].all()  # the speech on either side
         assert one["audio"][last * SAMPLES : (turn["end_f"] + 1) * SAMPLES].all()
 
 
@@ -533,10 +533,22 @@ def test_processed_silences_a_quiet_pause_of_a_turn_and_leaves_a_loud_one_and_a_
         assert json.loads(new["meta"].gen["user_side"]) == chain == augment.draw(seed, table)
         assert new["meta"].events == events and new["label"] == old["label"]
         ((first, last),) = [event for event in events if event["type"] == "user_turn"][1]["pause"]
-        start, stop, user = first * SAMPLES + margin, last * SAMPLES - margin, new["audio"][0]  # what is silenced
+        start, stop, user = (first + 1) * SAMPLES + margin, last * SAMPLES - margin, new["audio"][0]  # silenced
         if quiet and silence:
             assert not user[start + ramp : stop - ramp].any() and before[start + ramp : stop - ramp].all()
             assert np.array_equal(user[: start - ramp], before[: start - ramp])  # the speech before the pause
             assert np.array_equal(user[stop + ramp :], before[stop + ramp :])  # and behind it
         else:
             assert np.array_equal(user, before)
+
+
+def test_processed_judges_a_pause_on_the_users_channel_before_its_chain(tmp_path):
+    (one,) = paused(tmp_path)[:1]  # with noise in the quiet pause: not quiet before the chain, quiet behind a gate
+    user = (one["audio"][0] + 0.011 * np.random.default_rng(0).standard_normal(len(one["audio"][0]))).astype(np.float32)
+    one, events = one | {"audio": (user, one["audio"][1])}, one["meta"].events
+    table = PROCESSED | {"silence": 1.0, "gate": 1.0, "voice": 0.0, "tone": 0.0, "band": 0.0}
+    args = ("M1-08/run", 0, table, lambda audio: audio, lambda user, agent: (user, agent), codes)
+    ((new, _),) = user_side.processed([one], *args)
+    seed = user_side.number_of(0, "M1-08/run", one["meta"].id)
+    assert user_side.quiet_pauses(events, user) == []
+    assert np.array_equal(new["audio"][0], augment.process(user, user_side.spans(events), seed, table)[0])

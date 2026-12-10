@@ -27,14 +27,16 @@ def spans(events) -> list[tuple[int, int]]:
 def quiet_pauses(events, wave) -> list[tuple[int, int]]:
     """The samples (first, behind the last) of the pauses of the user's turns in a record with the events `events`
     that are a silence in its user channel `wave` (`hushed`, against the loud steps of their turn), which the step
-    `silence` silences too (`saplex.datagen.augment.silenced`). A pause that holds a sound is not among them."""
+    `silence` silences too (`saplex.datagen.augment.silenced`). A pause that holds a sound is not among them. The
+    samples begin behind the frame `first` of a pause, in which the speech before it ends, as `spans` ends a turn
+    behind its frame `end_f`: zeros begin as long after the speech before a pause as behind a turn's end."""
     found = []
     for turn in (event for event in events if event["type"] == "user_turn"):
         start = turn["start_f"] * SAMPLES
         loud = loudness(wave[start : (turn["end_f"] + 1) * SAMPLES], RATE)
         for first, last in turn.get("pause", []):
             if hushed(loud, (first * SAMPLES - start) / RATE, (last * SAMPLES - start) / RATE):
-                found.append((first * SAMPLES, last * SAMPLES))
+                found.append(((first + 1) * SAMPLES, last * SAMPLES))
     return found
 
 
