@@ -247,6 +247,7 @@ def test_stored_leaves_out_the_records_that_left_out_json_names(tmp_path, monkey
     (tmp_path / "000000.tar").write_bytes(b"")
     made = [{"meta": SimpleNamespace(id=one, split="train"), "audio": b"x"} for one in ("d3b-000072", "d3b-000073")]
     monkeypatch.setattr(head_data.shards, "read_shard", lambda path: iter(made))
+    monkeypatch.setitem(sys.modules, "soundfile", None)  # shards need no audio library
     name = "/data/user-side/records/20261210T005137Z-3b"  # a dialogue of a speaker of a held clip (M7-C1)
     assert [one["meta"].id for one in head_data.stored(name, "real", tmp_path)] == ["d3b-000072"]
     assert len(list(head_data.stored("/data/user-side/records/other", "real", tmp_path))) == 2

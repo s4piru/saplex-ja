@@ -119,6 +119,12 @@ def stored(name, pool, folder):
     `fresh.USER_RATE`, one after the other, and `train.npz` their last frames) and `kinds`; for the pool
     `recall` the records of `turns.json` (`users`): a statement and the question that asks back one of its
     details, `asked`, spoken by one voice, plain or through one chain (`fresh.utterance`)."""
+    if pool not in ("fact", "recall"):
+        left = left_out(name)
+        for record in itertools.chain.from_iterable(map(shards.read_shard, sorted(folder.glob("*.tar")))):
+            if record["meta"].split == "train" and record["audio"] and record["meta"].id not in left:
+                yield record
+        return
     import soundfile
 
     if pool == "recall":
@@ -131,12 +137,6 @@ def stored(name, pool, folder):
                 waves.append(fresh.utterance(clip, [0.0, len(clip) / RATE], row["kind"], row["seed"], found["cfg"])[0])
             meta = meta_of(row["id"], row["seed"], row["voice"], sum(len(wave) for wave in waves) // SAMPLES)
             yield {"meta": meta, "waves": waves, "kinds": ["statement", "question"], "asked": row["asked"]}
-        return
-    if pool != "fact":
-        left = left_out(name)
-        for record in itertools.chain.from_iterable(map(shards.read_shard, sorted(folder.glob("*.tar")))):
-            if record["meta"].split == "train" and record["audio"] and record["meta"].id not in left:
-                yield record
         return
     rows = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     ends = np.load(folder / "train.npz")["ends"].tolist()
