@@ -438,7 +438,8 @@ def real_job(
         if not done:  # no group: no set
             continue
         merged = {key: [item for one in done for item in one[key]] for key in ("kept", "frames", "manifest")}
-        merged |= {key: sum(one[key] for one in done) for key in ("groups", "back", "asides")}
+        merged |= {key: sum(one[key] for one in done) for key in ("groups", "back")}
+        merged["asides"] = sum(one.get("asides", 0) for one in done)  # a part saved before M7-C8 has no count
         merged |= {key: {k: v for one in done for k, v in one[key].items()} for key in ("dropped", "chains", "kinds")}
         merged |= {"rights": sorted({r for one in done for r in one["rights"]}), "said": said, "draw": draw}
         merged["bytes"] = sum(shard.stat().st_size for shard in (folder / "shards").glob("*.tar"))

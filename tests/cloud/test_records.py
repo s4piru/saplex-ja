@@ -139,6 +139,9 @@ def test_a_reply_that_the_user_speaks_over_keeps_its_onsets_and_the_record_has_t
     # The overlap of one build: the table of the build has it, the records say so, and the default is as it was.
     gen = {"audio": "M7-A4/run"}
     assert records.overlapping(CFG, gen, None) == (CFG, gen) and records.overlapping(CFG, gen, None)[1] is gen
+    # A build of 4a without one says the table's range where it is not M4-01's: its records are told from those.
+    assert records.overlapping(CFG, gen, None, ["4a", "4b"]) == (CFG, gen | {"overlap_s": "0.3,0.8"})
+    assert records.overlapping(CFG | OFF, gen, None, ["4a"]) == (CFG | OFF, gen)
     cfg, long = records.overlapping(CFG, gen, [0.8, 1.3])  # a build of M4-01 as it was made
     assert cfg == CFG | {"barge_in": CFG["barge_in"] | {"overlap_s": [0.8, 1.3]}}
     assert CFG["barge_in"]["overlap_s"] == [0.3, 0.8]  # the table: the cut of M7-A4 (the owner, 2026-12-10)
@@ -427,6 +430,8 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     jobs = (("synthesize_job", first), ("recognize_job", second), ("second_job", third), ("records_job", fourth))
     for name, job in (("TASK", "M1-08"), ("CONFIGS", tmp_path), *jobs):
         monkeypatch.setattr(script, name, job)
+    folders = set()  # the folders that hold a records.json
+    monkeypatch.setattr(script, "written", lambda folder: folder in folders)
     script.records.info.raw_f(scripts=str(tmp_path), minutes=20)
     assert [asked[2:4] for asked in first.asked[1::2]] == plans  # the failing rows again, with the seeds 2 and 3
     assert len(third.asked) == 2  # once: the later tries have no reply that passes
@@ -486,16 +491,19 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     bank = {"a": [], "u": {"u000": [["うん", "M1-04/run/bc/u000/ub01.wav"]]}}
     assert fourth.asked[1][10:] == (["4a", "4b"], bank, 1, [0.3, 0.8], "", "run", 1)
     fourth.asked.clear()  # a second composition of the same clips beside the first
-    folders = {"M1-08/run1"}  # the folders that hold a records.json
-    monkeypatch.setattr(script, "written", lambda folder: folder in folders)
+    folders.add("M1-08/run1")
     script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into="run1-wide")
     assert fourth.asked[1][0] == "run1" and fourth.asked[1][-3] == "run1-wide"
     folders.add("M1-08/run1-wide")  # never over a composition that is there, of any draw
     with pytest.raises(SystemExit, match="M1-08/run1-wide holds a composition already"):
         script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into="run1-wide", draw=2)
-    fourth.asked.clear()  # but a run of this task that goes on writes its own folder again
+    with pytest.raises(SystemExit, match="M1-08/run1 holds a composition already"):  # a finished run of this task
+        script.records.info.raw_f(scripts=str(tmp_path), stage="4a,4b", resume="run1,run2,run3", draw=1)
+    folders.discard("M1-08/run1")
+    fourth.asked.clear()  # but a run of this task that ended early, before its records.json, writes its own folder
     script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3")
     assert fourth.asked[1][0] == "run1" and fourth.asked[1][-3] == ""
+    folders.add("M1-08/run1")
     monkeypatch.setattr(script, "SOURCE", "M4-01")  # the runs of another task: no clip of it is made again here
     with pytest.raises(SystemExit, match="name the runs of all tries of the command of M4-01"):
         script.records.info.raw_f(scripts=str(tmp_path), resume="run2")
@@ -608,6 +616,9 @@ def test_a_4a_build_makes_both_halves_of_a_pair_and_only_a_dialogue_without_a_pl
 ):
     _, _, dialogues, found, words, spans = run(tmp_path)
     said = records.turns(dialogues["0000"][1], found, words, spans, read, SPEC)
+    assert [turn.fits for turn in said if turn.role == "agent"] == [False, True]  # no fits.json; the last fits
+    judged = [row | {"fits": True} for row in dialogues["0000"][1]]
+    assert [turn.fits for turn in records.turns(judged, found, words, spans, read, SPEC)][1::2] == [True, True]
     asked = []
     real = records.compose
     monkeypatch.setattr(records, "compose", lambda *args: asked.append(args[6:]) or real(*args))
@@ -667,13 +678,24 @@ def test_tighten_cuts_a_long_silence_between_two_words_of_a_reply_to_the_longest
     assert CFG["agent_gap_f"] == 13  # the owner: no gap above 1.04 s inside a reply
 
 
-def test_an_inner_ellipsis_marks_the_place_that_the_writer_chose_for_a_pause(tmp_path):
+def test_an_ellipsis_marks_the_place_that_the_writer_chose_for_a_pause_where_one_may_go(tmp_path):
     _, _, dialogues, found, words, spans = run(tmp_path)
     script = dialogues["0000"][1]
-    for display, chosen in (("えっと…三本ください。", True), ("三本ください…", False), ("三本ください。", False)):
+    # えっと with 0.2 s of silence behind it, は with 0.15 s: two places, the longest first.
+    two = [["えっと", 0.1, 0.3], ["三本", 0.5, 0.7], ["は", 0.7, 0.8], ["ください", 0.95, 1.4]]
+    words = {file: two if one == WORDS["三本ください。"] else one for file, one in words.items()}
+    for display, chosen in (
+        ("えっと…三本はください。", 0),
+        ("えっと、三本は…ください。", 1),  # the writer's place, not the longest silence
+        ("えっと、三本…はください。", None),  # behind a noun: no place for a pause
+        ("えっと、三本は……。ください。", None),  # behind the end of a sentence
+        ("えっと、三本はください…", None),
+        ("えっと、三本はください。", None),
+    ):
         rows = [row | {"display": display} if row["display"] == "三本ください。" else row for row in script]
         made = records.turns(rows, found, words, spans, read, SPEC)
-        assert [turn.chosen for turn in made] == [False, False, chosen, False]
+        assert made[2].cut == [(0.3, 0.5), (0.8, 0.95)] or "。く" in display
+        assert [turn.chosen for turn in made] == [None, None, chosen, None]
 
 
 def gaps(turn) -> list:

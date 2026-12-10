@@ -370,22 +370,40 @@ DENIES = ("、違", "違います", "じゃなくて", "ではなく")  # what a
 # what a request says (patterns): ください, a te- or de-form with ほしい, くれ or もらえ, お願い, ませんか, ましょう
 ASKS = ("ください", "下さい", "[てで]ほしい", "[てで]くれ", "[てで]もらえ", "お願い", "ませんか", "ましょう")
 DONE = "たて"  # after one of ASKS: a past or a connective form, not a request (手伝ってくれた, 来てくれて)
-ACKS = ("そっか", "そうか", "そうですか")  # acknowledgements that end a turn: not questions
-WHO = "何|なに|なんで|なぜ|どう|どこ|どっち|どれ|どの|どんな|いつ|誰|だれ|いくら|いくつ"  # interrogative words
+ACKS = ("そっか", "そうか", "そうですか")  # acknowledgements that end a turn as a clause of their own: not questions
+# interrogative words, UniDic morphemes (なんで is なん and で; not the numeral 何 of 何度, not こんな or なんです)
+WHO = "何|なに|なん|なぜ|どう|どこ|どっち|どれ|どの|どんな|いつ|誰|だれ|いくら|いくつ"
+ASKS_NOT = (
+    "でも|も|か|しても|ぞ|まで|の間"  # behind an interrogative word that asks nothing: 何でも, どこまでも, いつの間に
+)
 # what ends a question (patterns): a final か behind kana but や or っ (not 静か, 穏やか, そっか), with な or ね behind
-# it; でしょう; an interrogative word (not 何でも, いつも, 誰か, どうしても, どうぞ) with a plain ending; a final の
+# it; でしょう; a final の (and `interrogative`)
 ENDS = (
     "(?<=[ぁ-ん])(?<![やっ])か[なね]?$",
     "でしょう$",
-    f"({WHO})(?!でも|も|か|しても|ぞ).*[うくすつぬむぶぐるいただ]$",
     "の$",
 )
+
+
+def interrogative(text) -> bool:
+    """Whether the last sentence of `text` has an interrogative word of WHO (a morpheme, not a numeral) that none
+    of ASKS_NOT follows, and ends in a plain form."""
+    from saplex.text.segment import analyse
+
+    last = re.split("[。！？!?]", text.rstrip("。.！!？?… "))[-1]
+    return bool(re.search("[うくすつぬむぶぐるいただ]$", last)) and any(
+        one.surface in WHO.split("|")
+        and not one.pos.startswith("名詞,数詞")
+        and not re.match(ASKS_NOT, last[one.end :])
+        for one in analyse(last)
+    )
 
 
 def kind(text) -> str:
     """The kind of the user turn `text` for the reports, the first that fits: "trailing" (`trailing`),
     "correction" (it begins with one of CORRECTS or says one of DENIES), "request" (it says one of ASKS, and no
-    character of DONE follows it), "question" (a ？, or an end of ENDS; not an end of ACKS), else "chit-chat"."""
+    character of DONE follows it), "question" (a ？; else an end of ENDS or `interrogative`, but not one of ACKS
+    as a clause of its own), else "chit-chat"."""
     if trailing(text):
         return "trailing"
     if text.startswith(CORRECTS) or any(word in text for word in DENIES):
@@ -393,10 +411,11 @@ def kind(text) -> str:
     if re.search(f"({'|'.join(ASKS)})(?![{DONE}])", text):
         return "request"
     bare = text.rstrip("。.！!？?… ")
-    if bare.endswith(ACKS):
+    if "？" in text or "?" in text:
+        return "question"
+    if re.search(f"(^|[、。])({'|'.join(ACKS)})$", bare):
         return "chit-chat"
-    asked = "？" in text or "?" in text or any(re.search(end, bare) for end in ENDS)
-    return "question" if asked else "chit-chat"
+    return "question" if any(re.search(end, bare) for end in ENDS) or interrogative(bare) else "chit-chat"
 
 
 def place(word) -> str:
@@ -560,6 +579,20 @@ def boundaries(words, text) -> list[int]:
     ]
     found.sort(reverse=True)
     return [at for _, at in found] if found and found[0][0] <= PAUSE_S[1] else []
+
+
+def dotted(words, text) -> list[int]:
+    """The words of `words` (the aligner's words of `text`, in order) that a "…" of `text` follows right behind
+    them, a 、 or a blank between them aside: where the writer of a synthetic turn asked for a pause."""
+    found, at = [], 0
+    for k, (word, *_) in enumerate(words):
+        start = text.find(word, at)
+        if start < 0:
+            continue
+        at = start + len(word)
+        if re.match(r"[、\s]*…", text[at:]):
+            found.append(k)
+    return found
 
 
 def boundary(words, text) -> int | None:

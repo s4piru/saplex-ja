@@ -39,7 +39,8 @@ class Turn:
     heard: int | None = None  # agent: the tokens that the user hears before the next utterance barges in
     ends: list | None = None  # user: the seconds in the clip at which the clauses of a monologue end, but the last
     row: str = ""  # the id of its utterance in the script
-    chosen: bool = False  # user: its writer marked a place for a pause in it (an inner "…")
+    chosen: int | None = None  # user: the place of `cut` behind which its writer put a "…" (asked for a pause)
+    fits: bool = False  # agent: what its script says behind it fits the dialogue as heard at any drawn cut
 
 
 @dataclass
@@ -107,7 +108,7 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pa
     the longest first) holds a thinking pause with the probability `thinking_pause.prob`: a silence of `cut` is
     made `thinking_pause.dur_s` long in all, in its middle, with the room of the clip (`room`), never digital
     silence. It is the longest; with `thinking_pause.drawn` it is drawn among them, and a turn whose writer chose
-    its place (`chosen`) always pauses, at the longest. The events are `user_turn` (`start_f`, `end_f`, `kind`,
+    one of them (`chosen`) always pauses, there. The events are `user_turn` (`start_f`, `end_f`, `kind`,
     `pause`: the frames of a thinking pause) and `agent_turn` (`se_f`, `first_tok_f`, `ss_f`, `yielded`,
     `tokens`, and `late`: its tokens fed more than one frame behind their sound). The user speaks over an agent
     turn with `heard`, `barge_in.overlap_s` of `cfg` before the agent yields (`barge_in.place`): the event
@@ -115,15 +116,17 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pa
     and the dialogue ends with it: what follows was written for the turn as heard.
 
     With `barge` (stage 4a, a dialogue whose text planned no barge-in) the user also speaks over answers that the
-    text left alone, drawn in the audio: `barge_in.prob` of the answers with an utterance behind them, never
-    before a `short` one (the others have a higher chance for it), starting when `barge_in.start` of the
-    answer's tokens have sounded (`start` of the `barge_in` event); one that cannot be placed is said whole and
-    the dialogue goes on. `barge_in.stop` of them open with a stop phrase of the user's bank (`stop`), from whose
-    start the overlap counts, and the next turn follows right behind it. `pair` = (half, item, clip) makes the
-    first one drawn half of a minimal pair with the opening `clip` (`item`) of the user's bank, in the same
+    text left alone, drawn in the audio: `barge_in.prob` of the answers with an utterance behind them, only on
+    an answer that `fits` and never before a `short` one (the others have a higher chance for it), starting
+    when `barge_in.start` of the answer's tokens have sounded (`start` of the `barge_in` event); one that cannot
+    be placed, or whose cut leaves fewer than LEFT tokens unsaid, is said whole and the dialogue goes on.
+    `barge_in.stop` of them open with a stop phrase of the user's bank (`stop`), from whose start the overlap
+    counts, and the next turn follows right behind it. `pair` = (half, item, clip) makes the first drawn one
+    that can be placed half of a minimal pair with the opening `clip` (`item`) of the user's bank, in the same
     place: "yield" lays the opening where the user starts and the next turn right behind it, and the agent
     yields `overlap` after the next turn starts; "keep" lays the opening alone, as a `user_aizuchi`, and the
-    answer goes on. The `barge_in` and `user_turn` events of an opening have `opening`, those of a pair `pair`;
+    answer goes on. Both halves draw the room tone from a generator of its own, so that they are the same up to
+    that place. The `barge_in` and `user_turn` events of an opening have `opening`, those of a pair `pair`;
     the `barge_in` event has `words_f`, the frame in which the words of the next turn start.
     A turn that speaks over an answer has no thinking pause.
 
@@ -135,9 +138,10 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pa
     `start_f`, `end_f`, `item`).
     """
     bank = bank or {"a": [], "u": []}
+    own = np.random.default_rng(rng.integers(2**63)) if pair else rng  # the room tone of both halves of a pair
     pausing, rules, drawing = cfg["thinking_pause"], cfg["barge_in"], cfg["thinking_pause"].get("drawn", False)
     behind = [k for k, turn in enumerate(dialogue[:-1]) if turn.role == "agent"]  # answers with a turn behind
-    able = {k for k in behind if dialogue[k + 1].kind != "short"}
+    able = {k for k in behind if dialogue[k + 1].kind != "short" and dialogue[k].fits}
     chance = min(1.0, rules.get("prob", 0.0) * len(behind) / len(able)) if barge and able else 0.0
     clips, rows, events, heard_tokens, floor = {"user": [], "agent": []}, [], [], {}, 0
     opened, spoken = None, False  # the opening of the next user turn: its first sample and its marks; drawn over
@@ -146,8 +150,9 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pa
         start, end = (round(second * RATE) for second in turn.speech)
         if turn.role == "user":
             at, pcm, pause = max(0, at - start), turn.pcm, []  # from here on: the sample at which the clip starts
-            if turn.cut and not spoken and (rng.random() < pausing["prob"] or (drawing and turn.chosen)):
-                k = rng.integers(len(turn.cut)) if drawing and not turn.chosen and len(turn.cut) > 1 else 0
+            chosen = drawing and turn.chosen is not None
+            if turn.cut and not spoken and (rng.random() < pausing["prob"] or chosen):
+                k = turn.chosen if chosen else rng.integers(len(turn.cut)) if drawing and len(turn.cut) > 1 else 0
                 first, last = (round(second * RATE) for second in turn.cut[k])
                 gap = max(0, round(rng.uniform(*pausing["dur_s"]) * RATE) - (last - first))
                 middle, filled = (first + last) // 2, room(pcm, (start, end), (first, last), gap)
@@ -191,13 +196,18 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pa
                 if drawn:
                     opening, lead = opens(dialogue[number + 1], pair, bank.get("stop", []), rules, rng)
                     over = barge_in.place(turn.onsets, starts, None, clip, overlap, rng, rules["start"], lead)
-                    half, pair = pair and pair[0], None  # the first one drawn is the pair's
                 else:
                     over = barge_in.place(turn.onsets, starts, turn.heard, clip, overlap)
-                if over is not None and half != "keep":
+                if over is not None:
                     made = barge_in.cut(placed, turn.pcm, clip, turn.onsets, turn.speech[1], spec, over[1])
+                    # A drawn one keeps LEFT tokens unsaid: its SS, two frames behind the user's start at the
+                    # earliest, may come behind the place and feed one more.
+                    if isinstance(made, Rejection) or (drawn and len(turn.onsets) - made[2][0] < barge_in.LEFT):
+                        made = None
+                if drawn and made is not None:
+                    half, pair = pair and pair[0], None  # the first one drawn that can be placed is the pair's
             kept = over if half == "keep" else None  # the place where the other half of the pair barges in
-            if made is None or isinstance(made, Rejection):
+            if made is None or kept is not None:
                 made, over = barge_in.cut(placed, turn.pcm, clip, turn.onsets, turn.speech[1], spec), None
             placed, pcm, counts = made
             rows += [(*row, kind) for row, kind in zip(placed, classes([y for _, y, _ in placed], spec), strict=True)]
@@ -248,7 +258,7 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pa
     for channel, placed in ((user, clips["user"]), (agent, clips["agent"])):
         for start, pcm in placed:
             channel[start : start + len(pcm)] += pcm
-    tone, level = room_tone(len(user), rng, *cfg["room_tone_dbfs"][tone])
+    tone, level = room_tone(len(user), own, *cfg["room_tone_dbfs"][tone])
     label, fed, cls = [spec.pad] * frames, [spec.pad] * frames, [1] * frames
     label[0], fed[0], cls[0] = IGNORE, spec.ss, 0
     for frame, y, x, c in rows:

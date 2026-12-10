@@ -305,6 +305,13 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     assert found["kinds"] == {"d4a-000000": ["question"]} and found["said"] == {"clips": "fetch", "first": 0}
     assert found["draw"] == 1 and (found["asides"], found["owners"]) == (1, [1, 1])
 
+    def saved(*args):  # a part that an earlier start saved before M7-C8: it has no count of `asides`
+        return {key: value for key, value in part(*args).items() if key != "asides"}
+
+    monkeypatch.setattr(user_side.builds, "part", saved)
+    user_side.real_job.local("new", "4", 0.0, *given, "old", ["4a", "4b"], 1)
+    assert json.loads((records / "new-4a" / "records.json").read_text(encoding="utf-8"))["asides"] == 0
+
 
 def jchat_part(tmp_path, monkeypatch):
     """A stored J-CHAT part of two windows of 5 s, a turn with a pause of 1 s behind えっと in each; in the second

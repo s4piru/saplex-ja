@@ -358,6 +358,18 @@ def test_a_user_turn_is_of_the_first_kind_that_fits():
         "何がいいと思う": "question",
         "何でもいい。": "chit-chat",  # an interrogative word that asks nothing
         "いつも行く": "chit-chat",
+        "道路はどこまでも延びている": "chit-chat",
+        "いつの間にか常連あつかいされてた": "chit-chat",
+        "何度も注意するが、態度を改めない後輩に言ってやる。": "chit-chat",  # the numeral 何
+        "こんなにあった白菜が煮るとこれっぽっちになる": "chit-chat",  # no interrogative word inside another word
+        "ちょっと反省しているところなんです。": "chit-chat",
+        "急ぐほどの話じゃなかった": "chit-chat",
+        "何か知らない？いや、もう帰る": "question",  # a ？ anywhere
+        "そうか、なんでだろう": "question",  # なん of なんで, in the last sentence
+        "誰が来た。それで、もう帰る": "chit-chat",  # the interrogative word is in another sentence
+        "今週の週末、何して過ごそうか？": "question",  # a ？ before an end like そうか
+        "雨が降りそうですか？": "question",
+        "明日の天気はどうなりそうですか。": "question",  # そうですか that is no clause of its own
     }
     assert {text: user_side.kind(text) for text in found} == found
 
