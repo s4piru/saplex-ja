@@ -353,7 +353,12 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     assert sorted(one["file"] for one in third.asked[1][3]) == sorted(passing)
     options, (run_id, _, deadline, asked, agent, by_row, words, spans, items, spent, stage, *bank) = fourth.asked
     assert (options["gpu"], run_id, agent, asked, stage) == ("L4", "run1", "a000", dialogues, ["3b"])
-    assert bank == [None, 1, None]  # no backchannels, every dialogue composed once, the overlap of the table
+    assert bank == [
+        None,
+        1,
+        None,
+        "",
+    ]  # no backchannels, composed once, the overlap of the table, the first run's folder
     assert set(by_row) == {row["id"] for row in rows} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" and by_row["0000-01"]["passes"]
     assert by_row["0000-02"]["file"] == "run2/line/u000/0000-02.wav" in words
@@ -399,7 +404,10 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     fourth.asked.clear()
     script.records.info.raw_f(scripts=str(tmp_path), stage="4a", resume="run1,run2,run3", overlap="0.3,0.8")
     assert fourth.asked[1][0] == "run1" and fourth.asked[1][5:8] == (by_row, words, spans)
-    assert fourth.asked[1][10:] == (["4a"], None, 1, [0.3, 0.8])
+    assert fourth.asked[1][10:] == (["4a"], None, 1, [0.3, 0.8], "")
+    fourth.asked.clear()  # a second composition of the same clips beside the first
+    script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into="run1-wide")
+    assert fourth.asked[1][0] == "run1" and fourth.asked[1][-1] == "run1-wide"
     monkeypatch.setattr(script, "SOURCE", "M4-01")  # the runs of another task: no clip of it is made again here
     with pytest.raises(SystemExit, match="name the runs of all tries of the command of M4-01"):
         script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2")
