@@ -94,6 +94,9 @@ def test_build_job_refuses_the_parts_of_a_build_that_was_started_with_other_turn
     (out / "shards").mkdir()
     with pytest.raises(ValueError, match="build.json"):  # the same set name, another choice of --margin or --alone
         head_data.build_job.local("scripts-labels", "try", time.time() + 60, "scripts", "audio", [(0, 1), (4, 0)], 0)
+    monkeypatch.setattr(head_data.side, "device", lambda: "cpu")
+    with pytest.raises(FileNotFoundError, match="plan.json"):  # the same start goes on: to its plan, not here
+        head_data.build_job.local("scripts-labels", "try", time.time() + 60, "scripts", "audio", [(0, 1)], 0)
     later = TIMING | {"se_offset": TIMING["se_offset"] | {"clear": [1, 4, 12], "trailing": [3, 8, 18]}}
     monkeypatch.setattr(head_data.side, "table", lambda name: later)
     with pytest.raises(ValueError, match="build.json"):  # the same set, another timeline: a new set (`--tag`)

@@ -45,7 +45,7 @@ from saplex.cloud import commonvoice, japanese, tts_bakeoff, voice_bank, volume
 from saplex.cloud import head_data as builds
 from saplex.cloud import user_side as parted
 from saplex.datagen import encode, voices
-from saplex.datagen.user_side import LEFT_OUT, stage_data
+from saplex.datagen.user_side import stage_data
 from saplex.stream import Spec
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,7 +68,6 @@ writer = side.image(
     PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True",
 ).add_local_python_source("user_side", "train_thinker")
 composer = side.codec.add_local_python_source("user_side").add_local_file(CONFIGS / "backchannels.json", BANK)
-writer, composer = (one.add_local_file(LEFT_OUT, "/configs/data/left_out.json") for one in (writer, composer))
 app = modal.App("saplex-head-data", tags={"task": TASK})
 app.include(bake.app)  # the synthesis, the recognition and the second hearing of the readings
 

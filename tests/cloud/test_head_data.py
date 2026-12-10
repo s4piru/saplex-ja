@@ -16,6 +16,7 @@ from test_records import CFG, SPEC, TOKENS, read, run, stream
 from saplex.cloud import head_data, records
 from saplex.datagen import shards, timeline
 from saplex.datagen.encode import SAMPLES
+from saplex.serve.engines import head as engines_head
 from saplex.serve.engines import script
 from saplex.serve.engines.head import Beside
 from saplex.stream import replay
@@ -190,10 +191,48 @@ def test_a_question_is_answered_by_its_detail_or_a_number_by_its_bare_numeral():
     assert head_data.answered("七人です。", seven) and head_data.answered("七。", seven)
     assert head_data.answered("7人ですね。", seven) and not head_data.answered("十七。", seven)
     assert not head_data.answered("八人です。", seven) and not head_data.answered("はい。", seven)
+    for other in ("7時からです。", "七冊です。", "はい、5時7分ですね。", "七月七日です。", "7ページです。"):
+        assert not head_data.answered(other, seven)  # the numeral with another counter: another detail
+    assert head_data.answered("七です。", seven)
+    thirty = {"type": "number", "surface": "30分間", "forms": ["三十分間", "30分間", "３０分間", "三十", "30", "３０"]}
+    assert head_data.answered("30分です。", thirty) and head_data.answered("三十分ですね。", thirty)
+    assert not head_data.answered("30秒です。", thirty)
+    books = {"type": "number", "surface": "3冊", "forms": ["三冊", "3冊", "３冊", "三", "3", "３"]}
+    assert not head_data.answered("3月23日です。", books)
     time = {"type": "time", "surface": "三時", "forms": ["三時", "3時", "３時"]}
     assert head_data.answered("三時です。", time) and not head_data.answered("三。", time)
     name = {"type": "name", "surface": "浅野", "forms": ["浅野", "あさの", "アサノ"]}
     assert head_data.answered("浅野さんです。", name) and not head_data.answered("佐藤さん。", name)
+
+
+def test_write_plans_no_record_of_another_run_and_no_question_whose_script_does_not_answer(tmp_path, monkeypatch):
+    seven = {"type": "number", "surface": "七人", "forms": ["七人", "7人", "７人", "七"]}
+    said = {10: "七人です。", 11: "七人です。", 12: "はい。"}  # by the frames of the question: the script of each
+    made = []
+    for k, frames in enumerate(said):
+        waves = [np.full(n * SAMPLES, 0.1, np.float32) for n in (14, frames)]
+        meta = head_data.meta_of(f"k00000{k}-0", 0, "u007", 14 + frames)
+        made.append({"meta": meta, "waves": waves, "kinds": ["statement", "question"], "asked": seven})
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())  # nothing of it is reached
+    monkeypatch.setattr(head_data.textgen, "verify", lambda lock: None)
+    monkeypatch.setattr(head_data.japanese, "vocabulary", lambda: {})
+    monkeypatch.setattr(head_data.japanese, "load", lambda graph: (None, None, None))
+    monkeypatch.setattr(head_data.japanese, "text", lambda tokens, ids: "".join(map(chr, ids)))
+    monkeypatch.setattr(engines_head, "Head", lambda *args: SimpleNamespace(open=lambda: None))
+    monkeypatch.setattr(engines_head, "Beside", lambda *args: None)
+    monkeypatch.setattr(head_data, "stored", lambda name, pool, folder: iter(made))
+    scripts = lambda beside, clips, steps, quiet, rng: [[], [*map(ord, said[len(clips[-1]["user"])])]]  # noqa: E731
+    monkeypatch.setattr(head_data, "hear", scripts)
+
+    def stop(graph):
+        raise RuntimeError("the scripts are heard")
+
+    monkeypatch.setattr(head_data.textgen, "load_simulator", stop)
+    taken = {("M7-D2/run", "k000000-0")}
+    with pytest.raises(RuntimeError, match="heard"):
+        head_data.write(tmp_path, lambda: None, 9e9, "lock", "p", ["M7-D2/run"], 3, 0, TIMING, taken)
+    planned = json.loads((tmp_path / "plans" / "0000.json").read_text(encoding="utf-8"))
+    assert [(one["id"], one["pool"], one["asked"]) for one in planned] == [("k000001-0", "recall", "number")]
 
 
 def test_served_hears_the_items_of_the_measure_as_a_record_and_compares_the_last_script(monkeypatch):
@@ -259,6 +298,13 @@ def test_build_goes_on_behind_a_plan_whose_source_is_no_longer_read(tmp_path, so
     assert counts["no source"] == 1 and counts["kept"] == 1 and one["meta"].id == "h-000001"
 
 
+def test_build_leaves_out_a_planned_record_that_left_out_json_names_now(tmp_path, source, monkeypatch):
+    held = lambda name: {source[0]["meta"].id} if name == str(tmp_path) else set()  # noqa: E731
+    monkeypatch.setattr(head_data, "left_out", held)
+    made, counts = built(tmp_path, source, ["self", "read"])
+    assert made == [] and counts["no source"] == 1 and counts["kept"] == 0
+
+
 def test_a_script_is_counted_by_what_it_has_to_copy():
     assert head_data.kinds_of("七") == ["number"] and head_data.kinds_of("18時半です。") == ["time"]
     assert head_data.kinds_of("1月31日に3人で東京へ行きます。") == ["time", "number", "name"]
@@ -303,6 +349,13 @@ def test_the_head_hears_a_turn_as_the_runtime_gives_it(monkeypatch):
     assert again == found
     late = Beside(Head(), lambda token: None, 24000, prefill=False)
     assert head_data.hear(late, clips, steps, silence) == found
+
+
+def test_a_delegation_on_the_last_frame_of_a_clip_does_not_go_over_to_the_next_turn():
+    beside = Beside(Head(), lambda token: None, 24000)
+    clips = [clip(20, offset=11), clip(20)]  # DELEGATE on the last of the 20 + 3 + 10 frames of the first clip
+    found = head_data.hear(beside, clips, [{"kind": "read", "glue": 1}] * 2, silence)
+    assert [set(one) for one in found] == [{23}, {23}] and not beside.asked  # both written at the 3rd quiet frame
 
 
 def test_a_cut_script_stays_with_the_head_as_far_as_it_was_written(monkeypatch):

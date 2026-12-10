@@ -135,7 +135,8 @@ frames gives none, and none that `configs/data/left_out.json` names is read (`us
    whose slot no other has (何時, 何月何日, 誰, どこ, 何という名前, 何 and the counter, いくら), both turns `read`,
    spoken by one designed voice of the training split, plain or through one chain (`[mix]`), and passed by the
    recognizer as M7-B4's questions; planned if the script of the question gives the detail (`answered`: also
-   a number as its bare numeral), however short.
+   a number as its bare numeral or with the first character of its counter, 30分 for 30分間; never with another
+   counter, 七時 for 七人), however short.
 2. `speak` (L4): the agent's voice says the readings and four holding answers; the clips pass the gates of every
    reply and are timed by the aligner.
 3. `build` (L4): `head.compose` lays out each record and `with_scripts` checks it. The mouth's SE in a turn that

@@ -266,7 +266,8 @@ def hear(beside, clips, steps, quiet, rng=None) -> list:
     the head failed); a script that the user went on behind, as far as it was written.
 
     The mouth delegates where `head.compose` has it do so: two frames behind its SE, which is before the user's
-    last loud frame in a turn `early` of `steps`; the delegation of a cut script goes over to the next turn.
+    last loud frame in a turn `early` of `steps`; the delegation of a cut script goes over to the next turn, and
+    no other does: one on the clip's last frame or behind it changes no script, and is dropped.
     With `rng`, a turn `cut` gets `fed`, the tokens that the mouth is fed before the user speaks again (FED;
     None: all); the head then keeps one more of its script as the turn before, as it does when the next turn
     stops it."""
@@ -288,6 +289,7 @@ def hear(beside, clips, steps, quiet, rng=None) -> list:
                 found.append(None)
             if found and beside.turn.quiet >= script.END and beside.turn.script and not beside.dead:
                 found[-1] = list(beside.head.written)
+        beside.asked = False  # a delegation on the clip's last frame is dropped, as one behind the clip is
         if step["kind"] == "cut":
             whole = found[-1] or []
             if rng is not None:
@@ -352,10 +354,12 @@ def kinds_of(written) -> list[str]:
 
 def answered(written, detail) -> bool:
     """Whether the script `written` gives the detail `detail` (`saplex.datagen.details`) that a question of the
-    pool `recall` asks back: as `fresh.says` takes it, or a number as its bare numeral (七 for 七人)."""
+    pool `recall` asks back: as `fresh.says` takes it, or a number as its bare numeral (七 for 七人) or with the
+    first character of its counter (30分 for 30分間), never with another counter (七時, 7冊 for 七人)."""
     bare = [one for one in map(fresh.digits, detail["forms"]) if one.isdecimal()] if detail["type"] == "number" else []
-    theirs = fresh.digits(written)
-    return fresh.says(written, detail) or any(re.search(rf"(?<![\d.]){one}(?![\d.])", theirs) for one in bare)
+    theirs, unit = fresh.digits(written), re.sub(r"^\d+", "", fresh.digits(detail["forms"][0]))[:1]
+    after = rf"(?:{re.escape(unit)}|(?![\d.一-龥ァ-ヶ]))"  # no counter, or the asked one
+    return fresh.says(written, detail) or any(re.search(rf"(?<![\d.]){one}{after}", theirs) for one in bare)
 
 
 def faithful(written, reading) -> bool:
