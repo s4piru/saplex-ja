@@ -44,6 +44,27 @@ def test_another_voice_proves_an_end_behind_a_sentence_and_never_on_a_word_that_
     assert user_side.floor_turns(going, loud, [*"AAAA", "B", "B"], "駅まで歩きて、そうなんだ。", LENGTHS) == []
 
 
+@pytest.mark.parametrize("back", [0.45, 0.5])
+def test_a_listeners_word_between_two_sentences_of_a_voice_within_its_quiet_proves_no_end(back):
+    # A ends a sentence at 1.6 s, B says うん in a diarizer turn of its own, A goes on `back` s after its end.
+    first = [("駅", 0.0, 0.4), ("まで", 0.4, 0.8), ("歩き", 0.8, 1.3), ("まし", 1.3, 1.5), ("た", 1.5, 1.6)]
+    then = [("それ", 0.0, 0.3), ("で", 0.3, 0.4), ("電車", 0.4, 0.9), ("に", 0.9, 1.0), ("乗り", 1.0, 1.4)]
+    then += [("まし", 1.4, 1.6), ("た", 1.6, 1.7)]
+
+    def window(listener, delay=0.0):
+        words = [*first, *listener, *((w, a + 1.6 + back + delay, b + 1.6 + back + delay) for w, a, b in then)]
+        loud = user_side.loudness(speech([(a, b) for _, a, b in words], words[-1][2] + 0.5), 1000)
+        voices = ["A"] * 5 + ["B"] * len(listener) + ["A"] * 7
+        return words, loud, voices
+
+    text = "駅まで歩きました。うん。それで電車に乗りました。"
+    words, loud, voices = window([("うん", 1.7, 1.95)])
+    assert user_side.floor_turns(words, loud, voices, text, LENGTHS) == []
+    # Without the listener's word A's next sentence is the same turn; with A going on later, B's word is the floor.
+    assert user_side.floor_turns(*window([])[:2], ["A"] * 12, text, LENGTHS, closed=True) == [(0, 11, "manifest")]
+    assert user_side.floor_turns(*window([("うん", 1.7, 1.95)], 0.2), text, LENGTHS)[0] == (0, 4, "floor")
+
+
 def test_an_overlapped_or_unattributed_word_breaks_the_run():
     words, text = [*WORDS[:5], *LATER], TEXT
     assert user_side.floor_turns(words, QUIET, ["A", None, *["A"] * 8], text, LENGTHS) == [(2, 4, "quiet")]
@@ -91,8 +112,10 @@ def test_taken_draws_one_voice_of_a_dialogue_its_first_turns_until_the_show_is_f
     assert all(voice.startswith(cut) and len(turns) in (3, 6) for cut, voice, turns in made)
     assert [turns for _, voice, turns in made if voice.endswith("y")][0] == list(range(6))  # in time order
     assert made == user_side.taken(by_cut(10), 0, (3, 6)) != user_side.taken(by_cut(10), 1, (3, 6))
-    few = user_side.taken(by_cut(10), 0, (3, 6), room=7)
-    assert sum(len(turns) for *_, turns in few) >= 7 and sum(len(turns) for *_, turns in few[:-1]) < 7
+    for room in (7, 4, 3):  # never past the room, never a voice under three turns; it stops with less than 3 left
+        few = user_side.taken(by_cut(10), 0, (3, 6), room=room)
+        assert room - 3 < sum(len(turns) for *_, turns in few) <= room and all(len(t) >= 3 for *_, t in few)
+    assert user_side.taken(by_cut(10), 0, (3, 6), room=2) == []
     assert user_side.taken(by_cut(4, (2, 2)), 0, (3, 6)) == []  # no voice with three turns
     monkeypatch.setattr(user_side, "OWNED", 1.0)
     owned = {f"c{n}-x" for n in range(10)}

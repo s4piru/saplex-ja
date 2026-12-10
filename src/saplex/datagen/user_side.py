@@ -429,14 +429,16 @@ ENDED = (0.6, 0.4)  # s of quiet behind a sentence that prove its speaker stoppe
 def proof(words, at, loud, voices, stops, closed) -> str | None:
     """How the word `at` of a window (`words`, `loud` and `voices` as for `floor_turns`) is proven to end a turn (the
     end rule of 2026-12-10, one for M7-C1 and M7-C8): the corpus's text ends a sentence with it (`stops`, of
-    `marks`), and its speaker stopped: "floor", the next word is another voice's; "quiet", ENDED[0] s of quiet
-    behind it inside the window (`hushed`); "manifest", it is the window's last word and `closed` (`closed_by`).
-    None: a sentence alone is no end."""
+    `marks`), and its speaker stopped: "floor", the next word is another voice's and no later word of its own voice
+    in the window starts within ENDED[0] s of it (its next sentence that soon is the same turn, whatever a listener
+    says between); "quiet", ENDED[0] s of quiet behind it inside the window (`hushed`); "manifest", it is the
+    window's last word and `closed` (`closed_by`). None: a sentence alone is no end."""
     if not stops[at]:
         return None
     if at + 1 == len(words):
         return "manifest" if closed else None
-    if voices[at + 1] not in (None, voices[at]):
+    goes_on = any(voices[k] == voices[at] and words[k][1] - words[at][2] < ENDED[0] for k in range(at + 1, len(words)))
+    if voices[at + 1] not in (None, voices[at]) and not goes_on:
         return "floor"
     quiet = words[at + 1][1] - words[at][2] >= ENDED[0] and hushed(loud, words[at][2], words[at + 1][1])
     return "quiet" if quiet else None
@@ -493,19 +495,20 @@ def excerpt(words, text, first, last) -> str:
 def taken(by_cut, seed, sizes, owned=frozenset(), room=SHOW_TURNS) -> list[tuple[str, str, list]]:
     """The turns that a build takes of the dialogues of one show: `by_cut` maps a dialogue of the corpus to the
     turns of each of its voices (`floor_turns`, in time order). The dialogues come in the order of
-    sha256(seed:dialogue) until `room` turns are taken; of each, one voice is drawn with the seed among those with
-    `sizes[0]` turns or more, and its first `sizes[1]` turns are taken. In OWNED of the dialogues (drawn) the voices
-    of `owned`, those with an acknowledgement of their own, go first: "real voices first" (decision 0129)."""
+    sha256(seed:dialogue), `room` turns at the most, until less than `sizes[0]` is left; of each, one voice is
+    drawn with the seed among those with `sizes[0]` turns or more, and its first `sizes[1]` turns (fewer if the
+    room is less) are taken. In OWNED of the dialogues (drawn) the voices of `owned`, those with an acknowledgement
+    of their own, go first: "real voices first" (decision 0129)."""
     made = []
     for cut in sorted(by_cut, key=lambda cut: hashlib.sha256(f"{seed}:{cut}".encode()).hexdigest()):
-        if room <= 0:
+        if room < sizes[0]:
             break
         rng = random.Random(f"{seed}:{cut}")
         enough = sorted(voice for voice, turns in by_cut[cut].items() if len(turns) >= sizes[0])
         first = [voice for voice in enough if voice in owned] if rng.random() < OWNED else []
         if enough:
             voice = rng.choice(first or enough)
-            made.append((cut, voice, by_cut[cut][voice][: sizes[1]]))
+            made.append((cut, voice, by_cut[cut][voice][: min(sizes[1], room)]))
             room -= len(made[-1][2])
     return made
 
