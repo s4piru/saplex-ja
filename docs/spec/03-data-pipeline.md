@@ -119,7 +119,9 @@ frames gives none. Five jobs, each of which goes on from what an earlier start w
    two frames, and keeps its own scripts as the turns before (a cut script as far as it was written). Gemma 4 31B
    then writes the reading of each script: spoken style, its numbers, times and names kept. A reading is kept if
    it passes the filters of a reply, has every number of the script with its counter and every proper name that
-   the dictionary finds in it (`faithful`; a word in Latin letters is not checked), and gets a kana reading.
+   the dictionary finds in it (`faithful`; a word in Latin letters is not checked; a reading in kana alone of a
+   script with kanji is refused), and gets a kana reading. Where the user goes on behind a pause that ended a
+   turn of the rule, the head keeps of its script what the served head has written by then.
 2. `speak` (L4): the agent's voice says the readings and four holding answers; the clips pass the gates of every
    reply and are timed by the aligner.
 3. `build` (L4): `head.compose` lays out each record and `with_scripts` checks it; the set is
@@ -127,9 +129,11 @@ frames gives none. Five jobs, each of which goes on from what an earlier start w
 4. `label` (H200): for every turn `read`, the loss of a mouth (`--pack`) on the word pieces of the reading with
    the scripts as positions, and without the script of that turn (`labels.json`). A pack with `ear.*` keys hears
    through the streaming ear.
-5. `build --labels <run of label> --margin <nats>`: the set `<run of write>-<run of label>`, in which the mouth
-   says the reading by itself, without delegate or script, where the script takes less than the margin off its
-   loss a word piece.
+5. `build --labels <run of label> --margin <nats> [--alone <nats>]`: the set `<run of write>-<run of label>`, in
+   which the mouth says the reading by itself, without delegate or script, where the script takes less than the
+   margin off its loss a word piece and, with `--alone`, its loss without the script is below that. A turn whose
+   script has a number or a name stays delegated. Until a mouth with a head LoRA can be asked, the labels are
+   `--alone 1.0` on the 4b mouth (decision 0114).
 
 Kinds of the agent's turn. A short reaction of the user is answered by the turn of the source (`self`). Every
 other turn is delegated, its kind drawn at 52% `read`, 28% `cut`, 10% `early`, 10% `none`; a turn `cut` without
