@@ -5,7 +5,8 @@ package are in the authors' environment alone, so both start the authors' Python
 that child: `pack` writes the files that a profile names, `answer` lets the engine answer spoken questions,
 `evaluate` runs it over the items of JA-FDB-mini (`saplex.eval.run`). `live` starts the worker of a deployment on
 this host, and its child `visit` is the client of that worker, as the gateway is one (`scripts/measure_live.py`).
-`cold` starts that worker several times for the phases of its cold start (`scripts/measure_start.py`).
+`cold` starts that worker several times for the phases of its cold start (`scripts/measure_start.py`). `snapshot`
+holds the check of the compiler's cache in an engine that a GPU memory snapshot keeps (`saplex.cloud.snapshot`).
 """
 
 import io
@@ -357,6 +358,10 @@ def main(action, args):
         from saplex.cloud import precompile
 
         precompile.main(**args)
+    elif action == "snapshot":
+        from saplex.cloud import snapshot
+
+        snapshot.main(**args)
     else:
         answer(**args)
 

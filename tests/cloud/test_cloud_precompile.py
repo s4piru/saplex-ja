@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from saplex.cloud import paper, precompile, profile_step
+from saplex.cloud import paper, precompile, profile_step, upstream
 from saplex.eval import run
 from saplex.serve import paper_worker
 from saplex.serve.engines import compiled, paper_ja
@@ -44,11 +44,13 @@ def test_build_publishes_the_cache_when_the_start_that_loaded_it_left_what_the_o
 ):
     calls, call = child(tmp_path, [[7, 8], [7, 8]])
     monkeypatch.setattr(paper, "call", call)
+    monkeypatch.setattr(upstream, "host", lambda: {"gpu": "NVIDIA H200", "region": "us-west"})
     commits, out, published = [], tmp_path / "M7-C7" / "run", tmp_path / "compiled"
     found = precompile.build(out, published, {"seconds": 36.0}, 99.0, lambda: commits.append(sorted(out.iterdir())))
     assert calls == [("precompile", {"seconds": 36.0, "save": save}, 99.0) for save in (True, False)]
     assert found == json.loads((out / "result.json").read_text(encoding="utf-8"))
     assert found["same"] and found["published"] == str(published / "0f.bin")
+    assert found["host"] == {"gpu": "NVIDIA H200", "region": "us-west"}  # beside the hashes of the outputs
     assert [file.name for file in published.iterdir()] == ["0f.bin"]
     assert (published / "0f.bin").read_bytes() == b"what the first start compiled"
     one = {"key": "0f", "steps": {"mouth": {"p99": 61.0}}}  # without the outputs, which are in the file of the start
@@ -63,6 +65,7 @@ def test_build_publishes_the_cache_when_the_start_that_loaded_it_left_what_the_o
 def test_build_publishes_nothing_when_the_start_with_the_cache_left_something_else(tmp_path, monkeypatch):
     _, call = child(tmp_path, [[7, 8], [7, 9]])
     monkeypatch.setattr(paper, "call", call)
+    monkeypatch.setattr(upstream, "host", dict)
     found = precompile.build(tmp_path / "run", tmp_path / "compiled", {}, 99.0, lambda: None)
     assert found["same"] is False and "published" not in found and not (tmp_path / "compiled").exists()
 
