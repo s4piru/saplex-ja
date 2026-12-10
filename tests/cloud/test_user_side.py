@@ -368,8 +368,9 @@ def test_a_quiet_recorded_pause_is_silenced_like_the_outside_of_its_turn_and_a_l
         return wave
 
     table = REAL | {"speed": 0.0, "silence": 1.0, "tone": 0.0, "gate": 0.0, "band": 0.0}
+    room = CFG | {"room_tone_dbfs": CFG["room_tone_dbfs"] | {"stage3b": [-75.0, -60.0]}}  # 40 dB under the speech
     pack, gen = lambda user, agent: user, {"audio": "M7-A3/run"}  # noqa: E731
-    args = (scripts, clips, "a000", found, words, spans, hear, CFG, table, SPEC, stream, pack, gen, TOKENS)
+    args = (scripts, clips, "a000", found, words, spans, hear, room, table, SPEC, stream, pack, gen, TOKENS)
     made, dropped, _, _ = user_side.real([["0000"], ["0001"]], *args, ("3b",), 0, None, 0)
     assert len(made) == 2 and dropped == {}
     margin = round((augment.MARGIN + augment.RAMP) * augment.RATE)

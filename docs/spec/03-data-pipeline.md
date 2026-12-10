@@ -600,7 +600,7 @@ the range of its table (`[processed]`, `[real]`):
 |---|---|---|
 | `voice` | pitch and vocal tract (formants), each without the other and without a change of duration: phase vocoder, resampling, cepstral envelope | -2 to +2 semitones, 0.92 to 1.08 (synthetic voices only) |
 | `level` | the speech (frames within 30 dB of the loudest) at a drawn level; peaks above full scale clip | -35 to -10 dBFS, in every chain |
-| `silence` | digital silence outside the user's speech and inside a quiet pause of a user turn (decision 0140: `user_side.quiet_pauses`, `hushed` against the turn's loud steps in the channel before the chain); 0.1 s around the speech stay, a pause's counted from behind the frame in which the speech before it ends, as behind a turn's `end_f`; so a pause of three frames (0.24 s) or less stays whole, as does one that holds a sound | - |
+| `silence` | digital silence outside the user's speech and inside a quiet pause of a user turn (decision 0140: `user_side.quiet_pauses`, in the channel before the chain: the loudest 20 ms step of what would be silenced, the pause less its margins, a tenth of the turn's loud steps or less); 0.1 s around the speech stay, a pause's counted from behind the frame in which the speech before it ends, as behind a turn's `end_f`; so a pause of three frames (0.24 s) or less stays whole, as does one that holds a sound between its margins | - |
 | `tone` | a room tone more (`timeline.room_tone`) | -75 to -55 dBFS |
 | `gate` | what a noise suppressor leaves: a spectral gate on the noise floor of every frequency | at most 12 to 30 dB down |
 | `band` | band limit without a shift in time | telephone 300 to 3,400 Hz, 4, 7 or 8 kHz |

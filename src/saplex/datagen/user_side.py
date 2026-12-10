@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from saplex.datagen.augment import MARGIN
 from saplex.datagen.timeline import RATE, SAMPLES
 from saplex.datagen.voices import DEV
 from saplex.text.cer import normalize
@@ -26,16 +27,20 @@ def spans(events) -> list[tuple[int, int]]:
 
 def quiet_pauses(events, wave) -> list[tuple[int, int]]:
     """The samples (first, behind the last) of the pauses of the user's turns in a record with the events `events`
-    that are a silence in its user channel `wave` (`hushed`, against the loud steps of their turn), which the step
-    `silence` silences too (`saplex.datagen.augment.silenced`). A pause that holds a sound is not among them. The
-    samples begin behind the frame `first` of a pause, in which the speech before it ends, as `spans` ends a turn
-    behind its frame `end_f`: zeros begin as long after the speech before a pause as behind a turn's end."""
-    found = []
+    that are a silence in its user channel `wave`, which the step `silence` silences too
+    (`saplex.datagen.augment.silenced`). The samples begin behind the frame `first` of a pause, in which the speech
+    before it ends, as `spans` ends a turn behind its frame `end_f`: zeros begin as long after the speech before a
+    pause as behind a turn's end. A pause is a silence if the loudest step (`loudness`) of what `silenced` would
+    silence of it, the pause less MARGIN s inside either edge, is a tenth (20 dB) of the loud steps (90th
+    percentile) of its turn or less: a pause with a sound there (a breath, a laugh, a word that begins before its
+    aligned start) is not among them. Its margins stay, so what they hold is not judged."""
+    found, edge = [], round(MARGIN * RATE)
     for turn in (event for event in events if event["type"] == "user_turn"):
         start = turn["start_f"] * SAMPLES
         loud = loudness(wave[start : (turn["end_f"] + 1) * SAMPLES], RATE)
         for first, last in turn.get("pause", []):
-            if hushed(loud, (first * SAMPLES - start) / RATE, (last * SAMPLES - start) / RATE):
+            inner = loudness(wave[(first + 1) * SAMPLES + edge : last * SAMPLES - edge], RATE)
+            if len(inner) and inner.max() <= np.percentile(loud, 90) / 10:
                 found.append(((first + 1) * SAMPLES, last * SAMPLES))
     return found
 

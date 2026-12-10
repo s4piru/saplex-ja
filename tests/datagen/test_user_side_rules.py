@@ -59,6 +59,31 @@ def test_a_quiet_pause_is_silenced_as_if_the_turn_ended_at_the_word_before_it_an
     assert np.array_equal(out, augment.silenced(wave, user_side.spans(ended)))  # zeros begin as behind a turn's end
 
 
+def test_a_pause_is_quiet_only_if_the_loudest_step_of_what_would_be_silenced_is_and_its_margins_are_not_judged():
+    import numpy as np
+
+    from saplex.datagen import augment
+
+    rate, at = augment.RATE, lambda frame: frame * SAMPLES
+    edge, ramp = round(augment.MARGIN * rate), round(augment.RAMP * rate)
+    wave = np.full(at(80), 0.001, np.float32)
+    for first in (10, 30, 50, 70):
+        wave[at(first) : at(first + 10)] = 0.5  # words around three pauses of ten frames
+    wave[at(25) : at(25) + round(0.06 * rate)] = 0.5  # in the first a burst of 60 ms at the speech's level
+    wave[at(40) : at(41) + edge - ramp] = wave[at(50) - edge + ramp : at(50)] = 0.5  # in the second its margins only
+    events = [{"type": "user_turn", "start_f": 10, "end_f": 79, "pause": [[20, 30], [40, 50], [60, 70]]}]
+    loud = user_side.loudness(wave[at(10) :], rate)  # of the turn
+    assert user_side.hushed(loud, (at(20) - at(10)) / rate, (at(30) - at(10)) / rate)  # the burst's pause by median
+    found = user_side.quiet_pauses(events, wave)
+    assert found == [(at(41), at(50)), (at(61), at(70))]  # but not by its loudest step
+    out = augment.silenced(wave, user_side.spans(events), found)
+    assert np.array_equal(out[at(20) : at(30)], wave[at(20) : at(30)])  # the burst stays, its pause whole
+    for first, last in ((40, 50), (60, 70)):  # silenced inside the margins, and what the margins hold stays
+        assert not out[at(first + 1) + edge + ramp : at(last) - edge - ramp].any()
+        for kept in (slice(at(first), at(first + 1) + edge - ramp), slice(at(last) - edge + ramp, at(last))):
+            assert np.array_equal(out[kept], wave[kept])
+
+
 def test_refuse_fails_a_build_with_anything_of_the_evaluation_and_names_nobody():
     user_side.refuse(["u000", "u179"], user_side.HELD_VOICES, "voices")
     for voice in ("u180", "u189", "u190", "u228"):  # the dev and the sealed voices
