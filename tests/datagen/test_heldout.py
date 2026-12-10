@@ -35,6 +35,20 @@ def test_check_raises_for_a_held_out_voice_and_passes_the_training_voices(tmp_pa
         heldout.check(["u000"], tmp_path / "none.json")
 
 
+def test_check_refuses_exactly_the_held_voices(tmp_path):
+    rules = {"qwen3_tts": {"dev": ["u001"], "sealed": ["u002"]}, "open_jtalk": "never", "basis": ["bs-07"]}
+    (tmp_path / "heldout.json").write_text(json.dumps(rules), encoding="utf-8")
+    held = heldout.voices(tmp_path / "heldout.json")
+    assert held == {"u001", "u002", "ojt", "bs-07"}
+    for name in held:
+        with pytest.raises(ValueError, match=name):
+            heldout.check([name], tmp_path / "heldout.json")
+    heldout.check(["u003", "bs-08"], tmp_path / "heldout.json")
+    (tmp_path / "trained.json").write_text(json.dumps(rules | {"open_jtalk": "train"}), encoding="utf-8")
+    assert heldout.voices(tmp_path / "trained.json") == {"u001", "u002", "bs-07"}  # the rules are read once a file
+    assert {"u183", "u228", "ojt"} < heldout.voices()  # D5's sealed voices among them
+
+
 def test_the_held_out_persons_of_basis_are_refused_by_label(tmp_path):
     assert "basis" in heldout.load()
     rules = {"qwen3_tts": {"dev": [], "sealed": []}, "open_jtalk": "never", "basis": ["bs-07"]}

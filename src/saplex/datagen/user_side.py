@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from saplex.datagen.timeline import SAMPLES
+from saplex.datagen.timeline import RATE, SAMPLES
 from saplex.datagen.voices import DEV
 from saplex.text.cer import normalize
 
@@ -181,6 +181,35 @@ def stage_data(data) -> str:
 LEFT_OUT = Path(__file__).resolve().parents[3] / "configs" / "data" / "left_out.json"
 
 
+WITHIN = 0.1  # s between two lengths of the speech of one recording: one fetch times it 0.00-0.08 s apart
+
+
+def matched(clips, held) -> list[int]:
+    """The places in `clips` of those that may be one of the recordings `held` that an evaluation keeps, both as
+    (label, text, seconds of speech): the texts are one (`normalize`: punctuation and width aside) and the lengths
+    WITHIN of each other, for a held clip of the same label or of none (a set of the evaluation names no speaker of
+    the corpus); a held clip without a text is a held voice, and every clip of that label matches it. A clip without
+    a text matches no text. A held length may be a pair, the shortest and the longest it can be (a file's length
+    without the margins it may have, `saplex.eval.sets.lengths`): a clip WITHIN of that range matches."""
+    voices, by_text = set(), {}
+    for label, text, seconds in held:
+        if text is None:
+            voices.add(label)
+        else:
+            shortest, longest = seconds if isinstance(seconds, list | tuple) else (seconds, seconds)
+            by_text.setdefault(normalize(text), []).append((label, shortest, longest))
+    return [
+        at
+        for at, (label, text, seconds) in enumerate(clips)
+        if label in voices
+        or text is not None
+        and any(
+            other in (None, label) and shortest - WITHIN <= seconds <= longest + WITHIN
+            for other, shortest, longest in by_text.get(normalize(text), ())
+        )
+    ]
+
+
 def left_out(folder, path=LEFT_OUT) -> set:
     """The ids of the records of `folder` that no trainer reads, each folder with the reason (`left_out.json`)."""
     return set(json.loads(Path(path).read_text(encoding="utf-8")).get(folder, {}).get("records", []))
@@ -235,6 +264,43 @@ def held(events, label, pad) -> list[tuple[int, bool]]:
     is `pad` in all of them (the mouth holds through the pause)."""
     pauses = [pause for event in events if event["type"] == "user_turn" for pause in event.get("pause", [])]
     return [(b - a, set(label[a:b]) <= {pad}) for a, b in pauses]
+
+
+def spoken_over(events, label, pause) -> dict:
+    """What a record has of speaking over the agent (M7-C8): of its answers with an utterance behind them
+    (`answers`), those that the user speaks over as its text planned (`planned`) or as the composer drew (`drawn`;
+    `starts`: the share of the answer said when the user starts), `pairs` and `stops` among those, and `keeps`
+    (the opening of a pair alone); `overlaps`, the frames from the user's start (in a pair: from the words behind
+    the opening) to the end of the agent's clip; of the answers of 3 s or more said whole (`long`), those that the
+    user says a backchannel over (`asides`); the gaps between two groups of the agent (`gaps`: the pause tokens of
+    `pause` one right behind the other) and those longer than pause_12 (`long gaps`, more than 13 frames)."""
+    found = {"starts": [], "overlaps": []} | dict.fromkeys(("answers", "planned", "drawn", "pairs", "stops"), 0)
+    found |= dict.fromkeys(("keeps", "long", "asides", "gaps", "long gaps"), 0)
+    turns = [k for k, event in enumerate(events) if event["type"] == "agent_turn"]
+    found["answers"] = len(turns) - 1
+    for k in turns:
+        answer, behind = events[k], events[k + 1] if k + 1 < len(events) else {}
+        if behind.get("type") == "barge_in":
+            found["drawn" if "start" in behind else "planned"] += 1
+            found["starts"] += [behind["start"]] if "start" in behind else []
+            found["pairs"] += bool(behind.get("pair"))
+            found["stops"] += "opening" in behind and not behind.get("pair")
+            start = behind["words_f"] if behind.get("pair") else behind["user_f"]  # a stop phrase is the start
+            found["overlaps"].append(behind["cut_f"] + 3 - start)  # streams.LEAD frames behind the cut
+        elif behind.get("pair"):
+            found["keeps"] += 1
+        elif (answer["ss_f"] - answer["first_tok_f"]) * SAMPLES / RATE >= 3.0:
+            found["long"] += 1
+            found["asides"] += behind.get("type") == "user_aizuchi"
+    frame, ids = 0, set(pause)
+    while frame < len(label):
+        run = 0  # frames of the pauses one right behind the other from here: pause_m holds m + 1 frames
+        while frame < len(label) and label[frame] in ids:
+            run, frame = run + pause.index(label[frame]) + 1, frame + pause.index(label[frame]) + 1
+        found["gaps"] += run > 0
+        found["long gaps"] += run > len(pause)
+        frame += run == 0
+    return found
 
 
 PAUSE_S = (0.6, 2.5)  # s of a pause inside a turn of the user that a training turn has: a thinking pause of spec 03
@@ -304,19 +370,52 @@ DENIES = ("、違", "違います", "じゃなくて", "ではなく")  # what a
 # what a request says (patterns): ください, a te- or de-form with ほしい, くれ or もらえ, お願い, ませんか, ましょう
 ASKS = ("ください", "下さい", "[てで]ほしい", "[てで]くれ", "[てで]もらえ", "お願い", "ませんか", "ましょう")
 DONE = "たて"  # after one of ASKS: a past or a connective form, not a request (手伝ってくれた, 来てくれて)
+ACKS = ("そっか", "そうか", "そうですか")  # acknowledgements that end a turn as a clause of their own: not questions
+# interrogative words, UniDic morphemes (なんで is なん and で; not the numeral 何 of 何度, not こんな or なんです)
+WHO = "何|なに|なん|なぜ|どう|どこ|どっち|どれ|どの|どんな|いつ|誰|だれ|いくら|いくつ"
+ASKS_NOT = (
+    "でも|も|か|しても|ぞ|まで|の間"  # behind an interrogative word that asks nothing: 何でも, どこまでも, いつの間に
+)
+# what ends a question (patterns): a final か behind kana but や or っ (not 静か, 穏やか, そっか), with な or ね behind
+# it; でしょう; a final の (and `interrogative`)
+ENDS = (
+    "(?<=[ぁ-ん])(?<![やっ])か[なね]?$",
+    "でしょう$",
+    "の$",
+)
+
+
+def interrogative(text) -> bool:
+    """Whether the last sentence of `text` has an interrogative word of WHO (a morpheme, not a numeral) that none
+    of ASKS_NOT follows, and ends in a plain form."""
+    from saplex.text.segment import analyse
+
+    last = re.split("[。！？!?]", text.rstrip("。.！!？?… "))[-1]
+    return bool(re.search("[うくすつぬむぶぐるいただ]$", last)) and any(
+        one.surface in WHO.split("|")
+        and not one.pos.startswith("名詞,数詞")
+        and not re.match(ASKS_NOT, last[one.end :])
+        for one in analyse(last)
+    )
 
 
 def kind(text) -> str:
     """The kind of the user turn `text` for the reports, the first that fits: "trailing" (`trailing`),
     "correction" (it begins with one of CORRECTS or says one of DENIES), "request" (it says one of ASKS, and no
-    character of DONE follows it), "question" (a ？, or a final か or の), else "chit-chat"."""
+    character of DONE follows it), "question" (a ？; else an end of ENDS or `interrogative`, but not one of ACKS
+    as a clause of its own), else "chit-chat"."""
     if trailing(text):
         return "trailing"
     if text.startswith(CORRECTS) or any(word in text for word in DENIES):
         return "correction"
     if re.search(f"({'|'.join(ASKS)})(?![{DONE}])", text):
         return "request"
-    return "question" if "？" in text or "?" in text or text.rstrip("。.！!… ").endswith(("か", "の")) else "chit-chat"
+    bare = text.rstrip("。.！!？?… ")
+    if "？" in text or "?" in text:
+        return "question"
+    if re.search(f"(^|[、。])({'|'.join(ACKS)})$", bare):
+        return "chit-chat"
+    return "question" if any(re.search(end, bare) for end in ENDS) or interrogative(bare) else "chit-chat"
 
 
 def place(word) -> str:
@@ -466,11 +565,11 @@ def cut_turns(words, loud, lowest, highest, text, spoken=(), place=None, ended=T
     return made
 
 
-def boundary(words, text) -> int | None:
-    """The word of `words` (the aligner's words of `text`, (word, start, end) in s) behind which a pause is put
-    into a synthetic turn: of the words behind which the speaker goes on (`placed`: a filler or a particle as
-    `text` says it; never the last word, never behind a mark that ends a sentence), the one with the longest
-    silence behind it, of 0.12 s at least; None if there is none, or if that silence is longer than a pause
+def boundaries(words, text) -> list[int]:
+    """The words of `words` (the aligner's words of `text`, (word, start, end) in s) behind which a pause may be
+    put into a synthetic turn, the longest silence behind it first: the words behind which the speaker goes on
+    (`placed`: a filler or a particle as `text` says it; never the last word, never behind a mark that ends a
+    sentence) with a silence of 0.12 s at least behind them; none if the longest silence is longer than a pause
     (PAUSE_S: a turn that holds one already)."""
     places = placed(words, text)
     found = [
@@ -478,8 +577,27 @@ def boundary(words, text) -> int | None:
         for at in range(len(words) - 1)
         if places[at] != "elsewhere" and words[at + 1][1] - words[at][2] >= 0.12
     ]
-    longest, at = max(found, default=(0.0, None))
-    return at if longest <= PAUSE_S[1] else None
+    found.sort(reverse=True)
+    return [at for _, at in found] if found and found[0][0] <= PAUSE_S[1] else []
+
+
+def dotted(words, text) -> list[int]:
+    """The words of `words` (the aligner's words of `text`, in order) that a "…" of `text` follows right behind
+    them, a 、 or a blank between them aside: where the writer of a synthetic turn asked for a pause."""
+    found, at = [], 0
+    for k, (word, *_) in enumerate(words):
+        start = text.find(word, at)
+        if start < 0:
+            continue
+        at = start + len(word)
+        if re.match(r"[、\s]*…", text[at:]):
+            found.append(k)
+    return found
+
+
+def boundary(words, text) -> int | None:
+    """The first of `boundaries`, the word with the longest silence behind it; None if there is none."""
+    return next(iter(boundaries(words, text)), None)
 
 
 # Dialogues of one voice out of J-CHAT (decision 0131): turns where the floor passes, acknowledgements of their own.
@@ -501,57 +619,43 @@ def speakers_of(words, turns, offset) -> list:
     return found
 
 
-ENDED = (0.6, 0.4)  # s of quiet behind a sentence that prove its speaker stopped; s between two stored windows
+def proof(words, at, text, loud, voices) -> str | None:
+    """How the word `at` of a window (`words`, `text`, `loud` and `voices` as for `floor_turns`) is proven to end a
+    turn: "floor", `text` ends a sentence with it (`marks`), the next word is another voice's and no later word of
+    its own voice or of no one voice (None: perhaps its own) in the window starts within END_S of it (its next
+    sentence that soon is the same turn, whatever a listener says between); else the shared proof of M7-C1
+    (`end_proof` without the manifest: "quiet"; decision 0131). None: a sentence alone is no end."""
+    if at + 1 < len(words) and voices[at + 1] not in (None, voices[at]) and marks(words, text)[at][0]:
+        later = range(at + 1, len(words))
+        if not any(voices[k] in (None, voices[at]) and words[k][1] - words[at][2] < END_S for k in later):
+            return "floor"
+    return end_proof(words, at, text, loud)
 
 
-def proof(words, at, loud, voices, stops, closed) -> str | None:
-    """How the word `at` of a window (`words`, `loud` and `voices` as for `floor_turns`) is proven to end a turn (the
-    end rule of 2026-12-10, one for M7-C1 and M7-C8): the corpus's text ends a sentence with it (`stops`, of
-    `marks`), and its speaker stopped: "floor", the next word is another voice's and no later word of its own voice
-    in the window starts within ENDED[0] s of it (its next sentence that soon is the same turn, whatever a listener
-    says between); "quiet", ENDED[0] s of quiet behind it inside the window (`hushed`); "manifest", it is the
-    window's last word and `closed` (`closed_by`). None: a sentence alone is no end."""
-    if not stops[at]:
-        return None
-    if at + 1 == len(words):
-        return "manifest" if closed else None
-    goes_on = any(voices[k] == voices[at] and words[k][1] - words[at][2] < ENDED[0] for k in range(at + 1, len(words)))
-    if voices[at + 1] not in (None, voices[at]) and not goes_on:
-        return "floor"
-    quiet = words[at + 1][1] - words[at][2] >= ENDED[0] and hushed(loud, words[at][2], words[at + 1][1])
-    return "quiet" if quiet else None
-
-
-def closed_by(said, turns, end, stop, following) -> bool:
-    """The proof "manifest" for the last word of a stored window, which ends `end` s into its dialogue: a word of
-    the corpus starts after it (a dialogue's last word is refused), and neither a word (`said`, the starts of the
-    corpus's words) nor a diarizer turn (`turns`, their starts) starts within ENDED[0] s of it; the next stored
-    window of the dialogue (`following`, its start; None: none) begins ENDED[1] s or more after this one's `stop`."""
-    later = any(start > end for start in said)
-    near = any(end < start < end + ENDED[0] for start in (*said, *turns))
-    return later and not near and (following is None or following - stop >= ENDED[1])
-
-
-def floor_turns(words, loud, voices, text, lengths, closed=False) -> list[tuple[int, int, str]]:
+def floor_turns(words, loud, voices, text, lengths, opened=True) -> list[tuple[int, int, str]]:
     """Turns of one voice in a window of a recorded dialogue: `words` the aligner's words of its text `text` (the
-    corpus's, with its punctuation), `voices` the voice of each (`speakers_of`), `loud` its levels (`loudness`),
-    `closed` whether its last word has the proof "manifest". A run of words of one voice goes on through fillers,
-    pauses up to PAUSE_S[1] and the voice's next sentence; it breaks where the voice changes or is None, at a longer
-    silence, and at one of BREAK or more that is not quiet (`hushed`). It ends at a word that `proof` proves; a run
-    that breaks elsewhere is no turn. A turn's speech lasts `lengths` (s). The first and the last word of each and
-    the proof."""
+    corpus's, with its punctuation), `voices` the voice of each (`speakers_of`), `loud` its levels (`loudness`), and
+    `opened` whether the window begins a sentence of the corpus (the text before it ends one). A run of words of
+    one voice goes on through fillers, pauses up to PAUSE_S[1] and the voice's next sentence; it breaks where the
+    voice changes or is None, at a longer silence, and at one of BREAK or more that is not quiet (`hushed`). It is a
+    turn if it begins a sentence of its voice: behind a mark that ends one (`marks`; at the window's first word,
+    `opened`), and the voice's own last word before it in the window ends one too (`opened` if it has none there: a
+    listener's はい。 inside its sentence begins nothing), and ends at a word that `proof` proves; its speech lasts
+    `lengths` (s). The first and the last word of each and the proof."""
     stops = [stop for stop, _ in marks(words, text)]
     made, first = [], 0
     for at, voice in enumerate(voices):
         if voice is None:
             first = at + 1
             continue
-        end = proof(words, at, loud, voices, stops, closed)
+        end = proof(words, at, text, loud, voices)
         if not end and at + 1 < len(words) and voices[at + 1] == voice:
             gap = words[at + 1][1] - words[at][2]
             if gap <= PAUSE_S[1] and (gap < BREAK or hushed(loud, words[at][2], words[at + 1][1])):
                 continue
-        if end and lengths[0] <= words[at][2] - words[first][1] <= lengths[1]:
+        own = [k for k in range(first) if voices[k] == voice]
+        opens = (stops[first - 1] if first else opened) and (stops[own[-1]] if own else opened)
+        if end and opens and lengths[0] <= words[at][2] - words[first][1] <= lengths[1]:
             made.append((first, at, end))
         first = at + 1
     return made

@@ -3,6 +3,7 @@ tokenizers for theirs. The job itself (`run`) is run with stand-ins for torch, t
 models it is checked by `scripts/generate_text.py::check`."""
 
 import json
+import math
 import re
 import sys
 import time
@@ -115,6 +116,23 @@ def test_the_thinker_writes_the_user_of_about_a_third_of_the_scripts():
     assert abs(sum(s.second for s in scripts) / 2000 - textgen.SECOND) < 0.03
     assert [s.second for s in scripts] == [s.second for s in textgen.draw("run", 7, 2000)]
     assert [s.second for s in scripts] != [s.second for s in textgen.draw("run", 8, 2000)]
+
+
+def test_the_fillers_shown_for_a_pause_are_drawn_per_script_and_spread():
+    drawn = [textgen.fillers(f"run-{n:04d}") for n in range(700)]
+    assert drawn[:3] == [textgen.fillers(f"run-{n:04d}") for n in range(3)]
+    assert all(len(set(two)) == 2 and set(two) <= set(prompts.FILLERS) for two in drawn)
+    counts = Counter(filler for two in drawn for filler in two)
+    assert set(counts) == set(prompts.FILLERS) and max(counts.values()) < 0.36 * len(drawn)  # 2 of 7 is 0.29
+
+
+def test_the_endings_shown_for_a_trailing_turn_are_drawn_per_script_and_spread():
+    drawn = [textgen.endings(f"run-{n:04d}") for n in range(900)]
+    assert drawn[:3] == [textgen.endings(f"run-{n:04d}") for n in range(3)]
+    assert all(len(set(two)) == 2 and set(two) <= set(prompts.ENDINGS) for two in drawn)
+    counts = Counter(ending for two in drawn for ending in two)
+    assert set(counts) == set(prompts.ENDINGS) and max(counts.values()) < 0.3 * len(drawn)  # 2 of 9 is 0.22
+    assert [textgen.fillers(f"run-{n:04d}") for n in range(3)] != drawn[:3]  # a key of its own
 
 
 def test_a_pause_is_asked_for_a_quarter_of_the_utterances_that_can_have_one():
@@ -318,13 +336,18 @@ def test_dialogues_keep_the_ids_of_the_thinker_and_the_readings_of_the_generator
     assert str(first.turns[1].token_ids)[1:-1] in str(last[0])
     # The simulator is asked with the role, the topic, the style and the kind of each script, and shown the dialogue.
     users = [rows for step, rows in models.asked if step == "user"]
-    assert users[0] == [
-        textgen.simulator_ids(Gemma(), prompts.simulator(s.persona, s.topic, s.style, s.kinds[0], [])) for s in scripts
+    opening = [
+        prompts.simulator(s.persona, s.topic, s.style, s.kinds[0], [], endings=textgen.endings(s.family))
+        for s in scripts
     ]
+    assert users[0] == [textgen.simulator_ids(Gemma(), asks) for asks in opening]
     history = [(first.turns[0].display, first.turns[1].display)]
     assert textgen.pause("run-0000", 1, "trailing") and not textgen.pause("run-0000", 0, "question")
-    asks = prompts.simulator(first.persona, first.topic, first.style, "trailing", history, pause=True)
-    assert users[-1] == [textgen.simulator_ids(Gemma(), asks)] and prompts.PAUSE in asks[1]["content"]
+    shown = textgen.fillers("run-0000")
+    ends = textgen.endings("run-0000")
+    asks = prompts.simulator(first.persona, first.topic, first.style, "trailing", history, False, shown, ends)
+    assert users[-1] == [textgen.simulator_ids(Gemma(), asks)] and prompts.PAUSE.format(*shown) in asks[1]["content"]
+    assert "「{}」や「{}」のような言葉".format(*ends) in asks[1]["content"]
 
 
 def test_dialogues_stop_at_ids_that_do_not_decode_to_the_saved_text():
@@ -774,3 +797,51 @@ def test_topics_job_writes_the_candidates_of_its_run(tmp_path, monkeypatch):
     assert found == [{"category": prompts.CATEGORIES[0], "domain": prompts.DOMAINS[0], "topic": "朝ごはんの用意"}]
     with pytest.raises(RuntimeError, match="attempted before"):
         script_.topics_job.local("run1", time.time() + 60, 3)
+
+
+def test_fitting_judges_what_follows_every_reply_as_heard_at_the_earliest_drawn_place():
+    texts = ["運動を始めたいんです。", LONG, "公園は遠いんです。", "川はどうですか。", "いいですね。", "はい。"]
+    two = spoken("run-0001", ["statement"] * 2, "公園は遠いんです。", "x", "そうですか。", "はい。")
+    ids = [*map(ord, "あいうえお"), 1, 2, *map(ord, "かきくけこさしす")]  # 15 tokens: the first 6 end inside あ
+    two.turns[1] = Utterance("agent", "あいうえおあかきくけこさしす", "", ids, "statement", "")
+    scripts = [spoken("run-0000", ["statement"] * 3, *texts), two, spoken("run-0002", ["statement"], *texts[:2])]
+    asked = []
+
+    def write(rows):
+        asked.extend(rows)
+        return [written("はい"), written("いいえ"), written("はい")]
+
+    assert textgen.fitting(scripts, TOKENS, Gemma(), write) == {
+        "run-0000": {"1": True, "3": False},
+        "run-0001": {"1": True},
+    }  # never the last reply: nothing follows it
+    first, _, third = (Gemma().decode(row, skip_special_tokens=True) for row in asked)
+    heard = LONG[: math.ceil(len(LONG) * 0.35)]  # the composer's earliest place: 35% of its tokens have sounded
+    assert f"人：{texts[0]}\nサプ：{heard}…\n" in first and LONG not in first
+    assert f"人：{texts[2]}\nサプ：{texts[3]}\n人：{texts[4]}\nサプ：{texts[5]}\n" in first
+    assert "サプ：あいうえお…\n" in third and "人：そうですか。\nサプ：はい。\n" in third
+
+
+def test_fits_job_writes_the_verdicts_into_the_folder_of_the_scripts(tmp_path, monkeypatch):
+    script_ = pytest.importorskip("generate_text")  # needs the extra `cloud`, which make setup does not install
+    monkeypatch.setattr(script_.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(script_, "runs", SimpleNamespace(commit=lambda: None))
+    monkeypatch.setattr(script_.textgen, "load_simulator", lambda stand_in: ("gemma", Gemma()))
+    monkeypatch.setattr(script_.japanese, "vocabulary", lambda: TOKENS)
+    monkeypatch.setattr(script_.japanese, "batched", lambda rows, write, *rest: (write(rows), {}))
+    settings = []
+
+    def generate(model, tok, rows, **asked):
+        settings.append(asked)
+        return [written("はい")] * len(rows)
+
+    monkeypatch.setattr(script_.japanese, "generate", generate)
+    one = spoken("run-0000", ["statement"] * 2, "運動を始めたいんです。", LONG, "公園は遠いんです。", "はい。")
+    names = ("family", "persona", "topic", "style", "kinds")
+    (tmp_path / "M7-C8" / "run1").mkdir(parents=True)
+    record = {"scripts": [{name: getattr(one, name) for name in names} | {"finished": True}]}
+    textgen.save(tmp_path / "M7-C8" / "run1", [one], [], {}, record)
+    assert script_.fits_job.local(time.time() + 60, "M7-C8/run1") == [1, 1] and settings == [textgen.JUDGE]
+    assert json.loads((tmp_path / "M7-C8" / "run1" / "fits.json").read_text(encoding="utf-8")) == {
+        "run-0000": {"1": True}
+    }

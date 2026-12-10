@@ -11,6 +11,7 @@ user one after the other, are one turn of the user; a record of stage 4b has bac
 """
 
 import json
+import random
 
 import numpy as np
 
@@ -24,12 +25,14 @@ from saplex.datagen.quality import check_record, check_set, late
 from saplex.datagen.schema import DialogueMeta, Utterance
 from saplex.datagen.streams import Rejection, build_stream
 from saplex.datagen.timeline import RATE, SAMPLES, Turn, compose
-from saplex.datagen.user_side import boundary
+from saplex.datagen.user_side import boundaries, dotted
 from saplex.datagen.voices import split
 
 RIGHTS = "synthetic-ja-v0"  # the row of configs/rights.jsonl for speech and text that the confirmed models made
 SILENT = 0.5  # s of a user's turn in which nobody speaks, before a sentence of a script without a user
 ROOM = 0.05  # s of a sentence's clip that a monologue keeps before its first and behind its last word
+OPENINGS = ("うん", "はい", "ええ")  # the items of a user's bank that open the yielding half of a minimal pair
+MAIN_OVERLAP = [0.8, 1.3]  # s of `barge_in.overlap_s` in the table before M7-C8: records of 4a without `gen.overlap_s`
 OFFSET = 10_000_000  # more on the seed of a record for each `draw`: another composition of a dialogue draws afresh
 
 
@@ -119,9 +122,12 @@ def turns(rows, found, heard, seen, read, spec, gap=0) -> list[Turn]:
 
     `found` maps the id of a row to the numbers of its clip (`tts_bakeoff.tabulate`), `heard` a file to the words
     of the aligner for its text, `seen` a file to the characters of its tokens; `read(file)` gives a clip. A reply
-    whose row has `heard`, that many tokens, is one that the user speaks over (`saplex.datagen.barge_in`). A user's
-    turn that does not speak over a reply has as `cut` the silence behind the word where a thinking pause may go
-    (`saplex.datagen.user_side.boundary`, by the words and the punctuation of its `display`), if it has one. With
+    whose row has `heard`, that many tokens, is one that the user speaks over (`saplex.datagen.barge_in`); a reply
+    `fits` as its row says (`voice_bank.lines`). A user's
+    turn that does not speak over a reply has as `cut` the silences behind the words where a thinking pause may go
+    (`saplex.datagen.user_side.boundaries`, by the words and the punctuation of its `display`), the longest first,
+    if it has any; `chosen` is the place of `cut` behind the first word that a "…" of its `display` follows
+    (`saplex.datagen.user_side.dotted`: where its writer asked for a pause), None if no such word has one. With
     `gap` (`agent_gap_f` of the table, `agent_gap`), a reply has no silence between two words and no gap G in its
     stream above `gap` frames where its clip has the silence to cut (`overlong`, `tighten`, then timed again).
     """
@@ -143,10 +149,13 @@ def turns(rows, found, heard, seen, read, spec, gap=0) -> list[Turn]:
                 timing = token_onsets(row["display"], row["reading"], spans, words)
                 stream = build_stream(said, timing, spec, {})
         one = Turn(row["role"], row["kind"], pcm, (words[0][1], words[-1][2]), row=row["id"])
-        if row["role"] == "user" and not over and (at := boundary(words, row["display"])) is not None:
-            one.cut = (words[at][2], words[at + 1][1])  # the silence behind a filler or a particle
+        if row["role"] == "user":
+            places = [] if over else boundaries(words, row["display"])
+            one.cut = [(words[at][2], words[at + 1][1]) for at in places] or None  # behind a filler or a particle
+            one.chosen = next((places.index(at) for at in dotted(words, row["display"]) if at in places), None)
         if row["role"] == "agent":
             one.stream, one.onsets, one.heard = stream, timing.onset_s, row.get("heard")
+            one.fits = row.get("fits", False)
         return None if isinstance(one.stream, Rejection) else one
 
     kept, asked, over = [], [], False
@@ -165,17 +174,34 @@ def turns(rows, found, heard, seen, read, spec, gap=0) -> list[Turn]:
     return kept
 
 
-def overlapping(cfg, gen, overlap) -> tuple[dict, dict]:
+def overlapping(cfg, gen, overlap, stage=("3b",)) -> tuple[dict, dict]:
     """`cfg` and `gen` of a build whose barge-ins overlap for `overlap`, `[lowest, highest]` s, in the place of
-    `barge_in.overlap_s` of the table; `gen` says so under `overlap_s`. Without one, both as they are."""
+    `barge_in.overlap_s` of the table; `gen` says so under `overlap_s`. Without one, both as they are, but a build
+    of the stages `stage` with 4a says the table's range in `gen` where it is not M4-01's (MAIN_OVERLAP)."""
     if not overlap:
-        return cfg, gen
+        table = cfg["barge_in"]["overlap_s"]
+        said = "4a" in stage and table != MAIN_OVERLAP
+        return cfg, gen | {"overlap_s": ",".join(map(str, table))} if said else gen
     low, high = overlap
     return cfg | {"barge_in": cfg["barge_in"] | {"overlap_s": [low, high]}}, gen | {"overlap_s": f"{low},{high}"}
 
 
 def record(
-    name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",), bank=None, recorded=None, line=None, draw=0
+    name,
+    said,
+    seed,
+    voices,
+    cfg,
+    spec,
+    step,
+    pack,
+    gen,
+    stage=("3b",),
+    bank=None,
+    recorded=None,
+    line=None,
+    draw=0,
+    pair=None,
 ) -> dict:
     """The record `name` of a dialogue with the turns `said`, as `saplex.datagen.shards` takes it. `voices` are
     the ids of the agent's and of the user's voice, whose number gives the split; `step` is a new stream of the
@@ -183,7 +209,9 @@ def record(
     stages that train on the record: a record of stage 4a or 4b has the room tone of that stage. `draw` numbers
     the compositions of a dialogue: the record is composed with the seed `seed` + `draw` x OFFSET, and `gen` has
     `draw` if it is not 0, and `agent_gap_f` if its replies were cut (`agent_gap`). `bank` are the backchannels
-    that `compose` may lay. A record of the split `train` in a held-out voice raises (`saplex.datagen.heldout`).
+    that `compose` may lay. A record of stage 4a whose text planned no barge-in has those that `compose` draws
+    (`barge`), and `pair` is as for `compose`. A record of the split `train` in a held-out voice raises
+    (`saplex.datagen.heldout`).
 
     A user who is a recorded speaker has a label and no designed voice: `recorded` is then the split of the
     record and the row of the rights register for the recording. `line(wave, events)` gives the user's channel
@@ -196,7 +224,8 @@ def record(
     seed, gen = seed + OFFSET * draw, gen | {"draw": str(draw)} if draw else gen
     if gap := agent_gap(cfg, draw):
         gen = gen | {"agent_gap_f": str(gap)}
-    line, change = compose(said, np.random.default_rng(seed), cfg, spec, tone, bank), line
+    barge = stage[0] == "4a" and all(turn.heard is None for turn in said)
+    line, change = compose(said, np.random.default_rng(seed), cfg, spec, tone, bank, barge, pair), line
     if change:
         line.user, chain = change(line.user, line.events)
         gen = gen | {"user_side": json.dumps(chain)}
@@ -245,26 +274,42 @@ def build(
     exchange gives no record. A record is named after the first of `stage`, the stages that train on it.
 
     With `bank`, the clips of the backchannels (`a`: `(item, token ids, clip)` of the agent, `u`: such
-    `(item, clip)` by the user voice), a dialogue is composed with them, `variants` times: the first record is
-    the parent and has the name of the dialogue, the others have `-v1`, `-v2` behind it (a name has no dot: a
-    shard takes what is before the first one for the key of a sample) and another seed. `draw` as for `record`."""
+    `(item, clip)` by the user voice, `stop`: its stop phrases), a dialogue is composed with them, `variants`
+    times: the first record is the parent and has the name of the dialogue, the others have `-v1`, `-v2` behind
+    it (a name has no dot: a shard takes what is before the first one for the key of a sample) and another seed.
+    `draw` as for `record`. In stage 4a a dialogue whose user voice has an opening (OPENINGS) in the bank is a
+    minimal pair with the probability `barge_in.pair` (drawn by its number): its parent barges in with an
+    opening of the voice first (`compose`, "yield"), and if it did, `-v<variants>` has the same seed and the
+    opening alone ("keep")."""
     with stream() as step:
         test = encode(step, *tone())
     records, rows, dropped, kept = [], [], {}, []
+
+    def made(name, said, seed, user, mine, pair=None):
+        with stream() as step:
+            one = record(name, said, seed, (agent, user), cfg, spec, step, pack, gen, stage, mine, draw=draw, pair=pair)
+        if problems := check_record(one, spec, tokens):
+            dropped[name] = problems
+            return None
+        records.append(one)
+        return one
+
     for number, (user, script) in dialogues.items():
         said = turns(script, found, heard, seen, read, spec, agent_gap(cfg, draw))
         rows.append([number, len(said) // 2, sum(row["role"] == "agent" for row in script)])
-        mine = bank and {"a": bank["a"], "u": bank["u"].get(user, [])}
+        mine = bank and {"a": bank["a"], "u": bank["u"].get(user, []), "stop": bank.get("stop", {}).get(user, [])}
+        drawn = random.Random(f"pair:{number}")
+        openings = [one for one in mine["u"] if one[0] in OPENINGS] if mine and stage[0] == "4a" else []
+        pair = (
+            openings and drawn.random() < cfg["barge_in"].get("pair", 0.0) and openings[drawn.randrange(len(openings))]
+        )
         for variant in range(variants if said else 0):
-            with stream() as step:
-                name = f"d{stage[0]}-{int(number):06d}" + f"-v{variant}" * (variant > 0)
-                seed = int(number) + 1_000_000 * variant
-                one = record(name, said, seed, (agent, user), cfg, spec, step, pack, gen, stage, mine, draw=draw)
-            if problems := check_record(one, spec, tokens):
-                dropped[name] = problems
-            else:
-                records.append(one)
-                kept += [turn.row for turn in said if turn.role == "agent"] * (variant == 0)
+            name = f"d{stage[0]}-{int(number):06d}" + f"-v{variant}" * (variant > 0)
+            seed = int(number) + 1_000_000 * variant
+            one = made(name, said, seed, user, mine, ("yield", *pair) if pair and not variant else None)
+            kept += [turn.row for turn in said if turn.role == "agent"] * (variant == 0 and one is not None)
+            if one is not None and pair and not variant and any(event.get("pair") for event in one["meta"].events):
+                made(f"{name}-v{variants}", said, seed, user, mine, ("keep", *pair))
     return records, test, rows, dropped, kept
 
 

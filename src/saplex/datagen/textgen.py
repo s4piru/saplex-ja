@@ -12,6 +12,7 @@ functions that run in a container.
 """
 
 import json
+import math
 import random
 import resource
 import time
@@ -97,6 +98,16 @@ def pause(family, exchange, kind, over=False) -> bool:
     if kind not in prompts.KINDS or kind == "short" or over:
         return False
     return random.Random(f"{family}:{exchange}:pause").random() * 100 < prompts.THINK
+
+
+def fillers(family) -> list[str]:
+    """The two fillers of `prompts.FILLERS` that `prompts.PAUSE` shows to the writer of the script `family`."""
+    return random.Random(f"{family}:fillers").sample(prompts.FILLERS, 2)
+
+
+def endings(family) -> list[str]:
+    """The two endings of `prompts.ENDINGS` that the trailing kind shows to the writer of the script `family`."""
+    return random.Random(f"{family}:endings").sample(prompts.ENDINGS, 2)
 
 
 def verify(lock):
@@ -260,6 +271,31 @@ def as_heard(script, tokens) -> list[Utterance]:
     return said
 
 
+def fitting(scripts, tokens, gtok, write) -> dict:
+    """{family: {reply: whether what the script says behind it fits}} for every reply of `scripts` with a turn
+    behind it: whether the user's next utterance and all that follows fit the dialogue as heard where the composer
+    lets the user speak over the reply (stage 4a, a barge-in drawn in the audio, `saplex.datagen.timeline`). The
+    judge (`prompts.judge`) reads the reply as the user hears it at the earliest place drawn, its first STARTS[0]
+    of tokens (to a whole character) and "…"; a later place lets the user hear more of it. `tokens` are the bytes
+    of the thinker's tokens, `gtok` the tokenizer of Gemma, and `write(rows)` the ids that Gemma writes after each
+    prompt of `rows`."""
+    asked = []
+    for script in scripts:
+        said = [(turn.role, turn.display) for turn in script.turns]
+        for reply in range(1, len(said) - 1, 2):
+            ids = script.turns[reply].token_ids
+            count = math.ceil(len(ids) * STARTS[0])
+            while count and invalid_sequences(b"".join(tokens[one] for one in ids[:count])):
+                count -= 1
+            heard = [*said[:reply], ("agent", japanese.text(tokens, ids[:count]) + "…")]
+            asked.append((script.family, reply, prompts.judge(heard, said[reply + 1 :])))
+    rows = write([simulator_ids(gtok, messages) for _, _, messages in asked]) if asked else []
+    found = {}
+    for (family, reply, _), row in zip(asked, rows, strict=True):
+        found.setdefault(family, {})[str(reply)] = "はい" in gtok.decode(row, skip_special_tokens=True)
+    return found
+
+
 def converse(scripts, speak, counts, after=lambda exchange, alive: None):
     """Fill `scripts` exchange by exchange. `speak[role](scripts)` gives the next utterance of each script, or
     the reason why what was written is not kept; such an utterance is written again, TRIES times in all, and a
@@ -350,8 +386,9 @@ def dialogues(scripts, persona, tokens, tok, gtok, write, known=None, seed=None)
             said = [turn.display + "…" * (at in script.heard) for at, turn in enumerate(as_heard(script, tokens))]
             kind, last = script.kinds[len(said) // 2], len(said) - 1 in script.heard
             history = list(zip(said[0::2], said[1::2], strict=True))
-            asked = pause(script.family, len(said) // 2, kind, last)
-            asks.append(prompts.simulator(script.persona, script.topic, script.style, kind, history, last, asked))
+            asked = fillers(script.family) if pause(script.family, len(said) // 2, kind, last) else ()
+            drawn = script.persona, script.topic, script.style
+            asks.append(prompts.simulator(*drawn, kind, history, last, asked, endings(script.family)))
         gemma = [n for n, script in enumerate(pending) if not script.second]
         thinker = [n for n, script in enumerate(pending) if script.second]
         texts = {}

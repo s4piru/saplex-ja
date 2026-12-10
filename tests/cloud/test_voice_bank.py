@@ -65,7 +65,10 @@ def test_a_monologue_is_a_row_for_each_of_its_sentences_and_the_bank_has_what_th
             "u000": [["うん", "M1-04/run/bc/u000/ub01.wav"]],
             "u007": [["うん", "M1-04/run/bc/u007/ub01.wav"], ["へえ", "M1-04/run/bc/u007/ub06.wav"]],
         },
+        "stop": {},
     }
+    clips["stop"] = {"待って": ["M7-C8/run/stop/u007/sb01.wav"]}  # the stop phrases of a voice, by the voice
+    assert voice_bank.bank(tmp_path, clips)["stop"] == {"u007": [["待って", "M7-C8/run/stop/u007/sb01.wav"]]}
     (tmp_path / "result.json").write_text(json.dumps({"run": "run"}), "utf-8")  # dialogues: no item of the agent
     assert voice_bank.bank(tmp_path, clips)["a"] == [] and voice_bank.bank(tmp_path, clips)["u"]["u000"]
 
@@ -92,10 +95,14 @@ def test_lines_takes_the_utterances_of_both_roles_with_the_fixed_readings_in_hir
         "ids": [3],
         "text": "さんぼんですね。わかりました。",
         "heard": None,
+        "fits": True,  # the last turn of its script: nothing follows it
     }
     assert rows[4]["text"] == "こんにちは。" and rows[5]["text"] == "さんぼんください。"
     (tmp_path / "heard.json").write_text(json.dumps({"run-0001": {"1": 2}}), "utf-8")  # a run of stage 4a
     assert [row["heard"] for row in voice_bank.lines(tmp_path, 4)] == [None, None, 2, None, None, None, None, None]
+    assert [row["fits"] for row in voice_bank.lines(tmp_path, 4)] == [False, True, False, True] + [False] * 4
+    (tmp_path / "fits.json").write_text(json.dumps({"run-0000": {"1": True}, "run-0001": {"1": False}}), "utf-8")
+    assert [row["fits"] for row in voice_bank.lines(tmp_path, 4)] == [True, True, False, True] + [False] * 4
     assert [row["id"] for row in voice_bank.lines(tmp_path, 2)] == [
         "0000-01",
         "0001-03",
@@ -283,3 +290,62 @@ def test_bank_runs_the_two_jobs_and_writes_the_registry_and_the_bank(script, tmp
         "$0.04 at list price."
     )
     assert out[5].startswith("| Agent candidate | Seed |") and "| The agent | `a000` |" in out
+
+
+def test_backs_adds_the_clips_that_pass_behind_the_bank_for_train_voices_alone(script, tmp_path, monkeypatch, capsys):
+    registry = {
+        name: voices.Voice(name, text, int(name[1:]), voices.REFERENCE[name[0]], f"M1-04/run/reference/{name}/r.wav")
+        for name, text in (("a000", voices.AGENT), ("u000", "二十代の女性。"), ("u001", "四十代の男性。"))
+    }
+    registry["u185"] = voices.Voice(
+        "u185", "三十代の女性。", 185, voices.REFERENCE["u"], "M1-04/run/reference/u185/r.wav"
+    )
+    old = {"a": {}, "u": {"うん": ["M1-04/run/bc/u000/ub01.wav"]}}
+    assert voice_bank.lacking(registry, old) == ["u001"]  # neither the agent nor a dev voice (u185)
+    assert [row["id"] for row in voice_bank.items("s")] == ["sb00", "sb01"] and len(voice_bank.items("u")) == 15
+    (tmp_path / "configs").mkdir()
+    voices.save(tmp_path / "configs" / "voices.jsonl", list(registry.values()))
+    (tmp_path / "configs" / "backchannels.json").write_text(json.dumps(old, ensure_ascii=False), "utf-8")
+    jobs, wrong = {}, ["bc/u001/ub01"]
+
+    def both(rows, made, cells, gpu, batch, minutes):
+        jobs.update(made=made, cells=cells)
+        clips, found = heard(made, cells, rows, {"u000": 8.0, "u001": 8.0}, {}, wrong=tuple(wrong))
+        run = {"run": "run9", "clips": clips, "gpu": "NVIDIA L4", "seconds": {"job": 100.0}}
+        return run, {"rows": found, "seconds": {"job": 20.0}}, 0.001
+
+    for name, value in (("TASK", "M7-C8"), ("CONFIGS", tmp_path / "configs"), ("both", both)):
+        monkeypatch.setattr(script, name, value)
+    script.backs.info.raw_f()
+    assert [who["id"] for who in jobs["made"]] == ["u000", "u001"]  # train voices only
+    cells = [(cell["name"], cell["voice"], len(cell["rows"])) for cell in jobs["cells"]]
+    assert cells == [("bc", "u001", 14), ("stop", "u000", 2), ("stop", "u001", 2)]  # no ほんと
+    bank = json.loads((tmp_path / "configs" / "backchannels.json").read_text(encoding="utf-8"))
+    assert bank["u"]["うん"] == ["M1-04/run/bc/u000/ub01.wav"]  # u001's うん did not pass; the old clip stays first
+    assert bank["u"]["はい"] == ["M7-C8/run9/bc/u001/ub00.wav"] and "ほんと" not in bank["u"]
+    assert bank["stop"]["待って"] == ["M7-C8/run9/stop/u000/sb01.wav", "M7-C8/run9/stop/u001/sb01.wav"]
+    assert capsys.readouterr().out.strip().endswith("of 2 train voices 2 have backchannels and 2 stop phrases.")
+    # Again after a run that lost u001's stop phrases: only a voice without any gets them; the lists stay in order.
+    bank["stop"] = {item: [file for file in files if "/u001/" not in file] for item, files in bank["stop"].items()}
+    (tmp_path / "configs" / "backchannels.json").write_text(json.dumps(bank, ensure_ascii=False), "utf-8")
+    assert voice_bank.lacking(registry, bank, "stop") == ["u001"]
+    script.backs.info.raw_f()
+    assert [(cell["name"], cell["voice"]) for cell in jobs["cells"]] == [("stop", "u001")]
+    assert [who["id"] for who in jobs["made"]] == ["u001"]  # no reference made again for a voice that has all
+    again = json.loads((tmp_path / "configs" / "backchannels.json").read_text(encoding="utf-8"))
+    assert again["stop"]["待って"] == ["M7-C8/run9/stop/u000/sb01.wav", "M7-C8/run9/stop/u001/sb01.wav"]
+    capsys.readouterr()
+    # A run in which no stop phrase passes leaves the bank without them and says so.
+    del again["stop"]
+    (tmp_path / "configs" / "backchannels.json").write_text(json.dumps(again, ensure_ascii=False), "utf-8")
+    wrong.append("stop/")
+    script.backs.info.raw_f()
+    assert "stop" not in json.loads((tmp_path / "configs" / "backchannels.json").read_text(encoding="utf-8"))
+    assert capsys.readouterr().out.strip().endswith("of 2 train voices 2 have backchannels and 0 stop phrases.")
+    wrong.remove("stop/")
+    script.backs.info.raw_f()  # the stop phrases again
+    with pytest.raises(SystemExit, match="nothing to make"):  # and then nothing is left to make
+        script.backs.info.raw_f()
+    found = [{"voice": "u001", "cell": "reference", "passes": False}]
+    found.append({"voice": "u001", "cell": "bc", "row": "ub00", "passes": True, "file": "bc/u001/ub00.wav"})
+    assert voice_bank.add(old, found, "M7-C8/r") == old  # a voice whose reference fails gets nothing

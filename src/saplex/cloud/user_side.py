@@ -26,7 +26,7 @@ from saplex.cloud import records as real_records
 from saplex.datagen import augment, heldout, shards
 from saplex.datagen.quality import check_record
 from saplex.datagen.timeline import RATE, SAMPLES
-from saplex.datagen.user_side import kind, label, left_out, refuse, reworked, spans, trailing
+from saplex.datagen.user_side import kind, label, left_out, matched, refuse, reworked, spans, trailing
 from saplex.text import charset
 from saplex.text.cer import cer, normalize
 from saplex.text.kana import numerals, to_kana
@@ -328,6 +328,87 @@ def held_records(manifest, stored, first, held) -> set[str]:
         for name, _, voice in manifest
         if (stored[first + int(name.rsplit("-", 1)[1])]["file"] in held if name.startswith("d1") else voice in voices)
     }
+
+
+def replied_from(manifest, said, gen, stored) -> bool:
+    """Whether a set of `real` (the rows `manifest` of its `records.json`, `gen` that of its first record) was
+    replied from the clips that `said` names (`clips`, `first`), whose rows of `clips.json` are `stored`: its records
+    name that run of clips, a single turn `d1b-<n>` has the voice of the clip `first + n` and a dialogue the voice of
+    one of the clips from `first` on."""
+    first = said["first"]
+    voices = {row["voice"] for row in stored[first:]}
+
+    def voice_of(name):  # of the clip of a single turn
+        at = first + int(name.rsplit("-", 1)[1])
+        return stored[at]["voice"] if at < len(stored) else None
+
+    return gen.get("clips") == said["clips"] and all(
+        voice == voice_of(name) if name.startswith("d1") else voice in voices for name, _, voice in manifest
+    )
+
+
+def clips_of(rows) -> list[tuple]:
+    """The rows of a `clips.json` (or of a `uses.json`) as `saplex.datagen.user_side.matched` takes them: the label,
+    the text and the seconds of the speech of each."""
+    return [(row["voice"], row["text"], row["speech"][1] - row["speech"][0]) for row in rows]
+
+
+def questions(indexes) -> dict[str, list]:
+    """The synthesized questions of the sets of facts among `indexes` (of `saplex.eval.sets.lengths`), which every
+    such set says alike: the `seconds` of a clip of each, by its text."""
+    return {
+        clip["text"]: clip["seconds"]
+        for index in indexes
+        if index["kind"] == "facts"
+        for item in index["items"]
+        for clip in item["clips"]
+        if clip["role"] == "question"
+    }
+
+
+def held_of(index, gap, asked) -> list[tuple]:
+    """The recordings that the evaluation set `index` keeps (`saplex.eval.sets.lengths`: each clip with its
+    `seconds`, the shortest and the longest), as `matched` takes them, without a label (a set names no speaker of
+    the corpus): every clip with a text; of a set of facts, whose questions `asked` (`questions`, of every set) are
+    synthesized, the recording of a fact alone, also where one clip says it and its question behind `gap` s (the
+    distance `same`): the clip less the gap and the whole clip of the question (its longest). ValueError for an item
+    of the distance `same` whose question no set has a clip of."""
+    facts, found = index["kind"] == "facts", []
+    for item in index["items"]:
+        same = facts and any(check["distance"] == "same" for check in item["checks"])
+        for clip in item["clips"]:
+            text, seconds = clip.get("text"), clip["seconds"]
+            if not text or facts and clip["role"] == "question":
+                continue
+            if same:
+                question = next((q for q in asked if text.endswith(q)), None)
+                if question is None:
+                    raise ValueError(f"no set of facts has a clip of the question of {item['id']}")
+                text, cut = text[: -len(question)], gap + asked[question][1]
+                seconds = [seconds[0] - cut, seconds[1] - cut]
+            found.append((None, text, tuple(seconds)))
+    return found
+
+
+def leaks(manifest, held, stored, first) -> dict[str, set]:
+    """For each held set of `held` (its clips, as `matched` takes them), the ids of the records of a set of `real`
+    (the rows `manifest` of its `records.json`) that may speak one of them: those in a held voice, and those of
+    `held_records` for the clips that `matched` finds among the rows `stored` of the `clips.json` that the set's
+    replies read from `first` on. A recording held there, but before `first`, is not in the set."""
+    found = {}
+    for name, clips in held.items():
+        voices = {label for label, text, _ in clips if text is None}
+        hits = {stored[at]["file"] for at in matched(clips_of(stored), clips) if at >= first}
+        found[name] = {one for one, _, voice in manifest if voice in voices} | held_records(
+            manifest, stored, first, hits
+        )
+    return found
+
+
+def sources(manifest, plan) -> dict[str, tuple[str, str]]:
+    """The source of every head record of the rows `manifest` of a head set (`h-<N>`): the folder and the id of
+    the record of the plan `plan` (`plan.json` of its run) that it was made of."""
+    return {name: (plan[int(name[2:])]["folder"], plan[int(name[2:])]["id"]) for name, _, _ in manifest}
 
 
 def kept_out(folder) -> set[str]:
