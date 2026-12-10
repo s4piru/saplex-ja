@@ -65,8 +65,8 @@ puts its longest micro-batch through the backward pass: a run that the memory of
 With `streams` in their table `[student]` (seconds), every second micro-batch of an update of 1a, and of the
 read-out of 1b, is a stream batch: each window with room tone of the live level before it and the windows that
 follow it behind more of that tone (`chain`), the sentences joined; 1a tries the longest of them too. An update
-that the memory fails later, in any stage, is made of micro-batches of one example each, and left out and counted
-(`skipped` in `result.json`) if that fails too. `train --stage 1a --against
+that the memory fails later, in any stage but 1b, is made of micro-batches of one example each, and left out and
+counted (`skipped` in `result.json`) if that fails too, or at once in 1b. `train --stage 1a --against
 <task>/<run id>/clip` then hears, in the same container, every pack `model-<step>.pt` of the run on the sets DEV,
 paired with these rows of step 0, names the pack that 1b starts from (`pick`) and hears the streams of `hear
 --rows` with it; the rows are kept below `hear/<pack>/` of the run and `--run` makes only the missing ones.
@@ -574,12 +574,14 @@ def reader(stage):
     return thinker_loss.inputs if stage in ("1a", "1b", "2") else duplex_loss.inputs
 
 
-def spared(update, out):
+def spared(update, out, split=True):
     """The update `update` of an accumulation window (`staged`) that the memory of the GPU may fail: such a window
     is tried again as micro-batches of one example each (`thinker_data.split`: the same update in less memory),
-    and if that fails too it makes no update, and a line of `out`/skipped.txt counts it. The ROW-th window in a
-    row that is left out is raised, so that a run does not go on without training. A window that fails again
-    after a restart is counted again: the lines are at least the updates that were left out."""
+    and if that fails too it makes no update, and a line of `out`/skipped.txt counts it. Without `split` it is
+    not tried again: for stage 1b, whose read-out is weighted by the micro-batch (`distilled`), so that single
+    examples would make another update. The ROW-th window in a row that is left out is raised, so that a run does
+    not go on without training. A window that fails again after a restart is counted again: the lines are at
+    least the updates that were left out."""
     import torch
 
     from saplex.train import thinker_data
@@ -588,7 +590,7 @@ def spared(update, out):
 
     def tried(model, window):
         nonlocal row
-        for whole in (True, False):
+        for whole in (True, False) if split else (True,):
             try:
                 batches = window if whole else [one for batch in window for one in thinker_data.split(batch)]
                 made, row = update(model, batches), 0
@@ -638,7 +640,7 @@ def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> d
         seed,
         manifest,
         deadline,
-        spared(update, out),
+        spared(update, out, stage != "1b"),
         lambda step: snapshot(step),
     )
     log = (
@@ -968,6 +970,13 @@ def result_file(start, name):
     return one.parent / f"{Path(name).stem}{one.stem.removeprefix('model')}.json"
 
 
+def pack_file(start) -> Path:
+    """The file of the trained parts that `start` names: a run's `model.pt`, or a file of it that is named
+    (`model-<step>.pt`, or the trainer's file of a pack)."""
+    file = Path(volume.RUNS_MOUNT, start)
+    return file if file.suffix == ".pt" else file / "model.pt"
+
+
 def loaded(stand_in, start="", student=False):
     """The thinker with its trained parts (those of the run `start`, or of the file of a run that `start` names, if
     one is named), its tokenizer and its feature extractor. The keys of the pack say which ear the thinker has:
@@ -980,8 +989,7 @@ def loaded(stand_in, start="", student=False):
     from saplex.model.thinker import Thinker, load_trainable
     from saplex.train import ear_train
 
-    file = Path(volume.RUNS_MOUNT, start)  # a run's `model.pt`, or a file `model-<step>.pt` of it that is named
-    file = file if file.suffix == ".pt" else file / "model.pt"
+    file = pack_file(start)
     if start:
         student = any(key.startswith("ear.") for key in torch.load(file, map_location="cpu", weights_only=True))
     japanese.verify("/root/locks/models.json", weights=not stand_in)
@@ -1691,7 +1699,7 @@ def keep_job(run_id: str) -> dict:
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     result = json.loads((out / "result.json").read_text(encoding="utf-8"))
     saved = torch.load(out / "checkpoint.pt", map_location="cpu", weights_only=True)
-    start = torch.load(Path(volume.RUNS_MOUNT, result["start"], "model.pt"), map_location="cpu", weights_only=True)
+    start = torch.load(pack_file(result["start"]), map_location="cpu", weights_only=True)
     torch.save(kept(start, saved["named"]), out / "model.pt")
     runs.commit()
     return {"step": saved["step"], "steps": saved["run"]["steps"], "start": result["start"]}

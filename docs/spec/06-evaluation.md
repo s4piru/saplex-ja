@@ -123,8 +123,8 @@ back in one container, on the engine that is served (`profile_ja_live.yaml`), wh
   `pack.pt`), `--pack <task>/<run>` on the thinker of another pack than the profile's. The engine is stepped at
   real-time pace, the time between two steps given to the head (`Paced`), as the relay does. `how` also takes
   `"head": false` (the pack alone, delegate banned), `"delegate": <bias>` and `"net": true` (`07-serving.md`).
-  A row of a conversation gains `delegated`, `script` (the text the mouth was fed), `script_s` (from the end of
-  the question to its first position) and, for a checked turn with a script, `script_right` and, if the script
+  A row of a conversation gains `delegated`, `script` (the text the mouth was fed: of the last script of the
+  turn, not of one that the user cut), `script_s` (from the end of the question to its first position) and, for a checked turn with a script, `script_right` and, if the script
   is right, `copied`: whether the mouth's text is right too. The score `head` of a run: `rate` (delegated turns
   of all), `copy` by type `[scripts with the fact that the mouth did not copy, scripts with the fact]`, the
   median `delay_s` of all turns and of the delegated ones, and `done_ms`, from the moment a frame was due to

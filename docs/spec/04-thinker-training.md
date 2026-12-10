@@ -274,8 +274,9 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   the sentence, which stand in for its tokens) goes forward and backward before the first update (`fits`), and
   with `streams` the micro-batch of the longest streams too; more than 0.8 of the GPU's memory with the
   optimizer's state fails the run. The stage `head` tries its longest micro-batch first on either ear. In every
-  stage an update that runs out of memory later is made again from micro-batches of one example each (the same
-  update: the sums are of the window); if that fails too it makes no update, and a
+  stage but 1b an update that runs out of memory later is made again from micro-batches of one example each (the
+  same update: the sums are of the window; not in 1b, whose read-out is weighted by the micro-batch); if that
+  fails too, or at once in 1b, it makes no update, and a
   line of `skipped.txt` in the run folder counts it (`skipped` in `result.json`; an update that fails again after
   a restart is counted again, so the number is at least the updates left out). The fifth such update in a row
   fails the run, which goes on from its last checkpoint when it is started again.

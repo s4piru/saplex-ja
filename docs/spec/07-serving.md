@@ -300,8 +300,10 @@ head for the conversation, logged; the mouth goes on.
 - **The three tokens** (`saplex.serve.engines.script`, `docs/decisions/0101-the-script-as-text-between-two-frames.md`):
   delegate `<tool_call>` 151657, script-start `<tool_response>` 151665, confirmed `</tool_response>` 151666. The
   mouth emits delegate as a word piece of its channel: the content mask allows it where the turn may end, in a
-  conversation with a head alone and once in each turn of the mouth (`Mask.asks`: set when the mouth takes the
-  floor, cleared when it delegates); the engine returns no token for it and tells the head. The token is no
+  conversation with a head alone, as the first word piece of a turn of the mouth and once in each turn of the
+  user (`Mask.asks`: set when the mouth takes the floor in a turn of the user that is not delegated, nor was,
+  and cleared by the first word piece of the mouth's turn; never set once the head has failed); the engine
+  returns no token for it and tells the head. The token is no
   word piece of the reply: the repetition rules do not remember it, and the talker reads PAD for it (the row
   of the canonicalizer's table, which `_head` adds to a table without it). The mask
   gets the row once the head is built (`Mask.delegate`, `PaperJaEngine._head`): until then the engine is the one
@@ -331,7 +333,8 @@ head for the conversation, logged; the mouth goes on.
   turn so far (it writes one for every turn, from the third quiet frame) has a number, a time or a name by the
   rule `script.FACT` (digits, numerals, a numeral before a counter, katakana, a title behind a name; no
   dictionary, so loan words count), and the turn is not delegated and was not. The head has no transcript: the
-  net reads what the head would answer. Neither acts without the head.
+  net reads what the head would answer. Neither acts without the head, behind the first word piece of the
+  mouth's turn (a script that has its fact only then is not caught), or once the head has failed.
 - **What was fed.** `PaperJaEngine.fed` has every position of text of the conversation, (the frame it stands
   before, the token), for the measures (`06-evaluation.md`).
 
@@ -352,7 +355,8 @@ whole conversation: a later `hello` is a message without a place and closes the 
 worker of the paper engine offers the choice only with a head pack (`SAPLEX_HEAD`, the file of the thinker with
 the head LoRA): `paper_worker` then opens the engine with its head (the persona of `configs/persona_ja.txt`) and
 sets `head_pack`; `open` reads the pack and swaps it in and back, so one that is missing, of the other ear or of
-another LoRA stops the worker at its start, and no conversation waits for the file. **On** is `start(seed, head=True)`: the head pack's trained parts over the base weights (swapped
+another LoRA stops the worker at its start, and no conversation waits for the file. `open` also stops for a head
+pack that differs from the profile's thinker in more than its `lora.*`: the two arms of the switch are one mouth. **On** is `start(seed, head=True)`: the head pack's trained parts over the base weights (swapped
 in place as other `deltas` are) and the head beside the mouth. **Off** is `start(seed, head=False)`: the profile's
 thinker, the start pack, alone, with the delegate token banned and the head fed nothing: the mouth of stage C, to
 the token (`tests/serve/test_paper_engine.py`). A swap that fails after its first copy leaves no set marked as in
@@ -364,7 +368,8 @@ shows the choice only where `HEAD` says that the server offers it. The line `con
 
 The head pack of a head LoRA is `paper_ja.head_pack(profile, run)`: the file of the profile's thinker with the
 `lora.*` of the run's `model.pt` in the place of its own, written once as `<run>/pack.pt` (the measures of
-`06-evaluation.md` write it); a run whose rows or `proj` are not the profile's is refused. A head LoRA is
+`06-evaluation.md` write it, under another name first); a run whose rows or `proj` are not the profile's is
+refused, and so is, at every call, a `pack.pt` that was written from another profile. A head LoRA is
 **provisional** unless the `result.json` beside its pack says `"provisional": false` (`04-thinker-training.md`):
 `paper_worker` does not start with a provisional one in an open deployment (`SAPLEX_OPEN=1`,
 `paper_ja.released`; decision 0118). The code has no other notion of a release candidate.

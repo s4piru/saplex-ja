@@ -86,8 +86,13 @@ def feed(turn, written, done):
     return turn, None
 
 
+def delegated(turn) -> bool:
+    """Whether the mouth has delegated the turn: it waits for the answer, or the script was fed or given up."""
+    return bool(turn.asked or turn.sent or turn.waited > LATE)
+
+
 def must(turn, text) -> bool:
     """The safety net: whether the mouth may not answer the turn by itself. `text` is what the head has written
     of its script so far, which it writes for every turn: True while the script is of all of the turn so far, has
-    a number, a time or a name (FACT), and the turn is not delegated, nor was (its script fed, or given up)."""
-    return turn.script and not (turn.asked or turn.sent or turn.waited > LATE) and bool(FACT.search(text))
+    a number, a time or a name (FACT), and the turn is not delegated, nor was (`delegated`)."""
+    return turn.script and not delegated(turn) and bool(FACT.search(text))

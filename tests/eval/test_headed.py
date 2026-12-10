@@ -108,6 +108,10 @@ def test_the_rows_of_a_conversation_have_what_the_head_did_in_each_turn():
     other = trace | {"said": ["", "", "加藤さんです"]}
     wrong = headed.turns(other, outcomes.turns(other, 2, [check]), [check])[1]
     assert wrong["script_right"] and not wrong["copied"] and not wrong["right"]
+    # A script that the user cut, who went on speaking, is not the one that the mouth reads: the last one counts.
+    cut = other | {"scripts": [{"frame": 42, "confirmed": False, "text": "えっ"}, *trace["scripts"]]}
+    last = headed.turns(cut, outcomes.turns(cut, 2, [check]), [check])[1]
+    assert (last["script"], last["script_s"], last["copied"]) == ("佐藤さんです。", pytest.approx(0.56), False)
     trace["scripts"][0]["text"] = "加藤さんです。"
     missed = headed.turns(trace, outcomes.turns(trace, 2, [check]), [check])[1]
     assert missed["right"] and not missed["script_right"] and "copied" not in missed

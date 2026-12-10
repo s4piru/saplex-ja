@@ -65,18 +65,19 @@ class Paced:
 def turns(trace, rows, checks=()) -> list[dict]:
     """The rows `rows` of a conversation (`saplex.eval.outcomes.turns` of the trace `trace` of a `Paced` engine
     with its frame log) with what the head did in each turn, from the start of its question to the next one:
-    `delegated`, whether the mouth sampled the token that delegates; `script`, the text of the script that it
-    was fed, "" for none; `script_s`, the seconds from the end of the question to the first position of that
-    script. The turn of each of `checks`, if it was delegated and fed a script, has `script_right`, whether the
-    script has an accepted spelling, and if it has, `copied`: whether what the mouth wrote has one too."""
+    `delegated`, whether the mouth sampled the token that delegates; `script`, the text of the last script that
+    it was fed (one before it was cut by the user, who went on), "" for none; `script_s`, the seconds from the end
+    of the question to the first position of that script. The turn of each of `checks`, if it was delegated and
+    fed a script, has `script_right`, whether the script has an accepted spelling, and if it has, `copied`: whether
+    what the mouth wrote has one too."""
     starts = [start for start, _ in trace["turns"]]
     for row in rows[: len(starts)]:
         turn = row["turn"]
         first, until = starts[turn], starts[turn + 1] if turn + 1 < len(starts) else len(trace["loud"])
         asked = any(frame[1] == script.DELEGATE for frame in trace["frames"][first:until])
         fed = [one for one in trace["scripts"] if first <= one["frame"] < until]
-        row |= {"delegated": asked, "script": fed[0]["text"] if fed else ""}
-        row["script_s"] = scoring.SECONDS * (fed[0]["frame"] - trace["turns"][turn][1] - 1) if fed else None
+        row |= {"delegated": asked, "script": fed[-1]["text"] if fed else ""}
+        row["script_s"] = scoring.SECONDS * (fed[-1]["frame"] - trace["turns"][turn][1] - 1) if fed else None
     for check in checks:
         row = rows[check["turn"]]
         if row.get("delegated") and row["script"]:
