@@ -330,7 +330,9 @@ Stage 1b of a pack of the streaming ear trains on the fresh questions (spec 03, 
   of ReazonSpeech; `unheard` in `result.json` counts them), and `apart` raises if one is left in.
 - **One run, one call.** The first start keeps `--start`, `--data`, `--dev`, `--against`, `--heard` and `details`
   as `call.json` in the run; a start of the run with another of them raises before anything is read or measured
-  (`recalled`): the key of a checkpoint has the questions and `streams` alone, a kept dev measure none.
+  (`recalled`): the key of a checkpoint has the questions and `streams` alone, a kept dev measure none. So does a
+  start without `--dev` or `--v2` of a run that kept a `call.json`, and one with them of a run that has a
+  checkpoint and kept none.
 - **Weights.** An id of the teacher's answer that copies a detail of the question counts `details` times (2.5) in
   the distillation: `fresh.copied` marks, for each detail, every shortest run of ids that says it as the answer
   check reads it (`fresh.says`); the loss is still divided by the plain count of the ids.
@@ -408,9 +410,10 @@ over its settings; without it nothing of the table reaches the job, and a stage 
   the stage, at most its cut, `frames` in `result.json`; the questions with the longest windows;
   with the longest streams) goes through the backward pass before the first update, for both ears (`fits`:
   `worst`, `ear_worst`, `ear_worst_stream`); an update that the memory fails is left out and counted; the run keeps
-  its arguments and settings as `call.json` and stops when it is taken up with others; `result.json` counts the
-  updates of each kind and their seconds (`drawn`): those of the start that wrote it, as `seconds`, not of a
-  run that was taken up as a whole.
+  its arguments and settings as `call.json` and stops when it is taken up with others or without `--v2`, as a
+  plain run does when it is taken up with `--v2` (the key of the checkpoint is the same in 3a and 4a);
+  `result.json` counts the updates of each kind and their seconds (`drawn`): those of the start that wrote it,
+  as `seconds`, not of a run that was taken up as a whole.
 - Not built: the split of the LoRA into content and timing; the updates of 1b and the long gaps in 4a and 4b (a
   line in their tables turns them on).
 

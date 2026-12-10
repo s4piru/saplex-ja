@@ -1,25 +1,33 @@
 # M7-C1: short runs of stage C (the Mimi arm and the student arm, one mix)
 
-**Outcome: the student arm is clearly worse than the Mimi arm on E1 and on E4; by the owner's fallback rule
-C2 was not started (decision 0124).** Stages 2, 3a, 3b, 4a, 4b at a quarter of the updates (`--v2 --fraction
-0.25`, seed 0), data `configs/data/user_side_mix.json` as of `431d344` (no real dialogue in 3b to 4b), one H200 a
-job, runs under `/runs/M7-C1/`. Mimi arm from the 1b pack `M4-03/20261208T060151Z`, student arm from
-`M7-B4/20261209T222420Z/model-001000.pt`; the 1b pack is also `--anchor`, hold weight 1.0. Code: `431d344` (stages
-2 and 3a of the Mimi arm on `a1de35a` and `d84daf9`, the same trainer); main was merged behind the runs. No human
-listened.
+**Outcome: the student arm is clearly worse than the Mimi arm on E1 (E4 leans the same way, not clearly); by the
+owner's fallback rule C2 was not started (decision 0124).** Stages 2, 3a, 3b, 4a, 4b at a quarter of the updates
+(`--v2 --fraction 0.25`, seed 0), data `configs/data/user_side_mix.json` as of `431d344` (no real dialogue in 3b to
+4b), one H200 a job, runs under `/runs/M7-C1/`. Mimi arm from the 1b pack `M4-03/20261208T060151Z`, student arm
+from `M7-B4/20261209T222420Z/model-001000.pt`; the 1b pack is also `--anchor`, hold weight 1.0. Code: `431d344`
+(stages 2 and 3a of the Mimi arm on `a1de35a` and `d84daf9`, the same trainer); main was merged behind the runs. No
+human listened.
 
 | Stage | Updates: stage / of 1b | Mimi: run; `fits` peak GiB; s an update; KL to 1b at the start; job | Student: the same |
 |---|---|---|---|
 | 2 | 636 / 114 | `20261209T234640Z`; 93.2 / 76.4; 0.44 / 0.98; 0.000; 624 s, $1.06 | `20261210T010618Z`; 94.5 / 77.4 / 87.5; 0.48 / 1.32; 0.000; 801 s, $1.36 |
 | 3a | 717 / 127 | `20261209T235746Z`; 96.4 / 76.4; 0.67 / 1.04; 0.238; 896 s, $1.53 | `20261210T012010Z`; 97.7 / 77.4 / 87.5; 0.78 / 1.33; 0.035; 1,061 s, $1.81 |
 | 3b | 313 / 62 | `20261210T001630Z`; 93.3 / 77.3; 3.50 / 6.60; 0.337; 1,758 s, $3.00 | `20261210T013835Z`; 94.0 / 77.5 / 87.6; 4.16 / 7.79; 0.036; 2,233 s, $3.81 |
-| 4a | 250 | `20261210T004656Z`; 93.2; 3.22; 1,026 s, $1.75 | `20261210T021622Z`; 93.9; 4.59; 1,379 s, $2.35 |
-| 4b | 250 | `20261210T010432Z`; 99.0; 3.47; 1,028 s, $1.75 | `20261210T023955Z`; 99.7; 4.79; 1,315 s, $2.24 |
+| 4a | 250 | `20261210T004656Z`; 93.2; 3.35; 1,026 s, $1.75 | `20261210T021622Z`; 93.9; 4.78; 1,379 s, $2.35 |
+| 4b | 250 | `20261210T010432Z`; 99.0; 3.28; 1,028 s, $1.75 | `20261210T023955Z`; 99.7; 4.54; 1,315 s, $2.24 |
 
-`fits`: records / questions / streams, of 140 GiB (112 allowed); no update was left out. Training: Mimi 1.48 h,
-$9.09; student 1.89 h, $11.57 (list price). The longest example of 3b reaches the cut of 2,048 frames on the real
-data. The student's read-out left out 48 windows with a recording of a dev question; the Mimi arm's windows of
-codes name no clip, so B4's dev recordings cannot be left out of its read-out.
+`fits`: records / questions / streams, of 140 GiB (112 allowed); no update was left out. Seconds an update: from
+`drawn`; in 4a and 4b the mean of the log by steps. Training: Mimi 1.48 h, $9.09; student 1.89 h, $11.57 (list
+price). The longest example of 3b reaches the cut of 2,048 frames on the real data; the `frames` 2,462 in both
+results of 4a is a record's uncut length (cut at 2,048 in training; `frames_of` is repaired). The student's
+read-out left out 48 windows with a recording of a dev question; the Mimi arm's windows of codes name no clip, so
+B4's dev recordings cannot be left out of its read-out.
+
+**The arms differ in more than the ear.** The stage data, the questions of the updates of 1b, their counts and the
+hold are the same. The windows that these updates read out (114 + 127 + 62 an arm) are not: codes of Common Voice
+clips, of user turns and of M4-03 in the Mimi arm; J-CHAT and ReazonSpeech audio in the student arm, every second
+micro-batch a stream batch of up to 60 s, with detail weights. And the Mimi arm trains its audio adapter in 3b, 4a
+and 4b (5e-05), while the student's ear is frozen from stage 2 on. The gaps below are of the arms as run.
 
 ## Facts by stage (the trainer's path, turn by turn; every pack of an arm in one container, paired with its 1b)
 
@@ -57,14 +65,14 @@ model in M7-A2 (`20261209T071119Z`, `071255Z`). Turns of E11 are 200 in 40 conve
 
 ## The rules of 2026-12-10 for C2
 
-1. **Fallback: fired.** E11 is a tie (median delay 0.88 s against 0.80), but the student takes the turn in the
-   thinking pause of 70 of 100 items and responds behind fewer barge-ins: intervals wholly on the worse side.
+1. **Fallback: fired, by E1 alone** (70 of 100 thinking pauses taken; E11 a tie, median delay 0.88 s against 0.80).
+   E4 is weaker support: responded is borderline (p 0.06, the interval ends one item from 0), stopped a tie.
 2. 4a and 4b lose nothing (0 of 79 net): no updates of 1b and no KL in 4a and 4b.
 3. The facts after 3b are not below 1b: the hold weight stays 1.0. Its cost to timing was not separated (no
    ablation): timing holds with it in the Mimi arm (against the baseline E1 +0.09 [-0.02, +0.20]), not in the
-   student arm, and nothing here says whether the KL or the ear is the cause.
-4. No miss that the mix explains: both arms heard the same mix and tie on E11 Common Voice; the 28 of 51 on real
-   speech is the 1b pack's own. The second mix was not measured: its 3b (`20261210T033645Z`, main's manifest,
-   $3.86) ran and its 4a was stopped when the owner cut it. No ablation, no E3, E2, E5.
+   student arm, and nothing here says whether the KL, the ear or another difference above is the cause.
+4. No miss that the mix explains: both arms heard the same mix of stage data and tie on E11 Common Voice; the 28 of
+   51 on real speech is the 1b pack's own. The second mix was not measured: its 3b (`20261210T033645Z`, main's
+   manifest, $3.86) ran and its 4a was stopped when the owner cut it. No ablation, no E3, E2, E5.
 
 Billed for M7-C1: $55.82 of $100 at 05:24 UTC on 2026-12-10 (the smoke included).

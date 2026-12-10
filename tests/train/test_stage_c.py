@@ -283,6 +283,7 @@ def test_the_longest_examples_of_a_stage_with_long_gaps_are_ranked_by_their_fram
     ]
     assert script.frames_of("3b", records[1], settings | {"frames": 30}) == 30  # the stage cuts there
     assert script.frames_of("3b", records[1], {"frames": 30}) == sizes[1]  # as before without the setting
+    assert script.frames_of("4a", records[1], {"frames": 20}) == 20 < sizes[1]  # a stage without long gaps cuts too
     assert len(script.gapped(records[1], settings)["fed"]) == sizes[1] + 21 and len(records[1]["fed"]) == sizes[1]
     assert script.frames_of("2", records[1], settings) == records[1]["label"].index(SPEC.ss)
 
@@ -462,14 +463,18 @@ def test_the_job_of_a_stage_of_plan_v2_tries_every_kind_of_batch_and_checks_the_
         (tmp_path / name).mkdir(parents=True)
         thinker.save_trainable(pack, tmp_path / name / "model.pt")
 
-    def asked(run, start="M4-03/b", anchor="M4-03/b", hold=1.0, unseen=""):
-        settings = SETTINGS | {"steps": 6, "batch": 4, "v2": True, "ear": 0.3, "hold": hold}
-        settings |= {
-            "anchor": anchor,
-            "asked": "M7-B4/q",
-            "unseen": unseen,
-            "ears": {"batch": 2, "accumulate": 4, "student": {"streams": 9}},
-        }
+    def asked(run, start="M4-03/b", anchor="M4-03/b", hold=1.0, unseen="", v2=True):
+        settings = SETTINGS | {"steps": 6, "batch": 4}
+        if v2:
+            settings |= {
+                "v2": True,
+                "ear": 0.3,
+                "hold": hold,
+                "anchor": anchor,
+                "asked": "M7-B4/q",
+                "unseen": unseen,
+                "ears": {"batch": 2, "accumulate": 4, "student": {"streams": 9}},
+            }
         return script.train_job.local(run, time.time() + 600, "2", settings, "M1-10/a", start, "p", 0, 0, "M7-B4/w")
 
     result = asked("a")
@@ -485,6 +490,14 @@ def test_the_job_of_a_stage_of_plan_v2_tries_every_kind_of_batch_and_checks_the_
     assert json.loads((tmp_path / "M7-C1/a/parts.json").read_text(encoding="utf-8")) == {}  # no part to record
     with pytest.raises(ValueError, match="was started as"):  # taken up with another weight of the KL
         asked("a", hold=2.0)
+    # Nor is it taken up as a plain run, which would make no update of 1b with the same key of the checkpoint, nor
+    # a plain run as one of plan v2.
+    with pytest.raises(ValueError, match="was started as"):
+        asked("a", v2=False)
+    assert asked("plain", v2=False)["reached"] == 6 and not (tmp_path / "M7-C1/plain/call.json").exists()
+    with pytest.raises(ValueError, match="was started as a plain run"):
+        asked("plain")
+    assert not (tmp_path / "M7-C1/plain/call.json").exists() and asked("plain", v2=False)["reached"] == 6
     # A later stage holds to the pack of 1b, not to the model it starts from: here the model that run a trained.
     assert asked("b", start="M4-03/later")["strayed"] > 1e-3
     with pytest.raises(RuntimeError, match="the model differs from the pack it was loaded from"):
