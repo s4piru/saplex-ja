@@ -365,7 +365,14 @@ persona.
   Adoption as before: E1 better than the student's C1 result beyond noise, nothing else worse (E11 on both sets,
   the facts, both E4 rows), latency p50 at or below 1.0 s; a mixed result is decided by a Fable helper.
   Found by the review of the data path: the thinking pause of spec 03 never fired in any 3b data (no code sets
-  the place for it, since M1-08); it is repaired with the pause turns if step 2 runs.
+  the place for it, since M1-08). The owner, 2026-12-10: a defect to fix, not a recipe choice, so (c) is settled
+  and step 2's arm runs: the pause turns as spec 03 says (about 20% of user turns, thinking pauses of 0.6-2.5 s)
+  with the rules below, a quarter of the updates from the student's 3a, the 1b updates and the KL kept; evaluated
+  without the nudge with greedy and with `silence_temperature` 0.8 and 1.0 on E1 (designed and real voices, the
+  answers after true turn ends counted), E11 on both sets, E4, latency and the facts. If it passes the adoption
+  rule, C2's 3b-4b use it; a mixed result goes to a Fable helper. The data builders are audited against every
+  other requirement of spec 03 (each present with its measured share, or missing:
+  `docs/reports/M7-spec03-audit.md`); nothing else is fixed before the owner is told.
 - **Money**: ceiling $180 (decision 0128; the owner's $150 of 2026-12-10, was $100, then $130): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
