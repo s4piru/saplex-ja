@@ -282,6 +282,15 @@ def test_a_user_turn_is_of_the_first_kind_that_fits():
         "それって何なの。": "question",
         "どこで買ったんですか": "question",
         "今日は天気がいいですね。": "chit-chat",
+        "そっか。": "chit-chat",  # acknowledgements
+        "なるほど、そうですか。": "chit-chat",
+        "部屋が静か。": "chit-chat",  # a na-adjective
+        "外は穏やかで静か": "chit-chat",
+        "そうなのかな": "question",
+        "どうしたらいいでしょう": "question",
+        "何がいいと思う": "question",
+        "何でもいい。": "chit-chat",  # an interrogative word that asks nothing
+        "いつも行く": "chit-chat",
     }
     assert {text: user_side.kind(text) for text in found} == found
 

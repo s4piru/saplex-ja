@@ -91,6 +91,7 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     said = {"run": "run1", "clips": clips, "gpu": "NVIDIA L4", "seconds": {"job": 60.0}}
     aligned = {"rows": [{"file": file, "kana": [], "spans": [[0, 1]]} for file in passing], "seconds": {"job": 10.0}}
     one = {"groups": 5, "dropped": {}, "rights": ["common-voice-27.0-ja"], "frames": [250, 250], "back": 2}
+    one |= {"asides": 1, "owners": [1, 2]}
     made = {"sets": {"run1": one | {"bytes": 2_000_000}}, "exchanges": 5, "seconds": {"job": 30.0}, "device": "cuda"}
     jobs = [Job(said), Job({"rows": found, "seconds": {"job": 20.0}}), Job(aligned), Job(made)]
     monkeypatch.setattr(user_side.bake, "synthesize_job", jobs[0])
@@ -114,6 +115,7 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     out = capsys.readouterr().out
     assert "6 replies, 5 clips pass their gates" in out and "120 s for the four jobs, $0.04 at list price" in out
     assert "run1: 2 records of 5 (2 read back), 0.01 h" in out
+    assert "user backchannels: 1 of 2 voices have clips of their own, 1 of 2 records have one (50%)" in out
     monkeypatch.setattr(user_side.bake, "left", lambda run, name: aligned)  # a run that was aligned before
     for job in jobs:
         job.asked.clear()
@@ -251,7 +253,9 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
 
     def real(*given):
         made.update(gen=dict(given[13]), stage=given[15], bank=given[17], draw=given[18])
-        return [], {}, [], {f"d{given[15][0]}-000000": ["question"]}
+        meta = SimpleNamespace(id=f"d{given[15][0]}-000000", split="train", user_voice="v2", frames=10, rights_id="")
+        meta.gen, meta.events = {"user_side": "[]"}, [{"type": "user_aizuchi"}] * (given[17] is not None)
+        return [{"meta": meta}], {}, [], {meta.id: ["question"]}
 
     for name, value in (("ROOT", str(root)), ("RECORDS", str(records)), ("part", part)):
         monkeypatch.setattr(user_side.builds, name, value)
@@ -280,6 +284,7 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     assert made["gen"]["audio"] == "M7-A3/old"  # the folder that holds the replies, not the new run's
     found = json.loads((records / "new-3b" / "records.json").read_text(encoding="utf-8"))
     assert (found["said"], found["kinds"]) == (given[0], {"d3b-000000": ["question"]}) and made["bank"] is None
+    assert (found["asides"], found["owners"]) == (0, [0, 1])  # no backchannels.json: no voice has clips, said so
     # The second composition, for 4a and 4b: a set of its own, with the backchannels of the voices' own clips.
     bank = {"v2": [["うん", "clips/bc/000000.wav"]]}
     (root / "fetch" / "backchannels.json").write_text(json.dumps(bank), encoding="utf-8")
@@ -289,7 +294,7 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     assert (made["stage"], made["bank"], made["draw"]) == (["4a", "4b"], bank, 1)
     found = json.loads((records / "new-4a" / "records.json").read_text(encoding="utf-8"))
     assert found["kinds"] == {"d4a-000000": ["question"]} and found["said"] == {"clips": "fetch", "first": 0}
-    assert found["draw"] == 1
+    assert found["draw"] == 1 and (found["asides"], found["owners"]) == (1, [1, 1])
 
 
 def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and_no_clip_a_b4_build_holds(

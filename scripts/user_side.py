@@ -352,8 +352,9 @@ def real_job(
     replies are composed again (`real --again`), the dialogues alone, from the replies in that task's folder,
     without the speakers that the set `<again>-3b` keeps out of training (`builds.kept_out`). The dialogues are
     the set `<run>-<first of stage>` of the stages `stage`; for stage 4a or 4b with the backchannels that
-    `backchannels.json` of the run of the clips gives the voices, if it has one (`builds.own`). `draw` numbers the
-    composition (`saplex.cloud.records.record`)."""
+    `backchannels.json` of the run of the clips gives the voices, if it has one (`builds.own`); a set's
+    `records.json` has `asides`, its records with a backchannel of the user, and `owners`, its voices with clips of
+    their own and all its voices. `draw` numbers the composition (`saplex.cloud.records.record`)."""
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / f"attempt-real-{attempt}", runs.commit)
@@ -420,6 +421,7 @@ def real_job(
                     "rights": [m.rights_id for m in metas],
                 }
                 numbers |= {"chains": {meta.id: meta.gen["user_side"] for meta in metas}, "kinds": kinds}
+                numbers["asides"] = sum(any(e["type"] == "user_aizuchi" for e in meta.events) for meta in metas)
                 yield from made
 
             shard = folder / "shards" / f"{at // builds.PART:06d}.tar"
@@ -428,10 +430,12 @@ def real_job(
         if not done:  # no group: no set
             continue
         merged = {key: [item for one in done for item in one[key]] for key in ("kept", "frames", "manifest")}
-        merged |= {key: sum(one[key] for one in done) for key in ("groups", "back")}
+        merged |= {key: sum(one[key] for one in done) for key in ("groups", "back", "asides")}
         merged |= {key: {k: v for one in done for k, v in one[key].items()} for key in ("dropped", "chains", "kinds")}
         merged |= {"rights": sorted({r for one in done for r in one["rights"]}), "said": said, "draw": draw}
         merged["bytes"] = sum(shard.stat().st_size for shard in (folder / "shards").glob("*.tar"))
+        mine = {voice for _, _, voice in merged["manifest"]}  # the voices with backchannels of their own
+        merged["owners"] = [sum(bool((bank or {}).get(voice)) for voice in mine), len(mine)]
         (folder / "records.json").write_text(json.dumps(merged), encoding="utf-8")
         data.commit()
         results[f"{run_id}{suffix}"] = merged
@@ -1291,6 +1295,9 @@ def real(
         hours = encode.SAMPLES * sum(one["frames"]) / encode.RATE / 3600
         print(f"{name}: {len(one['frames'])} records of {one['groups']} ({one['back']} read back), {hours:.2f} h")
         print(f"  dropped {one['dropped']}, rights {one['rights']}, {one['bytes'] / 1e6:.0f} MB")
+        owners, records = one["owners"], len(one["frames"])
+        print(f"  user backchannels: {owners[0]} of {owners[1]} voices have clips of their own, ", end="")
+        print(f"{one['asides']} of {records} records have one ({one['asides'] / max(1, records):.0%})")
 
 
 def trained(store, folder) -> tuple[int, float]:

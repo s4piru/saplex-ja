@@ -479,7 +479,9 @@ of its script>` and lists the stages that train on it (`--stage`). It is compose
 (1,000,000 more for each variant) plus `--draw` x `saplex.cloud.records.OFFSET` (10,000,000), so that another
 composition of the same clips has fresh draws: `--draw 0` for the first composition of 3b, 1 for that of 4a and
 4b, 2 for a second one of 3b (`gen.draw` of the records and `draw` of `records.json`, which names the text run in
-`text`). A stage lists no two compositions of one dialogue with the same `draw`.
+`text`). A stage lists no two compositions of one dialogue with the same `draw`. A composition never goes into a
+folder of this task that holds a `records.json` (`--into` names a new one); only a run of the task that ended early
+writes its own folder again.
 
 | Set | Scripts | Records |
 |---|---|---|
@@ -537,8 +539,10 @@ every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<r
 the first clip) and `kinds` (by record, the kind of each user turn: `saplex.datagen.user_side.kind`, the first of
 trailing, correction (begins with いや、, いえ、, いいえ or 違, or says 、違, 違います, じゃなくて or ではなく; not the
 filler いやー), request (says ください, a te- or de-form with ほしい, くれ or もらえ, お願い, ませんか or ましょう, not followed
-by た or て: 手伝ってくれた is no request), question, chit-chat that fits); with `--draw` above 0 the speed rates and
-the chain of the user's channel draw afresh too. A user's turn that ends on a word that
+by た or て: 手伝ってくれた is no request), question (a ？, or ends on か behind kana but や or っ, かな, でしょう, an
+interrogative word with a plain form, or の; not on そっか, そうか or そうですか), chit-chat that fits); `asides`, its
+records with a backchannel of the user, and `owners`, its voices with backchannels of their own and all its voices
+(`real` prints both); with `--draw` above 0 the speed rates and the chain of the user's channel draw afresh too. A user's turn that ends on a word that
 continues the sentence (`saplex.datagen.user_side.trailing`: its last spoken morpheme is one of the particles
 `JOINS` and a particle or an auxiliary to UniDic, and no ？ or ！ follows it) has the response delay of a trailing
 turn, the others that of a clear one (the owner, 2026-12-10). Every record is `train`, has the

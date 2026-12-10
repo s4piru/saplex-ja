@@ -486,11 +486,21 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     bank = {"a": [], "u": {"u000": [["うん", "M1-04/run/bc/u000/ub01.wav"]]}}
     assert fourth.asked[1][10:] == (["4a", "4b"], bank, 1, [0.3, 0.8], "", "run", 1)
     fourth.asked.clear()  # a second composition of the same clips beside the first
+    folders = {"M1-08/run1"}  # the folders that hold a records.json
+    monkeypatch.setattr(script, "written", lambda folder: folder in folders)
     script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into="run1-wide")
     assert fourth.asked[1][0] == "run1" and fourth.asked[1][-3] == "run1-wide"
+    folders.add("M1-08/run1-wide")  # never over a composition that is there, of any draw
+    with pytest.raises(SystemExit, match="M1-08/run1-wide holds a composition already"):
+        script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into="run1-wide", draw=2)
+    fourth.asked.clear()  # but a run of this task that goes on writes its own folder again
+    script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3")
+    assert fourth.asked[1][0] == "run1" and fourth.asked[1][-3] == ""
     monkeypatch.setattr(script, "SOURCE", "M4-01")  # the runs of another task: no clip of it is made again here
     with pytest.raises(SystemExit, match="name the runs of all tries of the command of M4-01"):
-        script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2")
+        script.records.info.raw_f(scripts=str(tmp_path), resume="run2")
+    with pytest.raises(SystemExit, match="M1-08/run1 holds a composition already"):  # its first run's name
+        script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", draw=1)
 
 
 def test_the_runs_that_resume_names_are_read_in_the_folder_of_their_task(monkeypatch):

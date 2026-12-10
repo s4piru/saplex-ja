@@ -341,19 +341,33 @@ DENIES = ("、違", "違います", "じゃなくて", "ではなく")  # what a
 # what a request says (patterns): ください, a te- or de-form with ほしい, くれ or もらえ, お願い, ませんか, ましょう
 ASKS = ("ください", "下さい", "[てで]ほしい", "[てで]くれ", "[てで]もらえ", "お願い", "ませんか", "ましょう")
 DONE = "たて"  # after one of ASKS: a past or a connective form, not a request (手伝ってくれた, 来てくれて)
+ACKS = ("そっか", "そうか", "そうですか")  # acknowledgements that end a turn: not questions
+WHO = "何|なに|なんで|なぜ|どう|どこ|どっち|どれ|どの|どんな|いつ|誰|だれ|いくら|いくつ"  # interrogative words
+# what ends a question (patterns): a final か behind kana but や or っ (not 静か, 穏やか, そっか), with な or ね behind
+# it; でしょう; an interrogative word (not 何でも, いつも, 誰か, どうしても, どうぞ) with a plain ending; a final の
+ENDS = (
+    "(?<=[ぁ-ん])(?<![やっ])か[なね]?$",
+    "でしょう$",
+    f"({WHO})(?!でも|も|か|しても|ぞ).*[うくすつぬむぶぐるいただ]$",
+    "の$",
+)
 
 
 def kind(text) -> str:
     """The kind of the user turn `text` for the reports, the first that fits: "trailing" (`trailing`),
     "correction" (it begins with one of CORRECTS or says one of DENIES), "request" (it says one of ASKS, and no
-    character of DONE follows it), "question" (a ？, or a final か or の), else "chit-chat"."""
+    character of DONE follows it), "question" (a ？, or an end of ENDS; not an end of ACKS), else "chit-chat"."""
     if trailing(text):
         return "trailing"
     if text.startswith(CORRECTS) or any(word in text for word in DENIES):
         return "correction"
     if re.search(f"({'|'.join(ASKS)})(?![{DONE}])", text):
         return "request"
-    return "question" if "？" in text or "?" in text or text.rstrip("。.！!… ").endswith(("か", "の")) else "chit-chat"
+    bare = text.rstrip("。.！!？?… ")
+    if bare.endswith(ACKS):
+        return "chit-chat"
+    asked = "？" in text or "?" in text or any(re.search(end, bare) for end in ENDS)
+    return "question" if asked else "chit-chat"
 
 
 def place(word) -> str:
