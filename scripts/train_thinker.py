@@ -460,13 +460,15 @@ def recalled(out, call) -> None:
     """ValueError unless `call`, the arguments of the job that the run in `out` and its kept dev measures depend
     on, are those of the first start of the run, which keeps them as `call.json`: the key of a checkpoint
     (`loop.train`) has the questions, the shares and the streams alone, and it is read after the measures of a
-    start (`run`); a kept dev measure (`watched`) has no key."""
+    start (`run`); a kept dev measure (`watched`) has no key. A run with a checkpoint and no `call.json` was
+    started as a plain run, which keeps none: it is not taken up with a `call` either."""
     file = Path(out, "call.json")
-    if not file.exists():
+    if not (file.exists() or Path(out, "checkpoint.pt").exists()):
         Path(out).mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(call), encoding="utf-8")
         runs.commit()
-    if (first := json.loads(file.read_text(encoding="utf-8"))) != call:
+    first = json.loads(file.read_text(encoding="utf-8")) if file.exists() else "a plain run"
+    if first != call:
         raise ValueError(f"the run in {out} was started as {first}, not as {call}")
 
 
@@ -996,14 +998,13 @@ def gapped(record, settings) -> dict:
 
 
 def frames_of(stage, one, settings) -> int:
-    """The frames of the example of stage `stage` of the record `one`: its frames; in stage 2, whose example ends
-    at the SS of the turn, the frame of that SS; with `gaps` in `settings`, its frames with its long gaps
-    (`gapped`), at most the `frames` at which the stage cuts."""
+    """The frames of the example of stage `stage` of the record `one`: in stage 2, whose example ends at the SS
+    of the turn, the frame of that SS; else its frames, with `gaps` in `settings` those with its long gaps
+    (`gapped`), at most the `frames` at which the stage cuts, if it cuts."""
     if stage == "2":
         return list(one["label"]).index(SPEC.ss, list(one["fed"]).index(SPEC.se))
-    if settings.get("gaps"):
-        return min(len(gapped(one, settings)["fed"]), settings["frames"])
-    return one["meta"].frames
+    frames = len(gapped(one, settings)["fed"]) if settings.get("gaps") else one["meta"].frames
+    return min(frames, settings.get("frames", frames))
 
 
 def longest(stage, records, cut=0, settings=None) -> list:
@@ -1528,7 +1529,9 @@ def train_job(
     if dev:
         call = {"start": start, "data": where, "dev": dev, "against": against, "heard": heard}
         recalled(out, call | {"details": settings.get("details")})
-    elif settings.get("v2"):  # a run of plan v2 is taken up with the arguments and the settings of its first start
+    elif settings.get("v2") or (out / "call.json").exists():
+        # A run of plan v2 is taken up with the arguments and the settings of its first start, and a run that kept
+        # these is not taken up as a plain one: the key of its checkpoint may be the same (3a, 4a).
         recalled(out, {"start": start, "data": where, "heard": heard, "settings": settings})
     plain = stage in ("1a", "1b")  # their data are folders: windows, or the utterances of `teach`
     records = [] if plain else (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "train")

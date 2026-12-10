@@ -8,16 +8,15 @@ A tranche opens only after the human approves the previous gate review.
 
 ## Plan v2 (milestone M7)
 
-The owner's plan v2 (`docs/plans/plan-v2.md`) has its own budget of $800 of GPU, whatever the month. It does not
-count against the monthly cap of $840, which still holds for work outside the plan (December 2026 outside the plan:
-$671.45). Its jobs carry the tag of a task `M7-*`, and this line is the sum of the bill over those tags
-(`modal billing report --tag-names task`), updated with every row of an M7 task below.
+One cap since 2026-12-10 (the owner): $2,000 for the month's total in the Modal workspace, plan v2 and all other work
+together; the plan's own $800 and the monthly $840 are lifted. Plan v2's jobs carry the tag of a task `M7-*`, and its
+line is the sum of the bill over those tags (`modal billing report --tag-names task`).
 
-**Plan v2: spent so far $287.85 of $800, left $512.15** (read 2026-12-10 00:14 UTC; by tag: M7-A1 4.83, M7-A2 63.97,
-M7-A3 19.27, M7-A4 1.14, M7-A5 4.77, M7-A6 5.61, M7-A7 0.77, M7-A9 0.15, M7-B1 14.28, M7-B2 49.94, M7-B4 69.49,
-M7-B5 13.65, M7-B6 2.37, M7-B7 0.11, M7-B8 3.40, M7-B9 0.32, M7-B10 7.00, M7-B11 5.58, M7-C1 5.98, M7-D1 13.86,
-M7-D2 1.35; tasks still running are billed further). The four baseline runs of M7-A2 cost
-$60.8; the J-CHAT build of M7-B1 $14.3.
+**December 2026: $1,053.20 of $2,000, left $946.80; plan v2 $381.75, outside the plan $671.45** (read 2026-12-10 04:56
+UTC; by tag: M7-A1 4.83, M7-A2 63.97, M7-A3 28.64, M7-A4 1.14, M7-A5 4.77, M7-A6 5.61, M7-A7 0.77, M7-A9 0.15, M7-B1
+14.28, M7-B2 49.94, M7-B4 73.36, M7-B5 13.65, M7-B6 2.37, M7-B7 0.11, M7-B8 3.40, M7-B9 0.32, M7-B10 7.00, M7-B11
+5.58, M7-C1 54.78, M7-C7 0.22, M7-D1 13.86, M7-D2 20.58, M7-D3 6.80, M7-D4 5.61; tasks still running are billed
+further). The four baseline runs of M7-A2 cost $60.8; the J-CHAT build of M7-B1 $14.3.
 
 ## Rows by task
 
