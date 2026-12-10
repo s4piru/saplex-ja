@@ -137,7 +137,7 @@ def test_the_update_of_the_head_lora_is_eq_9_with_the_kl_over_every_id_at_those_
         thinker_data.batch([one | {"kl": duplex_data.calm(one)} for one in part], PAD)
         for part in (examples[:2], examples[2:])
     ]
-    update = thinker_train.two_channels(start, W, 0.7, PAD, duplex_loss.inputs, whole=True)
+    update = thinker_train.two_channels(start, W, 0.7, PAD, duplex_loss.inputs, whole=[])
     value = update(tiny, window)
     ce = weights = kl = count = 0
     for batch in window:
@@ -155,6 +155,15 @@ def test_the_update_of_the_head_lora_is_eq_9_with_the_kl_over_every_id_at_those_
         count += int(calm.sum())
     assert count == 3 + 3 + 6 and kl > 0
     assert value == pytest.approx(ce / weights + 0.7 * kl / count, rel=1e-4)
+    # The parts of the two micro-batches, for the log: the targets by kind, a word piece behind a delegation apart.
+    first, second = update.parts
+    assert first["targets"][6] == 4 and first["targets"][2] == 0 and first["targets"][duplex_loss.READ] == 14
+    assert second["targets"] == [0, 2, 2, 0, 1, 1, 0, 0] and (first["calm"], second["calm"]) == (6, 6)
+    rated = [*W, W[2]]  # a word piece that is read weighs what any word piece does
+    assert sum(w * (a + b) for w, a, b in zip(rated, first["nll"], second["nll"], strict=True)) == pytest.approx(
+        ce, rel=1e-4
+    )
+    assert first["kl"] + second["kl"] == pytest.approx(kl, rel=1e-4)
     held = dict(tiny.named_parameters())
     assert all((held[name].grad is not None) == (name in named) for name in held)  # nothing but the LoRA trains
     # Without a position of the KL in the window the update is the cross-entropy alone.
@@ -183,6 +192,11 @@ def test_the_script_trains_the_head_lora_alone_from_its_pack_and_learns_to_deleg
     assert before["delegate"] == {"count": 16, "exact": 0, "false": 0}
     result = script.run(tmp_path, tiny, "head", settings, (lines, made, update), 12, 0, time.time() + 600, lambda: None)
     assert result["reached"] == 60 and result["delegate"]["count"] == 16
+    parts = [json.loads(line) for line in (tmp_path / "parts.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(parts) == 60 and set(parts[0]) == {"loss", "kl", "pad", "piece", "pause", "ss", "se", "delegate", "read"}
+    assert parts[0]["kl"][0] == pytest.approx(0.0, abs=1e-5) and parts[-1]["kl"][0] > 0  # it starts as its pack
+    assert parts[-1]["delegate"][0] < 0.5 * parts[0]["delegate"][0] and parts[-1]["read"][0] < parts[0]["read"][0]
+    assert all(one["delegate"][1] + one["read"][1] + one["piece"][1] > 0 for one in parts)
     assert result["delegate"]["exact"] >= 12 and result["piece"]["exact"] > before["piece"]["exact"] + 30
     now = thinker.trainable_state(tiny)
     lora = [key for key in now if key.startswith("lora.")]

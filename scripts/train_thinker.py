@@ -127,6 +127,8 @@ STREAMS = {"tone-20": (20, False), "tone-120": (120, False), "talk-20": (20, Tru
 SAME = "Do these two replies to one question say the same thing? Answer yes or no.\nFirst: {}\nSecond: {}"
 CORES, GIB = 8, 96  # the 59 GiB of the thinker's weights pass through the memory of the host
 DIALOGUES = ("3b", "4a", "4b", "head")  # the stages that train on whole dialogues in two channels
+# The kinds of a target in `parts.jsonl` of the stage `head`: the classes of `cls`, and `duplex_loss.READ`.
+PARTS = {1: "pad", 2: "piece", 3: "pause", 4: "ss", 5: "se", 6: "delegate", 7: "read"}
 WHOLE = {"frames": 10**9, "weights": None, "beta": None}  # of stage 3b where nothing is trained: no dialogue is cut
 BATCH = 16  # windows in one call of the codec, and clips in one batch of `hear`
 TEACH = 48  # the longest answer, in tokens, that the teacher of `teach` writes to an utterance
@@ -563,7 +565,8 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
             return example | ({"kl": duplex_data.calm(example)} if stage == "head" else {"reference": example})
 
         weights, beta, read = settings["weights"], settings["beta"], duplex_loss.inputs
-        return lines, cut, thinker_train.two_channels(state, weights, beta, japanese.PAD, read, stage == "head")
+        parts = [] if stage == "head" else None
+        return lines, cut, thinker_train.two_channels(state, weights, beta, japanese.PAD, read, parts)
     raise ValueError(f"this script has no examples for stage {stage}")
 
 
@@ -609,16 +612,42 @@ def spared(update, out, split=True):
     return tried
 
 
+def parted(update, out):
+    """The update `update` of the head LoRA (`thinker_train.two_channels`) with a line of `out`/parts.jsonl for
+    every update made: its `loss`, and by PARTS the mean cross-entropy (without weights) of the targets of that
+    kind in its window and their number: `piece` a word piece where the pack is the reference, `read` one behind
+    a delegation (a filler or a reading); and `kl`, the mean KL and the number of its positions."""
+
+    def tried(model, window):
+        del update.parts[:]  # a window that the memory failed is counted from its second try alone
+        value = update(model, window)
+        if value is not None:
+            kl, calm = (sum(one[name] for one in update.parts) for name in ("kl", "calm"))
+            nll, targets = (
+                [sum(one[name][kind] for one in update.parts) for kind in range(max(PARTS) + 1)]
+                for name in ("nll", "targets")
+            )
+            line = {"loss": value, "kl": [kl / calm if calm else None, calm]}
+            line |= {name: [nll[k] / targets[k] if targets[k] else None, targets[k]] for k, name in PARTS.items()}
+            with (Path(out) / "parts.jsonl").open("a", encoding="utf-8") as noted:
+                noted.write(json.dumps(line) + "\n")
+        return value
+
+    return tried
+
+
 def run(out, model, stage, settings, made, overfit, seed, deadline, commit) -> dict:
     """Train `model` in stage `stage` on the examples `made` (see `staged`), the first `overfit` of them if that
     is not 0, in the folder `out`; `commit` is called at every checkpoint, and with `every` in `settings` the trained
-    parts are also saved as `model-<step>.pt` (six digits) in `out`, so that each can be evaluated. Returns the
+    parts are also saved as `model-<step>.pt` (six digits) in `out`, so that each can be evaluated. The stage
+    `head` writes the parts of the loss of every update (`parted`). Returns the
     step that was reached, the number of examples, the last line of the log, the lines of `spared` (the updates
     that the memory of the GPU failed, or more) and, for an overfit of the stages from 2 on, the numbers of `timed`."""
     from saplex.model.thinker import save_trainable
     from saplex.train import thinker_train
 
     lines, example, update = made
+    update = parted(update, out) if stage == "head" else update
 
     def snapshot(step):
         if settings.get("every"):
