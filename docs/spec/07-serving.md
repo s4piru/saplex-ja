@@ -495,7 +495,10 @@ check, and not before the visitor presses start (see "Bot check" below).
   `limits` of admission with the defaults of the server (`tests/serve/test_admission.py` holds them equal), takes
   those of the answer to its POST, and writes them where `data-fill` names one: the cap of a session in the
   notice, as minutes if it is a whole number of them and else as seconds, the silence in the notice and in the
-  text of `silence`, the sessions of a visitor a day in the text of `quota`.
+  text of `silence`, the sessions of a visitor a day in the text of `quota`. The notice is read before any request
+  and so always says the numbers of `app.js`: a deployment for visitors that sets `SAPLEX_SESSION_S`,
+  `SAPLEX_SILENCE_S` or `SAPLEX_VISITOR_SESSIONS` changes `limits` of `app.js` with it, and
+  `scripts/smoke_deploy.py refused` fails while the limits of the answer are not those of `app.js`.
 - **The day's turn.** The texts of `budget` and `quota` say when the visitor may come again: the next 00:00 UTC,
   at which the day of the ledger turns over, written by the browser in the time and the time zone of the visitor
   (`Intl.DateTimeFormat` of `ja-JP`: month, day, hour, minute, short name of the zone). A month's cap that is
@@ -503,7 +506,8 @@ check, and not before the visitor presses start (see "Bot check" below).
 - **The owner's contact.** One line below the states asks a visitor who is turned away to write to the owner, with
   a `mailto:` link: on `closed` for every reason, on `ended` for every reason but `end`, `cancelled`, `deadline`
   and `silence` (a fault: of the engine, the connection, the audio, the protocol, and any reason added later), and
-  with the message of the microphone check for a browser in which the page does not work. Not on `available`
+  with the message of the microphone check for a browser in which the page does not work and for a check that
+  failed otherwise (a worklet that does not load, an audio device that does not open). Not on `available`
   otherwise, not during a wait or a conversation, and not for a microphone that is refused or missing. No file of
   the site holds the address: `app.js` has it in three parts (`CONTACT`), joins them when the line shows and takes
   the address out of the page when it hides. No phone number is on the page.

@@ -37,7 +37,7 @@ Code only: nothing was served or deployed, no GPU. Decision: `docs/decisions/011
 | 最長 1 分, 20 秒間 (the notice, and the reason `silence`) | kept; the numbers are the server's limits (N 分 for whole minutes, else N 秒) |
 | 本日の公開は終了しました。また後日お試しください。 → 本日の利用枠がなくなりました。次は〇〇（あなたの時間）から使えます。 | replaced (`budget`); 〇〇 is the next 00:00 UTC in the visitor's time and zone, as 12月11日 9:00 JST |
 | 本日ご利用いただける回数の上限に達しました。また後日お試しください。 → 本日ご利用いただける回数（2 回）を使い切りました。次は〇〇（あなたの時間）から使えます。 | replaced (`quota`); the 2 is the server's limit |
-| もっと試したい方は the contact address までメールでご連絡ください。 (the address a mailto link) | added: every reason of `closed`, the unsupported browser, `ended` by a fault (any reason but `end`, `cancelled`, `deadline`, `silence`) |
+| もっと試したい方は the contact address までメールでご連絡ください。 (the address a mailto link) | added: every reason of `closed`, the unsupported browser, a microphone check that failed (worklets, audio device), `ended` by a fault (any reason but `end`, `cancelled`, `deadline`, `silence`) |
 
 ## Waits for the owner
 

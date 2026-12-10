@@ -136,7 +136,11 @@ async function visit(t, answers, microphone, app = SITE, search = "", texts = {}
     sampleRate = 24000;
     baseLatency = 0.005; // seconds, as a browser reports them
     outputLatency = 0.024;
-    audioWorklet = { addModule: async () => {} };
+    audioWorklet = {
+      addModule: async () => {
+        if (world.noWorklets) throw new DOMException("the module did not load", "AbortError");
+      },
+    };
     constructor(options) {
       world.contexts.push(options);
       if (options && world.deviceRateOnly) throw new DOMException("no such rate", "NotSupportedError");
@@ -913,17 +917,28 @@ test("a visitor whom the bot check does not pass is shown the owner's contact", 
   assert.deepEqual([shown(world), contact(world)], [["closed", "bot"], CONTACT]);
 });
 
-test("a browser in which the page does not work is shown the owner's contact; no other failed check is", async (t) => {
+test("a check that the browser or its audio fails shows the owner's contact; a refused or missing microphone does not", async (t) => {
   let name = "TypeError";
   const world = await visit(t, [], async () => {
     throw Object.assign(new Error("no microphone"), { name });
   });
   await world.$("check").onclick();
   assert.deepEqual([told(world), contact(world)], [["unsupported"], CONTACT]);
-  for (name of ["NotAllowedError", "NotFoundError", "NotReadableError"]) {
+  for (name of ["NotAllowedError", "NotFoundError"]) {
     await world.$("check").onclick(); // the visitor tries again: the contact goes, and so does the address
     assert.deepEqual([told(world).length, contact(world)], [1, NO_CONTACT], name);
   }
+  name = "NotReadableError";
+  await world.$("check").onclick();
+  assert.deepEqual([told(world), contact(world)], [["failed"], CONTACT]);
+});
+
+test("a visitor whose browser does not load the worklets is shown the owner's contact", async (t) => {
+  const world = await visit(t, []);
+  world.noWorklets = true;
+  await world.$("check").onclick();
+  assert.deepEqual([told(world), contact(world), shown(world)], [["failed"], CONTACT, ["available"]]);
+  assert.equal(world.$("consent").disabled, true); // the visitor cannot start
 });
 
 // The reasons of the relay's `closed` (spec 07) and one that it does not have yet.

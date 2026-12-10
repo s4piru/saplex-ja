@@ -597,23 +597,33 @@ def test_visit_fails_a_session_that_loses_more_of_the_agents_audio_than_it_may(m
 
 def test_refused_asks_for_a_session_and_sees_that_the_refusal_starts_no_container(monkeypatch, clock, capsys):
     asked, listed = [], [{"ta-1"}, {"ta-1"}, {"ta-1", "ta-2"}, {"ta-1", "ta-2", "ta-3"}]
+    limits = {"session_s": 60.0, "silence_s": 20.0, "visitor_sessions": 2}  # as a gateway with the defaults answers
 
     def ask(method, url, headers, body=None):
         asked.append((method, url, headers.get("Origin"), sorted(body or ())))
-        return (403, {"reason": "budget", "limits": {"visitor_sessions": 2}}) if method == "POST" else (200, None)
+        return (403, {"reason": "budget", "limits": dict(limits)}) if method == "POST" else (200, None)
 
     monkeypatch.setattr(smoke_deploy, "ask", ask)
     monkeypatch.setattr(smoke_deploy, "containers", lambda: listed.pop(0))
-    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "budget") == [True, True, True]
+    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "budget") == [True, True, True, True]
     # The gateway is asked first, so that it runs when the containers are counted.
     assert asked == [("GET", GATEWAY, None, []), ("POST", GATEWAY + "/api/session", ORIGIN, ["bot", "key"])]
-    # A worker that still runs beside the gateway, another reason, and a container that the request started.
-    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "quota") == [False, False, False]
-    assert lines(capsys)[-3:] == [
+    # A worker that still runs beside the gateway, another reason, a deployment with SAPLEX_SESSION_S=90, whose
+    # sessions the notice of the page would still call 1 分, and a container that the request started.
+    limits["session_s"] = 90.0
+    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "quota") == [False, False, False, False]
+    served = "{'session_s': 90.0, 'silence_s': 20.0, 'visitor_sessions': 2}"
+    assert lines(capsys)[-4:] == [
         "FAIL  2 container(s) of saplex-demo run before the request (1: the gateway alone)",
-        "FAIL  POST /api/session is answered with 403 {'reason': 'budget', 'limits': {'visitor_sessions': 2}}",
+        f"FAIL  POST /api/session is answered with 403 {{'reason': 'budget', 'limits': {served}}}",
+        f"FAIL  the limits in force are {served} (the page's, `limits` of app.js: "
+        "{'session_s': 60, 'silence_s': 20, 'visitor_sessions': 2})",
         "FAIL  1 container(s) of saplex-demo started in the 20 s after the refusal",
     ]
+    # An answer without limits (a gateway older than the page) fails the check too.
+    monkeypatch.setattr(smoke_deploy, "ask", lambda *args: (403, {"reason": "budget"}))
+    monkeypatch.setattr(smoke_deploy, "containers", lambda: {"ta-1"})
+    assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "budget") == [True, True, False, True]
 
 
 def test_main_passes_the_arguments_on_and_its_status_says_whether_every_check_passed(monkeypatch):

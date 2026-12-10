@@ -30,7 +30,8 @@ const HEAD_ON = false;
 // is empty the page shows no link.
 const BLOG = "";
 // The limits that the texts of the page name: the defaults of the server (tests/serve/test_admission.py holds them
-// equal), until the answer to a POST names those in force.
+// equal), until the answer to a POST names those in force. The notice before the start always says these: a
+// deployment with other limits changes them here too (scripts/smoke_deploy.py `refused` compares the two).
 const limits = { session_s: 60, silence_s: 20, visitor_sessions: 2 };
 // The owner's contact, in parts: the address is whole only in the page, while a screen that turns the visitor away
 // shows (`contact`), and in no file of the site.
@@ -139,7 +140,7 @@ function show(next, reason) {
 /** Show the paragraph of the microphone check that `outcome` names, and no other. */
 function tell(outcome) {
   for (const p of document.querySelectorAll("[data-mic]")) p.hidden = p.dataset.mic !== outcome;
-  if (!over()) contact(outcome === "unsupported"); // the page does not work in this browser
+  if (!over()) contact(["unsupported", "failed"].includes(outcome)); // what the visitor cannot put right
 }
 
 /** Open the microphone and the two worklets. Nothing is sent: the packets only move the level meter. */
