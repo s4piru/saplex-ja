@@ -204,3 +204,9 @@ def test_a_synthetic_turn_is_paused_behind_the_word_that_goes_on_with_the_longes
     words = [("雨", 0.0, 0.3), ("が", 0.3, 0.5), ("降っ", 0.7, 1.0), ("て", 1.0, 1.1), ("寒い", 1.4, 1.8)]
     assert user_side.boundary(words) == 3  # behind て (0.3 s), not behind が (0.2 s)
     assert user_side.boundary([("雨", 0.0, 0.3), ("です", 0.8, 1.0), ("ね", 1.0, 1.2)]) is None
+
+
+def test_the_records_left_out_of_training_are_the_dialogues_of_the_held_common_voice_speaker():
+    folder = "/data/user-side/records/20261210T005137Z-3b"
+    assert user_side.left_out(folder) == {f"d3b-{n:06d}" for n in range(73, 77)}
+    assert user_side.left_out("/data/user-side/records/20261210T005141Z-3b") == set()

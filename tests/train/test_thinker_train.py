@@ -17,6 +17,7 @@ torch = pytest.importorskip("torch")
 sys.path[:0] = [str(Path(__file__).parents[1] / folder) for folder in ("model", "cloud")]
 import test_thinker  # noqa: E402
 
+from saplex.datagen import user_side  # noqa: E402
 from saplex.model import lora, thinker  # noqa: E402
 from saplex.stream import IGNORE, Spec  # noqa: E402
 from saplex.train import loop, thinker_data, thinker_loss, thinker_train  # noqa: E402
@@ -299,7 +300,9 @@ def test_the_loaders_fail_when_a_record_of_train_has_a_held_out_voice(script, tm
     monkeypatch.setattr(
         script,
         "read_shard",
-        lambda shard: [{"meta": SimpleNamespace(split=split, user_voice=voice), "fed": fed} for split, voice in who],
+        lambda shard: [
+            {"meta": SimpleNamespace(id="d", split=split, user_voice=voice), "fed": fed} for split, voice in who
+        ],
     )
     assert [one["meta"].user_voice for one in script.single_turns(["M/run"], "dev")] == ["u183"]
     assert [one["meta"].user_voice for one in script.dialogues(["M/run"], "train")] == ["u000"]
@@ -308,6 +311,24 @@ def test_the_loaders_fail_when_a_record_of_train_has_a_held_out_voice(script, tm
     for load in (script.dialogues, script.single_turns):
         with pytest.raises(ValueError, match="held-out voices in training data: u190"):
             load(["M/run"], "train")
+
+
+def test_the_loaders_leave_out_the_records_that_the_file_beside_the_manifests_names(script, tmp_path, monkeypatch):
+    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(tmp_path))
+    for run in ("M/run", "M/other"):
+        (tmp_path / run / "shards").mkdir(parents=True)
+        (tmp_path / run / "shards/000000.tar").touch()
+    fed = np.array([SPEC.pad, SPEC.se, SPEC.pad])
+    records = [
+        {"meta": SimpleNamespace(id=f"d3b-{n:06d}", split="train", user_voice="u000"), "fed": fed} for n in range(4)
+    ]
+    monkeypatch.setattr(script, "read_shard", lambda shard: records)
+    left = tmp_path / "left_out.json"
+    left.write_text(json.dumps({"M/run": {"records": ["d3b-000001", "d3b-000003"], "why": "a held recording"}}))
+    monkeypatch.setattr(script, "left_out", lambda folder: user_side.left_out(folder, left))
+    read = [one["meta"].id for one in script.dialogues(["M/run", "M/other"], "train")]
+    assert read == ["d3b-000000", "d3b-000002", *(f"d3b-{n:06d}" for n in range(4))]
+    assert len(script.single_turns(["M/run"], "train")) == 2
 
 
 def test_the_script_trains_stage_2_on_single_turns_and_reports_the_pauses_of_an_overfit(script, tmp_path, monkeypatch):

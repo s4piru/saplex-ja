@@ -129,7 +129,7 @@ from saplex.cloud import commonvoice, japanese, jchat, read_windows, reazon, vol
 from saplex.cloud.ear import MARGIN, clip, gap, pairs
 from saplex.datagen import encode, fresh, heldout
 from saplex.datagen.shards import read_shard
-from saplex.datagen.user_side import label, refuse, stage_data
+from saplex.datagen.user_side import LEFT_OUT, label, left_out, refuse, stage_data
 from saplex.eval import sets as eval_sets
 from saplex.serve.engines.script import DELEGATE
 from saplex.stream import IGNORE, Spec
@@ -188,6 +188,7 @@ image = (
     .add_local_file(HELD, "/configs/eval/heldout.json")
     .add_local_file(V2, "/configs/eval/facts_v2.json")
     .add_local_file(PROBE, "/configs/eval/facts.json")
+    .add_local_file(LEFT_OUT, "/configs/data/left_out.json")
 )
 codec = (
     base.uv_pip_install("torch==2.8.0", "moshi==0.2.13", "soundfile==0.14.0", "soxr==1.2.0")
@@ -520,10 +521,16 @@ def window_folders(named) -> list[Path]:
 
 
 def dialogues(folders, split) -> list:
-    """The records of the split `split` in the shards of `folders` on the volume of the runs. Records of `train`
-    in a held-out voice raise (`saplex.datagen.heldout`)."""
-    shards = [shard for folder in folders for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar"))]
-    found = [one for shard in shards for one in read_shard(shard) if one["meta"].split == split]
+    """The records of the split `split` in the shards of `folders` on the volume of the runs, but those that
+    `configs/data/left_out.json` leaves out. Records of `train` in a held-out voice raise (`saplex.datagen.heldout`)."""
+    found = [
+        one
+        for folder in folders
+        for left in [left_out(folder)]
+        for shard in sorted(Path(volume.RUNS_MOUNT, folder, "shards").glob("*.tar"))
+        for one in read_shard(shard)
+        if one["meta"].split == split and one["meta"].id not in left
+    ]
     if split == "train":
         heldout.check(one["meta"].user_voice for one in found)
     return found
