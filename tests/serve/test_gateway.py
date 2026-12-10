@@ -161,6 +161,7 @@ def test_spec_07_names_the_settings_and_the_secrets_that_the_gateway_reads():
         "SAPLEX_ENGINE",
         "SAPLEX_GATEWAY_REGION",
         "SAPLEX_WORKER_REGION",
+        "SAPLEX_SNAPSHOT",
     ]  # read by `cloud_app` alone
     assert named == [*deployment, *gateway.SETTINGS, *gateway.SECRETS]
     assert set(ENV) == {*gateway.SETTINGS, *gateway.SECRETS}
@@ -564,6 +565,20 @@ def test_a_worker_with_a_head_pack_that_does_not_answer_has_not_built_its_head(m
     stack.net.worker = 503  # it has stopped: the next start builds the head again
     status, session = stack.call("GET", path)
     assert (status, session["state"], session["building"]) == (200, "starting", True)
+
+
+@pytest.mark.parametrize(
+    ("engine", "snapshot", "head", "estimate"),
+    [("paper_ja", "1", "", 49), ("paper_ja", "1", "/runs/M7-D3/made-up/model.pt", 49), ("paper_ja", "0", "", 101)]
+    + [("paper_ja", "0", "/runs/M7-D3/made-up/model.pt", 128), ("llm_jp_moshi", "1", "", 101)],
+)
+def test_the_page_expects_a_restore_from_the_memory_snapshot_where_the_worker_has_one(
+    monkeypatch, store, engine, snapshot, head, estimate
+):
+    """`estimate` of `starting`: a restore with the head built (`RESTORE_S`), or else a whole start (`START_S`)."""
+    env = ENV | {"SAPLEX_ENGINE": engine, "SAPLEX_SNAPSHOT": snapshot, "SAPLEX_HEAD": head}
+    status, session = asyncio.run(Stack(monkeypatch, store, env=env).post())
+    assert (status, session["state"], session["estimate"]) == (202, "starting", estimate)
 
 
 @fake_clock

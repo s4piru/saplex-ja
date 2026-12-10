@@ -9,6 +9,7 @@ options of a server when the class is decorated.
 import importlib
 import json
 import logging
+import os
 import sqlite3
 import sys
 import types
@@ -46,7 +47,7 @@ class Image:
 
 def stand_in_for_modal():
     modal = types.ModuleType("modal")
-    modal.servers, modal.functions = {}, {}
+    modal.servers, modal.functions, modal.entered = {}, {}, {}
 
     class App:
         def __init__(self, name):
@@ -68,7 +69,15 @@ def stand_in_for_modal():
 
     modal.App = App
     modal.Image = Image()
-    modal.enter = lambda: lambda method: method
+
+    def enter(snap=False):  # `entered`: whether each method of a server runs before the memory snapshot
+        def note(method):
+            modal.entered[method.__qualname__] = snap
+            return method
+
+        return note
+
+    modal.enter = enter
     modal.Secret = types.SimpleNamespace(from_name=lambda name, required_keys: (name, required_keys))
     mounted = types.SimpleNamespace(with_mount_options=lambda read_only: ("read-only", read_only))
     kept = {volume.NAME: mounted, volume.RUNS: mounted, (recordings.NAME, True): "the volume of the recordings"}
@@ -105,7 +114,8 @@ def deploy(monkeypatch):
     """Import the module as `modal deploy` does in an environment with the settings `env`, and return it."""
 
     def deploy(**env):
-        for name in ("SAPLEX_APP", "SAPLEX_ENGINE", "SAPLEX_GATEWAY_REGION", "SAPLEX_WORKER_REGION", *gateway.SETTINGS):
+        deployment = ("SAPLEX_APP", "SAPLEX_ENGINE", "SAPLEX_GATEWAY_REGION", "SAPLEX_WORKER_REGION", "SAPLEX_SNAPSHOT")
+        for name in (*deployment, *gateway.SETTINGS):
             monkeypatch.delenv(name, raising=False)
         for name, value in env.items():
             monkeypatch.setenv(name, value)
@@ -229,6 +239,7 @@ def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy
     closed = {
         "SAPLEX_APP": "saplex-demo",
         "SAPLEX_ENGINE": "fake",
+        "SAPLEX_SNAPSHOT": "0",  # no memory snapshot, which only the paper engine may have
         "SAPLEX_OPEN": "0",
         "SAPLEX_HOURS": "",
         "SAPLEX_ORIGINS": "",
@@ -244,6 +255,7 @@ def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(dep
     env = {
         "SAPLEX_APP": "saplex-load",
         "SAPLEX_ENGINE": "llm_jp_moshi",
+        "SAPLEX_SNAPSHOT": "1",
         "SAPLEX_OPEN": "1",
         "SAPLEX_HOURS": "19:00-23:00",
         "SAPLEX_ORIGINS": "https://demo.example",
@@ -345,7 +357,11 @@ class Thread:
 def test_the_worker_of_the_paper_engine_is_a_process_of_the_authors_python_that_the_container_waits_for(
     deploy, monkeypatch, capsys
 ):
-    cloud = deploy(SAPLEX_ENGINE="paper_ja")
+    cloud = deploy(SAPLEX_ENGINE="paper_ja")  # without the memory snapshot unless set: the start of before, whole
+    assert "enable_memory_snapshot" not in cloud.modal.servers["Worker"]
+    # One method starts the container: nothing depends on the order in which the provider calls two of them.
+    assert cloud.modal.entered == {"Worker.start": False, "Gateway.start": False}
+    assert not hasattr(cloud.Worker, "listen")
     started, asked, ended, left = [], [], [0, 3], []
 
     class Child:
@@ -398,6 +414,66 @@ def test_the_worker_of_the_paper_engine_is_a_process_of_the_authors_python_that_
 
     monkeypatch.setattr(Child, "poll", lambda self: 1)  # the process has ended: a file of the profile differs, say
     with pytest.raises(RuntimeError, match="the server ended before it listened"):
+        cloud.Worker().start()
+
+
+def test_the_worker_of_the_paper_engine_starts_from_a_gpu_memory_snapshot_taken_with_the_engine_whole(
+    deploy, monkeypatch, capsys
+):
+    for engine in ("fake", "llm_jp_moshi"):  # no other engine has one
+        assert "enable_memory_snapshot" not in deploy(SAPLEX_ENGINE=engine, SAPLEX_SNAPSHOT="1").modal.servers["Worker"]
+    cloud = deploy(SAPLEX_ENGINE="paper_ja", SAPLEX_SNAPSHOT="1")
+    options = cloud.modal.servers["Worker"]
+    assert (options["enable_memory_snapshot"], options["experimental_options"]) == (True, {"enable_gpu_snapshot": True})
+    assert options["env"]["SAPLEX_SNAPSHOT"] == "1"  # the container decorates its class as the deployment did
+    assert cloud.modal.entered == {"Worker.start": True, "Worker.listen": False, "Gateway.start": False}
+    started, asked, watchers, whole = [], [], [], [True]
+
+    class Input:
+        def __init__(self):
+            self.written, self.closed = b"", False
+
+        def write(self, data):
+            self.written += data
+
+        def close(self):
+            self.closed = True
+
+    class Child:
+        def __init__(self, command, env, stdin, pass_fds, stdout, stderr):
+            started.append((command, env, stdin, pass_fds, stdout, stderr))
+            self.stdin = Input()
+            if whole[0]:  # the engine is open and its head built
+                os.write(pass_fds[0], b"\n")
+
+        def poll(self):
+            return None
+
+    def connect(address, timeout):
+        asked.append(address)
+        return types.SimpleNamespace(close=lambda: None)
+
+    monkeypatch.setattr(cloud.subprocess, "Popen", Child)
+    monkeypatch.setattr(cloud.socket, "create_connection", connect)
+    monkeypatch.setattr(cloud.upstream, "environment", lambda work: {"HF_HUB_OFFLINE": "1"})
+    monkeypatch.setattr(cloud.threading, "Thread", lambda target, daemon: watchers.append(daemon) or Thread)
+    worker = cloud.Worker()
+    worker.start()  # before the snapshot: the engine whole, nobody asked, no thread
+    ((command, env, stdin, (said,), stdout, stderr),) = started
+    python = cloud.upstream.BIN / "python"
+    profile = "/configs/serve/profile_ja_live.yaml"
+    assert command == [python, "-m", "saplex.serve.paper_worker", profile, "8000", str(said)]
+    threads = {"TORCHINDUCTOR_COMPILE_THREADS": "1"}  # the compiler keeps no pool of processes for the snapshot
+    assert env == {"HF_HUB_OFFLINE": "1", "PYTHONPATH": "/root", "PYTHONUNBUFFERED": "1"} | threads
+    assert (stdin, stdout, stderr) == (cloud.subprocess.PIPE, None, None)
+    assert (asked, watchers, worker.child.stdin.written) == ([], [], b"")
+    worker.listen()  # after it, in that container and in every one restored from it
+    assert (worker.child.stdin.written, worker.child.stdin.closed) == (b"\n", True)
+    assert asked == [("127.0.0.1", 8000)] and watchers == [True]
+    assert capsys.readouterr().out == "region: the worker runs in unknown of unknown\n" * 2  # restored, maybe elsewhere
+
+    whole[0] = False  # the process ended before the engine was whole: a file of the profile differs, say
+    with pytest.raises(RuntimeError, match="the engine ended before it was whole"):
         cloud.Worker().start()
 
 
@@ -616,10 +692,11 @@ def test_the_release_reserves_this_much_for_a_lease_and_a_day_admits_this_many_s
     assert [ledger.reserve(f"key-{n}", "one visitor", reserved, at) for n in range(3)][2] == Refusal("quota")
 
 
-def test_the_real_client_accepts_the_two_servers_for_both_engines(monkeypatch):
+def test_the_real_client_accepts_the_two_servers_for_every_engine(monkeypatch):
     modal = pytest.importorskip("modal")
-    for engine in ("fake", "llm_jp_moshi"):
+    for engine, snapshot in (("fake", "1"), ("llm_jp_moshi", "1"), ("paper_ja", "1"), ("paper_ja", "0")):
         monkeypatch.setenv("SAPLEX_ENGINE", engine)
+        monkeypatch.setenv("SAPLEX_SNAPSHOT", snapshot)
         sys.modules.pop("saplex.serve.cloud_app", None)
         cloud = importlib.import_module("saplex.serve.cloud_app")
         assert isinstance(cloud.Worker, modal.Server) and isinstance(cloud.Gateway, modal.Server)

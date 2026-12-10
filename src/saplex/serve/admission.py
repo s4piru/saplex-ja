@@ -31,10 +31,13 @@ CUT_S = 2
 # A ticket is valid this long, and a lease has these seconds between the ready engine and its session: 2 s for the
 # page to ask again once the engine is ready, and the longest of those waits with the grace at its end.
 TICKET_S = 2 + CHOOSE_S + HEAD_WAIT_S + PRESS_S + GRACE_S
-# Estimates for the page, information only, as measured on a new host (docs/reports/M7-C7-cold-start.md): the start
-# of the paper engine until it is ready, without a head and with one (93.1 and 120.5 s, and 8 s of container), and
-# the build of its head behind it (the window).
+# Estimates for the page, information only, as measured on a new host (docs/reports/M7-C7-cold-start.md): the whole
+# start of the paper engine until it is ready, without a head and with one (step 2: 93.1 and 120.5 s, and 8 s of
+# container; step 3 took the second to 91.7 s); a restore of its worker from the memory snapshot, the head built
+# (step 4: 42.0 and 48.7 s from the call, the container in them); and the build of the head behind a whole start (the
+# window, 34.5 s at step 2).
 START_S = {False: 101, True: 128}
+RESTORE_S = 49
 HEAD_S = 34.5
 # The cap of a session, a hard stop: 60 s unless the deployment names another (`saplex.serve.gateway.SETTINGS`).
 SESSION_S = float(os.environ.get("SAPLEX_SESSION_S") or 60)

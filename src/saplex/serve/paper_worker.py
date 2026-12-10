@@ -1,7 +1,7 @@
 """The worker of the paper engine: a process of the authors' Python that opens the engine and serves it
 (docs/spec/07-serving.md, "Operating mode").
 
-    python -m saplex.serve.paper_worker <profile> <port>
+    python -m saplex.serve.paper_worker <profile> <port> [<ready>]
 
 The container of the worker starts it (`saplex.serve.cloud_app`): torch, moshi and the authors' package are in the
 authors' environment alone, and that environment has the server and its WebSocket library too. The engine is
@@ -25,6 +25,11 @@ decision 0137); without it they are compiled and hashed as before. With a head t
 head is built: the engine opens with the head, its positions of text and its pack checked, and the turns of noise
 of the head follow behind it, each between two conversations (`worker_app`, `paper_ja.PaperJaEngine.build`); the
 last phase is then `the head is built`.
+
+With <ready>, a file descriptor that the container gave it (`saplex.serve.cloud_app._paper`, for its GPU memory
+snapshot), the process builds the head before it serves, writes a line on <ready> and closes it, and listens only
+once a line comes on its input (`cloud_app._listen`), after the snapshot. A piece of the head that fails ends the
+build, logged, as behind the server: the engine is whole without its head.
 """
 
 import contextlib
@@ -39,7 +44,7 @@ from pathlib import Path
 from saplex.serve import gateway, recordings
 from saplex.serve.engines import compiled, paper_ja
 from saplex.serve.protocol import MAX_CONTROL_BYTES
-from saplex.serve.worker import worker_app
+from saplex.serve.worker import log, worker_app
 
 PACK = r"ckpt: /runs/(\S+)/checkpoints/thinker/"  # in a profile: the run whose files it names
 THEIRS, OURS = "duplexaudio.serving.realtime.", "saplex.serve.engines."
@@ -113,7 +118,7 @@ def phases(points, began, clock=time.monotonic):
         callback_handler.remove_end_callback(end)
 
 
-def main(profile: str, port: str) -> None:
+def main(profile: str, port: str, ready: str = "") -> None:
     import uvicorn
 
     began = time.monotonic()
@@ -141,10 +146,21 @@ def main(profile: str, port: str) -> None:
         said.close()
         return False
 
+    behind = build if persona else None
     if not persona:
         said.close()
+    if ready:  # the engine whole before the snapshot, and nothing left to build behind the server
+        try:
+            while behind and behind():
+                pass
+        except Exception:  # as `worker_app` does: the worker serves with the head off (spec 07)
+            log.exception("the rest of the engine's start failed: it serves without it")
+        behind = None
+        os.write(int(ready), b"\n")
+        os.close(int(ready))
+        sys.stdin.readline()
     uvicorn.run(
-        worker_app(engine, revision, engine.token_text, build if persona else None),
+        worker_app(engine, revision, engine.token_text, behind),
         host="0.0.0.0",
         port=int(port),
         access_log=False,

@@ -20,7 +20,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from saplex.serve.admission import MAX_BODY_BYTES, SESSION_S, START_S, TICKET_S, Admission
+from saplex.serve.admission import MAX_BODY_BYTES, RESTORE_S, SESSION_S, START_S, TICKET_S, Admission
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.relay import relay_app
 from saplex.serve.worker import BUILDING
@@ -139,7 +139,7 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
         is_open=opening(environ["SAPLEX_OPEN"], environ["SAPLEX_HOURS"]),
         warm=warm,
         building=lambda: building[0],
-        start_s=START_S[headed],
+        start_s=RESTORE_S if snapped(environ) else START_S[headed],
         now=now,
     )
     relay = relay_app(
@@ -160,6 +160,12 @@ def proxy_token(environ) -> dict:
     if [key] != key.split() or [secret] != secret.split():
         raise ValueError("SAPLEX_WORKER_KEY or SAPLEX_WORKER_SECRET is empty or has white space in it")
     return {"Modal-Key": key, "Modal-Secret": secret}
+
+
+def snapped(environ) -> bool:
+    """Whether the worker starts from its memory snapshot: that of the paper engine, with `SAPLEX_SNAPSHOT` "1"
+    (`saplex.serve.cloud_app`, decision 0138); unset, it is off."""
+    return environ.get("SAPLEX_ENGINE") == "paper_ja" and environ.get("SAPLEX_SNAPSHOT") == "1"
 
 
 def recording(environ) -> bool:
