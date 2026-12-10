@@ -32,6 +32,7 @@ STAGES = {  # what a stage trains (spec 04, "Stages")
     "3b": ("lora", "rows", "proj", "adapter"),
     "4a": ("lora", "rows", "proj", "adapter"),
     "4b": ("lora", "rows", "proj", "adapter"),
+    "head": ("lora",),  # the head LoRA (plan v2, stage D): the pack it starts from with another LoRA, nothing else
 }
 # With the streaming ear, whose trained parameters are the group "adapter": 1a trains the ear alone, and from stage
 # 2 on the ear is frozen.

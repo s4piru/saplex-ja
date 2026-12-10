@@ -9,7 +9,7 @@ from contextlib import contextmanager
 
 import numpy as np
 import torch
-from torch.nn.functional import cross_entropy, log_softmax
+from torch.nn.functional import cross_entropy, kl_div, log_softmax
 
 from saplex.model import thinker
 from saplex.train import thinker_loss
@@ -54,6 +54,28 @@ def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep):
     return ce, weights.sum(), kl, len(word_index)
 
 
+def calm_terms(h, label, cls, calm, lm_head, ref_logp, w):
+    """The sums of Eq. 9 for a micro-batch of the head LoRA, as `loss_terms` gives them: the KL is over every id,
+    at the positions `calm` [B, T] (`duplex_data.calm`), which in each row are its first targets; `ref_logp`
+    [N, vocabulary] are the log-probabilities of the reference there, row by row. The vocabulary is projected
+    once, at the targets, for the cross-entropy and the KL: the positions of the KL are slices of it, not copies
+    (all of them at B 2, T 2,560 are 3.1 GB in float32, for each model). ValueError for other positions."""
+    at = cls > 0
+    counts = calm.sum(1, keepdim=True)
+    if not torch.equal(calm, at & (at.cumsum(1) <= counts)):
+        raise ValueError("the positions of the KL are not the first targets of their rows")
+    logp = log_softmax(lm_head(h[at]).float(), -1)
+    weights = w[cls[at]]
+    ce = -(weights * logp.gather(1, label[at][:, None])[:, 0]).sum()
+    kl, first, seen = h.new_zeros((), dtype=torch.float32), 0, 0
+    for targets, count in zip(at.sum(1).tolist(), counts[:, 0].tolist(), strict=True):
+        if count:  # KL(reference || student)
+            wanted = ref_logp[seen : seen + count]
+            kl = kl + kl_div(logp[first : first + count], wanted, reduction="sum", log_target=True)
+        first, seen = first + targets, seen + count
+    return ce, weights.sum(), kl, seen
+
+
 @contextmanager
 def as_reference(model, state):
     """Inside the block `model` is the reference model: its trained parts are `state` (the keys of
@@ -88,14 +110,15 @@ def window(batches, terms, w, beta) -> float | None:
     """Back-propagate Eq. 9 for one update over the micro-batches `batches` and return its value, or None if no
     position of the window carries a loss: then nothing is back-propagated and the caller makes no update.
 
-    The summed weights and the count of the word pieces of the window are taken from `cls` of all its
-    micro-batches first; then each micro-batch back-propagates the cross-entropy of `terms(batch)` (the sums of
-    `loss_terms`) over the weights, plus `beta` times its KL over the count, so only one graph is alive at a time.
+    The summed weights and the count of the positions of the KL of the window are taken from all its micro-batches
+    first, the positions `kl` of a batch that has them (the head LoRA) and the word pieces of `cls` of any other;
+    then each micro-batch back-propagates the cross-entropy of `terms(batch)` (the sums of `loss_terms`) over the
+    weights, plus `beta` times its KL over the count, so only one graph is alive at a time.
     """
     classes = [np.asarray(one["cls"]) for one in batches]
     weights, words = (
         sum(float(np.asarray(w)[cls].sum()) for cls in classes),
-        sum(int((cls == WORD).sum()) for cls in classes),
+        sum(int(np.asarray(one.get("kl", cls == WORD)).sum()) for one, cls in zip(batches, classes, strict=True)),
     )
     if not weights:
         return None

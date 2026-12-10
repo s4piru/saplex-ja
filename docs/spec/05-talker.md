@@ -25,7 +25,9 @@ Rules:
   ("Training phases").
 - **Pulse test.** One word at tick 22 produces sound starting at logical frame 25, offline and streaming.
 - **Canonicalizer.** Map tokens unseen in talker training to seen equivalents (punctuation variants, brackets
-  to PAD). Refuse a mapping that changes the word or its pronunciation. `saplex.text.canon.build(tokens, counts,
+  to PAD). The token with which the mouth delegates (151657, `07-serving.md`, "The head") is PAD: its row is
+  kept in the data file by hand, and the engine adds it to the table of a pack that was written before it.
+  Refuse a mapping that changes the word or its pronunciation. `saplex.text.canon.build(tokens, counts,
   pad)` makes the table `data/talker_canon_ja.json` in the format of the authors' engine (mode `c1`) from how
   often the talker read each token in its training data (`train_talker.py::prepare`): a token never read becomes
   PAD if it is brackets or quotation marks alone, or the most read token with the same `fold` (the widths, a
