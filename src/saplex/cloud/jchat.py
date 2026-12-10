@@ -108,10 +108,10 @@ def alone(turns, start, end) -> str | None:
     return labels.pop() if len(labels) == 1 else None
 
 
-def manifest(part, token, folder, listings) -> dict[str, list]:
-    """The diarizer turns (`speakers`) of every dialogue of the stored part `part` (a folder named
-    `<subset>-<number>`), by its id, from the manifest of the part's archive, read again into `folder`; `listings`
-    keeps the archives of a subset from one call to the next."""
+def manifest(part, token, folder, listings, read=speakers) -> dict:
+    """What `read(cut)` gives (the diarizer turns, `speakers`) of every dialogue of the stored part `part` (a folder
+    named `<subset>-<number>`), by its id, from the manifest of the part's archive, read again into `folder`;
+    `listings` keeps the archives of a subset from one call to the next."""
     subset, number = Path(part).name.rsplit("-", 1)
     if subset not in listings:
         fetch(BASE + listing(subset), Path(folder, "fields.json"), token)
@@ -122,7 +122,7 @@ def manifest(part, token, folder, listings) -> dict[str, list]:
         for line in lines:
             cut = json.loads(line)
             if cut["id"] in wanted:
-                found.setdefault(cut["id"], speakers(cut))
+                found.setdefault(cut["id"], read(cut))
     return found
 
 

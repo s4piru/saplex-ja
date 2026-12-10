@@ -386,30 +386,56 @@ def speakers_of(words, turns, offset) -> list:
     return found
 
 
-def floor_turns(words, loud, voices, text, lengths) -> list[tuple[int, int]]:
+ENDED = (0.6, 0.4)  # s of quiet behind a sentence that prove its speaker stopped; s between two stored windows
+
+
+def proof(words, at, loud, voices, stops, closed) -> str | None:
+    """How the word `at` of a window (`words`, `loud` and `voices` as for `floor_turns`) is proven to end a turn (the
+    end rule of 2026-12-10, one for M7-C1 and M7-C8): the corpus's text ends a sentence with it (`stops`, of
+    `marks`), and its speaker stopped: "floor", the next word is another voice's; "quiet", ENDED[0] s of quiet
+    behind it inside the window (`hushed`); "manifest", it is the window's last word and `closed` (`closed_by`).
+    None: a sentence alone is no end."""
+    if not stops[at]:
+        return None
+    if at + 1 == len(words):
+        return "manifest" if closed else None
+    if voices[at + 1] not in (None, voices[at]):
+        return "floor"
+    quiet = words[at + 1][1] - words[at][2] >= ENDED[0] and hushed(loud, words[at][2], words[at + 1][1])
+    return "quiet" if quiet else None
+
+
+def closed_by(said, turns, end, stop, following) -> bool:
+    """The proof "manifest" for the last word of a stored window, which ends `end` s into its dialogue: a word of
+    the corpus starts after it (a dialogue's last word is refused), and neither a word (`said`, the starts of the
+    corpus's words) nor a diarizer turn (`turns`, their starts) starts within ENDED[0] s of it; the next stored
+    window of the dialogue (`following`, its start; None: none) begins ENDED[1] s or more after this one's `stop`."""
+    later = any(start > end for start in said)
+    near = any(end < start < end + ENDED[0] for start in (*said, *turns))
+    return later and not near and (following is None or following - stop >= ENDED[1])
+
+
+def floor_turns(words, loud, voices, text, lengths, closed=False) -> list[tuple[int, int, str]]:
     """Turns of one voice in a window of a recorded dialogue: `words` the aligner's words of its text `text` (the
-    corpus's, with its punctuation), `voices` the voice of each (`speakers_of`), `loud` its levels (`loudness`). A
-    run of words of one voice breaks where the voice changes or is None, at a silence longer than PAUSE_S[1], and at
-    a silence of BREAK or more behind an "elsewhere" word (`placed`) or that is not quiet (`hushed`): fillers,
-    particles and the pauses behind them stay inside. A run is a turn if another voice takes the floor behind it
-    (on any word: a turn may trail) or if `text` ends a sentence with its last word (`marks`), never on a word that
-    goes on at the window's end or before a long silence, and if its speech lasts `lengths` (s). The first and the
-    last word of each."""
-    places, stops = placed(words, text), [stop for stop, _ in marks(words, text)]
+    corpus's, with its punctuation), `voices` the voice of each (`speakers_of`), `loud` its levels (`loudness`),
+    `closed` whether its last word has the proof "manifest". A run of words of one voice goes on through fillers,
+    pauses up to PAUSE_S[1] and the voice's next sentence; it breaks where the voice changes or is None, at a longer
+    silence, and at one of BREAK or more that is not quiet (`hushed`). It ends at a word that `proof` proves; a run
+    that breaks elsewhere is no turn. A turn's speech lasts `lengths` (s). The first and the last word of each and
+    the proof."""
+    stops = [stop for stop, _ in marks(words, text)]
     made, first = [], 0
     for at, voice in enumerate(voices):
         if voice is None:
             first = at + 1
             continue
-        passes = False
-        if at + 1 < len(words):
-            after, gap = voices[at + 1], words[at + 1][1] - words[at][2]
-            inside = gap < BREAK or places[at] != "elsewhere" and hushed(loud, words[at][2], words[at + 1][1])
-            if after == voice and gap <= PAUSE_S[1] and inside:
+        end = proof(words, at, loud, voices, stops, closed)
+        if not end and at + 1 < len(words) and voices[at + 1] == voice:
+            gap = words[at + 1][1] - words[at][2]
+            if gap <= PAUSE_S[1] and (gap < BREAK or hushed(loud, words[at][2], words[at + 1][1])):
                 continue
-            passes = after not in (None, voice)
-        if (passes or stops[at]) and lengths[0] <= words[at][2] - words[first][1] <= lengths[1]:
-            made.append((first, at))
+        if end and lengths[0] <= words[at][2] - words[first][1] <= lengths[1]:
+            made.append((first, at, end))
         first = at + 1
     return made
 

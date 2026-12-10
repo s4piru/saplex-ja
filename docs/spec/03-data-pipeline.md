@@ -324,10 +324,13 @@ dialogue, `jc-` and a hash of both (`saplex.datagen.user_side.talker`), so that 
 one speaker and neither the corpus's id nor its label is kept). With `--floor --names <parts>` (decision 0131) the
 turns are those of one voice instead, cut where the floor passes: of every dialogue of a part that no held-out part
 has, with a voice of three diarizer turns of 1.5 s or more, all windows are aligned; a word's voice is the diarizer
-turn that holds its middle (`speakers_of`); a run of one voice breaks where the voice changes or is None, at a
-silence over 2.5 s, and at one of 0.3 s or more behind an "elsewhere" word or not quiet, so fillers and pauses up
-to 2.5 s stay inside; it is a turn of 1.5 to 12 s if another voice takes the floor behind it (it may trail) or the
-corpus ends a sentence with it (`floor_turns`); its text is the corpus's with its punctuation (`excerpt`). One voice
+turn that holds its middle (`speakers_of`); a run of one voice goes on through fillers, pauses up to 2.5 s and the
+voice's next sentence, and breaks where the voice changes or is None, at a longer silence or at one of 0.3 s or more
+that is not quiet; it is a turn of 1.5 to 12 s (longer runs are dropped) where the corpus ends a sentence and a proof
+says the speaker stopped (`proof`, tagged in `end`: "floor", the next word is another voice's; "quiet", 0.6 s of
+quiet inside the window; "manifest", a window's last word with no word or diarizer turn of the manifest starting
+within 0.6 s, a later word, and the next stored window 0.4 s or more behind, `closed_by`); a sentence alone is no
+end (`floor_turns`); its text is the corpus's with its punctuation (`excerpt`). One voice
 of a dialogue is drawn (`taken`: three turns at least, its first six, 300 turns of a show at the most; in half of the
 dialogues a voice with an acknowledgement of its own first). An acknowledgement (`acknowledgements`: a user item of
 `configs/backchannels.json` that opens its voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s

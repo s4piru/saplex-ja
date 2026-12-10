@@ -573,7 +573,9 @@ def floored(deadline, split, names, items, timed, hear) -> tuple:
     refuses a held-out one). A dialogue of the corpus whose id a held-out part has is passed over (the count is
     kept); of the others, those with a voice of SIZES[0] diarizer turns of SECONDS[0] or more are aligned whole, in
     the order of `rules.taken`, CUTS at a time, until the show (a part has one) has its SHOW_TURNS turns. The
-    diarizer's labels are read in memory and become `rules.talker`. A turn's text is the corpus's with its
+    diarizer's turns and the starts of the corpus's words are read in memory (the labels become `rules.talker`); a
+    turn ends at a sentence with a proof (`rules.proof`: "floor", "quiet", or "manifest" at a window's last word by
+    `rules.closed_by`), its tag in `end`. A turn's text is the corpus's with its
     punctuation (`rules.excerpt`); it is kept if Qwen3-ASR hears it (kana CER up to GATE), with its longest pause of
     PAUSE_S behind a filler or a particle if it has one. An acknowledgement (`rules.acknowledgements` of the user
     items `items`) is kept if Qwen3-ASR hears its item, for its voice's own backchannels if that voice is taken; with
@@ -601,6 +603,9 @@ def floored(deadline, split, names, items, timed, hear) -> tuple:
     listings, folder, used, longest = {}, tempfile.mkdtemp(), Counter(), 0.0
     turns, nods, ruler = [], [], []
 
+    def read(cut):  # what the manifest says of a dialogue: its diarizer turns, the starts of its words
+        return jchat.speakers(cut), [start for start, _, _ in jchat.words(cut)]
+
     def heard(text, row):
         want, got = (normalize(to_kana(numerals(one))) for one in (text, row["heard"]))
         return bool(want) and cer([(want, got)])["distance"] <= builds.GATE * len(want)
@@ -610,15 +615,22 @@ def floored(deadline, split, names, items, timed, hear) -> tuple:
             counts["parts left for the time"] += 1
             continue
         started, meta = time.time(), metas[part]
-        diarized = jchat.manifest(part, os.environ["HF_TOKEN"], folder, listings)
+        diarized = jchat.manifest(part, os.environ["HF_TOKEN"], folder, listings, read)  # (turns, word starts)
         windows = {}
         for text, span, cut, second in zip(
             jchat.talks(part)[0], jchat.stored(part), meta["cuts"], meta["starts"], strict=True
         ):
             windows.setdefault(cut, []).append((text, span, second))
+        for cut, found in windows.items():  # each with its stop and the start of the dialogue's next stored window
+            found.sort(key=lambda window: window[2])
+            stops = [second + (last - first) / jchat.RATE for _, (first, last), second in found]
+            windows[cut] = [
+                (*one, stop, nxt[2] if nxt else None)
+                for one, stop, nxt in zip(found, stops, [*found[1:], None], strict=True)
+            ]
 
         def enough(cut, diarized=diarized):
-            long = Counter(label for a, b, label in diarized.get(cut, []) if b - a >= builds.SECONDS[0])
+            long = Counter(label for a, b, label in diarized.get(cut, ([], []))[0] if b - a >= builds.SECONDS[0])
             return max(long.values(), default=0) >= builds.SIZES[0]
 
         eligible = [cut for cut in windows if cut not in held and (split != "train" or enough(cut))]
@@ -636,18 +648,22 @@ def floored(deadline, split, names, items, timed, hear) -> tuple:
             rows = [
                 (cut, *window) for cut in eligible[at : at + CUTS] for window in windows[cut] if normalize(window[0])
             ]
-            waves = [audio[first * 3 // 2 : last * 3 // 2].copy() for _, _, (first, last), _ in rows]
+            waves = [audio[first * 3 // 2 : last * 3 // 2].copy() for _, _, (first, last), *_ in rows]
             words = timed(waves, [row[1] for row in rows])
             counts["windows"] += len(rows)
             counts["cuts aligned"] += len(eligible[at : at + CUTS])
             by_cut, found, spoken = {}, [], {}  # spoken: every word of each voice of a dialogue, for the ruler
-            for number, ((cut, text, (first, _), second), wave, said) in enumerate(
+            for number, ((cut, text, (first, _), second, stop, following), wave, said) in enumerate(
                 zip(rows, waves, words, strict=True)
             ):
-                diarizer = [(a, b, rules.talker(cut, label)) for a, b, label in diarized.get(cut, [])]
+                labelled, starts = diarized.get(cut, ([], []))
+                diarizer = [(a, b, rules.talker(cut, label)) for a, b, label in labelled]
                 voices, loud = rules.speakers_of(said, diarizer, second), rules.loudness(wave, rate)
-                for a, b in rules.floor_turns(said, loud, voices, text, builds.SECONDS):
-                    turn = (number, a, b, piece(wave, said, a, b, rate), rules.excerpt(said, text, a, b))
+                closed = bool(said) and rules.closed_by(
+                    starts, [a for a, _, _ in diarizer], second + said[-1][2], stop, following
+                )
+                for a, b, end in rules.floor_turns(said, loud, voices, text, builds.SECONDS, closed):
+                    turn = (number, a, b, piece(wave, said, a, b, rate), rules.excerpt(said, text, a, b), end)
                     by_cut.setdefault(cut, {}).setdefault(voices[a], []).append(turn)
                 found += [
                     (cut, number, a, b, item, voices[a], voices[a - 1], piece(wave, said, a, b, rate))
@@ -671,7 +687,7 @@ def floored(deadline, split, names, items, timed, hear) -> tuple:
             picked = rules.taken(by_cut, 0, builds.SIZES, {nod[5] for nod in found}, room) if split == "train" else []
             for _, voice, taken in picked:
                 used[show] += len(taken)
-                mine += [(voice, turn[3], turn[4]) for turn in taken]
+                mine += [(voice, *turn[3:]) for turn in taken]
             counts["cuts taken"] += len(picked)
             for cut, number, a, b, item, voice, other, wave in found:
                 first = rows[number][2][0]
@@ -701,7 +717,7 @@ def floored(deadline, split, names, items, timed, hear) -> tuple:
             [one[1] for one in mine] + [one[2] for one in nodding],
             [one[2] for one in mine] + [one[1] for one in nodding],
         )
-        for (voice, wave, text), row in zip(mine, rows[: len(mine)], strict=True):
+        for (voice, wave, text, end), row in zip(mine, rows[: len(mine)], strict=True):
             if not heard(text, row):
                 counts["turns not heard"] += 1
                 continue
@@ -713,6 +729,7 @@ def floored(deadline, split, names, items, timed, hear) -> tuple:
                 "voice": voice,
                 "part": part.name,
                 "text": text,
+                "end": end,
                 "speech": [said[0][1], said[-1][2]],
             }
             if paused:

@@ -23,6 +23,8 @@ DIARIZED = {
     "c2": [(0.0, 5.0, "A")],
 }
 DIARIZED["c3"] = DIARIZED["c1"]  # a dialogue of a dev part
+STARTS = [start for _, start, _ in FIRST] + [20.0 + start for _, start, _ in SECOND] + [26.0]  # of the corpus's words
+MANIFEST = {cut: (turns, STARTS if cut != "c2" else []) for cut, turns in DIARIZED.items()}
 
 
 def wave(words, seconds):
@@ -50,7 +52,7 @@ def jchat_root(tmp_path, monkeypatch):
     monkeypatch.setattr(jchat, "parts", lambda root, names: [part] if names == ["podcast-00002"] else [])
     monkeypatch.setattr(jchat, "talks", lambda one: (TEXTS, ["x/0", "x/0", "x/1"]))
     monkeypatch.setattr(jchat, "stored", lambda one: [(0, 160000), (160000, 240000), (240000, 320000)])
-    monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings: DIARIZED)
+    monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings, read: MANIFEST)
     audio = np.concatenate([wave(FIRST, 10.0), wave(SECOND, 5.0), wave([], 5.0)])
     monkeypatch.setattr(user_side.augment, "ffmpeg", lambda arguments, given: audio.tobytes())
     monkeypatch.setattr(aligner, "align", lambda model, clips, texts: [{TEXTS[0]: FIRST}.get(t, SECOND) for t in texts])
@@ -88,6 +90,7 @@ def test_natural_floor_takes_one_voice_of_a_dialogue_its_own_acknowledgement_and
         (voice, "podcast-00002", "次も雨ですよ。"),
     ]
     assert made[0]["file"] == "clips/000000.wav" and "pause" not in made[0]  # the recognizer's one word: no pause
+    assert [row["end"] for row in made] == ["floor", "manifest"]  # B speaks next; the manifest has 12.4 s of nobody
     bank = json.loads((jchat_root / "user-side" / "new" / "backchannels.json").read_text(encoding="utf-8"))
     assert bank == {voice: [["うん", "clips/bc/000000.wav"]]}  # B's そうですね is no voice that is taken
     assert (jchat_root / "user-side" / "new" / "clips" / "bc" / "000000.wav").exists()
