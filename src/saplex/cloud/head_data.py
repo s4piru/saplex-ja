@@ -560,8 +560,9 @@ def build(
     of the delegated turns that the mouth answers by itself after all, with the reading (`margins`); a turn whose
     script has a number or a name (`details`) stays delegated. A record
     ends before the first delegated exchange whose reading has no usable clip; a plan is left out (`turns differ`)
-    where the user's turns of the rule are not those that `write` counted (a frame at the threshold of
-    `head.loud`, heard the other way by the other job). `timing` is the table of the
+    where the user's turns of the rule in the exchanges it keeps are not those that `write` counted (`stored` makes
+    the waves of `fact` and `recall` again, on another image and host, and a frame at the threshold of `head.loud`
+    can go the other way). `timing` is the table of the
     timeline, from which the SE of every turn is drawn (`parts`). `spec`, `stream`, `pack`, `gen`
     and `tokens` are those of `saplex.cloud.records.build`. `counts` also has the scripts of the kept records
     that are read, by what they have (`script number`, `script time`, `script name`, `script plain`), those
@@ -633,7 +634,7 @@ def build(
             steps[-1]["kind"] = "read"
         clips = [part | lone for part, lone in zip(glued(exchanges, steps, quiet), mine, strict=True)]
         if [len(head.turns(head.loud(clip["user"]))) for clip in clips] != record["turns"][: len(clips)]:
-            counts["turns differ"] += 1  # a frame at the threshold of `head.loud`: the scripts are of other turns
+            counts["turns differ"] += 1  # waves made again (`stored`), heard otherwise: scripts of other turns
             continue
         line = head.compose(clips, quiet, steps, record["scripts"], rng, spec)
         if isinstance(line, Rejection):
