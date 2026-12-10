@@ -1,5 +1,7 @@
 """Tests of the texts that the text generation shows to the user simulator."""
 
+import re
+
 from saplex.datagen import prompts
 from saplex.datagen.schema import KINDS
 from saplex.text.charset import disallowed_chars, is_allowed_text
@@ -21,7 +23,7 @@ def test_the_mix_of_user_utterances_aims_at_what_recorded_speech_lacks():
 
 
 def test_topics_personas_and_styles_are_distinct():
-    for texts, count in ((prompts.topics(), 30), (prompts.PERSONAS, 10), (prompts.STYLES, 3)):
+    for texts, count in ((prompts.topics(), 467), (prompts.PERSONAS, 10), (prompts.STYLES, 3)):
         assert len(texts) == len(set(texts)) == count
     assert prompts.topics()[:2] == ("このごろの天気や季節のこと", "好きな食べ物のこと")  # the typed ones first
 
@@ -43,24 +45,42 @@ def test_no_text_shows_a_character_that_an_utterance_may_not_have():
     shown += [prompts.simulator(*first[:2], style, "question", []) for style in prompts.STYLES]
     for kind in [*prompts.KINDS, *prompts.OTHER]:
         for history in ([], HISTORY):
-            shown += [prompts.simulator(*first, kind, history, over, pause) for over in (0, 1) for pause in (0, 1)]
+            for pause in ((), ("まあ", "その")):
+                shown += [prompts.simulator(*first, kind, history, over, pause, ("けど", "とか")) for over in (0, 1)]
     asks = [prompts.TOPIC_ASK.format(category=one, domain=two) for one in prompts.CATEGORIES for two in prompts.DOMAINS]
     shown += [[{"content": text}] for text in asks]
     assert {c for messages in shown for message in messages for c in disallowed_chars(message["content"])} == {
         "\n",
         "：",
     }
-    assert set(disallowed_chars(prompts.PAUSE + "".join(prompts.CATEGORIES + prompts.DOMAINS))) == set()
+    shown_lists = prompts.FILLERS + prompts.ENDINGS + prompts.CATEGORIES + prompts.DOMAINS
+    assert set(disallowed_chars("".join(shown_lists))) == set()
     assert len(asks) == len(set(asks)) == 120
 
 
 def test_an_utterance_asked_for_a_pause_is_told_where_it_stops_to_find_words():
     _, plain = prompts.simulator(*FIRST, "statement", HISTORY)
-    _, asked = prompts.simulator(*FIRST, "statement", HISTORY, pause=True)
+    _, asked = prompts.simulator(*FIRST, "statement", HISTORY, pause=("うーん", "まあ"))
+    shown = prompts.PAUSE.format("うーん", "まあ")
     assert asked["content"] == plain["content"].replace(
-        prompts.KINDS["statement"][1], prompts.KINDS["statement"][1] + prompts.PAUSE
+        prompts.KINDS["statement"][1], prompts.KINDS["statement"][1] + shown
     )
-    assert "「…」を一つ" in prompts.PAUSE and "「えーと」" in prompts.PAUSE
+    # One filler of the two (か, not や: the pilots stacked both), and no other "…" (half of the asked turns of the
+    # pilots of M7-C8 had several, some behind a complete question).
+    assert "「…」を一つ" in shown and "「うーん…」か「まあ…」" in shown
+    assert "途中の「…」はそこだけにして、ほかの言いよどみの後や、「。」や「？」のすぐ後には書きません。" in shown
+    # The thinker copies an example literally (the pilots of M7-C8): a "…" in front of a form came back as a fragment,
+    # a content word (駅で) as a topic, a fixed ending as the end of most trailing turns. The examples are the fillers
+    # and the endings shown, and no "…" stands in front of a form.
+    examples = re.findall(r"「([^」]*)」", shown + prompts.KINDS["trailing"][1].format("けど", "とか"))
+    assert sorted(examples) == sorted(["…", "…", "…", "。", "？", "うーん…", "まあ…", "けど", "とか"])
+    assert len(set(prompts.FILLERS)) == 7 and len(set(prompts.ENDINGS)) == 9
+
+
+def test_a_trailing_utterance_is_shown_the_endings_drawn_for_its_script():
+    _, asked = prompts.simulator(*FIRST, "trailing", HISTORY, endings=("ので", "かなって"))
+    assert "「ので」や「かなって」のような言葉で止めて、終わりに「…」と書きます。" in asked["content"]
+    assert "んですけど" not in asked["content"] and "{" not in asked["content"]
 
 
 def test_simulator_is_asked_for_the_first_utterance_and_then_shown_the_dialogue():
@@ -68,6 +88,7 @@ def test_simulator_is_asked_for_the_first_utterance_and_then_shown_the_dialogue(
     system, ask = prompts.simulator(persona, topic, style, "question", [])
     assert (system["role"], ask["role"]) == ("system", "user")
     assert f"あなたの役は、{persona}\n今日の話題は、{topic}です。\n{style}\n" in system["content"]
+    assert "あなたはサプではなく" in system["content"]  # the thinker as the user wrote サプ's lines in the pilot
     assert ask["content"] == (
         f"会話はまだ始まっていません。あなたから話しかけます。\n{prompts.KINDS['question'][1]}\n最初の発話を書いてください。"
     )

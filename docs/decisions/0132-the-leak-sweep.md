@@ -7,4 +7,5 @@
   `left_out.json` for 3b-4b and head data, keeps the entries of folders only 2 and 3a read, counts matches there, in 1b
   and in read-out windows, never exits; `natural` drops a B4-held clip. Supersedes point 2 of decision 0123.
 - **Reason:** a recording fetched again matched no file name (cv-00039); the lead's ruling of 2026-12-10; #285's review.
+- **Result:** sweep M7-C8/20261210T105126Z leaves out 87 records of 11 folders (M7-B4 85, head 2), none of 2 or 3a.
 - **Undo:** revert `clean` and restore the earlier `left_out.json`.
