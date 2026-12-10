@@ -7,4 +7,4 @@
   day (`docs/reports/M7-C5-release.md`). `scripts/check_live.py` and `measure_live.py` keep 180 s and 45 s. A
   session of the load test speaks 50 s (was 60 s, which the cap would end with `deadline`; plan v2, section 1).
 - **Undo:** `SAPLEX_GATEWAY_REGION=us-east` (the worker and the routing follow it); `SAPLEX_SESSION_S=180
-  SAPLEX_SILENCE_S=45` at the deployment, and the three texts of the page that state the limits.
+  SAPLEX_SILENCE_S=45` at the deployment, and the two texts of the page that state the limits.

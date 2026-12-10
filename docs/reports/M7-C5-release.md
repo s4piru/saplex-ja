@@ -29,7 +29,7 @@ days. No session is billed above its reservation. Pinned by `test_the_release_re
 
 Waits for the owner:
 - **Idle time:** the 180 s after a session (56 cents on the H200) cost three times the session (19 cents). Unchanged.
-- **Page:** three texts moved to the new numbers: 「…最長 1 分間会話できます。」, 「1 回の会話は最長 1 分です。20 秒間あなたも AI も話さないと、会話は自動的に終了します。」, 「20 秒間あなたも AI も話さなかったため、会話を終了しました。」. The time left was on the page already (「残り時間」 as `0:59`, counted from the `deadline` of `ready`; the server ends the session): it is now twice as large, and no text is new. 「まもなく終了します。」 still comes at 20 s left.
+- **Page:** two texts moved to the new numbers (the intro, the third, went with M7-D4): 「1 回の会話は最長 1 分です。20 秒間あなたも AI も話さないと、会話は自動的に終了します。」, 「20 秒間あなたも AI も話さなかったため、会話を終了しました。」. The time left was on the page already (「残り時間」 as `0:59`, counted from the `deadline` of `ready`; the server ends the session): it is now twice as large, and no text is new. 「まもなく終了します。」 still comes at 20 s left.
 - **Store:** decision 0062 put the gateway in `us-east` by the store, whose place is in the secret (not read). If it stays there, each transaction of the ledger (a poll, the ticket, the end) crosses the continent; no packet of audio does. `smoke_deploy.py visit` prints what a transaction adds to a poll. The provider's routing follows to `us-west`; whether routing there has a price of its own, the client does not say.
 
 Release: no `deploy7` in the repository; the command is step 3 of `M6-release.md` with `SAPLEX_HEAD` (`M7-D4-switch.md`),
