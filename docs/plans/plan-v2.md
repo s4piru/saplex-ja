@@ -484,12 +484,23 @@ release gate. C2 keeps priority on GPUs; at most 10 GPU containers run in all.
   4. Modal's GPU memory snapshot (alpha) in a temporary deployed app of the runs workspace: free what is rebuilt
      cheaply before the snapshot, re-allocate after restore, check the CUDA graphs, the step time (p99) and that a
      restored worker's outputs equal a cold one's; restore time on a warm host, on a new host, after a deploy.
-  The window while the head is still being built (the owner, 2026-12-10): the page cannot turn the head on; the
-  switch is disabled and shown off with one line under it, じっくり答えるモードは準備中のため、この会話では使えません;
-  the page learns from the server whether the head is ready (in the answer that admits the visitor, refreshed
-  while the visitor waits) and enables the switch again if the head becomes ready before the session starts; a
-  session that still asks for the head before it is ready runs with the head off and the page is told (the same
-  line), never failed; tests for each case; the report states how long the window lasts on a new and a warm host.
+  The window while the head is still being built (the owner, 2026-12-10, replacing her first design of a disabled
+  switch): the visitor chooses. (1) The choice appears only to a visitor who wants the head: the switch stays
+  clickable; turning it on shows one line,
+  「じっくり答えるモードは準備中です（あと約30秒、最大1分）。ここで待つか、今回は通常モードで始めて、続けてもう1回話すときに使ってください。」,
+  and two buttons, wait for it or start now without it; with the switch off the visitor starts as today. (2) While
+  waiting, the page keeps polling and shows a countdown of the estimate; when the head is ready the button to start
+  with it becomes active; the button to start without it stays available. (3) Every state where the GPU is held for
+  a visitor without a conversation has a visible countdown and the slot is released when it runs out: 20 s to
+  choose, at most 60 s waiting for the head (then only the button to start without the head, with its own 15 s),
+  15 s to press start once it is ready; on release the page says the time ran out and offers to try again, with the
+  contact line. (4) The queue and starting screens show an estimate of the remaining wait (information only).
+  (5) A wait that ends without a conversation does not count toward the visitor's 2 sessions a day; the time the
+  slot was held counts toward the daily GPU budget; the ticket stays valid through the wait. (6) Once the
+  conversation starts, the mode never changes. Tests for each path; the report gives the GPU seconds held per
+  path. The head is ready by the second session after a cold start, even with back-to-back visits. The first
+  line, じっくり答えるモードは準備中のため、この会話では使えません, stays for the race alone (a session that reaches
+  the server asking for the head before it is built runs with the head off, never failed; the lead's reading).
   A step whose outputs are not identical to the current start is not adopted. No retraining. The training path
   (C1, C2, C4, the final D3) keeps priority on GPUs.
 
