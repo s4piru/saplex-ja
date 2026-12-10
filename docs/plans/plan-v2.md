@@ -9,10 +9,11 @@ This plan replaces the "Plan for after M6" and the retraining plan in `docs/repo
 them. When a task is done, start the next one. Run independent tasks in parallel. Do not wait for the owner except
 for the items listed under "Owner only" below, and never let one of those block other work.
 
-**Budget.** The total for this plan is **$800 of GPU** in the Modal runs workspace (the public demo's serving cost,
+**Budget.** Set by the owner on 2026-12-10: the plan's own total of $800 is lifted; the one cap is **$2,000 for the
+month's total in the Modal runs workspace**, this plan and all other work together (the public demo's serving cost,
 capped at $40 a month, is separate). The stage estimates in section 9 are a guide: move money between stages as the
 results call for. Before each job, estimate its cost; after it, record the billed cost in `docs/reports/costs.md`.
-Stop and ask the owner only when the plan's total spend would pass $800, or when the workspace cap blocks a job
+Stop and ask the owner only when the month's total would pass $2,000, which is also the workspace's limit
 (then say how much you need). Keep jobs lean: load the engine once per container and run every conversation of a
 task in it; pilot with a small set before scaling up; do on CPU everything that does not load the engine; stop
 every temporary app when its run ends.
@@ -456,7 +457,7 @@ API key. Write the final report: what each change bought, with paired comparison
 | C re-run | $95-155 | data, short runs, the run, control ($35), Basis with and without, evaluation |
 | D the head and the release | $95-175 | head data, head LoRA, evaluation, release preparation (C5, $15), checks |
 | E final comparison | $20-40 | six systems |
-| **Total** | **$455-800** | the plan's cap is $800; B5 is paid from what B2-B3 do not use if it is adopted |
+| **Total** | **$455-800** | the estimate; the cap is the month's $2,000 (the owner, 2026-12-10); B5 is paid from what B2-B3 do not use if it is adopted |
 
 After decision 0099 (spent $200.38 by 2026-12-09, $599.62 left; `docs/reports/costs.md`), at measured rates:
 
@@ -501,4 +502,4 @@ second nudge setting of C4, E1 to four systems. Nothing above is priced to run t
 | Basis is multi-party chit-chat that does not fit the persona | two-party stretches, down-weighted word loss on long turns, C1 with and without |
 | Basis Japanese is small (42.7 h) | at most 10-20% of 4b batches |
 | Network jitter in the demo | same region, review `STALE_S`, load test again |
-| Spend | reallocate within $800; stop and ask only before passing it |
+| Spend | reallocate freely; stop and ask only before the month's total passes $2,000 |
