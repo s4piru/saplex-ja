@@ -1,6 +1,7 @@
 # The timing rules of a composed dialogue (docs/spec/03-data-pipeline.md, "Timeline rules"). Starting values.
 lead_in_s = [0.5, 2.0]  # silence before the first utterance
 tail_s = 0.5  # silence behind the last one
+agent_gap_f = 13  # frames of a silence, and of a stream gap G, inside a reply at most, from --draw 1 on (0: none)
 
 [se_offset]  # frames from the end of the user's speech to SE: lowest, median, highest
 clear = [0, 2, 6]

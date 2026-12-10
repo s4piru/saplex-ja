@@ -328,6 +328,26 @@ def trailing(text) -> bool:
     return last is not None and last.surface in JOINS and last.pos.startswith(CONTINUING) and not asks
 
 
+CORRECTS = ("いや、", "いえ、", "いいえ", "違")  # how a turn that corrects the agent begins (not the filler いやー)
+DENIES = ("、違", "違います", "じゃなくて", "ではなく")  # what a turn that corrects the agent says anywhere
+# what a request says (patterns): ください, a te- or de-form with ほしい, くれ or もらえ, お願い, ませんか, ましょう
+ASKS = ("ください", "下さい", "[てで]ほしい", "[てで]くれ", "[てで]もらえ", "お願い", "ませんか", "ましょう")
+DONE = "たて"  # after one of ASKS: a past or a connective form, not a request (手伝ってくれた, 来てくれて)
+
+
+def kind(text) -> str:
+    """The kind of the user turn `text` for the reports, the first that fits: "trailing" (`trailing`),
+    "correction" (it begins with one of CORRECTS or says one of DENIES), "request" (it says one of ASKS, and no
+    character of DONE follows it), "question" (a ？, or a final か or の), else "chit-chat"."""
+    if trailing(text):
+        return "trailing"
+    if text.startswith(CORRECTS) or any(word in text for word in DENIES):
+        return "correction"
+    if re.search(f"({'|'.join(ASKS)})(?![{DONE}])", text):
+        return "request"
+    return "question" if "？" in text or "?" in text or text.rstrip("。.！!… ").endswith(("か", "の")) else "chit-chat"
+
+
 def place(word) -> str:
     """Where a pause behind `word` falls: "filler", "particle" (a word that continues the sentence) or
     "elsewhere" (after a complete sentence, or a word that ends nothing)."""
