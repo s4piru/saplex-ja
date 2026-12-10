@@ -316,6 +316,9 @@ persona.
   real-speech fact items after every stage (2, 3a, 3b, 4a, 4b) and on each arm's 1b pack, not only at the end, so
   that the stage where content is lost shows. Report whether the hold KL at weight 1.0 keeps the facts near 1b
   without hurting the timing measures; C2's weight is set from that.
+- **Lean** (set by the owner on 2026-12-10): C1 ends with the student arm, its facts by stage and the timing check.
+  No second mix unless the student arm shows a problem that another mix would fix. C2 starts as soon as those
+  measures are in, with the settings they support, on the user side of A3 as it stands in main.
 - **Money**: ceiling $100 ($120 on fallback): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
