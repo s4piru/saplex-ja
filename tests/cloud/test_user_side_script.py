@@ -144,6 +144,7 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
 
 def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_data_takes(tmp_path, monkeypatch):
     sources = {}  # the folder that a processed part was made from
+    texts = {}  # the text run of a folder's dialogues
 
     def read_file(path):
         folder = path.removesuffix("/records.json")
@@ -151,7 +152,7 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
         size = 1000 if folder.startswith("M7-A4") else 600 if late else 20  # the kinds of 4b fill its 12,000 records
         rows = [[f"d3b-{n:06d}", "train", "u001"] for n in range(size)] + [["d3b-900000", "dev", "u185"]]
         found = {"manifest": rows, "frames": [450] * (size + 1), "source": sources.get(folder, f"M7-A2/{folder}")}
-        return [json.dumps(found).encode()]  # 36 s each
+        return [json.dumps(found | texts.get(folder, {})).encode()]  # 36 s each
 
     count = {"p1": 2, "p2": 2, "p3": 6}
     parts = [SimpleNamespace(path=f"M7-A3/{kind}/{n:03d}") for kind in count for n in range(count[kind])]
@@ -180,6 +181,26 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
     sources.update({part: next(f for f in three if f.startswith("M")) for part in three if "/p2/" in part})
     with pytest.raises(ValueError, match="stage 3b would read the compositions of"):
         user_side.manifest.info.raw_f(processed=processed, real=real, out=str(out))
+    sources.clear()
+    # A stage written alone, from parts named one by one and from two runs: the other stages stay as they were.
+    before = json.loads(out.read_text(encoding="utf-8"))
+    alone = "dialogues=M7-A3/p2/000+M7-A3/p2/001+M7-C8/p4,bargein=p3"
+    user_side.manifest.info.raw_f(processed=alone, real=real, out=str(out), stages="3b")
+    after = json.loads(out.read_text(encoding="utf-8"))
+    assert {stage: after["stages"][stage] for stage in ("2", "3a", "4a", "4b")} == {
+        stage: before["stages"][stage] for stage in ("2", "3a", "4a", "4b")
+    }
+    assert (
+        after["pools"]["dialogues"]["processed"]["folders"] == 4
+        and after["pools"]["bargein"] == before["pools"]["bargein"]
+    )
+    # A plain set and a part of another set, composed from the same dialogues of one text run at one draw.
+    three = after["stages"]["3b"]["data"].split(",")
+    numbered = [f for f in three if f.rsplit("/", 1)[-1].isdigit()]
+    plain, part = next(f for f in three if f.startswith("M") and f not in numbered), numbered[0]
+    texts.update({folder: {"text": "T1", "draw": 0} for folder in (plain, f"M7-A2/{part}")})
+    with pytest.raises(ValueError, match="stage 3b would read 20 compositions of a draw twice"):
+        user_side.manifest.info.raw_f(processed=alone, real=real, out=str(out), stages="3b")
 
 
 def test_survey_counts_the_pauses_and_the_silences_by_stage_and_pool_and_the_onsets_by_sound(

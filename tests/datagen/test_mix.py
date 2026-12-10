@@ -115,3 +115,28 @@ def test_3b_4a_and_4b_refuse_a_processed_part_beside_the_folder_it_was_made_from
     part = next(f for f in listed(made, "3b") if f.startswith("pd/"))
     other = next(f for f in KINDS["dialogues"]["plain"] if f not in listed(made, "3b"))
     assert user_side.stages(KINDS, MIX, 0, LAST, {part: other}) == made  # made from compositions that 3b does not list
+
+
+def test_a_stage_is_made_alone_from_the_kinds_it_needs():
+    made = user_side.stages(KINDS, MIX, 0, LAST)
+    for stage, kinds in user_side.NEEDS.items():
+        alone = user_side.stages({kind: KINDS[kind] for kind in kinds}, MIX, 0, LAST, only=(stage,))
+        assert alone == {stage: made[stage]}  # what the whole mix has for it, without the sets of the others
+
+
+def test_3b_4a_and_4b_refuse_two_compositions_of_a_dialogue_at_one_draw_in_two_folders():
+    found = {"text": "T1", "draw": 0, "manifest": [["d3b-000001", "train", "u0"], ["d3b-000002", "dev", "u185"]]}
+    assert user_side.compositions(found, "M/a") == {("T1", "000001", 0)}  # training records alone
+    again = found | {"manifest": [["d4a-000001", "train", "u0"], ["d4a-000001-v1", "train", "u0"]]}
+    assert user_side.compositions(again, "M/b") == {("T1", "000001", 0), ("T1", "000001-v1", 0)}
+    real = {"said": {"clips": "C1", "first": 0}, "draw": "1", "manifest": [["d3-000007", "train", "cv-1"]]}
+    assert user_side.compositions(real, "/r") == {("C1", "000007", 1)}
+    assert user_side.compositions({"manifest": [["d3b-000003", "train", "u0"]]}, "M/c") == {("M/c", "000003", 0)}
+    made = user_side.stages(KINDS, MIX, 0, LAST)
+    for stage, kind in (("3b", "d"), ("4a", "b"), ("4b", "b")):
+        one, two = [f for f in listed(made, stage) if f.startswith(f"s{kind}/")][:2]
+        drawn = {one: {("T1", "000001", 0), ("T1", "000002", 0)}, two: {("T1", "000002", 0)}}
+        with pytest.raises(ValueError, match=f"stage {stage} would read 1 compositions of a draw twice"):
+            user_side.stages(KINDS, MIX, 0, LAST, only=(stage,), drawn=drawn)
+        drawn[two] = {("T1", "000002", 2)}  # the same dialogue at another draw: another composition
+        assert user_side.stages(KINDS, MIX, 0, LAST, only=(stage,), drawn=drawn) == {stage: made[stage]}

@@ -687,7 +687,12 @@ of the stage real. From 3b on a stage names no composition twice: no folder twic
 folder it was made from (`source` of its `records.json`: the same compositions, of the same draw). `stages` refuses
 a mix in which 4a or 4b reads less than `least_real` (0.25) real, measured, or 4b lists records more than `ROOM`
 (0.05) of them away from what its updates draw, or a backchannel share more than `ROOM` above `late_backchannel`.
-`scripts/user_side.py::manifest` writes it to `configs/data/user_side_mix.json`; `--data
+It refuses as well a stage that would read two compositions of one dialogue at one draw from two folders
+(`compositions`: the text run of a synthetic set or the clips of a real one, the record's name behind its stage, and
+`draw` of its `records.json`; a processed part has its source's). `scripts/user_side.py::manifest` writes it to
+`configs/data/user_side_mix.json`: the plain pool is `[sets]`, the processed pool the runs of `process` or single
+parts of them that `--processed` names (the partition of the sources between the two pools is in what is named),
+and `--stages` writes those stages alone (each from the kinds it reads), keeping the others of the file; `--data
 configs/data/user_side_mix.json:<stage>` of the trainer names the folders of a stage (`stage_data`).
 
 ## Real conversations (plan v2, A9)
