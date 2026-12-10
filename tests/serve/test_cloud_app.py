@@ -12,6 +12,7 @@ import logging
 import sqlite3
 import sys
 import types
+from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from importlib.metadata import requires
 from pathlib import Path
@@ -26,6 +27,7 @@ from test_worker import Talker
 from saplex import locks
 from saplex.cloud import volume
 from saplex.serve import gateway, recordings
+from saplex.serve.ledger import Refusal
 from saplex.serve.protocol import pack_control
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -130,27 +132,27 @@ def test_the_worker_opens_to_a_proxy_token_only_and_the_gateway_is_the_one_publi
 @pytest.mark.parametrize(
     ("engine", "host"),
     [
-        ("fake", {"gpu": None, "cpu": 1, "memory": 1024, "volumes": {}, "startup_timeout": 300}),
+        ("fake", {"gpu": None, "cpu": 1, "memory": 1024, "volumes": {}, "startup_timeout": 180}),
         (
             "llm_jp_moshi",
-            # 420 s: a container that is not ready when its lease is over (180 s, 60 s and 180 s) is ended
+            # 300 s: a container that is not ready when its lease is over (180 s, 60 s and 60 s) is ended
             {
                 "gpu": "A10",
                 "cpu": 4,
                 "memory": 16384,
                 "volumes": {"/models": ("read-only", True)},
-                "startup_timeout": 420,
+                "startup_timeout": 300,
             },
         ),
         (
             "paper_ja",
-            # the host of its evaluation, with the files of the profile beside the models; 300 s, 60 s and 180 s
+            # the host of its evaluation, with the files of the profile beside the models; 300 s, 60 s and 60 s
             {
                 "gpu": "H200",
                 "cpu": 8,
                 "memory": 131072,
                 "volumes": {"/models": ("read-only", True), "/runs": ("read-only", True)},
-                "startup_timeout": 540,
+                "startup_timeout": 420,
             },
         ),
     ],
@@ -165,7 +167,7 @@ def test_the_worker_is_one_container_on_the_host_of_its_engine_that_ends_180_s_a
     # No floor, no buffer and no grace period: nothing runs that the options above do not name. The region is the
     # one option that changes the price, and the ledger of the gateway is given that price.
     options = {"image", "env", "gpu", "cpu", "memory", "volumes", "max_containers", "scaledown_window"}
-    assert set(worker) == options | {"startup_timeout", "port", "compute_region"}
+    assert set(worker) == options | {"startup_timeout", "port", "compute_region", "routing_region"}
     assert worker["env"]["HF_HOME"] == "/models/huggingface" and worker["env"]["HF_HUB_OFFLINE"] == "1"
     # The gateway is a small CPU host whatever the engine is, and one process: the relay holds one engine.
     assert "gpu" not in front and "volumes" not in front
@@ -173,27 +175,38 @@ def test_the_worker_is_one_container_on_the_host_of_its_engine_that_ends_180_s_a
     assert front["startup_timeout"] == 60
     # The provider stops a server by its last HTTP request, also under an open WebSocket: the gateway outlasts the
     # ticket and the session that may follow that request, and has a session long for what is in flight when it stops.
-    assert (front["scaledown_window"], front["exit_grace_period"]) == (60 + 180 + 60, 180 + 30)
+    assert (front["scaledown_window"], front["exit_grace_period"]) == (60 + 60 + 60, 60 + 30)
     options = {"image", "env", "secrets", "cpu", "memory", "max_containers", "startup_timeout", "port"}
-    assert set(front) == options | {"unauthenticated", "scaledown_window", "exit_grace_period", "compute_region"}
+    options |= {"unauthenticated", "scaledown_window", "exit_grace_period", "compute_region", "routing_region"}
+    assert set(front) == options
 
 
 @pytest.mark.parametrize(
-    ("setting", "regions", "times"),
+    ("setting", "regions", "times", "routed"),
     [
-        ({}, ("us-east", "us-east"), ("1.75", "1.75")),  # the worker beside the gateway
-        ({"SAPLEX_GATEWAY_REGION": "eu-west"}, ("eu-west", "eu-west"), ("1.75", "1.75")),  # and so where it goes
-        ({"SAPLEX_WORKER_REGION": "us"}, ("us", "us-east"), ("1.15", "1.75")),  # in the broad region around it
-        ({"SAPLEX_WORKER_REGION": "", "SAPLEX_GATEWAY_REGION": "eu"}, (None, "eu"), ("1", "1.15")),
-        ({"SAPLEX_GATEWAY_REGION": ""}, (None, None), ("1", "1")),
-        ({"SAPLEX_GATEWAY_REGION": "", "SAPLEX_WORKER_REGION": "us"}, ("us", None), ("1.15", "1")),
-        ({"SAPLEX_GATEWAY_REGION": "eu", "SAPLEX_WORKER_REGION": "eu-north"}, ("eu-north", "eu"), ("1.75", "1.15")),
+        ({}, ("us-west", "us-west"), ("1.75", "1.75"), "us-west"),  # the worker beside the gateway, in Oregon
+        ({"SAPLEX_GATEWAY_REGION": "eu-west"}, ("eu-west", "eu-west"), ("1.75", "1.75"), "eu-west"),  # where it goes
+        ({"SAPLEX_WORKER_REGION": "us"}, ("us", "us-west"), ("1.15", "1.75"), "us-west"),  # in the broad one around it
+        ({"SAPLEX_WORKER_REGION": "", "SAPLEX_GATEWAY_REGION": "eu"}, (None, "eu"), ("1", "1.15"), "us-east"),
+        ({"SAPLEX_GATEWAY_REGION": ""}, (None, None), ("1", "1"), "us-east"),  # no narrow pin: the provider's own
+        ({"SAPLEX_GATEWAY_REGION": "", "SAPLEX_WORKER_REGION": "us"}, ("us", None), ("1.15", "1"), "us-east"),
+        (
+            {"SAPLEX_GATEWAY_REGION": "eu", "SAPLEX_WORKER_REGION": "eu-north"},
+            ("eu-north", "eu"),
+            ("1.75", "1.15"),
+            "eu-north",
+        ),
     ],
 )
-def test_each_server_runs_in_the_region_of_its_setting_and_the_price_of_that_is_known(deploy, setting, regions, times):
+def test_each_server_runs_in_the_region_of_its_setting_and_the_price_of_that_is_known(
+    deploy, setting, regions, times, routed
+):
     cloud = deploy(**setting)
     assert tuple(cloud.modal.servers[name]["compute_region"] for name in ("Worker", "Gateway")) == regions
     assert (cloud.WORKER_TIMES, cloud.GATEWAY_TIMES) == tuple(Fraction(factor) for factor in times)
+    # The requests of both servers are routed through the narrow region that is pinned: the packets of a
+    # conversation pass the proxy of each.
+    assert [cloud.modal.servers[name]["routing_region"] for name in ("Worker", "Gateway")] == [routed, routed]
 
 
 @pytest.mark.parametrize(
@@ -220,9 +233,9 @@ def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy
         "SAPLEX_HOURS": "",
         "SAPLEX_ORIGINS": "",
     }
-    regions = {"SAPLEX_GATEWAY_REGION": "us-east", "SAPLEX_WORKER_REGION": "us-east"}
+    regions = {"SAPLEX_GATEWAY_REGION": "us-west", "SAPLEX_WORKER_REGION": "us-west"}
     limits = dict.fromkeys(("SAPLEX_DAY_CENTS", "SAPLEX_MONTH_CENTS", "SAPLEX_VISITOR_SESSIONS"), "")
-    limits |= {"SAPLEX_RECORD": "0", "SAPLEX_HEAD": ""}
+    limits |= {"SAPLEX_RECORD": "0", "SAPLEX_HEAD": "", "SAPLEX_SESSION_S": "", "SAPLEX_SILENCE_S": ""}
     assert servers["Gateway"]["env"] == {**closed, "SAPLEX_CLIENT_HEADER": "x-forwarded-for", **limits, **regions}
     assert servers["Gateway"]["env"].items() <= servers["Worker"]["env"].items()
 
@@ -240,6 +253,8 @@ def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(dep
         "SAPLEX_VISITOR_SESSIONS": "20",
         "SAPLEX_RECORD": "0",
         "SAPLEX_HEAD": "/runs/M7-D3/20261210T000000Z/checkpoints/thinker/model.pt",
+        "SAPLEX_SESSION_S": "180",
+        "SAPLEX_SILENCE_S": "45",
         "SAPLEX_GATEWAY_REGION": "eu-west",
         "SAPLEX_WORKER_REGION": "eu",
     }
@@ -429,11 +444,11 @@ async def test_a_visit_runs_through_the_apps_that_the_two_containers_serve(deplo
     events = await browser.closed()
 
     assert kinds(events) == "aR..Cc"
-    ready = {"type": "ready", "engine": "fake", "revision": "none", "frame_samples": 1920, "deadline": 180.0}
+    ready = {"type": "ready", "engine": "fake", "revision": "none", "frame_samples": 1920, "deadline": 60.0}
     assert told(events)[0] == ready
     assert stack.dialled == [("wss://worker.example", {"Modal-Key": "wk-made-up", "Modal-Secret": "ws-made-up"})]
     # The host of the fake engine is a core and a GiB: 5.53 cents an hour, and 1.75 times that in the region
-    # `us-east`. A lease reserves 2 cents of the 10 of a day.
+    # `us-west`. A lease reserves 2 cents of the 10 of a day.
     assert [(lease[0], *lease[2:]) for lease in stack.leases()] == [("settled", 2, 1)]
 
 
@@ -537,9 +552,9 @@ async def test_a_visit_to_the_baseline_runs_at_the_price_and_with_the_revision_o
 
     stack.net.worker = 200
     _, session = await stack.post()
-    # An A10, 4 cores and 16 GiB are 1.31 USD an hour, 2.29 in the region `us-east`, and the worker has 180 s to
-    # start: 620 s with the idle time are 40 cents (23 at the list price, 26 in `us`).
-    assert [lease[2] for lease in stack.leases()] == [40]
+    # An A10, 4 cores and 16 GiB are 1.31 USD an hour, 2.29 in the region `us-west`, and the worker has 180 s to
+    # start: 500 s with the idle time are 32 cents (19 at the list price, 21 in `us`).
+    assert [lease[2] for lease in stack.leases()] == [32]
     browser = Browser(stack.app)
     browser.hello(session["ticket"])
     await browser.speak(mic(True, True))
@@ -549,9 +564,55 @@ async def test_a_visit_to_the_baseline_runs_at_the_price_and_with_the_revision_o
     assert kinds(events) == "aR..TCc"
     revision = volume.MODELS["llm-jp/llm-jp-moshi-v1"]
     ready = {"type": "ready", "engine": "llm-jp-moshi-v1", "revision": revision, "frame_samples": 1920}
-    assert told(events)[0] == {**ready, "deadline": 180.0}
+    assert told(events)[0] == {**ready, "deadline": 60.0}
     # The text of a token is the one that the engine of the worker gives.
     assert told(events)[1] == {"type": "token", "frame": 1, "id": 102, "kind": "content", "text": "<102>"}
+
+
+@pytest.mark.parametrize(
+    ("engine", "lease_s", "reserved", "day", "cold_s", "alone", "warm", "worst"),
+    # The cold start as it was measured: 210 s at most on the H200, about 120 s on the A10 (spec 07, "Limits").
+    [("paper_ja", 420, 193, 1119, 210, 7, 12, 5), ("llm_jp_moshi", 300, 32, 229, 120, 8, 12, 7)],
+)
+def test_the_release_reserves_this_much_for_a_lease_and_a_day_admits_this_many_sessions(
+    deploy, monkeypatch, store, engine, lease_s, reserved, day, cold_s, alone, warm, worst
+):
+    """The numbers of `docs/reports/M7-C5-release.md`: a change of a limit, a region or a host shows here."""
+    cloud = deploy(SAPLEX_ENGINE=engine)  # the release: both servers in `us-west`, 1.75 times the list price
+    prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
+    price = cloud.WORKER_TIMES * locks.usd_per_second(prices, cloud.GPU, cloud.CORES, cloud.GIB)
+    made = []
+
+    class Seen(gateway.Admission):
+        def __init__(self, ledger, **how):
+            made.append((ledger, how["cost"]))
+            super().__init__(ledger, **how)
+
+    monkeypatch.setattr(gateway, "Admission", Seen)
+    gateway.build(ENV, sqlite3.connect(store), WORKER, price, cloud.COLD_S)
+    ((ledger, cost),) = made
+    limits = ledger.limits
+    assert (limits.lease_seconds, cost(limits.lease_seconds), limits.day_cents) == (lease_s, reserved, day)
+    assert limits.visitor_sessions == 2
+
+    def admitted(number, held):
+        """The sessions that the ledger admits on day `number`, two of each visitor, when each has held the slot
+        for `held` seconds and is settled before the next one asks."""
+        at, count = datetime(2026, 12, 20 + number, tzinfo=timezone.utc), 0
+        while True:
+            lease = ledger.reserve(f"{number}-{count}", f"visitor {count // 2}", reserved, at)
+            if isinstance(lease, Refusal):
+                assert lease.reason == "budget" and cost(held) <= reserved  # no session is billed above its lease
+                return count
+            ledger.activate(lease.id, lease.epoch, at)
+            ledger.settle(lease.id, cost(held), at + timedelta(seconds=held))
+            count += 1
+
+    # Each visit alone (the cold start, then 60 s), back to back on a warm worker (60 s), and every lease at its
+    # worst case. The ledger bills each of them the idle time and the end of the container.
+    assert [admitted(number, held) for number, held in enumerate((cold_s + 60, 60, lease_s))] == [alone, warm, worst]
+    at = datetime(2026, 12, 23, tzinfo=timezone.utc)
+    assert [ledger.reserve(f"key-{n}", "one visitor", reserved, at) for n in range(3)][2] == Refusal("quota")
 
 
 def test_the_real_client_accepts_the_two_servers_for_both_engines(monkeypatch):

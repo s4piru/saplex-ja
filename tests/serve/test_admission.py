@@ -30,7 +30,7 @@ from saplex.serve.relay import Grant, conversation, relay_app
 SPEC_07 = Path(__file__).resolve().parents[2] / "docs" / "spec" / "07-serving.md"
 KEY, SALT = b"a made-up key for the tickets", b"a made-up salt"
 ADDRESS = "203.0.113.7"
-LEASE_S = 420.0  # the seconds of a lease in these tests: a cold start of 180 s, the ticket and the session
+LEASE_S = 420.0  # the seconds of a lease in these tests: a cold start of 300 s, the ticket and the session
 RESERVED = 21  # cost(LEASE_S)
 EXPIRY = int(T0.timestamp()) + 60  # of a ticket made at T0
 GOOD = {"key": "key-1", "bot": "human"}  # the body of a POST that is admitted
@@ -180,16 +180,16 @@ def test_a_visitor_is_admitted_waits_for_the_engine_talks_and_is_billed(desk, ca
 
     desk.wait(1)
     grant = desk.app.redeem(ticket)
-    assert grant == Grant(lease_id, 1, 180.0) and desk.ledger.slot_epoch() == grant.epoch
+    assert grant == Grant(lease_id, 1, 60.0) and desk.ledger.slot_epoch() == grant.epoch
     assert desk.get(session) == (200, {"id": lease_id, "state": "active"})
     assert len(desk.warmed) == 3  # a session that has begun asks the engine for nothing
 
-    # The relay ends the session 95 s later. The lease held the slot for 100 s: 310 s at a cent for every 30 s.
-    desk.wait(95)
-    desk.app.ended(grant.lease, "end", 95.0)
+    # The relay ends the session 55 s later. The lease held the slot for 60 s: 270 s at a cent for every 30 s.
+    desk.wait(55)
+    desk.app.ended(grant.lease, "end", 55.0)
     assert desk.get(session) == (200, {"id": lease_id, "state": "ended"})
-    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, 11), MONTH: (0, 11)}
-    assert f"lease {lease_id} ended after 95.0 s of session: end" in caplog.text
+    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, 9), MONTH: (0, 9)}
+    assert f"lease {lease_id} ended after 55.0 s of session: end" in caplog.text
 
     # No key, no ticket and no address is in the log.
     assert not any(secret in caplog.text for secret in (KEY.decode(), SALT.decode(), ticket, ADDRESS))
@@ -233,7 +233,7 @@ def test_a_ticket_of_admission_opens_a_session_of_the_relay_and_the_relay_settle
             200,
             {"id": session["id"], "state": "active"},
         )
-        desk.wait(100)
+        desk.wait(50)
         browser.text(pack_control("end"))
         first = told(await browser.closed())
 
@@ -244,11 +244,11 @@ def test_a_ticket_of_admission_opens_a_session_of_the_relay_and_the_relay_settle
     session, (ready, closed), again = asyncio.run(visit())
 
     assert (ready["type"], ready["engine"], ready["revision"]) == ("ready", "fake", "r1")
-    assert ready["deadline"] == pytest.approx(180, abs=1) and closed == {"type": "closed", "reason": "end"}
+    assert ready["deadline"] == pytest.approx(60, abs=1) and closed == {"type": "closed", "reason": "end"}
     assert again == [{"type": "closed", "reason": "ticket"}]
     assert engine.seeds == [1]  # one session reached the engine, with the epoch of its lease as the seed
     assert desk.get(session) == (200, {"id": session["id"], "state": "ended"})
-    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, 11), MONTH: (0, 11)}
+    assert slot(desk.ledger) == (None, 1) and books(desk.ledger) == {DAY: (0, 9), MONTH: (0, 9)}
 
 
 def test_the_engine_is_asked_to_start_only_for_a_lease_whose_claim_of_the_slot_is_committed(desk):
@@ -304,7 +304,7 @@ def test_no_ticket_is_redeemed_for_a_lease_that_does_not_hold_the_slot_in_the_st
     assert desk.app.redeem(sign("rolled-back", 1, EXPIRY)) is None  # its reserve did not commit
     assert desk.app.redeem(sign("waiting", 0, EXPIRY)) is None and desk.app.redeem(sign("waiting", 1, EXPIRY)) is None
     assert desk.app.redeem(sign("holder", 2, EXPIRY)) is None  # not the epoch of its claim
-    assert desk.app.redeem(sign("holder", 1, EXPIRY)) == Grant("holder", 1, 180.0)
+    assert desk.app.redeem(sign("holder", 1, EXPIRY)) == Grant("holder", 1, 60.0)
 
 
 def test_visitors_wait_in_a_queue_that_moves_when_its_first_asks(desk):
@@ -591,7 +591,7 @@ def test_a_ticket_is_good_for_60_s(desk):
     desk.wait(59.25)
     assert desk.app.redeem(ticket) is None and desk.get(session)[1]["state"] == "ready"
     desk.wait(-0.001)
-    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 180.0)
+    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 60.0)
 
 
 def test_a_ticket_opens_one_session_also_after_a_restart(desk, store):
@@ -599,7 +599,7 @@ def test_a_ticket_opens_one_session_also_after_a_restart(desk, store):
     first, second = desk.ticket(session), desk.ticket(session)
     assert first != second  # every GET of a session that is ready gives a new ticket
 
-    assert desk.app.redeem(second) == Grant(session["id"], 1, 180.0)
+    assert desk.app.redeem(second) == Grant(session["id"], 1, 60.0)
     assert desk.app.redeem(second) is None
     assert desk.app.redeem(first) is None  # the other ticket of the lease is void too
 
@@ -612,10 +612,10 @@ def test_a_ticket_opens_one_session_also_after_a_restart(desk, store):
 
 def test_a_ticket_that_is_redeemed_late_opens_a_shorter_session(desk):
     session = desk.visitor(1)
-    desk.wait(298)
-    ticket = desk.ticket(session)  # the engine took 300 s to start, where the lease allows it 180 s
+    desk.wait(388)
+    ticket = desk.ticket(session)  # the engine took 390 s to start, where the lease allows it 300 s
 
-    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 120.0)
+    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 30.0)
 
 
 def test_the_ticket_of_a_lease_whose_seconds_are_over_is_void(desk):
@@ -667,7 +667,7 @@ def test_a_ticket_that_admission_did_not_make_is_not_redeemed(desk, monkeypatch)
     # Each one was turned down by a comparison in constant time with a MAC under the key.
     assert len(compared) == len(forged) and all(type(a) is bytes and len(b) == 64 for a, b in compared)
     # None of them took the ticket out of use.
-    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 180.0)
+    assert desk.app.redeem(ticket) == Grant(session["id"], 1, 60.0)
 
 
 @pytest.mark.parametrize(("held", "billed"), [(120, 11), (120.001, 12)])
