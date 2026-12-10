@@ -191,3 +191,10 @@ set `<name>-ns` (the clip mixed with a room tone of about -60 dBFS and run throu
 at -20 dB, as the noise suppression of a browser meets it) is written beside it, with the same items, ids, checks and
 clip lengths and the field `variant` set. The variants of a set of real speech stay on the private data volume. A
 variant is processed from the stored clips, not scored, so reading a sealed set for it leaves no line in `sets.USED`.
+
+The variant `silence` (task M7-C8, `make_variants.py::silence`, sets of dev alone) is the user channel after the step
+`silence` of the training chain, by the chain's own functions (`augment.silenced` with `user_side.spans` and
+`quiet_pauses`): digital silence outside the speech and inside a quiet pause. Each item has `silenced`; an item whose
+pause sounds, for which the chain has no such step, is a plain copy marked false, so the set pairs item by item with
+the plain one. A turn of `e11` has no pause, so its variant only silences outside the turn. `make_variants.py::split`
+counts the rows of a run that read the variant for the silenced items and for the plain copies, apart.
