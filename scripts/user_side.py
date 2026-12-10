@@ -36,6 +36,7 @@ stay out (`left_out.json`, the copy of `clean`), and the records go to the folde
 `configs/data/user_side.toml` (`saplex.datagen.user_side.mix`).
 """
 
+import hashlib
 import http.client
 import io
 import json
@@ -44,6 +45,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from itertools import islice
 from pathlib import Path
 
@@ -552,13 +554,160 @@ def scanned(asked) -> dict:
 
 
 E1_PAUSE_S = (0.64, 2.0)  # s of the pause of an item of the set E1_SET (the owner, 2026-12-10)
+EPISODE_MOST = 4  # turns of J-CHAT kept from one dialogue of the corpus, its nearest to an episode (plan v2, C2)
 E1_SET = "e1-jchat-dev"  # below /data/sets, where a job of scripts/run_paper.py finds it as /voices/sets
+WORDS = "/data/jchat/words"  # on the private data volume: `<split>/<part>.json`, the aligner's words (`words_job`)
+SHORT_S = 0.4  # s of a measured silence under which the proof "manifest" must fail (decision 0130)
+MANIFEST_MOST = 0.05  # of the sentence ends with such a silence that it may pass, or it proves no end (0130)
+HF = modal.Secret.from_name("huggingface", required_keys=["HF_TOKEN"])
 E5_SET = "e5-jchat-dev"  # below /data/backchannels (not /data/sets: no index.json): acknowledgements of the
 # speakers of J-CHAT's dev parts, each its own
 CUTS = 16  # dialogues of J-CHAT that `natural --floor` aligns at a time
 RULER = 4.0  # s of a diarizer turn inside which a control word of the ruler lies, at the least
 CONTROL = (0.3, 1.2)  # s of a control word of the ruler
 REFERENCE = 10.0  # s of a voice's speech that the ruler hears as the voice, at the most
+
+
+def jchat_parts(split, parts=0, part_range="") -> list[Path]:
+    """The stored J-CHAT parts of `split` that a job reads: for "train" those `<first>:<end>` of `part_range` in
+    order, `parts` of them spread over all, or all; for "dev" all held-out dev parts."""
+    from saplex.cloud import jchat
+
+    if split != "train":
+        return sorted(one.parent for one in Path(jchat.ROOT, "heldout", "dev").glob("*/meta.json"))
+    found = jchat.parts(jchat.ROOT)
+    if part_range:
+        first, end = map(int, part_range.split(":"))
+        return found[first:end]
+    return japanese.spread(found, parts) if parts else found
+
+
+def aligned(aligner, waves, texts, deadline) -> list:
+    """The aligner's words of `waves` (at encode.RATE) with their `texts`, in batches of 8; a batch the GPU does
+    not hold in halves."""
+    from saplex.align.aligner import align
+
+    def step(first, size):
+        pairs = [(one, encode.RATE) for one in waves[first : first + size]]
+        return align(aligner, pairs, texts[first : first + size])
+
+    made = []
+    for at in range(0, len(waves), 8):
+        volume.check_deadline(deadline)
+        made += tts_bakeoff.halving(step, at, min(8, len(waves) - at))
+    return made
+
+
+def part_audio(part):
+    """The audio of the stored J-CHAT part `part` at encode.RATE (its windows are at jchat.RATE)."""
+    import numpy as np
+
+    arguments = ["-i", str(part / "audio.flac"), "-f", "f32le", "-ar", str(encode.RATE), "-ac", "1"]
+    return np.frombuffer(augment.ffmpeg(arguments, None), "<f4")
+
+
+@app.function(image=ears, **PRIVATE)
+def words_job(run_id: str, deadline: float, split: str, part_range: str) -> dict:
+    """The aligner's words of every window of the J-CHAT parts of `split` (`jchat_parts`, all of them without
+    `part_range`), once, for every cut after it (`cut_job`): WORDS/<split>/<part>.json, {"aligner", "windows"},
+    for each window of the part in its order (`meta.json`, `jchat.stored`) its words of `train.json` as
+    [word, start, end] in s from the window's first sample, [] for a window without a text. A part stored already
+    is passed over; each part is committed when it is written."""
+    from saplex.cloud import jchat
+
+    began = time.time()
+    volume.claim(Path(volume.RUNS_MOUNT, TASK, run_id, "attempt-words"), runs.commit)
+    volume.check_deadline(deadline)
+    tts_bakeoff.verify(LOCK, (tts_bakeoff.ASR, tts_bakeoff.ALIGNER))
+    _, aligner, where = tts_bakeoff.load_ears()
+    done, windows = [], 0
+    for part in jchat_parts(split, part_range=part_range):
+        out = Path(WORDS, split, f"{part.name}.json")
+        if out.exists():
+            continue
+        texts, spans = jchat.talks(part)[0], jchat.stored(part)
+        audio = part_audio(part)
+        listed = [k for k, text in enumerate(texts) if normalize(text)]
+        waves = [audio[spans[k][0] * 3 // 2 : spans[k][1] * 3 // 2] for k in listed]  # 16 to 24 kHz
+        found = aligned(aligner, waves, [texts[k] for k in listed], deadline)
+        stored = [[] for _ in texts]
+        for k, said in zip(listed, found, strict=True):
+            stored[k] = [[word, round(start, 3), round(end, 3)] for word, start, end in said]
+        out.parent.mkdir(parents=True, exist_ok=True)
+        written = out.with_suffix(".tmp")
+        written.write_text(json.dumps({"aligner": tts_bakeoff.ALIGNER, "windows": stored}), encoding="utf-8")
+        written.rename(out)
+        data.commit()
+        done, windows = [*done, part.name], windows + len(listed)
+        print(f"{part.name}: {len(listed)} windows after {time.time() - began:.0f} s", flush=True)
+    return {
+        "run": run_id,
+        "split": split,
+        "parts": done,
+        "windows": windows,
+        "seconds": {"job": time.time() - began},
+    } | where
+
+
+CUTTERS = 16  # CPU containers of `cut_job` at once
+
+
+@app.function(
+    image=ears,
+    secrets=[HF],
+    max_containers=CUTTERS,
+    **(PRIVATE | {"cpu": (4, 4), "memory": 1024 * 16, "timeout": 3600}),
+)
+def cut_job(split: str, name: str, ended: bool) -> dict:
+    """The turns with a pause of their own of the J-CHAT part `name` of `split`, on the CPU, from its stored words
+    (`words_job`: FileNotFoundError without them, nothing is aligned twice) and the manifest of its archive, read
+    again in memory: `rules.cut_turns` (pauses of PAUSE_S, E1_PAUSE_S for dev, behind a filler or a particle; an
+    end proved by `rules.end_proof` unless `ended` is False), one diarized speaker over the turn (`jchat.alone`),
+    SECONDS of speech. Returns every turn as its voice (that speaker of its dialogue, `rules.talker`), opaque
+    labels of its dialogue and show, its wave at encode.RATE (EDGE around its words), its words and its proof;
+    and the counts, with the check of the proof "manifest" where the silence is measured: of the sentence ends
+    inside a window with a silence under SHORT_S behind them, those that its manifest's test (`rules.unheard`, with
+    the diarizer turns) would pass (decision 0130)."""
+    from saplex.cloud import jchat
+
+    part = Path(jchat.ROOT, "windows" if split == "train" else "heldout/dev", name)
+    stored = json.loads(Path(WORDS, split, f"{name}.json").read_text(encoding="utf-8"))["windows"]
+    meta = json.loads((part / "meta.json").read_text(encoding="utf-8"))
+    texts, spans, cuts, starts = jchat.talks(part)[0], jchat.stored(part), meta["cuts"], meta["starts"]
+    low, high = rules.PAUSE_S if split == "train" else E1_PAUSE_S
+    talkers = jchat.manifest(part, os.environ["HF_TOKEN"], tempfile.mkdtemp(), {})
+    audio, rate, counts, turns = part_audio(part), encode.RATE, Counter(), []
+    labels = {one: hashlib.sha256(one.encode()).hexdigest()[:10] for one in {*cuts, *meta["shows"]}}
+    for k, (text, said) in enumerate(zip(texts, stored, strict=True)):
+        if not said:
+            continue
+        said, (first, last), second = [tuple(one) for one in said], spans[k], starts[k]
+        wave, (diarized, spoken) = audio[first * 3 // 2 : last * 3 // 2], talkers[cuts[k]]
+        following = starts[k + 1] if k + 1 < len(cuts) and cuts[k + 1] == cuts[k] else None
+        place = (second, second + (last - first) / jchat.RATE, following)
+        loud, places, stops = rules.loudness(wave, rate), rules.placed(said, text), rules.marks(said, text)
+        for at, _, _ in rules.pauses(said, loud, low, high):
+            counts[f"jchat, pauses, {places[at]}"] += 1
+        for at in range(len(said) - 1):  # the check of "manifest" where the window measures the silence
+            passes = rules.unheard(spoken, diarized, second + said[at][2])
+            if stops[at][0] and said[at + 1][1] - said[at][2] < SHORT_S:
+                counts["manifest check, short silences"] += 1
+                counts["manifest check, short silences passed"] += passes
+            elif stops[at][0] and rules.end_proof(said, at, text, loud) == "quiet":
+                counts["manifest check, quiet ends"] += 1
+                counts["manifest check, quiet ends passed"] += passes
+        for begin, _, end, proof in rules.cut_turns(said, loud, low, high, text, spoken, place, ended, diarized):
+            start, stop = said[begin][1], said[end][2]
+            who = jchat.alone(diarized, second + start, second + stop)
+            if who is None:  # another speaker in it, or none
+                counts["jchat, not one speaker"] += 1
+            elif builds.SECONDS[0] <= stop - start <= builds.SECONDS[1]:
+                piece = wave[max(0, round((start - builds.EDGE) * rate)) : round((stop + builds.EDGE) * rate)]
+                words = "".join(word for word, _, _ in said[begin : end + 1])
+                voice, episode, show = rules.talker(cuts[k], who), labels[cuts[k]], labels[meta["shows"][k]]
+                turns.append((voice, episode, show, piece.copy(), words, proof))
+                counts[f"jchat, cut, {proof}"] += 1
+    return {"turns": turns, "counts": dict(counts)}
 
 
 def piece(wave, said, first, last, rate):
@@ -826,41 +975,38 @@ def floor_out(run_id, began, split, turns, nods, ruler, counts) -> dict:
     return result
 
 
-@app.function(image=ears, secrets=[modal.Secret.from_name("huggingface", required_keys=["HF_TOKEN"])], **PRIVATE)
+@app.function(image=ears, secrets=[HF], **PRIVATE)
 def natural_job(
     run_id: str,
     deadline: float,
     split: str,
     clips: list,
     parts: int,
-    windows: int,
     most: int,
+    part_range: str = "",
     floor: bool = False,
     names: list = None,
     items: list = None,
 ) -> dict:
-    """Turns with a pause of their own in recorded speech (the owner, 2026-12-10), by the aligner's word times:
-    with `split` "train", from `windows` windows of `parts` training parts of J-CHAT (`rules.cut_turns`: pauses of
-    PAUSE_S behind a filler or a particle, a turn that ends a sentence of the corpus's text before a silence; the
-    diarizer turns of the manifest, read again in memory, have one speaker over the whole turn, `jchat.alone`; the
-    voice of a turn is that speaker of its dialogue, `rules.talker`, so that its turns make dialogues of one
-    speaker) and from the clips of the runs `clips` of `fetch` (one
-    speaker each: every pause of PAUSE_S, none longer), as the clips of a run of `fetch` for `reply` and `real`:
-    below `user-side/<run id>/`, `clips.json` with each turn's `pause` and its `place`. Leaves out a clip that a
-    build of M7-B4 holds outside `train` (the same file of the same fetch, or the same sentence of the same source:
-    a recording fetched again), and every clip of its speaker (as `clean`). With `split` "dev" (no `clips`), the
-    stored set E1_SET of at most `most` items from the held-out dev parts of J-CHAT, pauses of E1_PAUSE_S. A cut
-    turn is heard again (Qwen3-ASR, kana CER up to GATE against the corpus's words) and timed again in its clip;
-    its pause must hold. With `floor`, the turns of one voice of the parts `names` instead, and the acknowledgements
-    of the user items `items` (`floored`, `floor_out`)."""
-    import numpy as np
-
-    from saplex.align.aligner import align
-    from saplex.cloud import jchat
+    """Turns with a pause of their own in recorded speech (the owner, 2026-12-10; decision 0130): with `split`
+    "train", from every window of `parts` training parts of J-CHAT spread over all, or of those of `part_range`
+    (`cut_job`, on the CPU, from the stored words of `words_job`: an end with its proof, one diarized speaker; the
+    voice of a turn is that speaker of its dialogue, so that its turns make dialogues of one speaker; at most
+    EPISODE_MOST turns of one dialogue of the corpus) and from the clips of the runs `clips` of `fetch` (one
+    speaker each: every pause of PAUSE_S, none longer; the proof "clip"), as the clips of a run of `fetch` for
+    `reply` and `real`: below `user-side/<run id>/`, `clips.json` with each turn's `pause`, `place` and `proof`.
+    Where its check fails (MANIFEST_MOST), "manifest" proves no end: such a turn is dropped (in dev, kept with no
+    proof). Leaves out a clip that a build of M7-B4 holds outside `train` (the same file of the same fetch, or the
+    same sentence of the same source: a recording fetched again), and every clip of its speaker (as `clean`). With
+    `split` "dev" (no `clips`), the stored set E1_SET of at most `most` items from the held-out dev parts of
+    J-CHAT, pauses of E1_PAUSE_S, no end required (each clip names its proof). A cut turn is heard again
+    (Qwen3-ASR, kana CER up to GATE against the corpus's words) and timed again in its clip; its pause must hold.
+    With `floor`, the turns of one voice of the parts `names` instead, and the acknowledgements of the user items
+    `items` (`floored`, `floor_out`)."""
     from saplex.eval import sets
 
-    if split != "train" and clips:
-        raise ValueError("the clips of `fetch` are for `--split train` alone: the set of dev is J-CHAT's held-out dev")
+    if split != "train" and (clips or part_range):
+        raise ValueError("the clips of `fetch` and a part range are for `--split train` alone: dev is J-CHAT's dev")
     if floor and split != "train" and Path(commonvoice.MOUNT, "backchannels", E5_SET).exists():
         raise FileExistsError(f"the folder {E5_SET} is written once")
     began = time.time()
@@ -869,75 +1015,41 @@ def natural_job(
     tts_bakeoff.verify(LOCK, (tts_bakeoff.ASR, tts_bakeoff.ALIGNER))
     asr, aligner, where = tts_bakeoff.load_ears()
     low, high = rules.PAUSE_S if split == "train" else E1_PAUSE_S
-    rate, counts = encode.RATE, {}
+    rate, counts = encode.RATE, Counter()
 
     def count(*key):
-        counts[", ".join(key)] = counts.get(", ".join(key), 0) + 1
+        counts[", ".join(key)] += 1
 
     def hear(waves, texts):  # Qwen3-ASR and the aligner on each of `waves`, which says `texts`
         asked = [{"file": str(k), "text": text} for k, text in enumerate(texts)]
         read = lambda path: waves[int(path.name)]  # noqa: E731
         return tts_bakeoff.recognize(Path(tempfile.mkdtemp()), deadline, asr, aligner, asked, 8, read)
 
-    def timed(waves, texts):  # the aligner's words, in batches; a batch the GPU does not hold in halves
-        def step(first, size):
-            return align(aligner, [(one, rate) for one in waves[first : first + size]], texts[first : first + size])
-
-        made = []
-        for at in range(0, len(waves), 8):
-            volume.check_deadline(deadline)
-            made += tts_bakeoff.halving(step, at, min(8, len(waves) - at))
-        return made
+    def timed(waves, texts):  # the aligner's words of `waves` (`aligned`), for `floored`
+        return aligned(aligner, waves, texts, deadline)
 
     if floor:
         return floor_out(run_id, began, split, *floored(deadline, split, names, items, timed, hear)) | where
 
-    # J-CHAT: the windows with a text of the parts, at 24 kHz, and the dialogue of each
-    if split == "train":
-        chosen = japanese.spread(jchat.parts(jchat.ROOT), parts)
-    else:
-        chosen = sorted(one.parent for one in Path(jchat.ROOT, "heldout", "dev").glob("*/meta.json"))
-    # (part, text, dialogue, first and last sample at 16 kHz, its dialogue in the corpus and its first second there)
-    listed = []  # of every window with a text
-    for part in chosen:
-        meta = json.loads((part / "meta.json").read_text(encoding="utf-8"))
-        if any(jchat.held(show) != (None if split == "train" else "dev") for show in meta["shows"]):
-            raise ValueError(f"the part {part.name} has a show of another split")
-        listed += [
-            (part, text, span, name, second)
-            for text, _, span, name, second in zip(
-                *jchat.talks(part), jchat.stored(part), meta["cuts"], meta["starts"], strict=True
-            )
-            if normalize(text)
-        ]
-    chosen_windows, timed_windows = japanese.spread(listed, windows), 0
-    cut, listings, folder = [], {}, tempfile.mkdtemp()  # (source, voice, wave, text) of every turn cut at a pause
-    for part in sorted({one[0] for one in chosen_windows}):  # a part at a time: its windows' audio, then the cuts
-        talkers = jchat.manifest(part, os.environ["HF_TOKEN"], folder, listings)
-        arguments = ["-i", str(part / "audio.flac"), "-f", "f32le", "-ar", str(rate), "-ac", "1"]
-        audio = np.frombuffer(augment.ffmpeg(arguments, None), "<f4")
-        found = [
-            (audio[first * 3 // 2 : last * 3 // 2].copy(), text, name, talkers[name], second)  # 16 to 24 kHz
-            for where, text, (first, last), name, second in chosen_windows
-            if where == part
-        ]
-        del audio
-        words, timed_windows = timed([one[0] for one in found], [one[1] for one in found]), timed_windows + len(found)
-        for (wave, text, name, diarized, second), said in zip(found, words, strict=True):
-            loud, places = rules.loudness(wave, rate), rules.placed(said, text)
-            for at, _, _ in rules.pauses(said, loud, low, high):
-                count("jchat", "pauses", places[at])
-            for first, _, last in rules.cut_turns(said, loud, low, high, text):
-                start, end = said[first][1], said[last][2]
-                who = jchat.alone(diarized, second + start, second + end)
-                if who is None:  # another speaker in it, or none
-                    count("jchat", "not one speaker")
-                elif builds.SECONDS[0] <= end - start <= builds.SECONDS[1]:
-                    piece = wave[max(0, round((start - builds.EDGE) * rate)) : round((end + builds.EDGE) * rate)]
-                    spoken = "".join(word for word, _, _ in said[first : last + 1])
-                    cut.append(("jchat", rules.talker(name, who), piece, spoken))
-        del found
-    print(f"{timed_windows} windows timed, {len(cut)} turns cut after {time.time() - began:.0f} s", flush=True)
+    # J-CHAT: the turns that `cut_job` cuts out of every part on the CPU
+    chosen = [part.name for part in jchat_parts(split, parts, part_range)]
+    cut, origin = [], {}  # (source, voice, wave, text, proof) of every turn cut at a pause; a voice's dialogue, show
+    for result in cut_job.starmap([(split, name, split == "train") for name in chosen]):
+        counts.update(result["counts"])
+        for voice, episode, show, wave, text, proof in result["turns"]:
+            origin[voice] = (episode, show)
+            cut.append(("jchat", voice, wave, text, proof))
+    checked = counts["manifest check, short silences"]
+    passed = counts["manifest check, short silences passed"] / max(1, checked)
+    if passed > MANIFEST_MOST:  # the manifest does not see short silences: it proves no end; E1 needs none
+        counts["jchat, manifest dropped" if split == "train" else "jchat, manifest unproved"] += sum(
+            one[4] == "manifest" for one in cut
+        )
+        if split == "train":
+            cut = [one for one in cut if one[4] != "manifest"]
+        else:  # the dev set of E1 keeps the turn, with no proof of its end
+            cut = [(*one[:4], None) if one[4] == "manifest" else one for one in cut]
+    print(f"{len(chosen)} parts, {len(cut)} turns cut after {time.time() - began:.0f} s", flush=True)
 
     # the clips of `fetch`: whole clips of one speaker; none that a B4 build holds out, nor its speaker's
     held = [
@@ -959,7 +1071,7 @@ def natural_job(
         }
         stored += [(root, row) for row in listed if row["voice"] not in apart]
     waves = [replay.read_wav(Path(root, row["file"])) for root, row in stored]
-    words = timed(waves, [row["text"] for _, row in stored])
+    words = aligned(aligner, waves, [row["text"] for _, row in stored], deadline)
 
     # every cut turn is heard and timed again in its clip; a clip of `fetch` is timed in itself already
     heard = tts_bakeoff.recognize(
@@ -972,16 +1084,17 @@ def natural_job(
         lambda path: cut[int(path.name)][2],
     )
     kept = []
-    for (source, voice, wave, text), one in zip(cut, heard, strict=True):
+    for (source, voice, wave, text, proof), one in zip(cut, heard, strict=True):
         want, got = (normalize(to_kana(numerals(t))) for t in (text, one["heard"]))
         if not want or cer([(want, got)])["distance"] > builds.GATE * len(want):
             count(source, "not heard")
             continue
-        kept.append((source, voice, wave, text, [tuple(word) for word in one["words"]], True))
+        kept.append((source, voice, wave, text, [tuple(word) for word in one["words"]], proof))
     for (_, row), wave, said in zip(stored, waves, words, strict=True):
-        kept.append((row["source"], row["voice"], wave, row["text"], said, False))
-    turns = []
-    for source, voice, wave, text, said, cut_out in kept:
+        kept.append((row["source"], row["voice"], wave, row["text"], said, "clip"))  # a whole clip ends
+    turns, taken = [], Counter()
+    for source, voice, wave, text, said, proof in kept:
+        cut_out = proof != "clip"
         loud, gaps = rules.loudness(wave, rate), [b[1] - a[2] for a, b in zip(said, said[1:], strict=False)]
         places = rules.placed(said, text)
         found = [one for one in rules.pauses(said, loud, low, high) if not cut_out or places[one[0]] != "elsewhere"]
@@ -993,7 +1106,12 @@ def natural_job(
         at, first, last = max(found, key=lambda one: one[2] - one[1])
         if not said[0][1] < first < last < said[-1][2]:  # a word of no length at an edge: no pause inside
             continue
-        turns.append((source, voice, wave, text, [said[0][1], said[-1][2]], [first, last], places[at]))
+        episode = origin.get(voice, (None,))[0]
+        if episode is not None and taken[episode] >= EPISODE_MOST:
+            count(source, "episode cap")
+            continue
+        taken[episode] += 1
+        turns.append((source, voice, wave, text, [said[0][1], said[-1][2]], [first, last], places[at], proof))
         count(source, "kept", places[at])
     print(f"{len(turns)} turns with a pause after {time.time() - began:.0f} s", flush=True)
 
@@ -1008,10 +1126,10 @@ def natural_job(
             if k < len(group)
         ]
         items, waves = [], {}
-        for number, (_, voice, wave, text, speech, pause, place) in enumerate(order[:most]):
+        for number, (_, voice, wave, text, speech, pause, place, proof) in enumerate(order[:most]):
             name = f"e1j-{number:03d}"
             first = max(0, round((speech[0] - builds.EDGE) * rate))
-            clip = {"file": f"clips/{name}-0.wav", "text": text, "role": "statement", "place": place}
+            clip = {"file": f"clips/{name}-0.wav", "text": text, "role": "statement", "place": place, "proof": proof}
             clip |= {
                 "speech": [round(t - first / rate, 3) for t in speech],
                 "pause": [round(t - first / rate, 3) for t in pause],
@@ -1019,19 +1137,19 @@ def natural_job(
             waves[clip["file"]] = augment.levelled(wave[first : round((speech[1] + builds.EDGE) * rate)], builds.LEVEL)
             items.append({"id": name, "voice": name, "dialogue": voice, "clips": [clip], "checks": []})
         index = {"name": E1_SET, "kind": "e1", "group": "jchat", "split": "dev", "variant": "plain", "items": items}
-        index["note"] = "turns of the held-out dev parts of J-CHAT with a pause of their own (aligner word times)"
+        index["note"] = "turns of the held-out dev parts of J-CHAT with a pause of their own; an end's `proof` or none"
         sets.write(Path(commonvoice.MOUNT, "sets", E1_SET), index, waves)
     else:
         out = Path(builds.ROOT, run_id)
         (out / "clips").mkdir(parents=True)
         listed = []
-        for source, voice, wave, text, speech, pause, place in turns:
+        for source, voice, wave, text, speech, pause, place, proof in turns:
             first = max(0, round((speech[0] - builds.EDGE) * rate))
             file = f"clips/{len(listed):06d}.wav"
             replay.write_wav(
                 out / file, augment.levelled(wave[first : round((speech[1] + builds.EDGE) * rate)], builds.LEVEL)
             )
-            row = {"file": file, "source": source, "voice": voice, "text": text, "place": place}
+            row = {"file": file, "source": source, "voice": voice, "text": text, "place": place, "proof": proof}
             row |= {
                 "speech": [round(t - first / rate, 3) for t in speech],
                 "pause": [round(t - first / rate, 3) for t in pause],
@@ -1039,7 +1157,15 @@ def natural_job(
             listed.append(row)
         (out / "clips.json").write_text(json.dumps(listed, ensure_ascii=False), encoding="utf-8")
     data.commit()
-    lengths = [pause[1] - pause[0] for *_, pause, _ in turns]
+    lengths = [pause[1] - pause[0] for *_, pause, _, _ in turns]
+    voices = Counter(voice for source, voice, *_ in turns if source == "jchat")
+    by_show = Counter(origin[voice][1] for voice in voices.elements())
+    spread = {  # how many voices, dialogues of the corpus and shows give 1, 2, ... turns; the largest shares of a show
+        "voices": dict(sorted(Counter(voices.values()).items())),
+        "dialogues": dict(sorted(Counter(n for one, n in taken.items() if one is not None).items())),
+        "shows": len(by_show),
+        "largest show shares": [round(n / max(1, voices.total()), 3) for _, n in by_show.most_common(3)],
+    }
     edges = (0.4, 0.6, 0.8, 1.0, 1.5, 2.51)
     bins = {f"{a}-{b} s": sum(a <= x < b for x in lengths) for a, b in zip(edges, edges[1:], strict=False)}
     return {
@@ -1048,6 +1174,9 @@ def natural_job(
         "turns": len(turns),
         "counts": counts,
         "lengths": bins,
+        "jchat": spread,
+        "manifest check": {"short silences": checked, "passed": round(passed, 3), "used": passed <= MANIFEST_MOST},
+        "proofs": dict(Counter(turn[-1] for turn in turns)),
         "seconds": {"job": time.time() - began},
     } | where
 
@@ -1372,17 +1501,20 @@ def clean(sets: str, uses: str):
 def natural(
     split: str = "train",
     clips: str = "",
-    parts: int = 40,
-    windows: int = 6000,
+    parts: int = 0,
     most: int = 60,
     gpu: str = "L4",
     minutes: int = 60,
+    part_range: str = "",
     floor: bool = False,
     names: str = "",
 ):
     """`natural_job`: the turns with a pause of their own for training (`--split train`, then `reply --clips <run>`
-    and `real`), or the stored set E1_SET (`--split dev`). With `--floor`, the dialogues of one voice of the J-CHAT
-    parts `--names` (`floored`), or with `--split dev` the folder E5_SET."""
+    and `real`), or the stored set E1_SET (`--split dev`), from the stored words of `words`: all training parts,
+    `--parts` of them spread over all, or those of `--part-range <first>:<end>` in their order. The cut runs on
+    the CPU (`cut_job`, a part at a time side by side, not in the price printed); the GPU hears the turns again.
+    With `--floor`, the dialogues of one voice of the J-CHAT parts `--names` (`floored`), or with `--split dev` the
+    folder E5_SET."""
     parted = [name for name in names.split(",") if name]
     if floor and split == "train" and not parted:
         sys.exit("--floor --split train takes the parts it reads: --names podcast-00398,...")
@@ -1393,9 +1525,22 @@ def natural(
     items = list(json.loads((CONFIGS / "backchannels.json").read_text(encoding="utf-8"))["u"])
     result = (
         natural_job.with_options(**options)
-        .spawn(run, time.time() + 60 * minutes, split, found, parts, windows, most, floor, parted, items)
+        .spawn(run, time.time() + 60 * minutes, split, found, parts, most, part_range, floor, parted, items)
         .get()
     )
+    print(json.dumps(result | {"usd": round(result["seconds"]["job"] * usd, 2)}, indent=1, ensure_ascii=False))
+
+
+@app.local_entrypoint()
+def words(split: str = "train", part_range: str = "", gpu: str = "L4", minutes: int = 240):
+    """`words_job`: the aligner's words of every window of the J-CHAT training parts `<first>:<end>` (all without
+    `--part-range`), or of all dev parts, once; jobs side by side take ranges of their own."""
+    if split != "train" and part_range:
+        raise ValueError("a part range is of the training parts")
+    run = begin()
+    options, usd = bake.host(gpu, 60 * minutes)
+    print(f"run {run}: at most ${60 * minutes * usd:.2f} at list price", flush=True)
+    result = words_job.with_options(**options).spawn(run, time.time() + 60 * minutes, split, part_range).get()
     print(json.dumps(result | {"usd": round(result["seconds"]["job"] * usd, 2)}, indent=1, ensure_ascii=False))
 
 
@@ -1417,8 +1562,6 @@ def survey(manifest: str, stages: str = "3b,4a,4b", every: int = 20, decoded: in
     of speaking over the agent (`rules.spoken_over`): barge-ins as planned and as drawn (their share of the answers
     with an utterance behind them), pairs, stop phrases, the user's backchannels over long answers said whole,
     gaps of the agent above pause_12, and the quartiles of where the user starts and of the overlaps."""
-    from collections import Counter
-
     import numpy as np
 
     named = json.loads(Path(manifest).read_text(encoding="utf-8"))["stages"]
