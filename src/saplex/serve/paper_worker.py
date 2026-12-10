@@ -20,7 +20,8 @@ log. The worker does not start if the deployment is open too (`saplex.serve.gate
 
 A cold start says every phase in a line as it ends (`phases`, POINTS), with the seconds since the process began.
 The first says whether the compiler's cache of this engine was there (`saplex.serve.engines.compiled`): with it the
-steps are not compiled again, without it they are compiled as before. With a head the server listens before the
+steps are not compiled again and the files of the profile are not hashed (the offline job that built it did,
+decision 0137); without it they are compiled and hashed as before. With a head the server listens before the
 head is built: the engine opens with the head, its positions of text and its pack checked, and the turns of noise
 of the head follow behind it, each between two conversations (`worker_app`, `paper_ja.PaperJaEngine.build`); the
 last phase is then `the head is built`.
@@ -47,8 +48,8 @@ QWEN, STEP = "transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe", "dupl
 # phases that its first calls end (None: that call ends none). The last three are of a worker with SAPLEX_HEAD.
 POINTS = (
     (THEIRS + "engine", "check_md5s", ("the files of the profile are hashed",)),
-    (QWEN, "Qwen3OmniMoeThinkerForConditionalGeneration.from_pretrained", ("the thinker is in host memory",)),
-    (THEIRS + "thinker", "ThinkerRunner.load", ("the thinker is on the device",)),
+    (QWEN, "Qwen3OmniMoeThinkerForConditionalGeneration.from_pretrained", ("the thinker is on the device",)),
+    (THEIRS + "thinker", "ThinkerRunner.load", ("the thinker is loaded",)),
     (OURS + "paper_ja", "PaperJaEngine._talker", ("the talker is on the device",)),
     (THEIRS + "codec", "StreamingDecoder.__init__", ("the ear and the codec are on the device",)),
     (STEP, "BatchedCompiledThinker.prefill", ("the mouth has read its prompt",)),
@@ -126,8 +127,10 @@ def main(profile: str, port: str) -> None:
     engine.head_pack = head_pack
     said = contextlib.ExitStack()  # the phases are said until the engine is whole
     mark = said.enter_context(phases(POINTS, began))
-    mark(compiled.load(profile))  # what the offline job compiled for this engine, if it did
-    engine.open(later=True)  # their loader checks every file of the profile against its MD5
+    cached, line = compiled.load(profile)  # what the offline job compiled for this engine, if it did
+    mark(line)
+    engine.verify = not cached  # that job's start hashed the files of the profile (decision 0137)
+    engine.open(later=True)
     mark("the engine is open")
 
     def build() -> bool:

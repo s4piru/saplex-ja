@@ -1,9 +1,12 @@
 # The user side of the training data (docs/spec/03-data-pipeline.md, "User side"). Starting values of plan v2, A3.
 
-[mix]  # the share of the records that a training run reads from each pool (settled in C1)
+[mix]  # the share of the records that stages 2 to 3b read from each pool (settled in C1)
 real = 0.45  # the user is a recorded clip
 processed = 0.30  # a synthetic record whose user channel went through a chain of [processed]
 plain = 0.25  # a synthetic record as it was made
+late_real = 0.30  # the real share of stages 4a and 4b (the owner, 2026-12-10); processed and plain keep their ratio
+least_real = 0.25  # 4a and 4b read at least this much real, measured (the owner's 0.25-0.30)
+late_backchannel = 0.17  # the share of stage 4b of the backchannel kind, at most: today's (the lead, 2026-12-10)
 
 [processed]  # the chain of a synthetic record: the probability of each step, and the range of its numbers
 voice = 0.7

@@ -67,8 +67,16 @@ Decide yourself:
 Record each such decision in docs/decisions/ in at most 10 lines: choice, reason, how to undo.
 Where the plan says "the owner decides" or "nothing passes", the lead decides with a Fable helper, records it in
 docs/decisions/ and goes on; the owner can revert.
-Standing rules: no rule-based decoding fixes; Opus 5.5 at the xhigh effort for the lead's routine work and every
-helper, Fable for hard judgments (say why), no Sonnet.
+Standing rules: no rule-based decoding fixes; Opus 5.5 for the lead's routine work and every helper, Fable for hard
+judgments (say why), never Sonnet or Haiku.
+Reasoning effort (set by the owner on 2026-12-10): match it to the task, never below medium.
+- xhigh: code that builds data, trains or evaluates the model, or serves it; reviews of such code; debugging a
+  failure; decisions that change data, the model or money; reading results that decide a recipe (C1, C4, D5).
+- high: other code changes with tests; analysis of results that no decision hangs on yet; planning a task's steps.
+- medium: docs, plans, reports, logs and PR bodies; watching CI and jobs; starting known commands; cost bookkeeping;
+  small config edits; routine merges and status messages.
+When unsure, take the higher level. If a medium or high task fails once or turns out to touch data, the model,
+serving or money, redo it one level up.
 
 Standing switches: GPU spending on for every milestone. Models confirmed: Qwen3-Omni-30B-A3B-Instruct, Mimi
 (Kyutai), LLM-jp-Moshi-v1, Qwen3-TTS, Qwen3-ASR, Qwen3-ForcedAligner, Gemma 4 31B, Common Voice Japanese
