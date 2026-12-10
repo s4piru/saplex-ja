@@ -11,7 +11,7 @@ import tomllib
 from test_records import CFG, SPANS, SPEC, TOKENS, WORDS, read, run, stream
 
 from saplex.cloud import records, user_side
-from saplex.datagen import augment, shards
+from saplex.datagen import augment
 from saplex.datagen.encode import SAMPLES
 from saplex.stream import replay
 
@@ -230,20 +230,19 @@ def heard(file):
     return np.concatenate([np.zeros(3600), np.full(20400, 0.1), np.zeros(3600)]).astype(np.float32)
 
 
-def built(groups, made, table=REAL, stage=("1b", "2", "3a")):
+def built(groups, made, table=REAL, stage=("1b", "2", "3a"), bank=None, draw=0):
     scripts, clips, found, words, spans = made
     pack, gen = lambda user, agent: user, {"audio": "M7-A3/run"}  # noqa: E731
-    return user_side.real(
-        groups, scripts, clips, "a000", found, words, spans, heard, CFG, table, SPEC, stream, pack, gen, TOKENS, stage
-    )
+    args = (scripts, clips, "a000", found, words, spans, heard, CFG, table, SPEC, stream, pack, gen, TOKENS, stage)
+    return user_side.real(groups, *args, 0, bank, draw)
 
 
 def test_real_makes_a_training_record_of_a_recorded_clip_and_the_thinkers_reply():
     made = exchanges(3)
     del made[2]["0001-01"]  # the reply of the second exchange did not pass its gates
-    found, dropped, kept = built([["0000"], ["0001"], ["0002"]], made, REAL | {"speed": 0.0})
+    found, dropped, kept, kinds = built([["0000"], ["0001"], ["0002"]], made, REAL | {"speed": 0.0})
     assert [one["meta"].id for one in found] == ["d1b-000000", "d1b-000002"] and dropped == {}
-    assert kept == ["0000-01", "0002-01"]
+    assert kept == ["0000-01", "0002-01"] and kinds == {"d1b-000000": ["chit-chat"], "d1b-000002": ["chit-chat"]}
     one = found[0]
     meta = one["meta"]
     assert (meta.split, meta.user_voice, meta.agent_voice, meta.stage) == (
@@ -271,10 +270,11 @@ def test_real_makes_a_training_record_of_a_recorded_clip_and_the_thinkers_reply(
 
 def test_real_composes_a_dialogue_of_one_speaker_and_says_a_clip_faster_before_that():
     made = exchanges(4)
-    found, dropped, kept = built([["0002", "0000", "0003"], ["0001"]], made, REAL | {"speed": 1.0}, ("3b",))
+    found, dropped, kept, kinds = built([["0002", "0000", "0003"], ["0001"]], made, REAL | {"speed": 1.0}, ("3b",))
     assert [one["meta"].id for one in found] == ["d3b-000000", "d3b-000001"] and dropped == {}
-    assert kept == ["0002-01", "0000-01", "0003-01", "0001-01"]
+    assert kept == ["0002-01", "0000-01", "0003-01", "0001-01"] and kinds["d3b-000000"] == ["chit-chat"] * 3
     meta = found[0]["meta"]
+    assert meta.seed == 0  # the seed of a dialogue of 3b is its number
     assert [event["type"] for event in meta.events] == ["user_turn", "agent_turn"] * 3
     assert (meta.stage, meta.split, meta.user_voice) == (["3b"], "train", "cv-00007")
     speed, *chain = json.loads(meta.gen["user_side"])
@@ -287,9 +287,52 @@ def test_real_composes_a_dialogue_of_one_speaker_and_says_a_clip_faster_before_t
     assert not replay(found[0]["label"], found[0]["fed"], SPEC)
     same = built([["0002", "0000", "0003"], ["0001"]], made, REAL | {"speed": 1.0}, ("3b",))[0]
     assert all(np.array_equal(one["user_codes"], two["user_codes"]) for one, two in zip(found, same, strict=True))
+    # A second composition draws the speed rates and the chain of the user's channel afresh too.
+    again = built([["0002", "0000", "0003"], ["0001"]], made, REAL | {"speed": 1.0}, ("3b",), draw=2)[0][0]["meta"]
+    redrawn, *rechain = json.loads(again.gen["user_side"])
+    assert rechain == augment.draw(user_side.number_of(2 * records.OFFSET, "d3b-000000"), REAL) != chain
+    assert again.id == meta.id and redrawn["rates"] != speed["rates"]
     del made[2]["0000-01"]  # a dialogue ends before the first exchange that cannot be used
     short = built([["0002", "0000", "0003"]], made, REAL, ("3b",))[0][0]["meta"]
     assert [event["type"] for event in short.events] == ["user_turn", "agent_turn"]
+
+
+def test_a_recorded_turn_that_ends_on_a_continuing_word_has_the_delay_of_a_trailing_one(monkeypatch):
+    made, asked = exchanges(2), []
+    made[0]["0001"][0] = made[0]["0001"][0] | {"display": "駅まで歩いて行ったんですけど。"}
+    made[0]["0000"][0] = made[0]["0000"][0] | {"display": "こんにちは。"}  # a greeting ends clear, though in は
+    turns = user_side.real_records.turns
+    monkeypatch.setattr(user_side.real_records, "turns", lambda rows, *rest: asked.append(rows) or turns(rows, *rest))
+    built([["0000", "0001"]], made, REAL, ("3b",))
+    assert [row["kind"] for row in asked[0]] == ["statement", "statement", "trailing", "statement"]
+
+
+def test_a_real_voice_says_backchannels_of_its_own_recordings_only_and_in_a_composition_of_its_own(monkeypatch):
+    bank = {"jc-0000000001": [["うん", "clips/bc/000001.wav"]], "jc-0000000002": [["はい", "clips/bc/000002.wav"]]}
+    assert user_side.own(bank, "jc-0000000001") == [["うん", "clips/bc/000001.wav"]]
+    assert user_side.own(bank, "jc-0000000003") == [] == user_side.own(bank, "cv-00007")
+    for voice, rows in (
+        ("jc-0000000003", [["うん", "M1-04/run/bc/u000/ub01.wav"]]),  # a designed clip
+        ("jc-0000000003", [["はい", "clips/bc/000002.wav"]]),  # a clip of another speaker
+        ("cv-00007", [["うん", "clips/bc/000003.wav"]]),  # Common Voice has no clips of its own
+    ):
+        with pytest.raises(ValueError, match=f"not the own recordings of {voice}"):
+            user_side.own(bank | {voice: rows}, voice)
+    with pytest.raises(ValueError, match="not the own recordings of cv-00007"):  # the composer refuses it
+        built([["0000"]], exchanges(1), REAL, ("4a",), {"cv-00007": [["うん", "M1-04/run/bc/u000/ub01.wav"]]})
+    given, record = [], user_side.real_records.record
+    monkeypatch.setattr(user_side.real_records, "record", lambda *a: given.append(a[10]) or record(*a))
+    made = exchanges(3, "jchat", "jc-0000000001")
+    found, dropped, kept, kinds = built([["0000", "0001", "0002"]], made, REAL, ("4a", "4b"), bank, 1)
+    meta = found[0]["meta"]
+    assert (meta.id, meta.stage, meta.seed, meta.user_voice) == ("d4a-000000", ["4a", "4b"], 10**7, "jc-0000000001")
+    assert meta.gen["draw"] == "1"  # composed apart from the dialogue of 3b
+    assert CFG["room_tone_dbfs"]["stage4a"][0] <= meta.noise_dbfs <= CFG["room_tone_dbfs"]["stage4a"][1]
+    (item, clip), *others = given[0]["u"]
+    assert given[0]["a"] == [] and item == "うん" and np.array_equal(clip, heard("clips/bc/000001.wav")) and not others
+    assert kinds == {"d4a-000000": ["chit-chat"] * 3} and dropped == {}
+    given.clear()
+    assert built([["0000"]], made, REAL, ("4a",))[0] and given == [None]  # no bank, none laid
 
 
 def test_a_record_of_a_designed_voice_keeps_its_split_and_its_rights(tmp_path):
@@ -367,15 +410,21 @@ def test_kept_audio_finds_the_user_on_channel_0_at_24_khz():
     assert not user_side.kept_audio(one | {"audio": None}, None)["audio"]
 
 
-def test_held_records_finds_the_records_that_may_speak_a_clip_that_an_evaluation_keeps(tmp_path):
-    from test_shards import TEST, record
-
+def test_held_records_finds_the_records_that_may_speak_a_clip_that_an_evaluation_keeps():
     stored = [{"file": f"clips/{n:06d}.wav", "voice": f"cv-{n % 3}"} for n in range(10)]
     manifest = [["d1b-000000", "train", "cv-2"], ["d1b-000003", "train", "cv-2"], ["d1b-000004", "train", "cv-0"]]
     held = {"clips/000005.wav", "clips/000003.wav"}
     assert user_side.held_records(manifest, stored, 2, held) == {"d1b-000003"}  # the clip 2 + 3
     dialogues = [["d3b-000000", "train", "cv-0"], ["d3b-000001", "train", "cv-1"], ["d3b-000002", "train", "cv-2"]]
     assert user_side.held_records(dialogues, stored, 2, held) == {"d3b-000000", "d3b-000002"}  # their speakers
-    shards.write_shard([record(row[0], 12) for row in manifest], tmp_path / "a.tar", TEST)
-    shards.without(tmp_path / "a.tar", tmp_path / "b.tar", {"d1b-000003"})
-    assert [one["meta"].id for one in shards.read_shard(tmp_path / "b.tar")] == ["d1b-000000", "d1b-000004"]
+
+
+def test_processed_keeps_the_agents_echo_off_the_voice_step(tmp_path):
+    plain = synthetic(tmp_path)[:1]
+    echoed = [plain[0] | {"meta": dataclasses.replace(plain[0]["meta"], gen=plain[0]["meta"].gen | {"echo": "{}"})}]
+    table = PROCESSED | {"voice": 1.0}
+    args = ("M1-08/run", 0, table, lambda audio: audio, lambda user, agent: (user, agent), codes)
+    (new, _), (old, _) = (next(user_side.processed(records, *args)) for records in (echoed, plain))
+    drawn = augment.draw(user_side.number_of(0, "M1-08/run", plain[0]["meta"].id), table)
+    assert json.loads(old["meta"].gen["user_side"]) == drawn and drawn[0]["step"] == "voice"
+    assert json.loads(new["meta"].gen["user_side"]) == drawn[1:]  # the same chain without `voice`

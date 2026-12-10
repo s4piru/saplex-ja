@@ -1,5 +1,7 @@
 """Real records: the plan of the dialogues, their turns from the clips, and the records with a made-up codec."""
 
+import dataclasses
+import hashlib
 import json
 from contextlib import contextmanager
 from pathlib import Path
@@ -137,17 +139,44 @@ def test_a_reply_that_the_user_speaks_over_keeps_its_onsets_and_the_record_has_t
     # The overlap of one build: the table of the build has it, the records say so, and the default is as it was.
     gen = {"audio": "M7-A4/run"}
     assert records.overlapping(CFG, gen, None) == (CFG, gen) and records.overlapping(CFG, gen, None)[1] is gen
-    cfg, short = records.overlapping(CFG, gen, [0.3, 0.8])
-    assert cfg == CFG | {"barge_in": {"overlap_s": [0.3, 0.8]}} and CFG["barge_in"]["overlap_s"] == [0.8, 1.3]
-    assert short == {"audio": "M7-A4/run", "overlap_s": "0.3,0.8"} and gen == {"audio": "M7-A4/run"}
+    # A build of 4a without one says the table's range where it is not M4-01's: its records are told from those.
+    assert records.overlapping(CFG, gen, None, ["4a", "4b"]) == (CFG, gen | {"overlap_s": "0.3,0.8"})
+    assert records.overlapping(CFG | OFF, gen, None, ["4a"]) == (CFG | OFF, gen)
+    cfg, long = records.overlapping(CFG, gen, [0.8, 1.3])  # a build of M4-01 as it was made
+    assert cfg == CFG | {"barge_in": CFG["barge_in"] | {"overlap_s": [0.8, 1.3]}}
+    assert CFG["barge_in"]["overlap_s"] == [0.3, 0.8]  # the table: the cut of M7-A4 (the owner, 2026-12-10)
+    assert long == {"audio": "M7-A4/run", "overlap_s": "0.8,1.3"} and gen == {"audio": "M7-A4/run"}
     frames = {}  # from the one in which the user starts to the end of the agent's clip
-    for table, said_so in ((CFG, gen), (cfg, short)):
+    for table, said_so in ((CFG, gen), (cfg, long)):
         with stream() as step:
             pack, names = lambda *pcm: b"", ("a000", "u000")  # noqa: E731
             one = records.record("d4a-000000", said, 0, names, table, SPEC, step, pack, said_so, ("4a",))
         over = one["meta"].events[2]
         frames[one["meta"].gen.get("overlap_s")] = over["cut_f"] + 3 - over["user_f"]
-    assert 10 <= frames[None] <= 17 and 5 <= frames["0.3,0.8"] <= 10  # 0.8 to 1.3 s, and 0.3 to 0.8 s
+    assert 5 <= frames[None] <= 10 and 10 <= frames["0.8,1.3"] <= 17  # 0.3 to 0.8 s, and 0.8 to 1.3 s
+
+
+def test_a_users_turn_may_pause_in_the_silence_behind_a_filler_unless_it_speaks_over_a_reply(tmp_path):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    script, filler = dialogues["0000"][1], [["えっと", 0.1, 0.3], ["三本", 0.5, 0.8], ["ください", 0.8, 1.0]]
+    paused = {file: filler if one == WORDS["三本ください。"] else one for file, one in words.items()}
+
+    def said(display):
+        return [row | {"display": display} if row["display"] == "三本ください。" else row for row in script]
+
+    assert [turn.cut for turn in records.turns(said("えっと、三本ください。"), found, paused, spans, read, SPEC)] == [
+        None,
+        None,
+        [(0.3, 0.5)],
+        None,
+    ]
+    assert [turn.cut for turn in records.turns(script, found, words, spans, read, SPEC)] == [None] * 4  # no filler
+    over = [row | {"heard": 1 if row["id"] == "0000-01" else None} for row in said("えっと、三本ください。")]
+    assert [turn.cut for turn in records.turns(over, found, paused, spans, read, SPEC)] == [None] * 4
+    # The punctuation of the display says where a sentence ends: no pause behind a greeting with its full stop.
+    greeted = {file: [["こんにちは", 0.1, 0.35], *filler[1:]] if one == filler else one for file, one in paused.items()}
+    greeting = records.turns(said("こんにちは。三本ください。"), found, greeted, spans, read, SPEC)
+    assert [turn.cut for turn in greeting] == [None] * 4
 
 
 def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
@@ -168,6 +197,67 @@ def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
 
 
 TOKENS = {1: "は".encode(), 2: "い".encode(), 3: "三".encode()}
+OFF = {"agent_gap_f": 0, "barge_in": {"overlap_s": [0.8, 1.3]}, "echo": {}}  # M7-C8 off, the overlap of main
+MAIN = [
+    ["d3b-000000", "2ff14b04dcdf72d6"],
+    ["d3b-000000-v1", "ae5bf6f61f63e448"],
+    ["d3b-000001", "69906e58729a9aee"],
+    ["d3b-000001-v1", "8c4647d4e9a69028"],
+    ["d4a-000000", "29691b09ffa3e2d9"],
+    ["d4a-000000-v1", "7bbb85c097541bab"],
+    ["d4a-000001", "12afdf7ce96a63e7"],
+    ["d4a-000001-v1", "244f8c7459e7a108"],
+    ["d4a-000000", "626379854e92d1e1"],
+    ["d4a-000000-v1", "d3cbbaef1ccaaf03"],
+    ["d4a-000001", "4b1ba3a5abc958cb"],
+    ["d4a-000001-v1", "45d923085fad3e08"],
+]  # what `composed` gave on main
+SUMS = [
+    [4978.423828125, 11928.0029296875],
+    [4879.5654296875, 11928.001953125],
+    [4830.154296875, 11928.0029296875],
+    [4834.04248046875, 11928.001953125],
+    [4821.01318359375, 7848.00146484375],
+    [4853.00146484375, 7848.001953125],
+    [4846.12744140625, 7848.00146484375],
+    [4836.93115234375, 7848.00146484375],
+    [4849.4013671875, 11928.0029296875],
+    [4827.0439453125, 11928.001953125],
+    [4820.35498046875, 11928.0029296875],
+    [4820.34521484375, 11928.001953125],
+]
+
+
+def composed(tmp_path, cfg) -> list:
+    """The records that `build` makes with `cfg` of the dialogues of `run`, whose user says "えっと" first (a
+    place for a pause): in 3b, in 4a with a barge-in that the text planned and without one, and in 4b with a
+    bank, two variants of each. For every record its name, the digest of its frames, events and streams, and the
+    sums of its two channels."""
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    filler = [["えっと", 0.1, 0.3], ["三本", 0.5, 0.8], ["ください", 0.8, 1.0]]
+    words = {file: filler if one == WORDS["三本ください。"] else one for file, one in words.items()}
+    asked = {"三本ください。": "えっと、三本ください。"}
+    paused = {
+        number: (who, [row | {"display": asked.get(row["display"], row["display"])} for row in rows])
+        for number, (who, rows) in dialogues.items()
+    }
+    planned = {
+        number: (who, [row | {"heard": 1 if row["id"].endswith("-01") else None} for row in rows])
+        for number, (who, rows) in paused.items()
+    }
+    back = np.concatenate([np.zeros(1200, np.float32), np.full(7200, 0.3, np.float32)])
+    bank = {"a": [("はい", [1, 2], back)], "u": {"u000": [("うん", back)], "u001": [("はい", back)]}}
+    cfg = cfg | {"thinking_pause": cfg["thinking_pause"] | {"prob": 0.5}}
+    sums = lambda user, agent: [float(np.abs(user).sum()), float(np.abs(agent).sum())]  # noqa: E731
+    made = []
+    for stage, said, backs in ((("3b",), paused, None), (("4a",), planned, None), (("4a", "4b"), paused, bank)):
+        build = (read, cfg, SPEC, stream, sums, {}, TOKENS, stage, backs, 2)
+        for one in records.build(said, "a000", found, words, spans, *build)[0]:
+            meta = one["meta"]
+            facts = [meta.seed, meta.frames, meta.events, meta.heard_tokens, meta.noise_dbfs]
+            facts += [[int(value) for value in one[key]] for key in ("label", "fed", "cls")]
+            made.append([meta.id, hashlib.sha256(json.dumps(facts).encode()).hexdigest()[:16], one["audio"]])
+    return made
 
 
 def test_a_monologue_is_one_turn_and_its_records_have_backchannels_in_three_variants(tmp_path):
@@ -247,6 +337,14 @@ def test_build_makes_a_record_of_every_dialogue_with_an_exchange(tmp_path):
     assert test[0].shape == test[1].shape == (50, 8) and test[0].min() > 300 and not test[1].any()
     shards.write_shard(made, tmp_path / "a.tar", test)
     assert [back["meta"] for back in shards.read_shard(tmp_path / "a.tar")] == [meta]
+    # Another composition of the same dialogues draws afresh: the seed + draw x OFFSET, named in `gen`.
+    again, *_ = records.build(
+        dialogues, "a000", found, words, spans, read, CFG, SPEC, stream, lambda *pcm: b"fLaC", gen, TOKENS, draw=2
+    )
+    meta2 = again[0]["meta"]
+    assert (meta2.id, meta2.seed) == ("d3b-000000", 2 * records.OFFSET)
+    assert meta2.gen == gen | {"draw": "2", "agent_gap_f": "13"}  # its replies' long silences are cut
+    assert meta2.events != meta.events and meta2.noise_dbfs != meta.noise_dbfs
     half = TOKENS | {3: "三".encode()[:2]}  # a token that ends inside a character: the record is dropped
     pack = lambda *pcm: b""  # noqa: E731
     *_, dropped, kept = records.build(dialogues, "a000", found, words, spans, read, CFG, SPEC, stream, pack, gen, half)
@@ -332,13 +430,17 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     jobs = (("synthesize_job", first), ("recognize_job", second), ("second_job", third), ("records_job", fourth))
     for name, job in (("TASK", "M1-08"), ("CONFIGS", tmp_path), *jobs):
         monkeypatch.setattr(script, name, job)
+    folders = set()  # the folders that hold a records.json
+    monkeypatch.setattr(script, "written", lambda folder: folder in folders)
     script.records.info.raw_f(scripts=str(tmp_path), minutes=20)
     assert [asked[2:4] for asked in first.asked[1::2]] == plans  # the failing rows again, with the seeds 2 and 3
     assert len(third.asked) == 2  # once: the later tries have no reply that passes
     assert sorted(one["file"] for one in third.asked[1][3]) == sorted(passing)
     options, (run_id, _, deadline, asked, agent, by_row, words, spans, items, spent, stage, *bank) = fourth.asked
     assert (options["gpu"], run_id, agent, asked, stage) == ("L4", "run1", "a000", dialogues, ["3b"])
-    assert bank == [None, 1, None]  # no backchannels, every dialogue composed once, the overlap of the table
+    # No backchannels, composed once, the overlap of the table, the first run's folder, the text run of the scripts,
+    # the first composition.
+    assert bank == [None, 1, None, "", "run", 0]
     assert set(by_row) == {row["id"] for row in rows} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" and by_row["0000-01"]["passes"]
     assert by_row["0000-02"]["file"] == "run2/line/u000/0000-02.wav" in words
@@ -381,13 +483,34 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
 
     for name, job in (("stored", kept), ("synthesize_job", None), ("recognize_job", None), ("second_job", None)):
         monkeypatch.setattr(script, name, job)
-    fourth.asked.clear()
-    script.records.info.raw_f(scripts=str(tmp_path), stage="4a", resume="run1,run2,run3", overlap="0.3,0.8")
+    fourth.asked.clear()  # stage 4a has the users' backchannels; a text run of dialogues has none of the agent
+    clips = {"a": {}, "u": {"うん": ["M1-04/run/bc/u000/ub01.wav"]}, "stop": {"待って": ["M7-C8/r/stop/u000/sb01.wav"]}}
+    (tmp_path / "backchannels.json").write_text(json.dumps(clips))
+    (tmp_path / "result.json").write_text(json.dumps({"run": "run"}), encoding="utf-8")
+    script.records.info.raw_f(scripts=str(tmp_path), stage="4a,4b", resume="run1,run2,run3", overlap="0.3,0.8", draw=1)
     assert fourth.asked[1][0] == "run1" and fourth.asked[1][5:8] == (by_row, words, spans)
-    assert fourth.asked[1][10:] == (["4a"], None, 1, [0.3, 0.8])
+    bank = {"a": [], "u": {"u000": [["うん", "M1-04/run/bc/u000/ub01.wav"]]}}
+    bank["stop"] = {"u000": [["待って", "M7-C8/r/stop/u000/sb01.wav"]]}
+    assert fourth.asked[1][10:] == (["4a", "4b"], bank, 1, [0.3, 0.8], "", "run", 1)
+    fourth.asked.clear()  # a second composition of the same clips beside the first
+    folders.add("M1-08/run1")
+    script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into="run1-wide")
+    assert fourth.asked[1][0] == "run1" and fourth.asked[1][-3] == "run1-wide"
+    folders.add("M1-08/run1-wide")  # never over a composition that is there, of any draw
+    with pytest.raises(SystemExit, match="M1-08/run1-wide holds a composition already"):
+        script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into="run1-wide", draw=2)
+    with pytest.raises(SystemExit, match="M1-08/run1 holds a composition already"):  # a finished run of this task
+        script.records.info.raw_f(scripts=str(tmp_path), stage="4a,4b", resume="run1,run2,run3", draw=1)
+    folders.discard("M1-08/run1")
+    fourth.asked.clear()  # but a run of this task that ended early, before its records.json, writes its own folder
+    script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3")
+    assert fourth.asked[1][0] == "run1" and fourth.asked[1][-3] == ""
+    folders.add("M1-08/run1")
     monkeypatch.setattr(script, "SOURCE", "M4-01")  # the runs of another task: no clip of it is made again here
     with pytest.raises(SystemExit, match="name the runs of all tries of the command of M4-01"):
-        script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2")
+        script.records.info.raw_f(scripts=str(tmp_path), resume="run2")
+    with pytest.raises(SystemExit, match="M1-08/run1 holds a composition already"):  # its first run's name
+        script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", draw=1)
 
 
 def test_the_runs_that_resume_names_are_read_in_the_folder_of_their_task(monkeypatch):
@@ -481,3 +604,179 @@ def test_a_synthesis_that_is_taken_away_goes_on_with_the_clips_it_kept(monkeypat
     monkeypatch.setattr(script, "synthesize_job", Taken(None))
     with pytest.raises(RuntimeError, match="attempted before"):
         script.both([], [], [], "L4", 16, 20)
+
+
+def test_with_every_new_setting_off_the_records_are_those_of_main(tmp_path):
+    # Made with `composed(tmp_path, CFG | OFF)` by the code of main at 08dd7f7, before M7-C8 changed the composer.
+    made = composed(tmp_path, CFG | OFF)
+    assert [row[:2] for row in made] == MAIN
+    np.testing.assert_allclose([row[2] for row in made], SUMS, rtol=1e-6)
+
+
+def test_the_echo_changes_the_user_channel_of_4a_and_4b_records_alone_and_no_label(tmp_path):
+    echo = {"echo": CFG["echo"] | {"share": {"stage4a": 1.0, "stage4b": 1.0}}}
+    made, without = composed(tmp_path, CFG | OFF | echo), composed(tmp_path, CFG | OFF)
+    assert [row[:2] for row in made] == [row[:2] for row in without]  # the same frames, events and labels
+    for (name, _, (user, agent)), (_, _, (dry, alone)) in zip(made, without, strict=True):
+        assert agent == alone and (user == dry) == name.startswith("d3b")
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    said = records.turns(dialogues["0000"][1], found, words, spans, read, SPEC)
+    with stream() as step:
+        one = records.record("d-0", said, 0, ("a000", "u000"), CFG | echo, SPEC, step, lambda *pcm: b"", {}, ("4a",))
+        real = ("train", "common-voice-27.0-ja")  # a recorded speaker's channel never has the agent in it
+        two = records.record(
+            "d-0", said, 0, ("a000", "cv-0"), CFG | echo, SPEC, step, lambda *pcm: b"", {}, ("4a",), None, real
+        )
+    assert set(json.loads(one["meta"].gen["echo"])) == {"delay_s", "room_s", "db"} and "echo" not in two["meta"].gen
+    # Of the reads of 4a and 4b about 0.20 have the echo, though real voices never do (the owner's figure).
+    mix = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "user_side.toml").read_text("utf-8"))["mix"]
+    shares, back = CFG["echo"]["share"], mix["late_backchannel"]
+    late = (1 - mix["late_real"]) * shares["stage4a"]  # 4a, and 4b's reads of 4a's compositions
+    assert late == pytest.approx(0.20, abs=0.01)
+    assert back * (1 - mix["real"]) * shares["stage4b"] + (1 - back) * late == pytest.approx(0.20, abs=0.01)
+
+
+def test_a_4a_build_makes_both_halves_of_a_pair_and_only_a_dialogue_without_a_planned_barge_in_draws(
+    tmp_path, monkeypatch
+):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    said = records.turns(dialogues["0000"][1], found, words, spans, read, SPEC)
+    assert [turn.fits for turn in said if turn.role == "agent"] == [False, True]  # no fits.json; the last fits
+    judged = [row | {"fits": True} for row in dialogues["0000"][1]]
+    assert [turn.fits for turn in records.turns(judged, found, words, spans, read, SPEC)][1::2] == [True, True]
+    asked = []
+    real = records.compose
+    monkeypatch.setattr(records, "compose", lambda *args: asked.append(args[6:]) or real(*args))
+    for stage, planned in ((("4a",), None), (("4a",), 1), (("4b",), None), (("3b",), None)):
+        turns = [dataclasses.replace(turn, heard=planned) if turn.role == "agent" else turn for turn in said]
+        with stream() as step:
+            records.record("d-0", turns, 0, ("a000", "u000"), CFG, SPEC, step, lambda *pcm: b"", {}, stage)
+    assert asked == [
+        (True, None),
+        (False, None),
+        (False, None),
+        (False, None),
+    ]  # drawn only in 4a, where the text planned none
+    made = []
+
+    def record(name, said, seed, voices, cfg, spec, step, pack, gen, stage, bank, draw=0, pair=None):
+        made.append((name, seed, pair and pair[:2], draw))
+        return {"meta": SimpleNamespace(events=[{"pair": True}] if pair and voices[1] == "u000" else [])}
+
+    monkeypatch.setattr(records, "record", record)
+    monkeypatch.setattr(records, "check_record", lambda *args: [])
+    bank = {"a": [], "u": {"u000": [("なるほど", None), ("うん", None)], "u001": [("はい", None)]}}
+    every = CFG | {"barge_in": CFG["barge_in"] | {"pair": 1.0}}
+    build = (read, every, SPEC, stream, lambda *pcm: b"", {}, TOKENS, ("4a", "4b"), bank, 1, 1)
+    records.build(dialogues, "a000", found, words, spans, *build)
+    assert made == [
+        ("d4a-000000", 0, ("yield", "うん"), 1),
+        ("d4a-000000-v1", 0, ("keep", "うん"), 1),  # the same seed: the opening in the same place
+        ("d4a-000001", 1, ("yield", "はい"), 1),  # it did not barge in with the opening: no other half
+    ]
+    made.clear()
+    records.build(dialogues, "a000", found, words, spans, *build[:7], ("4b", "4a"), bank, 1, 1)
+    records.build(
+        dialogues, "a000", found, words, spans, read, CFG | {"barge_in": {"overlap_s": [0.3, 0.8]}}, *build[2:]
+    )
+    assert [pair for _, _, pair, _ in made] == [None] * 4  # in 4b first, or without `pair`: no pair
+
+
+def test_tighten_cuts_a_long_silence_between_two_words_of_a_reply_to_the_longest_of_the_table(tmp_path):
+    pcm = np.concatenate([np.full(12000, 0.5, np.float32), np.zeros(21600, np.float32), np.full(9600, 0.5, np.float32)])
+    words = [["三本", 0.1, 0.5], ["です", 1.4, 1.8]]  # 0.9 s of silence between them
+    short, moved = records.tighten(pcm, words, {1: 0.4})
+    assert len(short) == len(pcm) - 9600 and [word for word, *_ in moved] == ["三本", "です"]
+    assert [time for _, *times in moved for time in times] == pytest.approx([0.1, 0.5, 1.0, 1.4])
+    assert np.array_equal(short[:12000], pcm[:12000]) and np.array_equal(short[-9600:], pcm[-9600:])
+    assert np.all(short[12000:-9600] == 0.0)  # 0.5 s of the silence are left, from its middle out
+    assert np.array_equal(records.tighten(pcm, words, {})[0], pcm)  # nothing to cut
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    script = dialogues["0000"][1]
+    longer = {file: [*one[:-1], [one[-1][0], one[-1][1] + 1.0, one[-1][2] + 1.0]] for file, one in words.items()}
+    gap = [turn for turn in records.turns(script, found, longer, spans, read, SPEC, 13) if turn.role == "agent"]
+    plain = [turn for turn in records.turns(script, found, longer, spans, read, SPEC) if turn.role == "agent"]
+    assert len(plain[-1].pcm) - len(gap[-1].pcm) == round(0.36 * 24000)  # 1.4 s of silence to 13 frames, 1.04 s
+    assert gap[-1].speech[1] == pytest.approx(plain[-1].speech[1] - 0.36)
+    same = [records.turns(script, found, words, spans, read, SPEC, cap) for cap in (0, 13)]  # gaps under 1.04 s
+    assert [turn.onsets for turn in same[0]] == [turn.onsets for turn in same[1]]
+    assert CFG["agent_gap_f"] == 13  # the owner: no gap above 1.04 s inside a reply
+
+
+def test_an_ellipsis_marks_the_place_that_the_writer_chose_for_a_pause_where_one_may_go(tmp_path):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    script = dialogues["0000"][1]
+    # えっと with 0.2 s of silence behind it, は with 0.15 s: two places, the longest first.
+    two = [["えっと", 0.1, 0.3], ["三本", 0.5, 0.7], ["は", 0.7, 0.8], ["ください", 0.95, 1.4]]
+    words = {file: two if one == WORDS["三本ください。"] else one for file, one in words.items()}
+    for display, chosen in (
+        ("えっと…三本はください。", 0),
+        ("えっと、三本は…ください。", 1),  # the writer's place, not the longest silence
+        ("えっと、三本…はください。", None),  # behind a noun: no place for a pause
+        ("えっと、三本は……。ください。", None),  # behind the end of a sentence
+        ("えっと、三本はください…", None),
+        ("えっと、三本はください。", None),
+    ):
+        rows = [row | {"display": display} if row["display"] == "三本ください。" else row for row in script]
+        made = records.turns(rows, found, words, spans, read, SPEC)
+        assert made[2].cut == [(0.3, 0.5), (0.8, 0.95)] or "。く" in display
+        assert [turn.chosen for turn in made] == [None, None, chosen, None]
+
+
+def gaps(turn) -> list:
+    """The gaps G between the groups of the stream of the reply `turn` (spec 02, "One turn")."""
+    frames = [t for t, one in enumerate(turn.stream[2]) if one == 2]
+    return [b - a - 1 for a, b in zip(frames[:-1], frames[1:], strict=True) if b - a > 1]
+
+
+def test_a_reply_keeps_no_gap_above_pause_12_in_its_stream_where_its_clip_has_the_silence_to_cut(tmp_path):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    script = dialogues["0000"][1]
+    # はい for `first` s, then `silence` s: the gap of the stream is the silence and the rest of はい behind its token.
+    for first, silence, plain, cut in ((0.3, 1.6, 23, 13), (0.6, 0.7, 16, 13), (0.3, 0.4, 8, 8)):
+        two = [["はい", 0.2, 0.2 + first], ["こんにちは", 0.2 + first + silence, 0.8 + first + silence]]
+        heard = {file: two if one == WORDS["はい、こんにちは。"] else one for file, one in words.items()}
+
+        def sounds(file, heard=heard):  # a clip that is silent but for its words
+            pcm = np.zeros(4 * 24000, np.float32)
+            for _, start, end in heard[file]:
+                pcm[round(start * 24000) : round(end * 24000)] = 0.2
+            return pcm
+
+        made = [records.turns(script, found, heard, spans, sounds, SPEC, gap)[1] for gap in (0, 13)]
+        assert [gaps(turn) for turn in made] == [[plain], [cut]]
+        assert made[1].stream[2].count(4) == made[1].stream[2].count(5) == 1  # no SS ... SE inside the reply
+        assert len(made[0].pcm) - len(made[1].pcm) == round((plain - cut) * SAMPLES)  # the silence, by the frames over
+        assert np.abs(made[1].pcm).sum() == pytest.approx(np.abs(made[0].pcm).sum())  # no speech is cut
+
+
+LONG = [  # what the dialogues of `run` with 1.0 s more before the last word of every reply gave on main 64af0f1
+    ["d3b-000000", "503b0fada1eca0e7", 161, [5199.66259765625, 19128.001953125]],
+    ["d3b-000001", "e22fac20291bde5f", 153, [4938.67529296875, 19128.0]],
+]
+
+
+def test_a_first_composition_keeps_the_long_silences_of_its_replies_as_on_main(tmp_path):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    longer = {
+        file: [*one[:-1], [one[-1][0], one[-1][1] + 1.0, one[-1][2] + 1.0]] if "a000" in file else one
+        for file, one in words.items()
+    }  # a silence of 1.3 s and of 1.4 s inside a reply
+
+    def long_read(file):  # 4 s
+        return np.concatenate([read(file), np.full(36000, 0.1 * ("a000" in file), np.float32)])
+
+    sums = lambda user, agent: [float(np.abs(user).sum()), float(np.abs(agent).sum())]  # noqa: E731
+    build = (dialogues, "a000", found, longer, spans, long_read, CFG, SPEC, stream, sums, {}, TOKENS)
+    made = []
+    for one in records.build(*build)[0]:  # the first composition, with the table as shipped (agent_gap_f 13)
+        meta = one["meta"]
+        facts = [meta.seed, meta.frames, meta.events, meta.heard_tokens, meta.noise_dbfs]
+        facts += [[int(value) for value in one[key]] for key in ("label", "fed", "cls")]
+        assert meta.gen == {}
+        made.append([meta.id, hashlib.sha256(json.dumps(facts).encode()).hexdigest()[:16], meta.frames, one["audio"]])
+    assert [row[:3] for row in made] == [row[:3] for row in LONG]
+    np.testing.assert_allclose([row[3] for row in made], [row[3] for row in LONG], rtol=1e-6)
+    again = records.build(*build, draw=2)[0]  # a later composition is cut, and says so
+    assert all(one["meta"].frames < row[2] for one, row in zip(again, LONG, strict=True))
+    assert all(one["meta"].gen == {"draw": "2", "agent_gap_f": "13"} for one in again)

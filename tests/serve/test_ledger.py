@@ -295,6 +295,48 @@ def test_a_lease_cancelled_before_its_session_gives_up_its_place(ledger):
     assert after == Lease(after.id, "reserved", 2, at(9 + LEASE_S), 0)  # the slot is free for the next visitor
 
 
+def test_a_lease_that_gives_up_the_slot_unused_after_a_wait_for_the_head_pays_its_time_and_is_no_session(ledger):
+    holder, waiting = ledger.reserve("key-1", "visitor", CENTS, at()), take(ledger, 2, at(70))
+
+    # It held the slot on a ready engine: it is billed what that time cost, and its epoch is -1, a wait.
+    assert ledger.cancel(holder.id, at(80), 7) == Lease(holder.id, "settled", -1, at(LEASE_S), 0)
+    assert stored(ledger, holder) == ("settled", -1, CENTS, 7, "2026-12-03T12:01:20.000000+00:00")
+    assert books(ledger) == {DAY: (CENTS, 7), MONTH: (CENTS, 7)} and slot(ledger) == (None, 1)
+    assert ledger.cancel(holder.id, at(81), 3).state == "settled" and books(ledger)[DAY] == (CENTS, 7)  # once
+    assert ledger.cancel(waiting.id, at(82), 5).state == "settled" and books(ledger)[DAY] == (0, 7)  # queued: 0
+
+    # The visitor still has both sessions of the day.
+    assert ledger.reserve("key-3", "visitor", CENTS, at(83)).state == "reserved"
+    assert ledger.reserve("key-4", "visitor", CENTS, at(84)).state == "queued"
+
+
+def test_three_waits_for_the_head_a_day_pass_and_the_next_request_of_that_visitor_is_refused_as_the_quota(ledger):
+    """The owner, 2026-12-10: a wait that ends without a conversation is no session, but a visitor hash has 3 a day."""
+
+    def wait(key, seconds, visitor="visitor"):  # a lease that takes the slot and gives it up unused
+        lease = ledger.reserve(key, visitor, CENTS, at(seconds))
+        assert lease.state == "reserved", key
+        return ledger.cancel(lease.id, at(seconds + 30), 5)
+
+    for k in range(3):  # the third passes: two waits were before it
+        assert wait(f"key-{k}", 100 * k).epoch == -1
+    assert ledger.reserve("key-3", "visitor", CENTS, at(400)) == Refusal("quota")  # with both sessions left
+    assert wait("key-4", 400, visitor="other").epoch == -1  # another visitor hash has its own
+    assert ledger.reserve("key-5", "visitor", CENTS, at(hours=12)).state == "reserved"  # a new day (UTC)
+
+
+def test_a_visitor_who_talks_or_gives_up_a_start_is_charged_a_session_and_no_wait(ledger):
+    for k in range(2):
+        lease = ledger.reserve(f"key-{k}", "visitor", CENTS, at(100 * k))
+        if k:  # a DELETE while the engine starts: billed whole and counted, as before
+            assert ledger.cancel(lease.id, at(100 * k + 30)).epoch == 2
+        else:  # a conversation
+            ledger.activate(lease.id, 1, at(30))
+            ledger.settle(lease.id, 5, at(90))
+    assert ledger.reserve("key-2", "visitor", CENTS, at(300)) == Refusal("quota")  # the 2 sessions are used up
+    assert ledger.db.execute("SELECT epoch FROM lease ORDER BY created_at").fetchall() == [(1,), (2,)]  # no wait
+
+
 def test_cancel_leaves_a_session_that_has_begun(ledger):
     lease = take(ledger, 1, at())
     ledger.activate(lease.id, 1, at(60))

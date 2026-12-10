@@ -7,6 +7,7 @@ Tested locally only; nothing deployed, no GPU. Load test, levels 2 and 3 and dev
 | Region | both servers in `us-west` (Oregon; decision 0120, the owner's of 2026-12-09): `SAPLEX_GATEWAY_REGION` defaults to it and `SAPLEX_WORKER_REGION` to that of the gateway. Modal 1.7.0 also routes a server through a region named apart (`routing_region`, `us-east` unless told): both servers are now routed through the pinned narrow region. Two pinned regions of which neither contains the other raise `ValueError` before anything deploys |
 | Session | 60 s from its ticket (was 180), a hard stop: the gateway ends it with `deadline` whatever the page or the worker does; the worker ends a connection at 70 s, and the gateway stays 180 s after its last request. 20 s without user speech end it with `silence` (was 45 s without user speech; decision 0121) |
 | Scripts | the two limits are settings (`SAPLEX_SESSION_S`, `SAPLEX_SILENCE_S`). `check_live.py` and `measure_live.py` hold conversations of 176 s: they set 180 and 45 themselves, so levels 2 and 3 are measured as in M6-08. `smoke_deploy.py visit` speaks 50 s by default (was 160), and a session of the load test has 50 s (was 60: the cap ends it 60 s after its ticket). `check_stack.py` (40 s of a tone) fits as it is |
+| Waits | the owner, 2026-12-10: a wait for the head that ends without a conversation (a countdown that runs out in any phase; a closed tab or DELETE during the hold) is no session but one of 3 waits per visitor hash per UTC day (`Limits.visitor_waits`, epoch -1 in the ledger, no schema change); its held time is billed to the day as before. With 3 waits or 2 sessions used (a lease not settled counts as both), the next POST gets `quota` until 00:00 UTC, sessions left or not: the page's screen of used-up sessions with the contact line, no new text. A wait in progress is never cut; a countdown ends 2 s before the lease's deadline at the latest (`CUT_S`), a wait. Counted sessions, billed whole as before: a DELETE while the engine starts, the reap at the lease's deadline |
 | From #240 | `SAPLEX_APP` names the app (the load test runs in one of its own); `STALE_S` 1.0 -> 1.5 s (decision 0113) |
 
 Sessions a day under the cap of 60 GPU-minutes, in `us-west` (1.75 times the list price), from `gateway.build`:
@@ -15,13 +16,13 @@ Sessions a day under the cap of 60 GPU-minutes, in `us-west` (1.75 times the lis
 |---|---|---|
 | Price, cents a second (USD an hour); the cap of a day = ceil(price x 3600) | 0.3107 (11.19); 1119 cents | 0.0635 (2.29); 229 cents |
 | Cold start in s: as a lease counts it / as measured | 300 / 162 to 210 | 180 / about 120 |
-| Reserved for a lease = ceil(price x (cold + ticket 60 + session 60 + `IDLE_S` 180 + `TEARDOWN_S` 20)) | 193 cents (620 s) | 32 cents (500 s) |
+| Reserved for a lease = ceil(price x (cold + ticket 100 (60 before M7-C7) + session 60 + `IDLE_S` 180 + `TEARDOWN_S` 20)) | 206 cents (660 s; 193 before) | 35 cents (540 s; 32 before) |
 | Billed at the end = ceil(price x (held + 200)): alone (held = cold as measured + 60) / warm (held = 60) | 132 to 147 / 81 cents | 25 / 17 cents |
 | (a) GPU time, each visit alone: 3600 / (cold + 60 + 200) | 7 to 8 | 9 |
 | (b) GPU time, back to back on a warm worker: (3600 - cold - 200) / 60 | 53 | 54 |
-| (c) the ledger admits floor((cap - reserved) / billed) + 1: alone / warm / every lease at its reservation | 7 to 8 / 12 / 5 | 8 / 12 / 7 |
+| (c) the ledger admits floor((cap - reserved) / billed) + 1: alone / warm / every lease at its reservation | 7 (7 to 8 before M7-C7) / 12 / 5 | 8 / 12 / 6 (7 before) |
 
-Row (c) is what a day has: 7 to 8 sessions of the paper engine when each visitor finds the worker cold, 12 back to
+Row (c) is what a day has: 7 sessions of the paper engine when each visitor finds the worker cold, 12 back to
 back, never fewer than 5. The ledger bills every lease the idle time and the end (200 s), which the provider bills
 once behind sessions back to back: after those 12 the GPU has run about 19 of the 60 minutes. Two sessions per
 visitor bind first only for one visitor alone: a full day needs 4 to 6 visitors. The month's $100 holds 8.9 such

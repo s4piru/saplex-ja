@@ -36,7 +36,9 @@ def stored(index, count) -> tuple[list[dict], object]:
     of `e4` what makes the interrupted items of their traces. A conversation (`e11`, `facts`) has its `clips` and
     `checks`. An item of `e4` is its question as an item of E3 in silence, with 8 s behind it; the barge-in is
     spoken into its answer as `overlap` does it for a record. An item of `e2` is its monologue as `tasks.monologue`
-    gives one, with the frames of its clause ends."""
+    gives one, with the frames of its clause ends. An item of `e1` is its clip, a turn with a pause of its own, as an
+    item of E1: after LEAD frames of silence, with the room tone behind it as `tasks.item` has it (AFTER frames),
+    the frames of its speech and of its pause."""
     from saplex.cloud import japanese
 
     kind, made = index["kind"], []
@@ -48,6 +50,13 @@ def stored(index, count) -> tuple[list[dict], object]:
             pcm, end = heard(clips[0], chain.LEAD, chain.TAIL)
             barge = heard(clips[1], 0, 0)[0]
             made.append({"id": item["id"], "pcm": pcm, "start": chain.LEAD, "end": end, "pause": None, "barge": barge})
+        elif kind == "e1":
+            pcm, _ = heard(clips[0], chain.LEAD, tasks.AFTER)
+            start, end, first, last = (
+                chain.LEAD + int(second / scoring.SECONDS)
+                for second in (*item["clips"][0]["speech"], *item["clips"][0]["pause"])
+            )
+            made.append({"id": item["id"], "pcm": pcm, "start": start, "end": end, "pause": [first, last]})
         elif kind == "e2":
             pcm, end = heard(clips[0], tasks.BEFORE, tasks.AFTER)
             ends = [tasks.BEFORE + int(second / scoring.SECONDS) for second in item["clips"][0]["clauses"]]

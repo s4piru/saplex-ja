@@ -360,3 +360,43 @@ def test_retext_gives_a_stored_part_the_sentences_by_the_start_of_each_word_and_
     assert json.loads((tmp_path / "train.v1.json").read_text(encoding="utf-8")) == old
     assert json.loads((tmp_path / "meta.json").read_text(encoding="utf-8")) == meta | {"sentences_rule": 2}
     assert jchat.retext(tmp_path, {}) == (0, ["あい", "うえ"])
+
+
+def test_the_diarizer_turns_of_a_part_are_read_again_from_its_manifest_and_say_who_speaks_when(tmp_path, monkeypatch):
+    cut = {
+        "id": "c1",
+        "supervisions": [
+            {"start": 0.0, "duration": 4.0, "speaker": "A"},
+            {"start": 0.5, "duration": 0.3, "text": "あ"},  # a word: no turn of the diarizer
+            {"start": 4.5, "duration": 2.0, "speaker": "B"},
+            {"start": 7.0, "duration": 3.0, "speaker": "A"},
+        ],
+    }
+    assert jchat.speakers(cut) == [(0.0, 4.0, "A"), (4.5, 6.5, "B"), (7.0, 10.0, "A")]
+    turns = jchat.speakers(cut)
+    assert jchat.alone(turns, 0.5, 3.9) == jchat.alone(turns, 7.5, 9.0) == jchat.alone(turns, 3.5, 4.4) == "A"
+    assert jchat.alone(turns, 4.6, 6.0) == "B"
+    assert jchat.alone(turns, 3.0, 5.0) is None  # A, then B in the silence behind A's words
+    assert jchat.alone(turns, 6.6, 6.9) is None  # nobody: no turn to say who
+    part = tmp_path / "podcast-00002"
+    part.mkdir()
+    (part / "meta.json").write_text(json.dumps({"cuts": ["c1", "c1"]}), encoding="utf-8")
+    lines = [json.dumps(one) for one in ({"id": "c0", "supervisions": []}, cut)]
+    archives = [("cuts-0", "audio-0"), ("cuts-1", "audio-1"), ("cuts-2", "audio-2")]
+    asked = []
+
+    def fetch(url, dest, token):
+        asked.append(url)
+        if url.endswith("podcast_train.json"):
+            dest.write_text(json.dumps({"cuts": [a for a, _ in archives], "recording": [b for _, b in archives]}))
+        else:
+            with gzip.open(dest, "wt", encoding="utf-8") as out:
+                out.write("\n".join(lines) + "\n")
+
+    monkeypatch.setattr(jchat, "fetch", fetch)
+    listings = {}
+    assert jchat.spoken(cut) == [0.0, 0.5, 4.5, 7.0]  # words and turns of anyone
+    assert jchat.manifest(part, "token", tmp_path, listings) == {"c1": (turns, [0.0, 0.5, 4.5, 7.0])}
+    assert asked == [jchat.BASE + jchat.listing("podcast"), jchat.BASE + "cuts-2"]
+    jchat.manifest(part, "token", tmp_path, listings)  # the listing of a subset is read once
+    assert asked[2:] == [jchat.BASE + "cuts-2"]

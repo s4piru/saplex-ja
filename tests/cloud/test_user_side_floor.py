@@ -1,0 +1,375 @@
+"""`floor`: dialogues of one voice each out of J-CHAT, with the voice's own acknowledgements."""
+
+import json
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from test_tts_bakeoff import Job
+
+user_side = pytest.importorskip("user_side")  # needs the extra `cloud`
+
+RATE = 24000
+# A dialogue c1 in two windows. A says a sentence with a pause behind えっと; B answers そうですね; A acknowledges with
+# うん between quiet; B says それで; A says a second sentence; B says はい. In the second window A says a third one,
+# which the recognizer does not hear, and a fourth; B says へえ. A dialogue c2 is one that a held-out part has too.
+FIRST = [("今日", 0.0, 0.4), ("は", 0.4, 0.6), ("えっと", 0.6, 0.9), ("雨", 1.9, 2.2), ("です", 2.2, 2.5)]
+FIRST += [("そう", 3.0, 3.3), ("です", 3.3, 3.6), ("ね", 3.6, 3.8), ("うん", 4.2, 4.4), ("それ", 4.9, 5.2)]
+FIRST += [("で", 5.2, 5.4), ("次", 6.0, 6.4), ("も", 6.4, 6.6), ("雨", 6.6, 7.0), ("です", 7.0, 7.4), ("よ", 7.4, 7.6)]
+FIRST += [("はい", 8.2, 8.5)]
+SECOND = [("明日", 0.0, 0.5), ("も", 0.5, 0.7), ("晴れ", 0.7, 1.2), ("です", 1.2, 1.5), ("ね", 1.5, 1.7)]
+SECOND += [("週末", 2.5, 3.0), ("も", 3.0, 3.2), ("晴れ", 3.2, 3.7), ("です", 3.7, 4.0), ("よ", 4.0, 4.2)]
+SECOND += [("へえ", 4.5, 4.8)]
+TEXTS = [
+    "今日はえっと、雨です。そうですね。うん。それで。次も雨ですよ。はい。",
+    "明日も晴れですね。週末も晴れですよ。へえ。",
+]
+TEXTS += ["雨。"]
+AT = 12.0  # s of c1 at which the second window begins: 2 s behind the first (10 s), no window between them
+DIARIZED = {
+    "c1": [(0.0, 2.6, "A"), (2.9, 3.9, "B"), (4.1, 4.5, "A"), (4.8, 5.5, "B"), (5.9, 7.7, "A"), (8.1, 8.6, "B")]
+    + [(AT - 0.1, AT + 4.3, "A"), (AT + 4.4, AT + 4.9, "B")],
+    "c2": [(0.0, 5.0, "A")],
+}
+DIARIZED["c3"] = DIARIZED["c1"]  # a dialogue of a dev part
+SPOKEN = [start for _, start, _ in FIRST] + [AT + start for _, start, _ in SECOND] + [AT + 6.0]  # words and turns
+MANIFEST = {cut: (turns, SPOKEN if cut != "c2" else []) for cut, turns in DIARIZED.items()}
+
+
+def wave(words, seconds):
+    import numpy as np
+
+    made = np.random.default_rng(0).normal(0, 1e-4, round(seconds * RATE)).astype(np.float32)
+    for _, start, end in words:
+        made[round(start * RATE) : round(end * RATE)] += 0.3
+    return made
+
+
+@pytest.fixture
+def jchat_root(tmp_path, monkeypatch):
+    import numpy as np
+
+    from saplex.cloud import jchat
+
+    windows = [[list(one) for one in FIRST], [list(one) for one in SECOND], []]  # the aligner's, stored by `words`
+    for folder, cuts in (("windows/podcast-00002", "c1"), ("heldout/dev/podcast-00018", "c3")):
+        meta = {"shows": ["s1"] * 3, "cuts": [cuts, cuts, "c2"], "starts": [0.0, AT, 0.0]}
+        (tmp_path / "jchat" / folder).mkdir(parents=True)
+        (tmp_path / "jchat" / folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        split = "train" if folder.startswith("windows") else "dev"
+        (tmp_path / "words" / split).mkdir(parents=True)
+        words = {"aligner": "Qwen/Qwen3-ForcedAligner-0.6B", "windows": windows}
+        (tmp_path / "words" / split / f"{Path(folder).name}.json").write_text(json.dumps(words), encoding="utf-8")
+    monkeypatch.setattr(user_side, "WORDS", str(tmp_path / "words"))
+    part = tmp_path / "jchat" / "windows" / "podcast-00002"
+    monkeypatch.setattr(jchat, "ROOT", str(tmp_path / "jchat"))
+    monkeypatch.setattr(jchat, "parts", lambda root, names=None: [part] if names in (None, ["podcast-00002"]) else [])
+    monkeypatch.setattr(jchat, "talks", lambda one: (TEXTS, ["x/0", "x/0", "x/1"]))
+    monkeypatch.setattr(jchat, "stored", lambda one: [(0, 160000), (160000, 240000), (240000, 320000)])
+    monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings: MANIFEST)
+    audio = np.concatenate([wave(FIRST, 10.0), wave(SECOND, 5.0), wave([], 5.0)])
+    monkeypatch.setattr(user_side.augment, "ffmpeg", lambda arguments, given: audio.tobytes())
+    monkeypatch.setenv("HF_TOKEN", "token")
+
+    def recognize(out, deadline, asr, model, asked, batch, read):  # the third sentence of A is not heard
+        lengths = [len(read(out / one["file"])) / RATE for one in asked]
+        return [
+            {"heard": "" if "明日" in one["text"] else one["text"], "words": [[one["text"], 0.1, length - 0.1]]}
+            for one, length in zip(asked, lengths, strict=True)
+        ]
+
+    for name, value in (("verify", lambda *a: None), ("load_ears", lambda: (None, None, {})), ("recognize", recognize)):
+        monkeypatch.setattr(user_side.tts_bakeoff, name, value)
+    for name, value in (("RUNS_MOUNT", str(tmp_path / "runs")), ("claim", lambda *a: None)):
+        monkeypatch.setattr(user_side.volume, name, value)
+    (tmp_path / "runs" / "M7-C8" / "new").mkdir(parents=True)
+    (tmp_path / "runs" / "M7-C8" / "dev").mkdir(parents=True)
+    monkeypatch.setattr(user_side.volume, "check_deadline", lambda deadline: None)
+    monkeypatch.setattr(user_side.builds, "ROOT", str(tmp_path / "user-side"))
+    monkeypatch.setattr(user_side.commonvoice, "MOUNT", str(tmp_path))
+    monkeypatch.setattr(user_side, "data", SimpleNamespace(commit=lambda: None))
+    monkeypatch.setattr(user_side, "runs", SimpleNamespace(commit=lambda: None))
+    monkeypatch.setattr(user_side, "TASK", "M7-C8")
+    cutter = user_side.floor_cut_job
+    monkeypatch.setattr(
+        user_side, "floor_cut_job", SimpleNamespace(starmap=lambda calls: [cutter.local(*c) for c in calls])
+    )
+    return tmp_path
+
+
+def test_floor_takes_one_voice_of_a_dialogue_its_own_acknowledgement_and_no_held_dialogue(jchat_root):
+    items = ["うん", "そうですね"]
+    result = user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], items)
+    voice = user_side.rules.talker("c1", "A")
+    made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
+    assert [(row["voice"], row["part"], row["text"]) for row in made] == [
+        (voice, "podcast-00002", "今日はえっと、雨です。"),
+        (voice, "podcast-00002", "次も雨ですよ。"),
+        (voice, "podcast-00002", "週末も晴れですよ。"),
+    ]
+    assert made[0]["file"] == "clips/000000.wav" and "pause" not in made[0]  # the recognizer's one word: no pause
+    assert [row["end"] for row in made] == ["floor", "floor", "floor"]  # B speaks next each time
+    bank = json.loads((jchat_root / "user-side" / "new" / "backchannels.json").read_text(encoding="utf-8"))
+    assert bank == {voice: [["うん", "clips/bc/000000.wav"]]}  # B's そうですね is no voice that is taken
+    assert (jchat_root / "user-side" / "new" / "clips" / "bc" / "000000.wav").exists()
+    ruler = json.loads((jchat_root / "runs" / "M7-C8" / "new" / "ruler.json").read_text(encoding="utf-8"))
+    assert [sorted(one) for one in ruler] == [["clip", "part"], ["clip", "control", "part"]]  # B's, then A's
+    clip, own, other = ruler[1]["clip"]
+    assert clip == [[round(4.2 * 16000), round(4.4 * 16000)]] and own and other
+    assert ruler[1]["part"] == "windows/podcast-00002"  # the part's folder below the J-CHAT root
+    assert ruler[1]["control"][0][0][0] >= 160000  # a word of A's long turn of the second window
+    counts = result["counts"]
+    assert (counts["held cuts"], counts["cuts"], counts["cuts eligible"], counts["windows"]) == (1, 2, 1, 2)
+    assert (counts["turns taken"], counts["turns not heard"], counts["turns kept"]) == (4, 1, 3)
+    assert counts["turns per show"] == [3]  # the show counts the turns that Qwen3-ASR hears
+    nods = (counts["acknowledgement candidates"], counts["acknowledgements kept"], counts["voices covered"])
+    assert nods == (2, 1, 1)
+    assert '"A"' not in json.dumps([made, bank, ruler, result])  # the diarizer's labels are never written
+
+
+def heard_all(out, deadline, asr, model, asked, batch, read):
+    """`tts_bakeoff.recognize` that hears every clip as its text."""
+    lengths = [len(read(out / one["file"])) / RATE for one in asked]
+    return [
+        {"heard": one["text"], "words": [[one["text"], 0.1, n - 0.1]]} for one, n in zip(asked, lengths, strict=True)
+    ]
+
+
+def test_floor_drops_a_voice_left_under_two_heard_turns_and_its_acknowledgement(jchat_root, monkeypatch):
+    recognize = user_side.tts_bakeoff.recognize
+
+    def deaf(out, deadline, asr, model, asked, batch, read):  # A's second and fourth sentences are not heard either
+        rows = recognize(out, deadline, asr, model, asked, batch, read)
+        lost = ("週末", "次も")
+        return [
+            row | {"heard": ""} if one["text"].startswith(lost) else row for one, row in zip(asked, rows, strict=True)
+        ]
+
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", deaf)
+    result = user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"])
+    assert json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8")) == []
+    assert json.loads((jchat_root / "user-side" / "new" / "backchannels.json").read_text(encoding="utf-8")) == {}
+    counts = result["counts"]
+    assert (counts["turns taken"], counts["turns not heard"], counts["turns of voices under 2 heard"]) == (4, 3, 1)
+    assert counts["turns per show"] == [0]  # nothing counted against the show
+
+
+def test_floor_hears_batches_until_the_show_is_full_and_never_past_it(jchat_root, monkeypatch):
+    monkeypatch.setattr(user_side.rules, "SHOW_TURNS", 3)
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", heard_all)
+    result = user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"])
+    made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
+    assert [row["text"] for row in made] == ["今日はえっと、雨です。", "次も雨ですよ。", "明日も晴れですね。"]
+    assert (result["counts"]["turns taken"], result["counts"]["turns per show"]) == (3, [3])
+
+
+@pytest.mark.parametrize("before", ["mid-sentence", "a window away"])
+def test_floor_begins_no_turn_at_a_window_whose_text_before_may_go_on_into_it(jchat_root, monkeypatch, before):
+    from saplex.cloud import jchat
+
+    if before == "mid-sentence":  # the first window ends without a mark: 明日 may end B's sentence
+        monkeypatch.setattr(jchat, "talks", lambda one: ([TEXTS[0][:-1] + "、", *TEXTS[1:]], ["x/0", "x/0", "x/1"]))
+    else:  # 10 s between the two windows: a window that a filter dropped may lie between them
+        later = [(a + 8.0, b + 8.0, voice) if a >= AT - 0.1 else (a, b, voice) for a, b, voice in DIARIZED["c1"]]
+        monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings: MANIFEST | {"c1": (later, [])})
+        meta = jchat_root / "jchat" / "windows" / "podcast-00002" / "meta.json"
+        meta.write_text(json.dumps(json.loads(meta.read_text("utf-8")) | {"starts": [0.0, AT + 8.0, 0.0]}), "utf-8")
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", heard_all)
+    user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"])
+    made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
+    assert [row["text"] for row in made] == ["今日はえっと、雨です。", "次も雨ですよ。", "週末も晴れですよ。"]
+
+
+def test_floor_keeps_a_voice_with_two_heard_turns(jchat_root, monkeypatch):
+    recognize = user_side.tts_bakeoff.recognize
+
+    def deaf(out, deadline, asr, model, asked, batch, read):  # A's fourth sentence is not heard either
+        rows = recognize(out, deadline, asr, model, asked, batch, read)
+        return [
+            row | {"heard": ""} if one["text"].startswith("週末") else row for one, row in zip(asked, rows, strict=True)
+        ]
+
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", deaf)
+    result = user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"])
+    made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
+    assert [row["text"] for row in made] == ["今日はえっと、雨です。", "次も雨ですよ。"]
+    assert result["counts"]["turns per show"] == [2]
+
+
+def test_floor_hears_a_show_with_room_for_two_turns(jchat_root, monkeypatch):
+    monkeypatch.setattr(user_side.rules, "SHOW_TURNS", 2)
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", heard_all)
+    result = user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"])
+    made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
+    assert [row["text"] for row in made] == ["今日はえっと、雨です。", "次も雨ですよ。"]
+    assert result["counts"]["turns per show"] == [2]
+
+
+def test_floor_draws_a_dialogue_of_a_voice_with_two_long_diarizer_turns_and_two_turns(jchat_root, monkeypatch):
+    from saplex.cloud import jchat
+
+    words = jchat_root / "words" / "train" / "podcast-00002.json"
+    words.write_text(json.dumps({"aligner": "x", "windows": [[list(one) for one in FIRST], [], []]}), "utf-8")
+    two = MANIFEST | {"c1": ([turn for turn in DIARIZED["c1"] if turn[0] != AT - 0.1], SPOKEN)}  # A's long ones: 2
+    monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings: two)
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", heard_all)
+    result = user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"])
+    made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
+    assert [row["text"] for row in made] == ["今日はえっと、雨です。", "次も雨ですよ。"]
+    assert (result["counts"]["cuts eligible"], result["counts"]["turns drawn"]) == (1, 2)
+
+
+def test_floor_takes_each_voice_of_a_dialogue_with_its_own_turns_and_counts_cuts_apart_from_dialogues(
+    jchat_root, monkeypatch
+):
+    import numpy as np
+
+    from saplex.cloud import jchat
+
+    said = [("今日", 0.0, 0.4), ("は", 0.4, 0.6), ("雨", 0.6, 1.0), ("です", 1.0, 1.6), ("そう", 2.0, 2.4)]
+    said += [("です", 2.4, 2.8), ("ね", 2.8, 3.0), ("明日", 3.0, 3.4), ("も", 3.4, 3.6), ("雨", 3.6, 4.0)]
+    said += [("です", 4.0, 4.4), ("うん", 4.8, 5.0), ("週末", 5.5, 6.0), ("も", 6.0, 6.2), ("晴れ", 6.2, 6.7)]
+    said += [("です", 6.7, 7.1), ("よ", 7.1, 7.3), ("次", 7.8, 8.2), ("も", 8.2, 8.4), ("雨", 8.4, 8.8)]
+    said += [("です", 8.8, 9.2), ("よ", 9.2, 9.4), ("はい", 9.7, 9.9)]
+    text = "今日は雨です。そうですね、明日も雨です。うん。週末も晴れですよ。次も雨ですよ。はい。"
+    turns = [(0.0, 1.7, "A"), (1.9, 4.5, "B"), (4.7, 5.1, "A"), (5.4, 7.4, "B"), (7.7, 9.5, "A"), (9.6, 10.0, "B")]
+    words = jchat_root / "words" / "train" / "podcast-00002.json"
+    words.write_text(json.dumps({"aligner": "x", "windows": [[list(one) for one in said], [], []]}), "utf-8")
+    manifest = MANIFEST | {"c1": (turns, [start for _, start, _ in said])}
+    monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings: manifest)
+    monkeypatch.setattr(jchat, "talks", lambda one: ([text, "", "雨。"], ["x/0", "x/0", "x/1"]))
+    audio = np.concatenate([wave(said, 10.0), wave([], 10.0)])
+    monkeypatch.setattr(user_side.augment, "ffmpeg", lambda arguments, given: audio.tobytes())
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", heard_all)
+    result = user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"])
+    made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
+    a, b = (user_side.rules.talker("c1", one) for one in "AB")  # A owns the うん: first
+    assert [(row["voice"], row["text"]) for row in made] == [
+        (a, "今日は雨です。"),
+        (a, "次も雨ですよ。"),
+        (b, "そうですね、明日も雨です。"),
+        (b, "週末も晴れですよ。"),
+    ]
+    counts = result["counts"]
+    assert (counts["cuts eligible"], counts["cuts drawn"]) == (1, 1)  # one dialogue of the corpus
+    assert (counts["dialogues drawn"], counts["dialogues taken"], counts["turns per show"]) == (2, 2, [4])
+
+
+def test_floor_begins_no_part_that_cannot_end_before_the_deadline_and_writes_its_results(jchat_root):
+    result = user_side.floor_job.local("new", time.time() + 100, "train", ["podcast-00002"], ["うん"])
+    assert result["counts"]["parts left for the time"] == 1 and result["counts"]["turns per show"] == []
+    assert json.loads((jchat_root / "runs" / "M7-C8" / "new" / "ruler.json").read_text(encoding="utf-8")) == []
+    assert (jchat_root / "runs" / "M7-C8" / "new" / "result.json").exists()
+
+
+def test_floor_keeps_no_turn_with_another_voices_diarizer_turn_inside(jchat_root, monkeypatch):
+    from saplex.cloud import jchat
+
+    crossed = MANIFEST | {"c1": ([*DIARIZED["c1"], (1.2, 1.6, "B")], SPOKEN)}  # B in A's pause behind えっと
+    monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings: crossed)
+    monkeypatch.setattr(user_side.tts_bakeoff, "recognize", heard_all)
+    result = user_side.floor_job.local("new", 1e12, "train", ["podcast-00002"], ["うん"])
+    made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
+    assert [row["text"] for row in made] == ["次も雨ですよ。", "明日も晴れですね。", "週末も晴れですよ。"]
+    assert result["counts"]["turns not one speaker"] == 1
+
+
+def test_floor_passes_over_a_dialogue_id_that_two_parts_of_the_split_have(jchat_root, monkeypatch):
+    from saplex.cloud import jchat
+
+    names = ["podcast-00002", "youtube-00002"]
+    parts = [jchat_root / "jchat" / "windows" / name for name in names]
+    parts[1].mkdir()
+    (parts[1] / "meta.json").write_text((parts[0] / "meta.json").read_text(encoding="utf-8"), encoding="utf-8")
+    words = jchat_root / "words" / "train"
+    (words / "youtube-00002.json").write_text((words / "podcast-00002.json").read_text(encoding="utf-8"))
+    monkeypatch.setattr(jchat, "parts", lambda root, names=None: parts if names is None else [parts[0]])
+    result = user_side.floor_job.local("new", 1e12, "train", names[:1], ["うん"])  # the other part: another run
+    assert json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8")) == []
+    assert json.loads((jchat_root / "user-side" / "new" / "backchannels.json").read_text(encoding="utf-8")) == {}
+    assert (result["counts"]["cuts in two parts"], result["counts"]["cuts eligible"]) == (2, 0)  # c1 and c2
+
+
+def test_floor_dev_keeps_every_acknowledgement_of_the_dev_parts_once(jchat_root):
+    user_side.floor_job.local("dev", 1e12, "dev", ["podcast-00018"], ["うん", "そうですね"])
+    folder = jchat_root / "backchannels" / "e5-jchat-dev"  # not below sets/, where every folder has an index.json
+    found = json.loads((folder / "backchannels.json").read_text(encoding="utf-8"))
+    assert sorted(found.values()) == [[["うん", "clips/bc/000001.wav"]], [["そうですね", "clips/bc/000000.wav"]]]
+    assert not (folder / "clips.json").exists() and not (jchat_root / "sets").exists()
+    with pytest.raises(FileExistsError):
+        user_side.floor_job.local("dev", 1e12, "dev", ["podcast-00018"], ["うん"])
+
+
+def test_the_ruler_of_a_dev_run_reads_the_audio_of_the_dev_part(jchat_root, monkeypatch):
+    import numpy as np
+
+    user_side.floor_job.local("dev", 1e12, "dev", ["podcast-00018"], ["うん", "そうですね"])
+    asked, audio = [], np.ones(24000 * 20, dtype=np.float32)
+
+    def ffmpeg(arguments, given):
+        asked.append(arguments[1])
+        return audio.tobytes()
+
+    monkeypatch.setattr(user_side.augment, "ffmpeg", ffmpeg)
+    monkeypatch.setattr(user_side.tts, "load", lambda path: None)
+    monkeypatch.setattr(user_side.tts, "embedding", lambda model, wave: np.array([1.0, len(wave)]))
+    monkeypatch.setattr(user_side.volume, "snapshot", lambda repo: None)
+    found = user_side.ruler_job.local(1e12, ["dev"])
+    assert asked == [str(jchat_root / "jchat" / "heldout" / "dev" / "podcast-00018" / "audio.flac")]
+    assert found["clips"] == 2
+
+
+def test_the_pilot_cuts_on_the_cpu_and_keeps_no_wave(jchat_root):
+    (cut,) = user_side.floor_cut_job.starmap([("train", "podcast-00002", ["うん"], False)])
+    assert cut["dialogues"] == cut["nods"] == [] and cut["counts"]["turns drawn"] == 4
+    assert (cut["counts"]["turns, floor"], cut["counts"]["turns, quiet"]) == (3, 1)  # B's are under 1.5 s
+
+
+def test_floor_passes_the_stored_parts_and_the_users_items_or_cuts_alone(monkeypatch, capsys):
+    job = Job({"run": "r", "split": "train", "counts": {}, "seconds": {"job": 60.0}})
+    stored = [SimpleNamespace(path=f"jchat/words/train/{name}.json") for name in ("podcast-00398", "youtube-00996")]
+    monkeypatch.setattr(user_side, "data", SimpleNamespace(listdir=lambda path: stored))
+    monkeypatch.setattr(user_side, "TASK", "M7-C8")
+    monkeypatch.setattr(user_side, "floor_job", job)
+    user_side.floor.info.raw_f(minutes=90)
+    options, (run, deadline, split, names, items) = job.asked
+    assert options["gpu"] == "L4" and options["timeout"] == 5400 and deadline > time.time()
+    assert (split, names) == ("train", ["podcast-00398", "youtube-00996"])
+    assert "うん" in items and "はい" in items and '"usd"' in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="no stored words for podcast-00002"):
+        user_side.floor.info.raw_f(names="podcast-00002")
+    asked = []
+    counted = [{"counts": {"windows": 3, "turns drawn": 7}}]
+    cutter = SimpleNamespace(starmap=lambda calls: asked.extend(calls) or counted * len(calls))
+    monkeypatch.setattr(user_side, "floor_cut_job", cutter)
+    user_side.floor.info.raw_f(names="youtube-00996", cut_only=True)
+    assert asked == [("train", "youtube-00996", items, False)]
+    assert json.loads(capsys.readouterr().out) == {"parts": 1, "turns drawn": 7, "windows": 3} | {
+        "turns drawn per part": [7]
+    }
+
+
+def test_floor_hears_a_part_once_and_not_the_parts_of_an_earlier_run(monkeypatch):
+    job = Job({"run": "r", "split": "train", "counts": {}, "seconds": {"job": 60.0}})
+    stored = [SimpleNamespace(path=f"jchat/words/train/{name}.json") for name in ("podcast-00398", "youtube-00996")]
+    asked = []
+
+    def read_file(path):
+        asked.append(path)
+        return [json.dumps([{"part": "podcast-00398"}, {"part": "podcast-00398"}]).encode()]
+
+    monkeypatch.setattr(user_side, "data", SimpleNamespace(listdir=lambda path: stored, read_file=read_file))
+    monkeypatch.setattr(user_side, "TASK", "M7-C8")
+    monkeypatch.setattr(user_side, "floor_job", job)
+    with pytest.raises(SystemExit, match="named twice"):
+        user_side.floor.info.raw_f(names="youtube-00996,youtube-00996")
+    user_side.floor.info.raw_f(after="old")
+    assert asked == ["user-side/old/clips.json"] and job.asked[1][3] == ["youtube-00996"]
+
+
+def test_the_ruler_hears_stretches_of_a_voice_apart_from_the_clip_the_longest_first():
+    spans = [(0, 1600), (2000, 4000), (16000, 16800), (17000, 17500), (40000, 100000)]
+    assert user_side.apart(spans, (16000, 16800)) == [[0, 4000], [17000, 17500], [40000, 100000]]  # 400 joined
+    assert user_side.apart(spans, (0, 1)) == [[2000, 4000], [16000, 17500], [40000, 100000]]
+    assert user_side.apart([(0, 192000), (300000, 316000)], (400000, 401000)) == [[0, 192000]]  # 10 s are enough

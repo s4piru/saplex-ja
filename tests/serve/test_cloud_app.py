@@ -132,27 +132,27 @@ def test_the_worker_opens_to_a_proxy_token_only_and_the_gateway_is_the_one_publi
 @pytest.mark.parametrize(
     ("engine", "host"),
     [
-        ("fake", {"gpu": None, "cpu": 1, "memory": 1024, "volumes": {}, "startup_timeout": 180}),
+        ("fake", {"gpu": None, "cpu": 1, "memory": 1024, "volumes": {}, "startup_timeout": 220}),
         (
             "llm_jp_moshi",
-            # 300 s: a container that is not ready when its lease is over (180 s, 60 s and 60 s) is ended
+            # 340 s: a container that is not ready when its lease is over (180 s, 100 s and 60 s) is ended
             {
                 "gpu": "A10",
                 "cpu": 4,
                 "memory": 16384,
                 "volumes": {"/models": ("read-only", True)},
-                "startup_timeout": 300,
+                "startup_timeout": 340,
             },
         ),
         (
             "paper_ja",
-            # the host of its evaluation, with the files of the profile beside the models; 300 s, 60 s and 60 s
+            # the host of its evaluation, with the files of the profile beside the models; 300 s, 100 s and 60 s
             {
                 "gpu": "H200",
                 "cpu": 8,
                 "memory": 131072,
                 "volumes": {"/models": ("read-only", True), "/runs": ("read-only", True)},
-                "startup_timeout": 420,
+                "startup_timeout": 460,
             },
         ),
     ],
@@ -175,7 +175,7 @@ def test_the_worker_is_one_container_on_the_host_of_its_engine_that_ends_180_s_a
     assert front["startup_timeout"] == 60
     # The provider stops a server by its last HTTP request, also under an open WebSocket: the gateway outlasts the
     # ticket and the session that may follow that request, and has a session long for what is in flight when it stops.
-    assert (front["scaledown_window"], front["exit_grace_period"]) == (60 + 60 + 60, 60 + 30)
+    assert (front["scaledown_window"], front["exit_grace_period"]) == (100 + 60 + 60, 60 + 30)
     options = {"image", "env", "secrets", "cpu", "memory", "max_containers", "startup_timeout", "port"}
     options |= {"unauthenticated", "scaledown_window", "exit_grace_period", "compute_region", "routing_region"}
     assert set(front) == options
@@ -553,8 +553,8 @@ async def test_a_visit_to_the_baseline_runs_at_the_price_and_with_the_revision_o
     stack.net.worker = 200
     _, session = await stack.post()
     # An A10, 4 cores and 16 GiB are 1.31 USD an hour, 2.29 in the region `us-west`, and the worker has 180 s to
-    # start: 500 s with the idle time are 32 cents (19 at the list price, 21 in `us`).
-    assert [lease[2] for lease in stack.leases()] == [32]
+    # start: 540 s with the idle time are 35 cents (20 at the list price, 23 in `us`).
+    assert [lease[2] for lease in stack.leases()] == [35]
     browser = Browser(stack.app)
     browser.hello(session["ticket"])
     await browser.speak(mic(True, True))
@@ -572,12 +572,13 @@ async def test_a_visit_to_the_baseline_runs_at_the_price_and_with_the_revision_o
 @pytest.mark.parametrize(
     ("engine", "lease_s", "reserved", "day", "cold_s", "alone", "warm", "worst"),
     # The cold start as it was measured: 210 s at most on the H200, about 120 s on the A10 (spec 07, "Limits").
-    [("paper_ja", 420, 193, 1119, 210, 7, 12, 5), ("llm_jp_moshi", 300, 32, 229, 120, 8, 12, 7)],
+    [("paper_ja", 460, 206, 1119, 210, 7, 12, 5), ("llm_jp_moshi", 340, 35, 229, 120, 8, 12, 6)],
 )
 def test_the_release_reserves_this_much_for_a_lease_and_a_day_admits_this_many_sessions(
     deploy, monkeypatch, store, engine, lease_s, reserved, day, cold_s, alone, warm, worst
 ):
-    """The numbers of `docs/reports/M7-C5-release.md`: a change of a limit, a region or a host shows here."""
+    """The numbers of `docs/reports/M7-C5-release.md`, with the ticket of 100 s of M7-C7: a change of a limit, a
+    region or a host shows here."""
     cloud = deploy(SAPLEX_ENGINE=engine)  # the release: both servers in `us-west`, 1.75 times the list price
     prices = json.loads((ROOT / "locks" / "prices.json").read_text(encoding="utf-8"))
     price = cloud.WORKER_TIMES * locks.usd_per_second(prices, cloud.GPU, cloud.CORES, cloud.GIB)

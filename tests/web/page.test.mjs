@@ -46,13 +46,13 @@ test("every element that the script asks for by id is on the page, once", () => 
   assert.deepEqual(ids.filter((id) => !asked.has(id)), []); // and the page has no id that nothing uses
 });
 
-test("the page has the six states of the task, and the script shows no other", () => {
-  const states = ["available", "queued", "starting", "conversation", "ended", "closed"];
+test("the page has the seven states of the task, and the script shows no other", () => {
+  const states = ["available", "queued", "starting", "ready", "conversation", "ended", "closed"];
   assert.deepEqual(all(PAGE, /<section data-state="([^"]+)"/g), states);
   assert.deepEqual(all(PAGE, /<section data-state="([^"]+)" hidden>/g), states.slice(1)); // the first one shows
   const shown = new Set([...all(APP, /\bshow\("([^"]+)"/g), ...all(APP, /\bfinish\("([^"]+)"/g)]);
   assert.deepEqual([...shown].sort(), ["closed", "conversation", "ended", "starting"]);
-  assert.match(APP, /session\.state === "queued" \|\| session\.state === "starting"/); // these two show as they are
+  assert.match(APP, /\["queued", "starting", "ready"\]\.includes\(session\.state\)/); // these three show as they are
 });
 
 test("every reason for which the relay closes (spec 07) has its text, and so has every reason of the page", () => {
@@ -61,9 +61,10 @@ test("every reason for which the relay closes (spec 07) has its text, and so has
   assert.deepEqual(ofRelay, ["end", "deadline", "silence", "sequence", "stale", "protocol", "ticket", "engine"]);
   const ofPage = [...all(APP, /\bleave\("([^"]+)"\)/g), ...all(PAGE, /data-leave="([^"]+)"/g)];
   assert.deepEqual([...new Set(ofPage)].sort(), ["cancelled", "connection", "end", "suspended"]);
-  assert.deepEqual(all(APP, /\bfinish\("ended", "([^"]+)"\)/g), ["ticket"]); // a wait that admission ended
+  // A wait that admission ended: on a countdown of the head (spec 07, "While the head is built"), or else.
+  assert.deepEqual(all(APP, /\bfinish\("ended", ([^)\n]*"[^)\n]*)\)/g), ['counted ? "expired" : "ticket"']);
   const texts = all(section("ended"), /data-reason="([^"]+)"/g);
-  assert.deepEqual([...texts].sort(), [...new Set([...ofRelay, ...ofPage])].sort());
+  assert.deepEqual([...texts].sort(), [...new Set([...ofRelay, ...ofPage, "expired"])].sort());
   assert.equal(texts.at(-1), "connection"); // the text for a reason that the page does not know
 });
 
@@ -87,7 +88,9 @@ test("the day's cap and the quota have the owner's sentences, and say when the v
 test("the page states the limits of a session of spec 07 from the numbers of the script, and none in fixed words", () => {
   const [, cap, quiet] = SPEC_07.match(/^\| 4 \| Session \| (\d+) s cap, .*, (\d+) s without speech/m);
   const [, sessions] = SPEC_07.match(/^\| 5 \| Visitor \| (\d+) sessions per visitor hash per day/m);
-  const defaults = `const limits = { session_s: ${cap}, silence_s: ${quiet}, visitor_sessions: ${sessions} };`;
+  const [, head, most] = SPEC_07.match(/^\| 4 \| Session \| .*\(estimate ([\d.]+) s\).* at most (\d+) s for the head/m);
+  const numbers = `session_s: ${cap}, silence_s: ${quiet}, visitor_sessions: ${sessions}, head_s: ${head}, head_wait_s: ${most}`;
+  const defaults = `const limits = { ${numbers} };`;
   assert.equal(APP.split("\n").filter((line) => line.startsWith("const limits = ")).join(), defaults);
   // The terms: the cap in minutes, or in seconds if it is no whole number of them, and the silence in seconds.
   const units = '<span id="minutes">分</span><span id="seconds" hidden>秒</span>';
@@ -98,8 +101,9 @@ test("the page states the limits of a session of spec 07 from the numbers of the
   );
   const [silence] = all(section("ended"), /<p data-reason="silence">([^]*?)<\/p>/g);
   assert.equal(words(silence), "{silence_s} 秒間声が聞こえなかったため、会話を終了しました。"); // the reason `silence`
-  // No other text counts minutes, seconds or sessions, but for one conversation and the three minutes of a cold start.
-  assert.deepEqual(all(PAGE, /(\d+\s*(?:分|秒|回))/g), ["1 回", "3 分"]);
+  // No other text counts minutes, seconds or sessions, but for one conversation, "one more time" of the owner's line
+  // of the head, and the three minutes of a cold start.
+  assert.deepEqual(all(PAGE, /(\d+\s*(?:分|秒|回))/g), ["1 回", "1回", "3 分"]);
 });
 
 test("the owner's contact is one line below the states, and its address is in no file of the site", () => {
@@ -138,12 +142,22 @@ test("the choice of the head comes before the start button, off, and only the sc
   const choice = available.indexOf('<div id="choice" hidden>');
   assert.ok(choice > 0 && choice < available.indexOf('id="start"'));
   assert.match(available, /<input type="checkbox" id="head" autocomplete="off" \/>/); // not `checked`: app.js sets it
-  // The owner's label alone, with no description, and the owner's line while the server builds its head, hidden
-  // until the script shows it (2026-12-10).
-  const box = available.slice(choice).split("</div>")[0];
-  const line = "じっくり答えるモードは準備中のため、この会話では使えません";
-  assert.deepEqual(all(box, />\s*([^<>]*\S)\s*</g), ["じっくり答えるモード（試験中）", line]);
-  assert.ok(box.includes(`<p id="building" hidden>${line}</p>`));
+  // The owner's label alone, with no description. Under it, hidden until the script shows them: the choice while the
+  // server builds its head, whose first line is the owner's (2026-12-10) and the rest the lead's drafts, by phase;
+  // and the owner's line for a conversation that asked for the head before it was built.
+  const box = available.slice(choice).split('<p><button type="button" id="start"')[0];
+  const owners = "じっくり答えるモードは準備中です（あと約{head}秒、最大{head_wait}分）。ここで待つか、今回は通常モードで始めて、続けてもう1回話すときに使ってください。";
+  const race = "じっくり答えるモードは準備中のため、この会話では使えません";
+  const texts = all(words(box).replace(/<span id="[^"]+"><\/span>/g, "{}"), />\s*([^<>]*\S)\s*</g);
+  assert.deepEqual(texts, [
+    ...["じっくり答えるモード（試験中）", owners, "準備中です（あと約{}秒、最大{}秒）。", "準備ができました。"],
+    ...["準備が間に合いませんでした。", "待つ", "じっくり答えるモードで始める", "通常モードで始める", "残り {} 秒", race],
+  ]);
+  assert.ok(box.includes('<div id="window" hidden>') && box.includes(`<p id="building" hidden>${race}</p>`));
+  // A phase that comes within the state `ready` is read out once: `press` and `late` are in a live region, and the
+  // seconds that every answer changes are not.
+  const [, live] = box.match(/<div role="status">([^]*?)<\/div>/);
+  assert.deepEqual(all(live, /data-phase="([^"]+)"/g), ["press", "late"]);
   assert.match(APP, /^const HEAD_ON = false;$/m); // off until M7-D5 decides
 });
 

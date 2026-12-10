@@ -225,7 +225,7 @@ def test_the_head_data_draws_the_mouths_se_as_the_composed_dialogues_do(source, 
     for k, part in enumerate(exchanges):
         rng = np.random.default_rng(zlib.crc32(f"{source[0]['meta'].id}:{k}".encode()))
         assert part["offset"] == timeline.se_offset(part["kind"], rng, TIMING)
-    later = TIMING | {"se_offset": {"clear": [9, 9, 10], "trailing": [14, 15, 16]}}
+    later = TIMING | {"se_offset": TIMING["se_offset"] | {"clear": [9, 9, 10], "trailing": [14, 15, 16]}}
     again, _ = head_data.parts(source[0], later)
     assert all(9 <= part["offset"] <= 10 for part in again)  # a turn `short` and one `statement`: both clear
     assert [part["user"].tobytes() for part in again] == [part["user"].tobytes() for part in exchanges]
@@ -235,6 +235,8 @@ def test_the_head_data_draws_the_mouths_se_as_the_composed_dialogues_do(source, 
     assert [agent["se_f"] - user["end_f"] for user, agent in zip(users, agents, strict=True)] == [
         part["offset"] for part in again
     ]
+    late = TIMING | {"se_offset": TIMING["se_offset"] | {"late_share": 1.0, "late": [30, 30]}}
+    assert [part["offset"] for part in head_data.parts(source[0], late)[0]] == [30] * len(exchanges)  # all late
     recall(tmp_path, monkeypatch)
     ((_, pool, where),) = head_data.folders(["M7-D2/run"])
     turns, _ = head_data.parts(next(head_data.stored("M7-D2/run", pool, where)), later)

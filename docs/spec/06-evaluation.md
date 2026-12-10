@@ -36,7 +36,8 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
 - An item (`tasks.item`) is a record with one turn of each side from the split `dev`: the user's channel with its
   room tone, and 4 s more of that tone. As it is, it is an item of E3 and E7. For E1 a thinking pause of 0.8 to
   2.0 s is put into the user's speech (`tasks.paused`): room tone in front of the quietest frame of the middle
-  half of the speech (no record has a pause of its own: the record builder names no place for one).
+  half of the speech. A record whose user's turn has a thinking pause of its own (built since M7-C1) is no item
+  (`run.dev_items`).
 - A take-over is agent speech of at least 13 frames (about 1 s; shorter speech is a backchannel), where quiet
   of at most 6 frames does not end the speech. E3: a take-over that starts behind the last frame of the user's
   speech; the delay runs from that frame to its start; `early` counts take-overs inside the speech. E1: a
@@ -98,7 +99,9 @@ or, with audio of real people, on the private data volume below `sets/<name>/` (
 - `sets.check` rejects any other index, and `sets.load` reads the clips. A set of the split `sealed` is read only
   when the caller names gate 4, the release gate (M7-D5; the evaluation of stage C reads no sealed set); every such use adds a line (set, gate, time, run) to one file on the runs
   volume, `/runs/M7-A1/used.jsonl` (`sets.USED`), whichever volume holds the set, so that no job mounts the data
-  volume to write. `native.read` reads by the same function.
+  volume to write. `native.read` reads by the same function. The leak sweep of the training data (`sets.lengths`,
+  for `scripts/user_side.py::clean`) reads a sealed set's index and the lengths of its clips (its stored spans, else
+  wav headers, never a sample) and adds a line with the gate "leak"; an audit of D5 counts the lines of gate 4.
 
 Plans (`saplex.eval.plan`, since M7-A2): `run_paper.py::evaluate --plan <file>` runs a JSON list of runs back to
 back in one container, on the engine that is served (`profile_ja_live.yaml`), which is opened once.

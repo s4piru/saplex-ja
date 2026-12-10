@@ -72,21 +72,44 @@ def test_a_trace_keeps_the_item_and_what_the_agent_did_at_every_frame():
     }
 
 
+def test_a_trace_keeps_the_log_of_frames_of_an_engine_that_keeps_one():
+    class Watched:  # the engine of this module, with a log of its frames
+        name, frame_samples = "watched", FRAME
+
+        def __init__(self):
+            self.inner, self.frames = Engine(), []
+
+        def start(self, seed):
+            self.inner.start(seed)
+            self.frames = []
+
+        def step(self, pcm):
+            self.frames.append(["none", None, True, 0.0, -1.0, 2.0, 9, 0.0, 0])
+            return self.inner.step(pcm)
+
+        def token_text(self, token):
+            return "あ"
+
+    plain = run.trace(Engine(), item())
+    found = run.trace(Watched(), item())
+    assert found.pop("frames") == [["none", None, True, 0.0, -1.0, 2.0, 9, 0.0, 0]] * 60 and found == plain
+
+
 def test_the_items_of_a_set_are_its_records_of_dev_with_one_turn(tmp_path, monkeypatch):
     soundfile = pytest.importorskip("soundfile")
 
-    def record(name, split, turns=1, rate=24000):
+    def record(name, split, turns=1, rate=24000, pause=()):
         audio = io.BytesIO()
         both = np.stack([np.linspace(-0.5, 0.5, 30 * FRAME), np.zeros(30 * FRAME)], axis=1)
         soundfile.write(audio, both, rate, format="FLAC", subtype="PCM_16")
-        events = [{"type": "user_turn", "start_f": 2, "end_f": 9, "kind": "question", "pause": []}]
+        events = [{"type": "user_turn", "start_f": 2, "end_f": 9, "kind": "question", "pause": [*pause]}]
         fed = [SPEC.ss, *[SPEC.pad] * 10, *[SPEC.se, SPEC.epad, 5, 6, SPEC.ss] * turns]
         meta = types.SimpleNamespace(id=name, split=split, events=events, user_voice="u18" + name[0])
         return {"meta": meta, "audio": audio.getvalue(), "fed": np.array(fed)}
 
     stored = {
         "a/shards/0.tar": [record("a-0", "dev"), record("a-1", "train"), record("a-2", "dev", turns=2)],
-        "b/shards/0.tar": [record("b-0", "dev"), record("b-1", "dev")],
+        "b/shards/0.tar": [record("b-0", "dev"), record("b-1", "dev"), record("b-3", "dev", pause=[[4, 7]])],
     }
     for name in stored:
         (tmp_path / name).parent.mkdir(parents=True)
@@ -94,7 +117,7 @@ def test_the_items_of_a_set_are_its_records_of_dev_with_one_turn(tmp_path, monke
     monkeypatch.setattr(volume, "RUNS_MOUNT", str(tmp_path))
     monkeypatch.setattr(shards, "read_shard", lambda path: iter(stored[str(path.relative_to(tmp_path))]))
     monkeypatch.setattr(japanese, "vocabulary", lambda: {5: "は".encode(), 6: "い".encode()})
-    items = run.dev_items(["a", "b"], 10, 0)
+    items = run.dev_items(["a", "b"], 10, 0)  # not b-3: its user's turn has a pause of its own, which no item has
     assert [one["id"] for one in items] == ["a-0", "b-0", "b-1"] and items[0]["reference"] == "はい"
     assert (items[0]["start"], items[0]["end"], items[0]["pause"]) == (2, 9, None)
     assert items[0]["pcm"].dtype == np.float32 and items[0]["pcm"].size == 80 * FRAME  # the user's channel

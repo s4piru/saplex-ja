@@ -41,20 +41,24 @@ seeds for the agent's voice, the full run takes the seed it is given. `onsets` m
 voice, has the aligner hear each for its text and for its reading, and prints the table of
 `docs/reports/M1-05-alignment.md`; what the third job returned stays on the volume as `alignment.json`.
 `records` has the voices of the registry say whole dialogues (`--count` of them from the dialogue `--first` on,
-`--each` after one another for a user voice; docs/spec/03-data-pipeline.md, "Sets of M1"; with `--stage 4b` the
-dialogues have the backchannels of the bank, each is composed `--variants` times, and `<folder>` holds
-`result.json` too), makes a clip that
-fails its gates (`saplex.datagen.quality`) again in a run of its own, up to three times, and a last job composes
-the dialogues, encodes the two channels with Mimi and writes `shards/000000.tar` and `records.json`, which
-`scripts/quality_report.py` reads (`saplex.cloud.records`). `--resume` names the first run of a command with the
-same options that ended early: the clips that it left are not made again (a clip that a run did not reach is
-made in a later run and keeps its tries), and neither is what its recognition and its third job left. The runs
+`--each` after one another for a user voice; docs/spec/03-data-pipeline.md, "Sets of M1"; with 4a or 4b in
+`--stage` the dialogues have the backchannels of the bank, each is composed `--variants` times, and `<folder>`
+holds `result.json` too), makes a clip that fails its gates (`saplex.datagen.quality`) again in a run of its own,
+up to three times, and a last job composes the dialogues, encodes the two channels with Mimi and writes
+`shards/000000.tar` and `records.json` (with `text`, the id of the text run), which `scripts/quality_report.py`
+reads (`saplex.cloud.records`). `--resume` names the first run of a command with the same options that ended
+early: the clips that it left are not made again (a clip that a run did not reach is made in a later run and
+keeps its tries), and neither is what its recognition and its third job left. The runs
 of its later tries may follow it, in their order and with commas between them: with all of them nothing is made
 again, and the last job alone runs. `--overlap <lowest>,<highest>` composes the barge-ins of stage 4a with that
 overlap in seconds, in the place of `barge_in.overlap_s` of `configs/data/timeline.toml`; `gen` of the records
 says so. With `SAPLEX_SOURCE=<task>` the runs that `--resume` names are those of a finished command of that task:
 its clips are composed again, and the shard and `records.json` go to the folder of this task, under the id of
-the first run.
+the first run, or under `--into <name>` (two compositions of the same clips side by side, as M7-C1's two arms);
+a folder of this task that holds a `records.json` already is refused, also as the first run of `--resume` (only a
+run of this task that ended early, before its `records.json`, writes its own folder again).
+`--draw <k>` composes them with fresh draws, the seed of a record k x 10,000,000 more (`records.OFFSET`): 0 for
+the first composition of 3b, 1 for that of 4a and 4b, 2 for a second one of 3b; records.json has `draw`.
 
 `bakeoff` runs two jobs one after the other, `saplex.cloud.tts_bakeoff.synthesize` and `recognize`, and prints the
 tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `<task>/<run id>/`, with
@@ -215,13 +219,16 @@ def records_job(
     bank: dict | None = None,
     variants: int = 1,
     overlap: list | None = None,
+    into: str = "",
+    text: str = "",
+    draw: int = 0,
 ) -> dict:
     import numpy as np
     import soundfile
     import torch
 
     began = time.time()
-    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    out = Path(volume.RUNS_MOUNT, TASK, into or run_id)
     volume.claim(out / f"attempt-records-{attempt}", runs.commit)
     volume.check_deadline(deadline)
     tts_bakeoff.verify("/root/locks/models.json", (encode.REPO,))
@@ -242,9 +249,11 @@ def records_job(
         return [(*row[:-1], replay.read_wav(Path(volume.RUNS_MOUNT, row[-1]))) for row in found]
 
     users = {user for user, _ in dialogues.values()}
-    clips = bank and {"a": said(bank["a"]), "u": {who: said(bank["u"].get(who, [])) for who in users}}
+    clips = bank and {"a": said(bank["a"])} | {
+        key: {who: said(bank.get(key, {}).get(who, [])) for who in users} for key in ("u", "stop")
+    }
     cfg = tomllib.loads(Path("/root/timeline.toml").read_text(encoding="utf-8"))
-    cfg, gen = real.overlapping(cfg, {"audio": f"{SOURCE or TASK}/{run_id}", "moshi": "0.2.13"}, overlap)
+    cfg, gen = real.overlapping(cfg, {"audio": f"{SOURCE or TASK}/{run_id}", "moshi": "0.2.13"}, overlap, stage)
     made, test, rows, dropped, kept = real.build(
         dialogues,
         agent,
@@ -261,6 +270,7 @@ def records_job(
         stage,
         clips,
         variants,
+        draw,
     )
     shard = out / "shards" / "000000.tar"
     shard.parent.mkdir(exist_ok=True)
@@ -272,6 +282,8 @@ def records_job(
     ]
     result = {
         "run": run_id,
+        "text": text,
+        "draw": draw,
         "rows": rows,
         "dropped": dropped,
         "kept": kept,
@@ -316,6 +328,15 @@ def left(run, name):
         return stored(run, name)
     except FileNotFoundError:
         return None
+
+
+def written(folder) -> bool:
+    """Whether the folder `folder` of the volume of the runs holds a `records.json`: a composition, of any draw."""
+    try:
+        next(iter(runs.read_file(f"{folder}/records.json")), None)
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def show(rows, made, heard, usd):
@@ -413,6 +434,42 @@ def bank(
     )
 
 
+@app.local_entrypoint()
+def backs(gpu: str = "L4", batch: int = 16, minutes: int = 150):
+    if TASK == "M1-03":
+        sys.exit("the backchannels of every voice are task M7-C8: run it with SAPLEX_TASK=M7-C8")
+    registry, path = voices.load(CONFIGS / "voices.jsonl"), CONFIGS / "backchannels.json"
+    bank = json.loads(path.read_text(encoding="utf-8"))
+    lacking, stopless = (set(voice_bank.lacking(registry, bank, key)) for key in ("u", "stop"))
+    asked = [row for row in voice_bank.items("u") if row["display"] != "ほんと。"]  # 0 of 39 voices passed it
+    stops = voice_bank.items("s")
+    train = [who for name, who in registry.items() if name[0] == "u" and voices.split(name) == "train"]
+    made = [voice_bank.voice("u", who.seed, who.description) for who in train]
+    assert [who["id"] for who in made] == [who.id for who in train], "a voice's number is its seed"
+    cells = [voice_bank.cell("bc", who, 1, asked) for who in made if who["id"] in lacking]
+    cells += [voice_bank.cell("stop", who, 1, stops) for who in made if who["id"] in stopless]
+    made = [who for who in made if who["id"] in lacking | stopless]  # a voice that has both is not made again
+    if not made:
+        sys.exit("every train voice has backchannels and stop phrases: nothing to make")
+    rows = [row | {"target": "", "yomi": ""} for row in (*asked, *stops)]
+    clips, heard, usd = both(rows, made, cells, gpu, batch, minutes)
+    found = tts_bakeoff.tabulate(rows, clips["clips"], heard["rows"])
+    bank = voice_bank.add(bank, found, f"{TASK}/{clips['run']}")
+    path.write_text(json.dumps(bank, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    names = {who.id for who in train}
+    covered = [
+        len(names & {file.split("/")[-2] for files in bank.get(key, {}).values() for file in files})
+        for key in ("u", "stop")
+    ]
+    tried = [row for row in found if row["cell"] in ("bc", "stop")]
+    seconds = clips["seconds"]["job"] + heard["seconds"]["job"]
+    print(
+        f"Run `{clips['run']}` on `{clips['gpu']}`: {sum(row['passes'] for row in tried)} of {len(tried)} clips "
+        f"pass, ${seconds * usd:.2f} at list price; of {len(train)} train voices {covered[0]} have backchannels and "
+        f"{covered[1]} stop phrases."
+    )
+
+
 def again(replies, found, run, gpu, batch, deadline) -> dict:
     """The third job for the clips `found` of the replies `replies`: what it returned."""
     by_id = {row["id"]: row for row in replies}
@@ -438,13 +495,18 @@ def records(
     resume: str = "",
     variants: int = 1,
     overlap: str = "",
+    into: str = "",
+    draw: int = 0,
 ):
     if TASK == "M1-03":
         sys.exit("the records are task M1-08: run it with SAPLEX_TASK=M1-08")
+    folder = into or resume.split(",")[0]  # a run of this task that ended early has no records.json yet
+    if folder and written(f"{TASK}/{folder}"):
+        sys.exit(f"{TASK}/{folder} holds a composition already: name a new folder with --into")
     registry = voices.load(CONFIGS / "voices.jsonl")
     made, cells, dialogues = real.plan(voice_bank.lines(scripts, 10**9), registry, count, first, each)
-    backs = None
-    if stage == "4b":  # with the backchannels of the bank
+    backs, stages = None, stage.split(",")
+    if {"4a", "4b"} & set(stages):  # with the backchannels of the bank
         backs = voice_bank.bank(scripts, json.loads((CONFIGS / "backchannels.json").read_text(encoding="utf-8")))
     rows = [row | {"target": "", "yomi": ""} for _, script in dialogues.values() for row in script]
     replies = [row for row in rows if row["role"] == "agent"]
@@ -480,11 +542,27 @@ def records(
     items = [[row["id"], row["kind"], speaker[row["id"]], tried[row["id"]]] for row in rows]
     job = records_job.with_options(**host(gpu, 60 * minutes)[0])
     spent = [sum(one["seconds"]["job"] for one in jobs), usd]
-    last, stages = time.time() + 60 * minutes, stage.split(",")
+    last, text = time.time() + 60 * minutes, min(Path(scripts, "scripts").glob("*.jsonl")).stem[:-5]
     over = [float(second) for second in overlap.split(",")] if overlap else None
     packed = patient(
         lambda attempt: job.spawn(
-            run, attempt, last, dialogues, agent, by_row, words, spans, items, spent, stages, backs, variants, over
+            run,
+            attempt,
+            last,
+            dialogues,
+            agent,
+            by_row,
+            words,
+            spans,
+            items,
+            spent,
+            stages,
+            backs,
+            variants,
+            over,
+            into,
+            text,
+            draw,
         )
     )
     seconds = packed["spent"][0]

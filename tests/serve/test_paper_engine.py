@@ -4,6 +4,7 @@ Run with `pytest -m upstream`: the state machine of the authors' code is the rea
 `third_party/awaken` (it needs torch alone). Their engine, their session and the models are stand-ins. CPU only.
 """
 
+import contextlib
 import hashlib
 import json
 import sys
@@ -32,6 +33,21 @@ QUIET, LOUD = np.zeros(FRAME, np.float32), np.full(FRAME, 0.5, np.float32)
 def torch(monkeypatch):
     monkeypatch.syspath_prepend(Path(__file__).parents[2] / "third_party" / "awaken" / "src")
     return pytest.importorskip("torch")
+
+
+@pytest.fixture(autouse=True)
+def read(monkeypatch):
+    """The devices that a thinker was read to (`weights.straight`): the thinkers of these tests are not that of
+    Qwen3-Omni, which `tests/serve/test_weights.py` reads."""
+    devices = []
+
+    @contextlib.contextmanager
+    def straight(device):
+        devices.append(device)
+        yield
+
+    monkeypatch.setattr(paper_ja.weights, "straight", straight)
+    return devices
 
 
 def test_the_mask_lets_a_continuation_byte_through_inside_a_character_only(torch):
@@ -305,8 +321,8 @@ def authors(monkeypatch, torch):
     made = []
 
     class Engine:
-        def __init__(self, profile, device):
-            self.profile, self.device, self.calls = profile, device, []
+        def __init__(self, profile, device, verify_md5):
+            self.profile, self.device, self.calls, self.verify_md5 = profile, device, [], verify_md5
             self.gpu = types.SimpleNamespace(shutdown=lambda: self.calls.append("shutdown"))
             self.canon_table, self.spec = {"c1": {0: ("TWIN", 1)}}, types.SimpleNamespace(pad_id=PAD)
             made.append(self)
@@ -342,12 +358,20 @@ def test_open_puts_our_talker_and_runner_in_place_while_the_authors_engine_loads
     ours = paper_ja.PaperJaEngine("profile_ja.yaml", {}, TOKENS, "cpu")
     ours.open()
     (theirs,) = made
-    assert theirs.profile.path == Path("profile_ja.yaml") and theirs.device == "cpu"
+    assert theirs.profile.path == Path("profile_ja.yaml") and (theirs.device, theirs.verify_md5) == ("cpu", True)
     assert theirs.calls[0] == ("load", ours._talker, "talker.st", "Duplex")
     assert (load.load_talker, engine.TALKER_TEXT_EMB) == ("their loader", "data/thinker_text_emb.pt")
     assert thinker.ThinkerRunner.__name__ == "ThinkerRunner"
     # A conversation before the engine is ready, and nothing of it is kept.
     assert theirs.calls[1:] == [("new", "saplex-ja", 0, False), ("finalize", 0, "open", paper_ja.DRY)]
+
+
+def test_an_engine_that_does_not_verify_leaves_their_md5_pass_out(monkeypatch, torch):
+    made, _ = authors(monkeypatch, torch)
+    ours = paper_ja.PaperJaEngine("profile_ja.yaml", {}, TOKENS, "cpu")
+    ours.verify = False  # as the worker sets it when the compiler's cache of its key is loaded
+    ours.open()
+    assert [theirs.verify_md5 for theirs in made] == [False]
 
 
 def test_a_conversation_is_reset_by_start(monkeypatch, torch):
@@ -891,7 +915,7 @@ def tiny(monkeypatch, tmp_path, torch):
             pass
 
     class Core:  # in the place of their `RealtimeEngine`
-        def __init__(self, profile, device):
+        def __init__(self, profile, device, verify_md5):
             self.prof, self.device, self._active = profile, torch.device(device), None
             self.gpu, self.silence_codes = types.SimpleNamespace(shutdown=lambda: None), [0] * 8
             self.canon_table = {"c1": {}}
@@ -998,9 +1022,10 @@ def held(ours, frames=260, seed=3, deltas=None, **start):
 
 
 @pytest.mark.parametrize("decoding", [DECODING, WARM])
-def test_our_step_feeds_samples_and_sounds_what_the_authors_step_does(tiny, decoding):
+def test_our_step_feeds_samples_and_sounds_what_the_authors_step_does(tiny, torch, read, decoding):
     make, _ = tiny
     ours = make(watch=True, decoding=decoding)
+    assert read == [torch.device("cpu")]  # their runner loads the thinker within `weights.straight`
     for mask in (True, False):
         ours.tune(mask=mask, ours=())
         theirs = held(ours)
@@ -1031,7 +1056,7 @@ def test_the_tiny_engine_says_the_same_with_and_without_the_compilers_cache(tiny
         counters.clear()
         CacheArtifactManager.clear()
         monkeypatch.setenv("TORCHINDUCTOR_CACHE_DIR", str(tmp_path / process))
-        assert compiled.load("profile_ja_live.yaml", tmp_path).startswith(loaded)
+        assert compiled.load("profile_ja_live.yaml", tmp_path)[1].startswith(loaded)
         ours = make(watch=True)
         step = torch.compile(lambda vector: torch.tanh(layer(vector)))(torch.ones(1, 4))  # noqa: B023
         said.append((held(ours), step.tolist(), counters["inductor"]["fxgraph_cache_hit"]))

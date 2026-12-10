@@ -47,8 +47,8 @@ A delegated turn: SE, DELEGATE as the first word piece, the filler (ends on its 
 the mouth's own: SE, the source's answer; `early`: SE 2 to 4 frames before the user's last loud frame (`head.plan`).
 Before, a source record kept the SE of its user-side dialogue (`timeline.compose`), the facts drew 2 + crc32 % 5.
 Now `head_data.parts` draws every offset with `timeline.se_offset`, the function and keys of the composed dialogues
-(`configs/data/timeline.toml` `[se_offset]`: clear [0, 2, 6], trailing [3, 6, 12]), SE = last loud frame + max(1,
-offset). Frames from the user's last loud frame to SE, one shard: median (range) turns.
+(`configs/data/timeline.toml` `[se_offset]`: clear [0, 2, 6], trailing [3, 6, 12], `late_share` 0 of `late` [19, 38]),
+SE = last loud frame + max(1, offset). Frames from the user's last loud frame to SE, one shard: median (range) turns.
 
 | Set | read | cut | none | early | self |
 |---|---|---|---|---|---|
@@ -57,11 +57,12 @@ offset). Frames from the user's last loud frame to SE, one shard: median (range)
 | real / real 2, labelled | 2 (1-6) 125 / 3 (1-5) 105 | 2 (1-4) 16 / 3 (1-6) 18 | 3 (2-5) 31 / 2 (1-5) 21 | -3 / -2 | 4 (2-5) 3 |
 | recall | 3 (1-6) 219 | | | | |
 
-No user turn is trailing: a real turn takes its kind from its source (`user_turn.kind`, set by the user-side
-builder; no rule here), and C1's rule (a continuing particle) is not on main. When C1 decides, the build alone runs
-again, under a new name (`build.json` refuses another table): `SAPLEX_TASK=M7-D2 modal run --detach
+No user turn is trailing. A real turn takes its kind from its source record (`user_turn.kind`): the user-side
+builder sets it with `user_side.trailing` (a continuing particle; on main since this build), so the head data has
+no rule of its own; the folders read here predate the rule. When C1 decides the delay, the build alone runs again,
+under a new name (`build.json` refuses another table): `SAPLEX_TASK=M7-D2 modal run --detach
 scripts/head_data.py::build --run <write run> --audio <speech run> [--labels <label run> --alone 1.0] --tag c1`
-for each set above. Should C1's rule write new user-side folders instead, `write --folders` of those comes first.
+for each set above. Real folders built again with the rule have new names: `write --folders` of those first.
 
 ## Runs (task `M7-D2`, billed $43.36 on 2026-12-10, $20.57 before this rebuild; list prices)
 

@@ -80,7 +80,7 @@ finite, a list is no tuple, the keys of a dict are strings, and a NumPy number i
   section 5.7 shows them). `heard_tokens` has one item per agent turn that was cut: the index of the turn's
   `agent_turn` in `events`, written as a decimal string, gives `[fed, heard]` with `0 <= heard <= fed`. `gen`
   maps a name (`tts`, `aligner`, `code_rev`, ...) to a revision, and `overlap_s` to the overlap of a build that
-  was given one. `rights_id` is the `id` of a row of the rights register.
+  was given one, or of a 4a build of `records` whose table's range is not M4-01's 0.8 to 1.3 s. `rights_id` is the `id` of a row of the rights register.
 
 ### Head records (plan v2, D2)
 
@@ -182,7 +182,9 @@ later.
 ## Text generation
 
 - User side: Gemma 4 31B with topic, persona and style prompts; spoken Japanese, no ASCII, kanji numerals. The
-  second LLM that the plan names for 30% of the user side (`design-plan.md` section 5.2) is not chosen yet.
+  second LLM that the plan names for 30% of the user side (`design-plan.md` section 5.2) is the frozen thinker in
+  text mode, for 35% of the scripts (`textgen.SECOND`, drawn per script; decision 0135): the only confirmed text
+  model besides Gemma.
 - Agent side: the **frozen Qwen3-Omni thinker itself** in text mode with the Japanese persona
   (`configs/persona_ja.txt`). Save the generated token IDs; never re-tokenize the reply.
 - Filters: 1 to 2 sentences and at most 60 tokens; allowed characters only; no lists, brackets or stage
@@ -218,7 +220,18 @@ that is dropped after the filter (for its reading) does not count against the tw
 
 - A script is one dialogue: 4 to 8 exchanges, the user first. Its role, its topic, its register and the kind of
   each user utterance are drawn from the lists of `saplex.datagen.prompts` with the seed of the run and the number
-  of the script: question 45%, statement 25%, trailing 15%, short 15%, and no short reaction as the opening.
+  of the script: question 40%, statement 10%, trailing 35%, short 15% (aimed at what recorded speech lacks; the
+  plan's 45/25/15/15 until M7-C8), and no short reaction as the opening. The topics are the lines of
+  `configs/data/topics.txt` (467: the 30 typed for the dry run, then 437 that Gemma wrote,
+  `generate_text.py::topics`, and a review that no human read kept, about 73 of each category, with no two
+  naming one topic in other words), read only by the image of the text generation. `THINK` (25%) of the
+  utterances of a kind other than `short` that do not speak over a reply are asked for a thinking pause: one "…"
+  inside the utterance, behind a filler or a form that goes on (`textgen.pause`, drawn from the family and the
+  exchange). The request shows two fillers of `prompts.FILLERS` drawn per script (`textgen.fillers`), one of
+  which to use, and no content word, as a writer copies the examples it sees, and it asks for no other "…" (behind
+  another filler, a "。" or a "？"). The trailing kind shows two endings of `prompts.ENDINGS` drawn per script
+  (`textgen.endings`) for the same reason. Whether the thinker writes the user's side is drawn per
+  script (`second`).
   Every Japanese text that a model is shown is in `prompts`, and none shows a character that an utterance may
   not have (a model copies the spelling it sees).
 - **Script family.** The id of a script family is `<run id>-<number of the script in its run, four digits>`, for
@@ -226,10 +239,12 @@ that is dropped after the filter (for its reading) does not count against the tw
   its text keeps the id (`check_splits` below compares it): a dialogue of stage 4a keeps the family of the
   dialogue it was made from ("Barge-in on the data side").
 - **User.** `google/gemma-4-31B-it`, sampled as its model card says (temperature 1.0, top-p 0.95, top-k 64), with
-  thinking off and at most 96 new tokens. The system message gives the role, the topic and the register; the user
-  message gives the dialogue so far and the kind of the next utterance. An utterance is kept unless it did not
-  end within the limit (`cut`), is empty (`empty`) or has a character outside the allowed set (`characters`: a
-  letter, a digit, a bracket, a line break).
+  thinking off and at most 96 new tokens; in a script of `second` the thinker, from the same system and user
+  message in its own chat template, sampled as for its replies under the content mask, with 96 new tokens at
+  most. The system message gives the role, the topic and the register; the user message gives the dialogue so far
+  and the kind of the next utterance. An utterance is kept unless it did not end within the limit (`cut`), is
+  empty (`empty`) or has a character outside the allowed set (`characters`: a letter, a digit, a bracket, a line
+  break).
 - **Agent.** The frozen thinker under the persona, with the whole dialogue so far as its prompt. An earlier reply
   enters the prompt as the IDs that were saved for it. Sampling: temperature 0.7, top-p 0.9, no top-k (the value
   0, because the library would otherwise keep the 50 most likely IDs), the content mask on, at most 61 new tokens
@@ -259,8 +274,8 @@ that is dropped after the filter (for its reading) does not count against the tw
 - **Files** on the volume of the runs, below `/runs/M1-02/<run id>/`: `attempt` (the marker),
   `scripts/<family>.jsonl` (one `Utterance` a line, user and agent in turn), `readings.jsonl`, `result.json` (the
   numbers of the report, the revisions of both models and of the code, the versions, the sampling) and
-  `record.json` (every script as drawn, every call with its seed, every utterance that was not kept with its
-  reason).
+  `record.json` (every script as drawn with `second`, every call with its seed, every utterance that was not kept
+  with its reason and `second`).
 
 ## Voices and synthesis
 
@@ -272,8 +287,14 @@ that is dropped after the filter (for its reading) does not count against the tw
 - **Text given to the engine**: the display text with every span whose reading the script fixed written in
   hiragana (`voices.spoken`). An utterance with a thinking pause is synthesized whole; the timeline cuts it.
 - **Backchannel bank**: `configs/backchannels.json`, `{role: {item: [clip, ...]}}` with the clips that the
-  recognizer heard as written: 20 items for the agent, 15 for the users.
+  recognizer heard as written: 20 items for the agent, 15 for the users, and under `stop` the stop phrases of the
+  users (ちょっと待って, 待って; `voice_bank.STOPS`), which only open a barge-in of 4a.
 - `scripts/tts_bakeoff.py::bank` makes all of them in one run (`saplex.cloud.voice_bank`); nobody listened.
+  `backs` (M7-C8) gives every train user voice of the registry clips: the 14 user items but ほんと to each voice
+  without one (`lacking`), the stop phrases to each voice without one (`lacking(..., "stop")`), one try each, for a
+  voice whose reference passes; `add` puts the clips that pass behind those of the bank, so a clip's place in its
+  list does not change, and `backs` again makes only what a run before it did not. A dev or sealed
+  voice gets none; a real voice speaks only its own recordings (`real`, decision 0129).
 - **GPU memory** (`tts_bakeoff.synthesize`, `recognize`): the largest batch runs first; a TTS batch whose clips times
   frame limit pass `FRAMES` (6,000), or any batch that runs out of GPU memory, is made in halves, each with the seed of
   its own first row. A synthesis or recognition job started again goes on from what it saved and pays nothing twice.
@@ -302,25 +323,100 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Element | Rule |
 |---|---|
 | Lead-in | 0.5 to 2 s of silence at the start |
-| Response delay | `se_offset` drawn per ending type: clear median 2 (0..6), trailing median 6 (3..12) frames. Starting values, tuned in M3; in the replays of M0-10 the released English model waits 8 to 11 frames, median 10, while the agent of the authors' own recordings of the same conversations is about 7 frames earlier (M0-11, decision 0023) |
+| Response delay | `se_offset` drawn per ending type: clear median 2 (0..6), trailing median 6 (3..12) frames. Starting values, tuned in M3; in the replays of M0-10 the released English model waits 8 to 11 frames, median 10, while the agent of the authors' own recordings of the same conversations is about 7 frames earlier (M0-11, decision 0023). In a share `late_share` of the turns (0; M7-C1 tries 0.05) SE comes `late` frames behind instead, 19 to 38 (1.5 to 3 s) |
 | Next user turn | 0.3 to 1.5 s after the agent's audio ends; 5% long gaps of 2 to 4 s |
-| Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form; synthesize the whole utterance once, then cut and insert silence |
-| Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap (M4-01), after 0.3 to 0.8 s in the records of M7-A4 |
-| Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01) |
-| User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged (in the records of 4b) |
-| Minimal pairs | 15% of 4a: same opening, different continuation ("うん" versus "うん、待って、..."); not built as pairs (decision 0059) |
+| Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form, in 20% of the user turns with such a place, and in every turn whose writer put a "…" behind one, there (M7-C8); synthesize the whole utterance once, then lengthen the silence there with the clip's own room (as built since M7-C1, below) |
+| Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.3 to 0.8 s of overlap (the table since M7-C8, as in the records of M7-A4; M4-01's had 0.8 to 1.3 s, `--overlap 0.8,1.3`); planned in the text (M4-01) or drawn in the composer (M7-C8, below) |
+| Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01); of the drawn ones, a stop phrase of the user's bank opens 15% |
+| User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged (in the records of 4a and 4b) |
+| Minimal pairs | same opening, different continuation ("うん" versus "うん、待って、..."): `barge_in.pair` of the 4a dialogues whose voice has an opening in its bank, as two records (M7-C8, below; before, not built, decision 0059) |
 | Agent backchannel (4b) | on 20 to 40 s user monologues, the SE 0.1 to 0.5 s after 40 to 60% of clause ends; SE, EPAD, 1 to 2 tokens, SS |
 | Room tone | 3b: -75 to -45 dBFS; 4a/4b: -78 to -63 dBFS, colored noise |
 
 `saplex.datagen.timeline.compose(dialogue, rng, cfg, spec, tone, bank)` lays the turns of a dialogue (user and agent
 in turn) on the two channels and the frames: the lead-in, a thinking pause where a user utterance has a place
-for one, SE `se_offset` frames behind the frame in which the user's speech ends, the agent's clip where the
+for one (its `cut`), SE `se_offset` frames behind the frame in which the user's speech ends, the agent's clip where the
 stream of its turn says (the turn moves as a whole), the next user utterance behind the end of the agent's
 speech, and the room tone of the stage `tone` on the user's channel. It returns a `Timeline`: the two channels
 (`frames` x 1,920 samples), `label`, `fed`, `cls`, the events, the level of the room tone and `heard`, the
 `heard_tokens` of the record. `cfg` is the table of `configs/data/timeline.toml` (TOML, read with the standard
 library; decision 0033). The barge-in of 4a and the backchannels of 4b (`bank`: their clips) have the next two
 sections.
+
+The silences of a reply (M7-C8, the owner: none above 1.04 s): `saplex.cloud.records.turns` cuts, in its middle,
+the silence between two words of the aligner in an agent's clip that is longer than `agent_gap_f` frames of the
+table (13, 1.04 s; 0: none) to that, and the silence before a group whose gap G in the reply's stream (spec 02, "One
+turn": the silence plus the speech of the group before it behind its last token) is above it by the frames over
+(`records.overlong`, never more than the silence), moves the later words with it (`records.tighten`) and times the
+tokens again until no such cut is left; `real` does the same. So no gap above pause_12 is left where the clip has a
+silence to cut. Only a composition with `draw` above 0 is cut, and its records name it in `gen.agent_gap_f`
+(`records.agent_gap`): a first composition stays as it was built. A user's clip is never touched.
+
+The place of a thinking pause (M7-C1; the pause had never been built before, as no builder set `cut`):
+`saplex.cloud.records.turns` gives a user's turn as `cut` the silence behind the word of the aligner that is a
+filler or a continuing particle as the row's `display` says it (`saplex.datagen.user_side.boundary`, `placed`:
+never the last word, never a word that 。？！ follow, a word that ends in a particle's kana only where UniDic
+makes its last morpheme a particle or an auxiliary, so not こんにちは, ほんと, ちょっと or laughter; with a silence of
+0.12 s at least behind it; none where the longest silence is longer than 2.5 s), all of them, the longest silence
+first (`boundaries`), and as `chosen` the one behind the first word that a "…" of the display follows (`dotted`,
+the writer's place for a pause, M7-C8; none behind a noun or a 。). A
+turn that speaks over a reply (4a) and a monologue (4b) have none. `compose` pauses at the longest; with
+`thinking_pause.drawn` (M7-C8) at one drawn among them, and a chosen turn always, at its chosen place. `compose` makes that silence as long as the pause drawn,
+in its middle, with the room of the clip (`timeline.room`: what the clip holds before and behind its speech, 0.16
+s, two steps of the aligner's grid, away from its first and last word; with less than 0.2 s of that, the middle
+half of the silence; played forth and back; never digital silence), and the event `pause` of the turn has its
+frames. A recorded clip of the `real` pool has no aligned words and no such place; turns of J-CHAT bring pauses
+of their own (`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word
+times and the corpus's punctuation). `words` aligns every window of the stored parts once and keeps the words on
+the private data volume (`/data/jchat/words/<split>/<part>.json`: for each window in its order, [word, start, end]
+in s of the window); `natural` cuts on the CPU from them (`cut_job`, a part each) and hears only the cut turns
+again. A turn ends at a word the corpus's text ends a sentence with, and never on the sentence alone
+(`saplex.datagen.user_side.end_proof`, decision 0130): "quiet", 0.6 s or more of unbroken quiet inside the window
+before the next word (`still`); or "manifest", at the window's last word, the window quiet behind it but for the
+aligner's 80 ms, no word or diarizer turn of anyone starting within 0.6 s behind it in the corpus dialogue's
+manifest and no diarizer turn running into those 0.6 s (`unheard`), one start later (never a dialogue's last word),
+and the next stored window 0.4 s or more behind the window's stop. "manifest" is used only where `unheard` passes
+at most 5% of the sentence ends inside windows with a measured silence under 0.4 s (the job reports the share);
+else its turns are dropped. Each clip names its `proof` ("clip" for a whole clip of `fetch`); the E1 set of dev
+(`e1-jchat-dev`, or a new name with `--stored-as`: a stored set is written once, so the runs that read it keep their
+items) requires no end (a turn whose "manifest" fails the check stays with no proof), but its turns too end where the
+speaker stops: at the window's last word or before a quiet silence of 0.3 s, never inside running speech. The
+diarizer turns and the starts of the manifest, read in memory and never stored, show one speaker over the whole turn; the voice of a turn is that speaker of its dialogue, `jc-` and
+a hash of both (`saplex.datagen.user_side.talker`), so that a speaker's turns make dialogues of one speaker and
+neither the corpus's id nor its label is kept; at most `EPISODE_MOST` turns of one dialogue of the corpus, its
+nearest to an episode, as the cap per source of plan v2's C2; the job reports how many voices, dialogues and shows
+give how many turns, without a name; `--part-range <first>:<end>` takes those training parts in order. `floor`
+(decision 0131) cuts turns of one voice each instead, where the floor passes, on the CPU from the same stored words
+(`floor_cut_job`, a part each; `--cut-only` returns its counts alone, a pilot): of every dialogue of a part that no
+held-out part and no other part of the split has (the same ids are in both subsets), with a voice of two diarizer
+turns of 1.5 s or more, a word's voice is the diarizer turn that holds its middle (`speakers_of`); a run of one
+voice goes on through fillers, pauses up to 2.5 s and the voice's next sentence, and breaks where the voice changes
+or is None, at a longer silence or at one of 0.3 s or more that is not quiet; it is a turn of 1.5 to 12 s (longer
+runs are dropped) if it begins where the corpus's text begins a sentence of its voice (behind a mark that ends one,
+and the voice's own last word before it in the window ends one too, so a listener's はい。 inside the voice's
+sentence begins nothing; at the window's first word, or for a voice with no word before it in the window, only if
+the window begins a sentence: the stored window of its dialogue before it, or the dialogue's start, lies less than
+5 s before it, so no window was dropped between, and its text ends with a mark) and ends where it ends one with a
+proof that the speaker stopped (`proof`, tagged in `end`: "floor", the next word is another voice's and no word of
+the voice's own or of no one voice in the window starts within 0.6 s behind it, so a listener's うん between two
+sentences proves nothing; else `end_proof`'s "quiet"; "manifest" is not used, its check failing); a turn that a diarizer turn of another voice overlaps is dropped (`jchat.alone`); its text is the
+corpus's with its punctuation (`excerpt`). Every voice of a dialogue with two turns or more gives a dialogue of its
+own (`taken`: its first six; a voice with an acknowledgement of its own first; the lead, 2026-12-10), heard again on
+the GPU (`floor_job`) in batches until a show has 300 turns that Qwen3-ASR heard; a voice left with fewer than two heard
+turns is dropped (`FLOOR_SIZES`: such a run makes dialogues of 2 to 6 exchanges, `real --fewest 2`; every other
+source 3 to 6; `real` makes a voice of such a run, whose clips have `end`, one dialogue of its turns in time order,
+neither drawn nor cut, `--times` not applying). A part is heard once: `floor` refuses a part named twice, and
+`--after <run,...>` leaves out the parts of the clips of earlier finished runs; a part that might not end before the
+deadline is not begun (counted), so a run always writes its results.
+An acknowledgement (`acknowledgements`: a user item of `configs/backchannels.json` that opens its
+voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s behind, 1.2 s at most, heard as its item)
+of a voice kept goes to the run's `backchannels.json` as that voice's own (decision 0129); with `--split dev` every
+one of the dev parts goes to `backchannels/e5-jchat-dev/` on the data volume (no stored set: it has no
+`index.json`). `ruler` measures how often the speaker encoder hears such a clip nearer the other speaker than a
+control word (counts only; `ruler.json` names a clip's part by its folder below the J-CHAT root, a dev part's too).
+Of its `--clips`, runs of `fetch` for `--split train` alone, a clip that a build of M7-B4 holds outside `train` is
+left out (`matched`: label, text and seconds of speech, so a recording fetched again too); its speaker's other clips
+stay (the owner, 2026-12-10).
 
 ## Barge-in on the data side
 
@@ -340,8 +436,10 @@ As built (decision 0058): the text side plans, the audio side cuts, in `saplex.d
 3. **Audio facts** (`barge_in.place`). The whole dialogue is spoken as stage 4a (`records --stage 4a`). The
    cut time `c` is the sound of the first token of the first group at or behind the planned tokens, so that
    the tokens fed are the tokens heard; a group behind an `SS ... SE` silence is no place to yield. The user
-   starts at `u0 = c` minus 0.8 to 1.3 s (`barge_in.overlap_s` of the table). `records --overlap
-   <lowest>,<highest>` gives one build another range, and `gen.overlap_s` of its records has it (`"0.3,0.8"` in
+   starts at `u0 = c` minus 0.3 to 0.8 s (`barge_in.overlap_s` of the table since M7-C8; M4-01's records had 0.8
+   to 1.3 s, now `--overlap 0.8,1.3`). `records --overlap
+   <lowest>,<highest>` gives one build another range, and `gen.overlap_s` of its records has it, as it has the
+   table's range for a 4a build without it where that is not 0.8 to 1.3 s (`"0.3,0.8"` in
    the records of M7-A4, composed again from the clips of M4-01: `SAPLEX_SOURCE=M4-01` and `--resume` with the
    runs of all tries). An overlap under 0.4 s is not kept: the SS is no earlier than 2 frames behind the frame in
    which the user starts and the clip ends LEAD frames behind the SS, so the two speak together for more than
@@ -357,6 +455,38 @@ As built (decision 0058): the text side plans, the audio side cuts, in `saplex.d
    written for the answer as heard.
 6. Controls (no cut) go through the same `barge_in.cut`: every agent clip ends in the same fade, so that
    artifacts do not reveal the label.
+
+**Drawn in the composer** (M7-C8, design-plan App. C.3). A record of 4a whose text planned no barge-in
+(`records.record`: the first stage is 4a and no turn has `heard`) has barge-ins that `compose` draws in the audio
+(`barge`): of the answers with an utterance behind them, `barge_in.prob` (0.35), never before one of kind
+`short` and only on one that `fits` (the others have the higher chance that keeps 0.35 per answer). An answer
+fits if the judge of App. C.3 step 5 (`prompts.judge`, Gemma) finds that what its script says behind it fits the
+dialogue as heard where the user starts at the earliest, the answer's first 35% of tokens (to a whole character)
+and "…" (`generate_text.py::fits --folder <text run>`, `textgen.fitting`: `fits.json` beside `heard.json`,
+`{family: {turn: verdict}}`; `voice_bank.lines` gives each row `fits`, true for the last turn of a script, false
+for a reply not judged); a later start lets the user hear more. `barge_in.place` without `heard` draws
+the group whose start `c` the user speaks over: the share of the answer's tokens sounded at `u0` lies in
+`barge_in.start` (0.35 to 0.70), and LEFT (3) tokens stay unsaid (a cut whose SS, two frames behind `u0_f` at
+the earliest, feeds one more is not made); the `barge_in` event has that share as
+`start`. Cut, events and heard tokens are as above; the turn that speaks over has no thinking pause; an answer
+that cannot be placed is said whole and the dialogue goes on (the text was written for it whole). With a bank
+key `stop` of the user's voice, `barge_in.stop` (0.15) of them open with a stop phrase from `u0`, the next turn
+right behind it (`opening` in the events, `words_f` where its words start). A minimal pair (`records.build`,
+drawn by the dialogue's number with `barge_in.pair`): the first drawn barge-in of the parent that can be placed
+opens with an opening of the voice's bank (うん, はい, ええ) at `u0`, the next turn right behind it, and the agent
+yields 0.3 to 0.8 s after its words start ("yield"); `-v<variants>` has the same seed, the opening alone as a
+`user_aizuchi` with `pair`, and the answer whole ("keep"). Both halves draw the room tone from a generator of its
+own (seeded first from the record's), so they are the same up to `u0`. `scripts/user_side.py::survey` counts all of it
+(`rules.spoken_over`).
+
+**Echo** (M7-C8, decision 0134). In `echo.share` (0.29 of 4a, 0.32 of 4b: about 0.20 of each stage's reads, of
+which real voices, 0.30 of 4a, never have it) of the records of stage 4a or 4b whose user is a designed
+voice, the user's channel has the agent's voice as a microphone hears it from a loudspeaker (`augment.echo`, added
+before the chain of the user's side): through a reverberation of `echo.room_s`, between `echo.hz`, `echo.db` below
+the agent's energy and `echo.delay_s` (0.08-0.40 s, the round trip and the buffer of a call) behind it. Labels and
+events do not change; `gen.echo` has what was drawn. The draws follow `compose`, which they leave as it was. A
+processed copy of such a record (`user_side.processed`) has no step `voice` (it would move the echo off the agent's
+voice) and its `level` is measured on the user's own speech (`augment.process`), not on the echo.
 
 ## Backchannels
 
@@ -379,7 +509,11 @@ As built (decision 0059), in `saplex.datagen.backchannel`; the clips are those o
 4. **Answer** (`backchannel.over`). With probability 0.30 the user says a backchannel in the user's own voice
    over an answer of 3 s or more that nobody speaks over: 0.1 to 0.5 s behind the start of a group of the
    answer, not in the first or the last second of its speech. The streams do not change. Event `user_aizuchi`:
-   `start_f`, `end_f`, `item`.
+   `start_f`, `end_f`, `item`. Records of 4a and 4b have them in dialogues too (`records --stage 4a,4b`, `real
+   --stage 4a,4b`). A recorded voice says only clips of its own recordings in the same J-CHAT dialogue, which
+   `backchannels.json` of the run of its clips lists by voice (`{voice: [[item, "clips/bc/<n>.wav"]]}`);
+   `saplex.cloud.user_side.own` refuses any other clip for it: a designed one, another speaker's, any for Common
+   Voice or ReazonSpeech (decision 0129).
 5. **Variants.** A dialogue is composed `--variants` times with other seeds (silences, places, items, room
    tone): `d4b-00NNNN` is the parent, `d4b-00NNNN-v1` and `-v2` are its variants, in its family and its split.
 
@@ -410,7 +544,13 @@ runs are one set, whose gates it judges over all of them.
 ## Sets of M1
 
 `scripts/tts_bakeoff.py::records` makes every set from a folder of scripts; a record is named `d<first stage>-<number
-of its script>` and lists the stages that train on it (`--stage`).
+of its script>` and lists the stages that train on it (`--stage`). It is composed with the seed `<number>`
+(1,000,000 more for each variant) plus `--draw` x `saplex.cloud.records.OFFSET` (10,000,000), so that another
+composition of the same clips has fresh draws: `--draw 0` for the first composition of 3b, 1 for that of 4a and
+4b, 2 for a second one of 3b (`gen.draw` of the records and `draw` of `records.json`, which names the text run in
+`text`). A stage lists no two compositions of one dialogue with the same `draw`. A composition never goes into a
+folder of this task that holds a `records.json` (`--into` names a new one; the first run of `--resume` is that
+folder without it); only a run of the task that ended early, before its `records.json`, writes its own folder again.
 
 | Set | Scripts | Records |
 |---|---|---|
@@ -432,7 +572,7 @@ plain 0.25; starting values, settled in C1):
 |---|---|---|
 | plain | a synthetic record as the sets above make it | `scripts/tts_bakeoff.py::records` |
 | processed | a synthetic training record whose user channel went through a drawn chain and was encoded again; labels, agent codes, events and split are those of the record | `scripts/user_side.py::process` |
-| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT plugs in at `saplex.cloud.user_side.RIGHTS`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch`, `::reply`, `::real` |
+| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT turns with a pause of their own, `jchat-ja`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch` (or `::natural`), `::reply`, `::real` (`--again`: a run's stored replies composed again with the table as it is, without the speakers that its set `-3b` keeps out: `left_out.json`, `clean`'s copy) |
 
 `saplex.datagen.augment` has the steps. Each keeps the length of the channel and the place of every sound (tests:
 within 12 ms), so the frames keep their labels. A chain has them in this order, each with the probability and
@@ -462,14 +602,41 @@ the speaker in an order drawn with the seed, or `rs-` and a hash of the clip's n
 speaker: a clip is a voice of its own and enters single turns only). `reply` has the frozen thinker answer
 every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<run id>`, single turns for stages
 1b, 2 and 3a, and `<run id>-3b`, dialogues of one speaker each out of 3 to 6 of those exchanges, with the gaps of
-"Timeline rules" and no new synthesis (`saplex.datagen.user_side.dialogues`). Every record is `train`, has the
+"Timeline rules" and no new synthesis (`saplex.datagen.user_side.dialogues`); `--stage 4a,4b` names the dialogues
+`<run id>-4a` (with `--again` the only set), with the voices' own backchannels ("Backchannels"); `--draw` as for
+`records` ("Sets of M1"). The `records.json` of a set has `said` (`said.json` of its reply run: the run of the clips and
+the first clip) and `kinds` (by record, the kind of each user turn: `saplex.datagen.user_side.kind`, the first of
+trailing, correction (begins with いや、, いえ、, いいえ or 違, or says 、違, 違います, じゃなくて or ではなく; not the
+filler いやー), request (says ください, a te- or de-form with ほしい, くれ or もらえ, お願い, ませんか or ましょう, not followed
+by た or て: 手伝ってくれた is no request), question (a ？; else it ends on か behind kana but や or っ, かな, でしょう
+or の, or its last sentence has an interrogative word, a UniDic morpheme but the numeral 何 with none of でも, も,
+か, しても, ぞ, まで, の間 behind it, and ends in a plain form; not on そっか, そうか or そうですか as a clause of their own),
+chit-chat that fits); `asides`, its
+records with a backchannel of the user, and `owners`, its voices with backchannels of their own and all its voices
+(`real` prints both); with `--draw` above 0 the speed rates and the chain of the user's channel draw afresh too. A user's turn that ends on a word that
+continues the sentence (`saplex.datagen.user_side.trailing`: its last spoken morpheme is one of the particles
+`JOINS` and a particle or an auxiliary to UniDic, and no ？ or ！ follows it) has the response delay of a trailing
+turn, the others that of a clear one (the owner, 2026-12-10). Every record is `train`, has the
 label as `user_voice` and the row of its source as `rights_id`. The sets lie on the private data volume,
 `user-side/records/<set>/` (`saplex.cloud.user_side.RECORDS`; a trainer names them as `/data/user-side/records/<set>`),
 never on the volume of the runs; the talker's `prepare` refuses a set there (decision 0085).
-`clean` copies sets of `real` to `<set>-train` without the records that may speak a clip an M7-B4 build holds outside
-`train`: a single turn of such a clip, a dialogue of its speaker (`held_records`, `saplex.datagen.shards.without`).
 A trainer reads no record that `configs/data/left_out.json` names for its folder, each folder with the reason
-(`saplex.datagen.user_side.left_out`): records a build let through, such as a held clip fetched again (M7-C1).
+(`saplex.datagen.user_side.left_out`). Only `clean` (`scripts/user_side.py::clean`, decision 0132) writes it, whole:
+a sweep of every set below RECORDS, every folder of the stages of the manifest and every head set for the records
+that may speak a recording an evaluation keeps, known by label, text and seconds of speech within 0.1 s
+(`matched`; a set of the evaluation has no label). Held: the recorded clips of M7-B4 builds outside `train`, those
+of the recorded sets below `/data/sets` but their variants (index texts and spans, or wav-header lengths as the
+range from less both margins to the whole file; a fact said with its question less the gap and that question's
+clip, of any set of facts), and the voices of `heldout.json`. The sets of Common Voice (`APART`) are not held: their
+speakers, of dev.tsv and test.tsv, are in no fetch and no read-out window, so a match there is another speaker
+reading the same sentence, counted as such and never left out. A single turn of a held clip is out, and every
+dialogue of its speaker in a set that holds it (`leaks`, `held_records`); a head record is out where its source is
+(`sources`). Folders that only stages 2 and 3a read keep their entry, so that trained stages go on as they began;
+there, in the 1b questions and in the read-out windows (a window that holds a held text: an upper bound by text)
+matches are counted, in `clean.json` of the run. `clean` never stops on a match. A set's clips are those of the
+reply run that `--replies` names for it, else its `records.json`'s `said`, which is then written; they must fit the
+set (`replied_from`: the run of clips its records name, the voices of its single turns and dialogues), or nothing
+is written. A set built after the last sweep is swept before a manifest names it.
 
 Builds are in parts that are written when done (`saplex.cloud.user_side.part`: the shard, read back, then its
 numbers; the leak check `saplex.datagen.heldout.check` sees every user voice first) and that a restart skips.
@@ -486,10 +653,17 @@ a processed record must be `train` and of a voice below `u180`; no Common Voice 
 `saplex.datagen.user_side.mix(pools, shares, seed, size)` turns the folders of the three pools, with their
 numbers of training records, into the list for `--data` of `scripts/train_thinker.py::train`: whole folders in
 an order drawn with the seed, a folder again when its pool is short for its share. `stages` mixes each kind of
-`[sets]` so, to as many records as its plain set has (a kind without real records at the shares of the other
-two), and gives the data of each stage of C2:
-2 and 3a the single turns, 3b the dialogues, 4a the dialogues and 8 times the barge-in records (as M4-03), 4b
-that and the backchannel records, with the records and hours each reads by pool and kind.
+`[sets]` so (a kind without real records at the shares of the other two) and gives the data of each stage of C2,
+with the records and hours each reads by pool and kind (decision 0136): 2 and 3a the single turns at `[mix]`, as
+many as the plain set has (as C2 read them); 3b the dialogues (first compositions) at `[mix]`, as many as read no
+pool twice (`once`: the scarce pool whole); 4a the barge-in kind alone (second compositions), once, at the late
+shares (`late_real` 0.30 real, processed and plain in their ratio); 4b as many records as its updates draw
+(steps x batch x accumulate of `4b.toml`): `late_backchannel` (0.17, today's share) of them of the backchannel
+kind, and of the barge-in kind, of each pool the first folders of the order 4a reads, as much as makes `late_real`
+of the stage real. From 3b on a stage names no composition twice: no folder twice, and no processed part beside the
+folder it was made from (`source` of its `records.json`: the same compositions, of the same draw). `stages` refuses
+a mix in which 4a or 4b reads less than `least_real` (0.25) real, measured, or 4b lists records more than `ROOM`
+(0.05) of them away from what its updates draw, or a backchannel share more than `ROOM` above `late_backchannel`.
 `scripts/user_side.py::manifest` writes it to `configs/data/user_side_mix.json`; `--data
 configs/data/user_side_mix.json:<stage>` of the trainer names the folders of a stage (`stage_data`).
 
@@ -531,7 +705,8 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
 `saplex.cloud.jchat`, run by `scripts/jchat.py` (app `saplex-jchat`, one L4 call per archive, three at a time). The
 repository `sarulab-speech/J-CHAT` (gated; the owner accepted it) holds lists only; `transcribed_jchat/<subset>_train.json`
 names, on the authors' storage `s3ds.mdx.jp` (read with no token), the archives of a lhotse Shar: `cuts.<n>.jsonl.gz`
-(per dialogue: the words of reazonspeech-nemo-v2 with times, diarizer turns that are never read, `custom.shard_origin`)
+(per dialogue: the words of reazonspeech-nemo-v2 with times, diarizer turns, read in memory only to tell the speakers of a
+dialogue apart and never stored, `custom.shard_origin`)
 and `recording.<n>.tar` (mono FLAC, 22.05 kHz, one per dialogue). A job streams an archive (at most `hours` of it) and
 keeps, under `/data/jchat/windows/<subset>-<n>/` of the private volume `saplex-data`, the files of the windows of
 stage 1a (`train.npz` with Mimi `codes` of 8 codebooks, made from the dialogue resampled straight from 22.05 to 24 kHz,

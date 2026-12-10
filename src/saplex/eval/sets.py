@@ -11,7 +11,7 @@ import numpy as np
 
 from saplex.text import canon
 
-CLIPS = {"e11": (5, 5), "facts": (1, 5), "e4": (2, 2), "e2": (1, 1), "cer": (1, 1)}  # the clips of an item, by kind
+CLIPS = {"e11": (5, 5), "facts": (1, 5), "e4": (2, 2), "e2": (1, 1), "cer": (1, 1), "e1": (1, 1)}  # clips of an item
 GROUPS = ("dev-voices", "sealed-voices", "open-jtalk", "common-voice", "reazonspeech", "jchat", "owner")
 SPLITS = ("dev", "sealed")
 ROLES = ("question", "fact", "filler", "statement", "barge", "monologue")
@@ -30,8 +30,9 @@ def check(index) -> None:
     """ValueError unless `index` is the index of a stored set: its `name`, `kind`, `group`, `split` and `variant`,
     and `items` with ids of their own, each with a `voice`, the `clips` of its kind (`CLIPS`; the second clip of
     an item of `e4` is the barge-in, the one of `e2` a monologue with the ends of its clauses in seconds, the one
-    of `cer` has its text) named `clips/<id>-<k>.wav`, and `checks`, the facts asked for: one for an item of
-    `facts`, each with the turn it is scored behind, its type, its distance and the accepted spellings."""
+    of `cer` has its text, the one of `e1` its `speech` and the `pause` inside it in seconds) named
+    `clips/<id>-<k>.wav`, and `checks`, the facts asked for: one for an item of `facts`, each with the turn it is
+    scored behind, its type, its distance and the accepted spellings."""
 
     def need(right, what):
         if not right:
@@ -58,6 +59,9 @@ def check(index) -> None:
         need(kind != "e4" or clips[1]["role"] == "barge", f"{name}: the second clip is no barge-in")
         need(kind != "e2" or clips[0]["role"] == "monologue" and clips[0]["clauses"], f"{name}: no monologue")
         need(kind != "cer" or clips[0]["text"], f"{name}: no reference text")
+        if kind == "e1":
+            (start, end), (first, last) = clips[0].get("speech", (0, 0)), clips[0].get("pause", (0, 0))
+            need(start < first < last < end, f"{name}: no pause inside the speech")
         need(kind != "facts" or len(checks) == 1, f"{name}: {len(checks)} checks for an item of facts")
         for one in checks:
             turn, ways = one.get("turn"), one.get("answer")
@@ -94,6 +98,33 @@ def read(folder, gate=None, run="") -> dict:
         with Path(USED).open("a", encoding="utf-8") as file:
             file.write(json.dumps(used | {"run": run}) + "\n")
     return found
+
+
+def lengths(folder, run, edge) -> tuple[dict, int]:
+    """The index of the set in `folder` for the leak check of the training data (`scripts/user_side.py::clean`),
+    each clip with `seconds`, the shortest and the longest that its speech may last: its stored `speech` span twice,
+    else the length of its file from its header (no sample is read) less `edge` at each end, and less nothing (a
+    clip keeps up to `edge` around its sound, less where the recording ends sooner); and how many headers were
+    opened. The check is no gate of GATES, which alone may read a sealed set's audio: a sealed set read here gains a
+    line in `USED` with the gate "leak" and `run`."""
+    folder = Path(folder)
+    found = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    check(found)
+    if found["split"] == "sealed":
+        used = {"set": found["name"], "gate": "leak", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        Path(USED).parent.mkdir(parents=True, exist_ok=True)
+        with Path(USED).open("a", encoding="utf-8") as file:
+            file.write(json.dumps(used | {"run": run}) + "\n")
+    opened = 0
+    for clip in (clip for item in found["items"] for clip in item["clips"]):
+        if "speech" in clip:
+            clip["seconds"] = [clip["speech"][1] - clip["speech"][0]] * 2
+        else:
+            with wave.open(str(folder / clip["file"])) as file:
+                length = file.getnframes() / file.getframerate()
+            clip["seconds"] = [length - 2 * edge, length]
+            opened += 1
+    return found, opened
 
 
 def load(folder, gate=None, run="") -> dict:

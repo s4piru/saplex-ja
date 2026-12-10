@@ -1,10 +1,13 @@
 # The timing rules of a composed dialogue (docs/spec/03-data-pipeline.md, "Timeline rules"). Starting values.
 lead_in_s = [0.5, 2.0]  # silence before the first utterance
 tail_s = 0.5  # silence behind the last one
+agent_gap_f = 13  # frames of a silence, and of a stream gap G, inside a reply at most, from --draw 1 on (0: none)
 
 [se_offset]  # frames from the end of the user's speech to SE: lowest, median, highest
 clear = [0, 2, 6]
 trailing = [3, 6, 12]
+late_share = 0.0  # of the turns: a late start in place of the draw above (M7-C1 tries 0.05)
+late = [19, 38]  # frames of such a start: 1.5 to 3.0 s
 
 [user_gap_s]  # from the end of the agent's speech to the next user utterance
 usual = [0.3, 1.5]
@@ -14,6 +17,7 @@ long_prob = 0.05
 [thinking_pause]  # inside a user utterance that has a place for one
 prob = 0.20
 dur_s = [0.6, 2.5]
+drawn = true  # the place drawn among the candidates, and always one behind which the writer put "…" (M7-C8; false: the longest)
 
 [room_tone_dbfs]
 stage3b = [-75.0, -45.0]
@@ -21,7 +25,11 @@ stage4a = [-78.0, -63.0]
 stage4b = [-78.0, -63.0]
 
 [barge_in]  # stage 4a: the user speaks over an answer, and the agent yields
-overlap_s = [0.8, 1.3]  # from the start of the user's speech to the cut
+overlap_s = [0.3, 0.8]  # from the start of the user's speech to the cut (M7-A4; M4-01 had 0.8 to 1.3)
+prob = 0.35  # of the answers with an utterance behind them, drawn where the text planned none, on those that fit (M7-C8; 0: none)
+start = [0.35, 0.70]  # of the answer's tokens sounded when the user starts (the judge of `fits` reads 0.35)
+pair = 0.12  # of the dialogues whose voice has an opening: a minimal pair (M7-C8)
+stop = 0.15  # of the drawn barge-ins: a stop phrase of the user's bank opens it (M7-C8)
 
 [backchannel]  # stage 4b: the agent's in a monologue of the user, the user's over an answer
 gap_s = [0.2, 0.7]  # silence between two clauses of a monologue
@@ -29,3 +37,11 @@ share = [0.4, 0.6]  # of the clause ends of a monologue have one of the agent
 after_s = [0.1, 0.5]  # from the end of the clause to the SE; from a phrase boundary of an answer to the user's
 user_prob = 0.30  # an answer of user_min_s or more has one of the user
 user_min_s = 3.0
+
+[echo]  # the agent's voice from a loudspeaker in the user's microphone (M7-C8): a share of the designed records
+# of a stage, by room tone (none: no echo); real voices never get it, so 4a and 4b read about 0.20 with it (decision 0134)
+share = {stage4a = 0.29, stage4b = 0.32}
+delay_s = [0.08, 0.40]  # behind the agent: the round trip and the buffer of a call
+room_s = [0.1, 0.4]  # the reverberation falls by 60 dB in this time
+db = [-35.0, -20.0]  # below the agent
+hz = [200, 7000]
