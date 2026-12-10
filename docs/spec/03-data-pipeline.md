@@ -297,11 +297,11 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Lead-in | 0.5 to 2 s of silence at the start |
 | Response delay | `se_offset` drawn per ending type: clear median 2 (0..6), trailing median 6 (3..12) frames. Starting values, tuned in M3; in the replays of M0-10 the released English model waits 8 to 11 frames, median 10, while the agent of the authors' own recordings of the same conversations is about 7 frames earlier (M0-11, decision 0023). In a share `late_share` of the turns (0; M7-C1 tries 0.05) SE comes `late` frames behind instead, 19 to 38 (1.5 to 3 s) |
 | Next user turn | 0.3 to 1.5 s after the agent's audio ends; 5% long gaps of 2 to 4 s |
-| Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form, in 20% of the user turns with such a place; synthesize the whole utterance once, then lengthen the silence there with the clip's own room (as built since M7-C1, below) |
-| Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap (M4-01), after 0.3 to 0.8 s in the records of M7-A4 |
-| Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01) |
-| User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged (in the records of 4b) |
-| Minimal pairs | 15% of 4a: same opening, different continuation ("うん" versus "うん、待って、..."); not built as pairs (decision 0059) |
+| Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form, in 20% of the user turns with such a place, and in every turn whose writer put an inner "…" (M7-C8); synthesize the whole utterance once, then lengthen the silence there with the clip's own room (as built since M7-C1, below) |
+| Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.3 to 0.8 s of overlap (the table since M7-C8, as in the records of M7-A4; M4-01's had 0.8 to 1.3 s, `--overlap 0.8,1.3`); planned in the text (M4-01) or drawn in the composer (M7-C8, below) |
+| Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01); of the drawn ones, a stop phrase of the user's bank opens 15% |
+| User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged (in the records of 4a and 4b) |
+| Minimal pairs | same opening, different continuation ("うん" versus "うん、待って、..."): `barge_in.pair` of the 4a dialogues whose voice has an opening in its bank, as two records (M7-C8, below; before, not built, decision 0059) |
 | Agent backchannel (4b) | on 20 to 40 s user monologues, the SE 0.1 to 0.5 s after 40 to 60% of clause ends; SE, EPAD, 1 to 2 tokens, SS |
 | Room tone | 3b: -75 to -45 dBFS; 4a/4b: -78 to -63 dBFS, colored noise |
 
@@ -324,9 +324,11 @@ The place of a thinking pause (M7-C1; the pause had never been built before, as 
 `saplex.cloud.records.turns` gives a user's turn as `cut` the silence behind the word of the aligner that is a
 filler or a continuing particle as the row's `display` says it (`saplex.datagen.user_side.boundary`, `placed`:
 never the last word, never a word that 。？！ follow, a word that ends in a particle's kana only where UniDic
-makes its last morpheme a particle or an auxiliary, so not こんにちは, ほんと, ちょっと or laughter; of those the one
-with the longest silence behind it, 0.12 s at least; none where that silence is longer than 2.5 s). A turn that
-speaks over a reply (4a) and a monologue (4b) have none. `compose` makes that silence as long as the pause drawn,
+makes its last morpheme a particle or an auxiliary, so not こんにちは, ほんと, ちょっと or laughter; with a silence of
+0.12 s at least behind it; none where the longest silence is longer than 2.5 s), all of them, the longest silence
+first (`boundaries`), and `chosen` where the display has an inner "…" (the writer's place for a pause, M7-C8). A
+turn that speaks over a reply (4a) and a monologue (4b) have none. `compose` pauses at the longest; with
+`thinking_pause.drawn` (M7-C8) at one drawn among them, and a chosen turn always, at the longest. `compose` makes that silence as long as the pause drawn,
 in its middle, with the room of the clip (`timeline.room`: what the clip holds before and behind its speech, 0.16
 s, two steps of the aligner's grid, away from its first and last word; with less than 0.2 s of that, the middle
 half of the silence; played forth and back; never digital silence), and the event `pause` of the turn has its
@@ -375,6 +377,22 @@ As built (decision 0058): the text side plans, the audio side cuts, in `saplex.d
    written for the answer as heard.
 6. Controls (no cut) go through the same `barge_in.cut`: every agent clip ends in the same fade, so that
    artifacts do not reveal the label.
+
+**Drawn in the composer** (M7-C8, design-plan App. C.3). A record of 4a whose text planned no barge-in
+(`records.record`: the first stage is 4a and no turn has `heard`) has barge-ins that `compose` draws in the audio
+(`barge`): of the answers with an utterance behind them, `barge_in.prob` (0.35), never before one of kind
+`short` (the others have the higher chance that keeps 0.35 per answer). `barge_in.place` without `heard` draws
+the group whose start `c` the user speaks over: the share of the answer's tokens sounded at `u0` lies in
+`barge_in.start` (0.35 to 0.70), and LEFT (3) tokens stay unsaid; the `barge_in` event has that share as
+`start`. Cut, events and heard tokens are as above; the turn that speaks over has no thinking pause; an answer
+that cannot be placed is said whole and the dialogue goes on (the text was written for it whole). With a bank
+key `stop` of the user's voice, `barge_in.stop` (0.15) of them open with a stop phrase from `u0`, the next turn
+right behind it (`opening` in the events, `words_f` where its words start). A minimal pair (`records.build`,
+drawn by the dialogue's number with `barge_in.pair`): the first drawn barge-in of the parent opens with an
+opening of the voice's bank (うん, はい, ええ) at `u0`, the next turn right behind it, and the agent yields
+0.3 to 0.8 s after its words start ("yield"); `-v<variants>` has the same seed, the opening alone as a
+`user_aizuchi` with `pair`, and the answer whole ("keep"). `scripts/user_side.py::survey` counts all of it
+(`rules.spoken_over`).
 
 ## Backchannels
 

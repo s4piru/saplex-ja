@@ -17,6 +17,7 @@ long_prob = 0.05
 [thinking_pause]  # inside a user utterance that has a place for one
 prob = 0.20
 dur_s = [0.6, 2.5]
+drawn = true  # the place drawn among the candidates, and always where the writer put an inner "…" (M7-C8; false: the longest)
 
 [room_tone_dbfs]
 stage3b = [-75.0, -45.0]
@@ -24,7 +25,11 @@ stage4a = [-78.0, -63.0]
 stage4b = [-78.0, -63.0]
 
 [barge_in]  # stage 4a: the user speaks over an answer, and the agent yields
-overlap_s = [0.8, 1.3]  # from the start of the user's speech to the cut
+overlap_s = [0.3, 0.8]  # from the start of the user's speech to the cut (M7-A4; M4-01 had 0.8 to 1.3)
+prob = 0.35  # of the answers with an utterance behind them, drawn where the text planned none (M7-C8; 0: none)
+start = [0.35, 0.70]  # of the answer's tokens sounded when the user starts
+pair = 0.12  # of the dialogues whose voice has an opening: a minimal pair (M7-C8)
+stop = 0.15  # of the drawn barge-ins: a stop phrase of the user's bank opens it (M7-C8)
 
 [backchannel]  # stage 4b: the agent's in a monologue of the user, the user's over an answer
 gap_s = [0.2, 0.7]  # silence between two clauses of a monologue

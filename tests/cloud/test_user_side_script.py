@@ -180,7 +180,9 @@ def test_survey_counts_the_pauses_and_the_silences_by_stage_and_pool_and_the_ons
 ):
     one = {"records": 2, "turns": 5, "pauses": [[7, True], [30, False]], "quiet": [0, 6, 20, 13, 40]}
     one["onsets"] = {"audio": [["user_turn", 0], ["barge_in", 1]], "wave": [["user_turn", 0]], "codes": []}
-    folders = ["M2-04/a", "M7-A3/p/000", "/data/user-side/records/r-3b"]
+    over = {"answers": 10, "planned": 1, "drawn": 3, "pairs": 1, "stops": 0, "keeps": 1, "long": 4, "asides": 1}
+    one["over"] = {"designed": over | {"gaps": 50, "long gaps": 1, "starts": [0.4, 0.6], "overlaps": [5, 9]}}
+    folders = ["M2-04/a", "M7-C8/p/000", "/data/user-side/records/r-3b"]
     job = Job({folder: one for folder in folders})
     monkeypatch.setattr(user_side, "TASK", "M7-C1")
     monkeypatch.setattr(user_side, "survey_job", job)
@@ -193,7 +195,18 @@ def test_survey_counts_the_pauses_and_the_silences_by_stage_and_pool_and_the_ons
     counts |= {"silence 0.4-1.0 s": 1, "silence 1.0-2.5 s": 2, "silence longer": 1}
     assert lines[0] == "3b plain " + json.dumps(counts) and lines[1].startswith("3b processed ")
     assert lines[3] == "4a plain " + json.dumps({key: 2 * value for key, value in counts.items()})  # read twice
-    assert lines[6] == "audio [(('barge_in', 1), 3), (('user_turn', 0), 3)]" and lines[-1].startswith("run 2026")
+    over = {name: 3 * over[name] for name in ("answers", "planned", "drawn", "pairs", "stops", "keeps")}  # 3 folders
+    over |= {
+        "drawn share": 0.3,
+        "asides": 3,
+        "of long answers": 12,
+        "aside share": 0.25,
+        "long gaps": 3,
+        "of gaps": 150,
+    }
+    over |= {"starts": [0.4, 0.4, 0.5, 0.6, 0.6], "overlaps": [5.0, 5.0, 7.0, 9.0, 9.0]}
+    assert lines[6] == "3b designed " + json.dumps(over) and lines[7].startswith('4a designed {"answers": 40')
+    assert lines[8] == "audio [(('barge_in', 1), 3), (('user_turn', 0), 3)]" and lines[-1].startswith("run 2026")
 
 
 def test_natural_gives_the_job_its_split_and_the_clips_to_look_at_and_prints_the_cost(monkeypatch, capsys):

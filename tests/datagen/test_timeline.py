@@ -1,3 +1,6 @@
+import dataclasses
+import hashlib
+import json
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +15,43 @@ from saplex.stream import replay
 
 CFG = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "timeline.toml").read_text(encoding="utf-8"))
 STREAM = build_stream(REPLY, TIMING, SPEC, {})
+OFF = {"agent_gap_f": 0, "barge_in": {"overlap_s": [0.8, 1.3]}}  # the settings of M7-C8 off, the overlap of main
+MAIN = [
+    "dbb19e5eb37a05ba",
+    "95467f8d66099c6f",
+    "ddb8ae5c3fa2123c",
+    "019f4026f455b8cd",
+    "7b5674d7a54011ef",
+    "d058da9223de919c",
+    "bb2a2af406d40dad",
+    "e6bc4be534c70223",
+    "a7ddbececdfb8b27",
+    "3601a60a799cd694",
+    "397226c141153e59",
+    "94a5d62eec8b56e6",
+    "616d81e495700486",
+    "92fc815407baad2c",
+    "83559029801422f8",
+    "1d862e6f0307e457",
+]  # what `as_before` gave on main
+SUMS = [
+    [63191.98828125, 112320.0],
+    [109574.6640625, 73560.0],
+    [66072.4296875, 112320.0],
+    [103579.9453125, 73560.0],
+    [77120.9921875, 112320.0],
+    [96030.3203125, 73560.0],
+    [69391.0, 112320.0],
+    [96039.734375, 73560.0],
+    [67754.109375, 112320.0],
+    [109541.8515625, 73560.0],
+    [68475.1953125, 112320.0],
+    [96044.1953125, 73560.0],
+    [69597.59375, 112320.0],
+    [96097.21875, 73560.0],
+    [53671.23828125, 112320.0],
+    [96038.1953125, 73560.0],
+]
 
 
 def clip(seconds, level):
@@ -23,6 +63,29 @@ def dialogue(exchanges=3, kind="question", cut=None):
     ask = Turn("user", kind, clip(2.0, 0.25), (0.1, 1.8), cut=cut)
     answer = Turn("agent", "statement", clip(2.9, 0.5), (0.16, 2.8), stream=STREAM, onsets=TIMING.onset_s)
     return [ask, answer] * exchanges
+
+
+def as_before(cut):
+    """Compositions that M7-C8 leaves as they were with each of its settings off (`OFF`), and those of the
+    settings it does not touch drawn often: thinking pauses in the silence `cut`, a barge-in that the text
+    planned, a monologue with the agent's backchannels, the user's over answers. The digest of every one (its
+    frames, events and streams) and the sums of its two channels."""
+    off = CFG | OFF | {"thinking_pause": {"prob": 0.5, "dur_s": [0.6, 2.5]}}
+    off |= {"backchannel": CFG["backchannel"] | {"user_prob": 0.5, "user_min_s": 2.0}}
+    back = np.concatenate([np.zeros(1200, np.float32), np.full(7200, 0.3, np.float32), np.zeros(2400, np.float32)])
+    bank = {"a": [("はい", STREAM[0][2:4], back)], "u": [("うん", 0.6 * back)]}
+    made = []
+    for seed in range(8):
+        turns = dialogue(4, "trailing" if seed % 2 else "question", cut)
+        turns[3] = dataclasses.replace(turns[3], heard=2)
+        ask, answer = dialogue(1, "monologue")
+        monologue = dataclasses.replace(ask, pcm=clip(14.0, 0.25), speech=(0.1, 13.9), ends=[3.0, 6.5, 9.0, 12.0])
+        for said, tone in ((turns, "stage4a"), ([monologue, answer, *dialogue(1, cut=cut)], "stage4b")):
+            line = compose(said, np.random.default_rng(seed), off, SPEC, tone, bank)
+            facts = [line.frames, line.events, line.heard, line.label, line.fed, line.cls, round(line.noise_dbfs, 6)]
+            digest = hashlib.sha256(json.dumps(facts).encode()).hexdigest()[:16]
+            made.append((digest, float(np.abs(line.user).sum()), float(np.abs(line.agent).sum())))
+    return made
 
 
 def spoken(timeline, turns):
@@ -101,7 +164,7 @@ def test_a_thinking_pause_makes_the_silence_of_its_place_as_long_as_drawn_with_t
         return [Turn("user", "question", pcm, (0.1, 1.8), cut=cut), dialogue(1)[1]]
 
     plain = compose(turns(None), np.random.default_rng(3), quiet, SPEC)
-    paused = compose(turns((0.9, 1.1)), np.random.default_rng(3), quiet, SPEC)
+    paused = compose(turns([(0.9, 1.1)]), np.random.default_rng(3), quiet, SPEC)
     ((start, end),), event = paused.events[0]["pause"], paused.events[0]
     assert end - start in (12, 13) and event["start_f"] < start and end < event["end_f"]  # 1 s in all
     assert event["end_f"] - plain.events[0]["end_f"] == 10  # 0.8 s more: the reply waits for the end of the turn
@@ -109,14 +172,14 @@ def test_a_thinking_pause_makes_the_silence_of_its_place_as_long_as_drawn_with_t
     assert np.sqrt(np.mean(inside**2)) == pytest.approx(0.002, rel=0.2) and not np.any(inside == 0.0)  # no zeros
     assert paused.events[1]["se_f"] >= event["end_f"]
     never = compose(
-        turns((0.9, 1.1)),
+        turns([(0.9, 1.1)]),
         np.random.default_rng(3),
         always | {"thinking_pause": {"prob": 0.0, "dur_s": [1.0, 1.0]}},
         SPEC,
     )
     assert never.events[0]["pause"] == []
     # A silence as long as drawn stays as it is; a clip without room outside its speech gives that of its silence.
-    long = compose(turns((0.5, 1.6)), np.random.default_rng(3), quiet, SPEC)
+    long = compose(turns([(0.5, 1.6)]), np.random.default_rng(3), quiet, SPEC)
     assert long.events[0]["end_f"] == plain.events[0]["end_f"] and len(long.events[0]["pause"]) == 1
     loud = np.full(RATE, 0.25, np.float32)
     loud[9600:14400] = 0.001
@@ -145,3 +208,30 @@ def test_room_tone_has_its_level_and_its_seed():
     assert np.array_equal(tone, again) and not np.array_equal(
         tone, room_tone(5 * RATE, np.random.default_rng(2), -75, -45)[0]
     )
+
+
+def test_with_every_new_setting_off_a_composition_is_the_one_of_main():
+    # Made with `as_before((0.9, 1.1))` by the code of main at 2c1b24b, before M7-C8: a pause place was one silence.
+    made = as_before([(0.9, 1.1)])
+    assert [digest for digest, *_ in made] == MAIN
+    np.testing.assert_allclose([sums for _, *sums in made], SUMS, rtol=1e-6)
+
+
+def test_a_chosen_place_always_pauses_and_the_others_at_a_drawn_place():
+    places = [(0.9, 1.1), (0.4, 0.5)]  # the longest silence first
+    found = {"chosen": [], "drawn": []}
+    for seed in range(600):
+        for name in found:
+            turns = dialogue(1, cut=places)
+            turns[0] = dataclasses.replace(turns[0], chosen=name == "chosen")
+            pause = compose(turns, np.random.default_rng(seed), CFG, SPEC).events[0]["pause"]
+            found[name].append(pause and pause[0][0])  # the frame in which it starts
+    starts = [start - first for start, first in zip(found["drawn"], found["chosen"], strict=True) if start]
+    assert all(found["chosen"]) and abs(len(starts) / 600 - CFG["thinking_pause"]["prob"]) < 0.05
+    assert {0, -6, -7} >= set(starts) and abs(starts.count(0) / len(starts) - 0.5) < 0.15  # 0.5 s earlier or not
+    longest = CFG | {"thinking_pause": CFG["thinking_pause"] | {"drawn": False}}
+    for seed in range(40):  # without the switch: the longest silence, and a chosen place is like any other
+        turns = dialogue(1, cut=places)
+        plain = compose(turns, np.random.default_rng(seed), longest, SPEC).events[0]["pause"]
+        turns[0] = dataclasses.replace(turns[0], chosen=True)
+        assert compose(turns, np.random.default_rng(seed), longest, SPEC).events[0]["pause"] == plain

@@ -8,6 +8,7 @@ from test_schema import META
 
 from saplex.datagen import user_side
 from saplex.datagen.timeline import SAMPLES
+from saplex.stream import Spec
 
 MIX = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "user_side.toml").read_text("utf-8"))["mix"]
 SHARES = {pool: MIX[pool] for pool in user_side.POOLS}
@@ -281,3 +282,53 @@ def test_a_speaker_of_jchat_is_an_opaque_label_of_its_dialogue_and_its_diarizer_
         one != user_side.talker("podcast-00002/c1", "SPEAKER_01") != user_side.talker("podcast-00002/c2", "SPEAKER_01")
     )
     assert "podcast" not in one and "SPEAKER" not in one
+
+
+def test_spoken_over_counts_barge_ins_pairs_backchannels_and_long_gaps_of_a_record():
+    def agent(first, ss):
+        return {"type": "agent_turn", "se_f": first - 2, "first_tok_f": first, "ss_f": ss}
+
+    user = {"type": "user_turn"}
+    events = [
+        user,
+        agent(10, 40),
+        {"type": "barge_in", "user_f": 30, "cut_f": 36, "start": 0.5},  # drawn
+        user,
+        agent(60, 120),  # 4.8 s said whole, with a backchannel of the user
+        {"type": "user_aizuchi", "item": "うん"},
+        user,
+        agent(140, 190),
+        {
+            "type": "barge_in",
+            "user_f": 170,
+            "cut_f": 180,
+            "start": 0.4,
+            "opening": "うん",
+            "pair": True,
+            "words_f": 176,
+        },
+        user,
+        agent(210, 220),
+        {"type": "barge_in", "user_f": 215, "cut_f": 218},  # planned by the text
+        user,
+        agent(240, 300),
+        {"type": "user_aizuchi", "item": "はい", "pair": True},  # the other half of a pair
+        user,
+        agent(320, 350),  # the last answer, 2.4 s
+    ]
+    pause = Spec.from_first_id().pause
+    label = [pause[2], 0, 0, pause[0], 7, pause[12], *[0] * 12, pause[1], 0, 7]  # gaps of 4 frames and of 15
+    found = user_side.spoken_over(events, label, pause)
+    assert {name: value for name, value in found.items() if not isinstance(value, list)} == {
+        "answers": 5,
+        "planned": 1,
+        "drawn": 2,
+        "pairs": 1,
+        "stops": 0,
+        "keeps": 1,
+        "long": 1,
+        "asides": 1,
+        "gaps": 2,
+        "long gaps": 1,
+    }
+    assert found["starts"] == [0.5, 0.4] and found["overlaps"] == [9, 7, 6]  # the pair's from its words

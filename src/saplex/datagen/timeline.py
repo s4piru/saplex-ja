@@ -34,11 +34,12 @@ class Turn:
     pcm: np.ndarray  # the clip, mono at 24 kHz
     speech: tuple[float, float]  # s in the clip: the start of the first word and the end of the last
     stream: tuple | None = None  # agent: what `build_stream` returned for the clip
-    cut: tuple[float, float] | None = None  # user: the silence (s in the clip) that a thinking pause may lengthen
+    cut: list | None = None  # user: the silences (s in the clip) that a thinking pause may lengthen, longest first
     onsets: list | None = None  # agent: the seconds of its tokens in the clip
     heard: int | None = None  # agent: the tokens that the user hears before the next utterance barges in
     ends: list | None = None  # user: the seconds in the clip at which the clauses of a monologue end, but the last
     row: str = ""  # the id of its utterance in the script
+    chosen: bool = False  # user: its writer marked a place for a pause in it (an inner "…")
 
 
 @dataclass
@@ -85,35 +86,70 @@ def room(pcm, speech, silence, samples) -> np.ndarray:
     return np.resize(np.concatenate([quiet, quiet[::-1]]), samples)
 
 
-def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
+def opens(after, pair, stops, rules, rng) -> tuple:
+    """What the user says first where it speaks over an answer in a place drawn in the audio, `(item, clip)` or
+    None, and the seconds from its sound to the words that the agent yields to (`lead` of `barge_in.place`): the
+    opening of `pair`, with the next turn `after` behind it; else in `barge_in.stop` of the cases a stop phrase of
+    `stops`, from whose start the overlap counts; else nothing."""
+    if pair is not None:
+        item, clip = pair[1:]
+        return (item, clip), (len(clip) - backchannel.sound(clip)[0]) / RATE + after.speech[0]
+    if stops and rng.random() < rules["stop"]:
+        return tuple(stops[rng.integers(len(stops))]), 0.0
+    return None, 0.0
+
+
+def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pair=None) -> Timeline:
     """The timeline of `dialogue`, turns of the user and of the agent in turn, the user first.
 
     `rng` is a numpy Generator and `cfg` the table of `configs/data/timeline.toml`. The room tone, of the level
-    `tone` of the table, lies on the user's channel. A user turn with `cut` holds a thinking pause with the
-    probability `thinking_pause.prob`: the silence of `cut` is made `thinking_pause.dur_s` long in all, in its
-    middle, with the room of the clip (`room`), never digital silence. The events are `user_turn` (`start_f`,
-    `end_f`, `kind`, `pause`: the frames of a thinking pause) and `agent_turn` (`se_f`, `first_tok_f`, `ss_f`,
-    `yielded`, `tokens`, and `late`: its tokens fed more than one frame behind their sound). The user speaks over
-    an agent turn with `heard`, `barge_in.overlap_s` of `cfg` before the agent yields (`barge_in.place`): the
-    event `barge_in` behind the turn has `user_f` and `cut_f`. Where that cannot be done the turn is said to its
-    end and the dialogue ends with it: what follows was written for the turn as heard.
+    `tone` of the table, lies on the user's channel. A user turn with `cut` (its silences where a pause may go,
+    the longest first) holds a thinking pause with the probability `thinking_pause.prob`: a silence of `cut` is
+    made `thinking_pause.dur_s` long in all, in its middle, with the room of the clip (`room`), never digital
+    silence. It is the longest; with `thinking_pause.drawn` it is drawn among them, and a turn whose writer chose
+    its place (`chosen`) always pauses, at the longest. The events are `user_turn` (`start_f`, `end_f`, `kind`,
+    `pause`: the frames of a thinking pause) and `agent_turn` (`se_f`, `first_tok_f`, `ss_f`, `yielded`,
+    `tokens`, and `late`: its tokens fed more than one frame behind their sound). The user speaks over an agent
+    turn with `heard`, `barge_in.overlap_s` of `cfg` before the agent yields (`barge_in.place`): the event
+    `barge_in` behind the turn has `user_f` and `cut_f`. Where that cannot be done the turn is said to its end
+    and the dialogue ends with it: what follows was written for the turn as heard.
+
+    With `barge` (stage 4a, a dialogue whose text planned no barge-in) the user also speaks over answers that the
+    text left alone, drawn in the audio: `barge_in.prob` of the answers with an utterance behind them, never
+    before a `short` one (the others have a higher chance for it), starting when `barge_in.start` of the
+    answer's tokens have sounded (`start` of the `barge_in` event); one that cannot be placed is said whole and
+    the dialogue goes on. `barge_in.stop` of them open with a stop phrase of the user's bank (`stop`), from whose
+    start the overlap counts, and the next turn follows right behind it. `pair` = (half, item, clip) makes the
+    first one drawn half of a minimal pair with the opening `clip` (`item`) of the user's bank, in the same
+    place: "yield" lays the opening where the user starts and the next turn right behind it, and the agent
+    yields `overlap` after the next turn starts; "keep" lays the opening alone, as a `user_aizuchi`, and the
+    answer goes on. The `barge_in` and `user_turn` events of an opening have `opening`, those of a pair `pair`;
+    the `barge_in` event has `words_f`, the frame in which the words of the next turn start.
+    A turn that speaks over an answer has no thinking pause.
 
     `bank` has the clips of the backchannels: under `a` `(item, token ids, clip)` of the agent, under `u`
-    `(item, clip)` of the user's voice. A user turn with `ends` is a monologue: a silence follows each of its
-    clauses (`clauses` of the event: the frames in which they end), and the agent says backchannels behind some
-    (`backchannel.lay`; events `agent_backchannel` with `se_f`, `ss_f`, `item`). The user says one over an answer
-    that nobody speaks over (`backchannel.over`; event `user_aizuchi` with `start_f`, `end_f`, `item`).
+    `(item, clip)` of the user's voice (under `stop` its stop phrases). A user turn with `ends` is a monologue: a
+    silence follows each of its clauses (`clauses` of the event: the frames in which they end), and the agent
+    says backchannels behind some (`backchannel.lay`; events `agent_backchannel` with `se_f`, `ss_f`, `item`).
+    The user says one over an answer that nobody speaks over (`backchannel.over`; event `user_aizuchi` with
+    `start_f`, `end_f`, `item`).
     """
     bank = bank or {"a": [], "u": []}
+    pausing, rules, drawing = cfg["thinking_pause"], cfg["barge_in"], cfg["thinking_pause"].get("drawn", False)
+    behind = [k for k, turn in enumerate(dialogue[:-1]) if turn.role == "agent"]  # answers with a turn behind
+    able = {k for k in behind if dialogue[k + 1].kind != "short"}
+    chance = min(1.0, rules.get("prob", 0.0) * len(behind) / len(able)) if barge and able else 0.0
     clips, rows, events, heard_tokens, floor = {"user": [], "agent": []}, [], [], {}, 0
+    opened, spoken = None, False  # the opening of the next user turn: its first sample and its marks; drawn over
     at = round(rng.uniform(*cfg["lead_in_s"]) * RATE)  # the sample at which the user speaks next
     for number, turn in enumerate(dialogue):
         start, end = (round(second * RATE) for second in turn.speech)
         if turn.role == "user":
             at, pcm, pause = max(0, at - start), turn.pcm, []  # from here on: the sample at which the clip starts
-            if turn.cut is not None and rng.random() < cfg["thinking_pause"]["prob"]:
-                first, last = (round(second * RATE) for second in turn.cut)
-                gap = max(0, round(rng.uniform(*cfg["thinking_pause"]["dur_s"]) * RATE) - (last - first))
+            if turn.cut and not spoken and (rng.random() < pausing["prob"] or (drawing and turn.chosen)):
+                k = rng.integers(len(turn.cut)) if drawing and not turn.chosen and len(turn.cut) > 1 else 0
+                first, last = (round(second * RATE) for second in turn.cut[k])
+                gap = max(0, round(rng.uniform(*pausing["dur_s"]) * RATE) - (last - first))
                 middle, filled = (first + last) // 2, room(pcm, (start, end), (first, last), gap)
                 pcm = np.concatenate([pcm[:middle], filled, pcm[middle:]])
                 pause, end = [[(at + first) // SAMPLES, (at + last + gap) // SAMPLES]], end + gap
@@ -123,14 +159,16 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
                 end += len(pcm) - len(turn.pcm)
             clips["user"].append((at, pcm))
             heard = (at + end) // SAMPLES  # the frame in which the user's speech ends
-            events.append(
-                {"type": "user_turn", "start_f": (at + start) // SAMPLES, "end_f": heard} | {"kind": turn.kind}
-            )
+            begins = (at + start) // SAMPLES if opened is None else opened[0] // SAMPLES
+            events.append({"type": "user_turn", "start_f": begins, "end_f": heard} | {"kind": turn.kind})
             events[-1]["pause"] = pause
+            if opened is not None:
+                events[-1] |= opened[1]
+            opened, spoken = None, False
             if turn.ends:
                 events[-1]["clauses"] = [(at + mark) // SAMPLES for mark in marks]
-            said, rules = [at + mark for mark in marks], cfg["backchannel"]
-            for placed, clip, back, item in backchannel.lay(said, bank["a"], rng, rules, spec, floor, heard):
+            said, backs = [at + mark for mark in marks], cfg["backchannel"]
+            for placed, clip, back, item in backchannel.lay(said, bank["a"], rng, backs, spec, floor, heard):
                 rows += placed
                 clips["agent"].append((clip, back))
                 events.append({"type": "agent_backchannel", "se_f": placed[0][0], "ss_f": placed[-1][0], "item": item})
@@ -143,14 +181,22 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
         else:
             label, fed, cls, stats = turn.stream
             placed = [(se + k, y, x) for k, (y, x) in enumerate(zip(label, fed, strict=True))]
-            clip, over, made = (se + stats["clip"]) * SAMPLES, None, None
-            if turn.heard is not None and number + 1 < len(dialogue):
-                overlap = rng.uniform(*cfg["barge_in"]["overlap_s"])
+            clip, over, made, opening, half = (se + stats["clip"]) * SAMPLES, None, None, None, None
+            drawn = number in able and chance > 0 and turn.heard is None and rng.random() < chance
+            if (turn.heard is not None and number + 1 < len(dialogue)) or drawn:
+                overlap = rng.uniform(*rules["overlap_s"])
                 pieces = [k for k, kind in enumerate(cls) if kind == 2]
                 # A group behind an SS ... SE silence is no place to yield: the agent would resume and say nothing.
                 starts = [start for start in stats["starts"] if label[pieces[start] - 2] != spec.se]
-                over = barge_in.place(turn.onsets, starts, turn.heard, clip, overlap)
-                made = over and barge_in.cut(placed, turn.pcm, clip, turn.onsets, turn.speech[1], spec, over[1])
+                if drawn:
+                    opening, lead = opens(dialogue[number + 1], pair, bank.get("stop", []), rules, rng)
+                    over = barge_in.place(turn.onsets, starts, None, clip, overlap, rng, rules["start"], lead)
+                    half, pair = pair and pair[0], None  # the first one drawn is the pair's
+                else:
+                    over = barge_in.place(turn.onsets, starts, turn.heard, clip, overlap)
+                if over is not None and half != "keep":
+                    made = barge_in.cut(placed, turn.pcm, clip, turn.onsets, turn.speech[1], spec, over[1])
+            kept = over if half == "keep" else None  # the place where the other half of the pair barges in
             if made is None or isinstance(made, Rejection):
                 made, over = barge_in.cut(placed, turn.pcm, clip, turn.onsets, turn.speech[1], spec), None
             placed, pcm, counts = made
@@ -161,8 +207,16 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
             events[-1]["late"] = sum(offset > 1 for offset in stats["offset"][: counts[0]])  # over a frame late
             if turn.heard is not None and over is None:
                 break
-            aside = turn.heard is None and backchannel.over(
-                turn.onsets, stats["starts"], turn.speech, bank["u"], rng, cfg["backchannel"]
+            if kept is not None:  # the opening alone, and the answer goes on
+                laid = kept[0] - backchannel.sound(opening[1])[0]
+                clips["user"].append((laid, opening[1]))
+                events.append({"type": "user_aizuchi", "start_f": laid // SAMPLES})
+                events[-1] |= {"end_f": (laid + len(opening[1])) // SAMPLES, "item": opening[0], "pair": True}
+            aside = (
+                turn.heard is None
+                and over is None
+                and kept is None
+                and backchannel.over(turn.onsets, stats["starts"], turn.speech, bank["u"], rng, cfg["backchannel"])
             )
             if aside:
                 begins, stop = clip + round(aside[0] * RATE), clip + round(aside[0] * RATE) + len(aside[1])
@@ -176,7 +230,18 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
             else:
                 heard_tokens[str(len(events) - 1)] = counts
                 events.append({"type": "barge_in", "user_f": over[1][0], "cut_f": placed[-1][0]})
-                at, floor = over[0], placed[-1][0] + 2
+                at, floor, spoken = over[0], placed[-1][0] + 2, drawn  # a planned one has no `cut` (records.turns)
+                if drawn:  # the share of the answer's tokens that sounded when the user started
+                    events[-1]["start"] = round(
+                        sum(o * RATE < over[0] - clip for o in turn.onsets) / len(turn.onsets), 3
+                    )
+                if opening is not None:  # the opening, and the next turn right behind it
+                    laid = over[0] - backchannel.sound(opening[1])[0]
+                    clips["user"].append((laid, opening[1]))
+                    at = laid + len(opening[1]) + round(dialogue[number + 1].speech[0] * RATE)
+                    marks = {"opening": opening[0]} | ({"pair": True} if half else {})
+                    events[-1] |= marks | {"words_f": at // SAMPLES}
+                    opened = (over[0], marks)
     ends = [start + len(pcm) for channel in clips.values() for start, pcm in channel]
     frames = math.ceil((max(ends) + cfg["tail_s"] * RATE) / SAMPLES)
     user, agent = (np.zeros(frames * SAMPLES, np.float32) for _ in range(2))

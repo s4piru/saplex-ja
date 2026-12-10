@@ -5,10 +5,11 @@ import pytest
 from test_streams import REPLY, SPEC, TIMING
 from test_timeline import CFG, STREAM, clip, dialogue
 
-from saplex.datagen.barge_in import FADE, cut, place
+from saplex.datagen.barge_in import FADE, LEFT, cut, place
 from saplex.datagen.encode import RATE, SAMPLES
-from saplex.datagen.streams import LEAD, Rejection
-from saplex.datagen.timeline import compose
+from saplex.datagen.schema import TokenTiming
+from saplex.datagen.streams import LEAD, Rejection, build_stream
+from saplex.datagen.timeline import Turn, compose
 from saplex.stream import replay
 
 ROWS = [(10 + k, y, x) for k, (y, x) in enumerate(zip(STREAM[0], STREAM[1], strict=True))]  # the SE on frame 10
@@ -62,7 +63,7 @@ def test_compose_lets_the_user_speak_over_a_turn_and_the_agent_yield(seed):
     assert over["cut_f"] == first["ss_f"] and line.label[first["ss_f"]] == SPEC.ss and later["se_f"] > first["ss_f"]
     low, high = CFG["barge_in"]["overlap_s"]
     cut_at = (first["ss_f"] + LEAD) * SAMPLES  # where the agent's clip ends
-    assert low - 0.08 <= (cut_at - user["start_f"] * SAMPLES) / RATE <= high + 0.08 == pytest.approx(1.38)
+    assert low - 0.08 <= (cut_at - user["start_f"] * SAMPLES) / RATE <= high + 0.08 == pytest.approx(0.88)
     assert over["user_f"] == user["start_f"] and np.all(line.agent[cut_at : later["se_f"] * SAMPLES] == 0.0)
     assert line.agent[cut_at - round(FADE * RATE) - 1] == 0.5
     assert CFG["room_tone_dbfs"]["stage4a"][0] <= line.noise_dbfs <= CFG["room_tone_dbfs"]["stage4a"][1]
@@ -97,3 +98,119 @@ def test_compose_ends_the_dialogue_where_the_user_cannot_speak_over_the_turn():
     assert (line.events[1]["yielded"], line.events[1]["tokens"]) == (False, 7)
     turns[1] = dataclasses.replace(turns[1], heard=5)  # 行く comes behind a silence: no place to yield
     assert len(compose(turns, np.random.default_rng(0), CFG, SPEC).events) == 2
+
+
+ONSETS = [0.16 + 0.24 * k for k in range(14)]  # a reply of 14 tokens, a group behind every second one
+LONG = build_stream(
+    dataclasses.replace(REPLY, token_ids=list(range(11, 25))),
+    TokenTiming(ONSETS, [2, 4, 6, 8, 10, 12], [1, 3, 5, 7, 9, 11, 13], [], 1.0),
+    SPEC,
+    {},
+)
+RULES = CFG["barge_in"]
+OPENING = np.concatenate([clip(0.05, 0.0), clip(0.3, 0.4), clip(0.1, 0.0)])  # 0.05 s before its sound
+
+
+def long(turns, cut=None):
+    """`turns` with every reply of 14 tokens, 3.7 s of sound, and the silence `cut` in every user turn."""
+    answer = Turn("agent", "statement", clip(3.7, 0.5), (0.16, 3.5), stream=LONG, onsets=ONSETS)
+    return [answer if turn.role == "agent" else dataclasses.replace(turn, cut=cut) for turn in turns]
+
+
+def test_a_drawn_place_lies_in_its_share_of_the_answer_leaves_its_end_unsaid_and_keeps_its_lead():
+    starts = LONG[3]["starts"]
+    for seed in range(40):
+        u0, (u0_f, c_f) = place(ONSETS, starts, None, CLIP, 0.5, np.random.default_rng(seed), RULES["start"])
+        said = sum(CLIP + round(onset * RATE) < u0 for onset in ONSETS) / len(ONSETS)
+        group = ONSETS.index(next(o for o in ONSETS if CLIP + round(o * RATE) == u0 + round(0.5 * RATE)))
+        assert RULES["start"][0] <= said <= RULES["start"][1] and group <= len(ONSETS) - LEFT and u0_f == u0 // SAMPLES
+        wide = [
+            place(ONSETS, starts, None, CLIP, 0.5, np.random.default_rng(seed), (0.0, 1.0), lead) for lead in (0, 0.3)
+        ]
+        assert wide[0][0] - wide[1][0] == round(0.3 * RATE) and wide[0][1][1] == wide[1][1][1]  # earlier, same cut
+    assert place(ONSETS, starts, None, CLIP, 0.5, np.random.default_rng(0), (0.95, 1.0)) is None
+    assert place(TIMING.onset_s, [0, 2, 5], None, CLIP, 0.3, np.random.default_rng(0), RULES["start"]) is None
+
+
+def test_compose_speaks_over_about_prob_of_the_answers_never_before_a_short_turn_and_goes_on_after_a_failure():
+    always = CFG | {"thinking_pause": {"prob": 1.0, "dur_s": [1.0, 1.0]}}
+    over, behind, starts = 0, 0, []
+    for seed in range(300):
+        turns = long(dialogue(4), [(0.9, 1.1)])
+        turns[4] = dataclasses.replace(turns[4], kind="short", cut=None)
+        line = compose(turns, np.random.default_rng(seed), always, SPEC, "stage4a", None, True)
+        assert not replay(line.label, line.fed, SPEC)
+        events, behind = line.events, behind + 3
+        for k, event in enumerate(events):
+            if event["type"] != "barge_in":
+                continue
+            answer, user, n = events[k - 1], events[k + 1], sum(e["type"] == "agent_turn" for e in events[:k])
+            assert n != 2 and user["pause"] == [] and answer["yielded"] and answer["tokens"] < len(ONSETS) - 2
+            fed, heard = line.heard[str(k - 1)]
+            assert fed - heard <= 2 and line.label[event["cut_f"]] == SPEC.ss and user["start_f"] == event["user_f"]
+            low, high = RULES["overlap_s"]
+            assert low - 0.08 <= (event["cut_f"] + LEAD - event["user_f"]) * SAMPLES / RATE <= high + 0.08
+            over, starts = over + 1, [*starts, event["start"]]
+        users = [(e, events[k - 1]["type"]) for k, e in enumerate(events) if e["type"] == "user_turn"]
+        assert all(e["pause"] for e, before in users if before != "barge_in" and e["kind"] != "short")  # prob 1
+    assert abs(over / behind - RULES["prob"]) < 0.05 and min(starts) >= 0.35 and max(starts) <= 0.70
+    turns = long(dialogue(3))
+    turns[1] = dialogue(1)[1]  # 7 tokens: nowhere to speak over it; said whole, and the dialogue goes on
+    line = compose(
+        turns, np.random.default_rng(1), CFG | {"barge_in": RULES | {"prob": 1.0}}, SPEC, "stage4a", None, True
+    )
+    answers = [event for event in line.events if event["type"] == "agent_turn"]
+    assert len(answers) == 3 and not answers[0]["yielded"] and answers[1]["yielded"] and not answers[2]["yielded"]
+    assert (
+        compose(turns, np.random.default_rng(1), CFG, SPEC, "stage4a").events
+        == compose(turns, np.random.default_rng(1), CFG | {"barge_in": RULES | {"prob": 1.0}}, SPEC, "stage4a").events
+    )  # without `barge` nothing is drawn
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_the_halves_of_a_pair_have_the_opening_in_one_place_and_only_one_yields(seed):
+    quiet = CFG | {"room_tone_dbfs": {"stage4a": [-120.0, -120.0]}, "barge_in": RULES | {"prob": 1.0}}
+    turns = long(dialogue(2))
+    y, k = (
+        compose(turns, np.random.default_rng(seed), quiet, SPEC, "stage4a", None, True, (half, "うん", OPENING))
+        for half in ("yield", "keep")
+    )
+    barge, words = y.events[2], y.events[3]
+    assert barge["opening"] == words["opening"] == "うん" and barge["pair"] and words["pair"]
+    assert words["start_f"] == barge["user_f"] and y.events[1]["yielded"]
+    sound = np.flatnonzero(np.abs(y.user - 0.4) < 0.01)[0]  # the opening sounds from u0
+    assert sound // SAMPLES == barge["user_f"]
+    follows = sound + round(0.4 * RATE)  # the clip of the next turn right behind the opening, its words 0.1 s later
+    assert np.all(np.abs(y.user[follows : follows + RATE // 2] - 0.25) < 0.01)
+    cut_at = (y.events[1]["ss_f"] + LEAD) * SAMPLES
+    assert RULES["overlap_s"][0] - 0.08 <= (cut_at - follows - round(0.1 * RATE)) / RATE <= RULES["overlap_s"][1] + 0.08
+    answer, aside = k.events[1], k.events[2]
+    assert not answer["yielded"] and answer["tokens"] == len(ONSETS)
+    assert aside == {
+        "type": "user_aizuchi",
+        "start_f": aside["start_f"],
+        "end_f": aside["end_f"],
+        "item": "うん",
+        "pair": True,
+    }
+    assert np.flatnonzero(np.abs(k.user - 0.4) < 0.01)[0] == sound and y.events[0] == k.events[0]
+    assert "barge_in" not in [event["type"] for event in k.events[:3]]
+
+
+def test_a_share_stop_of_the_drawn_barge_ins_opens_with_a_stop_phrase_and_the_overlap_counts_from_it():
+    quiet = CFG | {"room_tone_dbfs": {"stage4a": [-120.0, -120.0]}}
+    bank = {"a": [], "u": [], "stop": [("ちょっと待って", OPENING)]}
+    drawn, opened = 0, 0
+    for seed in range(400):
+        line = compose(long(dialogue(2)), np.random.default_rng(seed), quiet, SPEC, "stage4a", bank, True)
+        for k, event in enumerate(line.events):
+            if event["type"] == "barge_in":
+                drawn += 1
+                if "opening" in event:
+                    opened += 1
+                    sound = np.flatnonzero(np.abs(line.user - 0.4) < 0.01)[0]
+                    assert sound // SAMPLES == event["user_f"] == line.events[k + 1]["start_f"]
+                    assert line.events[k + 1]["opening"] == "ちょっと待って" and "pair" not in event
+                    behind = sound + round(0.4 * RATE)  # the next turn right behind it
+                    assert np.all(np.abs(line.user[behind : behind + RATE // 2] - 0.25) < 0.01)
+    assert abs(opened / drawn - RULES["stop"]) < 0.05

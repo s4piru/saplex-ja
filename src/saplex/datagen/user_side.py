@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from saplex.datagen.timeline import SAMPLES
+from saplex.datagen.timeline import RATE, SAMPLES
 from saplex.datagen.voices import DEV
 
 HELD_VOICES = frozenset(f"u{number:03d}" for number in range(DEV, 1000))  # the dev and the sealed designed voices
@@ -236,6 +236,43 @@ def held(events, label, pad) -> list[tuple[int, bool]]:
     return [(b - a, set(label[a:b]) <= {pad}) for a, b in pauses]
 
 
+def spoken_over(events, label, pause) -> dict:
+    """What a record has of speaking over the agent (M7-C8): of its answers with an utterance behind them
+    (`answers`), those that the user speaks over as its text planned (`planned`) or as the composer drew (`drawn`;
+    `starts`: the share of the answer said when the user starts), `pairs` and `stops` among those, and `keeps`
+    (the opening of a pair alone); `overlaps`, the frames from the user's start (in a pair: from the words behind
+    the opening) to the end of the agent's clip; of the answers of 3 s or more said whole (`long`), those that the
+    user says a backchannel over (`asides`); the gaps between two groups of the agent (`gaps`: the pause tokens of
+    `pause` one right behind the other) and those longer than pause_12 (`long gaps`, more than 13 frames)."""
+    found = {"starts": [], "overlaps": []} | dict.fromkeys(("answers", "planned", "drawn", "pairs", "stops"), 0)
+    found |= dict.fromkeys(("keeps", "long", "asides", "gaps", "long gaps"), 0)
+    turns = [k for k, event in enumerate(events) if event["type"] == "agent_turn"]
+    found["answers"] = len(turns) - 1
+    for k in turns:
+        answer, behind = events[k], events[k + 1] if k + 1 < len(events) else {}
+        if behind.get("type") == "barge_in":
+            found["drawn" if "start" in behind else "planned"] += 1
+            found["starts"] += [behind["start"]] if "start" in behind else []
+            found["pairs"] += bool(behind.get("pair"))
+            found["stops"] += "opening" in behind and not behind.get("pair")
+            start = behind["words_f"] if behind.get("pair") else behind["user_f"]  # a stop phrase is the start
+            found["overlaps"].append(behind["cut_f"] + 3 - start)  # streams.LEAD frames behind the cut
+        elif behind.get("pair"):
+            found["keeps"] += 1
+        elif (answer["ss_f"] - answer["first_tok_f"]) * SAMPLES / RATE >= 3.0:
+            found["long"] += 1
+            found["asides"] += behind.get("type") == "user_aizuchi"
+    frame, ids = 0, set(pause)
+    while frame < len(label):
+        run = 0  # frames of the pauses one right behind the other from here: pause_m holds m + 1 frames
+        while frame < len(label) and label[frame] in ids:
+            run, frame = run + pause.index(label[frame]) + 1, frame + pause.index(label[frame]) + 1
+        found["gaps"] += run > 0
+        found["long gaps"] += run > len(pause)
+        frame += run == 0
+    return found
+
+
 PAUSE_S = (0.6, 2.5)  # s of a pause inside a turn of the user that a training turn has: a thinking pause of spec 03
 BREAK = 0.3  # s of silence between two words at which a turn cut out of a recorded dialogue begins
 LONGEST = 6.0  # s of speech before the pause of such a turn, and behind it, at the most
@@ -404,11 +441,11 @@ def cut_turns(words, loud, lowest, highest, text) -> list[tuple[int, int, int]]:
     return made
 
 
-def boundary(words, text) -> int | None:
-    """The word of `words` (the aligner's words of `text`, (word, start, end) in s) behind which a pause is put
-    into a synthetic turn: of the words behind which the speaker goes on (`placed`: a filler or a particle as
-    `text` says it; never the last word, never behind a mark that ends a sentence), the one with the longest
-    silence behind it, of 0.12 s at least; None if there is none, or if that silence is longer than a pause
+def boundaries(words, text) -> list[int]:
+    """The words of `words` (the aligner's words of `text`, (word, start, end) in s) behind which a pause may be
+    put into a synthetic turn, the longest silence behind it first: the words behind which the speaker goes on
+    (`placed`: a filler or a particle as `text` says it; never the last word, never behind a mark that ends a
+    sentence) with a silence of 0.12 s at least behind them; none if the longest silence is longer than a pause
     (PAUSE_S: a turn that holds one already)."""
     places = placed(words, text)
     found = [
@@ -416,5 +453,10 @@ def boundary(words, text) -> int | None:
         for at in range(len(words) - 1)
         if places[at] != "elsewhere" and words[at + 1][1] - words[at][2] >= 0.12
     ]
-    longest, at = max(found, default=(0.0, None))
-    return at if longest <= PAUSE_S[1] else None
+    found.sort(reverse=True)
+    return [at for _, at in found] if found and found[0][0] <= PAUSE_S[1] else []
+
+
+def boundary(words, text) -> int | None:
+    """The first of `boundaries`, the word with the longest silence behind it; None if there is none."""
+    return next(iter(boundaries(words, text)), None)
