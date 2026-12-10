@@ -21,6 +21,10 @@ def test_a_turn_ends_at_a_sentence_its_speaker_is_proven_to_have_ended():
     # 0.8 s of quiet behind the first sentence prove its end; the pause of 1 s behind えっと stays inside.
     quiet = user_side.floor_turns([*WORDS[:5], *LATER], QUIET, ["A"] * 10, TEXT, LENGTHS)
     assert quiet == [(0, 4, "quiet")]
+    # 3 s of quiet behind えっと, where no sentence ends, break the run: what follows begins no sentence.
+    late = [*WORDS[:3], *((w, a + 2.0, b + 2.0) for w, a, b in WORDS[3:]), ("うん", 7.0, 7.2)]
+    loud = user_side.loudness(speech([(0.0, 0.9), (3.9, 4.5), (5.0, 6.6), (7.0, 7.2)], 7.7), 1000)
+    assert user_side.floor_turns(late, loud, [*"AAAAAAAAAA", "B"], TEXT + "うん。", LENGTHS) == []
 
 
 def test_a_turn_begins_where_the_text_begins_a_sentence():
@@ -31,6 +35,27 @@ def test_a_turn_begins_where_the_text_begins_a_sentence():
     assert user_side.floor_turns(words, noisy, voices, TEXT + "うん。", LENGTHS) == []  # it opens in a sentence
     opened = user_side.floor_turns(words, noisy, voices, "今日はえっと。雨です。次も雨ですよ。うん。", LENGTHS)
     assert opened == [(3, 9, "floor")]
+    # The window's first word begins a sentence only if the text before the window ends one (`opened`).
+    assert user_side.floor_turns(words[5:], noisy, voices[5:], "次も雨ですよ。うん。", LENGTHS) == [(0, 4, "floor")]
+    assert user_side.floor_turns(words[5:], noisy, voices[5:], "次も雨ですよ。うん。", LENGTHS, False) == []
+
+
+@pytest.mark.parametrize("listener", ["B", None])
+def test_a_listeners_mark_inside_a_sentence_of_a_voice_begins_no_turn_of_that_voice(listener):
+    # A: それで僕は、 / はい。 (B's, or of no one voice) / A: 東京に行ったんです。 / B: へえ。
+    words = [("それ", 0.0, 0.3), ("で", 0.3, 0.45), ("僕", 0.45, 0.75), ("は", 0.75, 0.9), ("はい", 1.1, 1.35)]
+    words += [("東京", 1.65, 2.1), ("に", 2.1, 2.2), ("行っ", 2.2, 2.5), ("た", 2.5, 2.6), ("ん", 2.6, 2.7)]
+    words += [("です", 2.7, 3.2), ("へえ", 3.6, 3.9)]
+    loud = user_side.loudness(speech([(a, b) for _, a, b in words], 4.7), 1000)
+    voices = [*"AAAA", listener, *"AAAAAA", "B"]
+    assert user_side.floor_turns(words, loud, voices, "それで僕は、はい。東京に行ったんです。へえ。", LENGTHS) == []
+    # A's own sentence ended before the listener's word: A's next one is a turn.
+    found = user_side.floor_turns(words, loud, voices, "それで僕は。はい。東京に行ったんです。へえ。", LENGTHS)
+    assert found == [(5, 10, "floor")]
+    # A window that begins inside a sentence: a voice without a word before it there begins none, even behind a mark.
+    text = "はい。東京に行ったんです。へえ。"
+    assert user_side.floor_turns(words[4:], loud, voices[4:], text, LENGTHS) == [(1, 6, "floor")]
+    assert user_side.floor_turns(words[4:], loud, voices[4:], text, LENGTHS, False) == []
 
 
 def test_another_voice_proves_an_end_behind_a_sentence_and_never_on_a_word_that_goes_on():
@@ -71,6 +96,21 @@ def test_a_listeners_word_between_two_sentences_of_a_voice_within_its_quiet_prov
     assert user_side.floor_turns(*window([("うん", 1.7, 1.95)], 0.2), text, LENGTHS)[0] == (0, 4, "floor")
 
 
+@pytest.mark.parametrize("again", [(1.9, 3.7), (2.25, 3.7)])  # A over B's うん, or A's turn begins late
+def test_a_word_of_no_one_voice_within_the_quiet_may_be_the_speaker_going_on_and_proves_no_end(again):
+    words = [("駅", 0.0, 0.4), ("まで", 0.4, 0.8), ("歩き", 0.8, 1.3), ("まし", 1.3, 1.5), ("た", 1.5, 1.6)]
+    words += [("うん", 1.7, 1.95), ("それ", 1.95, 2.2), ("で", 2.2, 2.3), ("電車", 2.3, 2.8), ("に", 2.8, 2.9)]
+    words += [("乗り", 2.9, 3.3), ("まし", 3.3, 3.5), ("た", 3.5, 3.6), ("へえ", 4.0, 4.3)]
+    turns = [(0.0, 1.65, "A"), (1.68, 2.3 if again[0] < 2 else 1.98, "B"), (*again, "A"), (3.95, 4.4, "B")]
+    voices = user_side.speakers_of(words, turns, 0.0)
+    assert voices[4:7] == ["A", "B", None]  # それ is of no one voice
+    loud = user_side.loudness(speech([(a, b) for _, a, b in words], 4.8), 1000)
+    assert (
+        user_side.floor_turns(words, loud, voices, "駅まで歩きました。うん。それで電車に乗りました。へえ。", LENGTHS)
+        == []
+    )
+
+
 def test_an_overlapped_or_unattributed_word_breaks_the_run():
     words, text = [*WORDS[:5], *LATER], TEXT
     # Behind a word of no one voice, a run that does not begin a sentence is no turn.
@@ -84,6 +124,7 @@ def test_a_turn_has_its_length_of_speech():
     words = [*WORDS[:5], *LATER]
     assert user_side.floor_turns(words, QUIET, ["A"] * 10, TEXT, (2.0, 12.0)) == [(0, 4, "quiet")]
     assert user_side.floor_turns(words, QUIET, ["A"] * 10, TEXT, (3.0, 12.0)) == []
+    assert user_side.floor_turns(words, QUIET, ["A"] * 10, TEXT, (1.5, 2.0)) == []  # a longer run is dropped
 
 
 def test_a_windows_last_word_ends_no_turn_without_the_manifest():
@@ -119,6 +160,7 @@ def test_taken_draws_one_voice_of_a_dialogue_its_first_turns_until_the_show_is_f
         assert room - 3 < sum(len(turns) for *_, turns in few) <= room and all(len(t) >= 3 for *_, t in few)
     assert user_side.taken(by_cut(10), 0, (3, 6), room=2) == []
     assert user_side.taken(by_cut(4, (2, 2)), 0, (3, 6)) == []  # no voice with three turns
+    assert len(user_side.taken(by_cut(4, (2, 2)), 0, (2, 6))) == 4  # `floor`'s dialogues of two exchanges
     monkeypatch.setattr(user_side, "OWNED", 1.0)
     owned = {f"c{n}-x" for n in range(10)}
     assert {voice for _, voice, _ in user_side.taken(by_cut(10), 0, (3, 6), owned)} == owned

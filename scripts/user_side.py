@@ -41,6 +41,7 @@ import http.client
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -1036,7 +1037,9 @@ def floor_cut_job(split: str, name: str, items: list, keep: bool = True) -> dict
     `split` (the same ids are in both subsets; a run of a part of them is as another), is passed over (the counts
     are kept); in the others with a voice of FLOOR_SIZES[0] diarizer turns of SECONDS[0] or more, the turns of one
     voice where the floor passes (`rules.floor_turns`: from a sentence's start to a sentence with a proof, "floor"
-    or "quiet") that no diarizer turn of another voice overlaps (`jchat.alone`); `rules.taken` draws one voice of
+    or "quiet"; a window begins a sentence if the stored window of its dialogue before it, or the dialogue's start,
+    lies less than `jchat.SHORT` before it and its text ends a sentence) that no diarizer turn of another voice
+    overlaps (`jchat.alone`); `rules.taken` draws one voice of
     each dialogue, FLOOR_SIZES turns, DRAWN x SHOW_TURNS in the part (a part has one show), in its order. A turn's
     text is the corpus's with its punctuation (`rules.excerpt`). The acknowledgements of the user items `items`
     (`rules.acknowledgements`) outside the turns, each with an entry of the ruler (`ruler_job`): the part's folder
@@ -1075,13 +1078,17 @@ def floor_cut_job(split: str, name: str, items: list, keep: bool = True) -> dict
     for k, (text, said, (first, last), cut, second) in enumerate(zip(texts, stored, spans, cuts, starts, strict=True)):
         if cut not in eligible or not said:
             continue
+        before = k > 0 and cuts[k - 1] == cut  # the stored window of its dialogue before it (its start, if none)
+        stop = starts[k - 1] + (spans[k - 1][1] - spans[k - 1][0]) / jchat.RATE if before else 0.0
+        ended = not before or re.search(f"[{rules.STOPS}]\\W*$", texts[k - 1])  # its text ends a sentence
+        opened = bool(ended) and second - stop < jchat.SHORT  # nearer than a window: no window was dropped between
         said, turns = [tuple(one) for one in said], diarized.get(cut, ([], []))[0]
         wave = audio[first * 3 // 2 : last * 3 // 2]  # 16 to 24 kHz
         diarizer = [(a, b, rules.talker(cut, label)) for a, b, label in turns]
         voices, loud = rules.speakers_of(said, diarizer, second), rules.loudness(wave, rate)
         windows[k] = (wave, said, text)
         counts["windows"] += 1
-        for a, b, end in rules.floor_turns(said, loud, voices, text, builds.SECONDS):
+        for a, b, end in rules.floor_turns(said, loud, voices, text, builds.SECONDS, opened):
             if jchat.alone(diarizer, second + said[a][1], second + said[b][2]) != voices[a]:
                 counts["turns not one speaker"] += 1  # another voice's diarizer turn inside its span
                 continue
@@ -1147,11 +1154,11 @@ def floor_job(run_id: str, deadline: float, split: str, names: list, items: list
     clips of a run of `fetch` (`clips.json`, each turn with its part, its proof `end` and its pause), the
     acknowledgements as `clips/bc/` and `backchannels.json` (`{voice: [[item, file]]}`); for dev the
     acknowledgements alone as the
-    folder E5_SET below `backchannels/`. Both files are written again after every part, so a run stopped by its
-    deadline keeps what it did. Every hearing goes longest first: its first batch is its worst. On the volume of
-    the runs, `ruler.json` (stretches of audio and the folder of their part below the J-CHAT root, no voice) and
-    `result.json` (counts)."""
-    began = time.time()
+    folder E5_SET below `backchannels/`. Both files are written again after every part; a part that might not end
+    before the deadline is not begun (counted), so the run ends with what it did. Every hearing goes longest first:
+    its first batch is its worst. On the volume of the runs, `ruler.json` (stretches of audio and the folder of
+    their part below the J-CHAT root, no voice) and `result.json` (counts)."""
+    began, longest = time.time(), 0.0
     volume.claim(Path(volume.RUNS_MOUNT, TASK, run_id, "attempt-floor"), runs.commit)
     volume.check_deadline(deadline)
     out = Path(builds.ROOT, run_id) if split == "train" else Path(commonvoice.MOUNT, "backchannels", E5_SET)
@@ -1190,7 +1197,10 @@ def floor_job(run_id: str, deadline: float, split: str, names: list, items: list
         listed.append(kept)
 
     for name, result in zip(names, floor_cut_job.starmap([(split, one, items) for one in names]), strict=True):
-        volume.check_deadline(deadline)
+        if time.time() + 1.5 * longest + 300 > deadline:  # what is done is written: no part is begun that cannot end
+            counts["parts left for the time"] += 1
+            continue
+        started = time.time()
         counts.update(result["counts"])
         queue, kept_voices, room = list(result["dialogues"]), set(), rules.SHOW_TURNS
         while queue and room >= FLOOR_SIZES[0]:
@@ -1235,6 +1245,7 @@ def floor_job(run_id: str, deadline: float, split: str, names: list, items: list
             (out / "clips.json").write_text(json.dumps(listed, ensure_ascii=False), encoding="utf-8")
         (out / "backchannels.json").write_text(json.dumps(bank, ensure_ascii=False), encoding="utf-8")
         data.commit()
+        longest = max(longest, time.time() - started)
         print(
             f"{name}: {len(listed)} turns, {len(bank)} voices with acknowledgements after {time.time() - began:.0f} s",
             flush=True,
@@ -1624,15 +1635,32 @@ def natural(
 
 
 @app.local_entrypoint()
-def floor(split: str = "train", names: str = "", cut_only: bool = False, gpu: str = "L4", minutes: int = 240):
-    """`floor_job` over the J-CHAT parts `names` of `split` (all whose words `words` stored, without it): the
+def floor(
+    split: str = "train",
+    names: str = "",
+    after: str = "",
+    cut_only: bool = False,
+    gpu: str = "L4",
+    minutes: int = 240,
+):
+    """`floor_job` over the J-CHAT parts `names` of `split` (all whose words `words` stored, without it; a part
+    named twice is refused) but those with a clip in the earlier finished runs `--after <run,...>`: the
     dialogues of one voice for training (then `reply --clips <run>` and `real`), or with `--split dev` the folder
     E5_SET. With `--cut-only`, the CPU cut alone (`floor_cut_job`, no wave kept), its counts summed and the turns
     drawn of each part: the pilot. The CPU is not in the price printed."""
     stored = sorted(Path(one.path).stem for one in data.listdir(f"jchat/words/{split}") if one.path.endswith(".json"))
     parted = [one for one in names.split(",") if one] or stored
+    if len(set(parted)) < len(parted):
+        sys.exit("a part is named twice: its turns would be taken twice")
     if missing := sorted(set(parted) - set(stored)):
         sys.exit(f"no stored words for {', '.join(missing)}: run `words` for them first")
+    heard = {
+        row["part"]
+        for run in after.split(",")
+        if run
+        for row in json.loads(b"".join(data.read_file(f"user-side/{run}/clips.json")))
+    }
+    parted = [one for one in parted if one not in heard]
     items = list(json.loads((CONFIGS / "backchannels.json").read_text(encoding="utf-8"))["u"])
     if cut_only:
         counts, drawn = Counter(), []

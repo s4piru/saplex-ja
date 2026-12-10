@@ -360,16 +360,22 @@ held-out part and no other part of the split has (the same ids are in both subse
 turns of 1.5 s or more, a word's voice is the diarizer turn that holds its middle (`speakers_of`); a run of one
 voice goes on through fillers, pauses up to 2.5 s and the voice's next sentence, and breaks where the voice changes
 or is None, at a longer silence or at one of 0.3 s or more that is not quiet; it is a turn of 1.5 to 12 s (longer
-runs are dropped) if it begins where the corpus's text begins a sentence (the window's first word, or behind a
-mark that ends one) and ends where it ends one with a proof that the speaker stopped (`proof`, tagged in `end`:
-"floor", the next word is another voice's and the voice's own next word in the window starts 0.6 s or more behind
-it, so a listener's うん between two sentences proves nothing; else `end_proof`'s "quiet"; "manifest" is not used,
-its check failing); a turn that a diarizer turn of another voice overlaps is dropped (`jchat.alone`); its text is the
+runs are dropped) if it begins where the corpus's text begins a sentence of its voice (behind a mark that ends one,
+and the voice's own last word before it in the window ends one too, so a listener's はい。 inside the voice's
+sentence begins nothing; at the window's first word, or for a voice with no word before it in the window, only if
+the window begins a sentence: the stored window of its dialogue before it, or the dialogue's start, lies less than
+5 s before it, so no window was dropped between, and its text ends with a mark) and ends where it ends one with a
+proof that the speaker stopped (`proof`, tagged in `end`: "floor", the next word is another voice's and no word of
+the voice's own or of no one voice in the window starts within 0.6 s behind it, so a listener's うん between two
+sentences proves nothing; else `end_proof`'s "quiet"; "manifest" is not used, its check failing); a turn that a diarizer turn of another voice overlaps is dropped (`jchat.alone`); its text is the
 corpus's with its punctuation (`excerpt`). One voice of a dialogue is drawn (`taken`: two turns at least, its
 first six; in half of the dialogues a voice with an acknowledgement of its own first) and heard again on the GPU
 (`floor_job`) in batches until a show has 300 turns that Qwen3-ASR heard; a voice left with fewer than two heard
 turns is dropped (`FLOOR_SIZES`: such a run makes dialogues of 2 to 6 exchanges, `real --fewest 2`; every other
-source 3 to 6). An acknowledgement (`acknowledgements`: a user item of `configs/backchannels.json` that opens its
+source 3 to 6). A part is heard once: `floor` refuses a part named twice, and `--after <run,...>` leaves out the
+parts of the clips of earlier finished runs; a part that might not end before the deadline is not begun (counted),
+so a run always writes its results.
+An acknowledgement (`acknowledgements`: a user item of `configs/backchannels.json` that opens its
 voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s behind, 1.2 s at most, heard as its item)
 of a voice kept goes to the run's `backchannels.json` as that voice's own (decision 0129); with `--split dev` every
 one of the dev parts goes to `backchannels/e5-jchat-dev/` on the data volume (no stored set: it has no

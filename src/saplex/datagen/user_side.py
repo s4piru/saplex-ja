@@ -533,24 +533,26 @@ def speakers_of(words, turns, offset) -> list:
 def proof(words, at, text, loud, voices) -> str | None:
     """How the word `at` of a window (`words`, `text`, `loud` and `voices` as for `floor_turns`) is proven to end a
     turn: "floor", `text` ends a sentence with it (`marks`), the next word is another voice's and no later word of
-    its own voice in the window starts within END_S of it (its next sentence that soon is the same turn, whatever a
-    listener says between); else the shared proof of M7-C1 (`end_proof` without the manifest: "quiet"; decision
-    0131). None: a sentence alone is no end."""
+    its own voice or of no one voice (None: perhaps its own) in the window starts within END_S of it (its next
+    sentence that soon is the same turn, whatever a listener says between); else the shared proof of M7-C1
+    (`end_proof` without the manifest: "quiet"; decision 0131). None: a sentence alone is no end."""
     if at + 1 < len(words) and voices[at + 1] not in (None, voices[at]) and marks(words, text)[at][0]:
         later = range(at + 1, len(words))
-        if not any(voices[k] == voices[at] and words[k][1] - words[at][2] < END_S for k in later):
+        if not any(voices[k] in (None, voices[at]) and words[k][1] - words[at][2] < END_S for k in later):
             return "floor"
     return end_proof(words, at, text, loud)
 
 
-def floor_turns(words, loud, voices, text, lengths) -> list[tuple[int, int, str]]:
+def floor_turns(words, loud, voices, text, lengths, opened=True) -> list[tuple[int, int, str]]:
     """Turns of one voice in a window of a recorded dialogue: `words` the aligner's words of its text `text` (the
-    corpus's, with its punctuation), `voices` the voice of each (`speakers_of`), `loud` its levels (`loudness`). A
-    run of words of one voice goes on through fillers, pauses up to PAUSE_S[1] and the voice's next sentence; it
-    breaks where the voice changes or is None, at a longer silence, and at one of BREAK or more that is not quiet
-    (`hushed`). It is a turn if it begins where `text` begins a sentence (the window's first word, or a word behind
-    a mark that ends one: `marks`) and ends at a word that `proof` proves; its speech lasts `lengths` (s). The first
-    and the last word of each and the proof."""
+    corpus's, with its punctuation), `voices` the voice of each (`speakers_of`), `loud` its levels (`loudness`), and
+    `opened` whether the window begins a sentence of the corpus (the text before it ends one). A run of words of
+    one voice goes on through fillers, pauses up to PAUSE_S[1] and the voice's next sentence; it breaks where the
+    voice changes or is None, at a longer silence, and at one of BREAK or more that is not quiet (`hushed`). It is a
+    turn if it begins a sentence of its voice: behind a mark that ends one (`marks`; at the window's first word,
+    `opened`), and the voice's own last word before it in the window ends one too (`opened` if it has none there: a
+    listener's はい。 inside its sentence begins nothing), and ends at a word that `proof` proves; its speech lasts
+    `lengths` (s). The first and the last word of each and the proof."""
     stops = [stop for stop, _ in marks(words, text)]
     made, first = [], 0
     for at, voice in enumerate(voices):
@@ -562,7 +564,8 @@ def floor_turns(words, loud, voices, text, lengths) -> list[tuple[int, int, str]
             gap = words[at + 1][1] - words[at][2]
             if gap <= PAUSE_S[1] and (gap < BREAK or hushed(loud, words[at][2], words[at + 1][1])):
                 continue
-        opens = first == 0 or stops[first - 1]
+        own = [k for k in range(first) if voices[k] == voice]
+        opens = (stops[first - 1] if first else opened) and (stops[own[-1]] if own else opened)
         if end and opens and lengths[0] <= words[at][2] - words[first][1] <= lengths[1]:
             made.append((first, at, end))
         first = at + 1
