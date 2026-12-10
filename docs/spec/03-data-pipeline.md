@@ -315,10 +315,14 @@ speech, and the room tone of the stage `tone` on the user's channel. It returns 
 library; decision 0033). The barge-in of 4a and the backchannels of 4b (`bank`: their clips) have the next two
 sections.
 
-The silences of a reply (M7-C8, the owner: none above 1.04 s): `saplex.cloud.records.turns` cuts every silence
-between two words of the aligner in an agent's clip that is longer than `agent_gap_f` frames of the table (13,
-1.04 s; 0: none) to that, in its middle, and moves the later words with it (`records.tighten`), before the tokens
-are timed; `real` does the same. A user's clip is never touched.
+The silences of a reply (M7-C8, the owner: none above 1.04 s): `saplex.cloud.records.turns` cuts, in its middle,
+the silence between two words of the aligner in an agent's clip that is longer than `agent_gap_f` frames of the
+table (13, 1.04 s; 0: none) to that, and the silence before a group whose gap G in the reply's stream (spec 02, "One
+turn": the silence plus the speech of the group before it behind its last token) is above it by the frames over
+(`records.overlong`, never more than the silence), moves the later words with it (`records.tighten`) and times the
+tokens again until no such cut is left; `real` does the same. So no gap above pause_12 is left where the clip has a
+silence to cut. Only a composition with `draw` above 0 is cut, and its records name it in `gen.agent_gap_f`
+(`records.agent_gap`): a first composition stays as it was built. A user's clip is never touched.
 
 The place of a thinking pause (M7-C1; the pause had never been built before, as no builder set `cut`):
 `saplex.cloud.records.turns` gives a user's turn as `cut` the silence behind the word of the aligner that is a
@@ -513,7 +517,10 @@ every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<r
 `<run id>-4a` (with `--again` the only set), with the voices' own backchannels ("Backchannels"); `--draw` as for
 `records` ("Sets of M1"). The `records.json` of a set has `said` (`said.json` of its reply run: the run of the clips and
 the first clip) and `kinds` (by record, the kind of each user turn: `saplex.datagen.user_side.kind`, the first of
-trailing, correction, request, question, chit-chat that fits). A user's turn that ends on a word that
+trailing, correction (begins with いや、, いえ、, いいえ or 違, or says 、違, 違います, じゃなくて or ではなく; not the
+filler いやー), request (says ください, a te- or de-form with ほしい, くれ or もらえ, お願い, ませんか or ましょう, not followed
+by た or て: 手伝ってくれた is no request), question, chit-chat that fits); with `--draw` above 0 the speed rates and
+the chain of the user's channel draw afresh too. A user's turn that ends on a word that
 continues the sentence (`saplex.datagen.user_side.trailing`: its last spoken morpheme is one of the particles
 `JOINS` and a particle or an auxiliary to UniDic, and no ？ or ！ follows it) has the response delay of a trailing
 turn, the others that of a clear one (the owner, 2026-12-10). Every record is `train`, has the
