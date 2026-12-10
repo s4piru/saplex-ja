@@ -246,6 +246,17 @@ def test_pauses_change_neither_the_chain_nor_a_channel_whose_chain_has_no_step_s
     assert 3 <= silenced <= 20
 
 
+def test_a_record_with_a_pause_that_sounds_has_no_step_silence_and_its_other_steps_stay():
+    wave, turn, table, left = bursts(), [(round(0.5 * RATE), round(1.6 * RATE))], CFG["processed"] | {"opus": 0.0}, 0
+    for seed in range(40):
+        drawn = augment.process(wave, turn, seed, table, seed % 2 == 1)[1]  # the chain of a record without pauses
+        out, chain = augment.process(wave, turn, seed, table, seed % 2 == 1, None)  # `quiet_pauses`: one sounds
+        assert chain == [step for step in drawn if step["step"] != "silence"]
+        assert np.array_equal(out, augment.apply(wave, chain, turn, seed, seed % 2 == 1))
+        left += len(drawn) - len(chain)
+    assert 3 <= left <= 20
+
+
 def test_a_tone_lies_at_its_level_under_the_whole_channel():
     wave, spans = bursts(), [(round(s * RATE), round((s + 0.2) * RATE)) for s in BURSTS]
     out = augment.apply(wave, [{"step": "silence"}, {"step": "tone", "dbfs": -60.0}], spans, 3)

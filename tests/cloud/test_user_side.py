@@ -357,7 +357,7 @@ def test_each_turn_of_a_recorded_dialogue_holds_the_pause_of_its_own_clip_at_its
         assert abs(last - first - (end - start) / rate / 0.08) <= 1
 
 
-def test_a_quiet_recorded_pause_is_silenced_like_the_outside_of_its_turn_and_a_loud_one_is_not():
+def test_a_quiet_recorded_pause_is_silenced_like_the_outside_of_its_turn_and_a_loud_one_leaves_the_record_whole():
     scripts, clips, found, words, spans = exchanges(2, "jchat", "jc-000001")
     for number in ("0000", "0001"):
         clips[number] |= {"speech": [0.15, 3.65], "pause": [1.0, 3.0]}
@@ -379,6 +379,8 @@ def test_a_quiet_recorded_pause_is_silenced_like_the_outside_of_its_turn_and_a_l
         ((first, last),) = turn["pause"]
         inside = one["audio"][(first + 1) * SAMPLES + margin : last * SAMPLES - margin]  # first: the word's end
         assert not inside.any() if quiet else inside.all()
+        steps = [step["step"] for step in json.loads(one["meta"].gen["user_side"])]
+        assert ("silence" in steps) == quiet  # no zeros behind the turn's end either, which would mark it
         assert one["audio"][turn["start_f"] * SAMPLES : (first + 1) * SAMPLES].all()  # the speech on either side
         assert one["audio"][last * SAMPLES : (turn["end_f"] + 1) * SAMPLES].all()
 
@@ -522,7 +524,7 @@ def paused(tmp_path) -> list[dict]:
 
 
 @pytest.mark.parametrize("silence", [1.0, 0.0])
-def test_processed_silences_a_quiet_pause_of_a_turn_and_leaves_a_loud_one_and_a_chain_without_the_step(
+def test_processed_silences_a_quiet_pause_of_a_turn_and_leaves_out_the_step_in_a_record_with_a_loud_one(
     tmp_path, silence
 ):
     records, margin, ramp = paused(tmp_path), round(augment.MARGIN * augment.RATE), round(augment.RAMP * augment.RATE)
@@ -530,8 +532,11 @@ def test_processed_silences_a_quiet_pause_of_a_turn_and_leaves_a_loud_one_and_a_
     args = ("M1-08/run", 0, table, lambda audio: audio, lambda user, agent: (user, agent), codes)
     for (new, _), old, quiet in zip(user_side.processed(records, *args), records, (True, False), strict=True):
         seed, events = user_side.number_of(0, "M1-08/run", old["meta"].id), old["meta"].events
-        before, chain = augment.process(old["audio"][0], user_side.spans(events), seed, table)  # the turns whole
-        assert json.loads(new["meta"].gen["user_side"]) == chain == augment.draw(seed, table)
+        drawn = augment.draw(seed, table)
+        assert ("silence" in [step["step"] for step in drawn]) == bool(silence)
+        chain = drawn if quiet else [step for step in drawn if step["step"] != "silence"]  # no zeros behind its end
+        before = augment.apply(old["audio"][0], chain, user_side.spans(events), seed)  # the turns whole
+        assert json.loads(new["meta"].gen["user_side"]) == chain
         assert new["meta"].events == events and new["label"] == old["label"]
         ((first, last),) = [event for event in events if event["type"] == "user_turn"][1]["pause"]
         start, stop, user = (first + 1) * SAMPLES + margin, last * SAMPLES - margin, new["audio"][0]  # silenced
@@ -551,5 +556,7 @@ def test_processed_judges_a_pause_on_the_users_channel_before_its_chain(tmp_path
     args = ("M1-08/run", 0, table, lambda audio: audio, lambda user, agent: (user, agent), codes)
     ((new, _),) = user_side.processed([one], *args)
     seed = user_side.number_of(0, "M1-08/run", one["meta"].id)
-    assert user_side.quiet_pauses(events, user) == []
-    assert np.array_equal(new["audio"][0], augment.process(user, user_side.spans(events), seed, table)[0])
+    assert user_side.quiet_pauses(events, user) is None
+    chain = [step for step in augment.draw(seed, table) if step["step"] != "silence"]  # the record's pause sounds
+    assert json.loads(new["meta"].gen["user_side"]) == chain
+    assert np.array_equal(new["audio"][0], augment.apply(user, chain, user_side.spans(events), seed))

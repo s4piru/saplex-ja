@@ -31,13 +31,15 @@ def test_quiet_pauses_are_the_pauses_of_a_users_turn_that_are_a_silence_against_
     for first, last, level in ((10, 20, 0.5), (30, 35, 0.5), (35, 42, 0.2), (42, 50, 0.5), (60, 70, 0.5)):
         wave[first * SAMPLES : last * SAMPLES] = level  # a turn with a quiet pause, 20 to 30, and a loud one
     events = [
-        {"type": "user_turn", "start_f": 10, "end_f": 49, "pause": [[20, 30], [35, 42]]},
+        {"type": "user_turn", "start_f": 10, "end_f": 49, "pause": [[20, 30], [44, 47]]},  # 44: no whole step inside
         {"type": "agent_turn", "se_f": 52, "ss_f": 58},
         {"type": "user_aizuchi", "start_f": 60, "end_f": 69},
         {"type": "user_turn", "start_f": 80, "end_f": 90},  # a turn without the key `pause`
     ]
     assert user_side.quiet_pauses(events, wave) == [(21 * SAMPLES, 30 * SAMPLES)]  # behind the frame of the word end
     assert user_side.spans(events)[0] == (10 * SAMPLES, 50 * SAMPLES)  # the turn's span stays whole
+    events[0]["pause"].append([35, 42])
+    assert user_side.quiet_pauses(events, wave) is None  # a loud pause: the record has no step `silence`
 
 
 def test_a_quiet_pause_is_silenced_as_if_the_turn_ended_at_the_word_before_it_and_began_again_behind_it():
@@ -71,11 +73,14 @@ def test_a_pause_is_quiet_only_if_the_loudest_step_of_what_would_be_silenced_is_
         wave[at(first) : at(first + 10)] = 0.5  # words around three pauses of ten frames
     wave[at(25) : at(25) + round(0.06 * rate)] = 0.5  # in the first a burst of 60 ms at the speech's level
     wave[at(40) : at(41) + edge - ramp] = wave[at(50) - edge + ramp : at(50)] = 0.5  # in the second its margins only
-    events = [{"type": "user_turn", "start_f": 10, "end_f": 79, "pause": [[20, 30], [40, 50], [60, 70]]}]
+    turn, pauses = {"type": "user_turn", "start_f": 10, "end_f": 79}, [[20, 30], [40, 50], [60, 70]]
     loud = user_side.loudness(wave[at(10) :], rate)  # of the turn
     assert user_side.hushed(loud, (at(20) - at(10)) / rate, (at(30) - at(10)) / rate)  # the burst's pause by median
-    found = user_side.quiet_pauses(events, wave)
-    assert found == [(at(41), at(50)), (at(61), at(70))]  # but not by its loudest step
+    judged = [user_side.quiet_pauses([turn | {"pause": [pause]}], wave) for pause in pauses]
+    assert judged == [None, [(at(41), at(50))], [(at(61), at(70))]]  # but not by its loudest step
+    events = [turn | {"pause": pauses}]
+    assert user_side.quiet_pauses(events, wave) is None  # nor is the record with it
+    found = judged[1] + judged[2]
     out = augment.silenced(wave, user_side.spans(events), found)
     assert np.array_equal(out[at(20) : at(30)], wave[at(20) : at(30)])  # the burst stays, its pause whole
     for first, last in ((40, 50), (60, 70)):  # silenced inside the margins, and what the margins hold stays

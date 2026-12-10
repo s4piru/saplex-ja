@@ -243,6 +243,8 @@ def apply(wave, chain, spans, seed, echoed=False, pauses=()) -> np.ndarray:
 def process(wave, spans, seed, cfg, echoed=False, pauses=()) -> tuple[np.ndarray, list[dict]]:
     """`wave` after the chain that `draw` gives for `seed` and `cfg`, and that chain. A channel that holds the
     agent's echo (`echoed`, `echo`) has no step `voice`, which would move the echo off the agent's voice, and its
-    level is that of the user's own speech (`apply`), not of the echo too. `pauses` as for `apply`."""
-    chain = [step for step in draw(seed, cfg) if not (echoed and step["step"] == "voice")]
-    return apply(wave, chain, spans, seed, echoed, pauses), chain
+    level is that of the user's own speech (`apply`), not of the echo too. `pauses` as for `apply`; None (a pause
+    of the record sounds, `user_side.quiet_pauses`) leaves the step `silence` out, which would mark a turn's end."""
+    out = {name for name, left in (("voice", echoed), ("silence", pauses is None)) if left}
+    chain = [step for step in draw(seed, cfg) if step["step"] not in out]
+    return apply(wave, chain, spans, seed, echoed, pauses or ()), chain

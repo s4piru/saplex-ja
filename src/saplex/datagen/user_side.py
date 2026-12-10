@@ -25,23 +25,28 @@ def spans(events) -> list[tuple[int, int]]:
     return [(e["start_f"] * SAMPLES, (e["end_f"] + 1) * SAMPLES) for e in events if e["type"] in SOUNDS]
 
 
-def quiet_pauses(events, wave) -> list[tuple[int, int]]:
+def quiet_pauses(events, wave) -> list[tuple[int, int]] | None:
     """The samples (first, behind the last) of the pauses of the user's turns in a record with the events `events`
     that are a silence in its user channel `wave`, which the step `silence` silences too
-    (`saplex.datagen.augment.silenced`). The samples begin behind the frame `first` of a pause, in which the speech
-    before it ends, as `spans` ends a turn behind its frame `end_f`: zeros begin as long after the speech before a
-    pause as behind a turn's end. A pause is a silence if the loudest step (`loudness`) of what `silenced` would
-    silence of it, the pause less MARGIN s inside either edge, is a tenth (20 dB) of the loud steps (90th
-    percentile) of its turn or less: a pause with a sound there (a breath, a laugh, a word that begins before its
-    aligned start) is not among them. Its margins stay, so what they hold is not judged."""
+    (`saplex.datagen.augment.silenced`), or None if a pause is not: the record then has no step `silence`
+    (`augment.process`), as zeros behind its turns' ends and none in that pause would tell an end from a pause.
+    The samples begin behind the frame `first` of a pause, in which the speech before it ends, as `spans` ends a
+    turn behind its frame `end_f`: zeros begin as long after the speech before a pause as behind a turn's end. A
+    pause is a silence if the loudest step (`loudness`) of what `silenced` would silence of it, the pause less
+    MARGIN s inside either edge, is a tenth (20 dB) of the loud steps (90th percentile) of its turn or less: a pause
+    with a sound there (a breath, a laugh, a word that begins before its aligned start) is not. Its margins stay,
+    so what they hold is not judged; a pause with no whole step between them is not listed and stays whole."""
     found, edge = [], round(MARGIN * RATE)
     for turn in (event for event in events if event["type"] == "user_turn"):
         start = turn["start_f"] * SAMPLES
         loud = loudness(wave[start : (turn["end_f"] + 1) * SAMPLES], RATE)
         for first, last in turn.get("pause", []):
             inner = loudness(wave[(first + 1) * SAMPLES + edge : last * SAMPLES - edge], RATE)
-            if len(inner) and inner.max() <= np.percentile(loud, 90) / 10:
-                found.append(((first + 1) * SAMPLES, last * SAMPLES))
+            if not len(inner):
+                continue
+            if inner.max() > np.percentile(loud, 90) / 10:
+                return None
+            found.append(((first + 1) * SAMPLES, last * SAMPLES))
     return found
 
 
