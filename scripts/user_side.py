@@ -954,7 +954,7 @@ def floor_cut_job(split: str, name: str, items: list, keep: bool = True, manifes
     for k, (text, said, (first, last), cut, second) in enumerate(zip(texts, stored, spans, cuts, starts, strict=True)):
         if cut not in eligible or not said:
             continue
-        said, (turns, spoken) = [tuple(one) for one in said], diarized[cut]
+        said, (turns, spoken) = [tuple(one) for one in said], diarized.get(cut, ([], []))
         following = starts[k + 1] if k + 1 < len(cuts) and cuts[k + 1] == cut else None
         place = (second, second + (last - first) / jchat.RATE, following) if manifest else None
         wave = audio[first * 3 // 2 : last * 3 // 2]  # 16 to 24 kHz
