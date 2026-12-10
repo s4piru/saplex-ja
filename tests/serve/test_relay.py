@@ -702,6 +702,34 @@ async def test_a_mic_that_stays_quiet_for_20_s_ends_the_session():
     assert desk.ended == [("lease-1", "silence", pytest.approx(20.46))]
 
 
+class Answering(Spy):
+    """The fake engine, which also speaks on the given steps whatever it hears: an answer that the user listens to."""
+
+    def __init__(self, steps):
+        super().__init__()
+        self.answers = steps
+
+    def step(self, pcm):
+        out = super().step(pcm)
+        if len(self.heard) - 1 in self.answers:
+            out.pcm[:] = 0.5
+        return out
+
+
+@fake_clock
+async def test_a_user_who_listens_to_the_agent_is_not_silent_the_20_s_count_from_the_last_speech_of_either_side():
+    engine, desk = Answering(range(75, 263)), Desk()  # the agent speaks from 6.06 on, its last frame at 21.02
+    browser = Browser(relay(engine, desk))
+    browser.hello()
+    await browser.speak(mic(*[True] * 6))  # the last packet with speech arrives at 0.46
+    await browser.speak(mic(*[False] * 520))  # 41.6 s
+    events = await browser.closed()
+
+    assert engine.times[75] == pytest.approx(6.06) and engine.times[262] == pytest.approx(21.02)
+    assert told(events)[-1] == {"type": "closed", "reason": "silence"}
+    assert desk.ended == [("lease-1", "silence", pytest.approx(41.02))]
+
+
 @fake_clock
 async def test_a_ticket_opens_one_session_only():
     engine, desk = Spy(), Desk()

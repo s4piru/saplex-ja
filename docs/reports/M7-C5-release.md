@@ -5,7 +5,7 @@ Tested locally only; nothing deployed, no GPU. Load test, levels 2 and 3 and dev
 | Change | What |
 |---|---|
 | Region | both servers in `us-west` (Oregon; decision 0120, the owner's of 2026-12-09): `SAPLEX_GATEWAY_REGION` defaults to it and `SAPLEX_WORKER_REGION` to that of the gateway. Modal 1.7.0 also routes a server through a region named apart (`routing_region`, `us-east` unless told): both servers are now routed through the pinned narrow region. Two pinned regions of which neither contains the other raise `ValueError` before anything deploys |
-| Session | 60 s from its ticket (was 180), a hard stop: the gateway ends it with `deadline` whatever the page or the worker does; the worker ends a connection at 70 s, and the gateway stays 180 s after its last request. 20 s without speech end it with `silence` (was 45) |
+| Session | 60 s from its ticket (was 180), a hard stop: the gateway ends it with `deadline` whatever the page or the worker does; the worker ends a connection at 70 s, and the gateway stays 180 s after its last request. 20 s without speech of either side end it with `silence` (was 45 s without user speech; decision 0121) |
 | Scripts | the two limits are settings (`SAPLEX_SESSION_S`, `SAPLEX_SILENCE_S`). `check_live.py` and `measure_live.py` hold conversations of 176 s: they set 180 and 45 themselves, so levels 2 and 3 are measured as in M6-08. `smoke_deploy.py visit` speaks 50 s by default (was 160), and a session of the load test has 50 s (was 60: the cap ends it 60 s after its ticket). `check_stack.py` (40 s of a tone) fits as it is |
 | From #240 | `SAPLEX_APP` names the app (the load test runs in one of its own); `STALE_S` 1.0 -> 1.5 s (decision 0113) |
 
@@ -29,7 +29,7 @@ days. No session is billed above its reservation. Pinned by `test_the_release_re
 
 Waits for the owner:
 - **Idle time:** the 180 s after a session (56 cents on the H200) cost three times the session (19 cents). Unchanged.
-- **Page:** three texts moved to the new numbers: 「…最長 1 分間会話できます。」, 「1 回の会話は最長 1 分です。20 秒間あなたの声が聞こえないと、会話は自動的に終了します。」, 「20 秒間声が聞こえなかったため、会話を終了しました。」. The time left was on the page already (「残り時間」 as `0:59`, counted from the `deadline` of `ready`; the server ends the session): it is now twice as large, and no text is new. 「まもなく終了します。」 still comes at 20 s left.
+- **Page:** three texts moved to the new numbers: 「…最長 1 分間会話できます。」, 「1 回の会話は最長 1 分です。20 秒間あなたも AI も話さないと、会話は自動的に終了します。」, 「20 秒間あなたも AI も話さなかったため、会話を終了しました。」. The time left was on the page already (「残り時間」 as `0:59`, counted from the `deadline` of `ready`; the server ends the session): it is now twice as large, and no text is new. 「まもなく終了します。」 still comes at 20 s left.
 - **Store:** decision 0062 put the gateway in `us-east` by the store, whose place is in the secret (not read). If it stays there, each transaction of the ledger (a poll, the ticket, the end) crosses the continent; no packet of audio does. `smoke_deploy.py visit` prints what a transaction adds to a poll. The provider's routing follows to `us-west`; whether routing there has a price of its own, the client does not say.
 
 Release: no `deploy7` in the repository; the command is step 3 of `M6-release.md` with `SAPLEX_HEAD` (`M7-D4-switch.md`),

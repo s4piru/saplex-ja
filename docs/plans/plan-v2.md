@@ -93,7 +93,7 @@ records into 4b (C1); how to split work into PRs.
 | Common Voice CER | ours 50.9%, native 15.9% | at least 5 points lower after 1,000 h | B |
 | Facts (fact test v2) | to be measured in A | C: not worse than M4-03; D: numbers, times and names >= 80% of native | A, C, D |
 | Mouth step p99 (frame 80 ms) | about 70-72 ms | < 64 ms alone; < 80 ms with the head running | A, D |
-| Load test (60 s x 20) | 18/20 | 20/20 | C |
+| Load test (20 sessions; 60 s each in M6-03, 50 s under the cap of 60 s, decision 0120) | 18/20 | 20/20 | C |
 
 ## 3. Stage A: preparation (in parallel; about $70-150)
 
