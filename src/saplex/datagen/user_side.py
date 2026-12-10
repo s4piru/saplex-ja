@@ -13,6 +13,7 @@ import numpy as np
 
 from saplex.datagen.timeline import SAMPLES
 from saplex.datagen.voices import DEV
+from saplex.text.cer import normalize
 
 HELD_VOICES = frozenset(f"u{number:03d}" for number in range(DEV, 1000))  # the dev and the sealed designed voices
 SOUNDS = ("user_turn", "user_aizuchi")  # the events in which the user is heard
@@ -364,3 +365,114 @@ def boundary(words, text) -> int | None:
     ]
     longest, at = max(found, default=(0.0, None))
     return at if longest <= PAUSE_S[1] else None
+
+
+# Dialogues of one voice out of J-CHAT (decision 0131): turns where the floor passes, acknowledgements of their own.
+SHOW_TURNS = 300  # turns that a build takes of one show of J-CHAT (`jchat.show`; a part has one), at the most
+OWNED = 0.5  # of the dialogues of the corpus, the share in which a voice with an acknowledgement of its own goes first
+QUIET = (0.2, 0.3)  # s of quiet before an acknowledgement and behind it, at the least
+NOD = 1.2  # s that an acknowledgement sounds, at the most
+
+
+def speakers_of(words, turns, offset) -> list:
+    """For each of `words` ((word, start, end) in s of a window that begins `offset` s into its dialogue): the voice
+    of the diarizer turn of `turns` ((start, end, voice) in s of the dialogue) that holds the word's middle; None
+    where no turn or turns of two voices hold it."""
+    found = []
+    for _, start, end in words:
+        middle = offset + (start + end) / 2
+        holding = {voice for first, last, voice in turns if first <= middle < last}
+        found.append(holding.pop() if len(holding) == 1 else None)
+    return found
+
+
+def floor_turns(words, loud, voices, text, lengths) -> list[tuple[int, int]]:
+    """Turns of one voice in a window of a recorded dialogue: `words` the aligner's words of its text `text` (the
+    corpus's, with its punctuation), `voices` the voice of each (`speakers_of`), `loud` its levels (`loudness`). A
+    run of words of one voice breaks where the voice changes or is None, at a silence longer than PAUSE_S[1], and at
+    a silence of BREAK or more behind an "elsewhere" word (`placed`) or that is not quiet (`hushed`): fillers,
+    particles and the pauses behind them stay inside. A run is a turn if another voice takes the floor behind it
+    (on any word: a turn may trail) or if `text` ends a sentence with its last word (`marks`), never on a word that
+    goes on at the window's end or before a long silence, and if its speech lasts `lengths` (s). The first and the
+    last word of each."""
+    places, stops = placed(words, text), [stop for stop, _ in marks(words, text)]
+    made, first = [], 0
+    for at, voice in enumerate(voices):
+        if voice is None:
+            first = at + 1
+            continue
+        passes = False
+        if at + 1 < len(words):
+            after, gap = voices[at + 1], words[at + 1][1] - words[at][2]
+            inside = gap < BREAK or places[at] != "elsewhere" and hushed(loud, words[at][2], words[at + 1][1])
+            if after == voice and gap <= PAUSE_S[1] and inside:
+                continue
+            passes = after not in (None, voice)
+        if (passes or stops[at]) and lengths[0] <= words[at][2] - words[first][1] <= lengths[1]:
+            made.append((first, at))
+        first = at + 1
+    return made
+
+
+def excerpt(words, text, first, last) -> str:
+    """What `text` says from the word `first` of `words` (the aligner's words of `text`, which leave out its
+    punctuation) to the word `last`, with the marks behind it; the words joined if `text` does not have them."""
+    ends, at = [], 0
+    for word, *_ in words[: last + 1]:
+        start = text.find(word, at)
+        if start < 0:
+            return "".join(word for word, *_ in words[first : last + 1])
+        at = start + len(word)
+        ends.append((start, at))
+    return text[ends[first][0] : ends[last][1]] + re.match(r"\W*", text[ends[last][1] :]).group()
+
+
+def taken(by_cut, seed, sizes, owned=frozenset(), room=SHOW_TURNS) -> list[tuple[str, str, list]]:
+    """The turns that a build takes of the dialogues of one show: `by_cut` maps a dialogue of the corpus to the
+    turns of each of its voices (`floor_turns`, in time order). The dialogues come in the order of
+    sha256(seed:dialogue) until `room` turns are taken; of each, one voice is drawn with the seed among those with
+    `sizes[0]` turns or more, and its first `sizes[1]` turns are taken. In OWNED of the dialogues (drawn) the voices
+    of `owned`, those with an acknowledgement of their own, go first: "real voices first" (decision 0129)."""
+    made = []
+    for cut in sorted(by_cut, key=lambda cut: hashlib.sha256(f"{seed}:{cut}".encode()).hexdigest()):
+        if room <= 0:
+            break
+        rng = random.Random(f"{seed}:{cut}")
+        enough = sorted(voice for voice, turns in by_cut[cut].items() if len(turns) >= sizes[0])
+        first = [voice for voice in enough if voice in owned] if rng.random() < OWNED else []
+        if enough:
+            voice = rng.choice(first or enough)
+            made.append((cut, voice, by_cut[cut][voice][: sizes[1]]))
+            room -= len(made[-1][2])
+    return made
+
+
+def acknowledgements(words, loud, voices, items) -> list[tuple[int, int, str]]:
+    """The acknowledgements in a window of a recorded dialogue (`words`, `loud` and `voices` as for `floor_turns`):
+    up to four words of one voice with less than BREAK between two of them (うん うん, そう です ね), whose kana is
+    that of one of `items` (the user's backchannels of the bank) and that open their voice's turn right behind a
+    word of another voice (so the dialogue has two speakers at least), with QUIET[0] s of quiet before them and
+    QUIET[1] behind them, up to the next word (`hushed`), and NOD s of sound at the most: the first and the last
+    word, and the item."""
+    from saplex.text.kana import to_kana
+
+    kana = {normalize(to_kana(item)): item for item in items}
+    said = [normalize(to_kana(word)) for word, _, _ in words]
+    found = []
+    for at in range(1, len(words) - 1):
+        if voices[at] is None or voices[at - 1] in (None, voices[at]):
+            continue
+        before = words[at][1] - words[at - 1][2]
+        if before < QUIET[0] or not hushed(loud, words[at - 1][2], words[at][1]):
+            continue
+        for last in range(min(at + 3, len(words) - 2), at - 1, -1):  # the longest first: うん うん is one item
+            item = kana.get("".join(said[at : last + 1]))
+            if item is None or set(voices[at : last + 1]) != {voices[at]}:
+                continue
+            inner = max((words[k + 1][1] - words[k][2] for k in range(at, last)), default=0.0)
+            behind = words[last + 1][1] - words[last][2]
+            quiet = behind >= QUIET[1] and hushed(loud, words[last][2], words[last + 1][1])
+            if inner < BREAK and quiet and words[last][2] - words[at][1] <= NOD:
+                found.append((at, last, item))
+                break
+    return found

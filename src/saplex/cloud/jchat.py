@@ -9,7 +9,7 @@ JSON for every dialogue: its words with their times, as the recognizer reazonspe
 turns of a diarizer) and of `recording.<n>.tar` (a mono FLAC of 22.05 kHz for every dialogue, named by its id).
 A job streams the archives it needs and keeps, on the private data volume, the windows it cuts from them: their
 Mimi codes, their words and their audio at 16 kHz. The speaker labels are never stored: `manifest` reads them
-in memory, to keep a turn cut out of a dialogue to one speaker.
+in memory, to tell the speakers of one dialogue apart (`saplex.datagen.user_side.talker`).
 """
 
 import bisect
