@@ -628,6 +628,12 @@ def test_the_echo_changes_the_user_channel_of_4a_and_4b_records_alone_and_no_lab
             "d-0", said, 0, ("a000", "cv-0"), CFG | echo, SPEC, step, lambda *pcm: b"", {}, ("4a",), None, real
         )
     assert set(json.loads(one["meta"].gen["echo"])) == {"delay_s", "room_s", "db"} and "echo" not in two["meta"].gen
+    # Of the reads of 4a and 4b about 0.20 have the echo, though real voices never do (the owner's figure).
+    mix = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "user_side.toml").read_text("utf-8"))["mix"]
+    shares, back = CFG["echo"]["share"], mix["late_backchannel"]
+    late = (1 - mix["late_real"]) * shares["stage4a"]  # 4a, and 4b's reads of 4a's compositions
+    assert late == pytest.approx(0.20, abs=0.01)
+    assert back * (1 - mix["real"]) * shares["stage4b"] + (1 - back) * late == pytest.approx(0.20, abs=0.01)
 
 
 def test_a_4a_build_makes_both_halves_of_a_pair_and_only_a_dialogue_without_a_planned_barge_in_draws(

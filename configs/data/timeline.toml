@@ -38,8 +38,9 @@ after_s = [0.1, 0.5]  # from the end of the clause to the SE; from a phrase boun
 user_prob = 0.30  # an answer of user_min_s or more has one of the user
 user_min_s = 3.0
 
-[echo]  # the agent's voice from a loudspeaker in the user's microphone (M7-C8): a share of the records of a stage
-share = {stage4a = 0.20, stage4b = 0.20}  # by room tone; none: no echo
+[echo]  # the agent's voice from a loudspeaker in the user's microphone (M7-C8): a share of the designed records
+# of a stage, by room tone (none: no echo); real voices never get it, so 4a and 4b read about 0.20 with it (decision 0134)
+share = {stage4a = 0.29, stage4b = 0.32}
 delay_s = [0.08, 0.40]  # behind the agent: the round trip and the buffer of a call
 room_s = [0.1, 0.4]  # the reverberation falls by 60 dB in this time
 db = [-35.0, -20.0]  # below the agent

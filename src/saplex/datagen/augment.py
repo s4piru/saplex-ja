@@ -101,10 +101,10 @@ def speech_dbfs(wave) -> float | None:
     return float(10 * np.log10(power[power > power.max() * 10 ** (-RANGE / 10)].mean()))
 
 
-def levelled(wave, dbfs) -> np.ndarray:
-    """`wave` with its speech at `dbfs` dBFS. A peak above full scale is clipped, as a microphone set too loud
-    clips it."""
-    level = speech_dbfs(wave)
+def levelled(wave, dbfs, spans=None) -> np.ndarray:
+    """`wave` with its speech at `dbfs` dBFS, measured on the samples of `spans` (first, behind the last) where
+    they are given. A peak above full scale is clipped, as a microphone set too loud clips it."""
+    level = speech_dbfs(np.concatenate([wave[start:end] for start, end in spans]) if spans else wave)
     if level is None:
         return wave
     return np.clip(wave * 10 ** ((dbfs - level) / 20), -1.0, 1.0)
@@ -207,17 +207,17 @@ def draw(seed, cfg) -> list[dict]:
     return chain
 
 
-def apply(wave, chain, spans, seed) -> np.ndarray:
+def apply(wave, chain, spans, seed, echoed=False) -> np.ndarray:
     """`wave` after the steps of `chain` (see `draw`), float32 of the same length and within full scale. `spans`
     are the samples of what the user says (see `silenced`); the room tone of a step `tone` is drawn with `seed`
-    and added at the level of the step."""
+    and added at the level of the step. A channel with the agent's echo (`echoed`) is levelled on `spans`."""
     rng, length = np.random.default_rng(seed), len(wave)
     for step in chain:
         name = step["step"]
         if name == "voice":
             wave = voice(wave, step["pitch"], step["tract"])
         elif name == "level":
-            wave = levelled(wave, step["dbfs"])
+            wave = levelled(wave, step["dbfs"], spans if echoed else None)
         elif name == "silence":
             wave = silenced(wave, spans)
         elif name == "tone":
@@ -235,7 +235,9 @@ def apply(wave, chain, spans, seed) -> np.ndarray:
     return np.clip(wave, -1.0, 1.0).astype(np.float32)
 
 
-def process(wave, spans, seed, cfg) -> tuple[np.ndarray, list[dict]]:
-    """`wave` after the chain that `draw` gives for `seed` and `cfg`, and that chain."""
-    chain = draw(seed, cfg)
-    return apply(wave, chain, spans, seed), chain
+def process(wave, spans, seed, cfg, echoed=False) -> tuple[np.ndarray, list[dict]]:
+    """`wave` after the chain that `draw` gives for `seed` and `cfg`, and that chain. A channel that holds the
+    agent's echo (`echoed`, `echo`) has no step `voice`, which would move the echo off the agent's voice, and its
+    level is that of the user's own speech (`apply`), not of the echo too."""
+    chain = [step for step in draw(seed, cfg) if not (echoed and step["step"] == "voice")]
+    return apply(wave, chain, spans, seed, echoed), chain

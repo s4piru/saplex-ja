@@ -227,3 +227,21 @@ def test_a_tone_lies_at_its_level_under_the_whole_channel():
 def test_apply_refuses_a_step_it_does_not_know():
     with pytest.raises(ValueError, match="no step 'reverb'"):
         augment.apply(bursts(), [{"step": "reverb"}], [], 0)
+
+
+def test_a_channel_with_the_agents_echo_keeps_the_echo_unshifted_and_is_levelled_on_the_users_speech():
+    noise = np.random.default_rng(0).standard_normal(9 * RATE).astype(np.float32)
+    channel = np.zeros(9 * RATE, np.float32)
+    channel[RATE : 2 * RATE] = 0.1 * noise[RATE : 2 * RATE]  # the user, 1 s at -20 dBFS
+    channel[3 * RATE :] = 0.01 * noise[3 * RATE :]  # the echo of a long answer, 6 s at -40 dBFS
+    spans = [(RATE, 2 * RATE)]
+    table = CFG["processed"] | {"voice": 1.0, "silence": 0.0, "tone": 0.0, "gate": 0.0, "band": 0.0, "opus": 0.0}
+    for seed in range(5):
+        wave, chain = augment.process(channel, spans, seed, table, True)
+        assert chain == [step for step in augment.draw(seed, table) if step["step"] != "voice"]
+        target = chain[0]["dbfs"]
+        assert augment.speech_dbfs(wave[RATE : 2 * RATE]) == pytest.approx(target, abs=0.3)
+        plain, drawn = augment.process(channel, spans, seed, table)  # a channel without the echo: as before
+        assert drawn == augment.draw(seed, table) and drawn[0]["step"] == "voice"
+    measured = augment.levelled(channel, -30.0)  # on the whole channel the echo counts as speech
+    assert augment.speech_dbfs(measured[RATE : 2 * RATE]) > -30.0 + 6.0
