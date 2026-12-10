@@ -117,3 +117,9 @@ def test_stages_name_the_mix_of_every_kind_and_count_what_each_stage_reads(tmp_p
     file.write_text(json.dumps({"stages": made}), encoding="utf-8")
     assert user_side.stage_data(f"{file}:4b") == made["4b"]["data"]
     assert user_side.stage_data("M2-04/a,jchat:podcast-00001") == "M2-04/a,jchat:podcast-00001"
+
+
+def test_the_records_left_out_of_training_are_the_dialogues_of_the_held_common_voice_speaker():
+    folder = "/data/user-side/records/20261210T005137Z-3b"
+    assert user_side.left_out(folder) == {f"d3b-{n:06d}" for n in range(73, 77)}
+    assert user_side.left_out("/data/user-side/records/20261210T005141Z-3b") == set()

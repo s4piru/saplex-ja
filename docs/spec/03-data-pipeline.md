@@ -451,6 +451,8 @@ label as `user_voice` and the row of its source as `rights_id`. The sets lie on 
 never on the volume of the runs; the talker's `prepare` refuses a set there (decision 0085).
 `clean` copies sets of `real` to `<set>-train` without the records that may speak a clip an M7-B4 build holds outside
 `train`: a single turn of such a clip, a dialogue of its speaker (`held_records`, `saplex.datagen.shards.without`).
+A trainer reads no record that `configs/data/left_out.json` names for its folder, each folder with the reason
+(`saplex.datagen.user_side.left_out`): records a build let through, such as a held clip fetched again (M7-C1).
 
 Builds are in parts that are written when done (`saplex.cloud.user_side.part`: the shard, read back, then its
 numbers; the leak check `saplex.datagen.heldout.check` sees every user voice first) and that a restart skips.
