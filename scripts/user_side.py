@@ -611,7 +611,7 @@ def natural_job(
         arguments = ["-i", str(part / "audio.flac"), "-f", "f32le", "-ar", str(rate), "-ac", "1"]
         audio = np.frombuffer(augment.ffmpeg(arguments, None), "<f4")
         found = [
-            (audio[first * 3 // 2 : last * 3 // 2].copy(), text, name, talkers[name], second)  # 16 to 24 kHz
+            (audio[first * 3 // 2 : last * 3 // 2].copy(), text, name, talkers[name][0], second)  # 16 to 24 kHz
             for where, text, (first, last), name, second in chosen_windows
             if where == part
         ]
@@ -621,7 +621,7 @@ def natural_job(
             loud, places = rules.loudness(wave, rate), rules.placed(said, text)
             for at, _, _ in rules.pauses(said, loud, low, high):
                 count("jchat", "pauses", places[at])
-            for first, _, last in rules.cut_turns(said, loud, low, high, text):
+            for first, _, last, _ in rules.cut_turns(said, loud, low, high, text):
                 start, end = said[first][1], said[last][2]
                 who = jchat.alone(diarized, second + start, second + end)
                 if who is None:  # another speaker in it, or none

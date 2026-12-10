@@ -283,7 +283,7 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and
     monkeypatch.setattr(jchat, "held", lambda show: None)
     monkeypatch.setattr(jchat, "talks", lambda one: ([text, text], ["podcast-00002/0", "podcast-00002/1"]))
     monkeypatch.setattr(jchat, "stored", lambda one: [(0, 80000), (80000, 160000)])  # 5 s each at 16 kHz
-    speakers = {"c1": [(10.0, 20.0, "A")], "c2": [(0.0, 1.4, "A"), (1.6, 2.0, "B"), (2.2, 5.0, "A")]}
+    speakers = {"c1": ([(10.0, 20.0, "A")], []), "c2": ([(0.0, 1.4, "A"), (1.6, 2.0, "B"), (2.2, 5.0, "A")], [])}
     monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings: speakers)
     monkeypatch.setattr(user_side.augment, "ffmpeg", lambda arguments, given: np.tile(window, 2).tobytes())
     monkeypatch.setenv("HF_TOKEN", "token")
