@@ -131,6 +131,12 @@ def test_the_distillation_is_zero_for_the_teachers_own_logits_and_gives_the_teac
     value.backward()
     assert student.grad.abs().sum() > 0 and teacher.grad is None
     assert thinker_loss.distill(student[:0], teacher[:0]).item() == 0  # no answer position: zero, not NaN
+    # With weights a position counts so many times: the ids that copy a detail of the question (stage 1b).
+    apart = [thinker_loss.distill(student[at : at + 1], teacher[at : at + 1]).item() for at in range(5)]
+    weights = torch.tensor([1.0, 2.5, 2.5, 1.0, 0.0])
+    heavy = thinker_loss.distill(student, teacher, weights=weights).item()
+    assert heavy == pytest.approx(apart[0] + 2.5 * apart[1] + 2.5 * apart[2] + apart[3], rel=1e-5)
+    assert thinker_loss.distill(student, teacher, weights=torch.ones(5)).item() == pytest.approx(value.item(), rel=1e-6)
 
 
 @pytest.mark.torch
@@ -165,3 +171,15 @@ def test_a_window_divides_by_its_whole_count_and_makes_no_update_without_a_targe
     mixed, _ = gradients([silent, thinker_data.batch([three], pad=END)])  # one micro-batch without a target
     assert mixed == pytest.approx(float(numerator(thinker_data.batch([three], pad=END))) / 2, rel=1e-5)
     assert all(torch.isfinite(parameter.grad).all() for parameter in named.values())
+    # A numerator in parts: each is back-propagated before the next is made, and the sum is the same update.
+    alive = []
+
+    def parts(batch):
+        for share in (0.25, 0.75):
+            alive.append(all(parameter.grad is None for parameter in named.values()))
+            yield share * numerator(batch)
+
+    tiny.zero_grad(set_to_none=True)
+    value = thinker_loss.window([thinker_data.batch([one, two, three], pad=END)], parts)
+    assert value == pytest.approx(whole, rel=1e-5) and alive == [True, False]
+    assert all(torch.allclose(wanted[name], named[name].grad, atol=1e-5) for name in named)

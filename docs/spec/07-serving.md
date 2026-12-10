@@ -55,6 +55,12 @@ and of an answer is one JSON object; the server does not read `Content-Type`.
 Every other answer is `{"reason": "..."}`: `403` for a refusal (table below), `400` with `request` for a POST whose
 body is not the object above, `404` with `unknown` for a session or a route that does not exist.
 
+- **Limits.** The answer to a POST from an allowed origin, a session or not, also carries
+  `"limits": {"session_s", "silence_s", "visitor_sessions"}`: the cap of a session and the silence that ends one, in
+  seconds, and the sessions of a visitor a day, as they are in force (`SAPLEX_SESSION_S`, `SAPLEX_SILENCE_S`,
+  `SAPLEX_VISITOR_SESSIONS`). The page writes its texts from them ("Web client"). No other answer and no message
+  of the relay names them.
+
 - **Request.** `key` is the request key: 1 to 64 ASCII characters that the browser draws at random (a UUID) when the
   visitor presses start. A POST that is sent again with the same key is answered with the same session and reserves
   nothing twice. `bot` is the token of the bot check; a token is good for one request, so a POST that is sent again
@@ -489,8 +495,8 @@ check, and not before the visitor presses start (see "Bot check" below).
 | `queued` | has a session that waits for the slot: it shows the position and asks admission every 2 s |
 | `starting` | has a session that holds the slot: the engine starts, then the page connects to the relay and says `hello`. Also while its POST has no answer yet (see "A POST without an answer") |
 | `conversation` | from `ready` on: it sends every mic packet as it is captured and plays the agent packets. It shows the engine and its revision, the time left (with a warning for the last 20 s), whether the agent speaks, the text of the agent and the strip of its tokens |
-| `ended` | a session or a wait is over; a text gives the reason: one of `closed`, or `cancelled`, `suspended` and `connection` of the page itself |
-| `closed` | admission has refused, or the bot check has given no token; a text gives the reason |
+| `ended` | a session or a wait is over; a text gives the reason: one of `closed`, or `cancelled`, `suspended` and `connection` of the page itself. With the owner's contact unless the reason is `end`, `cancelled`, `deadline` or `silence` |
+| `closed` | admission has refused, or the bot check has given no token; a text gives the reason, with the owner's contact |
 
 - **Audio.** One `AudioContext`, at 24 kHz where the browser gives one. At any other rate the worklets resample with
   a windowed sinc that keeps its state across calls and counts samples exactly: one minute in is one minute out. The
@@ -510,6 +516,26 @@ check, and not before the visitor presses start (see "Bot check" below).
 - **The text.** No explanation of the system: the owner's blog post gives it. Above the states, one line of usage
   (headphones) and the link to the post, whose address is `BLOG` of `app.js` and whose text is in `index.html`;
   while `BLOG` is empty the page shows no link.
+- **Limits in the text.** No text states a limit in fixed words. `app.js` holds `limits`, the three numbers of the
+  `limits` of admission with the defaults of the server (`tests/serve/test_admission.py` holds them equal), takes
+  those of the answer to its POST, and writes them where `data-fill` names one: the cap of a session in the
+  notice, as minutes if it is a whole number of them and else as seconds, the silence in the notice and in the
+  text of `silence`, the sessions of a visitor a day in the text of `quota`. The notice is read before any request
+  and so always says the numbers of `app.js`: a deployment for visitors that sets `SAPLEX_SESSION_S`,
+  `SAPLEX_SILENCE_S` or `SAPLEX_VISITOR_SESSIONS` changes `limits` of `app.js` with it, and
+  `scripts/smoke_deploy.py refused` fails while the limits of the answer are not those of `app.js`.
+- **The day's turn.** The texts of `budget` and `quota` say when the visitor may come again: the next 00:00 UTC,
+  at which the day of the ledger turns over, written by the browser in the time and the time zone of the visitor
+  (`Intl.DateTimeFormat` of `ja-JP`: month, day, hour, minute, short name of the zone). A month's cap that is
+  reached is refused with `budget` too, and the text then names a day too early.
+- **The owner's contact.** One line below the states asks a visitor who is turned away to write to the owner, with
+  a `mailto:` link: on `closed` for every reason, on `ended` for every reason but `end`, `cancelled`, `deadline`
+  and `silence` (a fault: of the engine, the connection, the audio, the protocol, and any reason added later), and
+  with the message of the microphone check for a browser in which the page does not work and for a check that
+  failed otherwise (a worklet that does not load, an audio device that does not open). Not on `available`
+  otherwise, not during a wait or a conversation, and not for a microphone that is refused or missing. No file of
+  the site holds the address: `app.js` has it in three parts (`CONTACT`), joins them when the line shows and takes
+  the address out of the page when it hides. No phone number is on the page.
 - **The head.** Where `HEAD` of `app.js` (next to `SERVER`) is true, the server offers the head ("The head's
   switch") and the page shows a check box for it before the start button, with its label alone; it is on or off at
   first as `HEAD_ON` says, a setting decided at M7-D5 (off until then). The start button disables it, and `hello`
@@ -561,7 +587,7 @@ check, and not before the visitor presses start (see "Bot check" below).
   The targets in the browser are those of E3 and E4 of spec 06, a median of at most 1.0 s for each, measured from
   the owner's device (the owner, 2026-12-08; `docs/reports/M1b-07-latency.md`).
 - **No sample gallery yet.** The gallery that Components and the admission sequence give the static site is not on
-  the page: no sample exists and no task builds one, so `closed` shows the reason and nothing else.
+  the page: no sample exists and no task builds one, so `closed` shows the reason and the owner's contact.
 
 ## Relay interface
 

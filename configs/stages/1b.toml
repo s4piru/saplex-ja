@@ -7,9 +7,15 @@ accumulate = 4
 adapter = 1e-4
 lora = 1e-4
 
-# A pack of the streaming ear (decision 0099): the ear and the LoRA, at most 3,000 updates.
+# A pack of the streaming ear (decision 0099) on the fresh questions (docs/reports/M7-B4-1b.md): the ear and the
+# LoRA; 2,000 updates are 1.2 passes over the 27,264 questions. A pack with its dev measure every 250 updates, and
+# the run stops after two without a gain on dev fact test v2. Every second micro-batch of the read-out is a stream
+# batch of at most `streams` seconds; an id of an answer that copies a detail of the question counts `details` times.
 [student]
-steps = 3000
+steps = 2000
+every = 250
+streams = 60
+details = 2.5
 
 [student.rates]
 adapter = 2e-5

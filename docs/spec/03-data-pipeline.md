@@ -563,7 +563,8 @@ The 1b of M4-03 learned its 8,952 questions by heart. Its data now is built by `
   (`fresh.marks`: the sentences of the real sets, read from the private volume; a build that finds none stops). A
   number inside a longer number is another number (十分 is not in 二十分), and the facts of the real sets, common words
   such as 日本, are not held. A drawn question that overlaps is drawn again. Voices are those of the training split (`heldout.check`); recorded turns
-  come from training speakers only (`saplex.cloud.user_side.speakers`).
+  come from training speakers only (`saplex.cloud.user_side.speakers`). Stage 1b runs the same checks on
+  the folders it trains on before its first update (spec 04, "Guards of stage 1b").
 - **Answers.** The frozen thinker's greedy answer (at most 48 tokens) to the text, as `teach` writes it, kept only if it
   repeats every detail (`fresh.covers`): a number or a time must stand as that number with its counter, in kanji or
   in digits (17箱 is not in 77箱 or 117箱, 3時 not in 13時 or 3時半; the bare numeral does not count; 4,200円 is
