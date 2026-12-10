@@ -375,9 +375,8 @@ def refused(url: str, origin: str, bot: str, reason: str) -> list:
     ok = [check(len(before) == 1, f"{len(before)} container(s) of {APP} run before the request (1: the gateway alone)")]
     headers = {"Origin": origin, "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.250"}
     status, answer = ask("POST", url + "/api/session", headers, {"key": secrets.token_urlsafe(16), "bot": bot})
-    ok.append(
-        check((status, answer) == (403, {"reason": reason}), f"POST /api/session is answered with {status} {answer}")
-    )
+    said = (answer or {}).get("reason")  # beside it, the answer names the limits for the page
+    ok.append(check((status, said) == (403, reason), f"POST /api/session is answered with {status} {answer}"))
     time.sleep(QUIET_S)
     started = len(containers() - before)
     ok.append(check(not started, f"{started} container(s) of {APP} started in the {QUIET_S} s after the refusal"))

@@ -2,7 +2,9 @@
 <!-- The page of the demo (docs/spec/07-serving.md, "Web client"). Every text that a visitor reads is in this file:
      app.js shows and hides the elements below and fills in the numbers, and holds no text of its own.
      One section per state of the page (data-state); one paragraph per reason (data-reason) and per outcome of
-     the microphone check (data-mic), of which the script shows the one that applies. -->
+     the microphone check (data-mic), of which the script shows the one that applies. A number that a text names
+     is written by the script where data-fill names it: a limit of the server, or the time at which its day turns
+     over. -->
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
@@ -88,7 +90,10 @@
           <li>音声も会話の内容も保存しません。記録するのは、応答の速さなどの数値だけです。</li>
           <li>AI の返答は、不正確なことや不適切なことがあります。</li>
           <li>緊急のときや、医療・法律・お金に関する判断には使わないでください。</li>
-          <li>1 回の会話は最長 1 分です。20 秒間あなたの声が聞こえないと、会話は自動的に終了します。</li>
+          <li>
+            1 回の会話は最長 <span data-fill="session"></span> <span id="minutes">分</span><span id="seconds" hidden>秒</span>です。<span data-fill="silence_s"></span>
+            秒間あなたの声が聞こえないと、会話は自動的に終了します。
+          </li>
           <li>
             ほかのタブやアプリに切り替えても、会話は続きます。終えるときは「会話を終了する」を押してください。
           </li>
@@ -181,7 +186,7 @@
         <p data-reason="end">会話を終了しました。ご利用ありがとうございました。</p>
         <p data-reason="cancelled">取り消しました。</p>
         <p data-reason="deadline">制限時間になったため、会話を終了しました。ご利用ありがとうございました。</p>
-        <p data-reason="silence">20 秒間声が聞こえなかったため、会話を終了しました。</p>
+        <p data-reason="silence"><span data-fill="silence_s"></span> 秒間声が聞こえなかったため、会話を終了しました。</p>
         <p data-reason="stale">
           マイクの音声がサーバーに届くのが遅れたため、会話を終了しました。通信が不安定か、パソコンの動作が重くなっている可能性があります。
         </p>
@@ -204,9 +209,14 @@
 
       <section data-state="closed" hidden>
         <h2 tabindex="-1">ただいまご利用いただけません</h2>
-        <p data-reason="budget">本日の公開は終了しました。また後日お試しください。</p>
+        <p data-reason="budget">
+          本日の利用枠がなくなりました。次は<span data-fill="reset"></span>（あなたの時間）から使えます。
+        </p>
         <p data-reason="closed">ただいま公開時間外です。また後日お試しください。</p>
-        <p data-reason="quota">本日ご利用いただける回数の上限に達しました。また後日お試しください。</p>
+        <p data-reason="quota">
+          本日ご利用いただける回数（<span data-fill="visitor_sessions"></span>
+          回）を使い切りました。次は<span data-fill="reset"></span>（あなたの時間）から使えます。
+        </p>
         <p data-reason="full">ただいま順番待ちがいっぱいです。しばらくしてから、もう一度お試しください。</p>
         <p data-reason="bot">
           自動的なアクセスでないことを確認できませんでした。ページを読み込み直してから、もう一度お試しください。
@@ -214,6 +224,10 @@
         <p data-reason="other">ただいま受け付けできません。しばらくしてから、もう一度お試しください。</p>
         <p><a href="">最初に戻る</a></p>
       </section>
+
+      <!-- The owner's contact, below a state that turns the visitor away: every reason of "closed", a browser that
+           the page does not work in, and a session that a fault ended. app.js writes the address when it shows. -->
+      <p id="contact" hidden>もっと試したい方は <a id="mail"></a> までメールでご連絡ください。</p>
 
       <!-- The widget of the bot check (Turnstile), below the state that shows, while it works out a token. -->
       <div id="bot" hidden></div>

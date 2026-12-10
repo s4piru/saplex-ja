@@ -109,7 +109,8 @@ class Stack:
         return self.worker.connect()
 
     async def request(self, method, path, body=None, *, origin=ORIGIN, address="203.0.113.7", headers=None):
-        """Send one HTTP request as the proxy of the provider passes it on, and return the status and the answer."""
+        """Send one HTTP request as the proxy of the provider passes it on, and return the status and the answer.
+        The limits that the answer to a POST names for the page are kept in `limits`."""
         sent = []
 
         async def receive():
@@ -123,7 +124,9 @@ class Stack:
         headers = headers + ([(b"origin", origin.encode())] if origin is not None else [])
         scope = {"type": "http", "method": method, "path": path, "headers": headers, "client": ("10.0.0.1", 4000)}
         await self.app(scope, receive, send)
-        return sent[0]["status"], json.loads(sent[1]["body"])
+        answer = json.loads(sent[1]["body"])
+        self.limits = answer.pop("limits", None)
+        return sent[0]["status"], answer
 
     def call(self, *args, **kwargs):
         return asyncio.run(self.request(*args, **kwargs))
@@ -386,6 +389,8 @@ def test_a_deployment_that_tests_the_caps_names_its_own_limits(monkeypatch, stor
         for key in range(3):
             status, session = await stack.post(f"key-{key}", address="198.51.100.1")
             found.append((status, session.get("reason")))
+            # The page is told the sessions of a visitor a day that are in force, for its text of `quota`.
+            assert stack.limits["visitor_sessions"] == int(limits.get("SAPLEX_VISITOR_SESSIONS", 2))
             if status == 202:
                 await stack.request("DELETE", "/api/session/" + session["id"])
         return found

@@ -600,7 +600,7 @@ def test_refused_asks_for_a_session_and_sees_that_the_refusal_starts_no_containe
 
     def ask(method, url, headers, body=None):
         asked.append((method, url, headers.get("Origin"), sorted(body or ())))
-        return (403, {"reason": "budget"}) if method == "POST" else (200, None)
+        return (403, {"reason": "budget", "limits": {"visitor_sessions": 2}}) if method == "POST" else (200, None)
 
     monkeypatch.setattr(smoke_deploy, "ask", ask)
     monkeypatch.setattr(smoke_deploy, "containers", lambda: listed.pop(0))
@@ -611,7 +611,7 @@ def test_refused_asks_for_a_session_and_sees_that_the_refusal_starts_no_containe
     assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "quota") == [False, False, False]
     assert lines(capsys)[-3:] == [
         "FAIL  2 container(s) of saplex-demo run before the request (1: the gateway alone)",
-        "FAIL  POST /api/session is answered with 403 {'reason': 'budget'}",
+        "FAIL  POST /api/session is answered with 403 {'reason': 'budget', 'limits': {'visitor_sessions': 2}}",
         "FAIL  1 container(s) of saplex-demo started in the 20 s after the refusal",
     ]
 
