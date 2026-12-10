@@ -255,3 +255,12 @@ def test_a_recorded_turn_trails_when_its_last_word_continues_the_sentence():
     # A greeting, an adverb, a hearsay ending, a question or a call ends clear, whatever kana it ends in.
     clear = ("こんにちは。", "こんばんは。", "きっと。", "そうなんだって。", "本当に？", "え、なんで？", "お名前は？")
     assert not any(user_side.trailing(text) for text in (*clear, "感想を教えて！"))
+
+
+def test_a_speaker_of_jchat_is_an_opaque_label_of_its_dialogue_and_its_diarizer_label():
+    one = user_side.talker("podcast-00002/c1", "SPEAKER_00")
+    assert one == user_side.talker("podcast-00002/c1", "SPEAKER_00") and one.startswith("jc-") and len(one) == 13
+    assert (
+        one != user_side.talker("podcast-00002/c1", "SPEAKER_01") != user_side.talker("podcast-00002/c2", "SPEAKER_01")
+    )
+    assert "podcast" not in one and "SPEAKER" not in one

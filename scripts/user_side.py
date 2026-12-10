@@ -81,6 +81,7 @@ def image(*packages, **env):
         .add_local_file(CONFIGS / "data" / "timeline.toml", "/root/timeline.toml")
         .add_local_file(CONFIGS / "data" / "user_side.toml", "/root/user_side.toml")
         .add_local_file(CONFIGS / "eval" / "heldout.json", "/configs/eval/heldout.json")  # the leak check
+        .add_local_file(CONFIGS / "data" / "left_out.json", "/configs/data/left_out.json")  # `builds.kept_out`
     )
 
 
@@ -538,8 +539,9 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
     """Turns with a pause of their own in recorded speech (the owner, 2026-12-10), by the aligner's word times:
     with `split` "train", from `windows` windows of `parts` training parts of J-CHAT (`rules.cut_turns`: pauses of
     PAUSE_S behind a filler or a particle, a turn that ends a sentence of the corpus's text before a silence; the
-    diarizer turns of the manifest, read again in memory, have one speaker over the whole turn, `jchat.alone`; each
-    turn is a voice of its own, for single turns only) and from the clips of the runs `clips` of `fetch` (one
+    diarizer turns of the manifest, read again in memory, have one speaker over the whole turn, `jchat.alone`; the
+    voice of a turn is that speaker of its dialogue, `rules.talker`, so that its turns make dialogues of one
+    speaker) and from the clips of the runs `clips` of `fetch` (one
     speaker each: every pause of PAUSE_S, none longer), as the clips of a run of `fetch` for `reply` and `real`:
     below `user-side/<run id>/`, `clips.json` with each turn's `pause` and its `place`. Leaves out a clip that a
     build of M7-B4 holds outside `train` (the same file of the same fetch, or the same sentence of the same source:
@@ -588,8 +590,8 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
         if any(jchat.held(show) != (None if split == "train" else "dev") for show in meta["shows"]):
             raise ValueError(f"the part {part.name} has a show of another split")
         listed += [
-            (part, text, f"jc-{talk.replace('/', '-')}", span, name, second)
-            for text, talk, span, name, second in zip(
+            (part, text, span, name, second)
+            for text, _, span, name, second in zip(
                 *jchat.talks(part), jchat.stored(part), meta["cuts"], meta["starts"], strict=True
             )
             if normalize(text)
@@ -601,23 +603,25 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
         arguments = ["-i", str(part / "audio.flac"), "-f", "f32le", "-ar", str(rate), "-ac", "1"]
         audio = np.frombuffer(augment.ffmpeg(arguments, None), "<f4")
         found = [
-            (audio[first * 3 // 2 : last * 3 // 2].copy(), text, voice, talkers[name], second)  # 16 to 24 kHz
-            for where, text, voice, (first, last), name, second in chosen_windows
+            (audio[first * 3 // 2 : last * 3 // 2].copy(), text, name, talkers[name], second)  # 16 to 24 kHz
+            for where, text, (first, last), name, second in chosen_windows
             if where == part
         ]
         del audio
         words, timed_windows = timed([one[0] for one in found], [one[1] for one in found]), timed_windows + len(found)
-        for (wave, text, voice, diarized, second), said in zip(found, words, strict=True):
+        for (wave, text, name, diarized, second), said in zip(found, words, strict=True):
             loud, places = rules.loudness(wave, rate), rules.placed(said, text)
             for at, _, _ in rules.pauses(said, loud, low, high):
                 count("jchat", "pauses", places[at])
             for first, _, last in rules.cut_turns(said, loud, low, high, text):
                 start, end = said[first][1], said[last][2]
-                if not jchat.alone(diarized, second + start, second + end):  # another speaker in it, or none
+                who = jchat.alone(diarized, second + start, second + end)
+                if who is None:  # another speaker in it, or none
                     count("jchat", "not one speaker")
                 elif builds.SECONDS[0] <= end - start <= builds.SECONDS[1]:
                     piece = wave[max(0, round((start - builds.EDGE) * rate)) : round((end + builds.EDGE) * rate)]
-                    cut.append(("jchat", voice, piece, "".join(word for word, _, _ in said[first : last + 1])))
+                    spoken = "".join(word for word, _, _ in said[first : last + 1])
+                    cut.append(("jchat", rules.talker(name, who), piece, spoken))
         del found
     print(f"{timed_windows} windows timed, {len(cut)} turns cut after {time.time() - began:.0f} s", flush=True)
 
@@ -710,7 +714,6 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
         for source, voice, wave, text, speech, pause, place in turns:
             first = max(0, round((speech[0] - builds.EDGE) * rate))
             file = f"clips/{len(listed):06d}.wav"
-            voice = f"jc-{run_id}-{len(listed):06d}" if source == "jchat" else voice  # a voice of its own
             replay.write_wav(
                 out / file, augment.levelled(wave[first : round((speech[1] + builds.EDGE) * rate)], builds.LEVEL)
             )
