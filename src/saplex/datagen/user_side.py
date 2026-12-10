@@ -131,7 +131,6 @@ def stage_data(data) -> str:
     return json.loads(Path(file).read_text(encoding="utf-8"))["stages"][stage]["data"]
 
 
-PLACE = 3  # quiet frames in a row inside a turn of the user: a place between two words, where a pause may be put
 NEAR = 8  # frames around the start that a record names for a sound in which its first loud frame is looked for
 
 
@@ -161,24 +160,6 @@ def silences(levels, turn) -> list[tuple[int, int]]:
     return runs
 
 
-def places(levels, events, label, fed, pad) -> list[int]:
-    """Where a pause may be put into the turns of the user in a record: for each `user_turn` without a pause of
-    its own, the middle of its longest silence (`silences`) of PLACE or more frames in and around which the agent
-    is fed and gives `pad`: the frame before which frames are put in, with a quiet frame of the turn on either
-    side."""
-    found = []
-    for turn in (event for event in events if event["type"] == "user_turn" and not event.get("pause")):
-        runs = [
-            (a, b)
-            for a, b in silences(levels, turn)
-            if b - a >= PLACE and {*label[a - 1 : b + 1], *fed[a - 1 : b + 1]} == {pad}
-        ]
-        if runs:
-            a, b = max(runs, key=lambda run: run[1] - run[0])
-            found.append((a + b) // 2)
-    return found
-
-
 def onsets(levels, events) -> list[tuple[str, int]]:
     """For every sound of the user in a record (`user_turn`, `user_aizuchi`; `barge_in` for a turn that starts at
     the `user_f` of a barge-in): its kind and the frames from the start that the record names to the first loud
@@ -201,7 +182,7 @@ def held(events, label, pad) -> list[tuple[int, bool]]:
     return [(b - a, set(label[a:b]) <= {pad}) for a, b in pauses]
 
 
-PAUSE_S = (0.4, 1.5)  # s of a pause inside a turn of the user that a training turn has (the owner, 2026-12-10)
+PAUSE_S = (0.6, 2.5)  # s of a pause inside a turn of the user that a training turn has: a thinking pause of spec 03
 BREAK = 0.3  # s of silence between two words at which a turn cut out of a recorded dialogue begins or ends
 LONGEST = 6.0  # s of speech before the pause of such a turn, and behind it, at the most
 STEP_S = 0.02  # s of a level of `loudness`

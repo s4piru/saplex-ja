@@ -287,7 +287,7 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Lead-in | 0.5 to 2 s of silence at the start |
 | Response delay | `se_offset` drawn per ending type: clear median 2 (0..6), trailing median 6 (3..12) frames. Starting values, tuned in M3; in the replays of M0-10 the released English model waits 8 to 11 frames, median 10, while the agent of the authors' own recordings of the same conversations is about 7 frames earlier (M0-11, decision 0023) |
 | Next user turn | 0.3 to 1.5 s after the agent's audio ends; 5% long gaps of 2 to 4 s |
-| Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form; synthesize the whole utterance once, then cut and insert silence |
+| Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form, in 20% of the user turns with such a place; synthesize the whole utterance once, then lengthen the silence there with the clip's own room (as built since M7-C1, below) |
 | Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.8 to 1.3 s of overlap (M4-01), after 0.3 to 0.8 s in the records of M7-A4 |
 | Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01) |
 | User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged (in the records of 4b) |
@@ -297,13 +297,23 @@ that is dropped after the filter (for its reading) does not count against the tw
 
 `saplex.datagen.timeline.compose(dialogue, rng, cfg, spec, tone, bank)` lays the turns of a dialogue (user and agent
 in turn) on the two channels and the frames: the lead-in, a thinking pause where a user utterance has a place
-for one, SE `se_offset` frames behind the frame in which the user's speech ends, the agent's clip where the
+for one (its `cut`), SE `se_offset` frames behind the frame in which the user's speech ends, the agent's clip where the
 stream of its turn says (the turn moves as a whole), the next user utterance behind the end of the agent's
 speech, and the room tone of the stage `tone` on the user's channel. It returns a `Timeline`: the two channels
 (`frames` x 1,920 samples), `label`, `fed`, `cls`, the events, the level of the room tone and `heard`, the
 `heard_tokens` of the record. `cfg` is the table of `configs/data/timeline.toml` (TOML, read with the standard
 library; decision 0033). The barge-in of 4a and the backchannels of 4b (`bank`: their clips) have the next two
 sections.
+
+The place of a thinking pause (M7-C1; the pause had never been built before, as no builder set `cut`):
+`saplex.cloud.records.turns` gives a user's turn as `cut` the silence behind the word of the aligner that is a
+filler or a continuing particle (`saplex.datagen.user_side.boundary`: never the last word, never behind a
+complete sentence; of those the one with the longest silence behind it, 0.12 s at least). A turn that speaks
+over a reply (4a) and a monologue (4b) have none. `compose` makes that silence as long as the pause drawn, in its
+middle, with the room of the clip (`timeline.room`: what the clip holds before and behind its speech, played
+forth and back; never digital silence), and the event `pause` of the turn has its frames. A recorded clip of the
+`real` pool has no aligned words and no such place; turns of J-CHAT bring pauses of their own
+(`scripts/user_side.py::natural`: 0.6 to 2.5 s behind a filler or a particle, by the aligner's word times).
 
 ## Barge-in on the data side
 
@@ -415,7 +425,7 @@ plain 0.25; starting values, settled in C1):
 |---|---|---|
 | plain | a synthetic record as the sets above make it | `scripts/tts_bakeoff.py::records` |
 | processed | a synthetic training record whose user channel went through a drawn chain and was encoded again; labels, agent codes, events and split are those of the record | `scripts/user_side.py::process` |
-| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT plugs in at `saplex.cloud.user_side.RIGHTS`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch`, `::reply`, `::real` |
+| real | the user is a recorded clip (Common Voice, ReazonSpeech; J-CHAT turns with a pause of their own, `jchat-ja`), the reply is the frozen thinker's answer to the sentence of the clip, spoken and timed as every reply | `scripts/user_side.py::fetch` (or `::natural`), `::reply`, `::real` |
 
 `saplex.datagen.augment` has the steps. Each keeps the length of the channel and the place of every sound (tests:
 within 12 ms), so the frames keep their labels. A chain has them in this order, each with the probability and

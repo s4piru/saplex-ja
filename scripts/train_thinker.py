@@ -65,10 +65,7 @@ the streaming ear needs), whose answers `hold` times a KL holds to the pack of 1
 conversations of M7-A9 at the share `basis` of what is drawn. Such a run puts the longest micro-batch of every
 kind through the backward pass first (`fits`), checks that a model loaded from the pack of `--anchor` is that pack
 (`strayed`), keeps its arguments (`call.json`: taken up with others, it stops) and counts in `result.json` the
-updates of each kind with their seconds (`drawn`). `--unheld` leaves out the updates of stage 1b and the KL (the
-diagnosis of M7-C1: a stage without the pull to 1b), and `--pauses <run>:<share>` puts a pause of 0.4 to 1.5 s,
-which the agent holds through, into that share of the user's turns with a place between two words (the run of
-`scripts/user_side.py::places`; stages 3b, 4a, 4b). `--fraction` runs that part of the updates of a stage, with the
+updates of each kind with their seconds (`drawn`). `--fraction` runs that part of the updates of a stage, with the
 checkpoints as much closer (and a pack `model-<step>.pt` at each); the warm-up and the cosine are shares of the run.
 
 The stage `head` trains the head LoRA (plan v2, stage D; spec 04, "The head LoRA") on the records of `--data`,
@@ -163,7 +160,6 @@ STREAMS = {"tone-20": (20, False), "tone-120": (120, False), "talk-20": (20, Tru
 SAME = "Do these two replies to one question say the same thing? Answer yes or no.\nFirst: {}\nSecond: {}"
 CORES, GIB = 8, 96  # the 59 GiB of the thinker's weights pass through the memory of the host
 DIALOGUES = ("3b", "4a", "4b", "head")  # the stages that train on whole dialogues in two channels
-PAUSE_S = (0.4, 1.5)  # seconds of a pause put into a turn of the user with `--pauses` (the owner, 2026-12-10)
 # The kinds of a target in `parts.jsonl` of the stage `head`: the classes of `cls`, and `duplex_loss.READ`.
 PARTS = {1: "pad", 2: "piece", 3: "pause", 4: "ss", 5: "se", 6: "delegate", 7: "read"}
 WHOLE = {"frames": 10**9, "weights": None, "beta": None}  # of stage 3b where nothing is trained: no dialogue is cut
@@ -825,7 +821,7 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
 
         def cut(i):
             record = user(i)
-            if settings.get("gaps") or settings.get("pauses"):
+            if settings.get("gaps"):
                 record = gapped(record, settings)
             whole = duplex_data.two_channel(record, alone, SPEC)
             if stage == "head":
@@ -990,40 +986,23 @@ def timed(model, example, count, size, tokens=None, read=None) -> dict:
 
 
 def gapped(record, settings) -> dict:
-    """`record` with the long gaps of the `gaps` and `gap_s` of `settings` (`duplex_data.gap_cuts`) and, with
-    `pauses` (the share, and the run of the places), the pauses of `pause_s` inside the user's turns at the
-    `places` of the record (`duplex_data.pause_cuts`), drawn with the id of the record: the same whenever it is
-    read."""
+    """`record` with the long gaps of the `gaps` and `gap_s` of `settings` (`duplex_data.long_gaps`), drawn with
+    the id of the record: the same gaps whenever it is read."""
     import numpy as np
 
     from saplex.train import duplex_data
 
-    rng, cuts = np.random.default_rng(zlib.crc32(record["meta"].id.encode())), []
-    if settings.get("gaps"):
-        cuts += duplex_data.gap_cuts(record, settings["gaps"], settings["gap_s"], rng)
-    if settings.get("pauses"):
-        cuts += duplex_data.pause_cuts(record, settings["pauses"][0], settings["pause_s"], rng)
-    return record | duplex_data.spliced(record, SPEC, cuts)
-
-
-def placed(folders, run) -> list:
-    """The training records of the dialogues in `folders`, each with its `places`: the frames between two words of
-    a turn of the user that the run `run` of `scripts/user_side.py::places` found (`places.json`: by folder, by
-    the id of the record). A folder or a record that the run did not read raises."""
-    places = json.loads(Path(volume.RUNS_MOUNT, run, "places.json").read_text(encoding="utf-8"))
-    return [
-        one | {"places": places[folder][one["meta"].id]} for folder in folders for one in dialogues([folder], "train")
-    ]
+    rng = np.random.default_rng(zlib.crc32(record["meta"].id.encode()))
+    return record | duplex_data.long_gaps(record, SPEC, settings["gaps"], settings["gap_s"], rng)
 
 
 def frames_of(stage, one, settings) -> int:
     """The frames of the example of stage `stage` of the record `one`: in stage 2, whose example ends at the SS
-    of the turn, the frame of that SS; else its frames, with `gaps` or `pauses` in `settings` those with its long
-    gaps and its pauses (`gapped`), at most the `frames` at which the stage cuts, if it cuts."""
+    of the turn, the frame of that SS; else its frames, with `gaps` in `settings` those with its long gaps
+    (`gapped`), at most the `frames` at which the stage cuts, if it cuts."""
     if stage == "2":
         return list(one["label"]).index(SPEC.ss, list(one["fed"]).index(SPEC.se))
-    spliced = settings.get("gaps") or settings.get("pauses")
-    frames = len(gapped(one, settings)["fed"]) if spliced else one["meta"].frames
+    frames = len(gapped(one, settings)["fed"]) if settings.get("gaps") else one["meta"].frames
     return min(frames, settings.get("frames", frames))
 
 
@@ -1555,8 +1534,6 @@ def train_job(
         recalled(out, {"start": start, "data": where, "heard": heard, "settings": settings})
     plain = stage in ("1a", "1b")  # their data are folders: windows, or the utterances of `teach`
     records = [] if plain else (dialogues if stage in DIALOGUES else single_turns)(where.split(","), "train")
-    if settings.get("pauses"):  # with the places between two words, where the user may pause
-        records = placed(where.split(","), settings["pauses"][1])
     state = {key: value.detach().clone() for key, value in trainable_state(model).items()}  # the reference of 3a, 3b
     named = where if stage == "1a" else heard  # the windows of 1a, and of the 1b read-out
     parts = recorded_parts(out, named) if plain or settings.get("ear") else {}
@@ -2308,8 +2285,6 @@ def train(
     asked: str = "",
     basis: str = "",
     final: bool = False,
-    unheld: bool = False,
-    pauses: str = "",
 ):
     run_id = run or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     data = stage_data(data)  # `<manifest>.json:<stage>`: the folders of the stage in a manifest of the user side
@@ -2318,13 +2293,6 @@ def train(
     table = settings.pop("v2", {})  # the settings of stage C of plan v2: read with `--v2` alone
     if v2:
         settings |= table | {"v2": True}
-        if unheld:  # the stage without what pulls it to stage 1b: no updates of 1b, no KL to its pack
-            settings = {key: value for key, value in settings.items() if key not in ("ear", "hold")}
-        if pauses:  # `<run of the places>:<share>`: the user pauses inside that share of the turns with a place
-            if stage not in DIALOGUES:
-                raise ValueError(f"--pauses is for the stages of dialogues, not {stage}")
-            folder, _, share = pauses.rpartition(":")
-            settings |= {"pauses": [float(share), folder], "pause_s": list(PAUSE_S)}
         if settings.get("ear"):
             if not (anchor and asked and heard):
                 raise ValueError(f"--v2 of stage {stage} needs --anchor, --asked and --heard")
@@ -2335,8 +2303,8 @@ def train(
             settings["basis"] = [settings["basis"], basis]
         else:
             settings.pop("basis", None)
-    elif anchor or asked or basis or unheld or pauses:
-        raise ValueError("--anchor, --asked, --basis, --unheld and --pauses are for --v2")
+    elif anchor or asked or basis:
+        raise ValueError("--anchor, --asked and --basis are for --v2")
     if final and stage != "head":
         raise ValueError(f"--final is for the stage head only, not {stage}")
     if stage == "head":

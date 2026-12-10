@@ -150,6 +150,21 @@ def test_a_reply_that_the_user_speaks_over_keeps_its_onsets_and_the_record_has_t
     assert 10 <= frames[None] <= 17 and 5 <= frames["0.3,0.8"] <= 10  # 0.8 to 1.3 s, and 0.3 to 0.8 s
 
 
+def test_a_users_turn_may_pause_in_the_silence_behind_a_filler_unless_it_speaks_over_a_reply(tmp_path):
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    script, filler = dialogues["0000"][1], [["えっと", 0.1, 0.3], ["三本", 0.5, 0.8], ["ください", 0.8, 1.0]]
+    paused = {file: filler if one == WORDS["三本ください。"] else one for file, one in words.items()}
+    assert [turn.cut for turn in records.turns(script, found, paused, spans, read, SPEC)] == [
+        None,
+        None,
+        (0.3, 0.5),
+        None,
+    ]
+    assert [turn.cut for turn in records.turns(script, found, words, spans, read, SPEC)] == [None] * 4  # no filler
+    over = [row | {"heard": 1 if row["id"] == "0000-01" else None} for row in script]
+    assert [turn.cut for turn in records.turns(over, found, paused, spans, read, SPEC)] == [None] * 4
+
+
 def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
     _, _, dialogues, found, words, spans = run(tmp_path)
     said = records.turns(dialogues["0000"][1], found, words, spans, read, SPEC)

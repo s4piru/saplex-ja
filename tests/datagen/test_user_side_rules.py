@@ -119,7 +119,7 @@ def test_stages_name_the_mix_of_every_kind_and_count_what_each_stage_reads(tmp_p
     assert user_side.stage_data("M2-04/a,jchat:podcast-00001") == "M2-04/a,jchat:podcast-00001"
 
 
-def test_a_place_for_a_pause_is_a_silence_between_two_words_that_the_agent_holds_through():
+def test_the_silences_of_a_turn_and_the_pauses_the_agent_holds_through():
     import numpy as np
 
     loud, low = np.full(SAMPLES, 0.1), np.full(SAMPLES, 0.001)
@@ -129,16 +129,8 @@ def test_a_place_for_a_pause_is_a_silence_between_two_words_that_the_agent_holds
     assert levels.shape == (16,) and levels[2] == pytest.approx(0.1) and levels[6] == pytest.approx(0.001)
     events = [{"type": "user_turn", "start_f": 2, "end_f": 13, "pause": []}]
     pad, label = 0, [0] * 16
-    assert user_side.places(levels, events, label, label, pad) == [7]  # a quiet frame of the turn on either side
     assert user_side.silences(levels, events[0]) == [(6, 9), (11, 12)]
-    # A single quiet frame may lie inside a word; a turn with a pause of its own gets no second one.
-    short = [{"type": "user_turn", "start_f": 9, "end_f": 13, "pause": []}]
-    assert user_side.places(levels, short, label, label, pad) == []
-    assert user_side.places(levels, [events[0] | {"pause": [[6, 9]]}], label, label, pad) == []
-    # Not where the agent speaks (a backchannel in the silence), fed or given.
     spoken = [0] * 8 + [5] + [0] * 7
-    assert user_side.places(levels, events, spoken, label, pad) == []
-    assert user_side.places(levels, events, label, spoken, pad) == []
     # The pauses a record has, and whether the target holds through them.
     paused = [events[0] | {"pause": [[6, 9]]}, {"type": "agent_turn", "se_f": 14, "ss_f": 15}]
     assert user_side.held(paused, label, pad) == [(3, True)] and user_side.held(paused, spoken, pad) == [(3, False)]

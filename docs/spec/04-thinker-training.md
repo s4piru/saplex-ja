@@ -414,14 +414,6 @@ over its settings; without it nothing of the table reaches the job, and a stage 
   plain run does when it is taken up with `--v2` (the key of the checkpoint is the same in 3a and 4a);
   `result.json` counts the updates of each kind and their seconds (`drawn`): those of the start that wrote it,
   as `seconds`, not of a run that was taken up as a whole.
-- **Switches of the diagnosis (M7-C1, 2026-12-10).** `--unheld` runs a stage without its updates of stage 1b and
-  without the KL. `--pauses <run>:<share>` (3b, 4a, 4b) puts a pause of 0.4 to 1.5 s into that share of the user's
-  turns that have a place: a silence of 3 or more frames between two words, found on the user's audio by
-  `scripts/user_side.py::places` (`places.json` of its run, by folder and record; it also counts the pauses and
-  silences the data has and how far the user's sounds start from the frames their records name). The frames put
-  in are fed and give PAD (the agent holds through the pause), and the user's channel is the room of the record
-  there, codes and samples of the same frames (`duplex_data.pause_cuts`, `spliced`); `fits` ranks by the frames
-  with the pauses.
 - Not built: the split of the LoRA into content and timing; the updates of 1b and the long gaps in 4a and 4b (a
   line in their tables turns them on).
 

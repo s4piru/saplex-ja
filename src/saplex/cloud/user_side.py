@@ -36,7 +36,7 @@ RECORDS = f"{ROOT}/records"  # records whose user is a recorded clip, on the pri
 PART = 400  # records of a part of a set of `real`, which is written when it is done
 # The row of `configs/rights.jsonl` for the clips of each source. A third source (J-CHAT, plan v2 B1) plugs in
 # here and in `scripts/user_side.py::fetch_job`, which gives `gather` its candidates like those of these two.
-RIGHTS = {"common-voice": "common-voice-27.0-ja", "reazonspeech": "reazonspeech-v2-medium"}
+RIGHTS = {"common-voice": "common-voice-27.0-ja", "reazonspeech": "reazonspeech-v2-medium", "jchat": "jchat-ja"}
 # ReazonSpeech has no speaker field: the evaluation would hold out whole archives (`reazon.HELD`, none today).
 ARCHIVE = 0
 CAPS = (4, 8, 16, 32, 64, 128)  # clips of one speaker that a build may take, at the most
