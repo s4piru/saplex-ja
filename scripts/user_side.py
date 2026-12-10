@@ -81,6 +81,7 @@ def image(*packages, **env):
         .add_local_file(CONFIGS / "data" / "timeline.toml", "/root/timeline.toml")
         .add_local_file(CONFIGS / "data" / "user_side.toml", "/root/user_side.toml")
         .add_local_file(CONFIGS / "eval" / "heldout.json", "/configs/eval/heldout.json")  # the leak check
+        .add_local_file(CONFIGS / "data" / "left_out.json", "/configs/data/left_out.json")  # `builds.kept_out`
     )
 
 

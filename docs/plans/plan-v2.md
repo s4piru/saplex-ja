@@ -463,6 +463,11 @@ channel). C2's updates for 3b and 4a rise only as far as needed to read the new 
 Reported beside counts, hours, real-voice share and cost per item: distinct speakers and episodes by stage, topics,
 user turn kinds, read versus spontaneous speech, acoustic conditions.
 
+Decided by the lead on the design (2026-12-10; three tracks: real voices, compositions, aimed synthetic and the
+mix): 4a reads only second compositions, which carry the drawn barge-ins; 3b never lists one composition twice;
+backchannels of real voices only from their own recordings (decision 0129); the leak sweep drops matches in what is
+still to be trained and counts them in what is trained.
+
 ### C3 Control (about $35)
 
 Stages 2-4 on the new ear (the student, frozen from stage 2 on) with the data of M4-03, to separate the effect of the ear from that of the voices.
@@ -549,6 +554,10 @@ release gate. C2 keeps priority on GPUs; at most 10 GPU containers run in all.
   the server asking for the head before it is built runs with the head off, never failed; the lead's reading).
   A step whose outputs are not identical to the current start is not adopted. No retraining. The training path
   (C1, C2, C4, the final D3) keeps priority on GPUs.
+
+**Waits without a conversation** (the owner, 2026-12-10; closed in C5 at the latest): a wait that ends without a
+conversation stays out of the visitor's 2 sessions, but such waits are capped per visitor hash per day (about 3);
+past the cap the visitor gets the same screen as when the day's sessions are used up, with the contact line.
 
 ### D5 The release gate (one release, the head behind its switch)
 
