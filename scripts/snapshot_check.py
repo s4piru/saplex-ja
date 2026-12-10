@@ -56,10 +56,10 @@ class Check:
     @modal.enter(snap=True)
     def prepare(self) -> None:
         """Before the snapshot: the child started and its first check held, with the host that did it."""
-        began = time.time()
+        began, host = time.time(), upstream.host()  # first: what fails here costs no start of the engine
         self.args = ARGS | {"persona": Path(PERSONA).read_text(encoding="utf-8").strip()}
         self.child = snapshot.Child(self.args)
-        self.made = {"began": began, "ready": time.time(), "host": upstream.host(), "phases": self.child.phases()}
+        self.made = {"began": began, "ready": time.time(), "host": host, "phases": self.child.phases()}
         self.made |= {"task": os.environ.get("MODAL_TASK_ID"), "check": self.child.first}
 
     @modal.enter(snap=False)

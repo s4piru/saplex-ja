@@ -463,10 +463,7 @@ def test_host_says_what_the_outputs_of_the_container_may_depend_on(proc, tmp_pat
     version = tmp_path / "awaken" / ".venv" / "lib" / "python3.10" / "site-packages" / "torch" / "version.py"
     version.parent.mkdir(parents=True)
     version.write_text("__version__ = '2.8.0+cu128'\ndebug = False\ncuda: Optional[str] = '12.8'\nhip = None\n")
-    printed = {
-        ("nvidia-smi",): "| NVIDIA-SMI 570.172.08   Driver Version: 570.172.08   CUDA Version: 12.8 |\n",
-        (*upstream.SMI, "--query-gpu=name,driver_version"): "NVIDIA H200, 570.172.08\n",
-    }
+    printed = {(*upstream.SMI, "--query-gpu=name,driver_version"): "NVIDIA H200, 570.172.08\n"}
     monkeypatch.setattr(upstream, "CHECKOUT", tmp_path / "awaken")
     monkeypatch.setattr(
         upstream.subprocess, "run", lambda command, **how: types.SimpleNamespace(stdout=printed[tuple(command)])
@@ -478,7 +475,6 @@ def test_host_says_what_the_outputs_of_the_container_may_depend_on(proc, tmp_pat
         "region": "us-west",
         "gpu": "NVIDIA H200",
         "driver": "570.172.08",
-        "cuda": "12.8",
         "torch": "2.8.0+cu128 (CUDA 12.8)",
         "cpu": "AMD EPYC 9654 96-Core Processor",
     }

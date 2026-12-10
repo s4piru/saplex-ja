@@ -106,10 +106,9 @@ def sample():
 
 def host() -> dict:
     """What the outputs of an engine in this container may depend on and the container can see: the provider's
-    cloud and region, the GPU, its driver and the CUDA of that driver, the authors' torch with its CUDA, and the CPU.
+    cloud and region, the GPU and its driver, the authors' torch with its CUDA, and the CPU.
     Outputs vary between containers with the same code and cache (task M7-C7): every run that keeps hashes of
     outputs keeps this beside them."""
-    smi = subprocess.run(SMI[:1], capture_output=True, text=True, check=True).stdout
     query = subprocess.run([*SMI, "--query-gpu=name,driver_version"], capture_output=True, text=True, check=True)
     gpu, driver = query.stdout.splitlines()[0].split(", ")
     (version,) = (CHECKOUT / ".venv").glob("lib/python*/site-packages/torch/version.py")
@@ -119,7 +118,6 @@ def host() -> dict:
         "region": os.environ.get("MODAL_REGION"),
         "gpu": gpu,
         "driver": driver,
-        "cuda": re.search(r"CUDA Version: ([\d.]+)", smi).group(1),
         "torch": f"{torch['__version__']} (CUDA {torch['cuda']})",
         "cpu": re.search(r"^model name\s*: (.+)$", (PROC / "cpuinfo").read_text(), re.M).group(1),
     }
