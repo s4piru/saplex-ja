@@ -164,7 +164,10 @@ frames gives none, and none that `configs/data/left_out.json` names is read (`us
 mouth's own, `se_offset` of the timeline) and `label` in `label.json` of its run (the set and the pack, which `labels.json` names too): a start
 with anything else, or on parts without that file, is refused and reuses nothing.
 
-Kinds of the agent's turn. A short reaction of the user is answered by the turn of the source (`self`). Every
+Kinds of the agent's turn. A short reaction of the user is answered by the turn of the source (`self`); the
+user's next turn then starts no earlier than the served head has written that turn's script whole: `L + 3 + 5 +
+ceil(n / 2)` (`L`: the user's last loud frame, `n`: the tokens of the script), a frame later behind a turn of over
+100 frames (a window of the head's ear). Every
 other turn is delegated, its kind drawn at 52% `read`, 28% `cut`, 10% `early`, 10% `none`; a turn `cut` without
 a next turn of the user that is no short reaction is `read` (two in three of them):
 

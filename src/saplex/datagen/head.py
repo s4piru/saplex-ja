@@ -20,7 +20,7 @@ from saplex.datagen.backchannel import sound
 from saplex.datagen.streams import FRAME, LEAD, Rejection, classes
 from saplex.datagen.timeline import RATE, SAMPLES
 from saplex.serve.engines import script
-from saplex.serve.engines.head import MOST
+from saplex.serve.engines.head import MOST, WINDOW
 from saplex.serve.engines.script import CONFIRMED, DELEGATE, SCRIPT
 from saplex.serve.relay import MIC_PEAK
 from saplex.stream import IGNORE, build_agent_turn
@@ -36,6 +36,7 @@ OVERLAP = (4, 10)  # frames for which the user and the mouth both speak before t
 GAP = (4, 19)  # frames from the end of the agent's sound to the user's next turn (0.3 to 1.5 s)
 LEAD_IN, TAIL = (6, 25), 6  # frames before the first turn of the user, and behind the last sound
 HEARD = 6  # frames of a reading that sound before the user speaks over it
+FIRST = 5  # frames from the start of writing to the head's first token at the served pace, then two a frame
 
 
 def with_scripts(record, scripts) -> dict:
@@ -220,7 +221,8 @@ def compose(parts, quiet, plan, scripts, rng, spec):
 
     The mouth takes the floor `offset` frames behind the user's last loud frame (1 at least; before it in a turn
     `early`), SCRIPT and the tokens stand where `feeds` puts them at a pace drawn with `rng`, and the user's next
-    turn starts GAP behind the agent's sound.
+    turn starts GAP behind the agent's sound; behind a turn `self` not before the served head has written its
+    script whole (LIKELY quiet frames, FIRST, two tokens a frame, a frame more behind a turn of over a WINDOW).
     """
     pace, late = rng.uniform(*PACE), int(rng.integers(1, SLOW[1] + 1)) if rng.random() < SLOW[0] else 0
     at, floor, count, dead = int(rng.integers(*LEAD_IN)), 1, 0, None
@@ -290,6 +292,9 @@ def compose(parts, quiet, plan, scripts, rng, spec):
         if over is None:
             at = max(-(-(start + len(pcm)) // SAMPLES), turn[-1][0] + 1) + int(rng.integers(*GAP))
             at = max(at, last + script.END + 2)  # the user's next turn is a turn of its own
+            if step["kind"] == "self":  # behind it the served head has written the turn's script whole
+                written, ear = len(scripts[count - 1] or []), last + script.LIKELY - placed[-1][0]
+                at = max(at, last + script.LIKELY + FIRST + -(-written // 2) + (ear > WINDOW))
         else:
             heard[str(len(events) - 1)] = counts
             events.append({"type": "barge_in", "user_f": over[0], "cut_f": turn[-1][0]})

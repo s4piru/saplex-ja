@@ -42,7 +42,9 @@ SE, one shard: median (range) turns.
 | recall | 3 (1-6) 219 | | | | |
 
 No user turn is trailing: the folders read here predate `user_side.trailing`. A new timeline needs the build alone
-(`build --tag`, spec 03); real folders built again with the rule need `write --folders` first.
+(`build --tag`, spec 03); real folders built again with the rule need `write --folders` first. The sets of today
+predate the wait behind a `self` turn (`head.compose`, spec 03): the build after C1's decision has it. The fixed
+`answered` drops 1 of the 294 recall plans (a number): 1 of the 187 records, 2 of the 319 fact turns.
 
 ## Runs (task `M7-D2`, billed $43.36 on 2026-12-10, $20.57 before this rebuild; list prices)
 

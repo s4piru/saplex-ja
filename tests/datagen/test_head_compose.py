@@ -10,7 +10,7 @@ from test_head_record import record
 from saplex.datagen.head import compose, feeds, loud, needs, pause, plan, turns, with_scripts
 from saplex.datagen.streams import Rejection
 from saplex.datagen.timeline import RATE, SAMPLES
-from saplex.serve.engines.script import DELEGATE, END
+from saplex.serve.engines.script import DELEGATE, END, LIKELY
 from saplex.stream import Spec, replay
 
 SPEC = Spec.from_first_id()
@@ -114,6 +114,17 @@ def test_the_mouth_delegates_fills_and_reads_behind_the_script():
     read = [frame for frame, token in enumerate(label) if 100 <= token < 112]
     assert len(read) == 12 and all(at >= frames[k + 2] for k, at in enumerate(read))  # never ahead of the script
     assert loud(made["user"])[last + 1 : last + 4].tolist() == [False] * 3  # the tail that the head heard
+
+
+def test_behind_its_own_answer_the_user_waits_until_the_served_head_has_written_its_script():
+    written = list(range(1000, 1040))  # 40 tokens: the first 5 frames after writing starts, then two a frame
+    for frames, more in ((40, 0), (120, 1)):  # a turn longer than a window of the ear (100 frames): a frame more
+        first = part(frames) | {"pcm": clip(0.3)}  # a short answer: the user could come back 12 to 26 frames later
+        steps = [{"kind": "self"}, step("read")]
+        made = compose([first, part(30)], silence, steps, [written] * 4, np.random.default_rng(1), SPEC)
+        assert not isinstance(made, Rejection), made
+        one, two = (event for event in made["events"] if event["type"] == "user_turn")
+        assert two["start_f"] == one["end_f"] + LIKELY + 5 + 20 + more
 
 
 def test_an_early_delegate_and_one_in_a_pause_of_the_user():
