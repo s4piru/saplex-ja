@@ -308,3 +308,34 @@ def questions(count, seed, taken=lambda text: False) -> tuple[list[dict], dict]:
     for number, row in enumerate(rows):
         row["id"] = f"q{number:06d}"
     return rows, dict(numbers)
+
+
+# How a user asks back later for a detail that it stated (M7-D2, the pool `recall` of the head data): by the slot of
+# the detail, a number by its counter (何 and the counter, but for 円).
+BACK = {"T": "何時", "D": "何月何日", "P": "誰", "L": "どこ", "K": "何という名前", "N円": "いくら"}
+LEADS = ("", "ところで、", "そういえば、", "えっと、", "あれ、")
+TAILS = ("でしたっけ。", "でしたか。", "だったか、もう一度教えてください。")
+
+
+def recalls(count, seed, taken=lambda text: False) -> list[dict]:
+    """`count` statements of one to three details (a plan of `draw` without its ask), each with a question that
+    asks back one of its details whose slot no other detail of the statement has: `id`, `text`, `details`,
+    `question` and `asked` (the detail). A statement that is there already, or of which `taken` says that it or
+    its question is not for training, is drawn again."""
+    rng, seen, rows = random.Random(f"recall:{seed}"), set(), []
+    while len(rows) < count:
+        plan = draw(rng)
+        slots = kinds(plan["clauses"])
+        alone = [k for k, slot in enumerate(slots) if slots.count(slot) == 1]
+        if not alone:
+            continue
+        at = rng.choice(alone)
+        word = BACK.get(slots[at] if slots[at][0] == "N" else slots[at][0], "何" + slots[at][1:])
+        question = rng.choice(LEADS) + word + rng.choice(TAILS)
+        text = render(plan | {"ask": ""}, plan["details"])
+        if text in seen or taken(text) or taken(question):
+            continue
+        seen.add(text)
+        rows.append({"id": f"k{len(rows):06d}", "text": text, "details": plan["details"], "question": question})
+        rows[-1]["asked"] = plan["details"][at]
+    return rows

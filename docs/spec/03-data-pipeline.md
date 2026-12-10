@@ -112,26 +112,44 @@ of the token alone, no audio, no target; the frame still reads `fed[frame - 1]`.
 over the first one to four exchanges of a training record of the user side (the folders of the stages `2` and
 `3b` of a manifest, `--manifest`): the user's turns are its frames, bit for bit, and the frames between them are
 frames of the same record that are quiet to the runtime's rule (peak at most 1/128); a record without eight such
-frames gives none. Five jobs, each of which goes on from what an earlier start wrote:
+frames gives none, and none that `configs/data/left_out.json` names is read (`user_side.left_out`). Five jobs, each of which goes on from what an earlier start wrote:
 
 1. `write` (H200): the plan of every record (`head.plan`) and the scripts. The head hears the user's turns frame
-   by frame through `Beside` and `script.advance`, the code that serves it, with all the time it wants between
-   two frames, and keeps its own scripts as the turns before (a cut script as far as it was written). Gemma 4 31B
+   by frame through `Beside` and `script.advance`, the code that serves it, and keeps its own scripts as the
+   turns before (a cut script as far as it was written). Between two frames it works as long as the served head
+   does (`head_data.Served`: the slices of a kind take what they took in M7-D1, start within the budgets that
+   `Beside.warm` set, behind the mouth's step of 50 ms), so a script that the user goes on behind (a pause that
+   ends a turn of the rule) stays as far as the served head has written it; behind the last frame of a turn the
+   head has all the time it wants. `served` checks this on the dev fact items that the served engine held (run
+   `M7-D1/20261210T052200Z`). Gemma 4 31B
    then writes the reading of each script: spoken style, its numbers, times and names kept. A reading is kept if
    it passes the filters of a reply, has every number of the script with its counter and every proper name that
    the dictionary finds in it (`faithful`; a word in Latin letters is not checked; a reading in kana alone of a
-   script with kanji is refused), and gets a kana reading. Where the user goes on behind a pause that ended a
-   turn of the rule, the head keeps of its script what the served head has written by then.
-   With `--folders`, the folders are named themselves. A folder of the fresh questions of stage 1b
+   script with kanji is refused), and gets a kana reading.
+   With `--folders`, the folders are named themselves; with `--after <runs>`, no source record that the plans of
+   those runs hold is planned again (another set of the same folders). A folder of the fresh questions of stage 1b
    (`M7-B4/<run>/train-NNN`, never `dev`) gives the pool `fact`: each plain synthetic utterance (the user states
-   facts and asks about them) is one turn `read`, 2 to 6 frames behind which the mouth takes the floor, in
-   silence. It is planned if the head's script has a number or a name.
+   facts and asks about them) is one turn `read`, in silence. It is planned if the head's script has a number or a name. A run of `users` (`M7-D2/<run>`) gives
+   the pool `recall`: a statement of one to three details of the generator of those questions
+   (`details.recalls`: no ask, nothing shared with the evaluation) and a question that asks back one detail
+   whose slot no other has (何時, 何月何日, 誰, どこ, 何という名前, 何 and the counter, いくら), both turns `read`,
+   spoken by one designed voice of the training split, plain or through one chain (`[mix]`), and passed by the
+   recognizer as M7-B4's questions; planned if the script of the question gives the detail (`answered`: also
+   a number as its bare numeral or with the first character of its counter, 30分 for 30分間; never with another
+   counter, 七時 for 七人), however short.
 2. `speak` (L4): the agent's voice says the readings and four holding answers; the clips pass the gates of every
    reply and are timed by the aligner.
-3. `build` (L4): `head.compose` lays out each record and `with_scripts` checks it; the set is
+3. `build` (L4): `head.compose` lays out each record and `with_scripts` checks it. The mouth's SE in a turn that
+   is not `early` stands `se_offset` frames behind the user's last loud frame (1 at least), drawn as the composed
+   dialogues draw theirs (`timeline.se_offset`, the table of `configs/data/timeline.toml`) from a seed of the
+   record and the exchange, for every pool: the SE of a source is not kept. Where the mouth delegates changes no
+   script (the head starts LIKELY quiet frames behind the turn), so a new timeline needs the build alone,
+   `--tag <tag>` naming its set `<set>-<tag>`. The set is
    `head/<run of write>/shards/` on the private data volume, with `records.json`, whose `counts` have the
    scripts that are read by what they give the mouth to copy (`script number`, `script time`, `script name`,
-   `script plain`) and those of 3 tokens at most (`script short`).
+   `script plain`), those of 3 tokens at most (`script short`) and of them those right behind a script that the
+   user went on behind or cut (`script short behind a stop`), and the questions of `recall` by the type of their
+   detail (`asked number`, `asked time`, `asked name`) and their short scripts (`asked short`).
 4. `label` (H200): for every turn `read`, the loss of a mouth (`--pack`) on the word pieces of the reading with
    the scripts as positions, and without the script of that turn (`labels.json`). A pack with `ear.*` keys hears
    through the streaming ear.
@@ -143,10 +161,13 @@ frames gives none. Five jobs, each of which goes on from what an earlier start w
    (decision 0114).
 
 `build` keeps what it was started with in `build.json` of the set (the two runs, the seed, the turns of the
-mouth's own) and `label` in `label.json` of its run (the set and the pack, which `labels.json` names too): a start
+mouth's own, `se_offset` of the timeline) and `label` in `label.json` of its run (the set and the pack, which `labels.json` names too): a start
 with anything else, or on parts without that file, is refused and reuses nothing.
 
-Kinds of the agent's turn. A short reaction of the user is answered by the turn of the source (`self`). Every
+Kinds of the agent's turn. A short reaction of the user is answered by the turn of the source (`self`); the
+user's next turn then starts no earlier than the served head has written that turn's script whole: `L + 3 + 5 +
+ceil(n / 2)` (`L`: the user's last loud frame, `n`: the tokens of the script), a frame later behind a turn of over
+100 frames (a window of the head's ear). Every
 other turn is delegated, its kind drawn at 52% `read`, 28% `cut`, 10% `early`, 10% `none`; a turn `cut` without
 a next turn of the user that is no short reaction is `read` (two in three of them):
 

@@ -100,6 +100,17 @@ def opens(after, pair, stops, rules, rng) -> tuple:
     return None, 0.0
 
 
+def se_offset(kind, rng, cfg) -> int:
+    """The frames from the end of a user's utterance of the kind `kind` to the SE of the answer: drawn with the
+    numpy Generator `rng` from `se_offset` of the table `cfg` (`configs/data/timeline.toml`), its row `trailing`
+    behind an utterance whose end is not clear (TRAILING), else `clear`; in `late_share` of the turns a late start
+    from `late` in its place (none: no draw for it). The head data draws its SE by this too."""
+    low, middle, high = cfg["se_offset"]["trailing" if kind in TRAILING else "clear"]
+    share = cfg["se_offset"]["late_share"]
+    late = share > 0 and rng.random() < share
+    return round(rng.uniform(*cfg["se_offset"]["late"]) if late else rng.triangular(low, middle, high))
+
+
 def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pair=None) -> Timeline:
     """The timeline of `dialogue`, turns of the user and of the agent in turn, the user first.
 
@@ -178,11 +189,7 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None, barge=False, pa
                 clips["agent"].append((clip, back))
                 events.append({"type": "agent_backchannel", "se_f": placed[0][0], "ss_f": placed[-1][0], "item": item})
                 floor = placed[-1][0] + 2
-            low, middle, high = cfg["se_offset"]["trailing" if turn.kind in TRAILING else "clear"]
-            share = cfg["se_offset"]["late_share"]  # a late start, in place of the usual draw; none: no draw for it
-            late = share > 0 and rng.random() < share
-            delay = rng.uniform(*cfg["se_offset"]["late"]) if late else rng.triangular(low, middle, high)
-            se = max(floor, heard + round(delay))
+            se = max(floor, heard + se_offset(turn.kind, rng, cfg))
         else:
             label, fed, cls, stats = turn.stream
             placed = [(se + k, y, x) for k, (y, x) in enumerate(zip(label, fed, strict=True))]

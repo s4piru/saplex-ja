@@ -430,3 +430,35 @@ def test_a_position_of_text_is_in_the_cache_of_the_mouth_what_its_own_tree_leave
         use_cache=True,
     )
     assert not torch.allclose(cache.layers[0].keys, ours._ct.cache.layers[0].keys, atol=1e-5)
+
+
+@pytest.mark.torch
+def test_the_head_data_keeps_a_stopped_script_as_far_as_the_served_head_has_written_it(thinker):
+    """The builder of the head data (`saplex.cloud.head_data.hear`) on the head itself, at the served head's time
+    a frame: the user goes on behind 8 quiet frames, so the script of the first part stays in the cache as far as it
+    was written, and the next one is written behind it."""
+    import numpy as np
+
+    from saplex.cloud import head_data
+    from saplex.serve.engines import script
+
+    _, extractor, one = thinker
+    size = 1280  # a frame of 80 ms at 16 kHz, the rate of the ear
+
+    def frames(wave):
+        return wave[: len(wave) // size * size].reshape(-1, size)
+
+    def quiet(count):
+        return np.zeros((count, size), np.float32)
+
+    first, second = frames(turn(1.0, 5)), frames(turn(1.2, 6))
+    clip = {"user": np.concatenate([first, quiet(script.END), second]), "tail": quiet(script.LIKELY), "offset": 3}
+    beside = head.Beside(one, lambda token: None, 16000)
+    stopped, last = head_data.hear(beside, [clip | {"kind": "question"}], [{"kind": "read", "glue": 1}], quiet)
+    heard = [np.concatenate([part, quiet(script.LIKELY)]).reshape(-1) for part in (first, second)]
+    # Each script starts behind 3 quiet frames: the features and the ear in that frame, a slice of the four layers
+    # in each of the next two (the second gives the first token), then a token in two slices `part`, one a frame.
+    # When the user goes on, the first token is in the cache and the second is written.
+    assert stopped == library(one.lm, extractor, heard[0], 2)
+    assert last == held(one.lm, extractor, [[heard[0]], [heard[1]]], [stopped[:1]], head.MOST)
+    assert last != held(one.lm, extractor, [[heard[0]], [heard[1]]], [library(one.lm, extractor, heard[0], 12)], 40)
