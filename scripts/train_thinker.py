@@ -722,7 +722,6 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
     dialogues of 3b have some gaps of `gap_s` seconds (`duplex_data.long_gaps`, drawn with the id of the record). From
     stage 2 on a record has with `student` its `wave` (`duplex_data.user_wave`), cut and made quiet as its codes
     are; a record without the audio of its frames (`duplex_data.audio_checked`) raises before any example is made."""
-    import numpy as np
 
     from saplex.train import duplex_data, duplex_loss, thinker_data, thinker_loss, thinker_train
 
@@ -805,9 +804,8 @@ def staged(stage, records, windows, tok, persona, settings=None, state=None, tau
 
         def cut(i):
             record = user(i)
-            if share := settings.get("gaps"):  # drawn with the record: the same gaps whenever it is read
-                rng = np.random.default_rng(zlib.crc32(record["meta"].id.encode()))
-                record = record | duplex_data.long_gaps(record, SPEC, share, settings["gap_s"], rng)
+            if settings.get("gaps"):
+                record = gapped(record, settings)
             whole = duplex_data.two_channel(record, alone, SPEC)
             example = duplex_data.cropped(whole, len(alone) + settings["frames"])
             return example | {"reference": example}
@@ -917,16 +915,32 @@ def timed(model, example, count, size, tokens=None, read=None) -> dict:
     return result
 
 
-def longest(stage, records) -> list:
-    """The indices of `records` by the length of their example of stage `stage`, the longest first: by their
-    frames, and in stage 2, whose example ends at the SS of the turn, by the frame of that SS."""
+def gapped(record, settings) -> dict:
+    """`record` with the long gaps of the `gaps` and `gap_s` of `settings` (`duplex_data.long_gaps`), drawn with
+    the id of the record: the same gaps whenever it is read."""
+    import numpy as np
 
-    def size(one):
-        if stage != "2":
-            return one["meta"].frames
+    from saplex.train import duplex_data
+
+    rng = np.random.default_rng(zlib.crc32(record["meta"].id.encode()))
+    return record | duplex_data.long_gaps(record, SPEC, settings["gaps"], settings["gap_s"], rng)
+
+
+def frames_of(stage, one, settings) -> int:
+    """The frames of the example of stage `stage` of the record `one`: its frames; in stage 2, whose example ends
+    at the SS of the turn, the frame of that SS; with `gaps` in `settings`, its frames with its long gaps
+    (`gapped`), at most the `frames` at which the stage cuts."""
+    if stage == "2":
         return list(one["label"]).index(SPEC.ss, list(one["fed"]).index(SPEC.se))
+    if settings.get("gaps"):
+        return min(len(gapped(one, settings)["fed"]), settings["frames"])
+    return one["meta"].frames
 
-    return sorted(range(len(records)), key=lambda at: -size(records[at]))
+
+def longest(stage, records, settings=None) -> list:
+    """The indices of `records` by the length of their example of stage `stage`, the longest first (`frames_of`)."""
+    sizes = [frames_of(stage, one, settings or {}) for one in records]
+    return sorted(range(len(records)), key=lambda at: -sizes[at])
 
 
 def fits(model, stage, made, worst, stream=False) -> int:
@@ -1461,13 +1475,15 @@ def train_job(
         settings["pools"] = thinker_train.pools(["", "basis"], [len(records), len(real)], {"basis": share})
         records += real
     if (student or settings.get("v2")) and records:  # the longest micro-batch of the records first (`fits`)
-        settings["worst"] = longest(stage, records)[: settings["batch"]]
+        settings["worst"] = longest(stage, records, settings)[: settings["batch"]]
     made = staged(stage, records, windows, tok, persona, settings, state, taught, student, unheard)
     worst = {
         name: fits(model, stage, made, settings[name], name == "worst_stream")
         for name in ("worst", "worst_stream")
         if settings.get(name)
     }
+    if settings.get("v2") and records:
+        worst["frames"] = frames_of(stage, records[settings["worst"][0]], settings)  # of the longest example
     drawn = {}
     if settings.get("ear"):  # plan v2: updates of stage 1b on the fresh questions among those of the stage
         own = settings.pop("ears")  # the settings of stage 1b, with its table for the ear of the pack

@@ -176,10 +176,13 @@ def test_a_long_gap_repeats_the_users_channel_behind_the_agents_turn_and_keeps_w
     one = talk(3)
     one["wave"] = duplex_data.user_wave(one)
     frames, (first, agent, second) = len(one["fed"]), one["meta"].events
-    ss, quiet = agent["ss_f"], first["end_f"] + 2
+    ss = agent["ss_f"]
+    first["end_f"] = ss - 16  # the user's question ends 16 frames before the SS: its tail is 13 frames at most
+    quiet = first["end_f"] + 13
     made = duplex_data.long_gaps(one, SPEC, 1.0, (2.0, 2.0), np.random.default_rng(0))
     at, more = ss + 3, 25 - 4  # the middle of the gap of 4 frames, which becomes 2 s long
     again = np.resize(np.arange(max(quiet, at - more), at), more)
+    assert again.min() == ss - 3 and len(set(again)) == 6  # the six quiet frames before, as often as needed
     assert {name: len(value) for name, value in made.items()} == {
         "fed": frames + more,
         "label": frames + more,
@@ -200,12 +203,15 @@ def test_a_long_gap_repeats_the_users_channel_behind_the_agents_turn_and_keeps_w
         second["start_f"] = start
         same = duplex_data.long_gaps(one, SPEC, share, seconds, np.random.default_rng(0))
         assert all(np.array_equal(same[name], np.asarray(one[name])) for name in same)
-    # A sound of the user in the turn (4b) is not repeated: the frames behind it are, as often as needed.
+    # A sound of the user in the turn (4b) is not repeated, nor the 13 frames behind it, which may hold its tail:
+    # the frames behind those are, and with none of them before the middle of the gap the record is left alone.
     second["start_f"] = ss + 5
-    one["meta"].events.append({"type": "user_aizuchi", "start_f": ss - 3, "end_f": ss})
+    one["meta"].events.append({"type": "user_aizuchi", "start_f": ss - 17, "end_f": ss - 12})
     late = duplex_data.long_gaps(one, SPEC, 1.0, (2.0, 2.0), np.random.default_rng(0))
-    behind = slice(ss + 4, ss + 4 + more)  # the middle of what is left of the gap
-    assert np.array_equal(late["user_codes"][behind], one["user_codes"][np.resize([ss + 2, ss + 3], more)])
+    assert np.array_equal(late["user_codes"][whole], one["user_codes"][np.resize([ss + 1, ss + 2], more)])
+    one["meta"].events[-1]["end_f"] = ss - 8
+    same = duplex_data.long_gaps(one, SPEC, 1.0, (2.0, 2.0), np.random.default_rng(0))
+    assert all(np.array_equal(same[name], np.asarray(one[name])) for name in same)
     # The length is drawn: 2 to 10 s from the SS to the user's speech, and without a wave the codes alone.
     one["meta"].events.pop()
     plain = {name: value for name, value in one.items() if name != "wave"}
@@ -215,6 +221,55 @@ def test_a_long_gap_repeats_the_users_channel_behind_the_agents_turn_and_keeps_w
     ]
     assert min(sizes) >= 25 and max(sizes) <= 125 and len(set(sizes)) > 20
     assert set(duplex_data.long_gaps(plain, SPEC, 1.0, (2.0, 2.0), np.random.default_rng(0))) == set(made) - {"wave"}
+
+
+def test_a_turn_that_the_user_spoke_over_from_before_its_se_gets_no_gap_in_the_agents_next_turn():
+    """The user starts before the SE of the turn spoken over (a barge-in record): the user's next turn behind that
+    SE is the one after the agent's next turn, and frames put before it would land inside that turn."""
+    rng = np.random.default_rng(0)
+    events = [
+        {"type": "user_turn", "start_f": 2, "end_f": 20},
+        {"type": "agent_turn", "se_f": 40, "ss_f": 44, "yielded": True},  # cut short: the user speaks over it
+        {"type": "user_turn", "start_f": 39, "end_f": 60},
+        {"type": "agent_turn", "se_f": 80, "ss_f": 100, "yielded": False},
+        {"type": "user_turn", "start_f": 120, "end_f": 140},
+    ]
+    one = {"meta": SimpleNamespace(id="b", events=events), "fed": [SPEC.pad] * 150, "label": [SPEC.pad] * 150}
+    one["user_codes"] = rng.integers(thinker.CARD, size=(150, 8))
+    made = duplex_data.long_gaps(one, SPEC, 1.0, (10.0, 10.0), np.random.default_rng(0))
+    more = 125 - 19  # the gap of 19 frames behind the second turn alone, to 10 s: not the 75 behind the first
+    assert len(made["fed"]) == 150 + more
+    assert np.array_equal(made["user_codes"][:101], one["user_codes"][:101])  # nothing before the second SS
+    assert np.array_equal(made["user_codes"][-30:], one["user_codes"][-30:])
+    events[2]["start_f"] = 42  # the same with the user from behind the SE on, as the records of M7-A4 have it
+    again = duplex_data.long_gaps(one, SPEC, 1.0, (10.0, 10.0), np.random.default_rng(0))
+    assert all(np.array_equal(again[name], made[name]) for name in made)
+
+
+def test_the_longest_examples_of_a_stage_with_long_gaps_are_ranked_by_their_frames_with_the_gaps(script, sounds):  # noqa: F811
+    records = [voiced(0), talk(1), voiced(2), talk(3)]
+    for one in records[::2]:  # no gap to make longer, and 10 frames more than the records that have one
+        more = records[1]["meta"].frames + 10 - one["meta"].frames
+        one["fed"], one["label"] = one["fed"] + [SPEC.pad] * more, one["label"] + [SPEC.pad] * more
+        one["user_codes"] = np.concatenate([one["user_codes"], np.zeros((more, 8), int)])
+        one["meta"].frames += more
+        one["meta"].events[1]["ss_f"] = one["label"].index(SPEC.ss)
+    for one in records[1::2]:
+        one["meta"].events[0]["end_f"] = one["meta"].events[1]["ss_f"] - 16
+    sizes = [one["meta"].frames for one in records]
+    settings = {"gaps": 1.0, "gap_s": [2.0, 2.0], "frames": 2048}
+    assert set(script.longest("3b", records, {})[:2]) == {0, 2}  # by the frames of the records
+    assert set(script.longest("3b", records, settings)[:2]) == {1, 3}  # with 21 frames more each
+    assert [script.frames_of("3b", one, settings) for one in records] == [
+        sizes[0],
+        sizes[1] + 21,
+        sizes[2],
+        sizes[3] + 21,
+    ]
+    assert script.frames_of("3b", records[1], settings | {"frames": 30}) == 30  # the stage cuts there
+    assert script.frames_of("3b", records[1], {"frames": 30}) == sizes[1]  # as before without the setting
+    assert len(script.gapped(records[1], settings)["fed"]) == sizes[1] + 21 and len(records[1]["fed"]) == sizes[1]
+    assert script.frames_of("2", records[1], settings) == records[1]["label"].index(SPEC.ss)
 
 
 @pytest.mark.parametrize("heard", [False, True])

@@ -358,14 +358,16 @@ over its settings; without it nothing of the table reaches the job, and a stage 
   agent and the user's next turn gets frames in its middle until it is `gap_s` seconds long (drawn evenly, with
   the id of the record: the same whenever the record is read). There the agent is fed and gives PAD, and the
   user's channel repeats its frames before, codes and samples of the same frames (1,280 samples a frame), from
-  two frames behind the user's last sound on. A turn that the user speaks over has no gap. The records keep the
-  5% of gaps of 2 to 4 s of their build.
+  13 frames behind the user's last sound on (its tail is not repeated; with no such frame before the middle of
+  the gap, the gap stays). A turn that the user speaks over has no gap, nor has one that another turn of the
+  agent follows before the user's next turn. The records keep the 5% of gaps of 2 to 4 s of their build.
 - **Data.** `--data <manifest>:<stage>` names the folders (spec 03, "User side"): 4a reads the barge-in records of
   M7-A4 that way. The real conversations of M7-A9 are read only with `--basis`: they are a pool of their own with
   the share `basis` of what is drawn (`thinker_train.pools`).
 - **A short run.** `--fraction f` runs `f` of the updates of the stage and writes a checkpoint, with a pack
   `model-<step>.pt`, every `250 f` updates; the warm-up (3%) and the cosine are shares of the run and need nothing.
-- **Losses of work.** The longest micro-batch of every kind (the records; the questions with the longest windows;
+- **Losses of work.** The longest micro-batch of every kind (the records, by their frames with the long gaps of
+  the stage, at most its cut, `frames` in `result.json`; the questions with the longest windows;
   with the longest streams) goes through the backward pass before the first update, for both ears (`fits`:
   `worst`, `ear_worst`, `ear_worst_stream`); an update that the memory fails is left out and counted; the run keeps
   its arguments and settings as `call.json` and stops when it is taken up with others; `result.json` counts the
