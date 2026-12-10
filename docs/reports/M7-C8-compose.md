@@ -34,9 +34,10 @@ M2-04 runs are of 20261206T and take `--each 3`. No M1-11 run is composed (its t
 | `130428Z` | `171327Z` (new 3b) 0+177: `182838Z`, `184046Z`; `172057Z` (new 3b) 177+177: `183455Z`, `184727Z` |
 | `130453Z` | `172727Z` 0+178: `184652Z`, `185849Z`; `172853Z` 178+178: `184429Z`, `185929Z` |
 
-C1's arms composed all but the 11 marked "new 3b" as `M7-C1/<first>` and `M7-C1/<first>-wide` (draw 0). Copies of
-`072918Z` and `130428Z` are still to be made with `modal volume get`. One composition of all 26 is 4,532 records,
-less than the 4,644 processed of the 3b target: a third draw of a few runs, or a smaller target, is the lead's call.
+C1's arms composed all but the 11 marked "new 3b" as `M7-C1/<first>` and `M7-C1/<first>-wide` (draw 0). A copy of a
+text run is its `scripts` and `readings.jsonl` (`modal volume get saplex-runs M2-04/<text run>/...`). One
+composition of all 26 is 4,532 records, less than the 4,644 processed of the 3b target: a third draw of a few runs,
+or a smaller target, is the lead's call.
 
 ## M4-01 barge-ins (the commands of M7-A4): planned barge-ins kept, the overlap of the table (0.3-0.8 s)
 
