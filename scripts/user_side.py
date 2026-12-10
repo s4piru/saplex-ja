@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from itertools import islice
 from pathlib import Path
 
@@ -99,6 +100,9 @@ thinker = image(
 app = modal.App("saplex-user-side", tags={"task": TASK})
 app.include(bake.app)  # the synthesis, the recognition and the second hearing of the agent's replies
 PRIVATE = bake.HOST | {"volumes": bake.HOST["volumes"] | {commonvoice.MOUNT: data}}  # with the recorded clips
+SETS = f"{commonvoice.MOUNT}/sets"  # the evaluation sets of recordings, on the private data volume
+RECORDED = ("common-voice", "reazonspeech", "jchat", "owner")  # the groups of `saplex.eval.sets` of recordings
+TRAINED = {"2", "3a"}  # the stages that C2 has trained: `clean` counts a match there and changes nothing
 
 
 def flac(user, agent) -> bytes:
@@ -451,31 +455,105 @@ def audio_job(folders: list, every: int) -> dict:
     return found
 
 
-@app.function(image=codec, **(PRIVATE | {"cpu": bake.CPU, "memory": 1024 * bake.CPU[1], "timeout": 1800}))
-def clean_job(sets: list, uses: str) -> dict:
-    """For each `[set, reply run]` of `real`, the set `<set>-train` below RECORDS without the records that may speak a
-    clip that the build of `uses` (`uses.json` of an M7-B4 build, on the volume of the runs) put in its split `dev`
-    (`held_records`)."""
-    rows = json.loads(Path(volume.RUNS_MOUNT, uses).read_text(encoding="utf-8"))
-    found = {}
-    for name, reply in sets:
-        said = json.loads(Path(volume.RUNS_MOUNT, TASK, reply, "said.json").read_text(encoding="utf-8"))
-        root = f"{builds.ROOT}/{said['clips']}"
-        held = {row["file"] for row in rows if row["split"] != "train" and row["root"] == root}
-        stored = json.loads(Path(root, "clips.json").read_text(encoding="utf-8"))
-        source, out = Path(builds.RECORDS, name), Path(builds.RECORDS, f"{name}-train")
-        made = json.loads((source / "records.json").read_text(encoding="utf-8"))
-        ids = builds.held_records(made["manifest"], stored, said["first"], held)
-        (out / "shards").mkdir(parents=True, exist_ok=True)
-        for shard in sorted((source / "shards").glob("*.tar")):
-            shards.without(shard, out / "shards" / shard.name, ids)
-        kept = [k for k, row in enumerate(made["manifest"]) if row[0] not in ids]
-        made |= {key: [made[key][k] for k in kept] for key in ("manifest", "frames")} | {"held out": len(ids)}
-        (out / "records.json").write_text(json.dumps(made), encoding="utf-8")
-        data.commit()
-        back = sum(1 for shard in sorted((out / "shards").glob("*.tar")) for _ in shards.read_shard(shard))
-        found[name] = {"records": len(made["manifest"]) + len(ids), "held out": len(ids), "read back": back}
-    return found
+@app.function(image=codec, **(PRIVATE | {"cpu": 2, "memory": 8 * 1024, "timeout": 1800}))
+def clean_job(run_id: str, replies: dict, named: list) -> dict:
+    """The leak sweep of `clean`: the records of the training data that may speak a recording that an evaluation
+    keeps (`rules.matched`: label, text and seconds of speech), by folder and held set. Held: the recorded clips
+    of every build of M7-B4 outside `train` (`uses.json`), those of every set of a RECORDED group below SETS but its
+    variants (`sets.lengths`, which puts the read of a sealed set on record; `builds.held_of`), and the voices of
+    `heldout.voices`. Swept: every set below RECORDS (`builds.leaks`), whose clips its `records.json` names in
+    `said`, else the reply run that `replies` gives for the run of its first record, whose `said.json` is then
+    written there (ValueError, before anything is written, for a set of neither); every folder of `named` on the
+    volume of the runs, by its voices; every head set (`head_data.ROOT`), a record of which is out where its source
+    is (`builds.sources`, by the `plan.json` of its run). Counted: the recorded clips of `train` of M7-B4 and the
+    read-out windows (`read_windows.ROOT`, by text alone: a window is padded to whole frames). A folder without
+    `records.json` is unfinished. `clean.json` below the run has the counts."""
+    from saplex.cloud import head_data, read_windows, real_sets
+    from saplex.datagen import heldout
+    from saplex.eval import sets
+    from saplex.eval.variants import VARIANTS
+
+    held, asked, opened = {}, [], 0
+    for uses in sorted(Path(volume.RUNS_MOUNT, "M7-B4").glob("*/uses.json")):
+        rows = [row for row in json.loads(uses.read_text(encoding="utf-8")) if row["kind"] == "real"]
+        held[f"M7-B4/{uses.parent.name}"] = builds.clips_of(row for row in rows if row["split"] != "train")
+        asked += [row for row in rows if row["split"] == "train"]
+    for folder in sorted(Path(SETS).iterdir()):
+        if not (folder / "index.json").exists() or folder.name.rsplit("-", 1)[-1] in VARIANTS:
+            continue
+        index, headers = sets.lengths(folder, f"{TASK}/{run_id}", real_sets.EDGE)
+        opened += headers
+        if index["group"] in RECORDED:
+            held[folder.name] = builds.held_of(index, real_sets.EDGE, real_sets.GAP)
+    held["heldout.json"] = [(voice, None, None) for voice in sorted(heldout.voices())]
+
+    found, unfinished, said, missing = {}, [], {}, []
+    for folder in sorted(Path(builds.RECORDS).iterdir()):
+        if not (folder / "records.json").exists():
+            unfinished.append(str(folder))
+            continue
+        found[str(folder)] = json.loads((folder / "records.json").read_text(encoding="utf-8"))
+        if "said" in found[str(folder)]:
+            continue
+        run = next(shards.read_shard(min((folder / "shards").glob("*.tar"))))["meta"].gen["audio"].split("/")[-1]
+        told = [*Path(volume.RUNS_MOUNT).glob(f"*/{replies[run]}/said.json")] if run in replies else []
+        if told:
+            said[str(folder)] = json.loads(told[0].read_text(encoding="utf-8"))
+        else:
+            missing.append(folder.name)
+    if missing:
+        raise ValueError(f"no reply run for the sets {', '.join(missing)}: name the one of their run in --replies")
+    stored = {}
+    for folder, made in found.items():
+        if folder in said:
+            made["said"] = said[folder]
+            Path(folder, "records.json").write_text(json.dumps(made), encoding="utf-8")
+            data.commit()
+        clips, first = made["said"]["clips"], made["said"]["first"]
+        if clips not in stored:
+            stored[clips] = json.loads(Path(builds.ROOT, clips, "clips.json").read_text(encoding="utf-8"))
+        found[folder] = builds.leaks(made["manifest"], held, stored[clips], first)
+    voices = set(heldout.voices())
+    for folder in (one for one in named if not one.startswith("/")):
+        path = Path(volume.RUNS_MOUNT, folder, "records.json")
+        if not path.exists():
+            unfinished.append(folder)
+            continue
+        manifest = json.loads(path.read_text(encoding="utf-8"))["manifest"]
+        found[folder] = {"heldout.json": {name for name, _, voice in manifest if voice in voices}}
+    out = {folder: set().union(*by_set.values()) for folder, by_set in found.items()}
+    for folder in sorted(Path(head_data.ROOT).iterdir()):
+        plan = [*Path(volume.RUNS_MOUNT).glob(f"*/{folder.name.split('-')[0]}/plan.json")]
+        if not (folder / "records.json").exists() or not plan:
+            unfinished.append(str(folder))
+            continue
+        manifest = json.loads((folder / "records.json").read_text(encoding="utf-8"))["manifest"]
+        came = builds.sources(manifest, json.loads(plan[0].read_text(encoding="utf-8")))
+        found[str(folder)] = {
+            "their sources": {name for name, (source, one) in came.items() if one in out.get(source, ())}
+        }
+    read = Counter(
+        normalize(text)
+        for path in Path(read_windows.ROOT).glob("*/*/train.json")
+        for text in json.loads(path.read_text(encoding="utf-8"))
+    )
+    counts = {
+        "held": {name: len(clips) for name, clips in held.items()},
+        "headers opened": opened,
+        "folders": {
+            folder: {name: len(ids) for name, ids in by_set.items() if ids} for folder, by_set in found.items()
+        },
+        "1b": {name: len(rules.matched(builds.clips_of(asked), clips)) for name, clips in held.items()},
+        "read windows": {
+            name: sum(read[normalize(t)] for t in {t for _, t, _ in clips if t}) for name, clips in held.items()
+        },
+        "unfinished": unfinished,
+    }
+    Path(volume.RUNS_MOUNT, TASK, run_id).mkdir(parents=True, exist_ok=True)
+    Path(volume.RUNS_MOUNT, TASK, run_id, "clean.json").write_text(json.dumps(counts), encoding="utf-8")
+    runs.commit()
+    found = {folder: {name: sorted(ids) for name, ids in by_set.items() if ids} for folder, by_set in found.items()}
+    return {"counts": counts, "found": found}
 
 
 def scanned(asked) -> dict:
@@ -543,12 +621,10 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
     voice of a turn is that speaker of its dialogue, `rules.talker`, so that its turns make dialogues of one
     speaker) and from the clips of the runs `clips` of `fetch` (one
     speaker each: every pause of PAUSE_S, none longer), as the clips of a run of `fetch` for `reply` and `real`:
-    below `user-side/<run id>/`, `clips.json` with each turn's `pause` and its `place`. Leaves out a clip that a
-    build of M7-B4 holds outside `train` (the same file of the same fetch, or the same sentence of the same source:
-    a recording fetched again), and every clip of its speaker (as `clean`). With `split` "dev" (no `clips`), the
-    stored set E1_SET of at most `most` items from the held-out dev parts of J-CHAT, pauses of E1_PAUSE_S. A cut
-    turn is heard again (Qwen3-ASR, kana CER up to GATE against the corpus's words) and timed again in its clip;
-    its pause must hold."""
+    below `user-side/<run id>/`, `clips.json` with each turn's `pause` and its `place` (`clean` sweeps them). With
+    `split` "dev" (no `clips`), the stored set E1_SET of at most `most` items from the held-out dev parts of
+    J-CHAT, pauses of E1_PAUSE_S. A cut turn is heard again (Qwen3-ASR, kana CER up to GATE against the corpus's
+    words) and timed again in its clip; its pause must hold."""
     import numpy as np
 
     from saplex.align.aligner import align
@@ -625,25 +701,11 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
         del found
     print(f"{timed_windows} windows timed, {len(cut)} turns cut after {time.time() - began:.0f} s", flush=True)
 
-    # the clips of `fetch`: whole clips of one speaker; none that a B4 build holds out, nor its speaker's
-    held = [
-        row
-        for uses in sorted(Path(volume.RUNS_MOUNT, "M7-B4").glob("*/uses.json"))
-        for row in json.loads(uses.read_text(encoding="utf-8"))
-        if row["split"] != "train"
-    ]
-    files = {(row.get("root"), row.get("file")) for row in held}
-    sentences = {(row.get("source"), row.get("text")) for row in held}
+    # the clips of `fetch`: whole clips of one speaker (a recording that an evaluation keeps is swept by `clean`)
     stored = []
     for name in clips:
         root = f"{builds.ROOT}/{name}"
-        listed = json.loads(Path(root, "clips.json").read_text(encoding="utf-8"))
-        apart = {
-            row["voice"]
-            for row in listed
-            if (root, row["file"]) in files or (row["source"], row["text"]) in sentences  # a recording fetched again
-        }
-        stored += [(root, row) for row in listed if row["voice"] not in apart]
+        stored += [(root, row) for row in json.loads(Path(root, "clips.json").read_text(encoding="utf-8"))]
     waves = [replay.read_wav(Path(root, row["file"])) for root, row in stored]
     words = timed(waves, [row["text"] for _, row in stored])
 
@@ -976,9 +1038,29 @@ def audio(folders: str = "", manifest: str = "", every: int = 10):
 
 
 @app.local_entrypoint()
-def clean(sets: str, uses: str):
-    """`sets`: `<set>=<reply run>,...`, sets of `real` and the runs of their replies."""
-    print(json.dumps(clean_job.remote([one.split("=") for one in sets.split(",")], uses), indent=1))
+def clean(replies: str = "", manifest: str = str(CONFIGS / "data" / "user_side_mix.json")):
+    """The leak sweep (`clean_job`) of every set of `real`, every folder of the stages of `manifest` and every head
+    set; `replies`: `<run>=<reply run>,...`, the run of the replies of a set's records where its `records.json`
+    does not name its clips. `configs/data/left_out.json` is written again whole: the records of a match in a
+    folder that a stage still to be trained may read (not one of TRAINED alone), with the counts by held set as
+    the reason; a folder that only TRAINED stages read keeps what it had, so that a stage goes on as it began, and
+    its matches are counted. Never exits on a match: the counts are printed and kept in `clean.json` of the run."""
+    run = begin()
+    stages = {}
+    for stage, one in json.loads(Path(manifest).read_text(encoding="utf-8"))["stages"].items():
+        for folder in one["data"].split(","):
+            stages.setdefault(folder, set()).add(stage)
+    given = dict(one.split("=") for one in replies.split(",") if one)
+    made = clean_job.remote(run, given, sorted(stages))
+    before = json.loads(Path(rules.LEFT_OUT).read_text(encoding="utf-8"))
+    trained = {folder for folder, read in stages.items() if read <= TRAINED}
+    written = {folder: one for folder, one in before.items() if folder in trained}
+    for folder, by_set in sorted(made["found"].items()):
+        if folder not in trained and by_set:
+            why = ", ".join(f"{len(ids)} by {name}" for name, ids in by_set.items())
+            written[folder] = {"records": sorted(set().union(*by_set.values())), "why": f"clean {TASK}/{run}: {why}"}
+    Path(rules.LEFT_OUT).write_text(json.dumps(dict(sorted(written.items())), indent=1) + "\n", encoding="utf-8")
+    print(json.dumps(made["counts"], indent=1))
 
 
 @app.local_entrypoint()

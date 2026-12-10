@@ -251,7 +251,7 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     assert made["gen"]["audio"] == "M7-A3/old"  # the folder that holds the replies, not the new run's
 
 
-def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and_no_clip_a_b4_build_holds(
+def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and_every_clip_of_its_fetches(
     tmp_path, monkeypatch
 ):
     import numpy as np
@@ -285,8 +285,8 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and
     monkeypatch.setattr(jchat, "manifest", lambda one, token, folder, listings: speakers)
     monkeypatch.setattr(user_side.augment, "ffmpeg", lambda arguments, given: np.tile(window, 2).tobytes())
     monkeypatch.setenv("HF_TOKEN", "token")
-    # Three fetches of Common Voice: a build of B4 holds clip 0 of f1 (so all of cv-1), another one a recording
-    # of f2's sentence that it fetched before (so all of cv-2): only cv-3 of f3 is left.
+    # Three fetches of Common Voice, whose clips are all kept (`clean` sweeps them for the recordings that an
+    # evaluation keeps).
     root = tmp_path / "user-side"
     clips = {"f1": [("cv-1", "あの、雨です。"), ("cv-1", "あの、晴れです。")], "f2": [("cv-2", "あの、雪です。")]}
     clips["f3"] = [("cv-3", "あの、曇りです。")]
@@ -299,13 +299,6 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and
         (root / name / "clips.json").write_text(json.dumps(listed, ensure_ascii=False), encoding="utf-8")
         for row in listed:
             user_side.replay.write_wav(root / name / row["file"], wave([(0.2, 0.5), (1.5, 2.1)], 2.4))
-    held = {"20261209T054946Z": {"root": f"{root}/f1", "file": "clips/000000.wav", "source": "common-voice"}}
-    held["20261209T083652Z"] = {"root": f"{root}/old", "file": "clips/000009.wav", "source": "common-voice"}
-    held["20261209T054946Z"]["text"], held["20261209T083652Z"]["text"] = "あの、雨です。", "あの、雪です。"
-    for build, row in held.items():
-        (tmp_path / "runs" / "M7-B4" / build).mkdir(parents=True)
-        uses = [row | {"split": "dev", "kind": "real"}, {"split": "train", "root": "x", "file": "y"}]
-        (tmp_path / "runs" / "M7-B4" / build / "uses.json").write_text(json.dumps(uses, ensure_ascii=False))
 
     def align(model, audio, texts):
         return [
@@ -331,6 +324,6 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and
     made = json.loads((root / "new" / "clips.json").read_text(encoding="utf-8"))
     assert [(row["source"], row["voice"], row["text"]) for row in made] == [
         ("jchat", user_side.rules.talker("c1", "A"), "えっと駅まで行きました"),  # A of the dialogue c1
-        ("common-voice", "cv-3", "あの、曇りです。"),
+        *(("common-voice", voice, text) for rows in clips.values() for voice, text in rows),
     ]
     assert made[0]["place"] == "filler" and result["counts"]["jchat, not one speaker"] == 1

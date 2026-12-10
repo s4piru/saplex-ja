@@ -171,3 +171,23 @@ def test_digits_with_a_kanji_unit_and_thousands_commas_are_one_number():
     texts = ("100万回", "3万円", "1万2千円", "1,500円", "12,000円")
     assert [sets.numbers(text) for text in texts] == ["1000000回", "30000円", "12000円", "1500円", "12000円"]
     assert sets.right("100万回です", ["百万回"]) and sets.right("1,500円です", ["千五百円"])
+
+
+def test_the_leak_check_reads_the_lengths_of_a_sealed_set_from_its_spans_or_headers_on_record(tmp_path, used):
+    run = "M7-C8/20261210T000000Z"
+    found, opened = sets.lengths(written(tmp_path, made("e1", "sealed")), run, 0.1)  # the stored spans of speech
+    assert [clip["seconds"] for item in found["items"] for clip in item["clips"]] == pytest.approx([2.25, 2.25])
+    assert opened == 0 and all("pcm" not in clip for item in found["items"] for clip in item["clips"])
+    folder = written(tmp_path, made("cer", "sealed"))  # no span: the length of the file less an edge at each end
+    found, opened = sets.lengths(folder, run, 0.025)
+    assert [clip["seconds"] for item in found["items"] for clip in item["clips"]] == pytest.approx([0.15, 0.15])
+    assert opened == 2 and all("pcm" not in clip for item in found["items"] for clip in item["clips"])
+    rows = [json.loads(line) for line in used.read_text(encoding="utf-8").splitlines()]
+    assert [(one["set"], one["gate"], one["run"]) for one in rows] == [
+        ("e1-made", "leak", run),
+        ("cer-made", "leak", run),
+    ]
+    with pytest.raises(PermissionError):  # its audio is still read at the gate 4 alone
+        sets.load(folder)
+    sets.lengths(written(tmp_path, made("cer", "dev") | {"name": "cer-dev"}), run, 0.025)
+    assert len(used.read_text(encoding="utf-8").splitlines()) == 2  # a set of dev leaves no line

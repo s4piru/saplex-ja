@@ -13,6 +13,7 @@ import numpy as np
 
 from saplex.datagen.timeline import SAMPLES
 from saplex.datagen.voices import DEV
+from saplex.text.cer import normalize
 
 HELD_VOICES = frozenset(f"u{number:03d}" for number in range(DEV, 1000))  # the dev and the sealed designed voices
 SOUNDS = ("user_turn", "user_aizuchi")  # the events in which the user is heard
@@ -141,6 +142,33 @@ def stage_data(data) -> str:
 
 # Beside the manifests, and in an image that has the package at /root and the file at /configs/data.
 LEFT_OUT = Path(__file__).resolve().parents[3] / "configs" / "data" / "left_out.json"
+
+
+WITHIN = 0.1  # s between two lengths of the speech of one recording: one fetch times it 0.00-0.08 s apart
+
+
+def matched(clips, held) -> list[int]:
+    """The places in `clips` of those that may be one of the recordings `held` that an evaluation keeps, both as
+    (label, text, seconds of speech): the texts are one (`normalize`: punctuation and width aside) and the lengths
+    WITHIN of each other, for a held clip of the same label or of none (a set of the evaluation names no speaker of
+    the corpus); a held clip without a text is a held voice, and every clip of that label matches it. A clip without
+    a text matches no text."""
+    voices, by_text = set(), {}
+    for label, text, seconds in held:
+        if text is None:
+            voices.add(label)
+        else:
+            by_text.setdefault(normalize(text), []).append((label, seconds))
+    return [
+        at
+        for at, (label, text, seconds) in enumerate(clips)
+        if label in voices
+        or text is not None
+        and any(
+            other in (None, label) and abs(seconds - length) <= WITHIN
+            for other, length in by_text.get(normalize(text), ())
+        )
+    ]
 
 
 def left_out(folder, path=LEFT_OUT) -> set:

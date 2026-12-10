@@ -100,6 +100,31 @@ def read(folder, gate=None, run="") -> dict:
     return found
 
 
+def lengths(folder, run, edge) -> tuple[dict, int]:
+    """The index of the set in `folder` for the leak check of the training data (`scripts/user_side.py::clean`),
+    each clip with `seconds`, the length of its speech: its stored `speech` span, else the length of its file less
+    `edge` at each end, from the file's header (no sample is read); and how many headers were opened. The check is
+    no gate of GATES, which alone may read a sealed set's audio: a sealed set read here gains a line in `USED` with
+    the gate "leak" and `run`."""
+    folder = Path(folder)
+    found = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    check(found)
+    if found["split"] == "sealed":
+        used = {"set": found["name"], "gate": "leak", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        Path(USED).parent.mkdir(parents=True, exist_ok=True)
+        with Path(USED).open("a", encoding="utf-8") as file:
+            file.write(json.dumps(used | {"run": run}) + "\n")
+    opened = 0
+    for clip in (clip for item in found["items"] for clip in item["clips"]):
+        if "speech" in clip:
+            clip["seconds"] = clip["speech"][1] - clip["speech"][0]
+        else:
+            with wave.open(str(folder / clip["file"])) as file:
+                clip["seconds"] = file.getnframes() / file.getframerate() - 2 * edge
+            opened += 1
+    return found, opened
+
+
 def load(folder, gate=None, run="") -> dict:
     """The set in `folder`: its `index`, with every clip's `pcm`, its samples as floats. A clip is mono at 24 kHz
     in 16 bits."""

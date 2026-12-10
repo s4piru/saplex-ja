@@ -472,10 +472,17 @@ turn, the others that of a clear one (the owner, 2026-12-10). Every record is `t
 label as `user_voice` and the row of its source as `rights_id`. The sets lie on the private data volume,
 `user-side/records/<set>/` (`saplex.cloud.user_side.RECORDS`; a trainer names them as `/data/user-side/records/<set>`),
 never on the volume of the runs; the talker's `prepare` refuses a set there (decision 0085).
-`clean` copies sets of `real` to `<set>-train` without the records that may speak a clip an M7-B4 build holds outside
-`train`: a single turn of such a clip, a dialogue of its speaker (`held_records`, `saplex.datagen.shards.without`).
 A trainer reads no record that `configs/data/left_out.json` names for its folder, each folder with the reason
-(`saplex.datagen.user_side.left_out`): records a build let through, such as a held clip fetched again (M7-C1).
+(`saplex.datagen.user_side.left_out`). Only `clean` (`scripts/user_side.py::clean`, decision 0132) writes it, whole:
+a sweep of every set below RECORDS, every folder of the stages of the manifest and every head set for the records
+that may speak a recording an evaluation keeps, known by label, text and seconds of speech within 0.1 s
+(`matched`; a set of the evaluation has no label). Held: the recorded clips of M7-B4 builds outside `train`, those
+of the recorded sets below `/data/sets` but their variants (index texts and spans, or wav-header lengths), and the
+voices of `heldout.json`. A single turn of a held clip is out, and every dialogue of its speaker in a set that
+holds it (`leaks`, `held_records`); a head record is out where its source is (`sources`). Folders that only stages
+2 and 3a read keep their entry, so that trained stages go on as they began; there, in the 1b questions and in the
+read-out windows (by text alone) matches are counted, in `clean.json` of the run. `clean` never stops on a match.
+A set whose `records.json` does not name its clips (`said`) needs its reply run (`--replies`), and gets `said`.
 
 Builds are in parts that are written when done (`saplex.cloud.user_side.part`: the shard, read back, then its
 numbers; the leak check `saplex.datagen.heldout.check` sees every user voice first) and that a restart skips.

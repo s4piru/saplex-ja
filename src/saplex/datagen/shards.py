@@ -102,11 +102,3 @@ def loaded(name, files):
         return
     meta = DialogueMeta.from_json(files["meta.json"].decode())
     yield checked(arrays | {"meta": meta, "audio": files.get("audio.flac")})
-
-
-def without(path, out, ids):
-    """Copy the shard `path` to `out` without the records `ids`, byte for byte otherwise."""
-    with tarfile.open(path) as source, tarfile.open(out, "w") as copy:
-        for info in source:
-            if info.name.partition(".")[0] not in ids:
-                copy.addfile(info, source.extractfile(info))
