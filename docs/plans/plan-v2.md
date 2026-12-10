@@ -366,7 +366,7 @@ persona.
   the facts, both E4 rows), latency p50 at or below 1.0 s; a mixed result is decided by a Fable helper.
   Found by the review of the data path: the thinking pause of spec 03 never fired in any 3b data (no code sets
   the place for it, since M1-08); it is repaired with the pause turns if step 2 runs.
-- **Money**: ceiling $150 (the owner, 2026-12-10; was $100, then $130): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
+- **Money**: ceiling $180 (decision 0128; the owner's $150 of 2026-12-10, was $100, then $130): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
 - **D2's Stage II**: a proposal in the C1 report, no run. No 720 s sequences (none of ours is that long; 3b would
