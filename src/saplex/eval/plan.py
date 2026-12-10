@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from saplex.eval import chain, headed, outcomes, overlap, run, scoring, sets, tasks
+from saplex.serve.engines.paper_step import Stuck
 
 TURNS = 5  # questions of a conversation of the mode E11
 CHAINS, PLAIN = ("e11", "facts", "E11"), ("E3", "E4", "E5")  # the kinds of conversations; those that share traces
@@ -101,7 +102,10 @@ def main(engine, folders, plan, out, bank="", gate=None) -> dict:
     A conversation of an engine with its head (`headed.Paced`; `how` may have `"head": false`) has in its rows
     what the head did (`headed.turns`), and its run the score `head` (`headed.score`). A run of a set of facts
     with `"native": <result.json of saplex.eval.native.run>` has the score `native`: native mode on the same
-    turns, and the test of the run against it (`outcomes.native`)."""
+    turns, and the test of the run against it (`outcomes.native`); ValueError, before the engine is opened, if
+    native mode has no reply for one of its items. A conversation in which the engine can sample nothing
+    (`paper_step.Stuck`) is left out of the rows and the traces of that run alone: the run has it under `failed`,
+    by its item (`paired` compares two settings on the items that both have)."""
     out, read, asked, replies = Path(out), {}, [], {}
     plan = [entry if "set" in entry else entry | {"how": {"floor": False} | entry.get("how", {})} for entry in plan]
     folders_of = {entry["set"]: sets.find(entry["set"]) for entry in plan if "set" in entry}  # a set that is not there
@@ -113,6 +117,8 @@ def main(engine, folders, plan, out, bank="", gate=None) -> dict:
                 found = json.loads(Path(entry["native"]).read_text(encoding="utf-8"))["sets"]
                 rows = [row for one in found if one["name"] == index["name"] for row in one["rows"]]
                 replies[len(asked) - 1] = {row["id"]: row["reply"] for row in rows}
+                if missing := [item["id"] for item in asked[-1][2] if item["id"] not in replies[len(asked) - 1]]:
+                    raise ValueError(f"{entry['native']} has no reply of native mode for {missing} of {index['name']}")
         else:
             items = recorded(entry["mode"], entry.get("data", folders), entry["count"], bank, read)
             asked.append((entry["mode"], entry["mode"], *items))
@@ -124,14 +130,20 @@ def main(engine, folders, plan, out, bank="", gate=None) -> dict:
         if tunes:
             engine.tune(**how)
         if kind in CHAINS:
-            traces = ran = [chain.converse(engine, item["clips"]) | {"id": item["id"]} for item in items]
-            rows = []
+            traces, failed = [], {}
+            for item in items:
+                try:
+                    traces.append(chain.converse(engine, item["clips"]) | {"id": item["id"]})
+                except Stuck as error:  # the engine could sample nothing: the conversation is left out, and noted
+                    failed[item["id"]] = str(error)
+            ran, items, rows = traces, [item for item in items if item["id"] not in failed], []
             for trace, item in zip(traces, items, strict=True):
                 mine = outcomes.turns(trace, len(item["clips"]), item["checks"])
                 rows += headed.turns(trace, mine, item["checks"]) if "scripts" in trace else mine
             scores = {"facts": outcomes.facts(rows)} if kind == "facts" else {"E11": chain.e11(traces)}
             scores |= {"head": headed.score(rows, traces)} if traces and "scripts" in traces[0] else {}
             scores |= {"native": outcomes.native(rows, items, replies[number])} if number in replies else {}
+            scores |= {"failed": failed} if failed else {}
         else:
             score, row = SCORES[kind.upper()]
             kept = memo.setdefault(json.dumps(how, sort_keys=True), {}) if kind in PLAIN else {}
