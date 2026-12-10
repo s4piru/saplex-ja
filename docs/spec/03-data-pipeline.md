@@ -399,6 +399,12 @@ opening of the voice's bank (うん, はい, ええ) at `u0`, the next turn righ
 `user_aizuchi` with `pair`, and the answer whole ("keep"). `scripts/user_side.py::survey` counts all of it
 (`rules.spoken_over`).
 
+**Echo** (M7-C8, decision 0134). In `echo.share` (0.20) of the records of stage 4a or 4b whose user is a designed
+voice, the user's channel has the agent's voice as a microphone hears it from a loudspeaker (`augment.echo`, added
+before the chain of the user's side): through a reverberation of `echo.room_s`, between `echo.hz`, `echo.db` below
+the agent's energy and `echo.delay_s` (0.08-0.40 s, the round trip and the buffer of a call) behind it. Labels and
+events do not change; `gen.echo` has what was drawn. The draws follow `compose`, which they leave as it was.
+
 ## Backchannels
 
 As built (decision 0059), in `saplex.datagen.backchannel`; the clips are those of the backchannel bank.

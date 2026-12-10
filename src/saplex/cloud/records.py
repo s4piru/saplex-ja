@@ -18,7 +18,7 @@ import numpy as np
 from saplex.align.mapping import token_onsets
 from saplex.cloud.japanese import share, table
 from saplex.cloud.voice_bank import cell, voice
-from saplex.datagen import heldout
+from saplex.datagen import augment, heldout
 from saplex.datagen.encode import encode, tone
 from saplex.datagen.manifest import Entry
 from saplex.datagen.quality import check_record, check_set, late
@@ -174,7 +174,9 @@ def record(
     stages that train on the record: a record of stage 4a or 4b has the room tone of that stage. `draw` numbers
     the compositions of a dialogue: the record is composed with the seed `seed` + `draw` x OFFSET, and `gen` has
     `draw` if it is not 0. `bank` are the backchannels that `compose` may lay. A record of stage 4a whose text
-    planned no barge-in has those that `compose` draws (`barge`), and `pair` is as for `compose`. A record of the
+    planned no barge-in has those that `compose` draws (`barge`), and `pair` is as for `compose`. In `echo.share`
+    of the table of its room tone a designed user's channel has the agent's echo (`augment.echo`, before the chain
+    of `line`; `gen.echo` has what was drawn; never a recorded speaker's channel: decision 0134). A record of the
     split `train` in a held-out voice raises (`saplex.datagen.heldout`).
 
     A user who is a recorded speaker has a label and no designed voice: `recorded` is then the split of the
@@ -186,8 +188,12 @@ def record(
         heldout.check([voices[1]])
     tone = f"stage{stage[0]}" if f"stage{stage[0]}" in cfg["room_tone_dbfs"] else "stage3b"
     seed, gen = seed + OFFSET * draw, gen | {"draw": str(draw)} if draw else gen
-    barge = stage[0] == "4a" and all(turn.heard is None for turn in said)
-    line, change = compose(said, np.random.default_rng(seed), cfg, spec, tone, bank, barge, pair), line
+    barge, rng = stage[0] == "4a" and all(turn.heard is None for turn in said), np.random.default_rng(seed)
+    line, change = compose(said, rng, cfg, spec, tone, bank, barge, pair), line
+    share = cfg.get("echo", {}).get("share", {}).get(tone, 0.0)
+    if share > 0 and not recorded and rng.random() < share:  # the agent's voice in a designed user's microphone
+        leak, drawn = augment.echo(line.agent, rng, cfg["echo"])
+        line.user, gen = line.user + leak, gen | {"echo": json.dumps(drawn)}
     if change:
         line.user, chain = change(line.user, line.events)
         gen = gen | {"user_side": json.dumps(chain)}

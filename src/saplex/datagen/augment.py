@@ -6,6 +6,7 @@ was, so the frames of a record keep their labels: `voice` (pitch and vocal tract
 room tone (the background), `gated` (what a noise suppressor leaves), `band` and `opus`. `draw` draws a chain of
 them from a seed and a table of `configs/data/user_side.toml`, `process` applies it and returns the chain, which a
 record keeps in `meta.gen`. `speed` alone changes the length: it is for a clip before a timeline is composed.
+`echo` is the agent's voice from a loudspeaker as the user's microphone hears it (M7-C8).
 """
 
 import random
@@ -139,6 +140,23 @@ def band(wave, low, high) -> np.ndarray:
     rise = np.clip((freqs - 0.8 * low) / (0.2 * low), 0, 1) if low else np.ones(len(freqs))
     fall = np.clip((1.1 * high - freqs) / (0.1 * high), 0, 1)
     return np.fft.irfft(spec * np.sin(0.5 * np.pi * rise) ** 2 * np.sin(0.5 * np.pi * fall) ** 2, len(wave))
+
+
+def echo(agent, rng, cfg) -> tuple[np.ndarray, dict]:
+    """The agent's channel `agent` as the user's microphone hears it from a loudspeaker, and what was drawn for it
+    with the numpy Generator `rng` from `cfg` (`[echo]` of the timeline table): through a room whose reverberation
+    falls by 60 dB in `room_s` (white noise that decays, between `hz` by `band`), with `db` dB less energy than the
+    agent and `delay_s` behind it (the round trip and the buffer of a call). Nothing before the agent sounds."""
+    drawn = {name: round(rng.uniform(*cfg[name]), 3) for name in ("delay_s", "room_s", "db")}
+    time = np.arange(round(drawn["room_s"] * RATE)) / RATE
+    response = band(rng.standard_normal(len(time)) * np.exp(-6.9 * time / drawn["room_s"]), *cfg["hz"])
+    size = len(agent) + len(response)  # no wrap of the reverberation
+    wet = np.fft.irfft(np.fft.rfft(agent, size) * np.fft.rfft(response, size), size)
+    gain = np.sqrt(np.sum(agent**2) / (np.sum(wet**2) or 1.0)) * 10 ** (drawn["db"] / 20)
+    shift = round(drawn["delay_s"] * RATE)
+    leak = np.zeros(len(agent), np.float32)
+    leak[shift:] = gain * wet[: len(agent) - shift]
+    return leak, drawn
 
 
 def ffmpeg(arguments, data) -> bytes:

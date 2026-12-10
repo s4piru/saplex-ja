@@ -153,6 +153,22 @@ def test_band_keeps_the_telephone_band_and_nothing_else():
     assert share(0, 200) < -40 and share(4000, 12000) < -40
 
 
+def test_echo_is_the_agent_behind_its_delay_below_its_level_and_drawn_within_the_table():
+    table = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "timeline.toml").read_text())["echo"]
+    agent = np.zeros(3 * RATE, np.float32)
+    agent[RATE // 2 : 3 * RATE // 2] = augment.band(np.random.default_rng(2).standard_normal(RATE), 300, 6000)
+    for seed in range(20):
+        leak, drawn = augment.echo(agent, np.random.default_rng(seed), table)
+        again, _ = augment.echo(agent, np.random.default_rng(seed), table)
+        np.testing.assert_array_equal(leak, again)
+        assert leak.dtype == np.float32 and len(leak) == len(agent)
+        assert all(low <= drawn[name] <= high for name, (low, high) in table.items() if name in drawn)
+        start = RATE // 2 + round(drawn["delay_s"] * RATE)
+        assert np.abs(leak[:start]).max() < 1e-6 < np.abs(leak[start : start + RATE // 10]).max()
+        level = 10 * np.log10(np.sum(leak**2) / np.sum(agent**2))
+        assert level == pytest.approx(drawn["db"], abs=0.1)
+
+
 @opus
 def test_opus_spends_the_bits_it_is_given():
     wave = bursts()
