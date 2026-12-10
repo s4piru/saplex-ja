@@ -374,9 +374,10 @@ def test_the_diarizer_turns_of_a_part_are_read_again_from_its_manifest_and_say_w
     }
     assert jchat.speakers(cut) == [(0.0, 4.0, "A"), (4.5, 6.5, "B"), (7.0, 10.0, "A")]
     turns = jchat.speakers(cut)
-    assert jchat.alone(turns, 0.5, 3.9) and jchat.alone(turns, 7.5, 9.0) and jchat.alone(turns, 3.5, 4.4)
-    assert not jchat.alone(turns, 3.0, 5.0)  # A, then B in the silence behind A's words
-    assert not jchat.alone(turns, 6.6, 6.9)  # nobody: no turn to say who
+    assert jchat.alone(turns, 0.5, 3.9) == jchat.alone(turns, 7.5, 9.0) == jchat.alone(turns, 3.5, 4.4) == "A"
+    assert jchat.alone(turns, 4.6, 6.0) == "B"
+    assert jchat.alone(turns, 3.0, 5.0) is None  # A, then B in the silence behind A's words
+    assert jchat.alone(turns, 6.6, 6.9) is None  # nobody: no turn to say who
     part = tmp_path / "podcast-00002"
     part.mkdir()
     (part / "meta.json").write_text(json.dumps({"cuts": ["c1", "c1"]}), encoding="utf-8")
@@ -398,3 +399,4 @@ def test_the_diarizer_turns_of_a_part_are_read_again_from_its_manifest_and_say_w
     assert asked == [jchat.BASE + jchat.listing("podcast"), jchat.BASE + "cuts-2"]
     jchat.manifest(part, "token", tmp_path, listings)  # the listing of a subset is read once
     assert asked[2:] == [jchat.BASE + "cuts-2"]
+    assert jchat.manifest(part, "token", tmp_path, listings, jchat.words) == {"c1": [(0.5, 0.8, "あ")]}  # or the words
