@@ -21,3 +21,14 @@ adapter = 5e-5
 lora = 1e-5
 rows = 1e-4
 proj = 1e-4
+
+# Stage C of plan v2 (`train --v2`; docs/spec/04-thinker-training.md, "Stage C of plan v2"): the updates of M4-03.
+# `ear` of the updates are updates of stage 1b on the fresh questions (`--asked`, with the read-out windows of
+# `--heard`), whose answers are held to the pack of 1b (`--anchor`) by `hold` times a KL. `gaps` of the user's gaps
+# behind a turn of the agent are made `gap_s` seconds long (`duplex_data.long_gaps`).
+[v2]
+steps = 1500
+ear = 0.15
+hold = 1.0
+gaps = 0.1
+gap_s = [2.0, 10.0]

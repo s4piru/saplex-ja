@@ -286,8 +286,9 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   longest windows as their read-out, and with the longest streams: more than any micro-batch of the run holds. The
   stage `head` tries its longest micro-batch first on either ear. In every
   stage but 1b an update that runs out of memory later is made again from micro-batches of one example each (the
-  same update: the sums are of the window; not in 1b, whose read-out is weighted by the micro-batch); if that
-  fails too, or at once in 1b, it makes no update, and a
+  same update: the sums are of the window; not in 1b, nor for an update of stage 1b among those of a later stage
+  of plan v2, whose read-out is weighted by the micro-batch); if that fails too, or at once for such an update, it
+  makes no update, and a
   line of `skipped.txt` in the run folder counts it (`skipped` in `result.json`; an update that fails again after
   a restart is counted again, so the number is at least the updates left out). The fifth such update in a row
   fails the run, which goes on from its last checkpoint when it is started again.
@@ -329,7 +330,9 @@ Stage 1b of a pack of the streaming ear trains on the fresh questions (spec 03, 
   of ReazonSpeech; `unheard` in `result.json` counts them), and `apart` raises if one is left in.
 - **One run, one call.** The first start keeps `--start`, `--data`, `--dev`, `--against`, `--heard` and `details`
   as `call.json` in the run; a start of the run with another of them raises before anything is read or measured
-  (`recalled`): the key of a checkpoint has the questions and `streams` alone, a kept dev measure none.
+  (`recalled`): the key of a checkpoint has the questions and `streams` alone, a kept dev measure none. So does a
+  start without `--dev` or `--v2` of a run that kept a `call.json`, and one with them of a run that has a
+  checkpoint and kept none.
 - **Weights.** An id of the teacher's answer that copies a detail of the question counts `details` times (2.5) in
   the distillation: `fresh.copied` marks, for each detail, every shortest run of ids that says it as the answer
   check reads it (`fresh.says`); the loss is still divided by the plain count of the ids.
@@ -352,7 +355,67 @@ Stage 1b of a pack of the streaming ear trains on the fresh questions (spec 03, 
   `model.pt` of a run that reached its last step is the pack of that step; the kept pack is `model-<kept>.pt`.
 - `facts --start <pack> --against <task>/<run>/dev/<step>.json` measures dev fact test v2 through a pack of either
   ear (the audio adapter reads the codes of `set_codes_job`) and pairs the facts of that dev measure with it,
-  item by item (`paired.table`).
+  item by item (`paired.table`). `facts --start <1b>,<2>,<3a> --probe <records of the fact probe>` loads the
+  thinker once and measures the packs in turn (task M7-C1: where content is lost stage by stage): each also
+  answers the 28 records of the fact probe turn by turn, as `answer` asks the new ear (`probed`), and `later` in
+  `facts.json` has each later pack's facts and their difference to the first pack's, paired item by item.
+
+## Stage C of plan v2 (task M7-C1)
+
+Stages 2, 3a, 3b, 4a and 4b once more, for either ear, from a pack of 1b: `train --stage <stage> --data
+configs/data/user_side_mix.json:<stage> --v2 --start <pack of the stage before> --anchor <pack of 1b> --asked
+<folders of the fresh questions> --dev <their dev folders> --heard <windows of the read-out>`. `--v2` lays the table `[v2]` of the stage file
+over its settings; without it nothing of the table reaches the job, and a stage is what it was.
+
+| Key of `[v2]` | Stages | Meaning |
+|---|---|---|
+| `steps` | 2: 3,000; 3b: 1,500 | the updates of a whole run are those of M4-03 (3a 3,375; 4a and 4b 1,000) |
+| `ear` 0.15 | 2, 3a, 3b | the share of the updates that are updates of stage 1b |
+| `hold` 1.0 | 2, 3a, 3b | the weight of the KL that holds their answers to the pack of 1b |
+| `gaps` 0.1, `gap_s` [2, 10] | 3b | the share of the user's gaps behind a turn of the agent made that long |
+| `basis` 0.15 | 4b | the share of the records drawn that are real conversations, with `--basis <folders>` alone |
+
+- **Updates of stage 1b** (`beside`). Of every 1,000 updates, `ear` are set aside, drawn with the seed
+  (`thinker_train.turn`); the examples of the stage of such a step are not read. Such an update has as many
+  micro-batches as the stage accumulates, each of `batch` of `1b.toml` (4) fresh questions with one read-out
+  window each, so `ear` is also the share of the micro-batches; for the streaming ear every second one is a stream
+  batch, in turn from one such update to the next. The questions are read in passes of their own, after the leak
+  checks of stage 1b (`checked`, `apart`); a window of the read-out with a recording of a dev question of `--dev`
+  is left out as there (`result.json`: `unheard`), and a pack of the streaming ear does not start without
+  `--dev`; windows of codes cannot leave one out, and such a recording among them stops the job. Its loss is that
+  of stage 1b (the distillation of the thinker that reads, with the weights of the details for the streaming ear,
+  and the read-out), and it trains what the stage trains: the LoRA in 2 and 3a, with the audio adapter from 3b
+  on, and the output rows `pout` of the control tokens (15 in stage 2, all 17 from 3a on), as the loss of 1b is
+  over the whole vocabulary; never `pin`, as the layout of 1b reads no control token, never the streaming ear,
+  which is frozen, and never `proj`, which one stream does not read.
+- **The hold** (`held`, `drift`). To that loss `hold` times KL(1b model || model) is added, a mean over the ids of
+  the answers of the questions, over the vocabulary without the 17 control tokens as in Eq. 9: both hear the same
+  audio of the question through their own ear, in the one-stream layout of 1b. The 1b model is the pack of
+  `--anchor`, put into the one model for a pass (`reference_logp`); it is a third part of the loss, with a graph
+  of its own. Before the first update `strayed` is this KL an id without dropout on the longest questions
+  (`result.json`); for a run that starts from the pack of `--anchor` more than 1e-4 raises.
+- **Long gaps** (`duplex_data.long_gaps`). With the probability `gaps`, a gap between the SS of a turn of the
+  agent and the user's next turn gets frames in its middle until it is `gap_s` seconds long (drawn evenly, with
+  the id of the record: the same whenever the record is read). There the agent is fed and gives PAD, and the
+  user's channel repeats its frames before, codes and samples of the same frames (1,280 samples a frame), from
+  13 frames behind the user's last sound on (its tail is not repeated; with no such frame before the middle of
+  the gap, the gap stays). A turn that the user speaks over has no gap, nor has one that another turn of the
+  agent follows before the user's next turn. The records keep the 5% of gaps of 2 to 4 s of their build.
+- **Data.** `--data <manifest>:<stage>` names the folders (spec 03, "User side"): 4a reads the barge-in records of
+  M7-A4 that way. The real conversations of M7-A9 are read only with `--basis`: they are a pool of their own with
+  the share `basis` of what is drawn (`thinker_train.pools`).
+- **A short run.** `--fraction f` runs `f` of the updates of the stage and writes a checkpoint, with a pack
+  `model-<step>.pt`, every `250 f` updates; the warm-up (3%) and the cosine are shares of the run and need nothing.
+- **Losses of work.** The longest micro-batch of every kind (the records, by their frames with the long gaps of
+  the stage, at most its cut, `frames` in `result.json`; the questions with the longest windows;
+  with the longest streams) goes through the backward pass before the first update, for both ears (`fits`:
+  `worst`, `ear_worst`, `ear_worst_stream`); an update that the memory fails is left out and counted; the run keeps
+  its arguments and settings as `call.json` and stops when it is taken up with others or without `--v2`, as a
+  plain run does when it is taken up with `--v2` (the key of the checkpoint is the same in 3a and 4a);
+  `result.json` counts the updates of each kind and their seconds (`drawn`): those of the start that wrote it,
+  as `seconds`, not of a run that was taken up as a whole.
+- Not built: the split of the LoRA into content and timing; the updates of 1b and the long gaps in 4a and 4b (a
+  line in their tables turns them on).
 
 ## Streaming ear (task M7-B5)
 

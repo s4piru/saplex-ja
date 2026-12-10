@@ -19,3 +19,8 @@ adapter = 5e-5
 lora = 1e-5
 rows = 1e-4
 proj = 1e-4
+
+# Stage C of plan v2 (`train --v2`; docs/spec/04-thinker-training.md, "Stage C of plan v2"): `basis` of the records drawn
+# are the real conversations of M7-A9, when `--basis` names their folders; without it they are not read.
+[v2]
+basis = 0.15
