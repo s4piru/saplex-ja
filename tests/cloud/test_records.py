@@ -224,6 +224,21 @@ def test_a_place_is_loud_where_the_room_would_loop_the_clips_own_sound(tmp_path)
     two = user("えっと、三本は…ください。", said[0], ["三本", 0.5, 0.7], ["は", 0.7, 0.8], ["ください", 0.95, 2.4])
     made = two(gap)
     assert (made.cut, made.chosen, made.loud) == ([(0.3, 0.5), (0.8, 0.95)], 1, (1,))
+    # The longest silence second in word order (behind は), the first loud: `loud` names its place in `cut`.
+    late = user("えっと、三本はください。", said[0], ["三本", 0.45, 0.7], ["は", 0.7, 0.8], ["ください", 1.2, 2.4])
+    made = late((19200, 28800))  # 0.8 to 1.2 s quiet, 0.3 to 0.45 s at the level of the speech
+    assert (made.cut, made.loud) == ([(0.8, 1.2), (0.3, 0.45)], (1,))
+
+
+def test_a_fill_is_quiet_up_to_20_db_under_the_90th_percentile_of_the_clips_steps():
+    # Steps of 20 ms: 6 at 1.0 (fewer than a tenth), 40 at 0.2, the others at 0.05: the 90th percentile is 0.2 and a
+    # fill is quiet up to 0.02; the loudest step (1.0) or the median (0.05) would give another limit.
+    steps = np.full(125, 0.05)
+    steps[30:36], steps[40:80] = 1.0, 0.2
+    words = [["えっと", 0.1, 0.3], ["三本", 0.5, 1.4], ["ください", 1.4, 2.4]]  # no room outside the speech
+    for db, quiet in ((3.0, False), (-3.0, True)):
+        steps[15:25] = 0.02 * 10 ** (db / 20)  # the silence from 0.3 to 0.5 s, whose middle half is played
+        assert records.quiet_fill(np.repeat(steps, 480).astype(np.float32), words, 0) == quiet
 
 
 def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
