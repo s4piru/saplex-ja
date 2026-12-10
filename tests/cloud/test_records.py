@@ -216,10 +216,10 @@ def test_a_monologue_is_one_turn_and_its_records_have_backchannels_in_three_vari
     )
     assert rows == [["0000", 1, 1]] and dropped == {} and kept == ["0000-01"]
     metas = [one["meta"] for one in records_]
-    assert [(meta.id, meta.seed) for meta in metas] == [  # apart from the draws of 3b (records.OFFSET)
-        ("d4b-000000", 10**7),
-        ("d4b-000000-v1", 10**7 + 10**6),
-        ("d4b-000000-v2", 10**7 + 2 * 10**6),
+    assert [(meta.id, meta.seed) for meta in metas] == [
+        ("d4b-000000", 0),
+        ("d4b-000000-v1", 10**6),
+        ("d4b-000000-v2", 2 * 10**6),
     ]
     assert len({tuple(meta.events[0]["clauses"]) for meta in metas}) == 3  # another draw in every variant
     for one in records_:
@@ -270,6 +270,13 @@ def test_build_makes_a_record_of_every_dialogue_with_an_exchange(tmp_path):
     assert test[0].shape == test[1].shape == (50, 8) and test[0].min() > 300 and not test[1].any()
     shards.write_shard(made, tmp_path / "a.tar", test)
     assert [back["meta"] for back in shards.read_shard(tmp_path / "a.tar")] == [meta]
+    # Another composition of the same dialogues draws afresh: the seed + draw x OFFSET, named in `gen`.
+    again, *_ = records.build(
+        dialogues, "a000", found, words, spans, read, CFG, SPEC, stream, lambda *pcm: b"fLaC", gen, TOKENS, draw=2
+    )
+    meta2 = again[0]["meta"]
+    assert (meta2.id, meta2.seed, meta2.gen) == ("d3b-000000", 2 * records.OFFSET, gen | {"draw": "2"})
+    assert meta2.events != meta.events and meta2.noise_dbfs != meta.noise_dbfs
     half = TOKENS | {3: "三".encode()[:2]}  # a token that ends inside a character: the record is dropped
     pack = lambda *pcm: b""  # noqa: E731
     *_, dropped, kept = records.build(dialogues, "a000", found, words, spans, read, CFG, SPEC, stream, pack, gen, half)
@@ -361,8 +368,9 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     assert sorted(one["file"] for one in third.asked[1][3]) == sorted(passing)
     options, (run_id, _, deadline, asked, agent, by_row, words, spans, items, spent, stage, *bank) = fourth.asked
     assert (options["gpu"], run_id, agent, asked, stage) == ("L4", "run1", "a000", dialogues, ["3b"])
-    # No backchannels, composed once, the overlap of the table, the first run's folder, the text run of the scripts.
-    assert bank == [None, 1, None, "", "run"]
+    # No backchannels, composed once, the overlap of the table, the first run's folder, the text run of the scripts,
+    # the first composition.
+    assert bank == [None, 1, None, "", "run", 0]
     assert set(by_row) == {row["id"] for row in rows} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" and by_row["0000-01"]["passes"]
     assert by_row["0000-02"]["file"] == "run2/line/u000/0000-02.wav" in words
@@ -408,13 +416,13 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     fourth.asked.clear()  # stage 4a has the users' backchannels; a text run of dialogues has none of the agent
     (tmp_path / "backchannels.json").write_text(json.dumps({"a": {}, "u": {"うん": ["M1-04/run/bc/u000/ub01.wav"]}}))
     (tmp_path / "result.json").write_text(json.dumps({"run": "run"}), encoding="utf-8")
-    script.records.info.raw_f(scripts=str(tmp_path), stage="4a,4b", resume="run1,run2,run3", overlap="0.3,0.8")
+    script.records.info.raw_f(scripts=str(tmp_path), stage="4a,4b", resume="run1,run2,run3", overlap="0.3,0.8", draw=1)
     assert fourth.asked[1][0] == "run1" and fourth.asked[1][5:8] == (by_row, words, spans)
     bank = {"a": [], "u": {"u000": [["うん", "M1-04/run/bc/u000/ub01.wav"]]}}
-    assert fourth.asked[1][10:] == (["4a", "4b"], bank, 1, [0.3, 0.8], "", "run")
+    assert fourth.asked[1][10:] == (["4a", "4b"], bank, 1, [0.3, 0.8], "", "run", 1)
     fourth.asked.clear()  # a second composition of the same clips beside the first
     script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into="run1-wide")
-    assert fourth.asked[1][0] == "run1" and fourth.asked[1][-2] == "run1-wide"
+    assert fourth.asked[1][0] == "run1" and fourth.asked[1][-3] == "run1-wide"
     monkeypatch.setattr(script, "SOURCE", "M4-01")  # the runs of another task: no clip of it is made again here
     with pytest.raises(SystemExit, match="name the runs of all tries of the command of M4-01"):
         script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2")

@@ -30,7 +30,7 @@ from saplex.datagen.voices import split
 RIGHTS = "synthetic-ja-v0"  # the row of configs/rights.jsonl for speech and text that the confirmed models made
 SILENT = 0.5  # s of a user's turn in which nobody speaks, before a sentence of a script without a user
 ROOM = 0.05  # s of a sentence's clip that a monologue keeps before its first and behind its last word
-OFFSET = 10_000_000  # more on the seed of a record of stage 4a or 4b: a second composition of a dialogue draws afresh
+OFFSET = 10_000_000  # more on the seed of a record for each `draw`: another composition of a dialogue draws afresh
 
 
 def plan(spoken, registry, count, first=0, each=1) -> tuple[list, list, dict]:
@@ -128,15 +128,15 @@ def overlapping(cfg, gen, overlap) -> tuple[dict, dict]:
 
 
 def record(
-    name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",), bank=None, recorded=None, line=None
+    name, said, seed, voices, cfg, spec, step, pack, gen, stage=("3b",), bank=None, recorded=None, line=None, draw=0
 ) -> dict:
     """The record `name` of a dialogue with the turns `said`, as `saplex.datagen.shards` takes it. `voices` are
     the ids of the agent's and of the user's voice, whose number gives the split; `step` is a new stream of the
     codec, `pack(user, agent)` the bytes of `audio.flac`, `gen` the revisions for `DialogueMeta.gen`, `stage` the
-    stages that train on the record: a record of stage 4a or 4b has the room tone of that stage, and its draws
-    the seed `seed` + OFFSET, so that it is composed apart from the record of 3b of the same dialogue. `bank` are
-    the backchannels that `compose` may lay. A record of the split `train` in a held-out voice raises
-    (`saplex.datagen.heldout`).
+    stages that train on the record: a record of stage 4a or 4b has the room tone of that stage. `draw` numbers
+    the compositions of a dialogue: the record is composed with the seed `seed` + `draw` x OFFSET, and `gen` has
+    `draw` if it is not 0. `bank` are the backchannels that `compose` may lay. A record of the split `train` in a
+    held-out voice raises (`saplex.datagen.heldout`).
 
     A user who is a recorded speaker has a label and no designed voice: `recorded` is then the split of the
     record and the row of the rights register for the recording. `line(wave, events)` gives the user's channel
@@ -146,7 +146,7 @@ def record(
     if part == "train" and not recorded:
         heldout.check([voices[1]])
     tone = f"stage{stage[0]}" if f"stage{stage[0]}" in cfg["room_tone_dbfs"] else "stage3b"
-    seed += OFFSET * stage[0].startswith("4")
+    seed, gen = seed + OFFSET * draw, gen | {"draw": str(draw)} if draw else gen
     line, change = compose(said, np.random.default_rng(seed), cfg, spec, tone, bank), line
     if change:
         line.user, chain = change(line.user, line.events)
@@ -187,6 +187,7 @@ def build(
     stage=("3b",),
     bank=None,
     variants=1,
+    draw=0,
 ) -> tuple:
     """The records of `dialogues` (see `plan`), the codes of the tone test, one row for every dialogue,
     `[number, exchanges kept, exchanges of the script]`, what `saplex.datagen.quality.check_record` finds
@@ -197,7 +198,7 @@ def build(
     With `bank`, the clips of the backchannels (`a`: `(item, token ids, clip)` of the agent, `u`: such
     `(item, clip)` by the user voice), a dialogue is composed with them, `variants` times: the first record is
     the parent and has the name of the dialogue, the others have `-v1`, `-v2` behind it (a name has no dot: a
-    shard takes what is before the first one for the key of a sample) and another seed."""
+    shard takes what is before the first one for the key of a sample) and another seed. `draw` as for `record`."""
     with stream() as step:
         test = encode(step, *tone())
     records, rows, dropped, kept = [], [], {}, []
@@ -209,7 +210,7 @@ def build(
             with stream() as step:
                 name = f"d{stage[0]}-{int(number):06d}" + f"-v{variant}" * (variant > 0)
                 seed = int(number) + 1_000_000 * variant
-                one = record(name, said, seed, (agent, user), cfg, spec, step, pack, gen, stage, mine)
+                one = record(name, said, seed, (agent, user), cfg, spec, step, pack, gen, stage, mine, draw=draw)
             if problems := check_record(one, spec, tokens):
                 dropped[name] = problems
             else:

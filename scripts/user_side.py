@@ -24,10 +24,10 @@ text run for them (`saplex.datagen.textgen.given`), and `real`, given that run a
 saplex-runs M7-A3/<run id>`), has the agent's voice say the replies, times them as `scripts/tts_bakeoff.py::records`
 does (its jobs, included here; a reply whose clip fails its gates is not made again) and composes the records:
 `<run id>` holds the single turns (stages 1b, 2, 3a), `<run id>-3b` dialogues of one speaker each, out of the
-same exchanges (`--times` cuts of every speaker's exchanges); `--stage 4a,4b` names them `<run id>-4a`, draws them
-apart from those of 3b and gives a voice the backchannels of its own recordings that `backchannels.json` of the
-run of the clips lists. No audio of a recorded clip leaves the data volume
-but inside the records, on the volume of the runs. `--again <run>`, with `SAPLEX_SOURCE=<its task>` and the
+same exchanges (`--times` cuts of every speaker's exchanges); `--stage 4a,4b` names them `<run id>-4a` and gives a
+voice the backchannels of its own recordings that `backchannels.json` of the run of the clips lists, `--draw <k>`
+composes them with fresh draws (as `scripts/tts_bakeoff.py::records`). No audio of a recorded clip leaves the data
+volume but inside the records, on the volume of the runs. `--again <run>`, with `SAPLEX_SOURCE=<its task>` and the
 options of that run, composes the dialogues of that run again with the table as it is now (the response delay of
 M7-C1's second arm): no reply is made, heard or timed again, the speakers that `<run>-3b` keeps out of training
 stay out (`left_out.json`, the copy of `clean`), and the records go to the folder of a new run.
@@ -346,12 +346,14 @@ def real_job(
     source: str = "",
     again: str = "",
     stage: tuple = ("3b",),
+    draw: int = 0,
 ) -> dict:
     """The records of `real` (see the top of the file); with `source` and `again`, the task and the run whose
     replies are composed again (`real --again`), the dialogues alone, from the replies in that task's folder,
     without the speakers that the set `<again>-3b` keeps out of training (`builds.kept_out`). The dialogues are
     the set `<run>-<first of stage>` of the stages `stage`; for stage 4a or 4b with the backchannels that
-    `backchannels.json` of the run of the clips gives the voices, if it has one (`builds.own`)."""
+    `backchannels.json` of the run of the clips gives the voices, if it has one (`builds.own`). `draw` numbers the
+    composition (`saplex.cloud.records.record`)."""
     began = time.time()
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / f"attempt-real-{attempt}", runs.commit)
@@ -409,6 +411,7 @@ def real_job(
                     stage,
                     at,
                     bank,
+                    draw,
                 )
                 metas = [one["meta"] for one in made]
                 numbers |= {"groups": len(chunk), "dropped": dropped, "kept": kept, "frames": [m.frames for m in metas]}
@@ -427,7 +430,7 @@ def real_job(
         merged = {key: [item for one in done for item in one[key]] for key in ("kept", "frames", "manifest")}
         merged |= {key: sum(one[key] for one in done) for key in ("groups", "back")}
         merged |= {key: {k: v for one in done for k, v in one[key].items()} for key in ("dropped", "chains", "kinds")}
-        merged |= {"rights": sorted({r for one in done for r in one["rights"]}), "said": said}
+        merged |= {"rights": sorted({r for one in done for r in one["rights"]}), "said": said, "draw": draw}
         merged["bytes"] = sum(shard.stat().st_size for shard in (folder / "shards").glob("*.tar"))
         (folder / "records.json").write_text(json.dumps(merged), encoding="utf-8")
         data.commit()
@@ -882,6 +885,7 @@ def real(
     run: str = "",
     again: str = "",
     stage: str = "3b",
+    draw: int = 0,
 ):
     begin()
     said = json.loads(Path(scripts, "said.json").read_text(encoding="utf-8"))
@@ -931,6 +935,7 @@ def real(
             source,
             again,
             stage.split(","),
+            draw,
         )
     )
     seconds = sum(one["seconds"]["job"] for one in ((made,) if again else (clips, heard, second, made)))

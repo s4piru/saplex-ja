@@ -55,6 +55,8 @@ overlap in seconds, in the place of `barge_in.overlap_s` of `configs/data/timeli
 says so. With `SAPLEX_SOURCE=<task>` the runs that `--resume` names are those of a finished command of that task:
 its clips are composed again, and the shard and `records.json` go to the folder of this task, under the id of
 the first run, or under `--into <name>` (two compositions of the same clips side by side, as M7-C1's two arms).
+`--draw <k>` composes them with fresh draws, the seed of a record k x 10,000,000 more (`records.OFFSET`): 0 for
+the first composition of 3b, 1 for that of 4a and 4b, 2 for a second one of 3b; records.json has `draw`.
 
 `bakeoff` runs two jobs one after the other, `saplex.cloud.tts_bakeoff.synthesize` and `recognize`, and prints the
 tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `<task>/<run id>/`, with
@@ -217,6 +219,7 @@ def records_job(
     overlap: list | None = None,
     into: str = "",
     text: str = "",
+    draw: int = 0,
 ) -> dict:
     import numpy as np
     import soundfile
@@ -263,6 +266,7 @@ def records_job(
         stage,
         clips,
         variants,
+        draw,
     )
     shard = out / "shards" / "000000.tar"
     shard.parent.mkdir(exist_ok=True)
@@ -275,6 +279,7 @@ def records_job(
     result = {
         "run": run_id,
         "text": text,
+        "draw": draw,
         "rows": rows,
         "dropped": dropped,
         "kept": kept,
@@ -442,6 +447,7 @@ def records(
     variants: int = 1,
     overlap: str = "",
     into: str = "",
+    draw: int = 0,
 ):
     if TASK == "M1-03":
         sys.exit("the records are task M1-08: run it with SAPLEX_TASK=M1-08")
@@ -504,6 +510,7 @@ def records(
             over,
             into,
             text,
+            draw,
         )
     )
     seconds = packed["spent"][0]

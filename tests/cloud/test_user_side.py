@@ -230,11 +230,11 @@ def heard(file):
     return np.concatenate([np.zeros(3600), np.full(20400, 0.1), np.zeros(3600)]).astype(np.float32)
 
 
-def built(groups, made, table=REAL, stage=("1b", "2", "3a"), bank=None):
+def built(groups, made, table=REAL, stage=("1b", "2", "3a"), bank=None, draw=0):
     scripts, clips, found, words, spans = made
     pack, gen = lambda user, agent: user, {"audio": "M7-A3/run"}  # noqa: E731
     args = (scripts, clips, "a000", found, words, spans, heard, CFG, table, SPEC, stream, pack, gen, TOKENS, stage)
-    return user_side.real(groups, *args, 0, bank)
+    return user_side.real(groups, *args, 0, bank, draw)
 
 
 def test_real_makes_a_training_record_of_a_recorded_clip_and_the_thinkers_reply():
@@ -318,9 +318,10 @@ def test_a_real_voice_says_backchannels_of_its_own_recordings_only_and_in_a_comp
     given, record = [], user_side.real_records.record
     monkeypatch.setattr(user_side.real_records, "record", lambda *a: given.append(a[10]) or record(*a))
     made = exchanges(3, "jchat", "jc-0000000001")
-    found, dropped, kept, kinds = built([["0000", "0001", "0002"]], made, REAL, ("4a", "4b"), bank)
+    found, dropped, kept, kinds = built([["0000", "0001", "0002"]], made, REAL, ("4a", "4b"), bank, 1)
     meta = found[0]["meta"]
     assert (meta.id, meta.stage, meta.seed, meta.user_voice) == ("d4a-000000", ["4a", "4b"], 10**7, "jc-0000000001")
+    assert meta.gen["draw"] == "1"  # composed apart from the dialogue of 3b
     assert CFG["room_tone_dbfs"]["stage4a"][0] <= meta.noise_dbfs <= CFG["room_tone_dbfs"]["stage4a"][1]
     (item, clip), *others = given[0]["u"]
     assert given[0]["a"] == [] and item == "うん" and np.array_equal(clip, heard("clips/bc/000001.wav")) and not others

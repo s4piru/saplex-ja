@@ -418,9 +418,10 @@ runs are one set, whose gates it judges over all of them.
 
 `scripts/tts_bakeoff.py::records` makes every set from a folder of scripts; a record is named `d<first stage>-<number
 of its script>` and lists the stages that train on it (`--stage`). It is composed with the seed `<number>`
-(1,000,000 more for each variant); a record whose first stage is 4a or 4b draws with `saplex.cloud.records.OFFSET`
-(10,000,000) more, so that a second composition of a dialogue of 3b for those stages has fresh draws. Its
-`records.json` names the text run in `text`.
+(1,000,000 more for each variant) plus `--draw` x `saplex.cloud.records.OFFSET` (10,000,000), so that another
+composition of the same clips has fresh draws: `--draw 0` for the first composition of 3b, 1 for that of 4a and
+4b, 2 for a second one of 3b (`gen.draw` of the records and `draw` of `records.json`, which names the text run in
+`text`). A stage lists no two compositions of one dialogue with the same `draw`.
 
 | Set | Scripts | Records |
 |---|---|---|
@@ -473,8 +474,8 @@ speaker: a clip is a voice of its own and enters single turns only). `reply` has
 every sentence (`textgen.given`; its ids are saved). `real` writes two sets: `<run id>`, single turns for stages
 1b, 2 and 3a, and `<run id>-3b`, dialogues of one speaker each out of 3 to 6 of those exchanges, with the gaps of
 "Timeline rules" and no new synthesis (`saplex.datagen.user_side.dialogues`); `--stage 4a,4b` names the dialogues
-`<run id>-4a` (with `--again` the only set), drawn as records of 4a are, with the voices' own backchannels
-("Backchannels"). The `records.json` of a set has `said` (`said.json` of its reply run: the run of the clips and
+`<run id>-4a` (with `--again` the only set), with the voices' own backchannels ("Backchannels"); `--draw` as for
+`records` ("Sets of M1"). The `records.json` of a set has `said` (`said.json` of its reply run: the run of the clips and
 the first clip) and `kinds` (by record, the kind of each user turn: `saplex.datagen.user_side.kind`, the first of
 trailing, correction, request, question, chit-chat that fits). A user's turn that ends on a word that
 continues the sentence (`saplex.datagen.user_side.trailing`: its last spoken morpheme is one of the particles

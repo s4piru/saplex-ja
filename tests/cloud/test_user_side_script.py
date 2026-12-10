@@ -106,7 +106,7 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     assert [who["id"] for who in spoke] == ["a000"] and planned == cells  # the agent alone speaks: the users are clips
     assert sorted(clip["file"] for clip in jobs[2].asked[1][3]) == sorted(passing)
     options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, *how) = jobs[3].asked
-    assert (options["gpu"], run, voice, times, seed, how) == ("L4", "run1", "a000", 2, 0, ["", "", ["3b"]])
+    assert (options["gpu"], run, voice, times, seed, how) == ("L4", "run1", "a000", 2, 0, ["", "", ["3b"], 0])
     assert link == {"clips": "20261209T000000Z", "first": 0} and lines == rows
     assert set(by_row) == {row["id"] for row in replies} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" in words
@@ -126,10 +126,10 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     monkeypatch.setattr(user_side, "begin", lambda: "run2")
     for job in jobs:
         job.asked.clear()
-    user_side.real.info.raw_f(scripts=str(scripts), times=2, again="old", stage="4a,4b")
+    user_side.real.info.raw_f(scripts=str(scripts), times=2, again="old", stage="4a,4b", draw=1)
     assert jobs[0].asked == jobs[1].asked == jobs[2].asked == []
-    _, (run, *_, by_row, words, spans, times, seed, source, again, stage) = jobs[3].asked
-    assert (run, times, seed, source, again, stage) == ("run2", 2, 0, "M7-A3", "old", ["4a", "4b"])
+    _, (run, *_, by_row, words, spans, times, seed, source, again, stage, draw) = jobs[3].asked
+    assert (run, times, seed, source, again, stage, draw) == ("run2", 2, 0, "M7-A3", "old", ["4a", "4b"], 1)
     assert by_row["0000-01"]["file"] == "old/line/a000/0000-01.wav" in words and set(spans) == {
         f"old/{file}" for file in passing
     }
@@ -219,7 +219,7 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
         return numbers | {"back": 0}
 
     def real(*given):
-        made.update(gen=dict(given[13]), stage=given[15], bank=given[17])
+        made.update(gen=dict(given[13]), stage=given[15], bank=given[17], draw=given[18])
         return [], {}, [], {f"d{given[15][0]}-000000": ["question"]}
 
     for name, value in (("ROOT", str(root)), ("RECORDS", str(records)), ("part", part)):
@@ -254,10 +254,11 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     (root / "fetch" / "backchannels.json").write_text(json.dumps(bank), encoding="utf-8")
     user_side.real_job.local("new", "2", 0.0, *given, "old", ("3b",))
     assert made["bank"] is None  # none for 3b
-    user_side.real_job.local("new", "3", 0.0, *given, "old", ["4a", "4b"])
-    assert (made["stage"], made["bank"]) == (["4a", "4b"], bank)
+    user_side.real_job.local("new", "3", 0.0, *given, "old", ["4a", "4b"], 1)
+    assert (made["stage"], made["bank"], made["draw"]) == (["4a", "4b"], bank, 1)
     found = json.loads((records / "new-4a" / "records.json").read_text(encoding="utf-8"))
     assert found["kinds"] == {"d4a-000000": ["question"]} and found["said"] == {"clips": "fetch", "first": 0}
+    assert found["draw"] == 1
 
 
 def test_natural_keeps_a_jchat_turn_of_one_speaker_under_that_speakers_label_and_no_clip_a_b4_build_holds(

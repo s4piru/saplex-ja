@@ -235,6 +235,7 @@ def real(
     stage,
     first=0,
     bank=None,
+    draw=0,
 ):
     """Records whose user is a recorded clip: one for each of `groups`, the exchanges of a dialogue (one for a
     single turn) by their numbers. Returns the records, what `check_record` finds in those it drops by their id,
@@ -249,7 +250,8 @@ def real(
     is of the split `train`, has the label of its speaker as the user's voice and the rights row of its source.
     A user's turn that ends on a word that continues the sentence (`trailing`) has the response delay of one.
     A dialogue is numbered by its place in `groups` after `first`, the place of `groups` in the whole set. With
-    `bank` (see `own`), the user says the backchannels of its own voice over some answers (`compose`).
+    `bank` (see `own`), the user says the backchannels of its own voice over some answers (`compose`). `draw` as
+    for `saplex.cloud.records.record`.
     """
     records, dropped, kept, kinds = [], {}, [], {}
     for index, group in enumerate(groups):
@@ -283,7 +285,7 @@ def real(
         backs = bank and {"a": [], "u": [(item, read(file)) for item, file in own(bank, voices[1])]}
         with stream() as step:
             one = real_records.record(
-                name, said, number, voices, cfg, spec, step, pack, gen, stage, backs, recorded, line
+                name, said, number, voices, cfg, spec, step, pack, gen, stage, backs, recorded, line, draw
             )
         if problems := check_record(one, spec, tokens):
             dropped[name] = problems
