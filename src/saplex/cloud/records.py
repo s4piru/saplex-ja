@@ -83,7 +83,7 @@ def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
     of the aligner for its text, `seen` a file to the characters of its tokens; `read(file)` gives a clip. A reply
     whose row has `heard`, that many tokens, is one that the user speaks over (`saplex.datagen.barge_in`). A user's
     turn that does not speak over a reply has as `cut` the silence behind the word where a thinking pause may go
-    (`saplex.datagen.user_side.boundary`), if it has one.
+    (`saplex.datagen.user_side.boundary`, by the words and the punctuation of its `display`), if it has one.
     """
 
     def turn(row, over=False):
@@ -92,7 +92,7 @@ def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
             return None
         words = heard[clip["file"]]
         one = Turn(row["role"], row["kind"], read(clip["file"]), (words[0][1], words[-1][2]), row=row["id"])
-        if row["role"] == "user" and not over and (at := boundary(words)) is not None:
+        if row["role"] == "user" and not over and (at := boundary(words, row["display"])) is not None:
             one.cut = (words[at][2], words[at + 1][1])  # the silence behind a filler or a particle
         if row["role"] == "agent":
             spans = [tuple(span) for span in seen[clip["file"]]]
