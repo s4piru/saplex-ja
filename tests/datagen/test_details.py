@@ -53,3 +53,18 @@ def test_a_question_that_the_check_refuses_is_drawn_again():
     rows, numbers = details.questions(300, 0, lambda text: "山本" in text or "七時" in text)
     assert len(rows) == 300 and not [row for row in rows if "山本" in row["text"] or "七時" in row["text"]]
     assert numbers["overlap"] > 0
+
+
+def test_a_statement_is_asked_back_for_a_detail_whose_slot_no_other_detail_has():
+    rows = details.recalls(400, 0, lambda text: bool(fresh.overlaps(text, FOUND)))
+    assert len({row["text"] for row in rows}) == 400 and [row["id"] for row in rows[:2]] == ["k000000", "k000001"]
+    for row in rows:
+        assert row["asked"] in row["details"] and not row["text"].endswith(tuple(details.ASKS))
+        assert all(sets.right(row["text"], one["forms"]) for one in row["details"])
+        assert row["question"].endswith(details.TAILS) and not fresh.overlaps(row["question"], FOUND)
+    asked = Counter(row["asked"]["type"] for row in rows)
+    assert min(asked.values()) > 40 and set(asked) == {"number", "time", "name"}
+    counted = [row for row in rows if row["asked"]["type"] == "number" and "円" not in row["asked"]["surface"]]
+    assert all("何" in row["question"] for row in counted)  # by its counter: 何人, 何冊
+    again = details.recalls(400, 0, lambda text: "でしたか" in text or bool(fresh.overlaps(text, FOUND)))
+    assert not [row for row in again if "でしたか" in row["question"]] and details.recalls(3, 1) != rows[:3]

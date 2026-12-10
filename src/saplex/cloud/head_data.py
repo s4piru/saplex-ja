@@ -30,6 +30,7 @@ from saplex.datagen.schema import DialogueMeta, Utterance
 from saplex.datagen.streams import CONFIDENCE, Rejection, build_stream
 from saplex.datagen.timeline import SAMPLES
 from saplex.datagen.voices import spoken
+from saplex.eval import factsets
 from saplex.serve.engines import script
 from saplex.serve.protocol import SAMPLE_RATE
 from saplex.serve.relay import MIC_PEAK
@@ -66,36 +67,74 @@ READ = (
     "- 一文か二文にして、直した文だけを書きます。\n"
     "答え：{written}"
 )
-WRITES = (5, 1.6)  # frames from the start of a script to its first token, and for a token, as the served head has
 PAUSED = 0.5  # of the turns `early` have their SE in a pause of the user, if the turn has one (`head.pause`)
-SLOW, REST = 2, 150  # the comparison of issue #171: slices of the head between two frames, quiet frames behind a turn
+# The served head's time (docs/reports/M7-D1-head.md, "Slices"): what a slice of each kind takes at the median, what
+# `fill` allows for it (the budgets that `Beside.warm` set there), and the seconds of a frame before the head works
+# (the mouth's step, median). A slice `part` is 12 layers, as `read` is.
+TOOK = {"mel": 0.0057, "hear": 0.0132, "read": 0.0128, "part": 0.0128, "step": 0.0113, "feed": 0.0160}
+BUDGETS = {"mel": 0.0112, "hear": 0.0193, "read": 0.0198, "part": 0.0198, "step": 0.0156, "feed": 0.0215}
+MOUTH, FRAME_S = 0.0498, 0.08
+RECALL = "M7-D2/"  # the runs of `scripts/head_data.py::users`: the pool `recall`
 
 
 def folders(names) -> list[tuple[str, str, Path]]:
     """The folders `names` of a manifest (`configs/data/user_side_mix.json`), once each: its name, its pool and
     where its shards are: on the private data volume if the name is a path, else on the volume of the runs. A
-    folder of fresh questions (FACT) is of the pool `fact` and has no shards: `stored` takes the folder itself."""
+    folder of fresh questions (FACT) is of the pool `fact`, a run of `users` (RECALL) of the pool `recall`; they
+    have no shards: `stored` takes the folder itself."""
     found = {}
     for name in names:
         pool = "real" if name.startswith("/") else "processed" if name.startswith("M7-A3/") else "plain"
-        pool = "fact" if name.startswith(FACT) else pool
+        pool = "fact" if name.startswith(FACT) else "recall" if name.startswith(RECALL) else pool
         where = Path(name if name.startswith("/") else f"{volume.RUNS_MOUNT}/{name}")
-        found[name] = (name, pool, where if pool == "fact" else where / "shards")
+        found[name] = (name, pool, where if pool in ("fact", "recall") else where / "shards")
     return list(found.values())
+
+
+def meta_of(name, seed, voice, frames) -> DialogueMeta:
+    """The meta of a source record of synthetic utterances (the pools `fact` and `recall`) of `frames` frames."""
+    return DialogueMeta(
+        id=name,
+        split="train",
+        stage=["1b"],
+        seed=seed,
+        frames=frames,
+        persona="persona_ja",
+        agent_voice="a000",
+        user_voice=voice,
+        noise_dbfs=0.0,
+        events=[],
+        heard_tokens={},
+        gen={},
+        rights_id="synthetic-ja-v0",
+    )
 
 
 def stored(pool, folder):
     """The source records of the training split in a folder of `folders`, as they come: those of its shards that
-    have their audio, or for the pool `fact` the plain synthetic utterances of the folder, each with `meta` and
-    `wave`, the user's audio at 24 kHz (`audio.flac` of the folder below `fresh/` of the data volume has them at
-    `fresh.USER_RATE`, one after the other, and `train.npz` their last frames)."""
+    have their audio; for the pool `fact` the plain synthetic utterances of the folder, each one turn: `meta`,
+    `waves` (the user's audio at 24 kHz; `audio.flac` of the folder below `fresh/` of the data volume has them at
+    `fresh.USER_RATE`, one after the other, and `train.npz` their last frames) and `kinds`; for the pool
+    `recall` the records of `turns.json` (`users`): a statement and the question that asks back one of its
+    details, `asked`, spoken by one voice, plain or through one chain (`fresh.utterance`)."""
+    import soundfile
+
+    if pool == "recall":
+        found = json.loads((folder / "turns.json").read_text(encoding="utf-8"))
+        for row in found["records"]:
+            waves = []
+            for file in row["files"]:
+                clip, rate = soundfile.read(Path(volume.RUNS_MOUNT, file), dtype="float32")
+                clip = factsets.trimmed(resampled(clip, len(clip) * RATE // rate))
+                waves.append(fresh.utterance(clip, [0.0, len(clip) / RATE], row["kind"], row["seed"], found["cfg"])[0])
+            meta = meta_of(row["id"], row["seed"], row["voice"], sum(len(wave) for wave in waves) // SAMPLES)
+            yield {"meta": meta, "waves": waves, "kinds": ["statement", "question"], "asked": row["asked"]}
+        return
     if pool != "fact":
         for record in itertools.chain.from_iterable(map(shards.read_shard, sorted(folder.glob("*.tar")))):
             if record["meta"].split == "train" and record["audio"]:
                 yield record
         return
-    import soundfile
-
     rows = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     ends = np.load(folder / "train.npz")["ends"].tolist()
     file = str(Path(commonvoice.MOUNT, "fresh", *folder.parts[-3:], "audio.flac"))
@@ -104,22 +143,9 @@ def stored(pool, folder):
         if (row["source"], row["kind"], row["split"]) != ("synthetic", "plain", "train"):
             continue
         wave, _ = soundfile.read(file, start=first * step, stop=last * step, dtype="float32")
-        meta = DialogueMeta(
-            id=row["id"],
-            split="train",
-            stage=["1b"],
-            seed=row["seed"],
-            frames=last - first,
-            persona="persona_ja",
-            agent_voice="a000",
-            user_voice=row["voice"],
-            noise_dbfs=0.0,
-            events=[],
-            heard_tokens={},
-            gen={},
-            rights_id="synthetic-ja-v0",
-        )
-        yield {"meta": meta, "wave": resampled(wave, (last - first) * SAMPLES).astype(np.float32)}
+        wave = resampled(wave, (last - first) * SAMPLES).astype(np.float32)
+        meta = meta_of(row["id"], row["seed"], row["voice"], last - first)
+        yield {"meta": meta, "waves": [wave], "kinds": ["statement"]}
 
 
 def unpack(audio) -> tuple[np.ndarray, np.ndarray]:
@@ -143,16 +169,18 @@ def parts(record):
     the rule gives nothing: its turn does not end before the answer, or fewer than `script.END` of its frames are
     quiet with their neighbours.
 
-    An utterance of the pool `fact` (`stored`) is one turn that nobody answers in its source: the mouth takes the
-    floor 2 to 6 frames behind it, and the quiet frames are silence, as the utterance has it around its speech."""
-    if "wave" in record:
-        frames = record["wave"].reshape(-1, SAMPLES)
-        said = np.flatnonzero(head.loud(record["wave"]))
-        if not len(said):
-            return [], None
-        offset = 2 + zlib.crc32(record["meta"].id.encode()) % 5
-        one = {"user": frames[said[0] : said[-1] + 1], "kind": "statement", "last": int(said[-1]), "offset": offset}
-        return [one], lambda count: np.zeros((count, SAMPLES), np.float32)
+    An utterance of the pools `fact` and `recall` (`waves` of `stored`) is one turn that nobody answers in its
+    source: the mouth takes the floor 2 to 6 frames behind it, and the quiet frames are silence, as the utterance
+    has it around its speech."""
+    if "waves" in record:
+        made = []
+        for k, (wave, kind) in enumerate(zip(record["waves"], record["kinds"], strict=True)):
+            said = np.flatnonzero(head.loud(wave))
+            if not len(said):
+                return [], None
+            offset = 2 + zlib.crc32(f"{record['meta'].id}:{k}".encode()) % 5
+            made.append({"user": wave.reshape(-1, SAMPLES)[said[0] : said[-1] + 1], "kind": kind, "offset": offset})
+        return made, lambda count: np.zeros((count, SAMPLES), np.float32)
     meta, frames = record["meta"], record["meta"].frames
     user, agent = (channel[: frames * SAMPLES] for channel in unpack(record["audio"]))
     if len(user) < frames * SAMPLES:
@@ -195,35 +223,58 @@ def glued(exchanges, steps, quiet) -> list[dict]:
     return made
 
 
-def hear(beside, clips, steps, quiet, rng=None, slow=False) -> list:
+class Served:
+    """The time of the served head for `Beside.work`, a frame at a time (`frame`): the head starts MOUTH after a
+    frame is due, a slice starts if what `fill` allows for its kind (BUDGETS) ends before the next frame, and it
+    takes TOOK of its kind. `work` notes every slice in `Beside.seen` by its kind: that is this clock, and moves it.
+    """
+
+    def __init__(self, beside):
+        self.beside, self.now, self.kind = beside, 0.0, None
+        beside.costs, beside.seen = dict(BUDGETS), self
+
+    def __call__(self) -> float:
+        return self.now
+
+    def __getitem__(self, kind):
+        self.kind = kind
+        return self
+
+    def append(self, _seconds) -> None:
+        self.now += TOOK[self.kind]
+
+    def frame(self) -> None:
+        self.now = MOUTH
+        self.beside.work(FRAME_S, self)
+
+
+def hear(beside, clips, steps, quiet, rng=None) -> list:
     """What the head writes for every turn of the rule over the user's turns `clips` (`glued`), through `beside`
-    (`saplex.serve.engines.head.Beside` with a feed that does nothing): every frame is heard as the engine
-    gives it, and the head has all the time it wants before the next (with `slow`, SLOW slices, and REST quiet
-    frames behind a turn). The tokens of each script, None for a turn without (over 32 s, or the head failed).
+    (`saplex.serve.engines.head.Beside` with a feed that does nothing): every frame is heard as the engine gives
+    it, and the head works between two frames as long as the served head does (`Served`), so a script that the
+    user goes on behind (a pause that ends a turn of the rule inside a clip) stays in the head's history as far as
+    the served head has written it. Behind the last frame of a clip the head has all the time it wants: the
+    user's next turn comes behind the answer. The tokens of each script, None for a turn without (over 32 s, or
+    the head failed); a script that the user went on behind, as far as it was written.
 
     The mouth delegates where `head.compose` has it do so: two frames behind its SE, which is before the user's
     last loud frame in a turn `early` of `steps`; the delegation of a cut script goes over to the next turn.
     With `rng`, a turn `cut` gets `fed`, the tokens that the mouth is fed before the user speaks again (FED;
     None: all); the head then keeps one more of its script as the turn before, as it does when the next turn
-    stops it. Where the user goes on inside a clip behind a pause that ends a turn of the rule, the head keeps of
-    its script what the served head would have written until then (WRITES; not with `slow`, which stops it)."""
+    stops it."""
     beside.start(math.inf)
-    ticks, found, began = itertools.count(), [], 0
+    served, found = Served(beside), []
     for clip, step in zip(clips, steps, strict=True):
-        rest = quiet(REST if slow else script.END + 2)
         early = step["early"] if step["kind"] == "early" else -max(1, clip["offset"])
         asks = None if step["kind"] == "self" else len(clip["user"]) + 1 - early  # the frame of DELEGATE
-        for at, pcm in enumerate([*clip["user"], *clip["tail"], *rest]):
-            wrote = beside.turn.script
+        frames = [*clip["user"], *clip["tail"], *quiet(script.END + 2)]
+        for at, pcm in enumerate(frames):
             beside.hear(pcm, bool(np.abs(pcm).max() > MIC_PEAK))
-            began = began if wrote or not beside.turn.script else beside.frame
-            if at and beside.turn.frames == 1 and beside.head.said and not slow:  # a new turn inside the clip
-                ready = int((beside.frame - began - WRITES[0]) / WRITES[1]) + 1
-                beside.head.said -= len(beside.head.written) - min(max(ready, 0), len(beside.head.written))
             beside.asked = beside.asked or at == asks
-            if slow:
-                beside.work(next(ticks) + 2 * SLOW, lambda: next(ticks))
-            else:
+            if at + 1 < len(frames):
+                served.frame()
+            else:  # the head writes the rest of its script, then the mouth is fed the rest if it delegated
+                beside.work(math.inf)
                 beside.work(math.inf)
             if beside.turn.quiet == script.END and beside.turn.frames:
                 found.append(None)
@@ -240,20 +291,39 @@ def hear(beside, clips, steps, quiet, rng=None, slow=False) -> list:
     return found
 
 
-def same(beside, late, exchanges, quiet) -> Counter:
-    """Issue #171 on the user's turns of `exchanges` (`parts`), two glued into one so that a turn has a pause and
-    often a second window of the ear, all read as they are heard: the `turns`, and those with the same script as
-    served (`beside`) and without prefill (`late`: `late`), as served and with SLOW slices a frame (`slow`), and
-    the latter without prefill (`slow late`)."""
-    steps = [{"kind": "read", "glue": 2}] * (len(exchanges) // 2)
-    clips = glued(exchanges, steps, quiet)
-    served, slow, other, both = (
-        hear(one, clips, steps, quiet, slow=slowly) for one in (beside, late) for slowly in (False, True)
-    )
-    found = Counter(turns=len(served), long=sum(len(clip["user"]) > 100 for clip in clips))
-    for name, ours, theirs in (("late", served, other), ("slow", served, slow), ("slow late", slow, both)):
-        found[name] = sum(a == b for a, b in zip(ours, theirs, strict=True))
-    return found
+def served(beside, items, stored) -> list[dict]:
+    """`hear` against the served head. `items` are `(set, item)` of the dev fact sets that run
+    `M7-D1/20261210T052200Z` held on the engine as it is served (`saplex.cloud.delegated.stopped`), and `stored`
+    its rows (`result.json`), whose side `before` is the served head: each item is a conversation of its clips up
+    to its check, the last turn delegated ASKED frames behind its end. Here each is heard through `hear` as a
+    record of the builder: the same frames of every turn and of the quiet behind it, silence between the turns.
+    For each item: `same` (the script of its last turn is the stored one), its tokens and the stored ones, and the
+    tokens of every script that the user went on behind (`stopped`)."""
+    from saplex.cloud.delegated import ASKED, laid
+
+    rows, by_id = [], {(row["set"], row["id"]): row for row in stored if "before" in row}
+    silence = lambda count: np.zeros((count, SAMPLES), np.float32)  # noqa: E731
+    for name, item in items:
+        row = by_id.get((name, item["id"]))
+        if row is None:
+            continue
+        pcm, ends = laid([clip["pcm"] for clip in item["clips"][: item["checks"][0]["turn"] + 1]], rest=6.0)
+        frames = pcm[: len(pcm) // SAMPLES * SAMPLES].reshape(-1, SAMPLES)
+        said, clips, start = head.loud(frames), [], 0
+        for end in ends:
+            first = start + int(np.argmax(said[start:]))
+            tail = frames[end + 1 : end + 1 + script.END]
+            clips.append({"user": frames[first : end + 1], "tail": tail, "offset": ASKED - 2, "kind": "question"})
+            start = end + 1
+        steps = [{"kind": "self", "glue": 1}] * (len(clips) - 1) + [{"kind": "read", "glue": 1}]
+        found = hear(beside, clips, steps, silence)
+        counts = [len(head.turns(head.loud(clip["user"]))) for clip in clips]
+        last = list(itertools.accumulate(counts))
+        stopped = [len(one or []) for k, one in enumerate(found) if k + 1 not in last]
+        mine, theirs = found[-1] or [], row["before"]["ids"]
+        rows.append({"set": name, "id": item["id"], "pauses": row["pauses"], "same": mine == theirs})
+        rows[-1] |= {"tokens": len(mine), "stored": len(theirs), "stopped": stopped, "ids": mine}
+    return rows
 
 
 def details(written) -> tuple[list[str], list]:
@@ -270,6 +340,14 @@ def kinds_of(written) -> list[str]:
     times = [number for number in numbers if number[-1] in "時分秒月日年曜"]
     found = ["time"] * bool(times) + ["number"] * (len(times) < len(numbers)) + ["name"] * bool(names)
     return found or ["plain"]
+
+
+def answered(written, detail) -> bool:
+    """Whether the script `written` gives the detail `detail` (`saplex.datagen.details`) that a question of the
+    pool `recall` asks back: as `fresh.says` takes it, or a number as its bare numeral (七 for 七人)."""
+    bare = [one for one in map(fresh.digits, detail["forms"]) if one.isdecimal()] if detail["type"] == "number" else []
+    theirs = fresh.digits(written)
+    return fresh.says(written, detail) or any(re.search(rf"(?<![\d.]){one}(?![\d.])", theirs) for one in bare)
 
 
 def faithful(written, reading) -> bool:
@@ -316,15 +394,16 @@ def readings(written, tok, tokens, ask) -> tuple[list, Counter]:
     return rows, why
 
 
-def write(out, commit, deadline, lock, persona, names, count, seed, compare=0) -> dict:
+def write(out, commit, deadline, lock, persona, names, count, seed) -> dict:
     """The job `write`: `plan.json` (for every head record its source, its steps and the scripts of the head),
     `rows.json` (the readings and the holding answers, as the synthesis takes them) and `fillers.json` (the
     tokens of FILLERS) below `out`, and the numbers of the run. `names` are the folders of the sources, `count`
     the records that are planned, from every folder as many. A folder that is done is in `plans/` and a restart
     reads it there.
 
-    With `compare`, the head also hears the turns of that many dialogues with and without prefill (`same`, issue
-    #171), and the result has what it counts under `same`."""
+    Every turn of an utterance of the pools `fact` and `recall` is delegated and read. An utterance of facts is
+    planned if the head's script has a number or a name, a record of `recall` if the script of its question
+    gives the detail that it asks for (`answered`), however short."""
     import torch
 
     from saplex.serve.engines.head import Beside, Head
@@ -335,15 +414,14 @@ def write(out, commit, deadline, lock, persona, names, count, seed, compare=0) -
     thinker, tok, extractor = japanese.load(False)
     one = Head(thinker, tok, extractor, persona)
     one.open()
-    beside, late = (Beside(one, lambda token: None, SAMPLE_RATE, prefill) for prefill in (True, False))
+    beside = Beside(one, lambda token: None, SAMPLE_RATE)
     loaded, each = time.time(), -(-count // len(sources))
-    plans, equal = [], Counter()
+    plans = []
     for number, (name, pool, folder) in enumerate(sources):
         done = Path(out, "plans", f"{number:04d}.json")
         if not done.exists():
             volume.check_deadline(deadline)
             found = []
-            shares = {"read": 1.0} if pool == "fact" else SHARES
             for record in stored(pool, folder):
                 if len(found) == each:
                     break
@@ -351,7 +429,8 @@ def write(out, commit, deadline, lock, persona, names, count, seed, compare=0) -
                 exchanges, quiet = parts(record)
                 rng = np.random.default_rng(zlib.crc32(f"{seed}:{name}:{record['meta'].id}".encode()))
                 kinds = [part["kind"] for part in exchanges]
-                steps = head.plan(kinds, [len(part["user"]) for part in exchanges], rng, shares) if kinds else []
+                steps = head.plan(kinds, [len(part["user"]) for part in exchanges], rng, SHARES) if kinds else []
+                steps = [{"kind": "read", "glue": 1} for _ in exchanges] if pool in ("fact", "recall") else steps
                 if not steps:
                     continue
                 clips = glued(exchanges, steps, quiet)
@@ -360,13 +439,12 @@ def write(out, commit, deadline, lock, persona, names, count, seed, compare=0) -
                     paused = head.pause(said[head.turns(said)[-1][0] :], rng) if step["kind"] == "early" else None
                     if paused and rng.random() < PAUSED:
                         step["early"] = paused
-                if compare and len(exchanges) > 1:
-                    compare -= 1
-                    equal += same(beside, late, exchanges, quiet)
                 written = hear(beside, clips, steps, quiet, rng)
-                if pool == "fact" and not any(details(japanese.text(tokens, written[-1] or []))):
-                    continue  # an utterance of facts is planned if the head's script has a number or a name
+                last = japanese.text(tokens, written[-1] or [])
+                if not (any(details(last)) if pool == "fact" else pool != "recall" or answered(last, record["asked"])):
+                    continue
                 found.append({"folder": name, "pool": pool, "id": record["meta"].id, "steps": steps})
+                found[-1] |= {"asked": record["asked"]["type"]} if pool == "recall" else {}
                 found[-1] |= {"scripts": written, "turns": [len(head.turns(head.loud(c["user"]))) for c in clips]}
             done.parent.mkdir(parents=True, exist_ok=True)
             done.write_text(json.dumps(found), encoding="utf-8")
@@ -374,7 +452,7 @@ def write(out, commit, deadline, lock, persona, names, count, seed, compare=0) -
             print(f"{name}: {len(found)} records, {time.time() - loaded:.0f} s", flush=True)
         plans += json.loads(done.read_text(encoding="utf-8"))
     heard = time.time()
-    del beside, late, one
+    del beside, one
     simulator, gtok = textgen.load_simulator(False)
 
     def ask(conversations, limit):
@@ -409,7 +487,8 @@ def write(out, commit, deadline, lock, persona, names, count, seed, compare=0) -
     result = {"records": len(plans), "by_pool": Counter(record["pool"] for record in plans)}
     result |= {"steps": Counter(step["kind"] for record in plans for step in record["steps"])}
     result |= {"scripts": len(lengths), "tokens": [lengths[len(lengths) * q // 4] for q in (1, 2, 3) if lengths]}
-    result |= {"whole": sum(n < head.MOST for n in lengths), "readings": why, "rows": len(rows), "same": equal}
+    result |= {"whole": sum(n < head.MOST for n in lengths), "readings": why, "rows": len(rows)}
+    result |= {"asked": Counter(record["asked"] for record in plans if "asked" in record)}
     result |= {"turns": sum(len(record["scripts"]) for record in plans)}
     result |= {"seconds": {"load": loaded - started, "hear": heard - loaded, "read": time.time() - heard}}
     result |= {"gpu": torch.cuda.get_device_name(), "peak": torch.cuda.max_memory_allocated()}
@@ -464,8 +543,10 @@ def build(plans, rows, found, heard, seen, read, fillers, selves, spec, stream, 
     script has a number or a name (`details`) stays delegated. A record
     ends before the first delegated exchange whose reading has no usable clip. `spec`, `stream`, `pack`, `gen`
     and `tokens` are those of `saplex.cloud.records.build`. `counts` also has the scripts of the kept records
-    that are read, by what they have (`script number`, `script time`, `script name`, `script plain`) and those
-    of SHORT tokens at most (`script short`).
+    that are read, by what they have (`script number`, `script time`, `script name`, `script plain`), those
+    of SHORT tokens at most (`script short`) and of them those right behind a script that the user went on behind
+    or cut (`script short behind a stop`), and the questions of the pool `recall` by the type of the detail that
+    they ask back (`asked number`, ...) with their short scripts (`asked short`).
     """
     sources, comma = {}, next(one for one, text in tokens.items() if text == "、".encode())
 
@@ -513,8 +594,11 @@ def build(plans, rows, found, heard, seen, read, fillers, selves, spec, stream, 
                 lone = alone(one["said"], spec) or {}
                 one = {"kind": "self", "glue": 1} if lone else one
             if one["kind"] not in ("self", "none"):
-                kinds.update(f"script {kind}" for kind in kinds_of(text))
-                kinds.update(["script short"] * (len(record["scripts"][turn - 1]) <= SHORT))
+                short = len(record["scripts"][turn - 1]) <= SHORT
+                kinds.update([*(f"script {kind}" for kind in kinds_of(text)), *["script short"] * short])
+                kinds.update(["script short behind a stop"] * (short and (turns > 1 or not fresh_turn)))
+                if "asked" in record and k + 1 == len(record["steps"]):  # the question of the pool `recall`
+                    kinds.update([f"asked {record['asked']}", *["asked short"] * short])
             one["filler"] = filler(rng)
             steps.append(one)
             mine.append(lone)
