@@ -54,7 +54,9 @@ again, and the last job alone runs. `--overlap <lowest>,<highest>` composes the 
 overlap in seconds, in the place of `barge_in.overlap_s` of `configs/data/timeline.toml`; `gen` of the records
 says so. With `SAPLEX_SOURCE=<task>` the runs that `--resume` names are those of a finished command of that task:
 its clips are composed again, and the shard and `records.json` go to the folder of this task, under the id of
-the first run, or under `--into <name>` (two compositions of the same clips side by side, as M7-C1's two arms).
+the first run, or under `--into <name>` (two compositions of the same clips side by side, as M7-C1's two arms);
+a folder of this task that holds a `records.json` already is refused, also as the first run of `--resume` (only a
+run of this task that ended early, before its `records.json`, writes its own folder again).
 `--draw <k>` composes them with fresh draws, the seed of a record k x 10,000,000 more (`records.OFFSET`): 0 for
 the first composition of 3b, 1 for that of 4a and 4b, 2 for a second one of 3b; records.json has `draw`.
 
@@ -249,7 +251,7 @@ def records_job(
     users = {user for user, _ in dialogues.values()}
     clips = bank and {"a": said(bank["a"]), "u": {who: said(bank["u"].get(who, [])) for who in users}}
     cfg = tomllib.loads(Path("/root/timeline.toml").read_text(encoding="utf-8"))
-    cfg, gen = real.overlapping(cfg, {"audio": f"{SOURCE or TASK}/{run_id}", "moshi": "0.2.13"}, overlap)
+    cfg, gen = real.overlapping(cfg, {"audio": f"{SOURCE or TASK}/{run_id}", "moshi": "0.2.13"}, overlap, stage)
     made, test, rows, dropped, kept = real.build(
         dialogues,
         agent,
@@ -324,6 +326,15 @@ def left(run, name):
         return stored(run, name)
     except FileNotFoundError:
         return None
+
+
+def written(folder) -> bool:
+    """Whether the folder `folder` of the volume of the runs holds a `records.json`: a composition, of any draw."""
+    try:
+        next(iter(runs.read_file(f"{folder}/records.json")), None)
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def show(rows, made, heard, usd):
@@ -451,6 +462,9 @@ def records(
 ):
     if TASK == "M1-03":
         sys.exit("the records are task M1-08: run it with SAPLEX_TASK=M1-08")
+    folder = into or resume.split(",")[0]  # a run of this task that ended early has no records.json yet
+    if folder and written(f"{TASK}/{folder}"):
+        sys.exit(f"{TASK}/{folder} holds a composition already: name a new folder with --into")
     registry = voices.load(CONFIGS / "voices.jsonl")
     made, cells, dialogues = real.plan(voice_bank.lines(scripts, 10**9), registry, count, first, each)
     backs, stages = None, stage.split(",")
