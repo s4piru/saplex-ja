@@ -36,7 +36,8 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
 - An item (`tasks.item`) is a record with one turn of each side from the split `dev`: the user's channel with its
   room tone, and 4 s more of that tone. As it is, it is an item of E3 and E7. For E1 a thinking pause of 0.8 to
   2.0 s is put into the user's speech (`tasks.paused`): room tone in front of the quietest frame of the middle
-  half of the speech (no record has a pause of its own: the record builder names no place for one).
+  half of the speech. A record whose user's turn has a thinking pause of its own (built since M7-C1) is no item
+  (`run.dev_items`).
 - A take-over is agent speech of at least 13 frames (about 1 s; shorter speech is a backchannel), where quiet
   of at most 6 frames does not end the speech. E3: a take-over that starts behind the last frame of the user's
   speech; the delay runs from that frame to its start; `early` counts take-overs inside the speech. E1: a

@@ -119,7 +119,139 @@ def test_stages_name_the_mix_of_every_kind_and_count_what_each_stage_reads(tmp_p
     assert user_side.stage_data("M2-04/a,jchat:podcast-00001") == "M2-04/a,jchat:podcast-00001"
 
 
+def test_the_silences_of_a_turn_and_the_pauses_the_agent_holds_through():
+    import numpy as np
+
+    loud, low = np.full(SAMPLES, 0.1), np.full(SAMPLES, 0.001)
+    # Frames 2 to 13 are a turn: speech, three quiet frames (6 to 8), speech, one quiet frame (11), speech.
+    frames = [low, low, loud, loud, loud, loud, low, low, low, loud, loud, low, loud, loud, low, low]
+    levels = user_side.levels(np.concatenate(frames))
+    assert levels.shape == (16,) and levels[2] == pytest.approx(0.1) and levels[6] == pytest.approx(0.001)
+    events = [{"type": "user_turn", "start_f": 2, "end_f": 13, "pause": []}]
+    pad, label = 0, [0] * 16
+    assert user_side.silences(levels, events[0]) == [(6, 9), (11, 12)]
+    spoken = [0] * 8 + [5] + [0] * 7
+    # The pauses a record has, and whether the target holds through them.
+    paused = [events[0] | {"pause": [[6, 9]]}, {"type": "agent_turn", "se_f": 14, "ss_f": 15}]
+    assert user_side.held(paused, label, pad) == [(3, True)] and user_side.held(paused, spoken, pad) == [(3, False)]
+
+
+def test_onsets_are_the_frames_from_the_start_a_record_names_to_the_first_loud_frame():
+    import numpy as np
+
+    levels = np.full(60, 0.001)
+    levels[10:20], levels[31:40], levels[50:55] = 0.1, 0.1, 0.1
+    events = [
+        {"type": "user_turn", "start_f": 10, "end_f": 19},
+        {"type": "agent_turn", "se_f": 21, "ss_f": 45},
+        {"type": "barge_in", "user_f": 30, "cut_f": 38},
+        {"type": "user_turn", "start_f": 30, "end_f": 39},  # heard a frame late
+        {"type": "user_aizuchi", "start_f": 52, "end_f": 54},  # heard two frames early
+    ]
+    assert user_side.onsets(levels, events) == [("user_turn", 0), ("barge_in", 1), ("user_aizuchi", -2)]
+    assert user_side.onsets(np.full(60, 0.0), events[:1]) == [("user_turn", None)]
+
+
+def test_a_pause_falls_after_a_filler_a_particle_or_elsewhere():
+    assert [user_side.place(word) for word in ("えーと", "あのー", "けど", "行って", "から")] == [
+        "filler",
+        "filler",
+        "particle",
+        "particle",
+        "particle",
+    ]
+    assert [user_side.place(word) for word in ("です", "ました", "ね", "東京")] == ["elsewhere"] * 4
+
+
+def speech(spans, length, rate=1000):
+    """A wave at `rate` that is loud in `spans` (s) and quiet elsewhere."""
+    import numpy as np
+
+    wave = np.full(round(length * rate), 0.001)
+    for start, end in spans:
+        wave[round(start * rate) : round(end * rate)] = 0.5
+    return wave
+
+
+def test_pauses_are_silences_of_their_lengths_between_two_words():
+    words = [("今日", 0.0, 0.5), ("は", 0.5, 0.7), ("えー", 0.7, 1.0), ("雨", 1.8, 2.2), ("です", 2.2, 2.6)]
+    loud = user_side.loudness(speech([(0.0, 1.0), (1.8, 2.6)], 3.0), 1000)
+    assert user_side.pauses(words, loud, 0.4, 1.5) == [(2, 1.0, 1.8)]
+    assert user_side.pauses(words, loud, 0.9, 1.5) == []
+    noisy = user_side.loudness(speech([(0.0, 2.6)], 3.0), 1000)  # the aligner's gap is not quiet: no pause
+    assert user_side.pauses(words, noisy, 0.4, 1.5) == []
+
+
+def test_a_turn_is_cut_around_a_pause_after_a_filler_or_particle_from_silence_to_the_end_of_a_sentence():
+    words = [
+        ("前", 0.0, 0.4),  # a silence of 0.5 s behind it: the turn begins behind it
+        ("今日", 0.9, 1.3),
+        ("けど", 1.3, 1.6),  # the pause of 0.8 s
+        ("雨", 2.4, 2.8),
+        ("です", 2.8, 3.2),  # the end of a sentence and a silence of 0.5 s behind it: the turn ends here
+        ("次", 3.7, 4.0),
+    ]
+    spans = [(0.0, 0.4), (0.9, 1.6), (2.4, 3.2), (3.7, 4.0)]
+    loud = user_side.loudness(speech(spans, 4.5), 1000)
+    assert user_side.cut_turns(words, loud, 0.4, 1.5, "前。今日けど、雨です。次。") == [(1, 2, 4)]
+    # A turn ends at the end of a sentence of the text, before a silence: not on a word that goes on, not before
+    # the comma of a sentence that goes on, not at the window's last word (the speaker may go on behind it).
+    ends_on = [*words[:4], ("から", 2.8, 3.2), words[5]]
+    assert user_side.cut_turns(ends_on, loud, 0.4, 1.5, "前。今日けど、雨から次。") == []
+    assert user_side.cut_turns(words, loud, 0.4, 1.5, "前。今日けど、雨です、次。") == []
+    assert user_side.cut_turns(words[:5], loud, 0.4, 1.5, "前。今日けど、雨です。") == []
+    # The silence behind the end is as long as a pause at least, and quiet in the audio.
+    assert user_side.cut_turns([*words[:5], ("次", 3.5, 4.0)], loud, 0.4, 1.5, "前。今日けど、雨です。次。") == []
+    filled = user_side.loudness(speech([(0.0, 0.4), (0.9, 1.6), (2.4, 4.0)], 4.5), 1000)
+    assert user_side.cut_turns(words, filled, 0.4, 1.5, "前。今日けど、雨です。次。") == []
+    after_sentence = [words[0], words[1], ("でした", 1.3, 1.6), *words[3:]]  # no pause after a complete sentence
+    assert user_side.cut_turns(after_sentence, loud, 0.4, 1.5, "前。今日でした、雨です。次。") == []
+    asked = [words[0], ("なんで", 0.9, 1.6), *words[3:]]  # nor after a question: the other speaker answers it
+    assert user_side.cut_turns(asked, loud, 0.4, 1.5, "前。なんで？雨です。次。") == []
+    assert user_side.cut_turns(asked, loud, 0.4, 1.5, "前。なんで、雨です。次。") == [(1, 1, 3)]
+
+
+def test_a_synthetic_turn_is_paused_behind_the_word_that_goes_on_with_the_longest_silence():
+    words = [("雨", 0.0, 0.3), ("が", 0.3, 0.5), ("降っ", 0.7, 1.0), ("て", 1.0, 1.1), ("寒い", 1.4, 1.8)]
+    assert user_side.boundary(words, "雨が降って寒い。") == 3  # behind て (0.3 s), not behind が (0.2 s)
+    assert user_side.boundary([("雨", 0.0, 0.3), ("です", 0.8, 1.0), ("ね", 1.0, 1.2)], "雨ですね。") is None
+
+
+def test_a_synthetic_turn_is_never_paused_behind_a_complete_sentence_a_greeting_or_laughter():
+    # The sentence's end has the longest silence of the turn; the pause goes behind を (0.15 s), never behind
+    # こんにちは。 (0.4 s) nor behind the て of a request that ends a sentence.
+    greeting = [("こんにちは", 0.08, 0.72), ("明日", 1.12, 1.4), ("の", 1.4, 1.5), ("天気", 1.5, 1.8)]
+    greeting += [("を", 1.8, 1.9), ("教え", 2.05, 2.3), ("て", 2.3, 2.4), ("ね", 2.8, 3.0)]
+    assert user_side.boundary(greeting, "こんにちは。明日の天気を教えて。ね。") == 4
+    asked = [("本当", 0.0, 0.3), ("に", 0.3, 0.56), ("じゃあ", 0.96, 1.3), ("明日", 1.3, 1.6), ("は", 1.6, 1.7)]
+    asked += [("どう", 1.9, 2.1), ("です", 2.1, 2.3), ("か", 2.3, 2.5)]
+    assert user_side.boundary(asked, "本当に？じゃあ明日はどうですか") == 4  # は, not the に of 本当に？
+    laughing = [("あはは", 0.0, 0.6), ("それ", 1.0, 1.2), ("は", 1.2, 1.3), ("いい", 1.3, 1.6), ("ね", 1.6, 1.8)]
+    assert user_side.boundary(laughing, "あはは、それはいいね。") is None  # neither a filler nor a particle
+    assert user_side.placed(laughing, "あはは、それはいいね。") == [
+        "elsewhere",
+        "elsewhere",
+        "particle",
+        *["elsewhere"] * 2,
+    ]
+    assert user_side.placed([("ちょっと", 0.0, 0.4), ("ほんと", 0.6, 1.0)], "ちょっとほんと") == ["elsewhere"] * 2
+    # A silence that is longer than a pause already: no pause is put into the turn, none is recorded.
+    late = [("えっと", 0.1, 0.4), ("明日", 3.2, 3.5), ("は", 3.5, 3.6), ("晴れ", 3.6, 3.9)]
+    assert user_side.boundary(late, "えっと、明日は晴れ。") is None
+    assert user_side.boundary([late[0], *((w, a - 2.0, b - 2.0) for w, a, b in late[1:])], "えっと、明日は晴れ。") == 0
+
+
 def test_the_records_left_out_of_training_are_the_dialogues_of_the_held_common_voice_speaker():
     folder = "/data/user-side/records/20261210T005137Z-3b"
     assert user_side.left_out(folder) == {f"d3b-{n:06d}" for n in range(73, 77)}
     assert user_side.left_out("/data/user-side/records/20261210T005141Z-3b") == set()
+
+
+def test_a_recorded_turn_trails_when_its_last_word_continues_the_sentence():
+    assert user_side.trailing("駅まで歩いて行ったんですけど。") and user_side.trailing("それで、雨が降ってきて")
+    assert user_side.trailing("雨が降ったら") and user_side.trailing("高いし。")
+    assert not user_side.trailing("駅まで歩いて行きました。") and not user_side.trailing("明日は晴れますか？")
+    assert not user_side.trailing("それが一番大事なこと。") and not user_side.trailing("")
+    # A greeting, an adverb, a hearsay ending, a question or a call ends clear, whatever kana it ends in.
+    clear = ("こんにちは。", "こんばんは。", "きっと。", "そうなんだって。", "本当に？", "え、なんで？", "お名前は？")
+    assert not any(user_side.trailing(text) for text in (*clear, "感想を教えて！"))

@@ -292,6 +292,16 @@ def test_real_composes_a_dialogue_of_one_speaker_and_says_a_clip_faster_before_t
     assert [event["type"] for event in short.events] == ["user_turn", "agent_turn"]
 
 
+def test_a_recorded_turn_that_ends_on_a_continuing_word_has_the_delay_of_a_trailing_one(monkeypatch):
+    made, asked = exchanges(2), []
+    made[0]["0001"][0] = made[0]["0001"][0] | {"display": "駅まで歩いて行ったんですけど。"}
+    made[0]["0000"][0] = made[0]["0000"][0] | {"display": "こんにちは。"}  # a greeting ends clear, though in は
+    turns = user_side.real_records.turns
+    monkeypatch.setattr(user_side.real_records, "turns", lambda rows, *rest: asked.append(rows) or turns(rows, *rest))
+    built([["0000", "0001"]], made, REAL, ("3b",))
+    assert [row["kind"] for row in asked[0]] == ["statement", "statement", "trailing", "statement"]
+
+
 def test_a_record_of_a_designed_voice_keeps_its_split_and_its_rights(tmp_path):
     _, _, dialogues, found, words, spans = run(tmp_path)
     said = records.turns(dialogues["0000"][1], found, words, spans, read, SPEC)

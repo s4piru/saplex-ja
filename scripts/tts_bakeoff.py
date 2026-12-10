@@ -54,7 +54,7 @@ again, and the last job alone runs. `--overlap <lowest>,<highest>` composes the 
 overlap in seconds, in the place of `barge_in.overlap_s` of `configs/data/timeline.toml`; `gen` of the records
 says so. With `SAPLEX_SOURCE=<task>` the runs that `--resume` names are those of a finished command of that task:
 its clips are composed again, and the shard and `records.json` go to the folder of this task, under the id of
-the first run.
+the first run, or under `--into <name>` (two compositions of the same clips side by side, as M7-C1's two arms).
 
 `bakeoff` runs two jobs one after the other, `saplex.cloud.tts_bakeoff.synthesize` and `recognize`, and prints the
 tables of `docs/reports/M1-03-tts.md`. The clips stay on the volume `saplex-runs` below `<task>/<run id>/`, with
@@ -215,13 +215,14 @@ def records_job(
     bank: dict | None = None,
     variants: int = 1,
     overlap: list | None = None,
+    into: str = "",
 ) -> dict:
     import numpy as np
     import soundfile
     import torch
 
     began = time.time()
-    out = Path(volume.RUNS_MOUNT, TASK, run_id)
+    out = Path(volume.RUNS_MOUNT, TASK, into or run_id)
     volume.claim(out / f"attempt-records-{attempt}", runs.commit)
     volume.check_deadline(deadline)
     tts_bakeoff.verify("/root/locks/models.json", (encode.REPO,))
@@ -438,6 +439,7 @@ def records(
     resume: str = "",
     variants: int = 1,
     overlap: str = "",
+    into: str = "",
 ):
     if TASK == "M1-03":
         sys.exit("the records are task M1-08: run it with SAPLEX_TASK=M1-08")
@@ -484,7 +486,21 @@ def records(
     over = [float(second) for second in overlap.split(",")] if overlap else None
     packed = patient(
         lambda attempt: job.spawn(
-            run, attempt, last, dialogues, agent, by_row, words, spans, items, spent, stages, backs, variants, over
+            run,
+            attempt,
+            last,
+            dialogues,
+            agent,
+            by_row,
+            words,
+            spans,
+            items,
+            spent,
+            stages,
+            backs,
+            variants,
+            over,
+            into,
         )
     )
     seconds = packed["spent"][0]

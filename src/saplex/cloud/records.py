@@ -24,6 +24,7 @@ from saplex.datagen.quality import check_record, check_set, late
 from saplex.datagen.schema import DialogueMeta, Utterance
 from saplex.datagen.streams import Rejection, build_stream
 from saplex.datagen.timeline import RATE, Turn, compose
+from saplex.datagen.user_side import boundary
 from saplex.datagen.voices import split
 
 RIGHTS = "synthetic-ja-v0"  # the row of configs/rights.jsonl for speech and text that the confirmed models made
@@ -80,15 +81,19 @@ def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
 
     `found` maps the id of a row to the numbers of its clip (`tts_bakeoff.tabulate`), `heard` a file to the words
     of the aligner for its text, `seen` a file to the characters of its tokens; `read(file)` gives a clip. A reply
-    whose row has `heard`, that many tokens, is one that the user speaks over (`saplex.datagen.barge_in`).
+    whose row has `heard`, that many tokens, is one that the user speaks over (`saplex.datagen.barge_in`). A user's
+    turn that does not speak over a reply has as `cut` the silence behind the word where a thinking pause may go
+    (`saplex.datagen.user_side.boundary`, by the words and the punctuation of its `display`), if it has one.
     """
 
-    def turn(row):
+    def turn(row, over=False):
         clip = found.get(row["id"])
         if clip is None or not clip["passes"]:
             return None
         words = heard[clip["file"]]
         one = Turn(row["role"], row["kind"], read(clip["file"]), (words[0][1], words[-1][2]), row=row["id"])
+        if row["role"] == "user" and not over and (at := boundary(words, row["display"])) is not None:
+            one.cut = (words[at][2], words[at + 1][1])  # the silence behind a filler or a particle
         if row["role"] == "agent":
             spans = [tuple(span) for span in seen[clip["file"]]]
             timing = token_onsets(row["display"], row["reading"], spans, words)
@@ -96,11 +101,12 @@ def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
             one.stream, one.onsets, one.heard = build_stream(said, timing, spec, {}), timing.onset_s, row.get("heard")
         return None if isinstance(one.stream, Rejection) else one
 
-    kept, asked = [], []
+    kept, asked, over = [], [], False
     for row in rows:
         if row["role"] == "user":
-            asked.append(turn(row))
+            asked.append(turn(row, over))
             continue
+        over = row.get("heard") is not None  # the user's next turn speaks over this reply: no pause in it
         quiet = Turn("user", "silent", np.zeros(round(SILENT * RATE), np.float32), (0.0, SILENT))
         pair, alone, asked = [*asked, turn(row)], not asked, []
         if None in pair:

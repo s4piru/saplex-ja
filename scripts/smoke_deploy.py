@@ -382,7 +382,7 @@ def refused(url: str, origin: str, bot: str, reason: str) -> list:
     said, limits = (answer or {}).get("reason"), (answer or {}).get("limits")
     ok.append(check((status, said) == (403, reason), f"POST /api/session is answered with {status} {answer}"))
     (line,) = re.findall(r"^const limits = \{(.*)\};$", PAGE.read_text(encoding="utf-8"), re.MULTILINE)
-    page = {name: int(number) for name, number in re.findall(r"(\w+): (\d+)", line)}
+    page = {name: float(number) for name, number in re.findall(r"(\w+): ([\d.]+)", line)}
     ok.append(check(limits == page, f"the limits in force are {limits} (the page's, `limits` of app.js: {page})"))
     time.sleep(QUIET_S)
     started = len(containers() - before)

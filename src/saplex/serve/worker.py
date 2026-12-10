@@ -39,7 +39,8 @@ def worker_app(engine, revision: str, token_text, build=None):
     paper engine, `paper_ja.PaperJaEngine.build`) and says whether one is left: from the start of the server (the
     ASGI lifespan) it is called in a thread, a piece at a time, each while no conversation runs. A connection that
     comes meanwhile waits for the piece that runs and goes before the next one. A piece that fails ends the
-    build: the engine serves without what it was building, and the answer says BUILDING on.
+    build: the engine serves without what it was building, and the answer no longer says BUILDING, so that nobody
+    is held to wait for what will not come.
     """
     converse = conversation(engine, revision, token_text)
     turn = asyncio.Lock()
@@ -54,9 +55,9 @@ def worker_app(engine, revision: str, token_text, build=None):
                 # fair: a connection that waits for it goes before the next piece.
                 async with turn:
                     more = await asyncio.to_thread(build)
-            building = False
         except Exception:
             log.exception("the rest of the engine's start failed: it serves without it")
+        building = False
 
     async def session(receive, send) -> str:
         message = await receive()
