@@ -7,6 +7,7 @@ warm = 0.03
 frames = 2048
 beta = 0.4
 weights = [0.0, 0.3, 1.0, 1.0, 1.5, 1.5]
+held = 0.3  # a PAD target inside a pause of the user's turn (`duplex_data.held`): as any PAD
 
 [rates]
 lora = 1e-5

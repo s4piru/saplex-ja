@@ -256,6 +256,41 @@ def test_the_script_trains_stage_3b_on_cut_dialogues_with_the_ear_and_proj(scrip
     assert not torch.equal(now["user_in_proj.weight"], start["user_in_proj.weight"])
 
 
+def test_a_pad_inside_a_users_pause_weighs_held_and_the_default_leaves_the_loss_bit_for_bit(script, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(thinker_data, "PERSONA", "1\n2")
+    plain, seen = duplex_loss.window, []
+    monkeypatch.setattr(duplex_loss, "window", lambda *args: seen.append(args[2]) or plain(*args))
+
+    def paused(index, pause):
+        """`record(index)` as composed before (no pause) or again with its PAD before the SE inside a pause."""
+        one, se = record(index), record(index)["fed"].index(SPEC.se)
+        one["meta"].events = [{"type": "user_turn", "start_f": 0, "end_f": se, "pause": [[0, se + 2]] if pause else []}]
+        return one
+
+    def update(records, more):
+        tiny = model()
+        settings = {"weights": list(W), "beta": 0.4, "frames": 64} | more
+        _, made, update = script.staged("3b", records, None, Tok(), "persona", settings, state_of(model(1)))
+        window = [thinker_data.batch([made(0), made(1)], PAD), thinker_data.batch([made(2), made(3)], PAD)]
+        value = update(tiny, window)
+        return value, {name: one.grad for name, one in tiny.named_parameters() if one.grad is not None}, window
+
+    before, after = [paused(i, False) for i in range(4)], [paused(i, True) for i in range(4)]
+    value, grads, _ = update(before, {})  # today's trainer on the records as they were
+    for records, more in ((before, {"held": 0.3}), (after, {"held": 0.3}), (after, {})):
+        again, same, _ = update(records, more)
+        assert again == value and same.keys() == grads.keys() and all(torch.equal(same[k], grads[k]) for k in grads)
+    assert seen[0] == list(W) and seen[2] == [*W, 0.0, 0.0, 0.3]
+    _, _, window = update(after, {"held": 1.0})
+    for batch, records in zip(window, (after[:2], after[2:]), strict=True):
+        rated, cls = np.asarray(seen[-1])[batch["cls"]], batch["cls"]
+        for row, one in enumerate(records):
+            se = one["fed"].index(SPEC.se)  # the pause covers frame 0, the SE and the EPAD too: PAD alone is marked
+            assert (cls[row] == duplex_data.HELD).sum() == one["label"][: se + 2].count(SPEC.pad)
+        assert (rated[cls == duplex_data.HELD] == 1.0).all() and (rated[cls == 1] == 0.3).all() and (cls == 1).any()
+    assert value != update(after, {"held": 1.0})[0]
+
+
 def test_quiet_outside_keeps_the_question_and_takes_the_silence_of_the_agents_channel():
     one = record(2)
     frames, se = len(one["fed"]), one["fed"].index(SPEC.se)

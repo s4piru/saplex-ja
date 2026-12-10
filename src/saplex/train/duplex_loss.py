@@ -40,7 +40,8 @@ def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep):
     """The sums of Eq. 9 for a micro-batch: (the weighted cross-entropy, the weights, the KL, its positions).
 
     `h` [B, T, hidden] are the hidden states of the model that is trained, `label` [B, T] its targets and `cls`
-    [B, T] their classes: 0 none, 1 PAD, 2 word piece, 3 pause, 4 SS, 5 SE; `w` [6] weighs a class, `w[0]` is 0.
+    [B, T] their classes: 0 none, 1 PAD, 2 word piece, 3 pause, 4 SS, 5 SE, 8 a PAD inside a pause of the user
+    (`duplex_data.HELD`); `w` [6 or, with HELD, 9 entries] weighs a class, `w[0]` is 0.
     `ref_logp_words` [N, kept] are the log-probabilities of the reference at the word pieces, over the ids `keep`,
     and `word_index` [N, 2] the (row, position) of the same word pieces in `h`, in the same order. `lm_head`
     projects to the vocabulary and is called for the positions with a target and for the word pieces alone.

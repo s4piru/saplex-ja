@@ -16,13 +16,15 @@ from saplex.train import thinker_data
 
 WORD = 2  # the class of a word piece in `cls` (`saplex.datagen.streams.classes`)
 DELEGATE = 6  # the class of the token with which the mouth asks its head (`saplex.datagen.head.CLASS`)
+HELD = 8  # the class of a PAD target inside a pause of the user's turn, weighed apart (`held`)
 
 
 def two_channel(record, head, spec) -> dict:
     """The example of the stages from 3a on for a record (`saplex.datagen.shards`): the tokens `head`, the persona
     as the engine primes it, then a position for every frame. It reads the user's audio of the frame and the token
     fed in the frame before, SS before the first one, and its target is the label of the frame. `cls` is the
-    class of every target, 0 where there is none.
+    class of every target, 0 where there is none; with `held` in the record (`held`), HELD at a PAD target inside
+    a pause of the user's turn.
     """
     fed, label = (np.asarray(record[name]).tolist() for name in ("fed", "label"))
     ids = np.array([*head, spec.ss, *fed[:-1]], np.int64)
@@ -30,8 +32,27 @@ def two_channel(record, head, spec) -> dict:
     codes = np.zeros((len(ids), 8), np.int64)
     codes[audio] = record["user_codes"]
     targets = np.array([IGNORE] * len(head) + label, np.int64)
-    made = {"ids": ids, "codes": codes, "audio": audio, "targets": targets, "cls": classified(targets, spec)}
+    cls = classified(targets, spec)
+    if "held" in record:  # the frames inside a pause of the user's turn (`held`)
+        cls[len(head) :][np.asarray(record["held"]) & (cls[len(head) :] == 1)] = HELD
+    made = {"ids": ids, "codes": codes, "audio": audio, "targets": targets, "cls": cls}
     return made | ({"wave": record["wave"]} if "wave" in record else {})
+
+
+def rated(weights, held) -> list[float]:
+    """The class weights `weights` of a stage with the weight `held` of the class HELD."""
+    return [*weights, *[0.0] * (HELD - len(weights)), held]
+
+
+def held(record) -> np.ndarray:
+    """Whether each frame of `record` lies inside a pause of a turn of the user: the frames [first, last) of
+    `pause` of its `user_turn` events (`saplex.datagen.timeline.compose`), thinking pauses and recorded ones.
+    `two_channel` gives the PAD targets there the class HELD."""
+    inside = np.zeros(record["meta"].frames, bool)
+    for event in record["meta"].events:
+        for first, last in event.get("pause", []) if event["type"] == "user_turn" else []:
+            inside[first:last] = True
+    return inside
 
 
 def scripted(example, script, head) -> dict:
@@ -91,16 +112,18 @@ QUIET = 13  # frames behind the end of a sound of the user that may still hold i
 
 def long_gaps(record, spec, share, seconds, rng) -> dict:
     """The streams of a record in which the user leaves the agent waiting (plan v2, stage 3b): `fed`, `label`,
-    `user_codes` and, if the record has it, `wave`, with frames put into some of the gaps between the SS of a turn
-    of the agent and the user's next turn. A gap is made longer with the probability `share`, to a length drawn
-    from `seconds` (lowest, highest; a gap that is as long stays), in its middle: the agent is fed and gives PAD
-    there, and the user's channel is what it was in the frames before, codes and samples of the same frames
-    (STEP samples a frame), from QUIET frames behind the user's last sound on and as often as needed. A turn that
-    the user speaks over has no gap, nor has one that another turn of the agent follows before the user's next
-    turn (the user began before its SE). The codes at the joins are not those of one pass of the codec; `meta`
-    keeps the frames of the record as it was."""
+    `user_codes` and, if the record has them, `wave` and `held` (no pause in the frames put in), with frames put
+    into some of the gaps between the SS of a turn of the agent and the user's next turn. A gap is made longer
+    with the probability `share`, to a length drawn from `seconds` (lowest, highest; a gap that is as long
+    stays), in its middle: the agent is fed and gives PAD there, and the user's channel is what it was in the
+    frames before, codes and samples of the same frames (STEP samples a frame), from QUIET frames behind the
+    user's last sound on and as often as needed. A turn that the user speaks over has no gap, nor has one that
+    another turn of the agent follows before the user's next turn (the user began before its SE). The codes at
+    the joins are not those of one pass of the codec; `meta` keeps the frames of the record as it was."""
     events = record["meta"].events
     made = {name: np.asarray(record[name]) for name in ("fed", "label", "user_codes")}
+    if "held" in record:
+        made["held"] = np.asarray(record["held"])
     if "wave" in record:
         made["wave"] = np.asarray(record["wave"]).reshape(-1, thinker_data.STEP)
     heard = [event for event in events if event["type"] in SOUNDS]
@@ -118,6 +141,7 @@ def long_gaps(record, spec, share, seconds, rng) -> dict:
         again = np.resize(np.arange(max(quiet, at - more), at), more)  # the frames that the user's channel repeats
         for name, value in made.items():
             block = value[again] if name in ("user_codes", "wave") else np.full(more, spec.pad, value.dtype)
+            block = np.zeros(more, bool) if name == "held" else block  # a gap is no pause of the user
             made[name] = np.concatenate([value[:at], block, value[at:]])
     if "wave" in made:
         made["wave"] = made["wave"].reshape(-1)
