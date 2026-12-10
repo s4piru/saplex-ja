@@ -97,27 +97,45 @@ def mix(pools, shares, seed, size=None) -> tuple[list[str], dict]:
     return named, {name: count / sum(read.values()) for name, count in read.items()}
 
 
-BARGE_IN = 8  # times that stage 4a reads the barge-in records over the dialogues of 3b, as in M4-03
+POOLS = ("real", "processed", "plain")  # the pools of `[mix]`
 
 
-def stages(kinds, shares, seed) -> dict:
+def stages(kinds, shares, seed, last) -> dict:
     """For each stage of the run of plan v2 (2, 3a, 3b, 4a, 4b), the folders that its `--data` names and what it
     then reads: training records and hours by pool and kind. `kinds` maps a kind of set (`single`, `dialogues`,
-    `bargein`, `backchannel`) to its pools, and a pool to its folders with the training records and hours of
-    each. Every kind is a `mix` of its pools at `shares` (a kind without one of the pools at the shares of the
-    others among themselves) of as many records as its plain pool has: a stage reads as much as before the user
-    side, a small pool more than once. 2 and 3a read the single turns, 3b the dialogues, 4a the dialogues and
-    BARGE_IN times the barge-in records, 4b what 4a reads and the backchannel records."""
-    where, mixed = {}, {}
+    `bargein`, `backchannel`) to its pools, and a pool to its folders with the training records and hours of each;
+    `shares` is `[mix]` of `configs/data/user_side.toml`. A kind is a `mix` of its pools (a kind without one of the
+    pools at the shares of the others among themselves), of as many records as read no pool twice (`once`).
+
+    2 and 3a read the single turns at the shares of `[mix]`, as many as the plain pool has (as C2 read them); 3b
+    the dialogues at those shares, once; 4a the barge-in kind alone at the late shares (`late_real` of them real,
+    processed and plain in their ratio), once. 4b reads `last` records: the backchannel kind once, and of the
+    barge-in kind, of each pool the folders that 4a reads first, what makes `late_real` of the stage real."""
+    early = {pool: shares[pool] for pool in POOLS}
+
+    def late(real) -> dict:  # `real` of the records real, processed and plain in their ratio
+        return {"real": real} | {pool: (1 - real) * early[pool] / (1 - early["real"]) for pool in POOLS[1:]}
+
+    where = {}
     for kind, pools in kinds.items():
-        total = sum(shares[pool] for pool in pools)
-        counts = {pool: {folder: count for folder, (count, _) in folders.items()} for pool, folders in pools.items()}
-        size = sum(counts["plain"].values())
-        mixed[kind] = mix(counts, {pool: shares[pool] / total for pool in pools}, seed, size)[0]
         where |= {folder: (pool, kind, *one) for pool, folders in pools.items() for folder, one in folders.items()}
-    talks = mixed["dialogues"] + BARGE_IN * mixed["bargein"]
-    data = {"2": mixed["single"], "3a": mixed["single"], "3b": mixed["dialogues"], "4a": talks}
-    data["4b"] = talks + mixed["backchannel"]
+
+    def mixed(kind, table, size=None) -> list[str]:
+        counts = {pool: {folder: count for folder, (count, _) in one.items()} for pool, one in kinds[kind].items()}
+        share = {pool: table[pool] / sum(table[one] for one in counts) for pool in counts}
+        once = min(sum(counts[pool].values()) / share[pool] for pool in counts)
+        return mix(counts, share, seed, size or once)[0]
+
+    single = mixed("single", early, sum(count for count, _ in kinds["single"]["plain"].values()))
+    back = mixed("backchannel", early)
+    rest = last - sum(where[folder][2] for folder in back)
+    data = {
+        "2": single,
+        "3a": single,
+        "3b": mixed("dialogues", early),
+        "4a": mixed("bargein", late(shares["late_real"])),
+    }
+    data["4b"] = mixed("bargein", late(shares["late_real"] * last / rest), rest) + back
     out = {}
     for stage, folders in data.items():
         read = {}

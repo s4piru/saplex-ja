@@ -492,10 +492,13 @@ a processed record must be `train` and of a voice below `u180`; no Common Voice 
 `saplex.datagen.user_side.mix(pools, shares, seed, size)` turns the folders of the three pools, with their
 numbers of training records, into the list for `--data` of `scripts/train_thinker.py::train`: whole folders in
 an order drawn with the seed, a folder again when its pool is short for its share. `stages` mixes each kind of
-`[sets]` so, to as many records as its plain set has (a kind without real records at the shares of the other
-two), and gives the data of each stage of C2:
-2 and 3a the single turns, 3b the dialogues, 4a the dialogues and 8 times the barge-in records (as M4-03), 4b
-that and the backchannel records, with the records and hours each reads by pool and kind.
+`[sets]` so (a kind without real records at the shares of the other two) and gives the data of each stage of C2,
+with the records and hours each reads by pool and kind (decision 0136): 2 and 3a the single turns at `[mix]`, as
+many as the plain set has (as C2 read them); 3b the dialogues (first compositions) at `[mix]`, as many as read no
+pool twice (`once`: the scarce pool whole); 4a the barge-in kind alone (second compositions), once, at the late
+shares (`late_real` 0.30 real, processed and plain in their ratio); 4b as many records as its updates draw
+(steps x batch x accumulate of `4b.toml`): the backchannel kind once, and of the barge-in kind, of each pool the
+folders that 4a reads first, as much as makes `late_real` of the stage real.
 `scripts/user_side.py::manifest` writes it to `configs/data/user_side_mix.json`; `--data
 configs/data/user_side_mix.json:<stage>` of the trainer names the folders of a stage (`stage_data`).
 

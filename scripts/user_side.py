@@ -947,7 +947,9 @@ def manifest(processed: str, real: str, seed: int = 0, out: str = str(CONFIGS / 
         kind: {pool: {f: one for f, one in folders.items() if one[0]} for pool, folders in pools.items()}
         for kind, pools in kinds.items()
     }
-    made = {"seed": seed, "shares": tables["mix"], "stages": rules.stages(kinds, tables["mix"], seed)}
+    stage = tomllib.loads((CONFIGS / "stages" / "4b.toml").read_text(encoding="utf-8"))
+    last = stage["steps"] * stage["batch"] * stage["accumulate"]  # 4b reads each of its records about once
+    made = {"seed": seed, "shares": tables["mix"], "stages": rules.stages(kinds, tables["mix"], seed, last)}
     made["pools"] = {
         kind: {
             pool: {

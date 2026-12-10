@@ -152,7 +152,11 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
     assert made["pools"]["single"]["real"] == {"folders": 1, "records": 20, "hours": 0.2}
     assert made["pools"]["single"]["processed"]["folders"] == 2 and "real" not in made["pools"]["bargein"]
     assert "/data/user-side/records/r1" in made["stages"]["2"]["data"].split(",")
-    assert made["stages"]["4b"]["data"].startswith(made["stages"]["4a"]["data"])
+    # 4b reads as many records as 4b.toml's updates draw (12,000 of these 20-record folders): the backchannel kind
+    # and the barge-in kind that 4a reads.
+    four = {stage: set(made["stages"][stage]["data"].split(",")) for stage in ("4a", "4b")}
+    assert four["4a"] < four["4b"] and {"M7-A3/p4/000", "M7-A3/p4/001"} < four["4b"] - four["4a"]
+    assert sum(one["records"] for one in made["stages"]["4b"]["read"].values()) == pytest.approx(12_000, abs=20)
 
 
 def test_survey_counts_the_pauses_and_the_silences_by_stage_and_pool_and_the_onsets_by_sound(
