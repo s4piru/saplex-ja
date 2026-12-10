@@ -5,6 +5,8 @@ tail_s = 0.5  # silence behind the last one
 [se_offset]  # frames from the end of the user's speech to SE: lowest, median, highest
 clear = [0, 2, 6]
 trailing = [3, 6, 12]
+late_share = 0.0  # of the turns: a late start in place of the draw above (M7-C1 tries 0.05)
+late = [19, 38]  # frames of such a start: 1.5 to 3.0 s
 
 [user_gap_s]  # from the end of the agent's speech to the next user utterance
 usual = [0.3, 1.5]

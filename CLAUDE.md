@@ -52,9 +52,10 @@ routine workflow to the coding agent. These authorizations stay in force until t
 - Talk to the owner in Japanese in the terminal. Everything written to the repository or to GitHub stays
   English.
 
-## Owner's standing delegation (set by the owner on 2026-12-04)
+## Owner's standing delegation (set by the owner on 2026-12-04; widened on 2026-12-10)
 
-Decide as the owner would, so that the work never waits for the owner.
+Decide as the owner would, so that the work never waits for the owner: decide, go ahead with your recommendation,
+and state each decision in the progress message (what, why, how to undo) instead of asking.
 
 Decide yourself:
 - every point the plan or a task leaves to the owner: choices between options, review issues, gate reviews
@@ -64,6 +65,10 @@ Decide yourself:
 - whether a step of a task is needed: drop any step that changes neither the code, the model nor a later
   decision, and say so in one line in the pull request.
 Record each such decision in docs/decisions/ in at most 10 lines: choice, reason, how to undo.
+Where the plan says "the owner decides" or "nothing passes", the lead decides with a Fable helper, records it in
+docs/decisions/ and goes on; the owner can revert.
+Standing rules: no rule-based decoding fixes; Opus 5.5 at the xhigh effort for the lead's routine work and every
+helper, Fable for hard judgments (say why), no Sonnet.
 
 Standing switches: GPU spending on for every milestone. Models confirmed: Qwen3-Omni-30B-A3B-Instruct, Mimi
 (Kyutai), LLM-jp-Moshi-v1, Qwen3-TTS, Qwen3-ASR, Qwen3-ForcedAligner, Gemma 4 31B, Common Voice Japanese
@@ -71,13 +76,15 @@ Standing switches: GPU spending on for every milestone. Models confirmed: Qwen3-
 
 Money (set by the owner on 2026-12-10; replaces the monthly cap of $840 and plan v2's own $800): one cap, $2,000 for
 the month's total in the Modal workspace (`modal billing report`), plan v2 and all other work together; the
-workspace's limit is the same $2,000. Keep GPU spend within each task's planned amount. Before a GPU job that could
-cross the cap, stop GPU work, tell the owner how much is needed and continue with tasks that need no GPU.
-`docs/reports/costs.md` keeps the month's total and what is left of the $2,000, with plan v2's share.
+workspace's limit is the same $2,000. A task's planned amount is a guide: go past it when the results call for it,
+as long as the month's total stays within $2,000 with room for the rest of the plan by your forecast, and record it
+in `docs/reports/costs.md`, which keeps the month's total, what is left of the $2,000 and plan v2's share. Stop GPU
+work and ask the owner only if the month's total would pass $2,000; continue with tasks that need no GPU.
 
-Still the owner's: deploying or opening anything to the internet (pull requests #37 and #47 wait for the owner;
-never merge them); raising a provider budget or the cap above; licenses or terms of models and data not listed
-above; recordings of real people; repository settings; this section.
+Still the owner's: deploying or publishing anything (the release; pull requests #37 and #47 wait for the owner;
+never merge them); the $2,000 cap and provider budgets; licenses or terms of models and data not already approved;
+recordings of real people (the owner's hands-on check); secrets and payments; repository settings; the public page's
+text; this section.
 
 ## Keep it lean
 

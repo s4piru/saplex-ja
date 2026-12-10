@@ -597,7 +597,8 @@ def test_visit_fails_a_session_that_loses_more_of_the_agents_audio_than_it_may(m
 
 def test_refused_asks_for_a_session_and_sees_that_the_refusal_starts_no_container(monkeypatch, clock, capsys):
     asked, listed = [], [{"ta-1"}, {"ta-1"}, {"ta-1", "ta-2"}, {"ta-1", "ta-2", "ta-3"}]
-    limits = {"session_s": 60.0, "silence_s": 20.0, "visitor_sessions": 2}  # as a gateway with the defaults answers
+    # As a gateway with the defaults answers.
+    limits = {"session_s": 60.0, "silence_s": 20.0, "visitor_sessions": 2, "head_s": 34.5, "head_wait_s": 60}
 
     def ask(method, url, headers, body=None):
         asked.append((method, url, headers.get("Origin"), sorted(body or ())))
@@ -612,12 +613,12 @@ def test_refused_asks_for_a_session_and_sees_that_the_refusal_starts_no_containe
     # sessions the notice of the page would still call 1 分, and a container that the request started.
     limits["session_s"] = 90.0
     assert smoke_deploy.refused(GATEWAY, ORIGIN, "a-token", "quota") == [False, False, False, False]
-    served = "{'session_s': 90.0, 'silence_s': 20.0, 'visitor_sessions': 2}"
+    served = "{'session_s': 90.0, 'silence_s': 20.0, 'visitor_sessions': 2, 'head_s': 34.5, 'head_wait_s': 60}"
     assert lines(capsys)[-4:] == [
         "FAIL  2 container(s) of saplex-demo run before the request (1: the gateway alone)",
         f"FAIL  POST /api/session is answered with 403 {{'reason': 'budget', 'limits': {served}}}",
         f"FAIL  the limits in force are {served} (the page's, `limits` of app.js: "
-        "{'session_s': 60, 'silence_s': 20, 'visitor_sessions': 2})",
+        "{'session_s': 60.0, 'silence_s': 20.0, 'visitor_sessions': 2.0, 'head_s': 34.5, 'head_wait_s': 60.0})",
         "FAIL  1 container(s) of saplex-demo started in the 20 s after the refusal",
     ]
     # An answer without limits (a gateway older than the page) fails the check too.

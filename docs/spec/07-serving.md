@@ -25,7 +25,7 @@ sequenceDiagram
         A->>G: warm up (only now, and only for the lease that holds the slot)
         A-->>V: 202 queued or starting (ready at once if the engine is warm)
         V->>A: poll status
-        A-->>V: ready + single-use ticket (60 s)
+        A-->>V: ready + single-use ticket (100 s)
         V->>R: WSS /ws, then hello with the ticket
         R->>G: WSS with proxy auth token
         Note over V,G: conversation, at most 60 s
@@ -49,17 +49,18 @@ and of an answer is one JSON object; the server does not read `Content-Type`.
 | Request | Answer |
 |---|---|
 | `POST /api/session` with `{"key": "...", "bot": "..."}` | `202` and the session |
-| `GET /api/session/{id}` | `200` and the session |
+| `GET /api/session/{id}`, `GET /api/session/{id}?wait` | `200` and the session |
 | `DELETE /api/session/{id}` | `200` and the session as the request leaves it |
 
 Every other answer is `{"reason": "..."}`: `403` for a refusal (table below), `400` with `request` for a POST whose
 body is not the object above, `404` with `unknown` for a session or a route that does not exist.
 
 - **Limits.** The answer to a POST from an allowed origin, a session or not, also carries
-  `"limits": {"session_s", "silence_s", "visitor_sessions"}`: the cap of a session and the silence that ends one, in
-  seconds, and the sessions of a visitor a day, as they are in force (`SAPLEX_SESSION_S`, `SAPLEX_SILENCE_S`,
-  `SAPLEX_VISITOR_SESSIONS`). The page writes its texts from them ("Web client"). No other answer and no message
-  of the relay names them.
+  `"limits": {"session_s", "silence_s", "visitor_sessions", "head_s", "head_wait_s"}`: the cap of a session and the
+  silence that ends one, in seconds, the sessions of a visitor a day, as they are in force (`SAPLEX_SESSION_S`,
+  `SAPLEX_SILENCE_S`, `SAPLEX_VISITOR_SESSIONS`), and the estimate of the head's build and the most that a visitor
+  waits for it ("While the head is built"). The page writes its texts from them ("Web client"). No other answer
+  and no message of the relay names them.
 
 - **Request.** `key` is the request key: 1 to 64 ASCII characters that the browser draws at random (a UUID) when the
   visitor presses start. A POST that is sent again with the same key is answered with the same session and reserves
@@ -72,16 +73,16 @@ body is not the object above, `404` with `unknown` for a session or a route that
 
   | `state` | The session | Added |
   |---|---|---|
-  | `queued` | waits for the slot | `position`: 1 is next |
-  | `starting` | holds the slot; the engine has been asked to start and is not ready | |
-  | `ready` | holds the slot and the engine is ready: the browser connects to the relay | `ticket`: goes into `hello` |
+  | `queued` | waits for the slot | `position`: 1 is next; `estimate`: a session of 60 s for each place before it |
+  | `starting` | holds the slot; the engine has been asked to start and is not ready | `estimate`: `START_S` (the measured start, with or without a head) less the seconds since the claim, at least 0 |
+  | `ready` | holds the slot and the engine is ready: the browser connects to the relay | `ticket`: goes into `hello`; while the head is built, `phase` and `left` ("While the head is built") |
   | `active` | has redeemed a ticket: the conversation runs | |
   | `ended` | is over, however it ended | |
 
-  While the worker builds its head behind its start ("The head's switch"), the answer of a session that is
-  `queued`, `starting` or `ready` also has `"building": true`; the gateway knows it from the body of the worker's
-  last answer to HTTP, and with a head pack from no answer at all: a cold start ends with the head to build
-  ("Worker link").
+  `estimate` is in whole seconds, information only: no wait holds the slot longer for it. While the worker builds its
+  head behind its start ("The head's switch"), the answer of a session that is `queued`, `starting` or `ready` also
+  has `"building": true`; the gateway knows it from the body of the worker's last answer to HTTP, and with a head
+  pack from no answer at all: a cold start ends with the head to build ("Worker link").
 
 - **Polling.** The answer to the POST has any of the states: `ready` when the slot is free and the engine warm,
   `ended` when the key is that of a session that is over. Unless it is `ready` or `ended`, the browser sends a GET
@@ -90,11 +91,13 @@ body is not the object above, `404` with `unknown` for a session or a route that
   is `ended`. While admission is closed (opening hours, kill switch) nobody takes the slot from the queue: the GET
   of a session that is `queued` ends it, at no cost. Every answer with `ready` carries a new ticket.
 - **Time.** From the moment it takes the slot, a session has the seconds of its lease (`Limits.lease_seconds`: cold
-  start, 60 s for the ticket, 60 s of conversation) to be over. A session whose engine is not ready or whose ticket
+  start, 100 s for the ticket, 60 s of conversation) to be over. The 100 s (`TICKET_S`) are the longest wait for the
+  head (20 + 60 + 15 s) and 5 s to ask again and connect, so that a conversation after it has its 60 s. A session whose engine is not ready or whose ticket
   is not redeemed in that time is `ended`, and a ticket that is redeemed late opens a shorter conversation.
 - **DELETE** cancels a session that has not begun. `queued`: it leaves the queue and costs nothing. `starting` and
   `ready`: it gives up the slot, its tickets are void, and its lease is billed the whole reservation, because the
-  start of the engine cannot be taken back. `active` stays as it is (the browser ends a conversation with `end` on
+  start of the engine cannot be taken back; but a session on a countdown ("While the head is built") is billed the
+  time for which it held the slot and is no session of its visitor. `active` stays as it is (the browser ends a conversation with `end` on
   the WebSocket), and `ended` stays `ended`.
 - **Refusals.** A request is checked in the order of this table, and the first check that fails answers.
 
@@ -130,6 +133,7 @@ class Admission:
     warm       asks the engine to start, as often as it is called, and says whether the engine is ready
     building   says whether the engine, as it said last, builds its head behind its start: a conversation that
                begins meanwhile runs with the head off (spec 07, "The head's switch")
+    start_s    the estimate of the start of the engine, for the page
     now        the wall clock, as an aware datetime
     """
 
@@ -145,6 +149,7 @@ class Admission:
         is_open: Callable[[datetime], bool],
         warm: Callable[[], bool],
         building: Callable[[], bool],
+        start_s: float,
         now: Callable[[], datetime],
     ) -> None:
 ```
@@ -163,8 +168,10 @@ class Admission:
   stored nor logged.
 - **Billing.** A session that the relay ends is billed `cost(seconds)` for the seconds from the claim of the slot
   until `ended` is called, on the wall clock: the cold start and a wait for the browser cost as much as the
-  conversation. A lease that held the slot and is over in any other way (cancelled, or reaped at its deadline
-  because the notice of the relay was lost, the GPU died or the browser never came) is billed its whole reservation.
+  conversation. So is a lease whose countdown ends without a conversation, by `expire` or DELETE ("While the head
+  is built"), and it is no session of its visitor. A lease that held the slot and is over in any other way
+  (cancelled, or reaped at its deadline because the notice of the relay was lost, the GPU died or the browser never
+  came) is billed its whole reservation.
 - The callables are plain functions that may wait. The gateway answers every request in a thread (see
   "Deployment"), so their wait holds up no conversation; `redeem` and `ended` are called by the relay, on its
   event loop. Every call of the ledger is a transaction that writes to the store, also the one of a GET.
@@ -172,12 +179,12 @@ class Admission:
 ### Ticket
 
 `<lease>.<epoch>.<expiry>.<mac>`: the id of the lease, the epoch of the slot when the lease claimed it, the time
-from which the ticket is refused (whole seconds since 1970-01-01 UTC: 60 s after the second in which the ticket was
+from which the ticket is refused (whole seconds since 1970-01-01 UTC: 100 s after the second in which the ticket was
 made), and the HMAC-SHA256 of the text before the last dot as hexadecimal digits. The key is passed to `Admission`
 and never logged.
 
-- `redeem` compares the MAC in constant time, then the expiry with the clock, then asks the ledger to begin the
-  session of the lease (`Ledger.activate`). The grant has the cap of 60 s, or what is left of the lease if that is
+- `redeem` compares the MAC in constant time, then the expiry with the clock, releases what `expire` releases, then
+  asks the ledger to begin the session of the lease (`Ledger.activate`), whose countdown ends there. The grant has the cap of 60 s, or what is left of the lease if that is
   less.
 - **Single use** is that step of the ledger: one transaction moves the lease from `reserved` to `active` if it still
   holds the slot with the epoch of the ticket. It lives in the store, so a ticket stays used across a restart of the
@@ -389,9 +396,35 @@ under the lock of the conversations: a piece never runs while a conversation doe
 piece that runs, no more. Until the last piece `beside` is None, and every conversation runs with the head off,
 whatever `hello` chose, never refused: its `ready` has `building: true`, and the line `conversation` says
 `the head off, not built yet` if the head was chosen. Meanwhile the worker's answer to HTTP is
-`{"building": true}`, admission's answers carry `building` (Admission API), and the page shows the switch off and
-disabled with the owner's line ("Web client"). A piece that fails ends the build, logged: the worker serves with
-the head off and goes on saying `building`. `open()` without `later` builds it all, as before.
+`{"building": true}` and admission's answers carry `building` (Admission API). The page asks for the head only once
+admission says that it is built, so that `ready` is a race; the page then shows the owner's earlier line ("Web
+client"). A piece that fails ends the build, logged: the worker serves with the head off and no longer says
+`building`, so that admission holds nobody for a head that will not come; every `ready` then says `building` (a
+head chosen runs off). `open()` without `later` builds it all, as before.
+
+**The window: the visitor chooses** (the owner, 2026-12-10). A session that is `ready` while the head is built holds
+the slot without a conversation on a countdown of admission, whose `phase` and whole seconds `left` its answers
+carry; 3 s after a countdown is over (`GRACE_S`: the page shows the `left` of its last answer, up to a poll old and
+rounded up, and a press while it shows some is not refused), admission releases the slot (`Admission.expire`, before
+every request and every second from the gateway, whether or not the page still asks):
+
+| `phase` | Begins | Lasts | Then |
+|---|---|---|---|
+| `choose` | with the first `ready` answer while `building` | 20 s (`CHOOSE_S`) | released |
+| `wait` | with a `GET ...?wait` in `choose` (or that first answer, if it is one) | 60 s (`HEAD_WAIT_S`), from the end of `choose` at the latest | `late` |
+| `press` | with an answer that finds the head built in `choose` or `wait` | 15 s (`PRESS_S`) | released |
+| `late` | at the end of `wait` | 15 s | released |
+
+In `wait` the answer also has `estimate`: `HEAD_S` (34.5 s, the window as measured) less the seconds since the
+countdown began, at least 0. A redeemed ticket ends the countdown (the page asks for the head only in `press`); a
+DELETE gives the slot up at once. A lease whose countdown ends without a conversation is billed `cost` of the seconds
+since its claim, as a session is, and is no session of its visitor (`Ledger.cancel` with `held_cents`); the
+countdown goes only once the ledger has done so, so that a transaction that fails is tried again by the next sweep.
+The countdowns live in the gateway's memory: a restart of the gateway leaves the lease its deadline, as before. The
+longest hold without a conversation is 20 + 60 + 15 + 3 = 98 s; `TICKET_S` is 100 s, those and 2 s for the page to
+ask once the engine is ready, so that a conversation after it has its 60 s within the lease. The build moves whenever
+no conversation runs, the countdowns and the gaps between sessions included: after a cold start, a visitor who waits
+for the head behind a first session of 60 s has it 30 s after that session (`docs/reports/M7-C7-cold-start.md`).
 
 The head pack of a head LoRA is `paper_ja.head_pack(profile, run)`: the file of the profile's thinker with the
 `lora.*` of the run's `model.pt` in the place of its own, written once as `<run>/pack.pt` (the measures of
@@ -513,10 +546,11 @@ check, and not before the visitor presses start (see "Bot check" below).
 | State | The page |
 |---|---|
 | `available` | lists the notices, asks for consent, then checks the microphone on the device: a level meter, and the start button once 0.5 s of the last 2 s of mic packets had a sample beyond ±256, the level that the relay takes for speech; after 5 s without that, a hint to come closer or to raise the input level. Nothing has left the device so far, and nothing but the files of the site has been loaded |
-| `queued` | has a session that waits for the slot: it shows the position and asks admission every 2 s |
-| `starting` | has a session that holds the slot: the engine starts, then the page connects to the relay and says `hello`. Also while its POST has no answer yet (see "A POST without an answer") |
+| `queued` | has a session that waits for the slot: it shows the position and the estimate of the wait, and asks admission every 2 s |
+| `starting` | has a session that holds the slot: the engine starts (with the estimate of its start), then the page connects to the relay and says `hello`. Also while its POST has no answer yet (see "A POST without an answer") |
+| `ready` | has a session that is `ready` on a countdown, and a visitor who wants the head: the choice ("The head" below) |
 | `conversation` | from `ready` on: it sends every mic packet as it is captured and plays the agent packets. It shows the engine and its revision, the time left (with a warning for the last 20 s), whether the agent speaks, the text of the agent and the strip of its tokens |
-| `ended` | a session or a wait is over; a text gives the reason: one of `closed`, or `cancelled`, `suspended` and `connection` of the page itself. With the owner's contact unless the reason is `end`, `cancelled`, `deadline` or `silence` |
+| `ended` | a session or a wait is over; a text gives the reason: one of `closed`, or `cancelled`, `suspended`, `connection` and `expired` (a countdown ran out) of the page itself. With the owner's contact unless the reason is `end`, `cancelled`, `deadline` or `silence` |
 | `closed` | admission has refused, or the bot check has given no token; a text gives the reason, with the owner's contact |
 
 - **Audio.** One `AudioContext`, at 24 kHz where the browser gives one. At any other rate the worklets resample with
@@ -537,11 +571,12 @@ check, and not before the visitor presses start (see "Bot check" below).
 - **The text.** No explanation of the system: the owner's blog post gives it. Above the states, one line of usage
   (headphones) and the link to the post, whose address is `BLOG` of `app.js` and whose text is in `index.html`;
   while `BLOG` is empty the page shows no link.
-- **Limits in the text.** No text states a limit in fixed words. `app.js` holds `limits`, the three numbers of the
+- **Limits in the text.** No text states a limit in fixed words. `app.js` holds `limits`, the five numbers of the
   `limits` of admission with the defaults of the server (`tests/serve/test_admission.py` holds them equal), takes
   those of the answer to its POST, and writes them where `data-fill` names one: the cap of a session in the
   notice, as minutes if it is a whole number of them and else as seconds, the silence in the notice and in the
-  text of `silence`, the sessions of a visitor a day in the text of `quota`. The notice is read before any request
+  text of `silence`, the sessions of a visitor a day in the text of `quota`, and in the owner's line of the head the
+  estimate of its build rounded to 10 s and the most to wait for it in minutes. The notice is read before any request
   and so always says the numbers of `app.js`: a deployment for visitors that sets `SAPLEX_SESSION_S`,
   `SAPLEX_SILENCE_S` or `SAPLEX_VISITOR_SESSIONS` changes `limits` of `app.js` with it, and
   `scripts/smoke_deploy.py refused` fails while the limits of the answer are not those of `app.js`.
@@ -561,10 +596,21 @@ check, and not before the visitor presses start (see "Bot check" below).
   switch") and the page shows a check box for it before the start button, with its label alone; it is on or off at
   first as `HEAD_ON` says, a setting decided at M7-D5 (off until then). It stays above the button of the state
   that shows (start, or cancel and end) until the conversation is over; the page disables it when it connects to
-  the relay, and `hello` says what it was then. While an answer of admission or `ready` says `building`, it is off
-  and disabled, with the owner's line under it (じっくり答えるモードは準備中のため、この会話では使えません, set by
-  the owner on 2026-12-10); an answer without `building` before the connection gives the visitor's choice back.
-  While `HEAD` is false, as in the repository, the page shows no choice and every `hello` says `head: false`.
+  the relay, and `hello` says what it was then: the mode never changes in a conversation (the owner, 2026-12-10).
+  A session that is `ready` without a countdown connects at once, with the head if the box is on. While the server
+  builds the head ("While the head is built") and the box is on, the page shows the choice under it: from the queue
+  or the start of the engine (`queued` or `starting` with `building`) the owner's line
+  (じっくり答えるモードは準備中です（あと約30秒、最大1分）。ここで待つか、今回は通常モードで始めて、続けてもう1回話すときに使ってください。)
+  with the buttons wait and start without the head; once `ready`, the paragraph and buttons of the `phase` and the
+  seconds `left` (in `wait` the estimate and the most, as her line has them; start with the head only in `press`; in
+  `late` start without it alone). Wait sends a `GET ...?wait` at once, and every later GET asks so; start without the head turns the box off.
+  The switch and these buttons redraw the choice at once, or connect, and move no POST or GET. The paragraphs of
+  `press` and `late` are in a live region (`role="status"`), read out once; the seconds are not.
+  The page shows what the server says is left; a wait that admission ends on a countdown ends as `expired`. Those
+  texts but hers are the lead's drafts (`docs/reports/M7-D4-switch.md`). A `ready` of the relay with `building` (a
+  race) turns the box off and shows the owner's earlier line under it (じっくり答えるモードは準備中のため、この会話では
+  使えません). The estimates of the queue and the start show whatever `HEAD` says; while `HEAD` is false, as in the
+  repository, the page shows no choice and every `hello` says `head: false`.
 - **Bot check.** The bot check of a deployment is Turnstile of Cloudflare, and `bot` of the POST is the token of its
   widget. `SITE_KEY` of `app.js`, next to `SERVER`, is the site key of the widget that the owner makes for the host
   name of the page. When the visitor presses start, the page adds the script
@@ -757,7 +803,7 @@ stateDiagram-v2
     reserved --> active: activate (a ticket is redeemed)
     active --> settled: settle (billed as the caller says)
     queued --> settled: cancel, a poll while admission is closed, or 30 s without a poll (billed 0)
-    reserved --> settled: cancel or deadline (billed its reservation)
+    reserved --> settled: cancel or deadline (billed its reservation), or cancel at the end of a countdown (billed the time held, epoch 0)
     active --> settled: deadline (billed its reservation)
 ```
 
@@ -766,7 +812,7 @@ stateDiagram-v2
 | `reserve(request_key, visitor_hash, cents, now) -> Lease \| Refusal` | returns the lease of a request key that it has seen; else checks the books, the caps, the quota and the queue, inserts the lease, adds `cents` to the reservations of the day and the month, and gives the lease the slot if it is free and nobody waits |
 | `poll(lease_id, now, is_open) -> Lease \| None` | while admission is open: keeps a queued lease for 30 s more and gives it the slot when its turn has come; while it is closed: settles a queued lease and gives the slot to nobody; returns the lease |
 | `activate(lease_id, epoch, now) -> Lease \| None` | moves the lease from `reserved` to `active`, once |
-| `cancel(lease_id, now) -> Lease \| None` | settles a lease that is `queued` or `reserved`, and returns the lease |
+| `cancel(lease_id, now, held_cents=None) -> Lease \| None` | settles a lease that is `queued` or `reserved`, and returns the lease; with `held_cents` a `reserved` one is billed those and its epoch is set to 0, so that the quota does not count it |
 | `settle(lease_id, billed_cents, now)` | replaces the reservation of the lease by `billed_cents` and frees the slot; the first settlement of a lease stands |
 | `reap(now)` | settles every lease past `deadline_at` |
 | `slot_epoch() -> int` | reads the epoch of the slot |
@@ -810,7 +856,7 @@ class Limits:
 ```
 
 Reserved amount = `cost(lease_seconds)` = price per second x (cold start + ticket + conversation + idle + teardown),
-the worst case (the paper engine in `us-west`: 300 + 60 + 60 + 180 + 20 = 620 s, 193 cents). Tests use SQLite. A deployment uses PostgreSQL: `saplex.serve.store.connect(dsn)` returns a connection
+the worst case (the paper engine in `us-west`: 300 + 100 + 60 + 180 + 20 = 660 s, 206 cents). Tests use SQLite. A deployment uses PostgreSQL: `saplex.serve.store.connect(dsn)` returns a connection
 of psycopg (the extra `serve`) that takes the `?` marks of the ledger and that is opened again for the next
 transaction when the server or the network has ended it. Which provider holds the database is proposed in
 `docs/decisions/0003-ledger-store.md` and decided by the owner.
@@ -877,14 +923,15 @@ a day. `python scripts/fetch_recording.py` lists the folders and fetches one; it
 - **Cost.** `cost(seconds)` is the price of the host of the worker for those seconds, the 180 s of idle time and
   20 s for the end of the container, rounded up to a cent. The price is `saplex.locks.usd_per_second` of
   `locks/prices.json` times what the region of the worker costs ("Cost model"). A lease lasts the start of the
-  worker, 60 s and 60 s, and the cap of a day is an hour of the host. The baseline on its host (1.31 USD an hour
-  at the list price, 2.29 in the region `us-west`, 180 s for the start): a lease of 300 s reserves 32 cents, and a
+  worker, 100 s and 60 s, and the cap of a day is an hour of the host. The baseline on its host (1.31 USD an hour
+  at the list price, 2.29 in the region `us-west`, 180 s for the start): a lease of 340 s reserves 35 cents, and a
   day has 229.
 - **`warm`.** A GET to the worker with the proxy token, 2 s at most. 200 is ready. While the worker has no
   container the proxy answers 503, and that request has asked for one.
 - **Bot check.** Turnstile: the token goes to its `siteverify` with the secret key, and nothing of the visitor
   with it. Anything but its yes within 3 s is a no.
-- **Sweep.** While the server of the gateway runs, it calls `Ledger.reap` once a minute (the ASGI lifespan).
+- **Sweep.** While the server of the gateway runs, it calls `Ledger.reap` once a minute and `Admission.expire`
+  every second (the ASGI lifespan).
 - **Threads.** The event loop of the gateway passes the messages of a conversation on, and nothing may hold it
   up. So the gateway reads the body of an HTTP request on the loop and lets admission answer it in a thread, the
   sweep runs in one, and so does every call of the relay to the ledger: the bot check, `warm` and the transactions
@@ -899,10 +946,10 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 | Server | Reached by | Host | Containers | Serves |
 |---|---|---|---|---|
 | `Worker` | a request with the proxy token; the proxy answers any other with 401 and starts nothing for it | of its engine. `fake`: 1 core, 1 GiB. `llm_jp_moshi`: an A10, 4 cores, 16 GiB, the model volume read-only | at most 1, in `SAPLEX_WORKER_REGION`; it ends 180 s after its last HTTP request | `worker_app` around the engine, with the revision of its weights |
-| `Gateway` | anyone | 1 core, 1 GiB | at most 1, in `SAPLEX_GATEWAY_REGION`; it ends 180 s after its last HTTP request, with 90 s for what is in flight then | `gateway.build` |
+| `Gateway` | anyone | 1 core, 1 GiB | at most 1, in `SAPLEX_GATEWAY_REGION`; it ends 220 s after its last HTTP request, with 90 s for what is in flight then | `gateway.build` |
 
 - **Stopping.** The provider counts HTTP requests, not open WebSockets. The last request of a visitor to the
-  gateway comes before the ticket (60 s) and the session (60 s), so the gateway stays 180 s
+  gateway comes before the ticket (100 s) and the session (60 s), so the gateway stays 220 s
   (`scaledown_window`), and has the time of a session and 30 s for what is in flight when it is stopped all the
   same (`exit_grace_period`). The worker has no such period: whether an idle container waits it out is not known,
   and no lease reserves those GPU seconds. Its 180 s are kept open by the requests of "Worker link".
@@ -917,7 +964,7 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 - **Start of the worker.** It verifies the files of its model against `locks/models.json`
   (`saplex.cloud.volume.drift`), opens the engine, and listens only then: a 200 says that the engine is ready. It
   prints the seconds of both steps. A lease gives the worker of the baseline 180 s to start (`cold_s`), and that of
-  the fake engine 60 s. A container that does not listen after the seconds of a lease (300 s for the baseline) is
+  the fake engine 60 s. A container that does not listen after the seconds of a lease (340 s for the baseline) is
   ended by the provider. The container that a lease asks for when it takes the slot is then billed at most the
   lease, the idle time and the end, which is what the lease reserves. A second container that a later poll of the
   same lease asks for, after the first one failed, is not covered.
@@ -977,7 +1024,7 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 | 1 | Provider workspace budget, separate workspaces for demo and training | $120 a month for the demo |
 | 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents at the price of the region of the worker, in `us-west`: 1119 for the paper engine, 229 for the baseline) |
 | 3 | One GPU container; one conversation enforced by the slot and the engine | 1 |
-| 4 | Session | 60 s cap, a hard stop (`SAPLEX_SESSION_S`), 20 s without speech (`SAPLEX_SILENCE_S`), GPU stops after 180 s idle |
+| 4 | Session | 60 s cap, a hard stop (`SAPLEX_SESSION_S`), 20 s without speech (`SAPLEX_SILENCE_S`), GPU stops after 180 s idle. While the head is built (estimate 34.5 s), a visitor who wants it holds the slot without a conversation 20 s to choose, at most 60 s for the head, 15 s to press start, each released 3 s after it ends |
 | 5 | Visitor | 2 sessions per visitor hash per day, bot check, Origin check, single-use ticket |
 | 6 | Switches | opening hours, kill switch; auto-close on accounting mismatch, repeated silent replies, playback faults |
 
@@ -1010,13 +1057,13 @@ The table is at list prices. A pinned region multiplies every price of its conta
 worker, so a day stays 60 GPU-minutes (`docs/decisions/0062-regions-and-servers-that-stay.md`,
 `docs/decisions/0120-release-limits-and-region.md`):
 
-| Baseline worker (A10) in | Factor | P ($/h) | A lease of 300 s reserves | A day at most | Isolated visit |
+| Baseline worker (A10) in | Factor | P ($/h) | A lease of 340 s reserves | A day at most | Isolated visit |
 |---|---|---|---|---|---|
-| no region (`SAPLEX_WORKER_REGION=`) | 1.0 | 1.31 | 19 cents | 131 cents | $0.13 |
-| `us` | 1.15 | 1.50 | 21 cents | 151 cents | $0.15 |
-| `us-west`, beside the gateway, the default | 1.75 | 2.29 | 32 cents | 229 cents | $0.23 |
+| no region (`SAPLEX_WORKER_REGION=`) | 1.0 | 1.31 | 20 cents | 131 cents | $0.13 |
+| `us` | 1.15 | 1.50 | 23 cents | 151 cents | $0.15 |
+| `us-west`, beside the gateway, the default | 1.75 | 2.29 | 35 cents | 229 cents | $0.23 |
 
-The paper engine on its H200 in `us-west` costs 11.19 USD an hour: a lease of 420 s reserves 193 cents and a day
+The paper engine on its H200 in `us-west` costs 11.19 USD an hour: a lease of 460 s reserves 206 cents and a day
 has 1119 (`docs/reports/M7-C5-release.md` has the sessions that a day allows).
 
 `scripts/reconcile_billing.py` sets the leases of the store beside the provider's report, per UTC day. The ledger

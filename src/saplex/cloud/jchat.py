@@ -8,7 +8,8 @@ addresses, on the authors' own storage (s3ds.mdx.jp, read without a token), of `
 JSON for every dialogue: its words with their times, as the recognizer reazonspeech-nemo-v2 wrote them, and the
 turns of a diarizer) and of `recording.<n>.tar` (a mono FLAC of 22.05 kHz for every dialogue, named by its id).
 A job streams the archives it needs and keeps, on the private data volume, the windows it cuts from them: their
-Mimi codes, their words and their audio at 16 kHz. The speaker labels are never read.
+Mimi codes, their words and their audio at 16 kHz. The speaker labels are never stored: `manifest` reads them
+in memory, to keep a turn cut out of a dialogue to one speaker.
 """
 
 import bisect
@@ -89,6 +90,39 @@ def show(cut) -> str:
 def words(cut) -> list[tuple[float, float, str]]:
     """The start, the end and the text of every word that the recognizer found in the dialogue `cut`."""
     return [(one["start"], one["start"] + one["duration"], one["text"]) for one in cut["supervisions"] if "text" in one]
+
+
+def speakers(cut) -> list[tuple[float, float, str]]:
+    """The start, the end and the speaker label of every turn of the diarizer in the dialogue `cut`."""
+    return [
+        (one["start"], one["start"] + one["duration"], one["speaker"])
+        for one in cut["supervisions"]
+        if "speaker" in one and "text" not in one
+    ]
+
+
+def alone(turns, start, end) -> bool:
+    """Whether one speaker alone is heard from `start` to `end` s of a dialogue with the diarizer turns `turns`
+    (`speakers`): the turns that overlap that stretch have one label, and there is one."""
+    return len({label for first, last, label in turns if first < end and last > start}) == 1
+
+
+def manifest(part, token, folder, listings) -> dict[str, list]:
+    """The diarizer turns (`speakers`) of every dialogue of the stored part `part` (a folder named
+    `<subset>-<number>`), by its id, from the manifest of the part's archive, read again into `folder`; `listings`
+    keeps the archives of a subset from one call to the next."""
+    subset, number = Path(part).name.rsplit("-", 1)
+    if subset not in listings:
+        fetch(BASE + listing(subset), Path(folder, "fields.json"), token)
+        listings[subset] = shards(json.loads(Path(folder, "fields.json").read_text(encoding="utf-8")))
+    fetch(listings[subset][int(number)][0], Path(folder, "cuts.jsonl.gz"), token)
+    wanted, found = set(json.loads(Path(part, "meta.json").read_text(encoding="utf-8"))["cuts"]), {}
+    with gzip.open(Path(folder, "cuts.jsonl.gz"), "rt", encoding="utf-8") as lines:
+        for line in lines:
+            cut = json.loads(line)
+            if cut["id"] in wanted:
+                found.setdefault(cut["id"], speakers(cut))
+    return found
 
 
 def sentences(heard, spans) -> list[str]:

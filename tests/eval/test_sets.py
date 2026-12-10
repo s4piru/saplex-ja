@@ -16,12 +16,14 @@ def clip(name, k, role="question", text="", **more):
 def made(kind="e11", split="dev"):
     """A set of two items of `kind`, as the format has them."""
     roles = {"e11": ["question"] * 5, "facts": ["fact", "filler", "question"], "e4": ["question", "barge"]}
-    roles |= {"e2": ["monologue"], "cer": ["statement"]}
+    roles |= {"e2": ["monologue"], "cer": ["statement"], "e1": ["statement"]}
     items = []
     for name in ("a-0", "a-1"):
         clips = [clip(name, k, role, "明日は晴れです。") for k, role in enumerate(roles[kind])]
         if kind == "e2":
             clips[0]["clauses"] = [0.5, 1.25]
+        if kind == "e1":
+            clips[0] |= {"speech": [0.15, 2.4], "pause": [0.9, 1.7]}
         check = {"turn": 2, "type": "number", "answer": ["三時", "3時"], "distance": "later"}
         items.append({"id": name, "voice": "u183", "clips": clips, "checks": [check] if kind == "facts" else []})
     return {"name": f"{kind}-made", "kind": kind, "group": "dev-voices", "split": split, "variant": "plain"} | {

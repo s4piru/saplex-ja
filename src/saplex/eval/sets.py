@@ -11,7 +11,7 @@ import numpy as np
 
 from saplex.text import canon
 
-CLIPS = {"e11": (5, 5), "facts": (1, 5), "e4": (2, 2), "e2": (1, 1), "cer": (1, 1)}  # the clips of an item, by kind
+CLIPS = {"e11": (5, 5), "facts": (1, 5), "e4": (2, 2), "e2": (1, 1), "cer": (1, 1), "e1": (1, 1)}  # clips of an item
 GROUPS = ("dev-voices", "sealed-voices", "open-jtalk", "common-voice", "reazonspeech", "jchat", "owner")
 SPLITS = ("dev", "sealed")
 ROLES = ("question", "fact", "filler", "statement", "barge", "monologue")
@@ -30,8 +30,9 @@ def check(index) -> None:
     """ValueError unless `index` is the index of a stored set: its `name`, `kind`, `group`, `split` and `variant`,
     and `items` with ids of their own, each with a `voice`, the `clips` of its kind (`CLIPS`; the second clip of
     an item of `e4` is the barge-in, the one of `e2` a monologue with the ends of its clauses in seconds, the one
-    of `cer` has its text) named `clips/<id>-<k>.wav`, and `checks`, the facts asked for: one for an item of
-    `facts`, each with the turn it is scored behind, its type, its distance and the accepted spellings."""
+    of `cer` has its text, the one of `e1` its `speech` and the `pause` inside it in seconds) named
+    `clips/<id>-<k>.wav`, and `checks`, the facts asked for: one for an item of `facts`, each with the turn it is
+    scored behind, its type, its distance and the accepted spellings."""
 
     def need(right, what):
         if not right:
@@ -58,6 +59,9 @@ def check(index) -> None:
         need(kind != "e4" or clips[1]["role"] == "barge", f"{name}: the second clip is no barge-in")
         need(kind != "e2" or clips[0]["role"] == "monologue" and clips[0]["clauses"], f"{name}: no monologue")
         need(kind != "cer" or clips[0]["text"], f"{name}: no reference text")
+        if kind == "e1":
+            (start, end), (first, last) = clips[0].get("speech", (0, 0)), clips[0].get("pause", (0, 0))
+            need(start < first < last < end, f"{name}: no pause inside the speech")
         need(kind != "facts" or len(checks) == 1, f"{name}: {len(checks)} checks for an item of facts")
         for one in checks:
             turn, ways = one.get("turn"), one.get("answer")

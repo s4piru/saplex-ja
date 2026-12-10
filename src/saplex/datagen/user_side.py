@@ -5,8 +5,11 @@ speech, the leak rule, the dialogues of one recorded speaker, and the mix of the
 import hashlib
 import json
 import random
+import re
 from dataclasses import replace
 from pathlib import Path
+
+import numpy as np
 
 from saplex.datagen.timeline import SAMPLES
 from saplex.datagen.voices import DEV
@@ -136,3 +139,221 @@ LEFT_OUT = Path(__file__).resolve().parents[3] / "configs" / "data" / "left_out.
 def left_out(folder, path=LEFT_OUT) -> set:
     """The ids of the records of `folder` that no trainer reads, each folder with the reason (`left_out.json`)."""
     return set(json.loads(Path(path).read_text(encoding="utf-8")).get(folder, {}).get("records", []))
+
+
+NEAR = 8  # frames around the start that a record names for a sound in which its first loud frame is looked for
+
+
+def levels(samples, size=SAMPLES) -> np.ndarray:
+    """The level (RMS) of each frame of `size` samples of a channel."""
+    whole = np.asarray(samples, np.float64)[: len(samples) // size * size].reshape(-1, size)
+    return np.sqrt((whole**2).mean(axis=1))
+
+
+def said(levels, start, end) -> float:
+    """A tenth of the level of the loud frames (the 90th percentile) between the frames `start` and `end`: what a
+    frame of speech is above, and a thirtieth of it what a silence between two words is below."""
+    return float(np.percentile(levels[start : end + 1], 90)) / 10
+
+
+def silences(levels, turn) -> list[tuple[int, int]]:
+    """The stretches of frames inside the turn `turn` of the user that are as quiet as a silence between two words
+    (a third of `said`), never its first or its last frame: the first frame of each and the one behind its last."""
+    start, end = turn["start_f"], turn["end_f"]
+    quiet = levels[start : end + 1] < said(levels, start, end) / 3
+    runs, first = [], None
+    for at, low in enumerate([*quiet[1:-1], False], start + 1):
+        if low and first is None:
+            first = at
+        elif not low and first is not None:
+            runs, first = [*runs, (first, at)], None
+    return runs
+
+
+def onsets(levels, events) -> list[tuple[str, int]]:
+    """For every sound of the user in a record (`user_turn`, `user_aizuchi`; `barge_in` for a turn that starts at
+    the `user_f` of a barge-in): its kind and the frames from the start that the record names to the first loud
+    frame of `levels` (`said`) within NEAR frames of it; None where there is none."""
+    over = {event["user_f"] for event in events if event["type"] == "barge_in"}
+    found = []
+    for event in (event for event in events if event["type"] in SOUNDS):
+        start = event["start_f"]
+        near = levels[max(0, start - NEAR) : start + NEAR + 1]
+        loud = (near >= said(levels, start, event["end_f"])) & (near > 0)
+        kind = "barge_in" if start in over else event["type"]
+        found.append((kind, int(np.argmax(loud)) - min(start, NEAR) if loud.any() else None))
+    return found
+
+
+def held(events, label, pad) -> list[tuple[int, bool]]:
+    """The pauses that the turns of the user in a record have: the frames of each, and whether the agent's target
+    is `pad` in all of them (the mouth holds through the pause)."""
+    pauses = [pause for event in events if event["type"] == "user_turn" for pause in event.get("pause", [])]
+    return [(b - a, set(label[a:b]) <= {pad}) for a, b in pauses]
+
+
+PAUSE_S = (0.6, 2.5)  # s of a pause inside a turn of the user that a training turn has: a thinking pause of spec 03
+BREAK = 0.3  # s of silence between two words at which a turn cut out of a recorded dialogue begins
+LONGEST = 6.0  # s of speech before the pause of such a turn, and behind it, at the most
+STEP_S = 0.02  # s of a level of `loudness`
+STOPS = "。？！?!"  # marks behind which a sentence is complete (not …: a speaker who trails off goes on)
+CONTINUING = ("助詞", "助動詞")  # the UniDic parts of speech of a morpheme behind which a sentence goes on
+# Words behind which a speaker goes on (the forms that nagisa, the aligner's cutter, gives): fillers, and the
+# particles and endings that continue a sentence (で, けど, から and the like); a word with neither is "elsewhere".
+FILLERS = frozenset(
+    {
+        "え",
+        "ええ",
+        "えと",
+        "ええと",
+        "えっと",
+        "あ",
+        "あの",
+        "あのう",
+        "その",
+        "ま",
+        "まあ",
+        "う",
+        "うん",
+        "ん",
+        "なんか",
+    }
+)
+JOINS = (
+    "て",
+    "で",
+    "けど",
+    "けれど",
+    "けども",
+    "から",
+    "ので",
+    "が",
+    "し",
+    "たら",
+    "ば",
+    "のに",
+    "とか",
+    "は",
+    "も",
+    "を",
+    "に",
+    "と",
+)
+
+
+def trailing(text) -> bool:
+    """Whether the recorded turn `text` ends on a word that continues the sentence: its last spoken morpheme is
+    one of JOINS and a particle or an auxiliary (UniDic), and no ？ or ！ follows it (a question or a call is
+    clear). Its end is drawn as that of a trailing turn (`se_offset` of `configs/data/timeline.toml`; the owner,
+    2026-12-10)."""
+    from saplex.text.segment import analyse
+
+    spoken = [morph for morph in analyse(text) if morph.reading]
+    last = spoken[-1] if spoken else None
+    asks = last is not None and any(mark in "？！?!" for mark in text[last.end :])
+    return last is not None and last.surface in JOINS and last.pos.startswith(CONTINUING) and not asks
+
+
+def place(word) -> str:
+    """Where a pause behind `word` falls: "filler", "particle" (a word that continues the sentence) or
+    "elsewhere" (after a complete sentence, or a word that ends nothing)."""
+    bare = word.replace("ー", "").replace("〜", "")
+    if bare in FILLERS:
+        return "filler"
+    return "particle" if bare.endswith(JOINS) else "elsewhere"
+
+
+def marks(words, text) -> list[tuple[bool, str | None]]:
+    """For each of `words` (the aligner's words of `text`: `text` without its punctuation, in order): whether a
+    mark of STOPS follows it in `text`, and the UniDic part of speech of the morpheme of `text` that ends with it
+    (None for a word that `text` does not have there, or that no morpheme ends with)."""
+    from saplex.text.segment import analyse
+
+    ends, found, at = {morph.end: morph.pos for morph in analyse(text)}, [], 0
+    for word, *_ in words:
+        start = text.find(word, at)
+        if start < 0:
+            found.append((False, None))
+            continue
+        at = start + len(word)
+        found.append((any(mark in STOPS for mark in re.match(r"\W*", text[at:]).group()), ends.get(at)))
+    return found
+
+
+def placed(words, text) -> list[str]:
+    """`place` of each of `words` as `text` says it (`marks`): "elsewhere" behind a mark that ends a sentence and
+    for a word that `text` does not have, and "particle" only where its morpheme is a particle or an auxiliary
+    (not こんにちは, ほんと, ちょっと, laughter)."""
+    found = []
+    for (word, *_), (stop, pos) in zip(words, marks(words, text), strict=True):
+        kind = "elsewhere" if stop or pos is None else place(word)
+        found.append("elsewhere" if kind == "particle" and not pos.startswith(CONTINUING) else kind)
+    return found
+
+
+def loudness(wave, rate) -> np.ndarray:
+    """The level (RMS) of every STEP_S of `wave` at `rate`."""
+    size = round(STEP_S * rate)
+    return levels(wave, size)
+
+
+def hushed(loud, start, end) -> bool:
+    """Whether the stretch from `start` to `end` s of a wave with the levels `loud` (`loudness`) is a silence: the
+    median level of its steps (but the first and the last) is a tenth (20 dB) of its loud steps (90th
+    percentile) or less."""
+    inner = loud[int(start / STEP_S) + 1 : int(end / STEP_S) - 1]
+    return bool(len(inner)) and float(np.median(inner)) <= float(np.percentile(loud, 90)) / 10
+
+
+def pauses(words, loud, lowest, highest) -> list[tuple[int, float, float]]:
+    """The silences of `lowest` to `highest` s between two words of `words` ((word, start, end) in s, in order),
+    by the levels `loud` (`hushed`): the index of the word before each, its start and its end."""
+    found = []
+    for at in range(len(words) - 1):
+        start, end = words[at][2], words[at + 1][1]
+        if lowest <= end - start <= highest and hushed(loud, start, end):
+            found.append((at, start, end))
+    return found
+
+
+def cut_turns(words, loud, lowest, highest, text) -> list[tuple[int, int, int]]:
+    """Turns of one speaker cut out of a window of a recorded dialogue, `words` the aligner's words of its text
+    `text` (the corpus's, with its punctuation), around its pauses (`pauses` of `lowest` to `highest` s behind a
+    filler or a particle as `text` says it, `placed`): the first word, the word before the pause and the last word
+    of each. A turn begins at the window's first word or behind a silence of BREAK or more (`hushed`); it ends at
+    a word that `text` ends a sentence with (`marks`) and before a silence of `lowest` or more inside the window
+    (`hushed`; never at the window's last word, behind which the speaker may go on). It has LONGEST s of speech at
+    the most on either side of the pause and no other silence of BREAK. Turns do not overlap."""
+    gaps = [words[at + 1][1] - words[at][2] for at in range(len(words) - 1)]
+    places, stops = placed(words, text), [stop for stop, _ in marks(words, text)]
+    made, after = [], -1
+    for at, _, _ in pauses(words, loud, lowest, highest):
+        if at <= after or places[at] == "elsewhere":
+            continue
+        first, last = at, at + 1
+        while first > 0 and gaps[first - 1] < BREAK and words[at][2] - words[first - 1][1] <= LONGEST:
+            first -= 1
+        while last < len(words) - 1 and gaps[last] < BREAK and words[last + 1][2] - words[at + 1][1] <= LONGEST:
+            last += 1
+        begins = first == 0 or (gaps[first - 1] >= BREAK and hushed(loud, words[first - 1][2], words[first][1]))
+        ends = last < len(words) - 1 and stops[last] and gaps[last] >= lowest
+        if begins and ends and hushed(loud, words[last][2], words[last + 1][1]):
+            made.append((first, at, last))
+            after = last
+    return made
+
+
+def boundary(words, text) -> int | None:
+    """The word of `words` (the aligner's words of `text`, (word, start, end) in s) behind which a pause is put
+    into a synthetic turn: of the words behind which the speaker goes on (`placed`: a filler or a particle as
+    `text` says it; never the last word, never behind a mark that ends a sentence), the one with the longest
+    silence behind it, of 0.12 s at least; None if there is none, or if that silence is longer than a pause
+    (PAUSE_S: a turn that holds one already)."""
+    places = placed(words, text)
+    found = [
+        (words[at + 1][1] - words[at][2], at)
+        for at in range(len(words) - 1)
+        if places[at] != "elsewhere" and words[at + 1][1] - words[at][2] >= 0.12
+    ]
+    longest, at = max(found, default=(0.0, None))
+    return at if longest <= PAUSE_S[1] else None
