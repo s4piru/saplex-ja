@@ -49,16 +49,19 @@ KINDS = {
     "trailing": (
         35,
         "次の発話では、何かを言いかけて、最後まで言い切らずに終わります。"
-        "「…んですけど」や「…と思って」のような形で止めて、終わりに「…」と書きます。",
+        "「んですけど」や「と思って」のような言葉で止めて、終わりに「…」と書きます。",
     ),
     "short": (15, "次の発話では、相づちやお礼のような、ひとことだけの短い反応をします。"),
 }
 # Percent of the utterances of a drawn kind other than `short` that are asked for a thinking pause at a place of the
 # writer's choosing (`textgen.pause`): behind a filler or a form that goes on, where the composer can put one.
 THINK = 25
+# A writer copies the examples it is shown (the pilots of M7-C8): PAUSE shows two fillers of FILLERS drawn per script
+# (`textgen.fillers`), so that copies spread, and names the other place in words, with no content word to copy.
+FILLERS = ("えーと", "あの", "うーん", "その", "なんか", "ええと", "まあ")
 PAUSE = (
     "この発話の途中で一度だけ、言葉を探して止まります。"
-    "「えーと…」や「あの…」のような言いよどみのすぐ後か、「昨日は…」や「駅で…」のように文がまだ続く言葉のすぐ後で止まり、"
+    "「{}…」や「{}…」のような言いよどみのすぐ後か、文がまだ続く助詞のすぐ後で止まり、"
     "そこに「…」を一つ書いて、そのあと発話を続けます。"
 )
 SIMULATOR = (
@@ -147,14 +150,14 @@ TOPIC_ASK = (
 )
 
 
-def simulator(persona, topic, style, kind, history, over=False, pause=False) -> list[dict]:
+def simulator(persona, topic, style, kind, history, over=False, pause=()) -> list[dict]:
     """The conversation that asks the simulator for the next utterance of the user, of the kind `kind`. `history`
     has the texts of the exchanges so far as (user, agent). With `over` the user speaks over the last reply, which
     ends in "…" where the user stopped hearing it; a `stop_phrase` is what such an utterance can be. A `monologue`
-    is the long utterance of a script of stage 4b. With `pause` the utterance has a "…" where the user stops to
-    find words (PAUSE)."""
+    is the long utterance of a script of stage 4b. With `pause`, two fillers, the utterance has a "…" where the user
+    stops to find words (PAUSE, showing them)."""
     lines = "".join(f"あなた：{user}\nサプ：{agent}\n" for user, agent in history)
-    said = (OVER if over else "") + (OTHER.get(kind) or KINDS[kind][1]) + (PAUSE if pause else "")
+    said = (OVER if over else "") + (OTHER.get(kind) or KINDS[kind][1]) + (PAUSE.format(*pause) if pause else "")
     ask = NEXT.format(lines=lines, kind=said) if history else OPENING.format(kind=said)
     system = SIMULATOR.format(persona=persona, topic=topic, style=style)
     return [{"role": "system", "content": system}, {"role": "user", "content": ask}]

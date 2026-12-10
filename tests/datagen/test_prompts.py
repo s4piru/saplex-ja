@@ -1,5 +1,7 @@
 """Tests of the texts that the text generation shows to the user simulator."""
 
+import re
+
 from saplex.datagen import prompts
 from saplex.datagen.schema import KINDS
 from saplex.text.charset import disallowed_chars, is_allowed_text
@@ -43,26 +45,31 @@ def test_no_text_shows_a_character_that_an_utterance_may_not_have():
     shown += [prompts.simulator(*first[:2], style, "question", []) for style in prompts.STYLES]
     for kind in [*prompts.KINDS, *prompts.OTHER]:
         for history in ([], HISTORY):
-            shown += [prompts.simulator(*first, kind, history, over, pause) for over in (0, 1) for pause in (0, 1)]
+            for pause in ((), ("まあ", "その")):
+                shown += [prompts.simulator(*first, kind, history, over, pause) for over in (0, 1)]
     asks = [prompts.TOPIC_ASK.format(category=one, domain=two) for one in prompts.CATEGORIES for two in prompts.DOMAINS]
     shown += [[{"content": text}] for text in asks]
     assert {c for messages in shown for message in messages for c in disallowed_chars(message["content"])} == {
         "\n",
         "：",
     }
-    assert set(disallowed_chars(prompts.PAUSE + "".join(prompts.CATEGORIES + prompts.DOMAINS))) == set()
+    assert set(disallowed_chars("".join(prompts.FILLERS + prompts.CATEGORIES + prompts.DOMAINS))) == set()
     assert len(asks) == len(set(asks)) == 120
 
 
 def test_an_utterance_asked_for_a_pause_is_told_where_it_stops_to_find_words():
     _, plain = prompts.simulator(*FIRST, "statement", HISTORY)
-    _, asked = prompts.simulator(*FIRST, "statement", HISTORY, pause=True)
+    _, asked = prompts.simulator(*FIRST, "statement", HISTORY, pause=("うーん", "まあ"))
+    shown = prompts.PAUSE.format("うーん", "まあ")
     assert asked["content"] == plain["content"].replace(
-        prompts.KINDS["statement"][1], prompts.KINDS["statement"][1] + prompts.PAUSE
+        prompts.KINDS["statement"][1], prompts.KINDS["statement"][1] + shown
     )
-    assert "「…」を一つ" in prompts.PAUSE and "「えーと…」" in prompts.PAUSE
-    # Every example has its "…" behind a word: one in front of a form is copied as a fragment (the pilot of M7-C8).
-    assert prompts.PAUSE.count("「…") == prompts.PAUSE.count("「…」") == 1
+    assert "「…」を一つ" in shown and "「うーん…」や「まあ…」" in shown
+    # The thinker copies an example literally (the pilots of M7-C8): a "…" in front of a form came back as a fragment,
+    # a content word (駅で) as a topic. The examples are the fillers shown, and no "…" stands in front of a form.
+    examples = re.findall(r"「([^」]*)」", shown + prompts.KINDS["trailing"][1])
+    assert sorted(examples) == ["…", "…", "うーん…", "と思って", "まあ…", "んですけど"]
+    assert len(set(prompts.FILLERS)) == 7
 
 
 def test_simulator_is_asked_for_the_first_utterance_and_then_shown_the_dialogue():

@@ -98,6 +98,11 @@ def pause(family, exchange, kind, over=False) -> bool:
     return random.Random(f"{family}:{exchange}:pause").random() * 100 < prompts.THINK
 
 
+def fillers(family) -> list[str]:
+    """The two fillers of `prompts.FILLERS` that `prompts.PAUSE` shows to the writer of the script `family`."""
+    return random.Random(f"{family}:fillers").sample(prompts.FILLERS, 2)
+
+
 def verify(lock):
     """Raise unless the files of both models that are no weights (tokenizers, vocabulary, configuration) are the
     ones that the lock file `lock` pins. The caller hashed the weights: the two models are most of the volume
@@ -349,7 +354,7 @@ def dialogues(scripts, persona, tokens, tok, gtok, write, known=None, seed=None)
             said = [turn.display + "…" * (at in script.heard) for at, turn in enumerate(as_heard(script, tokens))]
             kind, last = script.kinds[len(said) // 2], len(said) - 1 in script.heard
             history = list(zip(said[0::2], said[1::2], strict=True))
-            asked = pause(script.family, len(said) // 2, kind, last)
+            asked = fillers(script.family) if pause(script.family, len(said) // 2, kind, last) else ()
             asks.append(prompts.simulator(script.persona, script.topic, script.style, kind, history, last, asked))
         gemma = [n for n, script in enumerate(pending) if not script.second]
         thinker = [n for n, script in enumerate(pending) if script.second]

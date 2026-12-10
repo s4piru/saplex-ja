@@ -210,7 +210,9 @@ that is dropped after the filter (for its reading) does not count against the tw
   image of the text generation. `THINK` (25%) of the
   utterances of a kind other than `short` that do not speak over a reply are asked for a thinking pause: one "…"
   inside the utterance, behind a filler or a form that goes on (`textgen.pause`, drawn from the family and the
-  exchange). Whether the thinker writes the user's side is drawn per script (`second`).
+  exchange). The request shows two fillers of `prompts.FILLERS` drawn per script (`textgen.fillers`) and no
+  content word, as a writer copies the examples it sees. Whether the thinker writes the user's side is drawn per
+  script (`second`).
   Every Japanese text that a model is shown is in `prompts`, and none shows a character that an utterance may
   not have (a model copies the spelling it sees).
 - **Script family.** The id of a script family is `<run id>-<number of the script in its run, four digits>`, for
