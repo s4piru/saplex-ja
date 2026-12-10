@@ -1,0 +1,4 @@
+[
+ {"mode": "E1", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 100},
+ {"set": "e11-dev-voices", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40}
+]

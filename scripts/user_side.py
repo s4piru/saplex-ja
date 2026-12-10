@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from itertools import islice
 from pathlib import Path
 
@@ -531,11 +532,14 @@ def scanned(asked) -> dict:
 
 
 E1_PAUSE_S = (0.64, 2.0)  # s of the pause of an item of the set E1_SET (the owner, 2026-12-10)
+EPISODE_MOST = 4  # turns of J-CHAT kept from one dialogue of the corpus, its nearest to an episode (plan v2, C2)
 E1_SET = "e1-jchat-dev"  # below /data/sets, where a job of scripts/run_paper.py finds it as /voices/sets
 
 
 @app.function(image=ears, secrets=[modal.Secret.from_name("huggingface", required_keys=["HF_TOKEN"])], **PRIVATE)
-def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: int, windows: int, most: int) -> dict:
+def natural_job(
+    run_id: str, deadline: float, split: str, clips: list, parts: int, windows: int, most: int, part_range: str = ""
+) -> dict:
     """Turns with a pause of their own in recorded speech (the owner, 2026-12-10), by the aligner's word times:
     with `split` "train", from `windows` windows of `parts` training parts of J-CHAT (`rules.cut_turns`: pauses of
     PAUSE_S behind a filler or a particle, a turn that ends a sentence of the corpus's text before a silence; the
@@ -555,8 +559,8 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
     from saplex.cloud import jchat
     from saplex.eval import sets
 
-    if split != "train" and clips:
-        raise ValueError("the clips of `fetch` are for `--split train` alone: the set of dev is J-CHAT's held-out dev")
+    if split != "train" and (clips or part_range):
+        raise ValueError("the clips of `fetch` and a part range are for `--split train` alone: dev is J-CHAT's dev")
     began = time.time()
     volume.claim(Path(volume.RUNS_MOUNT, TASK, run_id, "attempt-natural"), runs.commit)
     volume.check_deadline(deadline)
@@ -580,13 +584,16 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
 
     # J-CHAT: the windows with a text of the parts, at 24 kHz, and the dialogue of each
     if split == "train":
-        chosen = japanese.spread(jchat.parts(jchat.ROOT), parts)
+        found = jchat.parts(jchat.ROOT)  # `parts` spread over all, or the training parts `<first>:<end>` in order
+        first, end = map(int, part_range.split(":")) if part_range else (0, 0)
+        chosen = found[first:end] if part_range else japanese.spread(found, parts)
     else:
         chosen = sorted(one.parent for one in Path(jchat.ROOT, "heldout", "dev").glob("*/meta.json"))
     # (part, text, dialogue, first and last sample at 16 kHz, its dialogue in the corpus and its first second there)
-    listed = []  # of every window with a text
+    listed, shows = [], {}  # of every window with a text; the show of every dialogue of the corpus
     for part in chosen:
         meta = json.loads((part / "meta.json").read_text(encoding="utf-8"))
+        shows |= dict(zip(meta["cuts"], meta["shows"], strict=True))
         if any(jchat.held(show) != (None if split == "train" else "dev") for show in meta["shows"]):
             raise ValueError(f"the part {part.name} has a show of another split")
         listed += [
@@ -598,6 +605,7 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
         ]
     chosen_windows, timed_windows = japanese.spread(listed, windows), 0
     cut, listings, folder = [], {}, tempfile.mkdtemp()  # (source, voice, wave, text) of every turn cut at a pause
+    origin = {}  # the dialogue of the corpus of every voice of J-CHAT, in memory only
     for part in sorted({one[0] for one in chosen_windows}):  # a part at a time: its windows' audio, then the cuts
         talkers = jchat.manifest(part, os.environ["HF_TOKEN"], folder, listings)
         arguments = ["-i", str(part / "audio.flac"), "-f", "f32le", "-ar", str(rate), "-ac", "1"]
@@ -621,6 +629,7 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
                 elif builds.SECONDS[0] <= end - start <= builds.SECONDS[1]:
                     piece = wave[max(0, round((start - builds.EDGE) * rate)) : round((end + builds.EDGE) * rate)]
                     spoken = "".join(word for word, _, _ in said[first : last + 1])
+                    origin[rules.talker(name, who)] = name
                     cut.append(("jchat", rules.talker(name, who), piece, spoken))
         del found
     print(f"{timed_windows} windows timed, {len(cut)} turns cut after {time.time() - began:.0f} s", flush=True)
@@ -666,7 +675,7 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
         kept.append((source, voice, wave, text, [tuple(word) for word in one["words"]], True))
     for (_, row), wave, said in zip(stored, waves, words, strict=True):
         kept.append((row["source"], row["voice"], wave, row["text"], said, False))
-    turns = []
+    turns, taken = [], Counter()
     for source, voice, wave, text, said, cut_out in kept:
         loud, gaps = rules.loudness(wave, rate), [b[1] - a[2] for a, b in zip(said, said[1:], strict=False)]
         places = rules.placed(said, text)
@@ -679,6 +688,10 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
         at, first, last = max(found, key=lambda one: one[2] - one[1])
         if not said[0][1] < first < last < said[-1][2]:  # a word of no length at an edge: no pause inside
             continue
+        if voice in origin and taken[origin[voice]] >= EPISODE_MOST:
+            count(source, "episode cap")
+            continue
+        taken[origin.get(voice)] += 1
         turns.append((source, voice, wave, text, [said[0][1], said[-1][2]], [first, last], places[at]))
         count(source, "kept", places[at])
     print(f"{len(turns)} turns with a pause after {time.time() - began:.0f} s", flush=True)
@@ -726,6 +739,14 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
         (out / "clips.json").write_text(json.dumps(listed, ensure_ascii=False), encoding="utf-8")
     data.commit()
     lengths = [pause[1] - pause[0] for *_, pause, _ in turns]
+    voices = Counter(voice for source, voice, *_ in turns if source == "jchat")
+    by_show = Counter(shows[origin[voice]] for voice in voices.elements())
+    spread = {  # how many voices, dialogues of the corpus and shows give 1, 2, ... turns; the largest shares of a show
+        "voices": dict(sorted(Counter(voices.values()).items())),
+        "dialogues": dict(sorted(Counter(n for one, n in taken.items() if one is not None).items())),
+        "shows": len(by_show),
+        "largest show shares": [round(n / max(1, voices.total()), 3) for _, n in by_show.most_common(3)],
+    }
     edges = (0.4, 0.6, 0.8, 1.0, 1.5, 2.51)
     bins = {f"{a}-{b} s": sum(a <= x < b for x in lengths) for a, b in zip(edges, edges[1:], strict=False)}
     return {
@@ -734,6 +755,7 @@ def natural_job(run_id: str, deadline: float, split: str, clips: list, parts: in
         "turns": len(turns),
         "counts": counts,
         "lengths": bins,
+        "jchat": spread,
         "seconds": {"job": time.time() - began},
     } | where
 
@@ -990,16 +1012,18 @@ def natural(
     most: int = 60,
     gpu: str = "L4",
     minutes: int = 60,
+    part_range: str = "",
 ):
     """`natural_job`: the turns with a pause of their own for training (`--split train`, then `reply --clips <run>`
-    and `real`), or the stored set E1_SET (`--split dev`)."""
+    and `real`), or the stored set E1_SET (`--split dev`). `--part-range <first>:<end>` takes those training
+    parts in their order in place of `--parts` spread over all, so that jobs side by side read all of them."""
     run = begin()
     options, usd = bake.host(gpu, 60 * minutes)
     print(f"run {run}: at most ${60 * minutes * usd:.2f} at list price", flush=True)
     names = [name for name in clips.split(",") if name]
     result = (
         natural_job.with_options(**options)
-        .spawn(run, time.time() + 60 * minutes, split, names, parts, windows, most)
+        .spawn(run, time.time() + 60 * minutes, split, names, parts, windows, most, part_range)
         .get()
     )
     print(json.dumps(result | {"usd": round(result["seconds"]["job"] * usd, 2)}, indent=1, ensure_ascii=False))
@@ -1012,8 +1036,6 @@ def survey(manifest: str, stages: str = "3b,4a,4b", every: int = 20, decoded: in
     builder made (and with one of 1.0 s or more), those through which the agent's target does not hold, and those
     whose longest silence is 0.4 to 1.0 s, 1.0 to 2.5 s and longer; and how many frames the user's sounds start
     behind the frame their record names, by kind of sound."""
-    from collections import Counter
-
     named = json.loads(Path(manifest).read_text(encoding="utf-8"))["stages"]
     data = {stage: named[stage]["data"].split(",") for stage in stages.split(",")}
     run_id = begin()
