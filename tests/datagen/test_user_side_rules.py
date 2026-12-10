@@ -243,8 +243,8 @@ def test_a_synthetic_turn_is_never_paused_behind_a_complete_sentence_a_greeting_
 
 def test_the_records_left_out_of_training_are_the_dialogues_of_the_held_common_voice_speaker():
     folder = "/data/user-side/records/20261210T005137Z-3b"
-    assert user_side.left_out(folder) == {f"d3b-{n:06d}" for n in range(73, 77)}
-    assert user_side.left_out("/data/user-side/records/20261210T005141Z-3b") == set()
+    assert {f"d3b-{n:06d}" for n in range(73, 77)} <= user_side.left_out(folder)  # and what `clean` found since
+    assert user_side.left_out("/data/user-side/records/none") == set()  # a folder that it does not name
 
 
 def test_a_recorded_turn_trails_when_its_last_word_continues_the_sentence():

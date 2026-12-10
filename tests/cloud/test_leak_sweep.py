@@ -101,12 +101,12 @@ def built(tmp_path, monkeypatch):
         if name == "r1":
             made["said"] = {"clips": "f1", "first": 1}
         (records / name / "records.json").write_text(json.dumps(made), encoding="utf-8")
-        (records / name / "shards" / "000000.tar").touch()  # its first record was made by the run r1
+        (records / name / "shards" / "000000.tar").touch()
     (records / "r2").mkdir()  # no records.json yet
     (runs / "M7-C1" / "rep1").mkdir(parents=True)
     (runs / "M7-C1" / "rep1" / "said.json").write_text(json.dumps({"clips": "f1", "first": 1}), encoding="utf-8")
     (runs / "M7-A3" / "x" / "0").mkdir(parents=True)
-    plain = {"manifest": [["s-1", "train", "u183"], ["s-2", "train", "u002"]]}  # u183 is a sealed voice
+    plain = {"manifest": [["s-1", "train", "u183"], ["s-2", "train", "u002"], ["s-3", "dev", "u183"]]}  # u183: sealed
     (runs / "M7-A3" / "x" / "0" / "records.json").write_text(json.dumps(plain), encoding="utf-8")
     (data / "head" / "h1-l1").mkdir(parents=True)
     heads = {"manifest": [["h-000000", "train", "cv-2"], ["h-000001", "train", "cv-1"]]}
@@ -135,7 +135,7 @@ def built(tmp_path, monkeypatch):
         monkeypatch.setattr(where, name, value)
     for name in ("data", "runs"):
         monkeypatch.setattr(script, name, SimpleNamespace(commit=lambda: None))
-    first = {"meta": SimpleNamespace(gen={"audio": "M7-C1/r1"})}
+    first = {"meta": SimpleNamespace(gen={"audio": "M7-C1/r0"})}  # composed again from the replies of r0
     monkeypatch.setattr(script.shards, "read_shard", lambda path: iter([first]))
     return runs, records
 
@@ -144,7 +144,7 @@ def test_the_sweep_finds_every_leak_by_folder_and_counts_the_trained_ones(tmp_pa
     runs, records = built(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="no reply run for the sets r1-3b"):  # its records.json does not say
         script.clean_job.local("s0", {}, ["M7-A3/x/0"])
-    made = script.clean_job.local("s1", {"r1": "rep1"}, ["M7-A3/x/0", str(records / "r1")])
+    made = script.clean_job.local("s1", {"r1": "rep1"}, ["M7-A3/x/0", str(records / "r1")])  # or of r1-3b's own run
     assert made["found"] == {
         str(records / "r1"): {"M7-B4/b1": ["d1b-000000"], "cer-common-voice-sealed": ["d1b-000003"]},
         str(records / "r1-3b"): {"M7-B4/b1": ["d3b-000000"], "cer-common-voice-sealed": ["d3b-000002"]},

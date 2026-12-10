@@ -462,12 +462,13 @@ def clean_job(run_id: str, replies: dict, named: list) -> dict:
     of every build of M7-B4 outside `train` (`uses.json`), those of every set of a RECORDED group below SETS but its
     variants (`sets.lengths`, which puts the read of a sealed set on record; `builds.held_of`), and the voices of
     `heldout.voices`. Swept: every set below RECORDS (`builds.leaks`), whose clips its `records.json` names in
-    `said`, else the reply run that `replies` gives for the run of its first record, whose `said.json` is then
-    written there (ValueError, before anything is written, for a set of neither); every folder of `named` on the
-    volume of the runs, by its voices; every head set (`head_data.ROOT`), a record of which is out where its source
-    is (`builds.sources`, by the `plan.json` of its run). Counted: the recorded clips of `train` of M7-B4 and the
-    read-out windows (`read_windows.ROOT`, by text alone: a window is padded to whole frames). A folder without
-    `records.json` is unfinished. `clean.json` below the run has the counts."""
+    `said`, else the reply run that `replies` gives for the run of its first record or for its own run, whose
+    `said.json` is then written there (ValueError, before anything is written, for a set of neither); every folder
+    of `named` on the volume of the runs, by the voices of its records of `train`; every head set
+    (`head_data.ROOT`), a record of which is out where its source is (`builds.sources`, by the `plan.json` of its
+    run). Counted: the recorded clips of `train` of M7-B4 and the read-out windows (`read_windows.ROOT`, by text
+    alone: a window is padded to whole frames). A folder without `records.json` is unfinished. `clean.json` below
+    the run has the counts."""
     from saplex.cloud import head_data, read_windows, real_sets
     from saplex.datagen import heldout
     from saplex.eval import sets
@@ -496,7 +497,8 @@ def clean_job(run_id: str, replies: dict, named: list) -> dict:
         if "said" in found[str(folder)]:
             continue
         run = next(shards.read_shard(min((folder / "shards").glob("*.tar"))))["meta"].gen["audio"].split("/")[-1]
-        told = [*Path(volume.RUNS_MOUNT).glob(f"*/{replies[run]}/said.json")] if run in replies else []
+        reply = replies.get(run) or replies.get(folder.name.split("-")[0])
+        told = [*Path(volume.RUNS_MOUNT).glob(f"*/{reply}/said.json")] if reply else []
         if told:
             said[str(folder)] = json.loads(told[0].read_text(encoding="utf-8"))
         else:
@@ -520,7 +522,9 @@ def clean_job(run_id: str, replies: dict, named: list) -> dict:
             unfinished.append(folder)
             continue
         manifest = json.loads(path.read_text(encoding="utf-8"))["manifest"]
-        found[folder] = {"heldout.json": {name for name, _, voice in manifest if voice in voices}}
+        found[folder] = {
+            "heldout.json": {name for name, split, voice in manifest if split == "train" and voice in voices}
+        }
     out = {folder: set().union(*by_set.values()) for folder, by_set in found.items()}
     for folder in sorted(Path(head_data.ROOT).iterdir()):
         plan = [*Path(volume.RUNS_MOUNT).glob(f"*/{folder.name.split('-')[0]}/plan.json")]

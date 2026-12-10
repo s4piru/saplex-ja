@@ -30,6 +30,9 @@ def test_texts_are_one_without_their_punctuation_and_width():
     assert user_side.matched(clips, [*HELD, ("cv-1", "ABCです", 1.05)]) == [0, 1, 2]
 
 
-def test_left_out_still_names_the_four_dialogues_of_cv_00039():
-    left = user_side.left_out("/data/user-side/records/20261210T005137Z-3b")
-    assert left == {"d3b-000073", "d3b-000074", "d3b-000075", "d3b-000076"}
+def test_left_out_is_written_by_a_sweep_and_says_why():
+    import json
+
+    written = json.loads(user_side.LEFT_OUT.read_text(encoding="utf-8"))
+    assert written and all(one["records"] == sorted(set(one["records"])) for one in written.values())
+    assert all(one["why"].startswith("clean M7-C8/") for one in written.values())  # `clean` alone writes it
