@@ -254,7 +254,9 @@ def real(
     A dialogue is numbered by its place in `groups` after `first`, the place of `groups` in the whole set. With
     `bank` (see `own`), the user says the backchannels of its own voice over some answers (`compose`). `draw` as
     for `saplex.cloud.records.record`; the speed rates and the chain of the user's channel draw afresh with it.
+    A record of 4a has the table's overlap in `gen.overlap_s` (`saplex.cloud.records.overlapping`).
     """
+    cfg, gen = real_records.overlapping(cfg, gen, None, stage)
     records, dropped, kept, kinds = [], {}, [], {}
     for index, group in enumerate(groups):
         number = int(group[0]) if len(group) == 1 else first + index

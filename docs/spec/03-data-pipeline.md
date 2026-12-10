@@ -312,7 +312,7 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.3 to 0.8 s of overlap (the table since M7-C8, as in the records of M7-A4; M4-01's had 0.8 to 1.3 s, `--overlap 0.8,1.3`); planned in the text (M4-01) or drawn in the composer (M7-C8, below) |
 | Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01); of the drawn ones, a stop phrase of the user's bank opens 15% |
 | User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged (in the records of 4a and 4b) |
-| Minimal pairs | same opening, different continuation ("うん" versus "うん、待って、..."): `barge_in.pair` of the 4a dialogues whose voice has an opening in its bank, as two records (M7-C8, below; before, not built, decision 0059) |
+| Minimal pairs | same opening, different continuation ("うん" versus "うん、待って、..."): `barge_in.pair` (0.15) of the 4a dialogues whose voice has an opening in its bank, as two records: about 15% of the records of stage 4a in pairs, the owner's figure (M7-C8, below; before, not built, decision 0059) |
 | Agent backchannel (4b) | on 20 to 40 s user monologues, the SE 0.1 to 0.5 s after 40 to 60% of clause ends; SE, EPAD, 1 to 2 tokens, SS |
 | Room tone | 3b: -75 to -45 dBFS; 4a/4b: -78 to -63 dBFS, colored noise |
 
@@ -531,8 +531,10 @@ of its script>` and lists the stages that train on it (`--stage`). It is compose
 composition of the same clips has fresh draws: `--draw 0` for the first composition of 3b, 1 for that of 4a and
 4b, 2 for a second one of 3b (`gen.draw` of the records and `draw` of `records.json`, which names the text run in
 `text`). A stage lists no two compositions of one dialogue with the same `draw`. A composition never goes into a
-folder of this task that holds a `records.json` (`--into` names a new one; the first run of `--resume` is that
-folder without it); only a run of the task that ended early, before its `records.json`, writes its own folder again.
+folder of this task that holds a `records.json` (`--into` names a new one, below the task's folder, in any form of
+its path; the first run of `--resume` is that folder without it); only a run of the task that ended early, before
+its `records.json`, writes its own folder again. A record of 4a, also of `real`, has the table's overlap in
+`gen.overlap_s` where it is not M4-01's.
 
 | Set | Scripts | Records |
 |---|---|---|

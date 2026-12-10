@@ -500,6 +500,9 @@ def records(
 ):
     if TASK == "M1-03":
         sys.exit("the records are task M1-08: run it with SAPLEX_TASK=M1-08")
+    into = into and os.path.normpath(into)  # `wide/` is `wide`; a folder outside the task's is refused
+    if into and (into == "." or into.startswith("/") or into.split("/")[0] == ".."):
+        sys.exit(f"--into {into}: name a folder below {TASK}")
     folder = into or resume.split(",")[0]  # a run of this task that ended early has no records.json yet
     if folder and written(f"{TASK}/{folder}"):
         sys.exit(f"{TASK}/{folder} holds a composition already: name a new folder with --into")
