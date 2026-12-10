@@ -68,3 +68,18 @@ says behind a script is not judged. No human listened.
 
 Cost at list price: 8 runs, $13.86 (three pilots and the slow container, the first table's run, four for the
 outputs); the table's run, under M7-B10, $3.45.
+
+## A stopped script in the history (run `M7-D1/20261210T052200Z`, $4.02 billed; decision 0125)
+
+The served head at real-time pace on the 29 items of `facts-dev-voices` and `facts-common-voice-dev` with a pause of
+0.64 s or more inside a turn, and the 16 without. Before: as served (a stopped script stays the turn before). After:
+the rule tried and not adopted (the turn goes on, the next script is of both parts). No human listened.
+
+| the checked turn's script | before | after |
+|---|---|---|
+| 29 with a pause: 3 tokens or fewer / with the checked fact | 0 / 27 | 0 / 27 |
+| tokens; first token and CONFIRMED behind the turn, s (medians) | 9; 0.71, 1.83 | 14; 0.71, 2.39 |
+| 16 without a pause: 3 tokens or fewer (each a numeral alone that is the fact) | 3 | 3 |
+
+- The stopped script makes no fragment on the served head; M7-D2's fragments come from its builder, which cuts a
+  stopped script to 1 to 4 tokens (M7-D2 rebuilds them).
