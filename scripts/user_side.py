@@ -784,7 +784,8 @@ def cut_job(split: str, name: str, ended: bool) -> dict:
     again in memory: `rules.cut_turns` (pauses of PAUSE_S, E1_PAUSE_S for dev, behind a filler or a particle; an
     end proved by `rules.end_proof` unless `ended` is False), one diarized speaker over the turn (`jchat.alone`),
     SECONDS of speech. Returns every turn as its voice (that speaker of its dialogue, `rules.talker`), opaque
-    labels of its dialogue and show, its wave at encode.RATE (EDGE around its words), its words and its proof;
+    labels of its dialogue and show, its wave at encode.RATE (EDGE around its words), its words with the end marks
+    of the corpus behind them (`rules.joined`) and its proof;
     and the counts, with the check of the proof "manifest" where the silence is measured: of the sentence ends
     inside a window with a silence under SHORT_S behind them, those that its manifest's test (`rules.unheard`, with
     the diarizer turns) would pass (decision 0130)."""
@@ -823,7 +824,7 @@ def cut_job(split: str, name: str, ended: bool) -> dict:
                 counts["jchat, not one speaker"] += 1
             elif builds.SECONDS[0] <= stop - start <= builds.SECONDS[1]:
                 piece = wave[max(0, round((start - builds.EDGE) * rate)) : round((stop + builds.EDGE) * rate)]
-                words = "".join(word for word, _, _ in said[begin : end + 1])
+                words = rules.joined(said, text, begin, end)  # a question's ？ stays (`trailing`, `kind`)
                 voice, episode, show = rules.talker(cuts[k], who), labels[cuts[k]], labels[meta["shows"][k]]
                 turns.append((voice, episode, show, piece.copy(), words, proof))
                 counts[f"jchat, cut, {proof}"] += 1

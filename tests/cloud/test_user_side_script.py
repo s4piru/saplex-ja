@@ -441,7 +441,7 @@ def test_natural_keeps_a_jchat_turn_of_one_speaker_with_a_proven_end_and_no_clip
     result = user_side.natural_job.local("new", 1e12, "train", ["f1", "f2", "f3"], 0, 60)
     made = json.loads((root / "new" / "clips.json").read_text(encoding="utf-8"))
     assert [(row["source"], row["voice"], row["text"], row["proof"]) for row in made] == [
-        ("jchat", user_side.rules.talker("c1", "A"), "えっと駅まで行きました", "quiet"),  # A of the dialogue c1
+        ("jchat", user_side.rules.talker("c1", "A"), "えっと駅まで行きました。", "quiet"),  # A of c1, the 。 behind
         ("common-voice", "cv-1", "あの、晴れです。", "clip"),
         ("common-voice", "cv-3", "あの、曇りです。", "clip"),
     ]
