@@ -17,6 +17,7 @@ from saplex.datagen.schema import Utterance
 from saplex.text.kana import count_morae, to_kana
 
 USERS = 200  # the user voices of the registry (design-plan 5.3)
+STOPS = ("ちょっと待って", "待って")  # the stop phrases of a user voice, the bank key `stop` (M7-C8)
 TAIL = 0.5  # s without a word at the end of a reply: a candidate with a longer one is taken last (decision 0029)
 
 
@@ -50,14 +51,50 @@ def bank(folder, clips) -> dict:
     """The backchannels that the records of stage 4a and 4b can have, of the bank `clips`
     (`configs/backchannels.json`): under `a` `[item, token ids, file]` for every clip of an item that the thinker
     writes in one or two tokens (`backchannels` in `result.json` of the text run in `folder`; a run of dialogues
-    has none), under `u` `[item, file]` by the user voice."""
+    has none), under `u` `[item, file]` by the user voice, and so under `stop` its stop phrases."""
     ids = json.loads(Path(folder, "result.json").read_text(encoding="utf-8")).get("backchannels", {})
-    users = {}
-    for item, files in clips["u"].items():
-        for file in files:
-            users.setdefault(file.split("/")[-2], []).append([item, file])
-    agent = [[item, ids[item], file] for item, files in clips["a"].items() if item in ids for file in files]
-    return {"a": agent, "u": users}
+    made = {"a": [[item, ids[item], file] for item, files in clips["a"].items() if item in ids for file in files]}
+    for key in ("u", "stop"):
+        made[key] = {}
+        for item, files in clips.get(key, {}).items():
+            for file in files:
+                made[key].setdefault(file.split("/")[-2], []).append([item, file])
+    return made
+
+
+def items(role) -> list[dict]:
+    """The rows of the backchannels of `role` (`voices.BACKCHANNELS`; `s`: the stop phrases STOPS), with the ids
+    `<role>b<number>` by their place."""
+    said = STOPS if role == "s" else voices.BACKCHANNELS[role]
+    return [
+        {
+            "id": f"{role}b{number:02d}",
+            "kind": "backchannel",
+            "display": item + "。",
+            "reading": "",
+            "text": item + "。",
+        }
+        for number, item in enumerate(said)
+    ]
+
+
+def lacking(registry, clips) -> list[str]:
+    """The user voices of `registry` of the split `train` that have no backchannel in the bank `clips`."""
+    have = {file.split("/")[-2] for files in clips["u"].values() for file in files}
+    return [name for name in registry if name[0] == "u" and voices.split(name) == "train" and name not in have]
+
+
+def add(bank, found, run) -> dict:
+    """The bank `bank` (`configs/backchannels.json`) with the clips of `found` (`tts_bakeoff.tabulate` of a run
+    below `run` on the volume of the runs) that pass, of voices whose reference passes, behind the clips it has:
+    the user's backchannels (cell `bc`) under `u`, the stop phrases (cell `stop`) under `stop`."""
+    heard = {row["voice"] for row in found if row["cell"] == "reference" and row["passes"]}
+    made = {key: {item: list(files) for item, files in rows.items()} for key, rows in bank.items()}
+    for row in found:
+        if row["passes"] and row["voice"] in heard and row["cell"] in ("bc", "stop"):
+            key, said = ("u", voices.BACKCHANNELS["u"]) if row["cell"] == "bc" else ("stop", STOPS)
+            made.setdefault(key, {}).setdefault(said[int(row["row"][2:])], []).append(f"{run}/{row['file']}")
+    return made
 
 
 def voice(role, number, description) -> dict:
@@ -86,19 +123,7 @@ def plan(spoken, seeds, users, speakers, variants) -> tuple[list, list, list]:
     (`line`) and say the user's backchannels (`bc`), each continuing its reference.
     """
 
-    backs = {
-        role: [
-            {
-                "id": f"{role}b{number:02d}",
-                "kind": "backchannel",
-                "display": item + "。",
-                "reading": "",
-                "text": item + "。",
-            }
-            for number, item in enumerate(items)
-        ]
-        for role, items in voices.BACKCHANNELS.items()
-    }
+    backs = {role: items(role) for role in voices.BACKCHANNELS}
     agents = [voice("a", seed, voices.AGENT) for seed in seeds]
     people = [voice("u", number, description) for number, description in enumerate(voices.descriptions(users))]
     replies, asks = ([row for row in spoken if row["role"] == role] for role in ("agent", "user"))
