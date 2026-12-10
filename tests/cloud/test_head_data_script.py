@@ -49,3 +49,5 @@ def test_build_names_the_set_after_its_labels_and_gives_the_turns_below_the_marg
     assert "Set `scripts-labels`: 0.10 h, 100 s on cuda" in capsys.readouterr().out
     head_data.build.info.raw_f(run="scripts", audio="audio", minutes=10)
     assert job.asked[3][0] == "scripts" and job.asked[3][5] == []
+    head_data.build.info.raw_f(run="scripts", audio="audio", labels="labels", margin=9.0, alone=2.5, minutes=10)
+    assert job.asked[5][5] == [(0, 1)]  # the loss without the script too

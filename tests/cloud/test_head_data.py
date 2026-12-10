@@ -165,6 +165,9 @@ def test_a_reading_is_faithful_if_it_has_the_numbers_and_the_names_of_the_script
     )
     assert head_data.faithful("東京に行きます。", "とうきょうに行きますね。")  # a name, as it is read
     assert not head_data.faithful("東京に行きます。", "大阪に行きますね。")
+    assert not head_data.faithful("虹が出ます。", "にじがでますよ。") and head_data.faithful(
+        "にじです。", "にじですよ。"
+    )
     assert head_data.ends({1: "は".encode(), 2: "い、".encode(), 3: b"\xe4"}, [1, 2, 3]) == [1, 3, 3]
 
 
@@ -188,25 +191,25 @@ def test_readings_keeps_what_passes_the_filters(monkeypatch):
     assert asked[0].startswith("次の「答え」は") and asked[0].endswith("答え：はい。")
 
 
-def plans(tmp_path, record, kinds):
+def plans(tmp_path, record, kinds, written=(3,)):
     steps = [{"kind": kind, "glue": 1} | ({"row": "r"} if kind == "read" else {}) for kind in kinds]
     return [
         {"folder": str(tmp_path), "pool": "plain", "id": record["meta"].id, "steps": steps}
-        | {"scripts": [[1, 2], [3]], "turns": [1, 1]}
+        | {"scripts": [[1, 2], list(written)], "turns": [1, 1]}
     ]
 
 
-def built(tmp_path, source, kinds, selves=(), passes=True):
+def built(tmp_path, source, kinds, selves=(), passes=True, written=(3,)):
     record, found, words, spans = source
     file = found["0000-03"]["file"]  # the clip of the stand-in for the reading
     rows = {"r": {"id": "r", "display": READING, "reading": "サンボンデスネワカリマシタ", "ids": [3]}}
     clips = {"r": {"file": file, "passes": passes, "voice": "a000"}}
     fillers, counts = [([1, 2], np.full(9600, 0.2, np.float32))], Counter()
     pack = lambda user, agent: np.stack([user, agent], 1).astype(np.float32).tobytes()  # noqa: E731
+    planned, gen = plans(tmp_path, record, kinds, written), {"audio": "M7-D2/a"}
     made = head_data.build(
-        plans(tmp_path, record, kinds), rows, clips, words, spans, read, fillers, set(selves), SPEC, stream, pack
-        , {"audio": "M7-D2/a"}, TOKENS, 0, 0, counts
-    )  # fmt: skip
+        planned, rows, clips, words, spans, read, fillers, set(selves), SPEC, stream, pack, gen, TOKENS, 0, 0, counts
+    )
     return list(made), counts
 
 
@@ -234,6 +237,8 @@ def test_build_makes_a_head_record_of_a_plan(tmp_path, source):
 
 def test_build_lets_the_mouth_answer_by_itself_where_the_labels_say_so(tmp_path, source):
     (one,), counts = built(tmp_path, source, ["self", "read"], [(0, 1)])
+    assert counts["turn read"] == 1  # the script has a number: the turn stays delegated
+    (one,), counts = built(tmp_path, source, ["self", "read"], [(0, 1)], written=(1, 2))
     assert counts == {"kept": 1, "turn self": 2} and one["script"].shape == (0, 2)
     assert one["label"].count(3) == 1 and script.DELEGATE not in one["label"]
     assert not replay(one["label"], one["fed"], SPEC)
@@ -249,6 +254,7 @@ def test_build_ends_a_record_before_a_reading_without_a_clip(tmp_path, source):
 def test_margins_gives_the_turns_that_a_script_helps_too_little():
     turns = [[0, 1, 2.0, 2.4, 10], [0, 2, 1.0, 3.0, 12], [3, 0, 2.0, 1.9, 8]]
     assert head_data.margins(turns, 0.5) == [(0, 1), (3, 0)] and head_data.margins(turns, 0.0) == [(3, 0)]
+    assert head_data.margins(turns, 0.5, 2.0) == [(3, 0)] and head_data.margins(turns, 9.0, 2.5) == [(0, 1), (3, 0)]
 
 
 @pytest.mark.torch

@@ -6,11 +6,12 @@
                              the agent's voice says the readings; they are heard and timed
     SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::build --run <run id of write> --audio <run id of speak>
                              the head records, every turn with a script delegated: the set `<run id of write>`
-    SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::label --data <set> --pack M4-03/20261208T112843Z
+    SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::label --data <set> --pack M4-03/20261208T103018Z
                              how much each script lowers the loss of that mouth on its reading
     SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::build --run <..> --audio <..> --labels <run id of label>
                              the set `<run id of write>-<run id of label>`: the mouth answers by itself where the
-                             script helps it by less than --margin
+                             script helps it by less than --margin (and, with --alone, where its loss without the
+                             script is below that)
 
 `write` takes the folders of `--stages` of `--manifest` (`configs/data/user_side_mix.json`: a later manifest
 brings its new folders) on one H200 that holds the thinker, as the head, and Gemma. The sets lie on the private
@@ -209,12 +210,19 @@ def speak(run: str, gpu: str = "L4", batch: int = 16, minutes: int = 60, audio: 
 
 @app.local_entrypoint()
 def build(
-    run: str, audio: str, labels: str = "", margin: float = 0.0, seed: int = 0, gpu: str = "L4", minutes: int = 60
+    run: str,
+    audio: str,
+    labels: str = "",
+    margin: float = 0.0,
+    alone: float = 0.0,
+    seed: int = 0,
+    gpu: str = "L4",
+    minutes: int = 60,
 ):
     selves, name = [], run
     if labels:
         found = json.loads(b"".join(runs.read_file(f"{TASK}/{labels}/labels.json")))
-        selves, name = builds.margins(found["turns"], margin), f"{run}-{labels}"
+        selves, name = builds.margins(found["turns"], margin, alone or None), f"{run}-{labels}"
     options, price = bake.host(gpu, 60 * minutes)
     print(f"set {name}: {len(selves)} turns by the mouth itself, at most ${60 * minutes * price:.2f} at list price")
     job, last = build_job.with_options(**options), time.time() + 60 * minutes - 60
@@ -225,7 +233,7 @@ def build(
 
 
 @app.local_entrypoint()
-def label(data: str, pack: str = "M4-03/20261208T112843Z", minutes: int = 30, run: str = ""):
+def label(data: str, pack: str = "M4-03/20261208T103018Z", minutes: int = 30, run: str = ""):
     run, price = run or side.begin(), usd("H200", CORES, GIB)
     persona = (CONFIGS / "persona_ja.txt").read_text(encoding="utf-8").strip()
     print(f"run {run}: the set {data} read by {pack}, at most ${60 * minutes * price:.2f} at list price")

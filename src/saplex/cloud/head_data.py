@@ -199,16 +199,23 @@ def same(beside, late, exchanges, quiet) -> Counter:
     return found
 
 
+def details(written) -> tuple[list[str], list]:
+    """The numbers of the script `written`, in digits (`fresh.digits`: 五時 is 5時) with the character behind each
+    if that is kana or kanji (its counter), and the names that the dictionary finds in it."""
+    numbers = [found.group() for found in re.finditer(r"\d+(?:\.\d+)?[ぁ-んァ-ヶ一-龥]?", fresh.digits(written))]
+    return numbers, [one for one in analyse(written) if "固有名詞" in one.pos]
+
+
 def faithful(written, reading) -> bool:
-    """Whether the reading `reading` of the script `written` has every number of the script, with the character
-    behind it if that is kana or kanji (its counter), and every name that the dictionary finds in it, as written
-    or as it is read. Numbers are compared in digits (`fresh.digits`: 五時 is 5時)."""
-    mine, theirs = fresh.digits(written), fresh.digits(reading)
-    for found in re.finditer(r"\d+(?:\.\d+)?([ぁ-んァ-ヶ一-龥]?)", mine):
-        if not re.search(rf"(?<![\d.]){re.escape(found.group())}", theirs):
-            return False
-    kana = to_kana(reading)
-    names = [one for one in analyse(written) if "固有名詞" in one.pos]
+    """Whether the reading `reading` of the script `written` has every number of the script with its counter and
+    every name of it (`details`), a name as written or as it is read, and is not written in kana alone where the
+    script has kanji."""
+    numbers, names = details(written)
+    theirs, kana = fresh.digits(reading), to_kana(reading)
+    if not all(re.search(rf"(?<![\d.]){re.escape(number)}", theirs) for number in numbers):
+        return False
+    if re.search("[一-龥]", written) and not re.search("[一-龥]", reading):
+        return False
     return all(one.surface in reading or (one.reading and one.reading in kana) for one in names)
 
 
@@ -347,7 +354,8 @@ def write(out, commit, deadline, lock, persona, names, count, seed, compare=0) -
 def said(row, clip, words, spans, read, tokens=None, written=None):
     """What `head.compose` reads of the reply `row` (a row of `rows.json`) with the clip `clip` (its numbers, as
     `tts_bakeoff.tabulate` gives them), the aligner's `words` and the characters `spans` of its tokens; None if
-    its timing is not sure. With `written`, the tokens of the script that it reads, `need` (`head.needs`)."""
+    its timing is not sure. With `written`, the tokens of the script that it reads, `need` (`head.needs`), and
+    None too for a reading that is not `faithful`."""
     timing = token_onsets(row["display"], row["reading"], [tuple(span) for span in spans], words)
     if timing.confidence < CONFIDENCE or len(timing.onset_s) != len(row["ids"]):
         return None
@@ -356,6 +364,8 @@ def said(row, clip, words, spans, read, tokens=None, written=None):
     made |= {"pcm": read(clip["file"]), "end": words[-1][2], "timing": timing, "row": row, "voice": clip["voice"]}
     if written:
         text = japanese.text(tokens, written)
+        if not faithful(text, row["display"]):
+            return None
         made["need"] = head.needs(text, ends(tokens, written), row["display"], ends(tokens, row["ids"]))
     return made
 
@@ -380,7 +390,8 @@ def build(plans, rows, found, heard, seen, read, fillers, selves, spec, stream, 
 
     `rows` are the rows of `rows.json` by id, and `found`, `heard`, `seen`, `read` what `saplex.cloud.records.turns`
     takes for their clips. `fillers` are `(ids, clip)` of the mouth's fillers. `selves` has `(record, exchange)`
-    of the delegated turns that the mouth answers by itself after all, with the reading (`margins`). A record
+    of the delegated turns that the mouth answers by itself after all, with the reading (`margins`); a turn whose
+    script has a number or a name (`details`) stays delegated. A record
     ends before the first delegated exchange whose reading has no usable clip. `spec`, `stream`, `pack`, `gen`
     and `tokens` are those of `saplex.cloud.records.build`.
     """
@@ -414,7 +425,12 @@ def build(plans, rows, found, heard, seen, read, fillers, selves, spec, stream, 
                 break
             lone = {}
             fresh_turn = not steps or steps[-1].get("fed") is None  # no delegation goes over to this turn
-            if (number, k) in selves and one["kind"] == "read" and fresh_turn:
+            if (
+                (number, k) in selves
+                and one["kind"] == "read"
+                and fresh_turn
+                and not any(details(japanese.text(tokens, record["scripts"][turn - 1])))
+            ):
                 lone = alone(one["said"], spec) or {}
                 one = {"kind": "self", "glue": 1} if lone else one
             one["filler"] = fillers[int(rng.integers(len(fillers)))]
@@ -463,11 +479,16 @@ def build(plans, rows, found, heard, seen, read, fillers, selves, spec, stream, 
         yield made
 
 
-def margins(turns, margin) -> list[tuple[int, int]]:
+def margins(turns, margin, alone=None) -> list[tuple[int, int]]:
     """The delegated turns that the mouth answers by itself: `(record, exchange)` of the rows `turns` of
     `labels.json`, `[record, exchange, loss with the script, loss without, tokens]`, whose script lowers the
-    mouth's loss on the reading (nats a token) by less than `margin`."""
-    return [(record, exchange) for record, exchange, helped, alone, _ in turns if alone - helped < margin]
+    mouth's loss on the reading (nats a token) by less than `margin` and, with `alone`, whose reading the mouth
+    gives a loss below `alone` without the script."""
+    return [
+        (record, exchange)
+        for record, exchange, helped, without, _ in turns
+        if without - helped < margin and (alone is None or without < alone)
+    ]
 
 
 def gains(model, record, alone, spec, pad) -> list[list]:
