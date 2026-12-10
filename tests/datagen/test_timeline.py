@@ -232,6 +232,18 @@ def test_a_loud_place_gets_no_pause_and_every_later_number_is_drawn_as_without_i
     assert paused >= 60  # every chosen turn, and some drawn ones
 
 
+def test_a_drawn_place_that_is_loud_gets_no_pause_and_the_quiet_one_does():
+    found = []
+    for seed in range(600):
+        turns = dialogue(1, cut=[(0.9, 1.1), (0.4, 0.5)])
+        turns[0] = dataclasses.replace(turns[0], loud=(1,))  # the second place loud, no place chosen
+        event = compose(turns, np.random.default_rng(seed), CFG, SPEC).events[0]
+        found.append(event["pause"] and event["pause"][0][0] - event["start_f"])  # frames behind its start
+    paused = [frames for frames in found if frames]
+    assert set(paused) == {10}  # behind the first place (0.9 s) when it is drawn, never behind the loud one (0.4 s)
+    assert abs(len(paused) / 600 - CFG["thinking_pause"]["prob"] / 2) < 0.05  # the first is drawn half the time
+
+
 def test_the_room_of_a_clip_keeps_away_from_its_speech_where_the_aligner_is_a_step_off():
     floor = 0.002 * np.random.default_rng(1).standard_normal(round(3.0 * RATE)).astype(np.float32)
     pcm = floor.copy()
