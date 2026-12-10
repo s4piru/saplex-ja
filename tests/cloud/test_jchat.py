@@ -400,3 +400,4 @@ def test_the_diarizer_turns_of_a_part_are_read_again_from_its_manifest_and_say_w
     assert asked == [jchat.BASE + jchat.listing("podcast"), jchat.BASE + "cuts-2"]
     jchat.manifest(part, "token", tmp_path, listings)  # the listing of a subset is read once
     assert asked[2:] == [jchat.BASE + "cuts-2"]
+    assert jchat.manifest(part, "token", tmp_path, listings, jchat.words) == {"c1": [(0.5, 0.8, "あ")]}  # or the words

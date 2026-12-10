@@ -95,7 +95,7 @@ def main(out, root, save, profile, persona, pack, folder, seconds):
     paced = lambda due: time.sleep(max(0.0, due - time.perf_counter()))  # noqa: E731
     found = {"key": compiled.key(profile), "outputs": {}, "steps": {}, "pieces": None}
     with paper_worker.phases(paper_worker.POINTS, began) as mark:
-        mark(compiled.load(profile, root))
+        mark(compiled.load(profile, root)[1])
         engine.open(later=not save)
         mark("the engine is open")
         # The head is asked for while it is built, and runs off: as in the start that built it, with the head off.

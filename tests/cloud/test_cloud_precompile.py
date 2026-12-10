@@ -140,7 +140,7 @@ def test_main_opens_the_engine_as_the_worker_does_holds_the_check_and_saves_what
         paper_ja, "served", lambda profile, head: {("live.yaml", "話し相手です。"): engine}[profile, head]
     )
     monkeypatch.setattr(paper_worker, "phases", phases)
-    monkeypatch.setattr(compiled, "load", lambda profile, root: f"no compiler's cache 0f below {root}")
+    monkeypatch.setattr(compiled, "load", lambda profile, root: (False, f"no compiler's cache 0f below {root}"))
     monkeypatch.setattr(compiled, "key", lambda profile: "0f")
     monkeypatch.setattr(compiled, "save", lambda profile, root: events.append("save") or Path(__file__))
     monkeypatch.setattr(
