@@ -45,12 +45,12 @@ def test_stages_2_and_3a_read_the_single_turns_as_c2_read_them():
 
 
 def test_3b_reads_every_real_dialogue_once_at_the_share_of_the_mix():
-    made = user_side.stages(KINDS, MIX, 0, LAST)
+    made = user_side.stages(KINDS, MIX | {"real_3b": 0.45}, 0, LAST)  # a fixed share: whole folders reach it here
     folders = listed(made, "3b")
     assert len(folders) == len(set(folders)) and set(folders) <= {f for one in KINDS["dialogues"].values() for f in one}
     assert {f for f in folders if f.startswith("rd/")} == set(KINDS["dialogues"]["real"])  # the scarce pool, whole
-    assert share(made, "3b", "real") == pytest.approx(MIX["real_3b"], abs=0.01)
-    rest = (1 - MIX["real_3b"]) / (1 - MIX["real"])  # processed and plain keep their ratio
+    assert share(made, "3b", "real") == pytest.approx(0.45, abs=0.01)
+    rest = (1 - 0.45) / (1 - MIX["real"])  # processed and plain keep their ratio
     assert share(made, "3b", "processed") == pytest.approx(MIX["processed"] * rest, abs=0.02)
 
 
