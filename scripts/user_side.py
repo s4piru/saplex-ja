@@ -624,7 +624,7 @@ def scanned(asked) -> dict:
     (`rules.onsets`), by kind of sound, in the audio at 24 kHz and in the 16 kHz audio the streaming ear is given
     (`duplex_data.user_wave`), and for the first `decoded` of those records in the audio that the codec makes of
     the record's codes of the user. `over` has `rules.spoken_over` of the records summed by kind of user voice
-    (`designed`, `cv`, `rs`, `jc`)."""
+    (`designed`, `cv`, `rs`, `jc`), with `records` and `echo`, those with the agent's echo (`gen.echo`)."""
     import numpy as np
     import soundfile
     import torch
@@ -649,6 +649,7 @@ def scanned(asked) -> dict:
             mine = found["over"].setdefault(voice, {})
             for name, value in rules.spoken_over(events, label, Spec.from_first_id().pause).items():
                 mine[name] = mine.get(name, [] if isinstance(value, list) else 0) + value
+            mine["records"], mine["echo"] = mine.get("records", 0) + 1, mine.get("echo", 0) + ("echo" in meta.gen)
             if not one["audio"]:
                 continue
             user = soundfile.read(io.BytesIO(one["audio"]), dtype="float32", always_2d=True)[0][:, 0]
@@ -1721,7 +1722,8 @@ def survey(manifest: str, stages: str = "3b,4a,4b", every: int = 20, decoded: in
     behind the frame their record names, by kind of sound. By stage and kind of user voice, what the records have
     of speaking over the agent (`rules.spoken_over`): barge-ins as planned and as drawn (their share of the answers
     with an utterance behind them), pairs, stop phrases, the user's backchannels over long answers said whole,
-    gaps of the agent above pause_12, and the quartiles of where the user starts and of the overlaps."""
+    gaps of the agent above pause_12, the records with the agent's echo, and the quartiles of where the user starts
+    and of the overlaps."""
     import numpy as np
 
     named = json.loads(Path(manifest).read_text(encoding="utf-8"))["stages"]
@@ -1755,6 +1757,7 @@ def survey(manifest: str, stages: str = "3b,4a,4b", every: int = 20, decoded: in
             counts |= {"asides": total["asides"], "of long answers": total["long"]}
             counts |= {"aside share": round(total["asides"] / max(1, total["long"]), 3)}
             counts |= {"long gaps": total["long gaps"], "of gaps": total["gaps"]}
+            counts |= {"echo": total["echo"], "of records": total["records"]}
             for name in ("starts", "overlaps"):  # quartiles; overlaps in frames
                 counts[name] = (
                     np.quantile(total[name], [0, 0.25, 0.5, 0.75, 1]).round(2).tolist() if total[name] else []

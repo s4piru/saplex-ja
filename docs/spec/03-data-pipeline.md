@@ -460,6 +460,15 @@ yields 0.3 to 0.8 s after its words start ("yield"); `-v<variants>` has the same
 own (seeded first from the record's), so they are the same up to `u0`. `scripts/user_side.py::survey` counts all of it
 (`rules.spoken_over`).
 
+**Echo** (M7-C8, decision 0134). In `echo.share` (0.29 of 4a, 0.32 of 4b: about 0.20 of each stage's reads, of
+which real voices, 0.30 of 4a, never have it) of the records of stage 4a or 4b whose user is a designed
+voice, the user's channel has the agent's voice as a microphone hears it from a loudspeaker (`augment.echo`, added
+before the chain of the user's side): through a reverberation of `echo.room_s`, between `echo.hz`, `echo.db` below
+the agent's energy and `echo.delay_s` (0.08-0.40 s, the round trip and the buffer of a call) behind it. Labels and
+events do not change; `gen.echo` has what was drawn. The draws follow `compose`, which they leave as it was. A
+processed copy of such a record (`user_side.processed`) has no step `voice` (it would move the echo off the agent's
+voice) and its `level` is measured on the user's own speech (`augment.process`), not on the echo.
+
 ## Backchannels
 
 As built (decision 0059), in `saplex.datagen.backchannel`; the clips are those of the backchannel bank.

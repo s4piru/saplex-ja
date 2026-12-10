@@ -154,7 +154,8 @@ def processed(records, source, seed, cfg, unpack, pack, codes):
     `unpack(audio)` gives the two channels of `audio.flac`, `pack(user, agent)` its bytes, `codes(waves)` the
     codes of some channels. The chain of a record is drawn with `seed`, the run and the id of the record; its
     user codes and its audio are new, its meta says so in `gen` (`saplex.datagen.user_side.reworked`), and
-    everything else is as it was. A record that is not for training, or of a held-out voice, is refused."""
+    everything else is as it was; a record with the agent's echo (`gen.echo`) keeps it the agent's voice and the
+    user's level (`augment.process`). A record that is not for training, or of a held-out voice, is refused."""
     part = []
 
     def flush():
@@ -166,7 +167,8 @@ def processed(records, source, seed, cfg, unpack, pack, codes):
     for one in records:
         user, agent = unpack(one["audio"])
         said = spans(one["meta"].events)
-        wave, chain = augment.process(user, said, number_of(seed, source, one["meta"].id), cfg)
+        seeded, echoed = number_of(seed, source, one["meta"].id), "echo" in one["meta"].gen
+        wave, chain = augment.process(user, said, seeded, cfg, echoed)
         first = slice(*said[0]) if said else slice(0)
         part.append((one, wave, agent, reworked(one["meta"], chain, source), (user[first], wave[first])))
         if len(part) == BATCH:
