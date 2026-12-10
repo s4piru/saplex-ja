@@ -330,7 +330,7 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Response delay | `se_offset` drawn per ending type: clear median 2 (0..6), trailing median 6 (3..12) frames. Starting values, tuned in M3; in the replays of M0-10 the released English model waits 8 to 11 frames, median 10, while the agent of the authors' own recordings of the same conversations is about 7 frames earlier (M0-11, decision 0023). In a share `late_share` of the turns (0; M7-C1 tries 0.05) SE comes `late` frames behind instead, 19 to 38 (1.5 to 3 s) |
 | Next user turn | 0.3 to 1.5 s after the agent's audio ends; 5% long gaps of 2 to 4 s |
 | Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form, in 20% of the user turns with such a place, and in every turn whose writer put a "…" behind one, there (M7-C8); synthesize the whole utterance once, then lengthen the silence there with the clip's own room (as built since M7-C1, below) |
-| Barge-in (4a) | probability 0.35 per answer; user starts at 35 to 70% of the answer; cut after 0.3 to 0.8 s of overlap (the table since M7-C8, as in the records of M7-A4; M4-01's had 0.8 to 1.3 s, `--overlap 0.8,1.3`); planned in the text (M4-01) or drawn in the composer (M7-C8, below) |
+| Barge-in (4a) | 0.35 per answer realized (`barge_in.prob` 0.42 drawn, pilot `M7-C8/20261206T172853Z-4a-pilot2`: 0.352); user starts at 35 to 70% of the answer; cut after 0.3 to 0.8 s of overlap (the table since M7-C8, as in the records of M7-A4; M4-01's had 0.8 to 1.3 s, `--overlap 0.8,1.3`); planned in the text (M4-01) or drawn in the composer (M7-C8, below) |
 | Short stop phrase | 15% of barge-ins are a stop phrase ("ちょっと待って"; about 1.8 s as spoken, M4-01); of the drawn ones, a stop phrase of the user's bank opens 15% |
 | User backchannel | probability 0.30 on answers of 3 s or more; the answer continues unchanged (in the records of 4a and 4b) |
 | Minimal pairs | same opening, different continuation ("うん" versus "うん、待って、..."): `barge_in.pair` (0.15) of the 4a dialogues whose voice has an opening in its bank, as two records: about 15% of the records of stage 4a in pairs, the owner's figure (M7-C8, below; before, not built, decision 0059) |
@@ -463,8 +463,9 @@ As built (decision 0058): the text side plans, the audio side cuts, in `saplex.d
 
 **Drawn in the composer** (M7-C8, design-plan App. C.3). A record of 4a whose text planned no barge-in
 (`records.record`: the first stage is 4a and no turn has `heard`) has barge-ins that `compose` draws in the audio
-(`barge`): of the answers with an utterance behind them, `barge_in.prob` (0.35), never before one of kind
-`short` and only on one that `fits` (the others have the higher chance that keeps 0.35 per answer). An answer
+(`barge`): of the answers with an utterance behind them, `barge_in.prob` (0.42 drawn for 0.35 realized: a drawn one
+that cannot be placed is said whole), never before one of kind `short` and only on one that `fits` (the others
+have the higher chance that keeps `prob` per answer). An answer
 fits if the judge of App. C.3 step 5 (`prompts.judge`, Gemma) finds that what its script says behind it fits the
 dialogue as heard where the user starts at the earliest, the answer's first 35% of tokens (to a whole character)
 and "…" (`generate_text.py::fits --folder <text run>`, `textgen.fitting`: `fits.json` beside `heard.json`,
