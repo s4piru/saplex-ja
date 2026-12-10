@@ -108,6 +108,25 @@ def test_a_number_or_a_time_stands_as_that_number_with_its_counter():
     assert fresh.heard("来月から大田先生が担任で、予算は4,200円までです。", [OTA, PRICE])  # the name by its reading
 
 
+def test_the_tokens_of_an_answer_that_copy_a_detail_are_marked_wherever_it_is_said():
+    pieces = ["はい", "、", "17", "箱", "を", "三", "時", "ですね", "。", "十七", "箱", "です"]
+    assert fresh.copied(pieces, [BOX]) == [0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0]  # both times, in either spelling
+    assert fresh.copied(pieces, [BOX, THREE]) == [0, 0, 1, 1, 0, 1, 1, 0, 0, 1, 1, 0]
+    assert fresh.copied(["1", "17", "箱", "と", "4,", "200", "円"], [BOX, PRICE]) == [
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+    ]  # 117箱 is not 17箱
+    # The token behind a run is read too: 三時半 does not say 三時, and the 三時 behind it does.
+    assert fresh.copied(["三", "時", "半", "か", "3時", "に"], [THREE]) == [0, 0, 0, 0, 1, 0]
+    assert fresh.copied(["おお", "た", "さん"], [OTA]) == [1, 1, 0] and fresh.copied(["はい"], [OTA, BOX]) == [0]
+    assert fresh.copied([], [BOX]) == [] and fresh.copied(["三時"], []) == [0]
+
+
 def test_a_pair_has_one_voice_kind_and_chain_and_a_repeated_text_a_new_voice_and_chain_each_time():
     rows, _ = details.questions(400, 0)
     names = [f"u{n:03d}" for n in range(10)]
@@ -161,8 +180,9 @@ def test_the_folder_of_a_shard_is_read_by_the_loader_of_stage_1b(tmp_path):
     ]
     codes = [np.arange(24).reshape(3, 8).astype(np.int16), np.arange(40).reshape(5, 8).astype(np.int16)]
     fresh.write_folder(tmp_path, codes, rows, [[5, 6, 7], [8, 9]])
-    texts, example = script.uttered([tmp_path], lambda text: SimpleNamespace(input_ids=[1, 2]), [100], [200], "p")
-    assert texts == ["三時に会います。", "山本さんです。"]
+    tok = lambda text: SimpleNamespace(input_ids=[1, 2])  # noqa: E731
+    texts, example, sizes = script.uttered([tmp_path], tok, [100], [200], "p")
+    assert texts == ["三時に会います。", "山本さんです。"] and sizes == [3 + 3, 5 + 2]  # frames and ids of the answer
     made = example(1)
     assert made["prompt"] == [1, 2] and made["targets"][-2:].tolist() == [8, 9]
     assert np.array_equal(made["codes"][made["audio"]], codes[1])

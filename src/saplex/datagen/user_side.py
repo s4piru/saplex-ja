@@ -2,6 +2,7 @@
 speech, the leak rule, the dialogues of one recorded speaker, and the mix of the pools that a training run reads.
 """
 
+import hashlib
 import json
 import random
 from dataclasses import replace
@@ -25,6 +26,12 @@ def refuse(found, held, what):
     leaked = len(set(found) & set(held))
     if leaked:
         raise ValueError(f"{leaked} {what} of the evaluation in a training build")
+
+
+def label(name) -> str:
+    """The label of the clip `name` of ReazonSpeech as the voice of a recorded turn: the corpus names no speaker,
+    so every clip has a label of its own, `rs-` and a hash of its name."""
+    return "rs-" + hashlib.sha256(name.encode()).hexdigest()[:10]
 
 
 def reworked(meta, chain, source):
