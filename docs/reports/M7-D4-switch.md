@@ -1,6 +1,6 @@
 # M7-D4 The page's switch
 
-Code only: nothing was served or deployed, no GPU. Decision: `docs/decisions/0112-the-head-switch.md`.
+Nothing deployed: the levels below ran in a temporary app. Decision: `docs/decisions/0112-the-head-switch.md`.
 
 | Part | Where | Tested by |
 |---|---|---|
@@ -14,30 +14,45 @@ Code only: nothing was served or deployed, no GPU. Decision: `docs/decisions/011
 | Limits in the texts: `limits` of the answer to a POST, the page's defaults equal to the server's (decision 0122) | `admission.py`, `app.js` (`fill`) | `test_admission.py`, `test_gateway.py`, `app.test.mjs`, `page.test.mjs` |
 | The contact on every screen that turns a visitor away; the address in parts, in no file whole | `app.js` (`contact`) | `app.test.mjs` (each state and reason), `page.test.mjs` |
 
-## Left for the temporary server (levels 2 and 3, once a head LoRA exists)
+## Levels 2 and 3, head off and on (2026-12-10)
 
-- Deploy with `SAPLEX_ENGINE=paper_ja SAPLEX_HEAD=/runs/<D3 run>/.../model.pt` and a page with `HEAD = true`.
-- `open` reads the head pack and swaps it in and back (a bad `SAPLEX_HEAD` stops the cold start): time what it adds.
-- `smoke_deploy` (`visit`: `head: false`) and `check_live` (no `head`) run head off; the "on" run needs
-  `"head": true` in their first message.
+`scripts/check_live.py --head /runs/M7-D3/20261210T010654Z/pack.pt` (`--off` for the second run): one H200 container
+of the app `saplex-check-live` in the runs workspace, closed (`SAPLEX_RECORD=1`, never `SAPLEX_OPEN=1`; the
+gateway of level 3 is open on the loopback interface alone, as in M6-08). The head LoRA is the pilot's, 200
+updates, provisional: for testing only, never released. Same items and pass rule as M6-08 (0.9 at every turn, p50
+<= 1.0 s): `--data` the six single-turn runs of M1-10, ways dev 4 room / dev 3 silence / ojt 4 room, 3 pages, 2
+plain. No human listened.
 
-## Text on the page (the owner, 2026-12-10: no explanation; the blog post explains)
+| Way (conv.) | Head off: answered, turn 1 to 5; inside; p50 / p90 | Head on: the same |
+|---|---|---|
+| 2 dev, room (4) | 4 4 4 **3** 4; 4; 0.48 / 2.00 s | 4 4 4 4 4; 0; 0.48 / 1.84 s |
+| 2 dev, silence (3) | 3 3 3 3 3; 1; 0.48 / 0.96 s | 3 3 3 3 3; 0; 0.48 / 0.96 s |
+| 2 other voice, room (4) | 4 4 4 4 4; 0; 0.96 / 1.12 s | 4 4 4 4 4; 0; 0.96 / 1.12 s |
+| 3 page as served (3) | 3 **2** 3 3 3; 2; 0.48 / 0.72 s | 3 3 3 3 3; 3; 0.48 / 1.12 s |
+| 3 page, no noise suppression (2) | 2 2 2 2 2; 1; 0.48 / 0.56 s | 2 2 2 2 2; 1; 0.48 / 0.64 s |
+| `conversation:` lines | 16 of 16 `the head off` | 16 of 16 `the head on` |
+| The head (`turns:` lines) | none | 20 delegations in 16 conversations (0 to 5 each; 9 of 16 delegated), 24 scripts fed, 20 confirmed |
+| Mouth step p99 (worst conv.), longest; steps over 80 ms | 63.3 ms, 76.6 ms; 0 | 54.4 ms, 66.7 ms; 0 |
+| Errors of the head or the engine | none | none |
+| Cold start (`open`, the head and the pack's check in it); `ready` after the grant | 307 s; 1.41 to 1.49 s | 291 s; 1.40 to 1.47 s |
+| Run, list price | `ap-RINlYIoHXSuIi8G90k0pxy`, $2.73 | `ap-cwbtDL5YCYt8dD8wuunpen`, $2.71 |
 
-| Text a visitor sees | Now |
-|---|---|
-| Title and heading: saplex-ja 音声対話デモ | kept |
-| AI と日本語で話せる、研究用の実験的なデモです。聞くことと話すことを同時に行う音声対話モデルと、最長 3 分間会話できます。パソコンの Chrome または Edge でご利用ください。 | removed |
-| AI の声をマイクが拾わないように、ヘッドホンかイヤホンのご利用をおすすめします。 → ヘッドホンをお使いください（スピーカーだと自分の声を拾って止まることがあります） | replaced, now above every state |
-| Link to the blog post (address `BLOG` of `app.js`, text in `index.html`) | added, not shown until it has both |
-| ヘッド（答えを考える AI）を使う and its description → じっくり答えるモード（試験中） | replaced: the label alone |
-| 自由に話しかけてください。 / AI は聞きながら話します。AI が話している途中で話しかけてもかまいません。 | kept / removed |
-| Token legend: 文字 話す内容, SE 話し始める, SS 話し終える, pause 間をおく, PAD 無音 | removed |
-| Controls: 上の内容を読み、同意します。, マイクを確認する, マイクの音量, 会話を始める, 取り消す, 会話を終了する, 最初に戻る; headings: ご利用の前に, マイクの確認, 順番を待っています, AI を起動しています, 会話中です, 終了しました, ただいまご利用いただけません | kept |
-| Status: あなたは N 番目です…, 起動には 3 分ほど…, 残り時間, まもなく終了します。, AI の状態: 聞いています / 話しています, モデル（リビジョン）, AI の発話, AI が出したトークン; the 7 messages of the microphone check, the 11 reasons of `ended`, 4 of the 6 of `closed`, the `noscript` line; the notices below | kept |
-| 最長 1 分, 20 秒間 (the notice, and the reason `silence`) | kept; the numbers are the server's limits (N 分 for whole minutes, else N 秒) |
-| 本日の公開は終了しました。また後日お試しください。 → 本日の利用枠がなくなりました。次は〇〇（あなたの時間）から使えます。 | replaced (`budget`); 〇〇 is the next 00:00 UTC in the visitor's time and zone, as 12月11日 9:00 JST |
-| 本日ご利用いただける回数の上限に達しました。また後日お試しください。 → 本日ご利用いただける回数（2 回）を使い切りました。次は〇〇（あなたの時間）から使えます。 | replaced (`quota`); the 2 is the server's limit |
-| もっと試したい方は the contact address までメールでご連絡ください。 (the address a mailto link) | added: every reason of `closed`, the unsupported browser, a microphone check that failed (worklets, audio device), `ended` by a fault (any reason but `end`, `cancelled`, `deadline`, `silence`) |
+- **Head off misses the rule in two ways by one turn each**, for two reasons. Dev room turn 4 (3/4,
+  `20261210T031342Z-1001`: "宅宅在宅勤務は…"): the mouth took the floor inside the question, 1.5 s before its end, the
+  failure that M6-08 names (10 of 80). Page turn 2 (2/3, `20261210T032828Z-3`): the page's fake microphone asks after
+  a fixed 6 s gap, so question 2 came while the answer to question 1 still ran; the mouth spoke on through it into
+  the answer to question 2 without a pause (one stretch, frames 199 to 398, `early` none), so no new turn is counted.
+  There level 3 tested a question asked over the agent's speech, not one asked after the answer.
+- Off is the start pack to the token (`test_paper_engine.py`); neither miss is the switch's. Decision on them: none
+  here; M7-D5 judges the mouth on its sets.
+- **Head on works as a switch**: every conversation started and ran with the head, with no error and the step inside
+  its frame; 9 of 16 delegated and were fed scripts, 7 never delegated. Its quality numbers are given without a
+  verdict (provisional LoRA).
+- **The first head-on conversation costs nothing before `ready`** now that `open` swaps the pack in and back: 1.4 s
+  in either mode, the same as every later one. `open` with the head takes 291 to 307 s (the mouth alone: 150 s, `M7-D1-head.md`).
+- Billed to M7-D4: $5.61 (an attempt whose image lacked the persona, $0.16, fixed in `check_live.py`).
+
+The owner's page text of 2026-12-10 is in `web/site/index.html` (what changed: pull requests #243, #247).
 
 ## Waits for the owner
 

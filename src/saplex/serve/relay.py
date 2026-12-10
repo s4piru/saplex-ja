@@ -180,7 +180,8 @@ def _turns(seen, frame_s, noted) -> str:
     """The line of the log about the turns of a conversation, numbers only: the turns of the user (stretches of
     speech of TURN frames or more), which of them the agent answered before the next one, in their order (1 or 0),
     the audible delay of the answers, how many SS and SE the engine emitted, and the level of the room tone that
-    the engine `noted` (`floor`, in dBFS; None: it lays none)."""
+    the engine `noted` (`floor`, in dBFS; None: it lays none); with the head, how often the mouth delegated and
+    how many scripts it was fed and confirmed."""
     turns = [(first, last - 1) for first, last in scoring.stretches(seen["user"]) if last - first >= TURN]
     found = scoring.answers(turns, seen["agent"])
     delays = [frame_s * (at - end - 1) for end, at, _ in found if at is not None]
@@ -189,7 +190,10 @@ def _turns(seen, frame_s, noted) -> str:
         middle, late = (scoring.quantile(delays, q) for q in (0.5, 0.9))
         marks += f", after {middle:.2f} s at the median, {late:.2f} at p90"
     turn_tokens = f"{seen['ss']} SS, {seen['se']} SE"
-    return f"turns: {len(turns)} of the user, answered {marks}; {turn_tokens}; room tone {noted.get('floor')} dBFS"
+    line = f"turns: {len(turns)} of the user, answered {marks}; {turn_tokens}; room tone {noted.get('floor')} dBFS"
+    if "scripts" in noted:
+        line += "; the head: {delegated} delegated, {scripts} scripts, {confirmed} confirmed".format(**noted)
+    return line
 
 
 async def _paced(engine, revision, token_text, grant, began, receive, send, seen) -> str:

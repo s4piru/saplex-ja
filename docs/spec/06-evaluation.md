@@ -76,7 +76,8 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
   `scripts/check_live.py` holds the same conversations with the stack as it is served, in one container without a
   deployment: a client of the worker sends the mic packets of a visitor in real time (`saplex.eval.live`), and
   the page of `web/site` runs in headless Chromium with a fake microphone, through a gateway on the loopback
-  interface. Both are scored from the debug recording of the worker, which has what the engine heard.
+  interface. Both are scored from the debug recording of the worker, which has what the engine heard. With
+  `--head <file>` the worker has that head pack and every conversation chooses the head.
 
 Stored sets (`saplex.eval.sets`, since M7-A1): a set is written once and read by every run, so that two runs
 have the same items. It is a folder with `index.json` and `clips/`, on the runs volume below `M7-A1/sets/<name>/`

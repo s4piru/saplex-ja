@@ -468,7 +468,12 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
     # The mouth delegates with the first word piece of its turn or not in that turn.
     ours._session.tick = lambda pcm: types.SimpleNamespace(**vars(tick(pcm)) | {"fed": 5, "kind": "content"})
     assert ours.step(QUIET).token == 5 and not thinker.content.asks
-    ours.end()
+    noted = ours.end()  # for the log: one delegation, a script fed and none confirmed (`beside.fed`)
+    assert {key: noted[key] for key in ("delegated", "scripts", "confirmed")} == {
+        "delegated": 1,
+        "scripts": 1,
+        "confirmed": 0,
+    }
     assert beside.did[-1] == ("start", 0)  # no frame of the user waits behind the conversation
     del beside.did[:]
     ours.start(4, head=False)  # the head is off: the mouth cannot delegate and the head hears nothing
@@ -481,6 +486,7 @@ def test_an_engine_with_a_head_lets_it_hear_every_frame_and_work_between_two_ste
     assert not thinker.content.asks  # and no turn of the mouth lets it delegate
     ours._session.tick = lambda pcm: types.SimpleNamespace(**vars(tick(pcm)) | {"fed": 5, "kind": "content"})
     assert ours.step(QUIET).token == 5
+    assert ours.end().keys() == {"floor"}  # without the head the log has nothing of it
     del beside.did[:]
     ours._sets |= {None: {}, "other": {"lora.x": 1}}
     thinker.eng = types.SimpleNamespace(swap_deltas=lambda parts: beside.did.append(("swap", parts)))

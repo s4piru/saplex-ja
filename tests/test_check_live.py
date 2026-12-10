@@ -4,8 +4,10 @@ of the result and the gateway of level 3."""
 import importlib
 import json
 import os
+import shutil
 import sys
 import types
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -16,6 +18,7 @@ from saplex.serve import gateway, recordings
 from saplex.serve.protocol import AGENT, MIC, pack_audio, pack_control, unpack_audio
 
 P = live.PACKET
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(scope="module")
@@ -69,8 +72,9 @@ def test_the_client_of_level_2_sends_the_packets_of_a_visitor_and_hears_the_work
     monkeypatch.setitem(sys.modules, "smoke_deploy", dial)
     monkeypatch.setattr("time.sleep", lambda seconds: None)
     clips = [np.full(10 * P, 0.5, np.float32), np.full(5 * P, 0.25, np.float32)]
-    visitor, texts = script.talk(7, clips, None)
-    assert json.loads(worker.sent[0]) == {"epoch": 7, "seconds": 180.0} and worker.sent[-1] == pack_control("end")
+    visitor, texts, ready = script.talk(7, clips, None, False)
+    assert json.loads(worker.sent[0]) == {"epoch": 7, "seconds": 180.0, "head": False}
+    assert worker.sent[-1] == pack_control("end") and ready >= 0
     # A conversation is longer than the release allows, and its visitor waits 20 s for an answer: the script asks
     # the worker and the gateway that it starts for the limits of M6-08.
     assert (os.environ["SAPLEX_SESSION_S"], os.environ["SAPLEX_SILENCE_S"]) == ("180", "45")
@@ -87,24 +91,29 @@ def test_a_conversation_of_level_2_is_scored_on_the_visitors_turns_and_the_recor
     monkeypatch.setattr(recordings, "MOUNT", str(tmp_path))
     asked = []
 
-    def talk(epoch, clips, room):
-        asked.append((epoch, clips, None if room is None else room.size))
+    def talk(epoch, clips, room, head):
+        asked.append((epoch, clips, None if room is None else room.size, head))
         (tmp_path / f"20261208T20000{len(asked)}Z-{epoch}").mkdir()
         (tmp_path / f"20261208T20000{len(asked)}Z-{epoch}" / "frames.json").touch()
         visitor = types.SimpleNamespace(turns=[[10 * 1920, 30 * 1920 - 1], [100 * 1920, None]])
-        return visitor, ['{"type": "token", "frame": 40, "text": "はい"}']
+        return visitor, ['{"type": "token", "frame": 40, "text": "はい"}'], 0.25
 
     heard = {"turns": [[10, 20], [24, 29]], "loud": [0] * 35 + [1] * 20 + [0] * 60, "quiet_dbfs": -70.0}
     monkeypatch.setattr(script, "talk", talk)
     monkeypatch.setattr(script.live, "recorded", lambda folder: dict(heard, peak_dbfs=-6.0, folder=folder.name))
     sets, ids = {"dev": ["a", "b", "c"], "cv": ["d"]}, {"dev": [["a1"], ["b1"], ["c1"]], "cv": [["d1"]]}
-    rows = script.level2(sets, ids, [["dev", 2, True], ["cv", 1, True], ["dev", 1, False]])
-    assert asked == [(1000, "a", 240000), (1001, "b", 240000), (1002, "d", 240000), (1003, "c", None)]
+    rows = script.level2(sets, ids, [["dev", 2, True], ["cv", 1, True], ["dev", 1, False]], True)
+    assert asked == [
+        (1000, "a", 240000, True),
+        (1001, "b", 240000, True),
+        (1002, "d", 240000, True),
+        (1003, "c", None, True),
+    ]
     first = rows[0]
     assert first["way"] == ["dev", True] and first["ids"] == ["a1"] and first["recording"] == "20261208T200001Z-1000"
     # The question that the session cut off is left out; the recording has a pause inside the one that was asked.
     assert first["turns"] == [[10, 29]] and first["heard"] == 2 and first["delays"] == [0.4]
-    assert first["said"] == ["", "はい"] and first["quiet_dbfs"] == -70.0
+    assert first["said"] == ["", "はい"] and first["quiet_dbfs"] == -70.0 and first["ready_s"] == 0.25
     assert [one["way"] for one in rows] == [["dev", True], ["dev", True], ["cv", True], ["dev", False]]
     with pytest.raises(RuntimeError, match="no recording"):
         monkeypatch.setattr("time.sleep", lambda seconds: None)
@@ -129,6 +138,19 @@ def test_the_gateway_of_level_3_is_open_for_the_page_alone_and_records_nothing_i
     assert started[0][1:] == ["-m", "http.server", "8080", "--bind", "127.0.0.1", "--directory", "/site"]
 
 
+def test_the_page_of_a_check_with_the_head_offers_it_on_or_off(script, tmp_path, monkeypatch):
+    real = shutil.copytree
+    monkeypatch.setattr(script.shutil, "copytree", lambda source, to: real(ROOT / "web" / "site", to))
+    site = Path(script.offered(tmp_path / "on", True))
+    text = (site / "app.js").read_text(encoding="utf-8")
+    assert "const HEAD = true;\n" in text and "const HEAD_ON = true;\n" in text
+    text = (Path(script.offered(tmp_path / "off", False)) / "app.js").read_text(encoding="utf-8")
+    assert "const HEAD = true;\n" in text and "const HEAD_ON = false;\n" in text  # offered, and left off
+    assert (site / "index.html").read_text(encoding="utf-8") == (ROOT / "web" / "site" / "index.html").read_text(
+        encoding="utf-8"
+    )
+
+
 def test_main_starts_one_job_and_prints_its_result_and_the_list_price(script, monkeypatch, capsys):
     spawned = []
 
@@ -140,6 +162,6 @@ def test_main_starts_one_job_and_prints_its_result_and_the_list_price(script, mo
     monkeypatch.setattr(script, "check_job", Job())
     script.main.info.raw_f(data="M1-10/a,M1-10/b", ways='[["dev", 5, true]]', pages=3, plain=2, minutes=30)
     out = capsys.readouterr().out
-    assert spawned[0][:5] == (["M1-10/a", "M1-10/b"], [["dev", 5, True]], {}, 3, 2)
+    assert spawned[0][:5] == (["M1-10/a", "M1-10/b"], [["dev", 5, True]], {}, 3, 2) and spawned[0][6:] == ("", False)
     assert json.loads(out.rsplit("\n", 2)[0]) == {"E11": [], "seconds": 3600.0}
     assert out.endswith("$6.39\n")  # an hour of the worker's host at the list price
