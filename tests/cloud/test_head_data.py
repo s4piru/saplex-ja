@@ -1,6 +1,7 @@
 """Head data: the user's turns of a source record, what the head hears of them through the runtime's own rule, the
 check of a reading, the records, and the labels. A made-up head, codec and mouth stand for the models."""
 
+import json
 import sys
 from collections import Counter
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from saplex.serve.engines.head import Beside
 from saplex.stream import replay
 
 READING = "三本ですね。わかりました。"
+VOCABULARY = TOKENS | {5: "、".encode()}
 
 
 class Head:
@@ -72,12 +74,68 @@ def source(tmp_path, monkeypatch):
 
 
 def test_folders_are_on_the_volume_of_their_pool():
-    found = head_data.folders(["M2-04/a", "M7-A3/b/003", "/data/user-side/records/c", "M2-04/a"])
+    found = head_data.folders(["M2-04/a", "M7-A3/b/003", "/data/user-side/records/c", "M2-04/a", "M7-B4/d/train-000"])
     assert [(name, pool, str(path)) for name, pool, path in found] == [
         ("M2-04/a", "plain", "/runs/M2-04/a/shards"),
         ("M7-A3/b/003", "processed", "/runs/M7-A3/b/003/shards"),
         ("/data/user-side/records/c", "real", "/data/user-side/records/c/shards"),
+        ("M7-B4/d/train-000", "fact", "/runs/M7-B4/d/train-000"),
     ]
+
+
+def facts(tmp_path, monkeypatch):
+    """A folder of five fresh questions on the volume of the runs, with its audio on the data volume; the names
+    of the files that are read."""
+    folder = tmp_path / "runs" / "M7-B4" / "run" / "train-000"
+    folder.mkdir(parents=True)
+    row = {"source": "synthetic", "kind": "plain", "split": "train", "voice": "u007", "seed": 5}
+    rows = [row | {"id": "f-0"}, row | {"id": "f-1", "kind": "processed"}, row | {"id": "f-2"}]
+    rows += [row | {"id": "f-3", "source": "reazonspeech"}, row | {"id": "f-4", "split": "dev"}]
+    (folder / "meta.json").write_text(json.dumps(rows), encoding="utf-8")
+    np.savez(folder / "train.npz", ends=np.array([10, 20, 32, 40, 50]))
+    wave = np.zeros(50 * 1280, np.float32)  # 16 kHz: the third utterance speaks in its frames 3 to 8
+    wave[23 * 1280 : 29 * 1280] = 0.1 * np.sin(np.arange(6 * 1280))
+    asked = []
+
+    def unpacked(file, start, stop, dtype):
+        asked.append(file)
+        return wave[start:stop], 16000
+
+    monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(read=unpacked))
+    monkeypatch.setattr(head_data.commonvoice, "MOUNT", str(tmp_path / "data"))
+    monkeypatch.setattr(head_data.volume, "RUNS_MOUNT", str(tmp_path / "runs"))
+    return asked
+
+
+def test_a_folder_of_fresh_questions_gives_its_plain_utterances_as_one_turn_each(tmp_path, monkeypatch):
+    asked = facts(tmp_path, monkeypatch)
+    ((_, pool, folder),) = head_data.folders(["M7-B4/run/train-000"])
+    silent, spoken = head_data.stored(pool, folder)
+    assert asked == [str(tmp_path / "data" / "fresh" / "M7-B4" / "run" / "train-000" / "audio.flac")] * 2
+    assert [one["meta"].id for one in (silent, spoken)] == ["f-0", "f-2"]
+    meta = spoken["meta"]
+    assert (meta.split, meta.user_voice, meta.frames, meta.rights_id) == ("train", "u007", 12, "synthetic-ja-v0")
+    assert spoken["wave"].shape == (12 * SAMPLES,) and spoken["wave"].dtype == np.float32
+    assert head_data.parts(silent) == ([], None)  # nobody speaks in it
+    (one,), quiet = head_data.parts(spoken)
+    loud = np.abs(one["user"]).max(1) > 1 / 128  # its speech (the resampling rings into a frame beside it)
+    assert one["kind"] == "statement" and 2 <= one["offset"] <= 6 and loud[0] and loud[-1] and 6 <= len(loud) <= 8
+    assert 8 <= one["last"] <= 9
+    assert not quiet(9).any() and quiet(9).shape == (9, SAMPLES)
+
+
+def test_an_utterance_of_facts_is_planned_for_a_short_script_with_a_fact_and_a_share_of_the_others():
+    luck = lambda value: SimpleNamespace(random=lambda: value)  # noqa: E731
+    assert head_data.wanted("七人", 2, luck(0.9)) and head_data.wanted("岩沢さん", 3, luck(0.9))
+    assert not head_data.wanted("はい。", 2, luck(0.0))  # nothing to copy
+    assert head_data.wanted("生徒は全部で14人です。", 9, luck(0.29))
+    assert not head_data.wanted("生徒は全部で14人です。", 9, luck(0.3))
+
+
+def test_a_script_is_counted_by_what_it_has_to_copy():
+    assert head_data.kinds_of("七") == ["number"] and head_data.kinds_of("18時半です。") == ["time"]
+    assert head_data.kinds_of("1月31日に3人で東京へ行きます。") == ["time", "number", "name"]
+    assert head_data.kinds_of("はい、そうですね。") == ["plain"]
 
 
 def test_parts_cuts_the_users_turns_of_a_record_at_its_frames(source):
@@ -199,16 +257,31 @@ def plans(tmp_path, record, kinds, written=(3,)):
     ]
 
 
-def built(tmp_path, source, kinds, selves=(), passes=True, written=(3,)):
+def built(tmp_path, source, kinds, selves=(), passes=True, written=(3,), planned=None, first=0):
     record, found, words, spans = source
     file = found["0000-03"]["file"]  # the clip of the stand-in for the reading
     rows = {"r": {"id": "r", "display": READING, "reading": "サンボンデスネワカリマシタ", "ids": [3]}}
     clips = {"r": {"file": file, "passes": passes, "voice": "a000"}}
-    fillers, counts = [([1, 2], np.full(9600, 0.2, np.float32))], Counter()
+    fillers, counts = {name: [([1, 2], np.full(9600, 0.2, np.float32))] for name in ("はい", "そうですね")}, Counter()
     pack = lambda user, agent: np.stack([user, agent], 1).astype(np.float32).tobytes()  # noqa: E731
-    planned, gen = plans(tmp_path, record, kinds, written), {"audio": "M7-D2/a"}
+    planned, gen = planned or plans(tmp_path, record, kinds, written), {"audio": "M7-D2/a"}
     made = head_data.build(
-        planned, rows, clips, words, spans, read, fillers, set(selves), SPEC, stream, pack, gen, TOKENS, 0, 0, counts
+        planned,
+        rows,
+        clips,
+        words,
+        spans,
+        read,
+        fillers,
+        set(selves),
+        SPEC,
+        stream,
+        pack,
+        gen,
+        VOCABULARY,
+        0,
+        first,
+        counts,
     )
     return list(made), counts
 
@@ -216,23 +289,62 @@ def built(tmp_path, source, kinds, selves=(), passes=True, written=(3,)):
 def test_build_makes_a_head_record_of_a_plan(tmp_path, source):
     (one,), counts = built(tmp_path, source, ["self", "read"])
     meta = one["meta"]
-    assert counts == {"kept": 1, "turn self": 1, "turn read": 1, "script whole": 1}
+    assert counts == {"kept": 1, "turn self": 1, "turn read": 1, "script whole": 1} | {
+        "script number": 1,
+        "script short": 1,
+    }
     assert (meta.id, meta.split, meta.stage, meta.user_voice) == ("h-000000", "train", ["head"], "u000")
     assert meta.gen == {"audio": "M7-D2/a", "source": f"{tmp_path}:{source[0]['meta'].id}", "pool": "plain"}
     assert not replay(one["label"], one["fed"], SPEC) and len(one["label"]) == meta.frames
     kinds = [event.get("head", event["type"]) for event in meta.events]
     assert kinds == ["user_turn", "self", "user_turn", "read", "script"]
     last, told = meta.events[2]["end_f"], meta.events[4]
-    assert one["script"].tolist() == [[last + 9, script.SCRIPT], [last + 10, 3], [last + 11, script.CONFIRMED]]
+    (start, first), (fed, token), (end, mark) = one["script"].tolist()  # the first token may be late (`head.SLOW`)
+    assert (start, first, token, mark) == (last + 9, script.SCRIPT, 3, script.CONFIRMED) and start < fed < end
     assert (told["start_f"], told["tokens"], told["confirmed"]) == (last + 9, 1, True)
     said = one["label"].index(3)  # the reading, behind its script
-    assert said >= last + 10 and one["label"].count(script.DELEGATE) == 1 and one["label"].count(3) == 1
+    assert said >= fed and one["label"].count(script.DELEGATE) == 1 and one["label"].count(3) == 1
+    asks = one["label"].index(script.DELEGATE)  # the filler and the comma that closes it, then a pause
+    filler = [1, 2, 5, 1, 2, 5] if one["label"][asks + 4] == 1 else [1, 2, 5]
+    assert one["label"][asks + 1 : asks + 1 + len(filler)] == filler and meta.events[3]["filler"] == len(filler)
+    assert one["label"][asks + 1 + len(filler)] in SPEC.pause
     user, agent = np.frombuffer(one["audio"], np.float32).reshape(-1, 2).T
     theirs = head_data.parts(source[0])[0][1]["user"]  # the frames that the head heard, bit for bit
     start = meta.events[2]["start_f"]
     assert np.array_equal(user.reshape(-1, SAMPLES)[start : start + len(theirs)], theirs)
     assert np.abs(agent[(said + 4) * SAMPLES : (said + 8) * SAMPLES]).max() > 0  # the reading sounds
     shards.write_shard([one], tmp_path / "head.tar", (one["user_codes"][:50], one["agent_codes"][:50]))
+
+
+def test_build_lets_the_filler_of_twice_follow_another_one_in_its_share_of_the_turns(tmp_path, source, monkeypatch):
+    monkeypatch.setattr(head_data, "TWICE", ("そうですね", 0.5, 0.15))
+    found = {}
+    for first in range(12):
+        (one,), _ = built(tmp_path, source, ["self", "read"], first=first)
+        asks, pieces = one["label"].index(script.DELEGATE), one["meta"].events[3]["filler"]
+        found[pieces] = one["label"][asks + 1 : asks + 1 + pieces]
+        assert not replay(one["label"], one["fed"], SPEC)
+    assert found == {3: [1, 2, 5], 6: [1, 2, 5, 1, 2, 5]}
+
+
+def test_build_makes_a_record_of_an_utterance_of_facts(tmp_path, source, monkeypatch):
+    facts(tmp_path, monkeypatch)
+    step = {"kind": "read", "glue": 1, "row": "r"}
+    planned = [{"folder": "M7-B4/run/train-000", "pool": "fact", "id": "f-2", "steps": [step]}]
+    planned[0] |= {"scripts": [[3]], "turns": [1]}
+    (one,), counts = built(tmp_path, source, [], planned=planned)
+    meta = one["meta"]
+    assert counts == {"kept": 1, "turn read": 1, "script whole": 1, "script number": 1, "script short": 1}
+    assert meta.gen == {"audio": "M7-D2/a", "source": "M7-B4/run/train-000:f-2", "pool": "fact"}
+    assert (meta.user_voice, meta.agent_voice, meta.stage) == ("u007", "a000", ["head"])
+    assert [event.get("head", event["type"]) for event in meta.events] == ["user_turn", "read", "script"]
+    assert not replay(one["label"], one["fed"], SPEC) and one["label"].count(script.DELEGATE) == 1
+    user = np.frombuffer(one["audio"], np.float32).reshape(-1, 2)[:, 0].reshape(-1, SAMPLES)
+    spoken = list(head_data.stored(*head_data.folders(["M7-B4/run/train-000"])[0][1:]))[1]
+    (theirs,), _ = head_data.parts(spoken)
+    start = meta.events[0]["start_f"]
+    assert np.array_equal(user[start : start + len(theirs["user"])], theirs["user"])  # as the head heard it
+    assert not user[:start].any()  # silence around it
 
 
 def test_build_lets_the_mouth_answer_by_itself_where_the_labels_say_so(tmp_path, source):

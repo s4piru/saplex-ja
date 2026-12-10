@@ -14,9 +14,11 @@
                              script is below that)
 
 `write` takes the folders of `--stages` of `--manifest` (`configs/data/user_side_mix.json`: a later manifest
-brings its new folders) on one H200 that holds the thinker, as the head, and Gemma. The sets lie on the private
-data volume, `head/<set>/shards/` with `records.json` (`saplex.cloud.head_data.ROOT`): a trainer names one as
-`/data/head/<set>`. Every job goes on from what an earlier start of its run wrote.
+brings its new folders), or those of `--folders`, on one H200 that holds the thinker, as the head, and Gemma. A
+folder of the fresh questions of stage 1b (`M7-B4/<run>/train-NNN`) gives records of the pool `fact`: its plain
+utterances whose script has a number or a name, all of the short ones and a share of the others. The sets lie on
+the private data volume, `head/<set>/shards/` with `records.json` (`saplex.cloud.head_data.ROOT`): a trainer names
+one as `/data/head/<set>`. Every job goes on from what an earlier start of its run wrote.
 """
 
 import json
@@ -101,11 +103,10 @@ def build_job(name: str, attempt: str, deadline: float, run: str, audio: str, se
     words = {f"{audio}/{row['file']}": row["words"] for row in heard}
     spans = {f"{audio}/{row['file']}": row["spans"] for row in load(f"{audio}/alignment.json")["rows"]}
     bank = json.loads(Path(BANK).read_text(encoding="utf-8"))["a"]
-    fillers = [
-        (ids, replay.read_wav(Path(volume.RUNS_MOUNT, file)))
+    fillers = {
+        item: [(ids, replay.read_wav(Path(volume.RUNS_MOUNT, file))) for file in bank[item]]
         for item, ids in load(f"{run}/fillers.json").items()
-        for file in bank[item]
-    ]
+    }
     with stream() as step:
         test = encode.encode(step, *encode.tone())
     gen = {"audio": f"{TASK}/{audio}", "scripts": f"{TASK}/{run}", "moshi": "0.2.13"}
@@ -164,6 +165,7 @@ def stamp() -> str:
 def write(
     manifest: str = str(CONFIGS / "data" / "user_side_mix.json"),
     stages: str = "2,3b",
+    folders: str = "",
     count: int = 240,
     seed: int = 0,
     compare: int = 0,
@@ -171,6 +173,7 @@ def write(
     run: str = "",
 ):
     names = [name for stage in stages.split(",") for name in stage_data(f"{manifest}:{stage}").split(",")]
+    names = folders.split(",") if folders else names
     run, price = run or side.begin(), usd("H200", CORES, GIB)
     persona = (CONFIGS / "persona_ja.txt").read_text(encoding="utf-8").strip()
     print(f"run {run}: {len(names)} folders, at most ${60 * minutes * price:.2f} at list price")

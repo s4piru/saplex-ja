@@ -34,6 +34,8 @@ def test_write_takes_the_folders_of_the_stages_once_and_bounds_the_job(monkeypat
     assert persona.startswith("あなた") or len(persona) > 20
     out = capsys.readouterr().out
     assert f"run {run}: 3 folders, at most $2.05 at" in out and f"Run `{run}`: 360 s, $0.61 at" in out
+    head_data.write.info.raw_f(manifest=str(manifest), folders="M7-B4/r/train-000,M7-B4/r/train-001", minutes=20)
+    assert job.asked[3][4] == ["M7-B4/r/train-000", "M7-B4/r/train-001"]  # the folders themselves
 
 
 def test_build_names_the_set_after_its_labels_and_gives_the_turns_below_the_margin(monkeypatch, capsys):
