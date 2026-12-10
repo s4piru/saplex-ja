@@ -105,8 +105,11 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
     assert jobs[1].asked[1][0] == "run1" and jobs[1].asked[1][3] == user_side.tts_bakeoff.asked(rows, clips)
     assert [who["id"] for who in spoke] == ["a000"] and planned == cells  # the agent alone speaks: the users are clips
     assert sorted(clip["file"] for clip in jobs[2].asked[1][3]) == sorted(passing)
-    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, source, again) = jobs[3].asked
+    options, (run, _, deadline, link, lines, voice, by_row, words, spans, times, seed, source, again, singles) = jobs[
+        3
+    ].asked
     assert (options["gpu"], run, voice, times, seed, source, again) == ("L4", "run1", "a000", 2, 0, "", "")
+    assert singles  # the single turns too, unless `--dialogues`
     assert link == {"clips": "20261209T000000Z", "first": 0} and lines == rows
     assert set(by_row) == {row["id"] for row in replies} - {"0001-03"}
     assert by_row["0000-01"]["file"] == "run1/line/a000/0000-01.wav" in words
@@ -128,7 +131,7 @@ def test_real_has_the_agent_say_the_replies_and_gives_the_last_job_what_passed(t
         job.asked.clear()
     user_side.real.info.raw_f(scripts=str(scripts), times=2, again="old")
     assert jobs[0].asked == jobs[1].asked == jobs[2].asked == []
-    _, (run, *_, by_row, words, spans, times, seed, source, again) = jobs[3].asked
+    _, (run, *_, by_row, words, spans, times, seed, source, again, _) = jobs[3].asked
     assert (run, times, seed, source, again) == ("run2", 2, 0, "M7-A3", "old")
     assert by_row["0000-01"]["file"] == "old/line/a000/0000-01.wav" in words and set(spans) == {
         f"old/{file}" for file in passing
@@ -206,9 +209,10 @@ class Within:
         return False
 
 
-def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_names_where_the_replies_are(
-    tmp_path, monkeypatch
-):
+def real_world(tmp_path, monkeypatch):
+    """A fetch of 9 clips of 3 voices, the set `old-3b` of `real` with its copy by `clean`, and `real_job` with
+    nothing heavy: returns the voices that it composes dialogues of, what `builds.real` was given, the folders
+    of the parts it writes and the arguments of a job of `real --again` of M7-A3 but the run."""
     root, records = tmp_path / "user-side", tmp_path / "user-side" / "records"
     (root / "fetch").mkdir(parents=True)
     stored = [{"voice": f"v{n // 3}", "file": f"clips/{n:06d}.wav", "source": "common-voice"} for n in range(9)]
@@ -217,9 +221,10 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     for name, rows in (("old-3b", manifest), ("old-3b-train", [manifest[0], manifest[2]])):  # clean left out v1
         (records / name).mkdir(parents=True)
         (records / name / "records.json").write_text(json.dumps({"manifest": rows}), encoding="utf-8")
-    asked, made = [], {}
+    asked, made, folders = [], {}, []
 
     def part(shard, done, make, test):
+        folders.append(shard.parent.parent.name)
         shard.parent.mkdir(parents=True, exist_ok=True)
         list(make({}))
         return {
@@ -253,11 +258,27 @@ def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_n
     monkeypatch.setattr(user_side, "TASK", "M7-C1")
     rows = [{"id": f"{n:04d}-{k:02d}", "role": role} for n in range(9) for k, role in ((0, "user"), (1, "agent"))]
     given = ({"clips": "fetch", "first": 0}, rows, "a", {f"{n:04d}-01": {} for n in range(9)}, {}, {}, 1, 0, "M7-A3")
+    return asked, made, folders, given
+
+
+def test_real_again_composes_without_the_speakers_its_source_set_keeps_out_and_names_where_the_replies_are(
+    tmp_path, monkeypatch
+):
+    asked, made, _, given = real_world(tmp_path, monkeypatch)
     with pytest.raises(OSError):  # without the source set, what it kept out is not known: nothing is made
         user_side.real_job.local("new", "1", 0.0, *given, "gone")
     user_side.real_job.local("new", "1", 0.0, *given, "old")
     assert list(asked[-1]) == ["v2"]  # v0 is in left_out.json for old-3b, v1 not in clean's copy of it
     assert made["gen"]["audio"] == "M7-A3/old"  # the folder that holds the replies, not the new run's
+
+
+def test_real_with_dialogues_composes_the_dialogues_and_no_single_turns(tmp_path, monkeypatch):
+    _, _, folders, given = real_world(tmp_path, monkeypatch)
+    user_side.real_job.local("new", "1", 0.0, *given[:-1], "", "")
+    assert folders == ["new", "new-3b"]  # a run of its own: the single turns, then the dialogues
+    folders.clear()
+    user_side.real_job.local("new", "1", 0.0, *given[:-1], "", "", False)
+    assert folders == ["new-3b"]
 
 
 def jchat_part(tmp_path, monkeypatch):
