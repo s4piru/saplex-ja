@@ -413,6 +413,13 @@ persona.
   match dropped, the counts reported. For both arms the SE-PAD curves behind true turn ends and inside pauses and
   the 2 s simulations at 0.8 and 1.0 are reported beside Mimi's step-1 numbers. A mixed result: the lead decides
   with a Fable helper.
+- **Stage 2's decision** (the lead with three Fable judges, 2026-12-10; decision 0139): C2 composes with the second
+  arm's wide delay table and late starts. The label check found no fault, but E1 as built does not test the pause
+  turns: 61 of its 100 pauses follow a complete sentence, where the data teach a start and the owner's rule asks for
+  one. On the 29 filler or particle items both arms take over less than the student at matched decoding (the second
+  beyond noise). C4 gates E1 on pauses after a filler or a continuing particle, 0.6-2.5 s, designed and real voices,
+  and reports sentence-end pauses apart. At the end of C2's 3b, before 4a: E11 on both sets, early starts and reply
+  p50 at 1.0 without the nudge, against the quarter arm's numbers.
 - **A third quarter arm** (the owner, 2026-12-10; about $35), because the pause turns did not move E1 at matched
   decoding: from the student's 3a on the first arm's data, all else equal, with the PAD frames inside a user's pause
   weighted 1.0 instead of 0.3 (SS and SE stay 1.5; spec 04's weights are inferred, not the paper's). Before it, with
@@ -420,6 +427,11 @@ persona.
   label fault is fixed first and folded into this arm. Evaluated at 0.8 and 1.0 with the start rate inside pauses,
   paired against the first arm. Adopted for C2 only if E11 on both sets is not lower at matched decoding; a lower
   E1 alone is not enough. If it is not done when C2's data is ready, C2 starts with the first arm.
+  With decision 0139 this arm runs on the second arm's data instead (the owner, 2026-12-10: its result must apply to
+  what C2 uses; it changes C2's training weights only, not the composition): C2 takes the weight 1.0 only if its
+  E11 on both sets is not lower than the second arm's at matched decoding (E4 is read too); if it is not done or
+  fails, C2 runs the wide table at 0.3. The no-GPU label check is repeated on main's composer and on the second
+  arm's records before the 3b sets are composed again, so that they are composed once.
 - **Money**: guide $250 (estimate about $215) (the owner, 2026-12-10: so that the work does not stop overnight; the month's total
   stays the real limit): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and

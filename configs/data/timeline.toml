@@ -4,9 +4,10 @@ tail_s = 0.5  # silence behind the last one
 agent_gap_f = 13  # frames of a silence, and of a stream gap G, inside a reply at most, from --draw 1 on (0: none)
 
 [se_offset]  # frames from the end of the user's speech to SE: lowest, median, highest
-clear = [0, 2, 6]
-trailing = [3, 6, 12]
-late_share = 0.0  # of the turns: a late start in place of the draw above (M7-C1 tries 0.05)
+# Wider since M7-C1 (decision 0139): the length of a silence alone no longer tells a turn end from a pause.
+clear = [1, 4, 12]
+trailing = [3, 8, 18]
+late_share = 0.05  # of the turns: a late start in place of the draw above
 late = [19, 38]  # frames of such a start: 1.5 to 3.0 s
 
 [user_gap_s]  # from the end of the agent's speech to the next user utterance
