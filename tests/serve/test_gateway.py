@@ -595,7 +595,7 @@ async def test_a_visitor_who_waits_for_the_head_and_goes_is_released_by_the_swee
     await asyncio.sleep(1)
     # Billed the 78 s held with the 200 s that follow, a cent a minute begun; no session of its visitor.
     assert stack.leases() == [("settled", visitor_hash("203.0.113.7"), RESERVED, 5)]
-    assert stack.witness.execute("SELECT epoch FROM lease").fetchall() == [(0,)]
+    assert stack.witness.execute("SELECT epoch FROM lease").fetchall() == [(-1,)]  # a wait
     inbox.put_nowait({"type": "lifespan.shutdown"})
     await server
 
