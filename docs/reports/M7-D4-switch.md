@@ -31,20 +31,25 @@ plain. No human listened.
 | 3 page as served (3) | 3 **2** 3 3 3; 2; 0.48 / 0.72 s | 3 3 3 3 3; 3; 0.48 / 1.12 s |
 | 3 page, no noise suppression (2) | 2 2 2 2 2; 1; 0.48 / 0.56 s | 2 2 2 2 2; 1; 0.48 / 0.64 s |
 | `conversation:` lines | 16 of 16 `the head off` | 16 of 16 `the head on` |
-| The head (`turns:` lines) | none | 20 delegations in 16 conversations (0 to 2 each), 24 scripts fed, 20 confirmed |
+| The head (`turns:` lines) | none | 20 delegations in 16 conversations (0 to 5 each; 9 of 16 delegated), 24 scripts fed, 20 confirmed |
 | Mouth step p99 (worst conv.), longest; steps over 80 ms | 63.3 ms, 76.6 ms; 0 | 54.4 ms, 66.7 ms; 0 |
 | Errors of the head or the engine | none | none |
 | Cold start (`open`, the head and the pack's check in it); `ready` after the grant | 307 s; 1.41 to 1.49 s | 291 s; 1.40 to 1.47 s |
-| Run, list price | `ap-RINlYIoHXSuIi8G90k0pxy`, $2.71 | `ap-cwbtDL5YCYt8dD8wuunpen`, $2.73 |
+| Run, list price | `ap-RINlYIoHXSuIi8G90k0pxy`, $2.73 | `ap-cwbtDL5YCYt8dD8wuunpen`, $2.71 |
 
-- **Head off misses the rule in two ways by one turn each** (dev room turn 4, 3/4; page turn 2, 2/3): in both the
-  mouth took the floor inside the question (`20261210T031342Z-1001`: "宅宅在宅勤務は…"), the failure that M6-08 names
-  (10 of 80). Off is the start pack to the token (`test_paper_engine.py`); the misses are the mouth's, not the
-  switch's. Decision on them: none here; M7-D5 judges the mouth on its sets.
-- **Head on works as a switch**: every conversation started, ran with the head, delegated and was fed scripts, with
-  no error and the step inside its frame. Its quality numbers are given without a verdict (provisional LoRA).
+- **Head off misses the rule in two ways by one turn each**, for two reasons. Dev room turn 4 (3/4,
+  `20261210T031342Z-1001`: "宅宅在宅勤務は…"): the mouth took the floor inside the question, 1.5 s before its end, the
+  failure that M6-08 names (10 of 80). Page turn 2 (2/3, `20261210T032828Z-3`): the page's fake microphone asks after
+  a fixed 6 s gap, so question 2 came while the answer to question 1 still ran; the mouth spoke on through it into
+  the answer to question 2 without a pause (one stretch, frames 199 to 398, `early` none), so no new turn is counted.
+  There level 3 tested a question asked over the agent's speech, not one asked after the answer.
+- Off is the start pack to the token (`test_paper_engine.py`); neither miss is the switch's. Decision on them: none
+  here; M7-D5 judges the mouth on its sets.
+- **Head on works as a switch**: every conversation started and ran with the head, with no error and the step inside
+  its frame; 9 of 16 delegated and were fed scripts, 7 never delegated. Its quality numbers are given without a
+  verdict (provisional LoRA).
 - **The first head-on conversation costs nothing before `ready`** now that `open` swaps the pack in and back: 1.4 s
-  in either mode, the same as every later one. `open` with the head takes 291 to 307 s (the head 130 to 175 s of it).
+  in either mode, the same as every later one. `open` with the head takes 291 to 307 s (the mouth alone: 150 s, `M7-D1-head.md`).
 - Billed to M7-D4: $5.61 (an attempt whose image lacked the persona, $0.16, fixed in `check_live.py`).
 
 The owner's page text of 2026-12-10 is in `web/site/index.html` (what changed: pull requests #243, #247).
