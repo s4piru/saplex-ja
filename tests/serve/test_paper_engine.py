@@ -995,6 +995,35 @@ def test_our_step_feeds_samples_and_sounds_what_the_authors_step_does(tiny, deco
     assert held(ours, seed=4) != theirs  # another seed is another conversation
 
 
+def test_the_tiny_engine_says_the_same_with_and_without_the_compilers_cache(tiny, torch, monkeypatch, tmp_path):
+    """The tiny engine compiles nothing itself: a small step beside it is what the cache holds."""
+    from torch._dynamo.utils import counters
+    from torch.compiler._cache import CacheArtifactManager
+
+    from saplex.serve.engines import compiled
+
+    make, _ = tiny
+    monkeypatch.setattr(compiled, "key", lambda profile: "tiny")
+    layer = torch.nn.Linear(4, 4)
+    said = []
+    for process, loaded in (
+        ("first", "no compiler's cache tiny: the steps"),
+        ("second", "the compiler's cache tiny is"),
+    ):
+        torch._dynamo.reset()  # as a new process: nothing compiled, an empty folder of the compiler
+        counters.clear()
+        CacheArtifactManager.clear()
+        monkeypatch.setenv("TORCHINDUCTOR_CACHE_DIR", str(tmp_path / process))
+        assert compiled.load("profile_ja_live.yaml", tmp_path).startswith(loaded)
+        ours = make(watch=True)
+        step = torch.compile(lambda vector: torch.tanh(layer(vector)))(torch.ones(1, 4))  # noqa: B023
+        said.append((held(ours), step.tolist(), counters["inductor"]["fxgraph_cache_hit"]))
+        if process == "first":
+            compiled.save("profile_ja_live.yaml", tmp_path)
+    torch._dynamo.reset()
+    assert said[0][:2] == said[1][:2] and (said[0][2], said[1][2]) == (0, 1)
+
+
 def test_the_collector_rests_during_a_conversation(tiny):
     import gc
 

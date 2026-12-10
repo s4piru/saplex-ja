@@ -909,6 +909,18 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   seconds `torch.compile` has compiled and how many it has captured CUDA graphs so far. The last line is `the
   engine is open`. `scripts/measure_start.py` starts the worker on its host and stores these lines by start
   (`docs/reports/M7-C7-cold-start.md`).
+- **The compiler's cache of the paper engine** (`saplex.serve.engines.compiled`). What `torch.compile` makes of
+  the engine's steps is built offline: `scripts/precompile.py` starts the engine twice in one container of the
+  worker's image and host, saves what the first start compiled as torch's portable cache artifacts
+  (`torch.compiler.save_cache_artifacts`), loads them in the second, and copies the file to the volume of the runs
+  as `compiled/<key>.bin` only if the second start left the tokens, the scripts and the codes of the first in the
+  conversations of its check. The key is a hash of the Python and every package of the environment, torch's CUDA,
+  the GPU, the sources of the authors' package and of `saplex/serve/engines`, and the profile with the MD5 of its
+  files: a worker loads the file of its own key and no other, before it opens the engine, into the compiler's
+  folder of its process, and never writes to the volume. Without that file, or with one that torch cannot read,
+  it compiles as before; the first line of its cold start says which. Torch looks every graph up by its own key
+  too, so a graph that the file has not is compiled. The job is run again after a change of the image, of the
+  compiled code or of the pack, before a deployment.
   `scripts/measure_live.py` runs this worker in one container with a client on the loopback interface, without a
   deployment (`docs/reports/M6-01-live.md`).
 - **Start of the gateway.** It asks the provider for the address of `Worker` by name, reads the price of the host

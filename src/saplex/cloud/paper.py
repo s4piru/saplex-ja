@@ -347,6 +347,10 @@ def main(action, args):
         from saplex.cloud import delegated
 
         delegated.main(**args)
+    elif action == "precompile":
+        from saplex.cloud import precompile
+
+        precompile.main(**args)
     else:
         answer(**args)
 

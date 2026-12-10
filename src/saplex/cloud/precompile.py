@@ -1,0 +1,138 @@
+"""The compiler's cache of the served engine, built and checked offline (task M7-C7).
+
+`build` runs in the container of the job of `scripts/precompile.py`: two starts of the engine as the worker starts
+it, with its head, each a process of the authors' Python (`main`, through `saplex.cloud.paper.call`). The first
+compiles its steps and saves their cache (`saplex.serve.engines.compiled`) in the container, the second loads it.
+Both hold the check, CHECK: conversations and an answer of the head with fixed questions and seeds. The cache goes
+to the volume only if the second start left what the first left.
+
+Nothing of a conversation is kept but its tokens, its codes, a hash of its sound and the times of its steps.
+"""
+
+import json
+import math
+import shutil
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from saplex.cloud import paper
+
+LEAN = 20.0  # on the logit of the token that delegates, in the conversation whose mouth is to delegate every turn
+# The conversations of the check: whether with the head, what the token that delegates gains, and whether every
+# frame is given when it is due (the times of its steps count) or the head gets all its time before each step
+# (what it writes and what the mouth is fed never depend on the clock).
+CHECK = {"head": (True, 0.0, False), "delegated": (True, LEAN, False), "mouth": (False, 0.0, True)}
+SHARES = (10, 20, 40, 100)  # of the turns of noise, for the budgets that fewer of them would have set
+SAME = ("outputs", "written")  # what a start with the cache must leave as the one that compiled
+
+
+@contextmanager
+def fed(engine):
+    """For `profile_step.converse`: what the mouth was fed and how often it delegated, read behind the last step,
+    before the conversation ends."""
+    noted = {}
+    yield noted
+    noted |= {"scripts": [list(pair) for pair in engine.fed], "delegated": engine.delegated}
+
+
+def written(engine, wave, rate) -> list:
+    """The ids of the head's answer to the turn `wave`, on the thread of the GPU: its compiled step, alone."""
+    from saplex.serve.engines import head as heads
+
+    head = engine.beside.head
+
+    def answer():
+        head.forget()
+        for _ in head.answer(wave, heads.MOST, rate):
+            pass
+        return list(head.written)
+
+    return engine._engine.run(answer)
+
+
+def noise(beside) -> dict:
+    """What the turns of noise of `open` left (`head.Beside.warm`): the budget of every kind of slice in ms, how
+    many slices were timed and the seconds they took together, and the budgets that the first SHARES percent of
+    the slices of each kind would have set."""
+    from saplex.serve.engines import head as heads
+
+    seen = {kind: list(seconds) for kind, seconds in beside.seen.items() if seconds}
+    ms = lambda costs: {kind: round(1000 * cost, 2) for kind, cost in costs.items()}  # noqa: E731
+    first = {share: {kind: s[: max(1, len(s) * share // 100)] for kind, s in seen.items()} for share in SHARES}
+    found = {"costs": ms(beside.costs), "slices": {kind: len(s) for kind, s in seen.items()}}
+    found |= {"seconds": round(sum(map(sum, seen.values())), 1)}
+    return found | {"budgets": {share: ms(heads.budgets(some)) for share, some in first.items()}}
+
+
+def main(out, root, save, profile, persona, pack, folder, seconds):
+    """One start and the check. `profile` is the served profile, `persona` the head's system message, `pack` the
+    head pack or None, `folder` has the audio files of the questions (three for each conversation of `seconds`
+    seconds). The cache of the process's key below `root` is loaded if it is there; with `save`, what this
+    process compiled is written there behind the check. The phases of the start are printed as the worker
+    prints them. `out` gets: the `key`, the `outputs` of the conversations (what `profile_step.converse` leaves,
+    the scripts the mouth was fed, its delegations), `written`, `steps` (the spread of the step times in ms),
+    `noise`, `graphs` (how many graphs torch found in its cache and how many it compiled) and `bytes`, the size of
+    the cache that was written."""
+    from torch._dynamo.utils import counters
+
+    from saplex.cloud import profile_step
+    from saplex.eval import run
+    from saplex.serve import paper_worker
+    from saplex.serve.engines import compiled
+    from saplex.serve.engines.paper_ja import served
+
+    began = time.monotonic()
+    engine = served(profile, head=persona)
+    engine.head_pack = pack
+    with paper_worker.phases(paper_worker.POINTS, began) as mark:
+        mark(compiled.load(profile, root))
+        engine.open()
+        mark("the engine is open")
+    found = {"key": compiled.key(profile), "noise": noise(engine.beside), "outputs": {}, "steps": {}}
+    items = run.heard_items(folder, len(CHECK), 3)
+    paced = lambda due: time.sleep(max(0.0, due - time.perf_counter()))  # noqa: E731
+    for k, (item, (name, (head, lean, clock))) in enumerate(zip(items, CHECK.items(), strict=True)):
+        engine.tune(delegate=lean)
+        wait = paced if clock else lambda due: engine.rest(math.inf)
+        heard = profile_step.timeline(item["clips"], seconds)
+        left, times, noted = profile_step.converse(engine, heard, profile_step.SEED + k, {}, wait, fed, head=head)
+        found["outputs"][name] = left | noted
+        found["steps"][name] = profile_step.spread(times["step"])
+    engine.tune()
+    turn = items[0]["clips"][0][: 8 * profile_step.RATE]
+    found["written"] = written(engine, turn, profile_step.RATE)
+    graphs = counters["inductor"]
+    found["graphs"] = {"cached": graphs["fxgraph_cache_hit"], "compiled": graphs["fxgraph_cache_miss"]}
+    found["bytes"] = compiled.save(profile, root).stat().st_size if save else None
+    Path(out).write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
+
+
+def build(out, published, args, deadline, commit) -> dict:
+    """The job: `main` with `args` in a process that compiles and saves, then in one that loads what the first
+    saved. Returns, and writes to `out`/result.json after each (`commit` makes it durable): for `compiled` and
+    `loaded` the `phases` of the start (as `paper.cold` has them) and what `main` found without the outputs,
+    which are in `out`/<name>.json; `same`, whether both left the same (SAME); and `published`, the file of the
+    cache below the folder `published`, where it is copied only if `same`, whole or not at all."""
+    out, work = Path(out), Path(tempfile.mkdtemp())
+    out.mkdir(parents=True, exist_ok=True)
+    found, kept = {}, {}
+    for name, save in (("compiled", True), ("loaded", False)):
+        one = args | {"out": str(out / f"{name}.json"), "root": str(work), "save": save}
+        printed, _ = paper.call("precompile", one, deadline)
+        kept[name] = json.loads((out / f"{name}.json").read_text(encoding="utf-8"))
+        found[name] = {key: part for key, part in kept[name].items() if key not in SAME}
+        found[name]["phases"] = [[phase, *map(float, seconds)] for phase, *seconds in paper.PHASE.findall(printed)]
+        (out / "result.json").write_text(json.dumps(found), encoding="utf-8")
+        commit()
+    found["same"] = all(kept["compiled"][part] == kept["loaded"][part] for part in SAME)
+    if found["same"]:
+        file = Path(published, f"{kept['compiled']['key']}.bin")
+        file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(work / file.name, file.with_suffix(".part"))
+        file.with_suffix(".part").replace(file)
+        found["published"] = str(file)
+    (out / "result.json").write_text(json.dumps(found), encoding="utf-8")
+    commit()
+    return found

@@ -14,6 +14,7 @@ import tomllib
 from saplex.serve import paper_worker
 
 ROOT = Path(__file__).resolve().parents[2]
+OPENED = ("the engine has opened", "the engine is open")
 
 
 @pytest.fixture
@@ -136,6 +137,8 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
     monkeypatch.setattr(paper_worker, "worker_app", lambda engine, revision, token_text: (revision, token_text(7)))
     monkeypatch.setitem(sys.modules, "stand_in", types.SimpleNamespace(Engine=Engine))
     monkeypatch.setattr(paper_worker, "POINTS", (("stand_in", "Engine.open", ("the engine has opened",)),))
+    cache = iter(["the compiler's cache 0f is loaded"] + 3 * ["no compiler's cache 0f: the steps are compiled here"])
+    monkeypatch.setattr(paper_worker.compiled, "load", lambda file: {str(profile): next(cache)}[file])
     profile = tmp_path / "serve" / "profile.yaml"  # as in configs/serve, with configs/persona_ja.txt beside
     profile.parent.mkdir()
     profile.write_text("thinker:\n  ckpt: /runs/M4-03/20261208T000000Z/checkpoints/thinker/model.pt\n")
@@ -179,9 +182,12 @@ def test_the_process_opens_the_engine_of_the_profile_and_then_serves_it_with_the
         *[("engine", str(profile), False, None, "話し相手です。"), *served] * 2,
     ]
     assert heads == [None, None, str(tmp_path / "pack.pt"), str(tmp_path / "pack.pt")]
-    said = capsys.readouterr().out.splitlines()
-    assert len(said) == 8 and all(line.startswith("cold start: the engine ") for line in said)
-    assert [line.split(" at ")[0][23:] for line in said[:2]] == ["has opened", "is open"]  # by a point, then by `main`
+    said = [line.split(" at ")[0] for line in capsys.readouterr().out.splitlines()]
+    assert all(line.startswith("cold start: ") for line in said)
+    # The cache of the engine's key first, there or not; then the phases, by a point and by `main`.
+    assert said[:3] == [f"cold start: {phase}" for phase in ("the compiler's cache 0f is loaded", *OPENED)]
+    missing = "no compiler's cache 0f: the steps are compiled here"
+    assert said[3:] == [f"cold start: {phase}" for phase in (missing, *OPENED)] * 3
 
 
 @pytest.mark.parametrize("name", ["profile_ja.yaml", "profile_ja_live.yaml"])
