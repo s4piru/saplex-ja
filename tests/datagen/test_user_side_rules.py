@@ -207,11 +207,29 @@ def test_a_turn_is_cut_around_a_pause_after_a_filler_or_particle_from_silence_to
     assert user_side.cut_turns([*words[:5], ("次", 3.6, 4.0)], loud, 0.4, 1.5, text) == []
     filled = user_side.loudness(speech([(0.0, 0.4), (0.9, 1.6), (2.4, 4.2)], 4.7), 1000)
     assert user_side.cut_turns(words, filled, 0.4, 1.5, text) == []
-    # The window ends at です, at 13.2 s of its dialogue; the next word of anyone starts at 14.0 s.
-    spoken, place = [10.0, 10.9, 11.3, 12.4, 12.8, 14.0], (10.0, 13.4, None)
-    assert user_side.cut_turns(words[:5], loud, 0.4, 1.5, "前。今日けど、雨です。", spoken, place) == [
-        (1, 2, 4, "manifest")
-    ]
+    # Even with no end asked for, a turn ends where its speaker stops: not before a silence that is not quiet,
+    # not where LONGEST s of running speech end; at the window's last word, yes.
+    assert user_side.cut_turns(words, filled, 0.4, 1.5, "前。今日けど、雨です、次。", ended=False) == []
+    running = [("あの", 0.0, 0.5), *(("雨", 1.3 + 0.42 * k, 1.7 + 0.42 * k) for k in range(20))]
+    loud_running = user_side.loudness(speech([(start, end) for _, start, end in running], 10.0), 1000)
+    assert user_side.cut_turns(running, loud_running, 0.64, 2.0, "あの、" + "雨" * 20 + "。", ended=False) == []
+    short = user_side.cut_turns(running[:8], loud_running[:225], 0.64, 2.0, "あの、" + "雨" * 7 + "。", ended=False)
+    assert short == [(0, 0, 7, None)]
+    # The window ends at です, at 13.2 s of its dialogue, quiet behind it; the next word of anyone starts at 14.0
+    # s and the speaker's diarizer turn ends with です. Not where the window goes on behind です (次, which the
+    # recognizer missed).
+    spoken, diarized = [10.0, 10.9, 11.3, 12.4, 12.8, 14.0], [(10.0, 13.2, "A")]
+    window = user_side.loudness(speech(spans[:3], 3.4), 1000)
+    proved = user_side.cut_turns(words[:5], window, 0.4, 1.5, "前。今日けど、雨です。", spoken, (10.0, 13.4, None))
+    assert proved == []  # never without the diarizer's turns
+    proved = user_side.cut_turns(
+        words[:5], window, 0.4, 1.5, "前。今日けど、雨です。", spoken, (10.0, 13.4, None), diarized=diarized
+    )
+    assert proved == [(1, 2, 4, "manifest")]
+    missed = user_side.cut_turns(
+        words[:5], loud, 0.4, 1.5, "前。今日けど、雨です。", spoken, (10.0, 14.7, None), diarized=diarized
+    )
+    assert missed == []
     after_sentence = [words[0], words[1], ("でした", 1.3, 1.6), *words[3:]]  # no pause after a complete sentence
     assert user_side.cut_turns(after_sentence, loud, 0.4, 1.5, "前。今日でした、雨です。次。") == []
     asked = [words[0], ("なんで", 0.9, 1.6), *words[3:]]  # nor after a question: the other speaker answers it
@@ -219,23 +237,45 @@ def test_a_turn_is_cut_around_a_pause_after_a_filler_or_particle_from_silence_to
     assert user_side.cut_turns(asked, loud, 0.4, 1.5, "前。なんで、雨です。次。") == [(1, 1, 3, "quiet")]
 
 
-def test_the_end_of_a_turn_is_proved_by_a_quiet_silence_or_at_a_windows_edge_by_the_manifest():
+def test_the_end_of_a_turn_is_proved_by_an_unbroken_quiet_silence_or_at_a_windows_edge_by_the_manifest():
     words = [("雨", 0.0, 0.4), ("です", 0.4, 0.8), ("次", 1.5, 1.8)]
-    loud = user_side.loudness(speech([(0.0, 0.8), (1.5, 1.8)], 2.2), 1000)
+    loud = user_side.loudness(speech([(0.0, 0.8), (1.5, 1.8)], 2.0), 1000)
     text = "雨です。次。"
     assert user_side.end_proof(words, 1, text, loud) == "quiet"  # 0.7 s of quiet behind a sentence
+    assert user_side.still(loud, 0.8, 1.5) == 0.7
     assert user_side.end_proof(words, 0, text, loud) is None  # no sentence ends with 雨
     assert user_side.end_proof(words, 1, "雨です、次。", loud) is None  # a sentence alone is never a proof
-    noisy = user_side.loudness(speech([(0.0, 1.8)], 2.2), 1000)
+    noisy = user_side.loudness(speech([(0.0, 1.8)], 2.0), 1000)
     assert user_side.end_proof(words, 1, text, noisy) is None
+    # END_S of unbroken quiet: not where a filler the recognizer missed or です sounding on breaks the silence.
+    for spans in ([(0.0, 0.8), (0.84, 1.1), (1.5, 1.8)], [(0.0, 0.95), (1.5, 1.8)]):
+        assert user_side.end_proof(words, 1, text, user_side.loudness(speech(spans, 2.0), 1000)) is None
     # The window's last word, at 21.8 s of its dialogue (the window from 20.0 s to 22.0 s): only the manifest
-    # proves its end, by the starts of every word and turn of anyone behind it, and a next stored window apart.
+    # proves its end: nobody within END_S behind it (no word or turn of anyone starts there, one starts later, no
+    # diarizer turn runs into it), the window quiet behind it, and the next stored window apart.
+    spoken, place, diarized = [20.0, 21.5, 22.5], (20.0, 22.0, None), [(20.0, 21.8, "A")]
     assert user_side.end_proof(words, 2, text, loud) is None
-    assert user_side.end_proof(words, 2, text, loud, [20.0, 21.5, 22.5], (20.0, 22.0, None)) == "manifest"
-    assert user_side.end_proof(words, 2, text, loud, [20.0, 21.5, 22.3], (20.0, 22.0, None)) is None  # 0.5 s
-    assert user_side.end_proof(words, 2, text, loud, [20.0, 21.5], (20.0, 22.0, None)) is None  # nothing behind
-    assert user_side.end_proof(words, 2, text, loud, [20.0, 22.5], (20.0, 22.0, 22.3)) is None  # next window
-    assert user_side.end_proof(words, 2, text, loud, [20.0, 22.5], (20.0, 22.0, 22.5)) == "manifest"
+    assert user_side.end_proof(words, 2, text, loud, spoken, place, diarized) == "manifest"
+    assert user_side.end_proof(words, 2, text, loud, spoken, place) is None  # never without the diarizer's turns
+    assert user_side.end_proof(words, 2, text, loud, [20.0, 21.5, 22.3], place, diarized) is None  # 0.5 s
+    assert user_side.end_proof(words, 2, text, loud, [20.0, 21.5], place, diarized) is None  # nothing behind
+    assert user_side.end_proof(words, 2, text, loud, spoken, place, [(20.0, 22.4, "A")]) is None  # A goes on
+    assert user_side.end_proof(words, 2, text, loud, [20.0, 22.5], (20.0, 22.0, 22.3), diarized) is None
+    assert user_side.end_proof(words, 2, text, loud, [20.0, 22.5], (20.0, 22.0, 22.5), diarized) == "manifest"
+    # The window behind its last word: speech the recognizer missed refuses the end whatever the manifest says;
+    # the word may sound GRID_S past its end; a window that stops right behind it (its cut silence) is quiet.
+    missed = user_side.loudness(speech([(0.0, 0.8), (1.5, 1.8), (2.1, 2.6)], 3.0), 1000)
+    assert user_side.end_proof(words, 2, text, missed, [20.0, 21.5, 23.5], (20.0, 23.0, None), diarized) is None
+    on = user_side.loudness(speech([(0.0, 0.8), (1.5, 1.86)], 2.0), 1000)
+    assert user_side.end_proof(words, 2, text, on, spoken, place, diarized) == "manifest"
+    over = user_side.loudness(speech([(0.0, 0.8), (1.5, 1.9)], 2.0), 1000)
+    assert user_side.end_proof(words, 2, text, over, spoken, place, diarized) is None
+    edge = user_side.loudness(speech([(0.0, 0.8), (1.5, 1.8)], 1.84), 1000)
+    assert user_side.end_proof(words, 2, text, edge, spoken, (20.0, 21.84, None), diarized) == "manifest"
+    # Inside the window only its measured silence proves an end, whatever the manifest says: 0.5 s behind です
+    # (the aligner times 次 though the window does not say it).
+    near, quiet = [*words[:2], ("次", 1.3, 1.8)], user_side.loudness(speech([(0.0, 0.8)], 2.0), 1000)
+    assert user_side.end_proof(near, 1, text, quiet, spoken, place, [(20.0, 20.8, "A")]) is None
     assert user_side.quiet_after([1.0, 2.0, 3.5], 2.0) == 1.5 and user_side.quiet_after([1.0], 2.0) is None
 
 

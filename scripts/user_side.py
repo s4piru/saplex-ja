@@ -639,7 +639,8 @@ def cut_job(split: str, name: str, ended: bool) -> dict:
     SECONDS of speech. Returns every turn as its voice (that speaker of its dialogue, `rules.talker`), opaque
     labels of its dialogue and show, its wave at encode.RATE (EDGE around its words), its words and its proof;
     and the counts, with the check of the proof "manifest" where the silence is measured: of the sentence ends
-    inside a window with a silence under SHORT_S behind them, those that it would pass (decision 0130)."""
+    inside a window with a silence under SHORT_S behind them, those that its manifest's test (`rules.unheard`, with
+    the diarizer turns) would pass (decision 0130)."""
     from saplex.cloud import jchat
 
     part = Path(jchat.ROOT, "windows" if split == "train" else "heldout/dev", name)
@@ -661,15 +662,14 @@ def cut_job(split: str, name: str, ended: bool) -> dict:
         for at, _, _ in rules.pauses(said, loud, low, high):
             counts[f"jchat, pauses, {places[at]}"] += 1
         for at in range(len(said) - 1):  # the check of "manifest" where the window measures the silence
-            after = rules.quiet_after(spoken, second + said[at][2])
-            passes = after is not None and after >= rules.END_S
+            passes = rules.unheard(spoken, diarized, second + said[at][2])
             if stops[at][0] and said[at + 1][1] - said[at][2] < SHORT_S:
                 counts["manifest check, short silences"] += 1
                 counts["manifest check, short silences passed"] += passes
             elif stops[at][0] and rules.end_proof(said, at, text, loud) == "quiet":
                 counts["manifest check, quiet ends"] += 1
                 counts["manifest check, quiet ends passed"] += passes
-        for begin, _, end, proof in rules.cut_turns(said, loud, low, high, text, spoken, place, ended):
+        for begin, _, end, proof in rules.cut_turns(said, loud, low, high, text, spoken, place, ended, diarized):
             start, stop = said[begin][1], said[end][2]
             who = jchat.alone(diarized, second + start, second + stop)
             if who is None:  # another speaker in it, or none
@@ -694,12 +694,12 @@ def natural_job(
     EPISODE_MOST turns of one dialogue of the corpus) and from the clips of the runs `clips` of `fetch` (one
     speaker each: every pause of PAUSE_S, none longer; the proof "clip"), as the clips of a run of `fetch` for
     `reply` and `real`: below `user-side/<run id>/`, `clips.json` with each turn's `pause`, `place` and `proof`.
-    The proof "manifest" is dropped where its check fails (MANIFEST_MOST). Leaves out a clip that a build of
-    M7-B4 holds outside `train` (the same file of the same fetch, or the same sentence of the same source: a
-    recording fetched again), and every clip of its speaker (as `clean`). With `split` "dev" (no `clips`), the
-    stored set E1_SET of at most `most` items from the held-out dev parts of J-CHAT, pauses of E1_PAUSE_S, no end
-    required (each clip names its proof). A cut turn is heard again (Qwen3-ASR, kana CER up to GATE against the
-    corpus's words) and timed again in its clip; its pause must hold."""
+    Where its check fails (MANIFEST_MOST), "manifest" proves no end: such a turn is dropped (in dev, kept with no
+    proof). Leaves out a clip that a build of M7-B4 holds outside `train` (the same file of the same fetch, or the
+    same sentence of the same source: a recording fetched again), and every clip of its speaker (as `clean`). With
+    `split` "dev" (no `clips`), the stored set E1_SET of at most `most` items from the held-out dev parts of
+    J-CHAT, pauses of E1_PAUSE_S, no end required (each clip names its proof). A cut turn is heard again
+    (Qwen3-ASR, kana CER up to GATE against the corpus's words) and timed again in its clip; its pause must hold."""
     from saplex.eval import sets
 
     if split != "train" and (clips or part_range):
@@ -725,9 +725,14 @@ def natural_job(
             cut.append(("jchat", voice, wave, text, proof))
     checked = counts["manifest check, short silences"]
     passed = counts["manifest check, short silences passed"] / max(1, checked)
-    if passed > MANIFEST_MOST:  # the manifest does not see short silences: it proves no end
-        counts["jchat, manifest dropped"] += sum(one[4] == "manifest" for one in cut)
-        cut = [one for one in cut if one[4] != "manifest"]
+    if passed > MANIFEST_MOST:  # the manifest does not see short silences: it proves no end; E1 needs none
+        counts["jchat, manifest dropped" if split == "train" else "jchat, manifest unproved"] += sum(
+            one[4] == "manifest" for one in cut
+        )
+        if split == "train":
+            cut = [one for one in cut if one[4] != "manifest"]
+        else:  # the dev set of E1 keeps the turn, with no proof of its end
+            cut = [(*one[:4], None) if one[4] == "manifest" else one for one in cut]
     print(f"{len(names)} parts, {len(cut)} turns cut after {time.time() - began:.0f} s", flush=True)
 
     # the clips of `fetch`: whole clips of one speaker; none that a B4 build holds out, nor its speaker's

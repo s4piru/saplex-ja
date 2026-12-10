@@ -363,6 +363,17 @@ def pauses(words, loud, lowest, highest) -> list[tuple[int, float, float]]:
 
 END_S = 0.6  # s of silence behind a complete sentence that prove that its speaker stopped (decision 0130)
 APART_S = 0.4  # s between a window's stop and the next stored window of its dialogue, for the proof "manifest"
+GRID_S = 0.08  # s of a step of the aligner's grid (`align.aligner.align`): how far a word may sound past its end
+
+
+def still(loud, start, end) -> float:
+    """The longest run, in s, of the steps from `start` to `end` s of a wave with the levels `loud` (`loudness`)
+    that are each as quiet as `hushed` asks of a silence: a tenth (20 dB) of its loud steps or less."""
+    limit, longest, run = float(np.percentile(loud, 90)) / 10, 0, 0
+    for level in loud[int(start / STEP_S) : int(end / STEP_S)]:
+        run = run + 1 if level <= limit else 0
+        longest = max(longest, run)
+    return round(longest * STEP_S, 3)
 
 
 def quiet_after(spoken, moment) -> float | None:
@@ -372,40 +383,49 @@ def quiet_after(spoken, moment) -> float | None:
     return min(later) - moment if later else None
 
 
-def end_proof(words, at, text, loud, spoken=(), place=None) -> str | None:
+def unheard(spoken, diarized, moment) -> bool:
+    """Whether the manifest of a dialogue shows nobody speaking within END_S behind `moment` (s of the dialogue):
+    no word or turn of anyone starts there (`quiet_after` of `spoken`), one does start later (nothing is known
+    behind a dialogue's last word), and no turn of its diarizer (`diarized`, `jchat.speakers`) runs into it."""
+    after = quiet_after(spoken, moment)
+    running = any(first < moment + END_S and last > moment for first, last, _ in diarized)
+    return after is not None and after >= END_S and not running
+
+
+def end_proof(words, at, text, loud, spoken=(), place=None, diarized=()) -> str | None:
     """How a turn that ends at the word `at` of a window is proved to end (decision 0130): never by a sentence
     alone. `words` are the aligner's words of the window's text `text` (the corpus's, with its punctuation;
-    (word, start, end) in s of the window), `loud` the window's levels (`loudness`), `spoken` the starts of
-    `quiet_after` in the window's dialogue, and `place` the window's first and last second in its dialogue and
-    the first second of the next stored window of that dialogue (None if none). "quiet": `text` ends a sentence
-    with the word (`marks`), and END_S or more of silence follow it inside the window (`hushed`). "manifest": the
-    same sentence end at the window's last word, no word or turn of any speaker starts within END_S behind it by
-    the manifest (and one does start later: nothing is known behind a dialogue's last word), and the next stored
-    window starts APART_S or more behind the window's stop. None for anything else. Pure: no I/O."""
+    (word, start, end) in s of the window), `loud` the window's levels (`loudness`, all of the window), `spoken`
+    the starts of `quiet_after` and `diarized` the diarizer turns (`jchat.speakers`) of the window's dialogue, and
+    `place` the window's first and last second in its dialogue and the first second of the next stored window of
+    that dialogue (None if none). "quiet": `text` ends a sentence with the word (`marks`), and END_S or more of
+    unbroken silence (`still`) lie between it and the next word. "manifest": the same sentence end at the window's
+    last word, the window quiet behind it (`still`, but for GRID_S), nobody within END_S behind it by the manifest
+    (`unheard`; never without `diarized`), and the next stored window APART_S or more behind the window's stop.
+    None for anything else. Pure: no I/O."""
     if not marks(words, text)[at][0]:
         return None
     end = words[at][2]
     if at < len(words) - 1:
-        start = words[at + 1][1]
-        return "quiet" if start - end >= END_S and hushed(loud, end, start) else None
-    if place is None:
+        return "quiet" if still(loud, end, words[at + 1][1]) >= END_S else None
+    window = len(loud) * STEP_S  # behind its last word, the window holds speech the recognizer missed or none
+    if place is None or not diarized or still(loud, end, window) < window - end - GRID_S:
         return None
     first, stop, following = place
-    after = quiet_after(spoken, first + end)
-    if after is None or after < END_S or (following is not None and following - stop < APART_S):
+    if not unheard(spoken, diarized, first + end) or (following is not None and following - stop < APART_S):
         return None
     return "manifest"
 
 
-def cut_turns(words, loud, lowest, highest, text, spoken=(), place=None, ended=True) -> list[tuple]:
+def cut_turns(words, loud, lowest, highest, text, spoken=(), place=None, ended=True, diarized=()) -> list[tuple]:
     """Turns of one speaker cut out of a window of a recorded dialogue, `words` the aligner's words of its text
     `text` (the corpus's, with its punctuation), around its pauses (`pauses` of `lowest` to `highest` s behind a
     filler or a particle as `text` says it, `placed`): the first word, the word before the pause, the last word
-    of each and the proof of its end (`end_proof` with `spoken` and `place`). A turn begins at the window's first
-    word or behind a silence of BREAK or more (`hushed`); it ends before the next silence of BREAK, at the
-    window's last word or where LONGEST s of speech behind the pause end, and only with a proof unless `ended` is
-    False (a set that scores only the pause). It has LONGEST s of speech at the most on either side of the pause
-    and no other silence of BREAK. Turns do not overlap."""
+    of each and the proof of its end (`end_proof` with `spoken`, `place` and `diarized`). A turn begins at the
+    window's first word or behind a silence of BREAK or more (`hushed`); it ends at the same (the window's last
+    word or before a silence of BREAK), never where LONGEST s of speech behind the pause end in running speech,
+    and only with a proof unless `ended` is False (a set that scores only the pause). It has LONGEST s of speech
+    at the most on either side of the pause and no other silence of BREAK. Turns do not overlap."""
     gaps = [words[at + 1][1] - words[at][2] for at in range(len(words) - 1)]
     places = placed(words, text)
     made, after = [], -1
@@ -418,8 +438,9 @@ def cut_turns(words, loud, lowest, highest, text, spoken=(), place=None, ended=T
         while last < len(words) - 1 and gaps[last] < BREAK and words[last + 1][2] - words[at + 1][1] <= LONGEST:
             last += 1
         begins = first == 0 or (gaps[first - 1] >= BREAK and hushed(loud, words[first - 1][2], words[first][1]))
-        proof = end_proof(words, last, text, loud, spoken, place)
-        if begins and (proof or not ended):
+        ends = last == len(words) - 1 or (gaps[last] >= BREAK and hushed(loud, words[last][2], words[last + 1][1]))
+        proof = end_proof(words, last, text, loud, spoken, place, diarized)
+        if begins and ends and (proof or not ended):
             made.append((first, at, last, proof))
             after = last
     return made
