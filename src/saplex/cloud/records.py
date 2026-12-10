@@ -23,7 +23,7 @@ from saplex.datagen.manifest import Entry
 from saplex.datagen.quality import check_record, check_set, late
 from saplex.datagen.schema import DialogueMeta, Utterance
 from saplex.datagen.streams import Rejection, build_stream
-from saplex.datagen.timeline import RATE, Turn, compose
+from saplex.datagen.timeline import RATE, SAMPLES, Turn, compose
 from saplex.datagen.user_side import boundary
 from saplex.datagen.voices import split
 
@@ -75,7 +75,22 @@ def monologue(said) -> Turn:
     return Turn("user", said[0].kind, np.concatenate(pieces), speech, ends=ends[:-1], row=said[0].row)
 
 
-def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
+def tighten(pcm, words, longest) -> tuple[np.ndarray, list]:
+    """The clip `pcm` with every silence between two of its `words` (the aligner's, (word, start, end) in s)
+    that is longer than `longest` s cut to `longest` in its middle, and the words at their times in that clip."""
+    pieces, moved, at, shift = [], [], 0, 0
+    for k, (word, start, end) in enumerate(words):
+        gap = start - words[k - 1][2] if k else 0.0
+        if gap > longest:
+            middle, cut = (words[k - 1][2] + start) / 2 * RATE, (gap - longest) * RATE
+            pieces.append(pcm[at : round(middle - cut / 2)])
+            at = round(middle - cut / 2) + round(cut)
+            shift += round(cut)
+        moved.append([word, start - shift / RATE, end - shift / RATE])
+    return np.concatenate([*pieces, pcm[at:]]), moved
+
+
+def turns(rows, found, heard, seen, read, spec, gap=0) -> list[Turn]:
     """The turns of the dialogue `rows` (user and agent in turn) up to the first exchange that cannot be used. If
     the agent alone speaks in `rows`, a user's turn of SILENT s without a sound stands before every sentence, and
     a sentence that cannot be used is left out. Rows of the user one after the other are one turn (`monologue`).
@@ -84,15 +99,19 @@ def turns(rows, found, heard, seen, read, spec) -> list[Turn]:
     of the aligner for its text, `seen` a file to the characters of its tokens; `read(file)` gives a clip. A reply
     whose row has `heard`, that many tokens, is one that the user speaks over (`saplex.datagen.barge_in`). A user's
     turn that does not speak over a reply has as `cut` the silence behind the word where a thinking pause may go
-    (`saplex.datagen.user_side.boundary`, by the words and the punctuation of its `display`), if it has one.
+    (`saplex.datagen.user_side.boundary`, by the words and the punctuation of its `display`), if it has one. With
+    `gap` (`agent_gap_f` of the table), every silence of more than `gap` frames between two words of a reply is
+    cut to that (`tighten`) before its tokens are timed.
     """
 
     def turn(row, over=False):
         clip = found.get(row["id"])
         if clip is None or not clip["passes"]:
             return None
-        words = heard[clip["file"]]
-        one = Turn(row["role"], row["kind"], read(clip["file"]), (words[0][1], words[-1][2]), row=row["id"])
+        words, pcm = heard[clip["file"]], read(clip["file"])
+        if row["role"] == "agent" and gap:
+            pcm, words = tighten(pcm, words, gap * SAMPLES / RATE)
+        one = Turn(row["role"], row["kind"], pcm, (words[0][1], words[-1][2]), row=row["id"])
         if row["role"] == "user" and not over and (at := boundary(words, row["display"])) is not None:
             one.cut = (words[at][2], words[at + 1][1])  # the silence behind a filler or a particle
         if row["role"] == "agent":
@@ -203,7 +222,7 @@ def build(
         test = encode(step, *tone())
     records, rows, dropped, kept = [], [], {}, []
     for number, (user, script) in dialogues.items():
-        said = turns(script, found, heard, seen, read, spec)
+        said = turns(script, found, heard, seen, read, spec, cfg.get("agent_gap_f", 0))
         rows.append([number, len(said) // 2, sum(row["role"] == "agent" for row in script)])
         mine = bank and {"a": bank["a"], "u": bank["u"].get(user, [])}
         for variant in range(variants if said else 0):

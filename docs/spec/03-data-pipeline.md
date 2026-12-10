@@ -315,6 +315,11 @@ speech, and the room tone of the stage `tone` on the user's channel. It returns 
 library; decision 0033). The barge-in of 4a and the backchannels of 4b (`bank`: their clips) have the next two
 sections.
 
+The silences of a reply (M7-C8, the owner: none above 1.04 s): `saplex.cloud.records.turns` cuts every silence
+between two words of the aligner in an agent's clip that is longer than `agent_gap_f` frames of the table (13,
+1.04 s; 0: none) to that, in its middle, and moves the later words with it (`records.tighten`), before the tokens
+are timed; `real` does the same. A user's clip is never touched.
+
 The place of a thinking pause (M7-C1; the pause had never been built before, as no builder set `cut`):
 `saplex.cloud.records.turns` gives a user's turn as `cut` the silence behind the word of the aligner that is a
 filler or a continuing particle as the row's `display` says it (`saplex.datagen.user_side.boundary`, `placed`:

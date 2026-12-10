@@ -1,5 +1,6 @@
 """Real records: the plan of the dialogues, their turns from the clips, and the records with a made-up codec."""
 
+import hashlib
 import json
 from contextlib import contextmanager
 from pathlib import Path
@@ -191,6 +192,67 @@ def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
 
 
 TOKENS = {1: "は".encode(), 2: "い".encode(), 3: "三".encode()}
+OFF = {"agent_gap_f": 0}  # the settings of M7-C8 off
+MAIN = [
+    ["d3b-000000", "2ff14b04dcdf72d6"],
+    ["d3b-000000-v1", "ae5bf6f61f63e448"],
+    ["d3b-000001", "69906e58729a9aee"],
+    ["d3b-000001-v1", "8c4647d4e9a69028"],
+    ["d4a-000000", "29691b09ffa3e2d9"],
+    ["d4a-000000-v1", "7bbb85c097541bab"],
+    ["d4a-000001", "12afdf7ce96a63e7"],
+    ["d4a-000001-v1", "244f8c7459e7a108"],
+    ["d4a-000000", "626379854e92d1e1"],
+    ["d4a-000000-v1", "d3cbbaef1ccaaf03"],
+    ["d4a-000001", "4b1ba3a5abc958cb"],
+    ["d4a-000001-v1", "45d923085fad3e08"],
+]  # what `composed` gave on main
+SUMS = [
+    [4978.423828125, 11928.0029296875],
+    [4879.5654296875, 11928.001953125],
+    [4830.154296875, 11928.0029296875],
+    [4834.04248046875, 11928.001953125],
+    [4821.01318359375, 7848.00146484375],
+    [4853.00146484375, 7848.001953125],
+    [4846.12744140625, 7848.00146484375],
+    [4836.93115234375, 7848.00146484375],
+    [4849.4013671875, 11928.0029296875],
+    [4827.0439453125, 11928.001953125],
+    [4820.35498046875, 11928.0029296875],
+    [4820.34521484375, 11928.001953125],
+]
+
+
+def composed(tmp_path, cfg) -> list:
+    """The records that `build` makes with `cfg` of the dialogues of `run`, whose user says "えっと" first (a
+    place for a pause): in 3b, in 4a with a barge-in that the text planned and without one, and in 4b with a
+    bank, two variants of each. For every record its name, the digest of its frames, events and streams, and the
+    sums of its two channels."""
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    filler = [["えっと", 0.1, 0.3], ["三本", 0.5, 0.8], ["ください", 0.8, 1.0]]
+    words = {file: filler if one == WORDS["三本ください。"] else one for file, one in words.items()}
+    asked = {"三本ください。": "えっと、三本ください。"}
+    paused = {
+        number: (who, [row | {"display": asked.get(row["display"], row["display"])} for row in rows])
+        for number, (who, rows) in dialogues.items()
+    }
+    planned = {
+        number: (who, [row | {"heard": 1 if row["id"].endswith("-01") else None} for row in rows])
+        for number, (who, rows) in paused.items()
+    }
+    back = np.concatenate([np.zeros(1200, np.float32), np.full(7200, 0.3, np.float32)])
+    bank = {"a": [("はい", [1, 2], back)], "u": {"u000": [("うん", back)], "u001": [("はい", back)]}}
+    cfg = cfg | {"thinking_pause": cfg["thinking_pause"] | {"prob": 0.5}}
+    sums = lambda user, agent: [float(np.abs(user).sum()), float(np.abs(agent).sum())]  # noqa: E731
+    made = []
+    for stage, said, backs in ((("3b",), paused, None), (("4a",), planned, None), (("4a", "4b"), paused, bank)):
+        build = (read, cfg, SPEC, stream, sums, {}, TOKENS, stage, backs, 2)
+        for one in records.build(said, "a000", found, words, spans, *build)[0]:
+            meta = one["meta"]
+            facts = [meta.seed, meta.frames, meta.events, meta.heard_tokens, meta.noise_dbfs]
+            facts += [[int(value) for value in one[key]] for key in ("label", "fed", "cls")]
+            made.append([meta.id, hashlib.sha256(json.dumps(facts).encode()).hexdigest()[:16], one["audio"]])
+    return made
 
 
 def test_a_monologue_is_one_turn_and_its_records_have_backchannels_in_three_variants(tmp_path):
@@ -519,3 +581,31 @@ def test_a_synthesis_that_is_taken_away_goes_on_with_the_clips_it_kept(monkeypat
     monkeypatch.setattr(script, "synthesize_job", Taken(None))
     with pytest.raises(RuntimeError, match="attempted before"):
         script.both([], [], [], "L4", 16, 20)
+
+
+def test_with_every_new_setting_off_the_records_are_those_of_main(tmp_path):
+    # Made with `composed(tmp_path, CFG | OFF)` by the code of main at 08dd7f7, before M7-C8 changed the composer.
+    made = composed(tmp_path, CFG | OFF)
+    assert [row[:2] for row in made] == MAIN
+    np.testing.assert_allclose([row[2] for row in made], SUMS, rtol=1e-6)
+
+
+def test_tighten_cuts_a_long_silence_between_two_words_of_a_reply_to_the_longest_of_the_table(tmp_path):
+    pcm = np.concatenate([np.full(12000, 0.5, np.float32), np.zeros(21600, np.float32), np.full(9600, 0.5, np.float32)])
+    words = [["三本", 0.1, 0.5], ["です", 1.4, 1.8]]  # 0.9 s of silence between them
+    short, moved = records.tighten(pcm, words, 0.5)
+    assert len(short) == len(pcm) - 9600 and [word for word, *_ in moved] == ["三本", "です"]
+    assert [time for _, *times in moved for time in times] == pytest.approx([0.1, 0.5, 1.0, 1.4])
+    assert np.array_equal(short[:12000], pcm[:12000]) and np.array_equal(short[-9600:], pcm[-9600:])
+    assert np.all(short[12000:-9600] == 0.0)  # 0.5 s of the silence are left, from its middle out
+    assert np.array_equal(records.tighten(pcm, words, 1.04)[0], pcm)  # nothing above the cap
+    _, _, dialogues, found, words, spans = run(tmp_path)
+    script = dialogues["0000"][1]
+    longer = {file: [*one[:-1], [one[-1][0], one[-1][1] + 1.0, one[-1][2] + 1.0]] for file, one in words.items()}
+    gap = [turn for turn in records.turns(script, found, longer, spans, read, SPEC, 13) if turn.role == "agent"]
+    plain = [turn for turn in records.turns(script, found, longer, spans, read, SPEC) if turn.role == "agent"]
+    assert len(plain[-1].pcm) - len(gap[-1].pcm) == round(0.36 * 24000)  # 1.4 s of silence to 13 frames, 1.04 s
+    assert gap[-1].speech[1] == pytest.approx(plain[-1].speech[1] - 0.36)
+    same = [records.turns(script, found, words, spans, read, SPEC, cap) for cap in (0, 13)]  # gaps under 1.04 s
+    assert [turn.onsets for turn in same[0]] == [turn.onsets for turn in same[1]]
+    assert CFG["agent_gap_f"] == 13  # the owner: no gap above 1.04 s inside a reply

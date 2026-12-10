@@ -278,7 +278,9 @@ def real(
             for n in group
             for row in scripts[n]
         ]
-        said = real_records.turns(rows, ChainMap(mine, found), ChainMap(speech, heard), seen, hear, spec)
+        said = real_records.turns(
+            rows, ChainMap(mine, found), ChainMap(speech, heard), seen, hear, spec, cfg.get("agent_gap_f", 0)
+        )
         if not said:
             continue
         voices, recorded = (agent, clips[group[0]]["voice"]), ("train", RIGHTS[source])
