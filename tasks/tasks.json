@@ -3000,6 +3000,44 @@
    "branch": "exp/M7-C1-short-runs"
   },
   {
+   "id": "M7-C8",
+   "milestone": "M7",
+   "title": "C2's data: the spec 03 fixes and more variety",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 190,
+   "human": false,
+   "depends": [
+    "M7-A3",
+    "M7-A4"
+   ],
+   "spec": [
+    "03-data-pipeline.md"
+   ],
+   "goal": "The data of stages 3b to 4b of the C2 run meets spec 03 where the audit found it off and grows by variety, not by more of the same; set by the owner on 2026-12-10 (plan v2, C2).",
+   "files": [
+    "src/saplex/datagen/",
+    "src/saplex/cloud/",
+    "scripts/user_side.py",
+    "configs/data/",
+    "docs/reports/M7-C8-data.md"
+   ],
+   "steps": [
+    "`clean` matches across fetches (speaker label, text, duration); every training manifest swept against every held-out and sealed set; matches dropped, counts reported.",
+    "Barge-in in 4a at 0.35 per answer, starting at 35-70% of the answer, minimal pairs at 15%, as variants of stored 3b dialogues (about 3,000 distinct).",
+    "User backchannels at 0.30 of answers of 3 s or more for every voice; real voices at 0.25-0.30 of 4a and 4b.",
+    "About 5,000 real-voice dialogues from J-CHAT with a cap per episode or channel; a second composition of each 3b dialogue from its stored clips.",
+    "If the money and the day allow: about 1,000 new synthetic dialogues (500 topics, a second user LLM); an echo leak in about 20% of 4a and 4b; long pauses inside agent turns at most 0.5%."
+   ],
+   "tests": [
+    "Each builder change with its test: the shares and ranges of the settings, the cross-fetch match, no held-out or sealed clip in a training manifest."
+   ],
+   "done": [
+    "The mix of 3b, 4a and 4b for C2 with counts, hours, real-voice share, cost per item and the diversity table in the report; what was dropped and why"
+   ],
+   "branch": "feat/M7-C8-data"
+  },
+  {
    "id": "M7-C2",
    "milestone": "M7",
    "title": "The run: stages 2 to 4b",
@@ -3008,7 +3046,8 @@
    "budget_usd": 45,
    "human": false,
    "depends": [
-    "M7-C1"
+    "M7-C1",
+    "M7-C8"
    ],
    "spec": [
     "04-thinker-training.md"
