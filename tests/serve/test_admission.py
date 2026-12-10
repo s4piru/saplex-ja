@@ -22,7 +22,7 @@ from test_relay import ORIGIN, Browser, told
 
 from saplex.serve import admission as admission_module
 from saplex.serve import ledger as ledger_module
-from saplex.serve.admission import CHOOSE_S, HEAD_WAIT_S, PRESS_S, TICKET_S, Admission
+from saplex.serve.admission import CHOOSE_S, GRACE_S, HEAD_WAIT_S, PRESS_S, TICKET_S, Admission
 from saplex.serve.engines.fake import FakeEngine
 from saplex.serve.ledger import Ledger, Limits
 from saplex.serve.protocol import pack_control
@@ -419,7 +419,8 @@ def released(desk, session, until, billed):
     assert desk.post("key-2", address="198.51.100.1")[0] == 202  # the visitor may come again
 
 
-@pytest.mark.parametrize(("phase", "held"), [("choose", 22), ("press", 22), ("late", 77)])
+# The countdown ends 22 s or 77 s after the claim; the slot goes GRACE_S (3 s) later.
+@pytest.mark.parametrize(("phase", "held"), [("choose", 25), ("press", 25), ("late", 80)])
 def test_a_countdown_that_runs_out_releases_the_slot_whether_or_not_the_page_asks(store, phase, held):
     desk = Desk(store, visitor_sessions=1)
     session = desk.visitor(1)
@@ -467,13 +468,56 @@ def test_after_the_longest_wait_for_the_head_the_ticket_is_good_and_the_session_
     session = desk.visitor(1)
     desk.wait(298)
     first = window(desk, session)["ticket"]  # the engine took all of its 300 s
-    desk.wait(CHOOSE_S - 0.1)
-    answer(desk, session, "?wait")
-    desk.wait(HEAD_WAIT_S)
+    desk.wait(CHOOSE_S + GRACE_S - 0.1)  # in the grace of `choose`: 60 s from its end, 57.1 s from now
+    assert answer(desk, session, "?wait")["left"] == 58
+    desk.wait(57.1)
     assert answer(desk, session)["phase"] == "late"
-    desk.wait(PRESS_S - 0.2)
+    desk.wait(PRESS_S + GRACE_S - 0.2)
 
-    assert desk.app.redeem(first) == Grant(session["id"], 1, 60.0)  # the ticket of the first answer, 94.7 s old
+    assert desk.app.redeem(first) == Grant(session["id"], 1, 60.0)  # the ticket of the first answer, 97.8 s old
+
+
+# The page shows the `left` of its last answer until the next one, 2 s later: a press while it shows 2 s or 1 s.
+@pytest.mark.parametrize(("phase", "shown", "pressed"), [("choose", 2, 1.5), ("press", 2, 1.5), ("late", 1, 1.9)])
+def test_a_press_while_the_page_still_shows_seconds_left_finds_the_slot(store, phase, shown, pressed):
+    desk = Desk(store, visitor_sessions=1)
+    session = desk.visitor(1)
+    window(desk, session, "" if phase == "choose" else "?wait")  # from 2 s after the claim
+    if phase == "press":
+        desk.building = False
+        desk.wait(5)
+        answer(desk, session)
+    countdown = {"choose": CHOOSE_S, "press": PRESS_S, "late": HEAD_WAIT_S + PRESS_S}[phase]  # from now
+    desk.wait(countdown - shown + 0.8)
+    last = desk.call("GET", f"/api/session/{session['id']}")[1]  # the last answer: 1.2 s or 0.2 s left
+    assert (last["phase"], last["left"]) == (phase, shown)
+    desk.wait(pressed)  # past the end of the countdown, as the server counts it
+    desk.app.expire(desk.time)  # the sweep of that second
+
+    if phase == "choose":  # wait: 60 s from the end of `choose`
+        waits = {"id": session["id"], "state": "ready", "phase": "wait", "left": HEAD_WAIT_S, "estimate": 15}
+        assert answer(desk, session, "?wait") == {**waits, **BUILDING}
+    else:  # start, with the ticket of that answer
+        assert desk.app.redeem(last["ticket"]) == Grant(session["id"], 1, 60.0)
+
+
+# A transaction that meets a connection which the server or the network has ended fails; the next one reconnects.
+@pytest.mark.parametrize("by", ["expire", "delete"])
+def test_a_release_that_the_ledger_fails_is_done_by_the_next_sweep(store, by):
+    desk = Desk(store, factory=Fallible, visitor_sessions=1)
+    session = desk.visitor(1)
+    window(desk, session)  # 20 s to choose from 2 s after the claim; the slot goes at 25 s
+    end = T0 + timedelta(seconds=2 + CHOOSE_S + GRACE_S)
+    desk.ledger.db.gone = True
+    with pytest.raises(sqlite3.OperationalError, match="the store is gone"):
+        if by == "expire":
+            desk.app.expire(end)  # the sweep at the end of the countdown
+        else:
+            desk.wait(5)
+            desk.delete(session)  # the tab is closed
+    desk.ledger.db.gone = False
+
+    released(desk, session, end, cost(2 + CHOOSE_S + GRACE_S))  # by the next sweep, as at the end of the countdown
 
 
 def test_a_post_with_the_same_key_gives_the_same_session(desk):

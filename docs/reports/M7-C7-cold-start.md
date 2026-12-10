@@ -44,25 +44,27 @@ of the mouth, 30 s with the head (Dynamo's tracing, which torch 2.8 does not cac
 ## The window: the visitor chooses (the owner, 2026-12-10)
 
 Ready with the head at 120.5 / 89.0 s (294 to 318 before); the mouth alone 93.1 / 70.4. Admission's countdowns
-(spec 07, "While the head is built") release the slot when they run out; the page shows what the server says is
-left. Held on a ready engine without a conversation (the cold start before it is the same on every path):
+(spec 07, "While the head is built") release the slot 3 s after they run out (the page's number is up to a poll old);
+the page shows what the server says is left. Held on a ready engine without a conversation (the cold start before it
+is the same on every path):
 
 | Path | At most / typical | The visitor sees |
 |---|---|---|
 | Switch off, or the head built (today's path, unchanged) | 1 to 4 s / 2 s; no countdown | the conversation |
-| Start now (`choose`, then without the head) | 20 s / a few s | her line, two buttons, 残り 20 秒 |
-| Wait, the head built, start with it | 95 s / about 35 s (window, 2 s of polling, the press) | あと約 N 秒、最大 M 秒, then 15 s |
-| Wait, the 60 s over, start without it | 95 s / 75 to 95 s | only 通常モードで始める, 15 s |
-| A countdown runs out (`choose` / `press` / `late`) | 20 / 95 / 95 s | 時間切れ… and the contact |
-| A closed tab | at once (DELETE on `pagehide`); if lost, the countdown's end | |
-| Cold start (`starting`) | the start itself: no countdown, no extra hold | 目安：あと約 N 秒; her line |
+| Start now (`choose`, then without the head) | 23 s / a few s | her line, two buttons, 残り 20 秒 |
+| Wait, the head built, start with it | 98 s / about 35 s (window, 2 s of polling, the press) | あと約 N 秒、最大 M 秒, then 15 s |
+| Wait, the 60 s over, start without it | 98 s / 75 to 98 s | only 通常モードで始める, 15 s |
+| A countdown runs out (`choose` / `press` / `late`) | 23 / 98 / 98 s | 時間切れ… and the contact |
+| A closed tab | at once (DELETE on `pagehide`); if lost or the ledger fails, the countdown's end and 3 s | |
+| Queue or cold start (`queued`, `starting`) | the wait itself: no countdown, no extra hold; 待つ there skips the 20 s | 目安：あと約 N 秒; her line |
+| A build that failed | none: no countdown, as with the head built; `ready` says `building` | the switch, then the earlier line |
 
 - **Books.** A lease that leaves a countdown without a conversation is billed `cost` of the seconds since its claim
   (cold start and hold, plus 200 s of idle and end), as a session is, the rest of its reservation freed, and its
   epoch set to 0: the 2 sessions a day do not count it. A DELETE while the engine starts and a reap at the deadline
   stay as before (the whole reservation, counted: one visitor cannot spend the day on cold starts). No schema change.
-- **Ticket** 100 s (was 60): the 95 s and 5 s to ask again and connect, so that a conversation after the longest wait
-  has its 60 s. A lease of 460 s reserves 206 cents (193); a day still admits 7 cold / 12 warm / 5 at worst
+- **Ticket** 100 s (was 60): the longest hold (98 s, with the grace) and 2 s to ask once ready, so that a
+  conversation after the longest wait has its 60 s. A lease of 460 s reserves 206 cents (193); a day still admits 7 cold / 12 warm / 5 at worst
   (baseline 35 cents, worst 6, was 7). The gateway stays 220 s after its last request.
 - **Second session after a cold start.** A first visitor who starts at once, 2 s after ready, leaves 2.4 s of build
   before the session; the head is built 30.2 s after it ends (`test_worker.py`, 151 pieces as measured): a visitor who

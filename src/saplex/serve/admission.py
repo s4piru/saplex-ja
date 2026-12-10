@@ -21,11 +21,13 @@ from saplex.serve.relay import SILENCE_S, Grant
 # While the engine is ready and its head is not built, a visitor who wants the head holds the slot without a
 # conversation, each time on a countdown, at the end of which admission releases the slot (spec 07, "While the head is
 # built"): so long to choose between waiting for the head and starting without it, at most so long to wait for it,
-# and so long to press start once it is built, or once that wait is over (then without it).
-CHOOSE_S, HEAD_WAIT_S, PRESS_S = 20, 60, 15
-# A ticket is valid this long, and a lease has these seconds between the ready engine and its session: the longest
-# of those waits and 5 s, for the page to ask again once the engine is ready (2 s) and to connect.
-TICKET_S = CHOOSE_S + HEAD_WAIT_S + PRESS_S + 5
+# and so long to press start once it is built, or once that wait is over (then without it). The slot goes so long
+# after a countdown's end: the page shows the seconds left of its last answer, up to a poll (2 s) old and rounded up
+# (1 s), and a press while it shows some is not refused.
+CHOOSE_S, HEAD_WAIT_S, PRESS_S, GRACE_S = 20, 60, 15, 3
+# A ticket is valid this long, and a lease has these seconds between the ready engine and its session: 2 s for the
+# page to ask again once the engine is ready, and the longest of those waits with the grace at its end.
+TICKET_S = 2 + CHOOSE_S + HEAD_WAIT_S + PRESS_S + GRACE_S
 # Estimates for the page, information only, as measured on a new host (docs/reports/M7-C7-cold-start.md): the start
 # of the paper engine until it is ready, without a head and with one (93.1 and 120.5 s, and 8 s of container), and
 # the build of its head behind it (the window).
@@ -126,8 +128,8 @@ class Admission:
             lease = self.ledger.poll(lease_id, at, self.is_open(at))
         elif method == "DELETE" and path.startswith("/api/session/"):
             with self._lock:
-                hold = self._holds.pop(lease_id, None)
-            lease = self.ledger.cancel(lease_id, at, hold and self._held(hold, at))
+                hold = self._holds.get(lease_id)
+            lease = self._release(lease_id, hold, at)
         # `?wait`: the visitor waits for the head (spec 07, "While the head is built").
         wait = scope.get("query_string") == b"wait"
         return (200, self._session(lease, at, wait)) if lease else (404, {"reason": "unknown"})
@@ -149,7 +151,7 @@ class Admission:
             session.update(state="ready", ticket=f"{body}.{self._mac(body.encode())}")
             hold = self._hold(lease, at, wait)
             if hold:
-                session.update(phase=hold.phase, left=_whole_seconds(hold.until - at))
+                session.update(phase=hold.phase, left=max(0, _whole_seconds(hold.until - at)))
             if hold and hold.phase == "wait":
                 session["estimate"] = max(0, _whole_seconds(hold.since + timedelta(seconds=HEAD_S) - at))
         elif lease.state == "reserved":  # the engine starts
@@ -179,11 +181,17 @@ class Admission:
         gateway, whether or not the page is still there."""
         with self._lock:
             over = {lease_id: hold for lease_id, hold in self._holds.items() if hold.over(at)}
-            for lease_id in over:
-                del self._holds[lease_id]
         for lease_id, hold in over.items():
-            self.ledger.cancel(lease_id, at, self._held(hold, at))
+            self._release(lease_id, hold, at)
             log.info("lease %s released: its time to %s is over", lease_id, hold.phase)
+
+    def _release(self, lease_id: str, hold: _Hold | None, at: datetime) -> Lease | None:
+        """Cancel the lease (`Ledger.cancel`), billed the time held if it has a countdown, `hold`. The countdown goes
+        only once the ledger has done so: if the ledger fails, the next sweep releases the slot as it would have."""
+        lease = self.ledger.cancel(lease_id, at, hold and self._held(hold, at))
+        with self._lock:
+            self._holds.pop(lease_id, None)
+        return lease
 
     def _held(self, hold: _Hold, at: datetime) -> int:
         """What the lease of `hold` has cost until `at`: the time for which it held the slot, as a session is billed."""
@@ -229,7 +237,7 @@ class _Hold:
     claimed: datetime  # when the lease claimed the slot: what it held is billed from then
     since: datetime  # when the countdown began: the estimate of the head counts from then
     phase: str  # choose | wait | press | late
-    until: datetime  # the end of the phase: the slot is released then, or for `wait` once `late` is over
+    until: datetime  # the end of the phase: the slot goes `GRACE_S` later, or for `wait` once `late` is over
 
     def move(self, at: datetime, building: bool, wait: bool) -> None:
         """Move on to `at`, at which the head is still `building` or not, and the visitor waits for it or not."""
@@ -237,11 +245,12 @@ class _Hold:
             self.phase, self.until = "late", self.until + timedelta(seconds=PRESS_S)
         if self.phase in ("choose", "wait") and not building:
             self.phase, self.until = "press", at + timedelta(seconds=PRESS_S)
-        elif self.phase == "choose" and wait:
-            self.phase, self.until = "wait", at + timedelta(seconds=HEAD_WAIT_S)
+        elif self.phase == "choose" and wait:  # from the end of `choose` at the latest: a press in its grace
+            self.phase, self.until = "wait", min(at, self.until) + timedelta(seconds=HEAD_WAIT_S)
 
     def over(self, at: datetime) -> bool:
-        return at >= self.until + timedelta(seconds=PRESS_S if self.phase == "wait" else 0)
+        """Whether the slot goes at `at`: the grace after the end of the phase, or of the `late` after a `wait`."""
+        return at >= self.until + timedelta(seconds=(PRESS_S if self.phase == "wait" else 0) + GRACE_S)
 
 
 def _whole_seconds(left: timedelta) -> int:

@@ -154,6 +154,10 @@ test("the choice of the head comes before the start button, off, and only the sc
     ...["準備が間に合いませんでした。", "待つ", "じっくり答えるモードで始める", "通常モードで始める", "残り {} 秒", race],
   ]);
   assert.ok(box.includes('<div id="window" hidden>') && box.includes(`<p id="building" hidden>${race}</p>`));
+  // A phase that comes within the state `ready` is read out once: `press` and `late` are in a live region, and the
+  // seconds that every answer changes are not.
+  const [, live] = box.match(/<div role="status">([^]*?)<\/div>/);
+  assert.deepEqual(all(live, /data-phase="([^"]+)"/g), ["press", "late"]);
   assert.match(APP, /^const HEAD_ON = false;$/m); // off until M7-D5 decides
 });
 

@@ -66,12 +66,11 @@ async function admission(method, id, request) {
 
 const relay = () => new WebSocket(`${SERVER.replace(/^http/, "ws")}/ws`);
 
-/** Wait until the next request to admission; true if `nudge` ended the wait sooner. */
-const pause = () =>
-  new Promise((resolve) => {
-    nudge = () => resolve(true);
-    setTimeout(resolve, POLL_MS, false);
-  });
+/** A promise that resolves `ms` milliseconds from now. */
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wait for `timer`, the next request to admission; true if `nudge` ended the wait sooner, which moves no request. */
+const pause = (timer) => Promise.race([timer, new Promise((resolve) => (nudge = () => resolve(true)))]);
 
 const MIC_PEAK = 256; // the relay takes a mic packet with a sample beyond this for speech (spec 07)
 const AGENT_PEAK = 1024; // the page shows that the agent speaks for a packet of its audio with a sample beyond this
@@ -104,7 +103,7 @@ let ends; // performance.now() at the deadline of the conversation
 let calibration; // measurement mode: the delay of the device
 let waiting = false; // the visitor waits for the head
 let pressed = false; // the visitor starts with the head, once it is built
-let nudge; // ends the pause between two requests to admission: a button of the head was pressed
+let nudge; // ends a pause of the loop of `start` before its timer: the switch or a button of the head was pressed
 let lines; // measurement mode: what the playout worklet has told since `ready`
 
 const over = () => state === "ended" || state === "closed";
@@ -167,9 +166,10 @@ function estimate(seconds) {
 }
 
 /** Show the choice of the head to a visitor who `wants` it while the server builds it (spec 07, "While the head is
- * built"): from the start of the engine, then on the countdown of admission in `session`. */
+ * built"): from the queue or the start of the engine, then on the countdown of admission in `session`. */
 function offer(session, wants) {
-  const phase = session.phase ?? (session.state === "starting" && session.building ? "choose" : undefined);
+  const waits = ["queued", "starting"].includes(session.state);
+  const phase = session.phase ?? (waits && session.building ? "choose" : undefined);
   $("window").hidden = !wants || !phase;
   for (const element of $("window").querySelectorAll("[data-phase]")) {
     element.hidden = !element.dataset.phase.split(" ").includes(phase);
@@ -313,7 +313,7 @@ async function post() {
     }
     if (over()) return;
     if (state !== "starting") show("starting"); // most likely the gateway starts
-    await pause();
+    await sleep(POLL_MS); // which the switch does not cut short
     if (over()) return;
   }
 }
@@ -329,6 +329,7 @@ async function start() {
     lease = session.id;
     if (over()) return giveUp(); // the page was over before admission answered
     let counted; // the last answer had a countdown
+    let timer; // until the next GET
     for (;;) {
       const wants = HEAD && $("head").checked;
       if (session.state === "ready" && (!wants || !session.phase || pressed)) return connect(session.ticket, wants);
@@ -338,9 +339,11 @@ async function start() {
       estimate(session.estimate);
       offer(session, wants);
       counted = session.left !== undefined;
-      const nudged = await pause();
+      timer ??= sleep(POLL_MS);
+      const nudged = await pause(timer);
       if (over()) return;
-      if (nudged) continue; // a button of the head: the last answer decides
+      if (nudged) continue; // the switch or a button of the head: the last answer decides, the GET stays due
+      timer = undefined;
       session = await admission("GET", waiting ? `${lease}?wait` : lease);
       if (over()) return;
     }

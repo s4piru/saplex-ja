@@ -470,6 +470,58 @@ test("a visitor whose 60 s for the head run out has 15 s to start without it, an
   assert.deepEqual([open(world, READY).sent, world.$("head").checked, world.requests.length], [[hello("T", false)], false, 1]);
 });
 
+test("a visitor who wants the head is offered the choice in the queue while it is built, and may wait from there", async (t) => {
+  const waits = timers(t);
+  const world = await visit(t, [{ ...BUILDS, state: "queued", position: 1, estimate: 60 }, {}, WAITS], undefined, HEADED);
+  const { $ } = world;
+  $("head").checked = true;
+  const started = start(world);
+  await settle();
+  assert.deepEqual([shown(world), world.choiceIn, choice(world)], [["queued"], "queued", ["choose", "wait", "without"]]);
+  $("wait").onclick(); // admission learns it at once: its first `ready` answer is in `wait`
+  await settle();
+  waits.at(-1)[1]();
+  await settle();
+  assert.deepEqual([shown(world), choice(world)], [["ready"], ["wait", "-with", "without"]]);
+  $("without").onclick();
+  await started;
+  assert.deepEqual(world.requests.map(([method, url]) => `${method} ${url.slice(API.length)}`), [
+    ...["POST ", "GET /s2?wait", "GET /s2?wait"],
+  ]);
+  assert.deepEqual(open(world, READY).sent, [hello("T", false)]);
+});
+
+test("the switch moves no request: no POST while the gateway does not answer, and the GET every 2 s in the queue", async (t) => {
+  const waits = timers(t);
+  const queued = { ...BUILDS, state: "queued", position: 1, estimate: 60 };
+  const world = await visit(t, [NONE, queued, queued, { id: "s2", state: "ready", ticket: "T" }], undefined, HEADED);
+  const { $ } = world;
+  const flip = async () => {
+    for (const checked of [true, false, true, false]) {
+      $("head").checked = checked;
+      $("head").onchange();
+      await settle();
+    }
+  };
+  const started = start(world);
+  await settle();
+  await flip();
+  assert.deepEqual([shown(world), world.requests.length, waits.length], [["starting"], 1, 1]);
+  waits[0][1]();
+  await settle();
+  await flip();
+  assert.deepEqual([shown(world), world.requests.length, waits.length], [["queued"], 2, 2]);
+  waits[1][1]();
+  await settle();
+  waits[2][1]();
+  await started;
+  assert.deepEqual([world.requests.map(([method]) => method), waits.map(([ms]) => ms)], [
+    ["POST", "POST", "GET", "GET"],
+    [2000, 2000, 2000],
+  ]);
+  assert.deepEqual(open(world).sent, [hello("T", false)]);
+});
+
 test("a countdown that runs out ends the wait as expired, with the owner's contact, from every phase", async (t) => {
   for (const phase of ["choose", "wait", "press", "late"]) {
     const waits = timers(t);

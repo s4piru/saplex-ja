@@ -147,8 +147,11 @@
               じっくり答えるモードは準備中です（あと約<span data-fill="head"></span>秒、最大<span data-fill="head_wait"></span>分）。ここで待つか、今回は通常モードで始めて、続けてもう1回話すときに使ってください。
             </p>
             <p data-phase="wait">準備中です（あと約<span id="head-estimate"></span>秒、最大<span id="head-left"></span>秒）。</p>
-            <p data-phase="press">準備ができました。</p>
-            <p data-phase="late">準備が間に合いませんでした。</p>
+            <!-- A phase that comes within the state is read out once; the seconds that each answer changes are not. -->
+            <div role="status">
+              <p data-phase="press">準備ができました。</p>
+              <p data-phase="late">準備が間に合いませんでした。</p>
+            </div>
             <p>
               <button type="button" id="wait" data-phase="choose">待つ</button>
               <button type="button" id="with" data-phase="wait press">じっくり答えるモードで始める</button>

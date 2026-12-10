@@ -398,30 +398,33 @@ whatever `hello` chose, never refused: its `ready` has `building: true`, and the
 `the head off, not built yet` if the head was chosen. Meanwhile the worker's answer to HTTP is
 `{"building": true}` and admission's answers carry `building` (Admission API). The page asks for the head only once
 admission says that it is built, so that `ready` is a race; the page then shows the owner's earlier line ("Web
-client"). A piece that fails ends the build, logged: the worker serves with the head off and goes on saying
-`building`. `open()` without `later` builds it all, as before.
+client"). A piece that fails ends the build, logged: the worker serves with the head off and no longer says
+`building`, so that admission holds nobody for a head that will not come; every `ready` then says `building` (a
+head chosen runs off). `open()` without `later` builds it all, as before.
 
 **The window: the visitor chooses** (the owner, 2026-12-10). A session that is `ready` while the head is built holds
 the slot without a conversation on a countdown of admission, whose `phase` and whole seconds `left` its answers
-carry; when a countdown is over, admission releases the slot (`Admission.expire`, before every request and every
-second from the gateway, whether or not the page still asks):
+carry; 3 s after a countdown is over (`GRACE_S`: the page shows the `left` of its last answer, up to a poll old and
+rounded up, and a press while it shows some is not refused), admission releases the slot (`Admission.expire`, before
+every request and every second from the gateway, whether or not the page still asks):
 
 | `phase` | Begins | Lasts | Then |
 |---|---|---|---|
 | `choose` | with the first `ready` answer while `building` | 20 s (`CHOOSE_S`) | released |
-| `wait` | with a `GET ...?wait` in `choose` (or that first answer, if it is one) | 60 s (`HEAD_WAIT_S`) | `late` |
+| `wait` | with a `GET ...?wait` in `choose` (or that first answer, if it is one) | 60 s (`HEAD_WAIT_S`), from the end of `choose` at the latest | `late` |
 | `press` | with an answer that finds the head built in `choose` or `wait` | 15 s (`PRESS_S`) | released |
 | `late` | at the end of `wait` | 15 s | released |
 
 In `wait` the answer also has `estimate`: `HEAD_S` (34.5 s, the window as measured) less the seconds since the
 countdown began, at least 0. A redeemed ticket ends the countdown (the page asks for the head only in `press`); a
 DELETE gives the slot up at once. A lease whose countdown ends without a conversation is billed `cost` of the seconds
-since its claim, as a session is, and is no session of its visitor (`Ledger.cancel` with `held_cents`). The
-countdowns live in the gateway's memory: a restart of the gateway leaves the lease its deadline, as before. The
-longest hold without a conversation is 20 + 60 + 15 = 95 s; `TICKET_S` is 100 s, so that a conversation after it
-has its 60 s within the lease. The build moves whenever no conversation runs, the countdowns and the gaps between
-sessions included: after a cold start, a visitor who waits for the head behind a first session of 60 s has it 30 s
-after that session (`docs/reports/M7-C7-cold-start.md`).
+since its claim, as a session is, and is no session of its visitor (`Ledger.cancel` with `held_cents`); the
+countdown goes only once the ledger has done so, so that a transaction that fails is tried again by the next sweep.
+The countdowns live in the gateway's memory: a restart of the gateway leaves the lease its deadline, as before. The
+longest hold without a conversation is 20 + 60 + 15 + 3 = 98 s; `TICKET_S` is 100 s, those and 2 s for the page to
+ask once the engine is ready, so that a conversation after it has its 60 s within the lease. The build moves whenever
+no conversation runs, the countdowns and the gaps between sessions included: after a cold start, a visitor who waits
+for the head behind a first session of 60 s has it 30 s after that session (`docs/reports/M7-C7-cold-start.md`).
 
 The head pack of a head LoRA is `paper_ja.head_pack(profile, run)`: the file of the profile's thinker with the
 `lora.*` of the run's `model.pt` in the place of its own, written once as `<run>/pack.pt` (the measures of
@@ -595,12 +598,14 @@ check, and not before the visitor presses start (see "Bot check" below).
   that shows (start, or cancel and end) until the conversation is over; the page disables it when it connects to
   the relay, and `hello` says what it was then: the mode never changes in a conversation (the owner, 2026-12-10).
   A session that is `ready` without a countdown connects at once, with the head if the box is on. While the server
-  builds the head ("While the head is built") and the box is on, the page shows the choice under it: from the start
-  of the engine (`starting` with `building`) the owner's line (じっくり答えるモードは準備中です（あと約30秒、最大1分）。
-  ここで待つか、今回は通常モードで始めて、続けてもう1回話すときに使ってください。) with the buttons wait and start
-  without the head; once `ready`, the paragraph and buttons of the `phase` and the seconds `left` (in `wait` the
-  estimate and the most, as her line has them; start with the head only in `press`; in `late` start without it
-  alone). Wait sends a `GET ...?wait` at once, and every later GET asks so; start without the head turns the box off.
+  builds the head ("While the head is built") and the box is on, the page shows the choice under it: from the queue
+  or the start of the engine (`queued` or `starting` with `building`) the owner's line
+  (じっくり答えるモードは準備中です（あと約30秒、最大1分）。ここで待つか、今回は通常モードで始めて、続けてもう1回話すときに使ってください。)
+  with the buttons wait and start without the head; once `ready`, the paragraph and buttons of the `phase` and the
+  seconds `left` (in `wait` the estimate and the most, as her line has them; start with the head only in `press`; in
+  `late` start without it alone). Wait sends a `GET ...?wait` at once, and every later GET asks so; start without the head turns the box off.
+  The switch and these buttons redraw the choice at once, or connect, and move no POST or GET. The paragraphs of
+  `press` and `late` are in a live region (`role="status"`), read out once; the seconds are not.
   The page shows what the server says is left; a wait that admission ends on a countdown ends as `expired`. Those
   texts but hers are the lead's drafts (`docs/reports/M7-D4-switch.md`). A `ready` of the relay with `building` (a
   race) turns the box off and shows the owner's earlier line under it (じっくり答えるモードは準備中のため、この会話では
@@ -1015,7 +1020,7 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 | 1 | Provider workspace budget, separate workspaces for demo and training | $120 a month for the demo |
 | 2 | Ledger with reserve-then-settle | $100 a month, 60 GPU-minutes a day (given to the ledger in cents at the price of the region of the worker, in `us-west`: 1119 for the paper engine, 229 for the baseline) |
 | 3 | One GPU container; one conversation enforced by the slot and the engine | 1 |
-| 4 | Session | 60 s cap, a hard stop (`SAPLEX_SESSION_S`), 20 s without speech (`SAPLEX_SILENCE_S`), GPU stops after 180 s idle. While the head is built (estimate 34.5 s), a visitor who wants it holds the slot without a conversation 20 s to choose, at most 60 s for the head, 15 s to press start |
+| 4 | Session | 60 s cap, a hard stop (`SAPLEX_SESSION_S`), 20 s without speech (`SAPLEX_SILENCE_S`), GPU stops after 180 s idle. While the head is built (estimate 34.5 s), a visitor who wants it holds the slot without a conversation 20 s to choose, at most 60 s for the head, 15 s to press start, each released 3 s after it ends |
 | 5 | Visitor | 2 sessions per visitor hash per day, bot check, Origin check, single-use ticket |
 | 6 | Switches | opening hours, kill switch; auto-close on accounting mismatch, repeated silent replies, playback faults |
 

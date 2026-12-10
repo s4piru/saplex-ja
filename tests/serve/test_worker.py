@@ -464,7 +464,8 @@ async def test_a_piece_that_fails_ends_the_build_and_the_worker_serves_on_withou
     app = worker_app(engine, "r1", str, engine.build)
     life = Lifespan(app)
     await asyncio.sleep(5)
-    assert len(engine.pieces) == 2 and await answered(app) == BUILDING  # it says so on
+    # Built no further: it no longer says BUILDING, so that admission holds nobody to wait for the head.
+    assert len(engine.pieces) == 2 and await answered(app) == b""
     assert [record.getMessage() for record in caplog.records] == [
         "the rest of the engine's start failed: it serves without it"
     ]

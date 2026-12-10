@@ -588,12 +588,12 @@ async def test_a_visitor_who_waits_for_the_head_and_goes_is_released_by_the_swee
     inbox = asyncio.Queue()
     inbox.put_nowait({"type": "lifespan.startup"})
     server = asyncio.ensure_future(stack.app({"type": "lifespan"}, inbox.get, lambda event: asyncio.sleep(0)))
-    wall[0] += timedelta(seconds=74)
+    wall[0] += timedelta(seconds=77)
     await asyncio.sleep(1.5)
-    assert stack.leases()[0][0] == "reserved"  # 60 s to wait and 15 s to start without the head
+    assert stack.leases()[0][0] == "reserved"  # 60 s to wait, 15 s to start without the head, and 3 s of grace
     wall[0] += timedelta(seconds=1)
     await asyncio.sleep(1)
-    # Billed the 75 s held with the 200 s that follow, a cent a minute begun; no session of its visitor.
+    # Billed the 78 s held with the 200 s that follow, a cent a minute begun; no session of its visitor.
     assert stack.leases() == [("settled", visitor_hash("203.0.113.7"), RESERVED, 5)]
     assert stack.witness.execute("SELECT epoch FROM lease").fetchall() == [(0,)]
     inbox.put_nowait({"type": "lifespan.shutdown"})
