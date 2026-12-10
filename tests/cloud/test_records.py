@@ -20,6 +20,8 @@ from saplex.stream import Spec, replay
 
 SPEC = Spec.from_first_id()
 CFG = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "timeline.toml").read_text(encoding="utf-8"))
+# The delay table of main before M7-C1 widened it (decision 0139), without a late start: no draw for one.
+NARROW = {"se_offset": {"clear": [0, 2, 6], "trailing": [3, 6, 12], "late_share": 0.0, "late": [19, 38]}}
 REGISTRY = {
     name: voices.Voice(
         name, text, int(name[1:]), voices.REFERENCE[name[0]], f"M1-04/run/reference/{name}/reference.wav"
@@ -129,8 +131,11 @@ def test_a_reply_that_the_user_speaks_over_keeps_its_onsets_and_the_record_has_t
     script = [row | {"heard": 1 if row["id"] == "0000-01" else None} for row in dialogues["0000"][1]]
     said = records.turns(script, found, words, spans, read, SPEC)
     assert [turn.heard for turn in said] == [None, 1, None, None] and len(said[1].onsets) == len(script[1]["ids"])
+    # The draws of seed 0 with the delay table of main (NARROW): the wide one draws the overlap from another state,
+    # and 0.308 s of it is too short for the reply of two tokens: it is said whole and the dialogue ends.
     with stream() as step:
-        made = records.record("d4a-000000", said, 0, ("a000", "u000"), CFG, SPEC, step, lambda *pcm: b"", {}, ("4a",))
+        pack, names = lambda *pcm: b"", ("a000", "u000")  # noqa: E731
+        made = records.record("d4a-000000", said, 0, names, CFG | NARROW, SPEC, step, pack, {}, ("4a",))
     low, high = CFG["room_tone_dbfs"]["stage4a"]
     assert low <= made["meta"].noise_dbfs <= high and made["meta"].stage == ["4a"]
     kinds = ["user_turn", "agent_turn", "barge_in", "user_turn", "agent_turn"]
@@ -150,7 +155,7 @@ def test_a_reply_that_the_user_speaks_over_keeps_its_onsets_and_the_record_has_t
     for table, said_so in ((CFG, gen), (cfg, long)):
         with stream() as step:
             pack, names = lambda *pcm: b"", ("a000", "u000")  # noqa: E731
-            one = records.record("d4a-000000", said, 0, names, table, SPEC, step, pack, said_so, ("4a",))
+            one = records.record("d4a-000000", said, 0, names, table | NARROW, SPEC, step, pack, said_so, ("4a",))
         over = one["meta"].events[2]
         frames[one["meta"].gen.get("overlap_s")] = over["cut_f"] + 3 - over["user_f"]
     assert 5 <= frames[None] <= 10 and 10 <= frames["0.8,1.3"] <= 17  # 0.3 to 0.8 s, and 0.8 to 1.3 s
@@ -197,7 +202,7 @@ def test_turns_end_before_the_first_exchange_that_cannot_be_used(tmp_path):
 
 
 TOKENS = {1: "は".encode(), 2: "い".encode(), 3: "三".encode()}
-OFF = {"agent_gap_f": 0, "barge_in": {"overlap_s": [0.8, 1.3]}, "echo": {}}  # M7-C8 off, the overlap of main
+OFF = {"agent_gap_f": 0, "barge_in": {"overlap_s": [0.8, 1.3]}, "echo": {}} | NARROW  # M7-C8 and M7-C1 off
 MAIN = [
     ["d3b-000000", "2ff14b04dcdf72d6"],
     ["d3b-000000-v1", "ae5bf6f61f63e448"],
@@ -771,9 +776,9 @@ def test_a_first_composition_keeps_the_long_silences_of_its_replies_as_on_main(t
         return np.concatenate([read(file), np.full(36000, 0.1 * ("a000" in file), np.float32)])
 
     sums = lambda user, agent: [float(np.abs(user).sum()), float(np.abs(agent).sum())]  # noqa: E731
-    build = (dialogues, "a000", found, longer, spans, long_read, CFG, SPEC, stream, sums, {}, TOKENS)
+    build = (dialogues, "a000", found, longer, spans, long_read, CFG | NARROW, SPEC, stream, sums, {}, TOKENS)
     made = []
-    for one in records.build(*build)[0]:  # the first composition, with the table as shipped (agent_gap_f 13)
+    for one in records.build(*build)[0]:  # the first composition, with agent_gap_f 13 and the delays of main
         meta = one["meta"]
         facts = [meta.seed, meta.frames, meta.events, meta.heard_tokens, meta.noise_dbfs]
         facts += [[int(value) for value in one[key]] for key in ("label", "fed", "cls")]
