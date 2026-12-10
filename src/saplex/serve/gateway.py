@@ -92,7 +92,10 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
     def now() -> datetime:
         return datetime.now(timezone.utc)
 
-    building = [False]  # what the worker said last: it builds its head behind its start
+    # Whether the worker builds its head behind its start: what its last answer said. A worker with a head pack that
+    # does not answer has not built it, as on a cold start, which always ends with the head still to build.
+    headed = bool(environ["SAPLEX_HEAD"])
+    building = [headed]
 
     def ask() -> str | None:
         """Ask the worker by HTTP: that starts it, and keeps it. Return None if it answered, or else what came in
@@ -101,11 +104,13 @@ def build(environ, db, worker: str, usd_per_second: Fraction, cold_s: float):
         try:
             with urlopen(Request(worker, headers=token), timeout=WARM_S) as answer:
                 building[0] = answer.read() == BUILDING
+            return None
         except HTTPError as error:
-            return str(error.code)
+            failed = str(error.code)
         except OSError as error:
-            return type(error).__name__
-        return None
+            failed = type(error).__name__
+        building[0] |= headed
+        return failed
 
     def warm() -> bool:
         failed = ask()

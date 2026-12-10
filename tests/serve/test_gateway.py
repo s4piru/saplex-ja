@@ -542,6 +542,25 @@ def test_while_the_worker_says_that_it_builds_its_head_the_answers_of_admission_
     assert (status, second) == (200, {"id": second["id"], "state": "queued", "position": 1})
 
 
+def test_a_worker_with_a_head_pack_that_does_not_answer_has_not_built_its_head(monkeypatch, store):
+    """A cold start, of a fresh gateway or after the head was built and the worker stopped, ends with the head still
+    to build: admission says `building` for the whole wait, not first in the `ready` that ends it."""
+    stack = Stack(monkeypatch, store, env=ENV | {"SAPLEX_HEAD": "/runs/M7-D3/made-up/model.pt"})
+    status, session = asyncio.run(stack.post())  # the worker has no container: the proxy answers 503
+    assert (status, session) == (202, {"id": session["id"], "state": "starting", "building": True})
+    path = "/api/session/" + session["id"]
+    stack.net.worker = TimeoutError("timed out")
+    assert stack.call("GET", path) == (200, {"id": session["id"], "state": "starting", "building": True})
+    stack.net.worker, stack.net.body = 200, BUILDING  # it listens, and builds its head behind its start
+    status, session = stack.call("GET", path)
+    assert (status, session["state"], session["building"]) == (200, "ready", True)
+    stack.net.body = b""  # built
+    status, session = stack.call("GET", path)
+    assert (status, session["state"], "building" in session) == (200, "ready", False)
+    stack.net.worker = 503  # it has stopped: the next start builds the head again
+    assert stack.call("GET", path) == (200, {"id": session["id"], "state": "starting", "building": True})
+
+
 def test_a_lease_reserves_the_worst_case_and_a_day_has_an_hour_of_the_worker(stack):
     async def arrive():
         return [await stack.post(f"key-{n}", address=f"198.51.100.{n}") for n in range(8)]

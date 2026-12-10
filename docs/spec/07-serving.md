@@ -80,7 +80,8 @@ body is not the object above, `404` with `unknown` for a session or a route that
 
   While the worker builds its head behind its start ("The head's switch"), the answer of a session that is
   `queued`, `starting` or `ready` also has `"building": true`; the gateway knows it from the body of the worker's
-  last answer to HTTP ("Worker link").
+  last answer to HTTP, and with a head pack from no answer at all: a cold start ends with the head to build
+  ("Worker link").
 
 - **Polling.** The answer to the POST has any of the states: `ready` when the slot is free and the engine warm,
   `ended` when the key is that of a session that is over. Unless it is `ready` or `ended`, the browser sends a GET
@@ -715,7 +716,9 @@ One WebSocket connection is one conversation.
 - **Ready.** The worker answers any HTTP request with 200. Its server listens only when the engine is open, so the
   proxy of the provider answers for it until then, and `warm` reads 200 as ready. The body is `{"building": true}`
   while `build` (the rest of the head, "The head's switch") runs, and empty otherwise; the gateway keeps what the
-  last answer said for `building` of admission.
+  last answer said for `building` of admission. With a head pack (`SAPLEX_HEAD`) it holds `building` from its own
+  start and whenever the worker does not answer (a status of the proxy or an error): a worker that does not answer
+  has not built its head, since a cold start always ends with the head still to build.
 - **Kept awake.** The provider stops a server by its HTTP requests: an open WebSocket keeps none (seen on
   2026-12-07). While the gateway holds a conversation it sends the worker the request of `warm`, from a thread, at
   once and then every 30 s. A request that fails is a line of the log with the status or the class of the error,
