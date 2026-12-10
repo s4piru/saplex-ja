@@ -396,7 +396,8 @@ voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s behind,
 of a voice kept goes to the run's `backchannels.json` as that voice's own (decision 0129); with `--split dev` every
 one of the dev parts goes to `backchannels/e5-jchat-dev/` on the data volume (no stored set: it has no
 `index.json`). `ruler` measures how often the speaker encoder hears such a clip nearer the other speaker than a
-control word (counts only; `ruler.json` names a clip's part by its folder below the J-CHAT root, a dev part's too).
+control word (counts only; `ruler.json` names a clip's part by its folder below the J-CHAT root, a dev part's too;
+a stretch under 0.1 s, a word the aligner gave no length, is counted as too short, not heard).
 Of its `--clips`, runs of `fetch` for `--split train` alone, a clip that a build of M7-B4 holds outside `train` is
 left out (`matched`: label, text and seconds of speech, so a recording fetched again too); its speaker's other clips
 stay (the owner, 2026-12-10).

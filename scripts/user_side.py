@@ -1022,6 +1022,7 @@ FLOOR_SIZES = (2, 6)  # exchanges of a dialogue of `floor` (decision 0131; every
 RULER = 4.0  # s of a diarizer turn inside which a control word of the ruler lies, at the least
 CONTROL = (0.3, 1.2)  # s of a control word of the ruler
 REFERENCE = 10.0  # s of a voice's speech that the ruler hears as the voice, at the most
+SHORTEST = 0.1  # s of a stretch that the ruler hears at the least: the encoder's mel needs frames
 
 
 def piece(wave, said, first, last, rate):
@@ -1332,15 +1333,22 @@ def ruler_job(deadline: float, names: list) -> dict:
         arguments = ["-i", str(Path(jchat.ROOT, part, "audio.flac")), "-f", "f32le", "-ar", "24000"]  # part: its folder
         audio = np.frombuffer(augment.ffmpeg([*arguments, "-ac", "1"], None), "<f4")
 
-        def voice(spans, audio=audio):  # the stretches (samples at 16 kHz) one after the other, as one embedding
-            made = tts.embedding(base, np.concatenate([audio[a * 3 // 2 : b * 3 // 2] for a, b in spans])).ravel()
+        def wave(spans, audio=audio):  # the stretches (samples at 16 kHz) one after the other, at 24 kHz
+            return np.concatenate([audio[a * 3 // 2 : b * 3 // 2] for a, b in spans])
+
+        def voice(made):  # one embedding of a wave
+            made = tts.embedding(base, made).ravel()
             return made / np.linalg.norm(made)
 
         for one in (one for one in entries if one["part"] == part):
             volume.check_deadline(deadline)
             for kind in ("clip", "control"):
                 if kind in one and all(one[kind]):
-                    clip, own, other = (voice(spans) for spans in one[kind])
+                    waves = [wave(spans) for spans in one[kind]]
+                    if min(map(len, waves)) < SHORTEST * 24000:  # a word the aligner gave no length: not heard
+                        counts[kind + "s too short"] += 1
+                        continue
+                    clip, own, other = map(voice, waves)
                     counts[kind + "s"] += 1
                     counts[kind + "s closer to the other"] += float(clip @ other) > float(clip @ own)
         del audio
