@@ -28,7 +28,7 @@ stage4b = [-78.0, -63.0]
 overlap_s = [0.3, 0.8]  # from the start of the user's speech to the cut (M7-A4; M4-01 had 0.8 to 1.3)
 prob = 0.35  # of the answers with an utterance behind them, drawn where the text planned none, on those that fit (M7-C8; 0: none)
 start = [0.35, 0.70]  # of the answer's tokens sounded when the user starts (the judge of `fits` reads 0.35)
-pair = 0.12  # of the dialogues whose voice has an opening: a minimal pair (M7-C8)
+pair = 0.15  # of the dialogues whose voice has an opening: a minimal pair (M7-C8; about 15% of stage 4a's records)
 stop = 0.15  # of the drawn barge-ins: a stop phrase of the user's bank opens it (M7-C8)
 
 [backchannel]  # stage 4b: the agent's in a monologue of the user, the user's over an answer

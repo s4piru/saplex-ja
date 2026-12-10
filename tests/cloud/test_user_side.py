@@ -327,6 +327,7 @@ def test_a_real_voice_says_backchannels_of_its_own_recordings_only_and_in_a_comp
     meta = found[0]["meta"]
     assert (meta.id, meta.stage, meta.seed, meta.user_voice) == ("d4a-000000", ["4a", "4b"], 10**7, "jc-0000000001")
     assert meta.gen["draw"] == "1"  # composed apart from the dialogue of 3b
+    assert meta.gen["overlap_s"] == ",".join(map(str, CFG["barge_in"]["overlap_s"]))  # a barge-in's overlap
     assert CFG["room_tone_dbfs"]["stage4a"][0] <= meta.noise_dbfs <= CFG["room_tone_dbfs"]["stage4a"][1]
     (item, clip), *others = given[0]["u"]
     assert given[0]["a"] == [] and item == "うん" and np.array_equal(clip, heard("clips/bc/000001.wav")) and not others

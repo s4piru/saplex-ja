@@ -497,8 +497,12 @@ def test_records_makes_a_failing_clip_again_and_gives_the_fourth_job_what_passed
     script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into="run1-wide")
     assert fourth.asked[1][0] == "run1" and fourth.asked[1][-3] == "run1-wide"
     folders.add("M1-08/run1-wide")  # never over a composition that is there, of any draw
-    with pytest.raises(SystemExit, match="M1-08/run1-wide holds a composition already"):
-        script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into="run1-wide", draw=2)
+    for into in ("run1-wide", "run1-wide/", "./run1-wide", "x/../run1-wide"):  # one folder in all its forms
+        with pytest.raises(SystemExit, match="M1-08/run1-wide holds a composition already"):
+            script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into=into, draw=2)
+    for into in ("../M7-C1/run1", "/run1", ".", "x/../.."):  # a folder outside the task's
+        with pytest.raises(SystemExit, match="name a folder below M1-08"):
+            script.records.info.raw_f(scripts=str(tmp_path), resume="run1,run2,run3", into=into, draw=2)
     with pytest.raises(SystemExit, match="M1-08/run1 holds a composition already"):  # a finished run of this task
         script.records.info.raw_f(scripts=str(tmp_path), stage="4a,4b", resume="run1,run2,run3", draw=1)
     folders.discard("M1-08/run1")
