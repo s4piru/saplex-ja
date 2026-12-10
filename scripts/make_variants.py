@@ -11,7 +11,8 @@ One CPU job. It prints the items of every variant set it wrote, and its seconds.
 
 `silence` writes the variant `silence` (the step of the training chain, M7-C8) of the sets of dev that the check of
 decision 0140 reads: the E1 set and the two E11 sets of the timing check of C1. `split` reads the rows of a run of the
-plan that read such a variant (`configs/eval/c8_silence.json` runs each set and its variant) and counts them for the silenced items and for the plain copies, apart.
+plan that read such a variant (`configs/eval/c8_silence.json` runs each set and its variant) and counts them for
+the silenced items and for the plain copies, apart.
 """
 
 import json
