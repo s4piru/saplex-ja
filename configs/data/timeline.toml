@@ -6,6 +6,8 @@ tail_s = 0.5  # silence behind the last one
 # Wider (M7-C1, arm 2; the owner, 2026-12-10): the length of a silence alone no longer tells a turn end from a pause.
 clear = [1, 4, 12]
 trailing = [3, 8, 18]
+late_share = 0.05  # of the turns: a late start in place of the draw above (the owner, 2026-12-10)
+late = [19, 38]  # frames of such a start: 1.5 to 3.0 s
 
 [user_gap_s]  # from the end of the agent's speech to the next user utterance
 usual = [0.3, 1.5]

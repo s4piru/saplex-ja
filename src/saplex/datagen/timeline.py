@@ -2,8 +2,9 @@
 
 `compose` lays the clips of the turns on a timeline at 24 kHz, the user's on one channel and the agent's on the
 other, and the stream of every agent turn (`saplex.datagen.streams.build_stream`) on the frames. A turn of the
-agent is moved as a whole: its SE goes `se_offset` frames behind the end of the user's speech, and its clip starts
-where its stream says. In the dialogue of stage 3 nobody speaks while the other one does. A turn of the agent with
+agent is moved as a whole: its SE goes `se_offset` frames behind the end of the user's speech (or, in a share
+`late_share` of the turns, `late` frames), and its clip starts where its stream says. In the dialogue of stage 3
+nobody speaks while the other one does. A turn of the agent with
 `heard` is a barge-in of stage 4a: the user's next utterance starts while the agent speaks, and the agent yields
 (`saplex.datagen.barge_in`). With a bank of backchannels (stage 4b) the agent says some in a monologue of the user,
 and the user some over an answer (`saplex.datagen.backchannel`).
@@ -133,7 +134,9 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
                 events.append({"type": "agent_backchannel", "se_f": placed[0][0], "ss_f": placed[-1][0], "item": item})
                 floor = placed[-1][0] + 2
             low, middle, high = cfg["se_offset"]["trailing" if turn.kind in TRAILING else "clear"]
-            se = max(floor, heard + round(rng.triangular(low, middle, high)))
+            late = rng.random() < cfg["se_offset"]["late_share"]  # a late start, in place of the usual draw
+            delay = rng.uniform(*cfg["se_offset"]["late"]) if late else rng.triangular(low, middle, high)
+            se = max(floor, heard + round(delay))
         else:
             label, fed, cls, stats = turn.stream
             placed = [(se + k, y, x) for k, (y, x) in enumerate(zip(label, fed, strict=True))]

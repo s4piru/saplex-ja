@@ -49,7 +49,8 @@ def test_nobody_speaks_while_the_other_does_and_the_stream_is_legal(seed):
     low, _, high = CFG["se_offset"]["trailing" if seed % 2 else "clear"]
     for user, agent in zip(timeline.events[::2], timeline.events[1::2], strict=True):
         assert (user["type"], agent["type"], agent["yielded"]) == ("user_turn", "agent_turn", False)
-        assert low <= agent["se_f"] - user["end_f"] <= high and agent["first_tok_f"] == agent["se_f"] + 2
+        delay, late = agent["se_f"] - user["end_f"], CFG["se_offset"]["late"]
+        assert (low <= delay <= high or late[0] <= delay <= late[1]) and agent["first_tok_f"] == agent["se_f"] + 2
         assert timeline.label[agent["se_f"]] == SPEC.se and timeline.label[agent["ss_f"]] == SPEC.ss
         assert agent["tokens"] == len(REPLY.token_ids) and agent["late"] == 0
     first = timeline.events[0]["start_f"] * SAMPLES / RATE
@@ -57,6 +58,21 @@ def test_nobody_speaks_while_the_other_does_and_the_stream_is_legal(seed):
     for agent, user in zip(speech[1::2], speech[2::2], strict=False):  # the next utterance: 0.3 to 4 s later
         assert 0.3 - SAMPLES / RATE <= (user[0] - agent[1]) / RATE <= 4.0
     assert CFG["room_tone_dbfs"]["stage3b"][0] <= timeline.noise_dbfs <= CFG["room_tone_dbfs"]["stage3b"][1]
+
+
+def test_a_share_of_the_replies_starts_late_and_the_user_waits_for_them_in_the_room():
+    rules, delays = CFG["se_offset"], {"question": [], "trailing": []}
+    for seed in range(600):
+        kind = "trailing" if seed % 2 else "question"
+        timeline = compose(dialogue(kind=kind), np.random.default_rng(seed), CFG, SPEC)
+        events = timeline.events
+        delays[kind] += [agent["se_f"] - user["end_f"] for user, agent in zip(events[::2], events[1::2], strict=True)]
+        for agent, user in zip(events[1::2], events[2::2], strict=False):  # the next turn waits for the reply
+            assert user["start_f"] > agent["ss_f"]
+    for kind, name in (("question", "clear"), ("trailing", "trailing")):
+        late = [delay for delay in delays[kind] if delay > rules[name][2]]
+        assert all(rules["late"][0] <= delay <= rules["late"][1] for delay in late)
+        assert abs(len(late) / len(delays[kind]) - rules["late_share"]) < 0.02  # 900 replies of each kind
 
 
 def test_compose_is_the_same_for_a_seed_and_puts_every_clip_where_its_events_say():
