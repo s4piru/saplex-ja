@@ -1,8 +1,7 @@
 # M7-C7 The worker's cold start
 
-Steps 1 to 4 and the window (2026-12-10), nothing of the demo deployed. `scripts/measure_start.py`: the closed worker
-twice on a new H200 (first read on the host / again; seconds since the process began, plus 6 to 8 s), head pack
-`M7-D3/20261210T010654Z`.
+Steps 1 to 4 and the window (2026-12-10). `scripts/measure_start.py`: the closed worker twice on a new H200 (first
+read on the host / again; seconds since the process began, plus 6 to 8 s), head pack `M7-D3/20261210T010654Z`.
 
 | Phase | Step 1 (before) | Steps 2 and 3 (`…094006Z`) |
 |---|---|---|
@@ -15,14 +14,13 @@ twice on a new H200 (first read on the host / again; seconds since the process b
 | **The head built** | = ready | **121.7 / 97.9** |
 | Peaks: device; host memory | 104.3 GiB; 119.7 GiB | 104.4 GiB; 24.9 GiB |
 
-- **Step 2**: the compiler's cache (`engines/compiled.py`, built by `scripts/precompile.py`; Dynamo's tracing, 14 /
-  30 s, is left); the mouth ready first, 151 turns of noise behind it while no conversation runs (longest 0.47 s).
-- **Step 3**: the thinker read straight to the device (`engines/weights.py`); the build gives back the ~30 GiB that
-  its fused experts leave in torch's allocator (`…091423Z`: 133.8 GiB without; a second start 113.1 GiB at peak).
+- **Step 2**: the compiler's cache (`engines/compiled.py`, by `scripts/precompile.py`; Dynamo's tracing, 14 / 30 s,
+  is left); the mouth ready first, 151 turns of noise behind it while no conversation runs (longest 0.47 s). **Step
+  3**: the thinker read straight to the device (`engines/weights.py`); the build gives back the ~30 GiB its fused
+  experts leave in torch's allocator (`…091423Z`: 133.8 GiB without; a second start 113.1 GiB at peak).
 - **Identical outputs within one container** (`…064721Z`, `…090033Z`, `…090425Z`, `…092304Z`); between containers
   they vary (`…084656Z` from frame 62), so a run keeps its host (`upstream.host`) beside its hashes.
-- **Admission's estimates** (`admission.py`): `START_S` keeps step 2's whole start on a new host (the mouth alone
-  ready at 93.1 s, with the head 120.5 s) and `HEAD_S` its window (34.5 s); `RESTORE_S` step 4's longer restore.
+- **Admission's estimates** (`admission.py`): `START_S` 93.1 / 120.5 s (step 2), `HEAD_S` 34.5, `RESTORE_S` 48.7 s.
 
 ## Step 4: a GPU memory snapshot
 
@@ -35,18 +33,14 @@ Calls of the app `saplex-snapshot-check` (`scripts/snapshot_check.py`, deployed 
 | 2: restored | AWS us-east | **48.7 s** | db39c029 |
 | 3: restored, then a cold start beside it | AWS us-east | **42.0 s**; the cold start 364.9 s | db39c029, both |
 
-- **Identical** in each container, across the snapshot, its restores and a cold start on a restore's host, and
-  equal to `…092304Z` (CHECK's three conversations). Step p99 after a snapshot or restore 52 to 59 ms, against 50 to
-  52 before it and beside it. Not measured: the worker itself (a server, not this class: `<ready>`, its input,
-  server and proxy after a restore); a snapshotting start with the cache; after a second deploy; a warm host against
-  a new one; the first head-on conversation after a restore (this snapshot came after CHECK, the worker's before).
-- **Adopted** (decision 0138; spec 07, `SAPLEX_SNAPSHOT`). A comment in `engines/paper_ja.py` changed the key: main's
-  944e88d5f6f98c63 has no cache until `precompile.py` runs (the release checklist of M7-C5).
+- **Identical** in each container, across the snapshot, its restores and a cold start on a restore's host, and equal
+  to `…092304Z`. Step p99 after a snapshot or restore 52 to 59 ms, against 50 to 52 before it and beside it.
+- **Adopted, off by default** (decision 0138): M7-C5 tries the worker with it. A comment in `engines/paper_ja.py`
+  changed the key: main's 944e88d5f6f98c63 has no cache until `precompile.py` runs.
 
 ## The window: the visitor chooses (the owner, 2026-12-10)
 
-Admission's countdowns (spec 07) release the slot 3 s after they run out. Held on a ready engine without a
-conversation; a worker restored from the snapshot has its head built, so it takes the first row:
+Held on a ready engine without a conversation (a countdown frees the slot 3 s after it ends); a restored worker: row 1.
 
 | Path | At most / typical | The visitor sees |
 |---|---|---|
@@ -61,8 +55,7 @@ conversation; a worker restored from the snapshot has its head built, so it take
 
 - **Books.** A wait without a conversation is billed as a session and is one of the visitor's 3 waits a day
   (`Limits.visitor_waits`). **Ticket** 100 s; a lease of 460 s reserves 206 cents. At worst the conversation is
-  about 1 s short of 60 s; the cut 2 s before the deadline binds only past 358 s to ready.
-- A second session after a cold start starts 2.4 s into the build. A tab gone without its DELETE, or a gateway
-  restart, holds the slot to the lease's deadline. The choice is fixed at the connection (the owner).
+  about 1 s short of 60 s. A second session after a cold start starts 2.4 s into the build. A tab gone without its
+  DELETE, or a gateway restart, holds the slot to the lease's deadline. The choice is fixed at the connection.
 
 **Cost** (`task` = M7-C7): step 1 $3.12, step 2 $4.16, step 3 $4.40, step 4 $2.95, the window none: $14.63.

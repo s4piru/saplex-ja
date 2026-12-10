@@ -177,7 +177,6 @@ def test_the_worker_is_one_container_on_the_host_of_its_engine_that_ends_180_s_a
     # No floor, no buffer and no grace period: nothing runs that the options above do not name. The region is the
     # one option that changes the price, and the ledger of the gateway is given that price.
     options = {"image", "env", "gpu", "cpu", "memory", "volumes", "max_containers", "scaledown_window"}
-    options |= {"enable_memory_snapshot", "experimental_options"} if engine == "paper_ja" else set()  # its snapshot
     assert set(worker) == options | {"startup_timeout", "port", "compute_region", "routing_region"}
     assert worker["env"]["HF_HOME"] == "/models/huggingface" and worker["env"]["HF_HUB_OFFLINE"] == "1"
     # The gateway is a small CPU host whatever the engine is, and one process: the relay holds one engine.
@@ -240,7 +239,7 @@ def test_a_deployment_without_settings_runs_the_fake_engine_and_is_closed(deploy
     closed = {
         "SAPLEX_APP": "saplex-demo",
         "SAPLEX_ENGINE": "fake",
-        "SAPLEX_SNAPSHOT": "1",  # which only the paper engine takes
+        "SAPLEX_SNAPSHOT": "0",  # no memory snapshot, which only the paper engine may have
         "SAPLEX_OPEN": "0",
         "SAPLEX_HOURS": "",
         "SAPLEX_ORIGINS": "",
@@ -256,7 +255,7 @@ def test_the_settings_of_the_command_that_deploys_travel_into_the_containers(dep
     env = {
         "SAPLEX_APP": "saplex-load",
         "SAPLEX_ENGINE": "llm_jp_moshi",
-        "SAPLEX_SNAPSHOT": "0",
+        "SAPLEX_SNAPSHOT": "1",
         "SAPLEX_OPEN": "1",
         "SAPLEX_HOURS": "19:00-23:00",
         "SAPLEX_ORIGINS": "https://demo.example",
@@ -358,9 +357,11 @@ class Thread:
 def test_the_worker_of_the_paper_engine_is_a_process_of_the_authors_python_that_the_container_waits_for(
     deploy, monkeypatch, capsys
 ):
-    cloud = deploy(SAPLEX_ENGINE="paper_ja", SAPLEX_SNAPSHOT="0")  # the switch off: the start of before, whole
+    cloud = deploy(SAPLEX_ENGINE="paper_ja")  # without the memory snapshot unless set: the start of before, whole
     assert "enable_memory_snapshot" not in cloud.modal.servers["Worker"]
-    assert cloud.modal.entered == {"Worker.start": False, "Worker.listen": False, "Gateway.start": False}
+    # One method starts the container: nothing depends on the order in which the provider calls two of them.
+    assert cloud.modal.entered == {"Worker.start": False, "Gateway.start": False}
+    assert not hasattr(cloud.Worker, "listen")
     started, asked, ended, left = [], [], [0, 3], []
 
     class Child:
@@ -386,9 +387,7 @@ def test_the_worker_of_the_paper_engine_is_a_process_of_the_authors_python_that_
     watchers = []
     monkeypatch.setattr(cloud.threading, "Thread", lambda target, daemon: watchers.append((target, daemon)) or Thread)
     monkeypatch.setattr(cloud.os, "_exit", left.append)
-    worker = cloud.Worker()
-    worker.start()
-    worker.listen()
+    cloud.Worker().start()
     # Beside the engine a thread waits for its end, and ends the container with it: the next request starts another.
     assert [daemon for _, daemon in watchers] == [True] and left == []
     watchers[0][0]()
@@ -422,8 +421,8 @@ def test_the_worker_of_the_paper_engine_starts_from_a_gpu_memory_snapshot_taken_
     deploy, monkeypatch, capsys
 ):
     for engine in ("fake", "llm_jp_moshi"):  # no other engine has one
-        assert "enable_memory_snapshot" not in deploy(SAPLEX_ENGINE=engine).modal.servers["Worker"]
-    cloud = deploy(SAPLEX_ENGINE="paper_ja")  # the switch on unless set
+        assert "enable_memory_snapshot" not in deploy(SAPLEX_ENGINE=engine, SAPLEX_SNAPSHOT="1").modal.servers["Worker"]
+    cloud = deploy(SAPLEX_ENGINE="paper_ja", SAPLEX_SNAPSHOT="1")
     options = cloud.modal.servers["Worker"]
     assert (options["enable_memory_snapshot"], options["experimental_options"]) == (True, {"enable_gpu_snapshot": True})
     assert options["env"]["SAPLEX_SNAPSHOT"] == "1"  # the container decorates its class as the deployment did

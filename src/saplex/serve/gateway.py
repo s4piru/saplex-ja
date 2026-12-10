@@ -164,7 +164,7 @@ def proxy_token(environ) -> dict:
 
 def snapped(environ) -> bool:
     """Whether the worker starts from its memory snapshot: that of the paper engine, with `SAPLEX_SNAPSHOT` "1"
-    (`saplex.serve.cloud_app`, decision 0138)."""
+    (`saplex.serve.cloud_app`, decision 0138); unset, it is off."""
     return environ.get("SAPLEX_ENGINE") == "paper_ja" and environ.get("SAPLEX_SNAPSHOT") == "1"
 
 

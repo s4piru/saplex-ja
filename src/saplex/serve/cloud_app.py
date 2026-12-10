@@ -6,9 +6,8 @@
     SAPLEX_WORKER_REGION=us modal deploy -m saplex.serve.cloud_app       the worker anywhere in the US, not beside
     SAPLEX_ENGINE=paper_ja SAPLEX_RECORD=1 modal deploy -m saplex.serve.cloud_app
                                                                          closed, and the worker keeps its conversations
-    SAPLEX_ENGINE=paper_ja SAPLEX_SNAPSHOT=0 modal deploy -m saplex.serve.cloud_app
-                                                                         the worker starts whole every time, without
-                                                                         its memory snapshot
+    SAPLEX_ENGINE=paper_ja SAPLEX_SNAPSHOT=1 modal deploy -m saplex.serve.cloud_app
+                                                                         the worker starts from its memory snapshot
     SAPLEX_APP=saplex-load modal deploy -m saplex.serve.cloud_app       an app of its own, beside that of the demo
 
 Deploying makes the gateway reachable from the internet: it is the owner's step. The workspace and the environment
@@ -59,9 +58,9 @@ ENGINES = {
 }
 ENGINE = os.environ.get("SAPLEX_ENGINE", "fake")
 KIND, REVISION, GPU, CORES, GIB, COLD_S = ENGINES[ENGINE]
-# The worker of the paper engine starts from a GPU memory snapshot of its container, taken with the engine open and
-# its head built (decision 0138); a value other than "1" starts it whole every time, as before. No other engine has one.
-SNAPSHOT = os.environ.get("SAPLEX_SNAPSHOT", "1")
+# "1": the worker of the paper engine starts from a GPU memory snapshot of its container, taken with the engine open
+# and its head built (decision 0138); off until a deployed worker has tried it (M7-C5). No other engine has one.
+SNAPSHOT = os.environ.get("SAPLEX_SNAPSHOT", "0")
 # What the worker reads: the pinned models for an engine on a GPU, and the files of the profile for the paper engine
 VOLUMES = ((volume.MOUNT, volume.NAME), (volume.RUNS_MOUNT, volume.RUNS))[: bool(GPU) + (ENGINE == "paper_ja")]
 # Region of the containers of a server -> what pinning them there multiplies every price by
@@ -206,6 +205,11 @@ def _paper(log=None, whole=False) -> subprocess.Popen:
     return child
 
 
+def _watch(child: subprocess.Popen) -> None:
+    """A container whose engine has ended serves nothing: it ends too, and the next request starts another."""
+    threading.Thread(target=lambda: os._exit(child.wait() or 1), daemon=True).start()
+
+
 def _listen(child: subprocess.Popen) -> None:
     """Tell the process of an engine that `_paper` started whole to listen, and return once it does: after the
     memory snapshot, in the container that took it and in every one restored from it. Nothing that the process
@@ -263,23 +267,24 @@ def _gateway():
     **({"enable_memory_snapshot": True, "experimental_options": {"enable_gpu_snapshot": True}} if SNAPPED else {}),
 )
 class Worker:
-    # With SNAPPED `start` runs before the snapshot and `listen` after it; without, one after the other.
+    # Without SNAPPED `start` alone starts the container. With it `start` runs before the snapshot and `listen` after
+    # it, in that container and in every one restored from it.
     @modal.enter(snap=SNAPPED)
     def start(self) -> None:
-        if ENGINE == "paper_ja":
-            self.child = _paper(whole=SNAPPED)
-        else:
+        if ENGINE != "paper_ja":
             # Limit: the gateway passes on what a client sent, and no message of a client is longer than 1024 bytes.
             _serve(_worker, lifespan="off", ws_max_size=MAX_CONTROL_BYTES)
+        elif SNAPPED:
+            self.child = _paper(whole=True)
+        else:
+            _watch(_paper())
 
-    @modal.enter()
-    def listen(self) -> None:
-        if ENGINE != "paper_ja":
-            return
-        if SNAPPED:
+    if SNAPPED:
+
+        @modal.enter()
+        def listen(self) -> None:
             _listen(self.child)
-        # A container whose engine has ended serves nothing: it ends too, and the next request starts another.
-        threading.Thread(target=lambda: os._exit(self.child.wait() or 1), daemon=True).start()
+            _watch(self.child)
 
 
 # The only public address. It writes no access log: the path of a poll is the lease ID of a visitor.
