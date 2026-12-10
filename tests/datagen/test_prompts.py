@@ -60,7 +60,9 @@ def test_an_utterance_asked_for_a_pause_is_told_where_it_stops_to_find_words():
     assert asked["content"] == plain["content"].replace(
         prompts.KINDS["statement"][1], prompts.KINDS["statement"][1] + prompts.PAUSE
     )
-    assert "「…」を一つ" in prompts.PAUSE and "「えーと」" in prompts.PAUSE
+    assert "「…」を一つ" in prompts.PAUSE and "「えーと…」" in prompts.PAUSE
+    # Every example has its "…" behind a word: one in front of a form is copied as a fragment (the pilot of M7-C8).
+    assert prompts.PAUSE.count("「…") == prompts.PAUSE.count("「…」") == 1
 
 
 def test_simulator_is_asked_for_the_first_utterance_and_then_shown_the_dialogue():
@@ -68,6 +70,7 @@ def test_simulator_is_asked_for_the_first_utterance_and_then_shown_the_dialogue(
     system, ask = prompts.simulator(persona, topic, style, "question", [])
     assert (system["role"], ask["role"]) == ("system", "user")
     assert f"あなたの役は、{persona}\n今日の話題は、{topic}です。\n{style}\n" in system["content"]
+    assert "あなたはサプではなく" in system["content"]  # the thinker as the user wrote サプ's lines in the pilot
     assert ask["content"] == (
         f"会話はまだ始まっていません。あなたから話しかけます。\n{prompts.KINDS['question'][1]}\n最初の発話を書いてください。"
     )
