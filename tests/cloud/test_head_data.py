@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import tomllib
-from test_records import CFG, SPEC, TOKENS, read, run, stream
+from test_records import CFG, NARROW, SPEC, TOKENS, read, run, stream
 
 from saplex.cloud import head_data, records
 from saplex.datagen import shards, timeline
@@ -67,9 +67,19 @@ def silence(frames):
     return np.zeros((frames, SAMPLES), np.float32)
 
 
+def drawn(offset, kind):
+    """Whether `timeline.se_offset` may draw `offset` behind a user's turn of the kind `kind` with the table: from
+    its row of the kind, or as a late start."""
+    low, _, high = TIMING["se_offset"]["trailing" if kind in timeline.TRAILING else "clear"]
+    late = TIMING["se_offset"]["late"]
+    return low <= offset <= high or late[0] <= offset <= late[1]
+
+
 @pytest.fixture
 def source(tmp_path, monkeypatch):
-    """A shard with a dialogue of two exchanges, whose audio is its samples as they are."""
+    """A shard with a dialogue of two exchanges, whose audio is its samples as they are, composed as on main with
+    its delay table (NARROW): the draws of the wide one give its room -47 dBFS, with frames that are loud to the
+    rule beside the user's speech. The head data draws its own SE (`parts`) from TIMING."""
 
     def unpacked(file, dtype, always_2d):
         return np.frombuffer(file.read(), np.float32).reshape(-1, 2), 24000
@@ -77,7 +87,8 @@ def source(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(read=unpacked))
     _, _, dialogues, found, words, spans = run(tmp_path, 1)
     pack = lambda user, agent: np.stack([user, agent], 1).astype(np.float32).tobytes()  # noqa: E731
-    made, test, *_ = records.build(dialogues, "a000", found, words, spans, read, CFG, SPEC, stream, pack, {}, TOKENS)
+    cfg = CFG | NARROW
+    made, test, *_ = records.build(dialogues, "a000", found, words, spans, read, cfg, SPEC, stream, pack, {}, TOKENS)
     (tmp_path / "shards").mkdir()
     shards.write_shard(made, tmp_path / "shards" / "000000.tar", test)
     return next(shards.read_shard(tmp_path / "shards" / "000000.tar")), found, words, spans
@@ -131,7 +142,8 @@ def test_a_folder_of_fresh_questions_gives_its_plain_utterances_as_one_turn_each
     assert head_data.parts(silent, TIMING) == ([], None)  # nobody speaks in it
     (one,), quiet = head_data.parts(spoken, TIMING)
     loud = np.abs(one["user"]).max(1) > 1 / 128  # its speech (the resampling rings into a frame beside it)
-    assert one["kind"] == "statement" and 0 <= one["offset"] <= 6 and loud[0] and loud[-1] and 6 <= len(loud) <= 8
+    assert one["kind"] == "statement" and drawn(one["offset"], "statement") and loud[0] and loud[-1]
+    assert 6 <= len(loud) <= 8
     assert not quiet(9).any() and quiet(9).shape == (9, SAMPLES)
 
 
@@ -183,7 +195,7 @@ def test_a_run_of_users_gives_a_statement_and_its_question_in_one_voice_and_one_
     turns, quiet = head_data.parts(one, TIMING)
     # 0.3 s of silence before the speech (fresh.PAD): 1.0 s of speech touches 14 frames, 0.4 s six
     assert [(part["kind"], len(part["user"])) for part in turns] == [("statement", 14), ("question", 6)]
-    assert all(2 <= part["offset"] <= 6 for part in turns) and not quiet(3).any()
+    assert all(drawn(part["offset"], part["kind"]) for part in turns) and not quiet(3).any()
 
 
 def test_a_question_is_answered_by_its_detail_or_a_number_by_its_bare_numeral():
@@ -264,7 +276,8 @@ def test_the_head_data_draws_the_mouths_se_as_the_composed_dialogues_do(source, 
     for k, part in enumerate(exchanges):
         rng = np.random.default_rng(zlib.crc32(f"{source[0]['meta'].id}:{k}".encode()))
         assert part["offset"] == timeline.se_offset(part["kind"], rng, TIMING)
-    later = TIMING | {"se_offset": TIMING["se_offset"] | {"clear": [9, 9, 10], "trailing": [14, 15, 16]}}
+    shifted = {"clear": [9, 9, 10], "trailing": [14, 15, 16], "late_share": 0.0}  # no late start: checked below
+    later = TIMING | {"se_offset": TIMING["se_offset"] | shifted}
     again, _ = head_data.parts(source[0], later)
     assert all(9 <= part["offset"] <= 10 for part in again)  # a turn `short` and one `statement`: both clear
     assert [part["user"].tobytes() for part in again] == [part["user"].tobytes() for part in exchanges]
@@ -321,7 +334,7 @@ def test_parts_cuts_the_users_turns_of_a_record_at_its_frames(source):
         assert (
             loud[0] and loud[-1] and len(loud) in (14, 16) and loud.all()
         )  # the second of speech of the stand-in, not the room behind
-        assert asked["start_f"] <= part["last"] and 0 <= part["offset"] <= 6  # not the SE of the source: drawn
+        assert asked["start_f"] <= part["last"] and drawn(part["offset"], part["kind"])  # not the SE of the source
         assert [part["rows"][0][1], part["rows"][-1][1]] == [SPEC.se, SPEC.ss] and part["rows"][0][0] == 0
         assert np.abs(part["pcm"][-1]) > 0 and len(part["pcm"]) > 24000
     assert quiet(30).shape == (30, SAMPLES) and 0 < np.abs(quiet(30)).max() <= 1 / 128  # the room, never loud
@@ -484,9 +497,12 @@ def test_build_makes_a_head_record_of_a_plan(tmp_path, source):
     kinds = [event.get("head", event["type"]) for event in meta.events]
     assert kinds == ["user_turn", "self", "user_turn", "read", "script"]
     last, told = meta.events[2]["end_f"], meta.events[4]
+    # SCRIPT is fed in the frame in which the turn has ended (END quiet frames) and the head knows of DELEGATE
+    # (sampled two frames behind the SE, known a frame later), and read before the next one.
+    due = max(last + script.END, meta.events[3]["se_f"] + 3) + 1
     (start, first), (fed, token), (end, mark) = one["script"].tolist()  # the first token may be late (`head.SLOW`)
-    assert (start, first, token, mark) == (last + 9, script.SCRIPT, 3, script.CONFIRMED) and start < fed < end
-    assert (told["start_f"], told["tokens"], told["confirmed"]) == (last + 9, 1, True)
+    assert (start, first, token, mark) == (due, script.SCRIPT, 3, script.CONFIRMED) and start < fed < end
+    assert (told["start_f"], told["tokens"], told["confirmed"]) == (due, 1, True)
     said = one["label"].index(3)  # the reading, behind its script
     assert said >= fed and one["label"].count(script.DELEGATE) == 1 and one["label"].count(3) == 1
     asks = one["label"].index(script.DELEGATE)  # a filler and the comma that closes it, then a pause
@@ -568,6 +584,13 @@ def test_build_lets_the_mouth_answer_by_itself_where_the_labels_say_so(tmp_path,
     assert counts == {"kept": 1, "turn self": 2} and one["script"].shape == (0, 2)
     assert one["label"].count(3) == 1 and script.DELEGATE not in one["label"]
     assert not replay(one["label"], one["fed"], SPEC)
+
+
+def test_build_leaves_out_a_plan_whose_turns_of_the_rule_it_hears_otherwise(tmp_path, source):
+    planned = plans(tmp_path, source[0], ["self", "read"])
+    planned[0] |= {"scripts": [[1, 2], [1, 2], [3]], "turns": [2, 1]}  # `write` heard the first clip as two turns
+    made, counts = built(tmp_path, source, [], planned=planned)
+    assert made == [] and counts == {"turns differ": 1}  # else the mouth reads [3] behind the script [1, 2]
 
 
 def test_build_ends_a_record_before_a_reading_without_a_clip(tmp_path, source):

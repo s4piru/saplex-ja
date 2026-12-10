@@ -139,8 +139,11 @@ frames gives none, and none that `configs/data/left_out.json` names is read (`us
    counter, 七時 for 七人), however short.
 2. `speak` (L4): the agent's voice says the readings and four holding answers; the clips pass the gates of every
    reply and are timed by the aligner.
-3. `build` (L4): `head.compose` lays out each record and `with_scripts` checks it. The mouth's SE in a turn that
-   is not `early` stands `se_offset` frames behind the user's last loud frame (1 at least), drawn as the composed
+3. `build` (L4): `head.compose` lays out each record and `with_scripts` checks it. `build` makes the waves of the
+   pools `fact` and `recall` again (another image and host than `write`), which may differ slightly, so a frame at
+   the loudness threshold can change the user's turns: a plan whose user's turns of the rule, in the exchanges it
+   keeps, are not those that `write` counted is left out (`turns differ`). The mouth's SE in a turn that is not
+   `early` stands `se_offset` frames behind the user's last loud frame (1 at least), drawn as the composed
    dialogues draw theirs (`timeline.se_offset`, the table of `configs/data/timeline.toml`) from a seed of the
    record and the exchange, for every pool: the SE of a source is not kept. Where the mouth delegates changes no
    script (the head starts LIKELY quiet frames behind the turn), so a new timeline needs the build alone,
@@ -327,7 +330,7 @@ that is dropped after the filter (for its reading) does not count against the tw
 | Element | Rule |
 |---|---|
 | Lead-in | 0.5 to 2 s of silence at the start |
-| Response delay | `se_offset` drawn per ending type: clear median 2 (0..6), trailing median 6 (3..12) frames. Starting values, tuned in M3; in the replays of M0-10 the released English model waits 8 to 11 frames, median 10, while the agent of the authors' own recordings of the same conversations is about 7 frames earlier (M0-11, decision 0023). In a share `late_share` of the turns (0; M7-C1 tries 0.05) SE comes `late` frames behind instead, 19 to 38 (1.5 to 3 s) |
+| Response delay | `se_offset` drawn per ending type: clear median 4 (1..12), trailing median 8 (3..18) frames (wider since M7-C1, decision 0139; before: 2 (0..6) and 6 (3..12)); in the replays of M0-10 the released English model waits 8 to 11 frames, median 10, while the agent of the authors' own recordings of the same conversations is about 7 frames earlier (M0-11, decision 0023). In a share `late_share` of the turns (0.05 since M7-C1) SE comes `late` frames behind instead, 19 to 38 (1.5 to 3 s) |
 | Next user turn | 0.3 to 1.5 s after the agent's audio ends; 5% long gaps of 2 to 4 s |
 | Thinking pause | 0.6 to 2.5 s inside a user utterance after a filler or a non-final form, in 20% of the user turns with such a place, and in every turn whose writer put a "…" behind one, there (M7-C8); synthesize the whole utterance once, then lengthen the silence there with the clip's own room (as built since M7-C1, below) |
 | Barge-in (4a) | 0.35 per answer realized (`barge_in.prob` 0.42 drawn, pilot `M7-C8/20261206T172853Z-4a-pilot2`: 0.352); user starts at 35 to 70% of the answer; cut after 0.3 to 0.8 s of overlap (the table since M7-C8, as in the records of M7-A4; M4-01's had 0.8 to 1.3 s, `--overlap 0.8,1.3`); planned in the text (M4-01) or drawn in the composer (M7-C8, below) |

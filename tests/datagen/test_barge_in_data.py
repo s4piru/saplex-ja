@@ -3,7 +3,7 @@ import dataclasses
 import numpy as np
 import pytest
 from test_streams import REPLY, SPEC, TIMING
-from test_timeline import CFG, STREAM, clip, dialogue
+from test_timeline import CFG, NARROW, STREAM, clip, dialogue
 
 from saplex.datagen.barge_in import FADE, LEFT, cut, place
 from saplex.datagen.encode import RATE, SAMPLES
@@ -54,7 +54,9 @@ def test_compose_lets_the_user_speak_over_a_turn_and_the_agent_yield(seed):
     turns[5] = dataclasses.replace(turns[5], heard=1)  # the last turn: nobody speaks over it
     if seed % 2:
         turns[2] = dataclasses.replace(turns[2], kind="stop_phrase", pcm=clip(0.6, 0.25), speech=(0.1, 0.5))
-    line = compose(turns, np.random.default_rng(seed), CFG, SPEC, "stage4a")
+    # The draws of these seeds with the delay table of main (NARROW): the wide one draws the overlap from another
+    # state, and a short one may feed a token more (0.308 s with seed 0: `test_a_shorter_overlap_...` below).
+    line = compose(turns, np.random.default_rng(seed), CFG | NARROW, SPEC, "stage4a")
     assert not replay(line.label, line.fed, SPEC) and line.heard == {"1": [2, 2]}
     kinds = ["user_turn", "agent_turn", "barge_in", "user_turn", "agent_turn", "user_turn", "agent_turn"]
     assert [event["type"] for event in line.events] == kinds

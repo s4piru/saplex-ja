@@ -15,7 +15,9 @@ from saplex.stream import replay
 
 CFG = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "timeline.toml").read_text(encoding="utf-8"))
 STREAM = build_stream(REPLY, TIMING, SPEC, {})
-OFF = {"agent_gap_f": 0, "barge_in": {"overlap_s": [0.8, 1.3]}}  # the settings of M7-C8 off, the overlap of main
+# The delay table of main before M7-C1 widened it (decision 0139), without a late start: no draw for one.
+NARROW = {"se_offset": {"clear": [0, 2, 6], "trailing": [3, 6, 12], "late_share": 0.0, "late": [19, 38]}}
+OFF = {"agent_gap_f": 0, "barge_in": {"overlap_s": [0.8, 1.3]}} | NARROW  # M7-C8 and M7-C1 off, the overlap of main
 MAIN = [
     "dbb19e5eb37a05ba",
     "95467f8d66099c6f",
@@ -66,8 +68,8 @@ def dialogue(exchanges=3, kind="question", cut=None):
 
 
 def as_before(cut):
-    """Compositions that M7-C8 leaves as they were with each of its settings off (`OFF`), and those of the
-    settings it does not touch drawn often: thinking pauses in the silence `cut`, a barge-in that the text
+    """Compositions that M7-C8 and M7-C1 leave as they were with each of their settings off (`OFF`), and those
+    of the settings they do not touch drawn often: thinking pauses in the silence `cut`, a barge-in that the text
     planned, a monologue with the agent's backchannels, the user's over answers. The digest of every one (its
     frames, events and streams) and the sums of its two channels."""
     off = CFG | OFF | {"thinking_pause": {"prob": 0.5, "dur_s": [0.6, 2.5]}}
@@ -112,7 +114,8 @@ def test_nobody_speaks_while_the_other_does_and_the_stream_is_legal(seed):
     low, _, high = CFG["se_offset"]["trailing" if seed % 2 else "clear"]
     for user, agent in zip(timeline.events[::2], timeline.events[1::2], strict=True):
         assert (user["type"], agent["type"], agent["yielded"]) == ("user_turn", "agent_turn", False)
-        assert low <= agent["se_f"] - user["end_f"] <= high and agent["first_tok_f"] == agent["se_f"] + 2
+        delay, late = agent["se_f"] - user["end_f"], CFG["se_offset"]["late"]
+        assert (low <= delay <= high or late[0] <= delay <= late[1]) and agent["first_tok_f"] == agent["se_f"] + 2
         assert timeline.label[agent["se_f"]] == SPEC.se and timeline.label[agent["ss_f"]] == SPEC.ss
         assert agent["tokens"] == len(REPLY.token_ids) and agent["late"] == 0
     first = timeline.events[0]["start_f"] * SAMPLES / RATE
@@ -136,6 +139,8 @@ def test_a_share_of_the_replies_starts_late_and_the_user_waits_for_them_in_the_r
         late = [delay for delay in delays[kind] if delay > rules[name][2]]
         assert all(rules["late"][0] <= delay <= rules["late"][1] for delay in late)
         assert abs(len(late) / len(delays[kind]) - rules["late_share"]) < 0.02  # 900 replies of each kind
+    # The table as shipped: SE waits longer behind a trailing turn, and a few of the turns start late (decision 0139).
+    assert np.median(delays["trailing"]) > np.median(delays["question"]) and CFG["se_offset"]["late_share"] <= 0.1
 
 
 def test_a_recorded_pause_is_held_as_it_is_inside_the_turn_and_draws_no_number():
