@@ -95,8 +95,8 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-B8 | The student once more, with read speech | M7-B11, M7-B7 | done | #219, PR #233 (code on branch `exp/M7-B8-student-read-speech`, PR #232 closed): neither file is lower on cv-dev (+1.74, +3.11); the base student stays (decision 0105) |
 | M7-B3 | Gate 2: how much J-CHAT | M7-B2, M7-B5 | done | #163: closed without a run, decision 0099 is gate 2 |
 | M7-B4 | Stage 1b on the new ear, guarded against memorization | M7-B11, M7-B9, M7-A3, M7-A2, M7-B5 | done | #164, PR #234: the new 1b of the streaming ear is `M7-B4/20261209T222420Z/model-001000.pt` (decision 0106): dev fact test v2 142 of 171, the Mimi 1b 22; hearing not worse than 1a |
-| M7-C1 | Short runs of stages 3b-4b | M7-A4, M7-A3, M7-B4, M7-B10 | doing | #165, PR #239: both arms measured: the facts hold through 4b in the student arm (28 of 51 on real speech, Mimi 3), but it takes the turn in the pause of 70 of 100 (Mimi 41); the owner on 2026-12-10: no fallback, the nudge off and one arm with pause turns, then C2 ($130) |
-| M7-C2 | The run: stages 2 to 4b | M7-C1 | todo | |
+| M7-C1 | Short runs of stages 3b-4b | M7-A4, M7-A3, M7-B4, M7-B10 | doing | #165, PRs #239, #256, #258: both arms measured; the student keeps the facts but cuts into pauses with the nudge and seldom takes the floor without it; the owner on 2026-12-10: no fallback; step 1 (the nudge off), a real-voice E1 set, step 2 (pause turns) only if needed ($130) |
+| M7-C2 | The run: stages 2 to 4b | M7-C1 | doing | #166: stages 2 and 3a at full updates from the student's 1b with the C1 settings (the owner, 2026-12-10); 3b to 4b wait for C1's decision |
 | M7-C3 | Control: the new ear with the data of M4-03 | M7-B4, M7-B9 | todo | |
 | M7-C4 | Evaluation of the stage-C mouth, and the nudge | M7-C2, M7-C3 | todo | #168: decides, without the owner, whether stage D builds on this mouth |
 | M7-C6 | Gate 3: release 1 | M7-C4 | skipped | #170: dropped by the owner on 2026-12-09 (one release, after stage D; the gate is M7-D5) |
@@ -104,7 +104,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-D2 | Head data | M7-A3, M7-A7 | doing | #172, PR #248 (decisions 0110, 0114, 0115): the full sets exist (1,350 records, 83% of turns delegated; 806 fact turns); a rebuild is owed after the review's builder fixes and the head's history fix (#171) |
 | M7-D3 | The head LoRA | M7-D1, M7-D2, M7-C2, M7-C4 | doing | #173, PRs #245, #249: the pipeline and the pilot on a provisional mouth (200 updates: the mouth delegates, does not yet read the script; never released); the final run waits for C2's 4b and C4 |
 | M7-D4 | The page's switch | M7-D1 | done | #174, PRs #241, #243, #247, #251 (decisions 0112, 0122): the switch end to end; levels 2 and 3 with the head on and off ran on a temporary server with the provisional head pack; the page's texts as the owner set them |
-| M7-C7 | The worker's cold start | M7-D4 | doing | #253: set by the owner on 2026-12-10; phases, the head behind the mouth, loading, GPU memory snapshot; outputs must stay identical; $50 |
+| M7-C7 | The worker's cold start | M7-D4 | doing | #253: the phases measured; the compiler's cache built offline halves the start (mouth 153-171 s to about 100 s, with the head 294-318 s to about 147 s, identical tokens); the mouth ready first with the owner's page line for the window; then loading and the GPU memory snapshot; $50 |
 | M7-C5 | Release preparation | M7-D3, M7-D4, M7-C7 | doing | #169, PRs #240, #244: one region (`us-west`, the owner's), `STALE_S` 1.5 s, sessions of 60 s, 20 s of silence (decisions 0113, 0120); the load test once, on the final engine |
 | M7-D5 | The release gate | M7-D3, M7-D4, M7-C5 | todo | #175: the one release gate, the head behind its switch |
 | M7-E1 | Final comparison | M7-C4 | todo | |

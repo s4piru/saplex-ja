@@ -346,6 +346,15 @@ persona.
   serving if step 1 holds). If nothing passes: side by side, and the owner decides. Note only: "two ears" (the
   student's embedding plus Mimi code embeddings) is the next option if the owner's hands-on check after C4 still
   finds the agent cutting into pauses.
+- **C2 starts; step 2 only if needed** (the owner, 2026-12-10, after step 1's first numbers: without the nudge the
+  student's E1 falls to 26 of 100 but it answers 97 of 200 turns of E11 dev voices, 194 with the nudge). C2's
+  stages 2 and 3a start now, at full updates, from the student's 1b with the C1 settings; C2 goes on from its 3a
+  once step 1 (and step 2, if it runs) is decided. Step 1 is adopted if nothing is worse. Before step 2's
+  training, the small real-voice E1 set (40-60 items, held-out speakers, natural pauses) is built and the
+  student's 4b is measured on it without the nudge, with Mimi's for comparison: if the real-voice E1 is not
+  clearly worse than Mimi's, step 2's training is skipped and C2's 3b-4b go on with the C1 recipe; if it is
+  clearly worse, step 2 runs with the pause turns (real voices first), keeping the 1b updates and the KL in 3b
+  (the facts hold, so they are not changed; this replaces "3b without the 1b updates and the KL" above).
 - **Money**: ceiling $130 (the owner, 2026-12-10; was $100, $120 on fallback): Mimi arm $25 with its evaluation, the student's 2 + 3a $7, two mixes
   about $31 each. Dropped in this order when the bill runs ahead: a Stage II arm, a third mix, Basis with and
   without, E3/E2/E5 of the second mix.
@@ -435,6 +444,12 @@ release gate. C2 keeps priority on GPUs; at most 10 GPU containers run in all.
   4. Modal's GPU memory snapshot (alpha) in a temporary deployed app of the runs workspace: free what is rebuilt
      cheaply before the snapshot, re-allocate after restore, check the CUDA graphs, the step time (p99) and that a
      restored worker's outputs equal a cold one's; restore time on a warm host, on a new host, after a deploy.
+  The window while the head is still being built (the owner, 2026-12-10): the page cannot turn the head on; the
+  switch is disabled and shown off with one line under it, じっくり答えるモードは準備中のため、この会話では使えません;
+  the page learns from the server whether the head is ready (in the answer that admits the visitor, refreshed
+  while the visitor waits) and enables the switch again if the head becomes ready before the session starts; a
+  session that still asks for the head before it is ready runs with the head off and the page is told (the same
+  line), never failed; tests for each case; the report states how long the window lasts on a new and a warm host.
   A step whose outputs are not identical to the current start is not adopted. No retraining. The training path
   (C1, C2, C4, the final D3) keeps priority on GPUs.
 
