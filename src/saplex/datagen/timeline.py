@@ -70,6 +70,14 @@ def room_tone(samples, rng, low, high) -> tuple[np.ndarray, float]:
     return (tone * 10.0 ** (level / 20.0)).astype(np.float32), float(level)
 
 
+def se_offset(kind, rng, cfg) -> int:
+    """The frames from the end of a user's utterance of the kind `kind` to the SE of the answer: drawn with the
+    numpy Generator `rng` from `se_offset` of the table `cfg` (`configs/data/timeline.toml`), its row `trailing`
+    behind an utterance whose end is not clear (TRAILING), else `clear`. The head data draws its SE by this too."""
+    low, middle, high = cfg["se_offset"]["trailing" if kind in TRAILING else "clear"]
+    return round(rng.triangular(low, middle, high))
+
+
 def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
     """The timeline of `dialogue`, turns of the user and of the agent in turn, the user first.
 
@@ -116,8 +124,7 @@ def compose(dialogue, rng, cfg, spec, tone="stage3b", bank=None) -> Timeline:
                 clips["agent"].append((clip, back))
                 events.append({"type": "agent_backchannel", "se_f": placed[0][0], "ss_f": placed[-1][0], "item": item})
                 floor = placed[-1][0] + 2
-            low, middle, high = cfg["se_offset"]["trailing" if turn.kind in TRAILING else "clear"]
-            se = max(floor, heard + round(rng.triangular(low, middle, high)))
+            se = max(floor, heard + se_offset(turn.kind, rng, cfg))
         else:
             label, fed, cls, stats = turn.stream
             placed = [(se + k, y, x) for k, (y, x) in enumerate(zip(label, fed, strict=True))]

@@ -28,7 +28,7 @@ from saplex.datagen.filters import ReplySpec, accept_reply
 from saplex.datagen.quality import check_record
 from saplex.datagen.schema import DialogueMeta, Utterance
 from saplex.datagen.streams import CONFIDENCE, Rejection, build_stream
-from saplex.datagen.timeline import SAMPLES
+from saplex.datagen.timeline import SAMPLES, se_offset
 from saplex.datagen.voices import spoken
 from saplex.eval import factsets
 from saplex.serve.engines import script
@@ -158,11 +158,13 @@ def unpack(audio) -> tuple[np.ndarray, np.ndarray]:
     return both[:, 0], both[:, 1]
 
 
-def parts(record):
+def parts(record, timing):
     """The exchanges of a source record from its first one on, as `saplex.datagen.head.compose` takes them (no
     `tail` yet), up to the first one that is no user's turn with an answer that nobody speaks over; and
     `quiet(count)`, frames of its user's channel that are quiet to the runtime's rule (`head.loud`), as often as
-    they are needed.
+    they are needed. The `offset` of each, the frames from its last loud frame to the mouth's SE, is drawn as the
+    composed dialogues draw theirs (`saplex.datagen.timeline.se_offset` with the table `timing`,
+    `configs/data/timeline.toml`), from a seed of the record and the exchange: the SE of the source is not kept.
 
     A turn of the user is the frames from its first loud one to the last one of its speech: behind the end that
     its event has, as long as a loud frame follows within `script.LIKELY` frames. A record whose room is loud to
@@ -170,16 +172,19 @@ def parts(record):
     quiet with their neighbours.
 
     An utterance of the pools `fact` and `recall` (`waves` of `stored`) is one turn that nobody answers in its
-    source: the mouth takes the floor 2 to 6 frames behind it, and the quiet frames are silence, as the utterance
-    has it around its speech."""
+    source, and the quiet frames are silence, as the utterance has it around its speech."""
+
+    def offset(k, kind):
+        return se_offset(kind, np.random.default_rng(zlib.crc32(f"{record['meta'].id}:{k}".encode())), timing)
+
     if "waves" in record:
         made = []
         for k, (wave, kind) in enumerate(zip(record["waves"], record["kinds"], strict=True)):
             said = np.flatnonzero(head.loud(wave))
             if not len(said):
                 return [], None
-            offset = 2 + zlib.crc32(f"{record['meta'].id}:{k}".encode()) % 5
-            made.append({"user": wave.reshape(-1, SAMPLES)[said[0] : said[-1] + 1], "kind": kind, "offset": offset})
+            made.append({"user": wave.reshape(-1, SAMPLES)[said[0] : said[-1] + 1], "kind": kind})
+            made[-1]["offset"] = offset(k, kind)
         return made, lambda count: np.zeros((count, SAMPLES), np.float32)
     meta, frames = record["meta"], record["meta"].frames
     user, agent = (channel[: frames * SAMPLES] for channel in unpack(record["audio"]))
@@ -206,7 +211,7 @@ def parts(record):
         last = max(frame for frame in range(first, last + 1) if said[frame])
         rows = [(frame - se, label[frame], fed[frame]) for frame in range(se, answer["ss_f"] + 1)]
         made.append({"user": user.reshape(-1, SAMPLES)[first : last + 1], "kind": asked["kind"], "last": last})
-        made[-1] |= {"offset": se - last, "rows": rows, "pcm": pcm[: sounds[-1] + 1]}
+        made[-1] |= {"offset": offset(len(made) - 1, asked["kind"]), "rows": rows, "pcm": pcm[: sounds[-1] + 1]}
     return made, lambda count: pool[np.arange(count) % len(pool)].copy()
 
 
@@ -394,7 +399,7 @@ def readings(written, tok, tokens, ask) -> tuple[list, Counter]:
     return rows, why
 
 
-def write(out, commit, deadline, lock, persona, names, count, seed) -> dict:
+def write(out, commit, deadline, lock, persona, names, count, seed, timing) -> dict:
     """The job `write`: `plan.json` (for every head record its source, its steps and the scripts of the head),
     `rows.json` (the readings and the holding answers, as the synthesis takes them) and `fillers.json` (the
     tokens of FILLERS) below `out`, and the numbers of the run. `names` are the folders of the sources, `count`
@@ -403,7 +408,9 @@ def write(out, commit, deadline, lock, persona, names, count, seed) -> dict:
 
     Every turn of an utterance of the pools `fact` and `recall` is delegated and read. An utterance of facts is
     planned if the head's script has a number or a name, a record of `recall` if the script of its question
-    gives the detail that it asks for (`answered`), however short."""
+    gives the detail that it asks for (`answered`), however short. `timing` is the table of the timeline
+    (`parts`): where the mouth delegates changes no script, since the head starts one LIKELY quiet frames behind
+    the user's turn and nobody speaks behind it before it is whole, so a later build may draw the SE otherwise."""
     import torch
 
     from saplex.serve.engines.head import Beside, Head
@@ -426,7 +433,7 @@ def write(out, commit, deadline, lock, persona, names, count, seed) -> dict:
                 if len(found) == each:
                     break
                 heldout.check([record["meta"].user_voice])
-                exchanges, quiet = parts(record)
+                exchanges, quiet = parts(record, timing)
                 rng = np.random.default_rng(zlib.crc32(f"{seed}:{name}:{record['meta'].id}".encode()))
                 kinds = [part["kind"] for part in exchanges]
                 steps = head.plan(kinds, [len(part["user"]) for part in exchanges], rng, SHARES) if kinds else []
@@ -529,7 +536,9 @@ def alone(one, spec):
     return {"rows": [(k, y, x) for k, (y, x) in enumerate(zip(label, fed, strict=True))], "pcm": pcm}
 
 
-def build(plans, rows, found, heard, seen, read, fillers, selves, spec, stream, pack, gen, tokens, seed, first, counts):
+def build(
+    plans, rows, found, heard, seen, read, fillers, selves, spec, timing, stream, pack, gen, tokens, seed, first, counts
+):
     """The head records of the plans `plans` (`plan.json`; `first` is the number of the first), one after the
     other; `counts` counts what became of each (`kept`, or why not), the kinds of the agent's turns and the
     scripts.
@@ -541,7 +550,8 @@ def build(plans, rows, found, heard, seen, read, fillers, selves, spec, stream, 
     `(record, exchange)`
     of the delegated turns that the mouth answers by itself after all, with the reading (`margins`); a turn whose
     script has a number or a name (`details`) stays delegated. A record
-    ends before the first delegated exchange whose reading has no usable clip. `spec`, `stream`, `pack`, `gen`
+    ends before the first delegated exchange whose reading has no usable clip. `timing` is the table of the
+    timeline, from which the SE of every turn is drawn (`parts`). `spec`, `stream`, `pack`, `gen`
     and `tokens` are those of `saplex.cloud.records.build`. `counts` also has the scripts of the kept records
     that are read, by what they have (`script number`, `script time`, `script name`, `script plain`), those
     of SHORT tokens at most (`script short`) and of them those right behind a script that the user went on behind
@@ -575,7 +585,7 @@ def build(plans, rows, found, heard, seen, read, fillers, selves, spec, stream, 
             sources = {folder: stored(*folders([folder])[0][1:])}
         source = next(one for one in sources[folder] if one["meta"].id == record["id"])
         rng = np.random.default_rng(zlib.crc32(f"{seed}:{name}".encode()))
-        exchanges, quiet = parts(source)
+        exchanges, quiet = parts(source, timing)
         steps, turn, mine, kinds = [], 0, [], Counter()
         for k, (planned, turns) in enumerate(zip(record["steps"], record["turns"], strict=True)):
             turn += turns

@@ -2,11 +2,15 @@
 
 import json
 import time
+from pathlib import Path
 
 import pytest
+import tomllib
 from test_tts_bakeoff import Job
 
 head_data = pytest.importorskip("head_data")  # needs the extra `cloud`
+
+TIMING = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "timeline.toml").read_text("utf-8"))
 
 
 class Store:
@@ -55,18 +59,25 @@ def test_build_names_the_set_after_its_labels_and_gives_the_turns_below_the_marg
     assert job.asked[5][5] == [(0, 1)]  # the loss without the script too
     head_data.build.info.raw_f(run="scripts", audio="audio", labels="labels", alone=2.5, minutes=10)
     assert job.asked[7][5] == [(0, 1)]  # by that loss alone, though the script lowers it (decision 0114)
+    head_data.build.info.raw_f(run="scripts", audio="audio", labels="labels", alone=1.0, tag="c1", minutes=10)
+    assert job.asked[9][0] == "scripts-labels-c1"  # the same plan again, as a set of its own
 
 
 def test_build_job_refuses_the_parts_of_a_build_that_was_started_with_other_turns(monkeypatch, tmp_path):
     monkeypatch.setattr(head_data.builds, "ROOT", str(tmp_path / "head"))
     monkeypatch.setattr(head_data.volume, "RUNS_MOUNT", str(tmp_path / "runs"))
     monkeypatch.setattr(head_data.volume, "claim", lambda marker, commit: None)
+    monkeypatch.setattr(head_data.side, "table", lambda name: TIMING if name == "timeline" else None)
     out = tmp_path / "head" / "scripts-labels"
-    told = {"run": "scripts", "audio": "audio", "seed": 0, "selves": [[0, 1]]}
+    told = {"run": "scripts", "audio": "audio", "seed": 0, "selves": [[0, 1]], "se_offset": TIMING["se_offset"]}
     head_data.builds.started(out / "build.json", told, out / "shards")
     (out / "shards").mkdir()
     with pytest.raises(ValueError, match="build.json"):  # the same set name, another choice of --margin or --alone
         head_data.build_job.local("scripts-labels", "try", time.time() + 60, "scripts", "audio", [(0, 1), (4, 0)], 0)
+    later = TIMING | {"se_offset": {"clear": [1, 4, 12], "trailing": [3, 8, 18]}}
+    monkeypatch.setattr(head_data.side, "table", lambda name: later)
+    with pytest.raises(ValueError, match="build.json"):  # the same set, another timeline: a new set (`--tag`)
+        head_data.build_job.local("scripts-labels", "try", time.time() + 60, "scripts", "audio", [(0, 1)], 0)
     assert json.loads((out / "build.json").read_text(encoding="utf-8")) == told
 
 

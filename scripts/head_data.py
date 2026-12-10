@@ -12,6 +12,9 @@
                              the set `<run id of write>-<run id of label>`: the mouth answers by itself where the
                              script helps it by less than --margin (or, with --alone, where its loss without the
                              script is below that)
+    SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::build --run <..> --audio <..> --tag <tag>
+                             the set `<run id of write>-<tag>` (with --labels, `<..>-<run id of label>-<tag>`): the
+                             same plan built again, with the SE drawn from `configs/data/timeline.toml` as it is now
     SAPLEX_TASK=M7-D2 modal run scripts/head_data.py::users --count 360
                              the user's turns of the pool `recall`: a statement, then a question about one detail
     SAPLEX_TASK=M7-D2 modal run --detach scripts/head_data.py::served
@@ -73,7 +76,7 @@ def write_job(run: str, attempt: str, deadline: float, persona: str, names: list
     out = Path(volume.RUNS_MOUNT, TASK, run)
     volume.claim(out / f"attempt-write-{attempt}", runs.commit)
     volume.check_deadline(deadline)
-    return builds.write(out, runs.commit, deadline, side.LOCK, persona, names, count, seed)
+    return builds.write(out, runs.commit, deadline, side.LOCK, persona, names, count, seed, side.table("timeline"))
 
 
 @app.function(image=writer, **(side.PRIVATE | H200))
@@ -118,7 +121,9 @@ def build_job(name: str, attempt: str, deadline: float, run: str, audio: str, se
     began, folder, out = time.time(), Path(volume.RUNS_MOUNT, TASK), Path(builds.ROOT, name)
     volume.claim(folder / run / f"attempt-build-{name}-{attempt}", runs.commit)
     volume.check_deadline(deadline)
+    timing = side.table("timeline")  # the SE of every turn, as the composed dialogues draw theirs
     told = {"run": run, "audio": audio, "seed": seed, "selves": sorted(list(one) for one in selves)}
+    told["se_offset"] = timing["se_offset"]
     builds.started(out / "build.json", told, out / "shards")
     where = side.device()
 
@@ -157,6 +162,7 @@ def build_job(name: str, attempt: str, deadline: float, run: str, audio: str, se
                 fillers,
                 chosen,
                 Spec.from_first_id(),
+                timing,
                 stream,
                 side.flac,
                 gen,
@@ -249,6 +255,7 @@ def build(
     margin: float = 0.0,
     alone: float = 0.0,
     seed: int = 0,
+    tag: str = "",
     gpu: str = "L4",
     minutes: int = 60,
 ):
@@ -256,6 +263,7 @@ def build(
     if labels:
         found = json.loads(b"".join(runs.read_file(f"{TASK}/{labels}/labels.json")))
         selves, name = builds.margins(found["turns"], margin, alone or None), f"{run}-{labels}"
+    name += f"-{tag}" if tag else ""  # another set of the same plan: with another timeline, say
     options, price = bake.host(gpu, 60 * minutes)
     print(f"set {name}: {len(selves)} turns by the mouth itself, at most ${60 * minutes * price:.2f} at list price")
     job, last = build_job.with_options(**options), time.time() + 60 * minutes - 60
@@ -293,18 +301,21 @@ def served(sets: str = "facts-dev-voices,facts-common-voice-dev", measured: str 
 
 
 @app.local_entrypoint()
-def users(count: int = 360, voices_count: int = 157, seed: int = 0, parts: int = 2, batch: int = 24, minutes: int = 60):
+def users(
+    count: int = 360, voices_count: int = 157, seed: int = 0, parts: int = 2, batch: int = 24, minutes: int = 60, run=""
+):
     """The user's turns of the pool `recall`, the run `M7-D2/<run>` that `write --folders` names: `count`
     statements of the generator of M7-B4's questions with the question that asks back one of their details
     (`saplex.datagen.details.recalls`; no text that shares anything with the evaluation), each pair spoken by one
     designed voice of the training split, plain or through one chain, as M7-B4 spoke its questions
-    (`fresh_questions.synthesize`, the recognizer's gate). `turns.json` has the records whose two turns pass."""
+    (`fresh_questions.synthesize`, the recognizer's gate). `turns.json` has the records whose two turns pass. With
+    `--run`, a start that ran out of time goes on, with the same arguments."""
     import fresh_questions as asked  # the synthesis of M7-B4, and what may not be shared with the evaluation
     import tomllib
 
     from saplex.datagen import details, fresh
 
-    run, marks, price = side.begin(), asked.evaluation(), bake.host("L4", 60)[1]
+    run, marks, price = run or side.begin(), asked.evaluation(), bake.host("L4", 60)[1]
     rows = details.recalls(count, seed, lambda text: bool(fresh.overlaps(text, marks)))
     fresh.guard([text for row in rows for text in (row["text"], row["question"])], marks)
     table = tomllib.loads((CONFIGS / "data" / "user_side.toml").read_text(encoding="utf-8"))

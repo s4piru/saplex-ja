@@ -3,16 +3,18 @@ check of a reading, the records, and the labels. A made-up head, codec and mouth
 
 import json
 import sys
+import zlib
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import tomllib
 from test_records import CFG, SPEC, TOKENS, read, run, stream
 
 from saplex.cloud import head_data, records
-from saplex.datagen import shards
+from saplex.datagen import shards, timeline
 from saplex.datagen.encode import SAMPLES
 from saplex.serve.engines import script
 from saplex.serve.engines.head import Beside
@@ -20,6 +22,8 @@ from saplex.stream import replay
 
 READING = "三本ですね。わかりました。"
 VOCABULARY = TOKENS | {5: "、".encode()}
+
+TIMING = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "timeline.toml").read_text("utf-8"))
 
 
 class Head:
@@ -123,10 +127,10 @@ def test_a_folder_of_fresh_questions_gives_its_plain_utterances_as_one_turn_each
     assert (meta.split, meta.user_voice, meta.frames, meta.rights_id) == ("train", "u007", 12, "synthetic-ja-v0")
     ((wave,), kinds) = spoken["waves"], spoken["kinds"]
     assert wave.shape == (12 * SAMPLES,) and wave.dtype == np.float32 and kinds == ["statement"]
-    assert head_data.parts(silent) == ([], None)  # nobody speaks in it
-    (one,), quiet = head_data.parts(spoken)
+    assert head_data.parts(silent, TIMING) == ([], None)  # nobody speaks in it
+    (one,), quiet = head_data.parts(spoken, TIMING)
     loud = np.abs(one["user"]).max(1) > 1 / 128  # its speech (the resampling rings into a frame beside it)
-    assert one["kind"] == "statement" and 2 <= one["offset"] <= 6 and loud[0] and loud[-1] and 6 <= len(loud) <= 8
+    assert one["kind"] == "statement" and 0 <= one["offset"] <= 6 and loud[0] and loud[-1] and 6 <= len(loud) <= 8
     assert not quiet(9).any() and quiet(9).shape == (9, SAMPLES)
 
 
@@ -175,7 +179,7 @@ def test_a_run_of_users_gives_a_statement_and_its_question_in_one_voice_and_one_
         asked,
     )
     assert chained == [(9, cfg["processed"])] * 2 and len(read) == 2
-    turns, quiet = head_data.parts(one)
+    turns, quiet = head_data.parts(one, TIMING)
     # 0.3 s of silence before the speech (fresh.PAD): 1.0 s of speech touches 14 frames, 0.4 s six
     assert [(part["kind"], len(part["user"])) for part in turns] == [("statement", 14), ("question", 6)]
     assert all(2 <= part["offset"] <= 6 for part in turns) and not quiet(3).any()
@@ -214,6 +218,29 @@ def test_served_hears_the_items_of_the_measure_as_a_record_and_compares_the_last
     assert [row["ids"][0] for row in rows] == [27, 13] and [row["stopped"] for row in rows] == [[], [6]]
 
 
+def test_the_head_data_draws_the_mouths_se_as_the_composed_dialogues_do(source, tmp_path, monkeypatch):
+    """The SE of a turn is drawn from `se_offset` of the timeline's table by `timeline.se_offset`, for every pool,
+    from a seed of the record and the exchange: another table is another SE, with no other change."""
+    exchanges, _ = head_data.parts(source[0], TIMING)
+    for k, part in enumerate(exchanges):
+        rng = np.random.default_rng(zlib.crc32(f"{source[0]['meta'].id}:{k}".encode()))
+        assert part["offset"] == timeline.se_offset(part["kind"], rng, TIMING)
+    later = TIMING | {"se_offset": {"clear": [9, 9, 10], "trailing": [14, 15, 16]}}
+    again, _ = head_data.parts(source[0], later)
+    assert all(9 <= part["offset"] <= 10 for part in again)  # a turn `short` and one `statement`: both clear
+    assert [part["user"].tobytes() for part in again] == [part["user"].tobytes() for part in exchanges]
+    (made,), _ = built(tmp_path, source, ["read", "self"], timing=later)
+    users = [event for event in made["meta"].events if event["type"] == "user_turn"]
+    agents = [event for event in made["meta"].events if event["type"] == "agent_turn"]
+    assert [agent["se_f"] - user["end_f"] for user, agent in zip(users, agents, strict=True)] == [
+        part["offset"] for part in again
+    ]
+    recall(tmp_path, monkeypatch)
+    ((_, pool, where),) = head_data.folders(["M7-D2/run"])
+    turns, _ = head_data.parts(next(head_data.stored(pool, where)), later)
+    assert all(9 <= part["offset"] <= 10 for part in turns) and len(turns) == 2  # a statement and its question
+
+
 def test_a_script_is_counted_by_what_it_has_to_copy():
     assert head_data.kinds_of("七") == ["number"] and head_data.kinds_of("18時半です。") == ["time"]
     assert head_data.kinds_of("1月31日に3人で東京へ行きます。") == ["time", "number", "name"]
@@ -222,23 +249,23 @@ def test_a_script_is_counted_by_what_it_has_to_copy():
 
 def test_parts_cuts_the_users_turns_of_a_record_at_its_frames(source):
     record = source[0]
-    exchanges, quiet = head_data.parts(record)
+    exchanges, quiet = head_data.parts(record, TIMING)
     events = record["meta"].events
     assert [part["kind"] for part in exchanges] == ["short", "statement"]
-    for part, asked, answer in zip(exchanges, events[0::2], events[1::2], strict=True):
+    for part, asked in zip(exchanges, events[0::2], strict=True):
         loud = np.abs(part["user"]).max(1) > 1 / 128
         assert (
             loud[0] and loud[-1] and len(loud) in (14, 16) and loud.all()
         )  # the second of speech of the stand-in, not the room behind
-        assert part["offset"] == answer["se_f"] - part["last"] and asked["start_f"] <= part["last"]
+        assert asked["start_f"] <= part["last"] and 0 <= part["offset"] <= 6  # not the SE of the source: drawn
         assert [part["rows"][0][1], part["rows"][-1][1]] == [SPEC.se, SPEC.ss] and part["rows"][0][0] == 0
         assert np.abs(part["pcm"][-1]) > 0 and len(part["pcm"]) > 24000
     assert quiet(30).shape == (30, SAMPLES) and 0 < np.abs(quiet(30)).max() <= 1 / 128  # the room, never loud
     noisy = record | {"audio": (np.frombuffer(record["audio"], np.float32) + 0.01).tobytes()}
-    assert head_data.parts(noisy)[0] == []  # no frame is quiet to the rule: no turn ends
+    assert head_data.parts(noisy, TIMING)[0] == []  # no frame is quiet to the rule: no turn ends
     wave = np.frombuffer(record["audio"], np.float32).reshape(-1, SAMPLES, 2).copy()
     wave[::4, 0, 0] = 0.01  # a click every fourth frame: the turns end, but no frame has quiet neighbours
-    assert head_data.parts(record | {"audio": wave.tobytes()})[0] == []
+    assert head_data.parts(record | {"audio": wave.tobytes()}, TIMING)[0] == []
     glued = head_data.glued(exchanges, [{"kind": "none", "glue": 2}], quiet)
     assert len(glued) == 1 and len(glued[0]["user"]) == sum(len(part["user"]) for part in exchanges) + 4
     assert glued[0]["kind"] == "short" and glued[0]["offset"] == exchanges[1]["offset"] and len(glued[0]["tail"]) == 3
@@ -343,7 +370,7 @@ def plans(tmp_path, record, kinds, written=(3,)):
     ]
 
 
-def built(tmp_path, source, kinds, selves=(), passes=True, written=(3,), planned=None, first=0):
+def built(tmp_path, source, kinds, selves=(), passes=True, written=(3,), planned=None, first=0, timing=TIMING):
     record, found, words, spans = source
     file = found["0000-03"]["file"]  # the clip of the stand-in for the reading
     rows = {"r": {"id": "r", "display": READING, "reading": "サンボンデスネワカリマシタ", "ids": [3]}}
@@ -361,6 +388,7 @@ def built(tmp_path, source, kinds, selves=(), passes=True, written=(3,), planned
         fillers,
         set(selves),
         SPEC,
+        timing,
         stream,
         pack,
         gen,
@@ -395,7 +423,7 @@ def test_build_makes_a_head_record_of_a_plan(tmp_path, source):
     for at in (1, 8)[: meta.events[3]["filler"] // 3]:  # a second one 3 frames before its sound, as the first
         assert one["label"][asks + at : asks + at + 3] == [1, 2, 5] and one["label"][asks + at + 3] in SPEC.pause
     user, agent = np.frombuffer(one["audio"], np.float32).reshape(-1, 2).T
-    theirs = head_data.parts(source[0])[0][1]["user"]  # the frames that the head heard, bit for bit
+    theirs = head_data.parts(source[0], TIMING)[0][1]["user"]  # the frames that the head heard, bit for bit
     start = meta.events[2]["start_f"]
     assert np.array_equal(user.reshape(-1, SAMPLES)[start : start + len(theirs)], theirs)
     assert np.abs(agent[(said + 4) * SAMPLES : (said + 8) * SAMPLES]).max() > 0  # the reading sounds
@@ -432,7 +460,7 @@ def test_build_makes_a_record_of_an_utterance_of_facts(tmp_path, source, monkeyp
     assert not replay(one["label"], one["fed"], SPEC) and one["label"].count(script.DELEGATE) == 1
     user = np.frombuffer(one["audio"], np.float32).reshape(-1, 2)[:, 0].reshape(-1, SAMPLES)
     spoken = list(head_data.stored(*head_data.folders(["M7-B4/run/train-000"])[0][1:]))[1]
-    (theirs,), _ = head_data.parts(spoken)
+    (theirs,), _ = head_data.parts(spoken, TIMING)
     start = meta.events[0]["start_f"]
     assert np.array_equal(user[start : start + len(theirs["user"])], theirs["user"])  # as the head heard it
     assert not user[:start].any()  # silence around it
