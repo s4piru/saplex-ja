@@ -104,6 +104,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-D2 | Head data | M7-A3, M7-A7 | doing | #172, PR #248: the pilot sets exist (218 records; labelled 214; decision 0114); the full build of 1,800 records is running |
 | M7-D3 | The head LoRA | M7-D1, M7-D2, M7-C2, M7-C4 | doing | #173, PRs #245, #249: the pipeline and the pilot on a provisional mouth (200 updates: the mouth delegates, does not yet read the script; never released); the final run waits for C2's 4b and C4 |
 | M7-D4 | The page's switch | M7-D1 | done | #174, PRs #241, #243, #247, #251 (decisions 0112, 0122): the switch end to end; levels 2 and 3 with the head on and off ran on a temporary server with the provisional head pack; the page's texts as the owner set them |
-| M7-C5 | Release preparation | M7-D3, M7-D4 | doing | #169, PRs #240, #244: one region (`us-west`, the owner's), `STALE_S` 1.5 s, sessions of 60 s, 20 s of silence (decisions 0113, 0120); the load test once, on the final engine |
+| M7-C7 | The worker's cold start | M7-D4 | doing | #253: set by the owner on 2026-12-10; phases, the head behind the mouth, loading, GPU memory snapshot; outputs must stay identical; $50 |
+| M7-C5 | Release preparation | M7-D3, M7-D4, M7-C7 | doing | #169, PRs #240, #244: one region (`us-west`, the owner's), `STALE_S` 1.5 s, sessions of 60 s, 20 s of silence (decisions 0113, 0120); the load test once, on the final engine |
 | M7-D5 | The release gate | M7-D3, M7-D4, M7-C5 | todo | #175: the one release gate, the head behind its switch |
 | M7-E1 | Final comparison | M7-C4 | todo | |
