@@ -286,8 +286,9 @@ on, `two_channels` (Eq. 9 with `weights` and `beta` of the settings). `check` ru
   longest windows as their read-out, and with the longest streams: more than any micro-batch of the run holds. The
   stage `head` tries its longest micro-batch first on either ear. In every
   stage but 1b an update that runs out of memory later is made again from micro-batches of one example each (the
-  same update: the sums are of the window; not in 1b, whose read-out is weighted by the micro-batch); if that
-  fails too, or at once in 1b, it makes no update, and a
+  same update: the sums are of the window; not in 1b, nor for an update of stage 1b among those of a later stage
+  of plan v2, whose read-out is weighted by the micro-batch); if that fails too, or at once for such an update, it
+  makes no update, and a
   line of `skipped.txt` in the run folder counts it (`skipped` in `result.json`; an update that fails again after
   a restart is counted again, so the number is at least the updates left out). The fifth such update in a row
   fails the run, which goes on from its last checkpoint when it is started again.
