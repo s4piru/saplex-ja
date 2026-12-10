@@ -97,7 +97,8 @@ def test_build_job_refuses_the_parts_of_a_build_that_was_started_with_other_turn
     monkeypatch.setattr(head_data.side, "device", lambda: "cpu")
     with pytest.raises(FileNotFoundError, match="plan.json"):  # the same start goes on: to its plan, not here
         head_data.build_job.local("scripts-labels", "try", time.time() + 60, "scripts", "audio", [(0, 1)], 0)
-    later = TIMING | {"se_offset": TIMING["se_offset"] | {"clear": [1, 4, 12], "trailing": [3, 8, 18]}}
+    low, middle, high = TIMING["se_offset"]["clear"]
+    later = TIMING | {"se_offset": TIMING["se_offset"] | {"clear": [low, middle, high + 1]}}  # a frame wider
     monkeypatch.setattr(head_data.side, "table", lambda name: later)
     with pytest.raises(ValueError, match="build.json"):  # the same set, another timeline: a new set (`--tag`)
         head_data.build_job.local("scripts-labels", "try", time.time() + 60, "scripts", "audio", [(0, 1)], 0)
