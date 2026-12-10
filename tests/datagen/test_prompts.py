@@ -21,7 +21,7 @@ def test_the_mix_of_user_utterances_aims_at_what_recorded_speech_lacks():
 
 
 def test_topics_personas_and_styles_are_distinct():
-    for texts, count in ((prompts.topics(), 30), (prompts.PERSONAS, 10), (prompts.STYLES, 3)):
+    for texts, count in ((prompts.topics(), 500), (prompts.PERSONAS, 10), (prompts.STYLES, 3)):
         assert len(texts) == len(set(texts)) == count
     assert prompts.topics()[:2] == ("このごろの天気や季節のこと", "好きな食べ物のこと")  # the typed ones first
 
