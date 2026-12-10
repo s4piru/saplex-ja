@@ -147,6 +147,28 @@ def picks(count, size, seed, step, pooled=None) -> list[int]:
     return chosen
 
 
+def turn(seed, share, step) -> int | None:
+    """For a run that sets `share` of every 1,000 steps aside, drawn with `seed` (`pattern`): the number of step
+    `step` among the steps set aside, or None if it is none of them."""
+    labels, place = pattern(seed, (1000 - share, share))
+    return step // 1000 * share + place[step % 1000] if labels[step % 1000] else None
+
+
+def drawn(count, example, settings, seed, pad, step, first=0) -> list[dict]:
+    """The micro-batches of step `step` of a run with the settings `settings` (`run`) on the `count` examples of
+    `example`: `accumulate` batches of `batch` examples (`picks`). With `streams`, every second micro-batch is a
+    stream batch, the micro-batch 1 - `first` % 2 before the others."""
+    size, parts = settings["batch"], settings["accumulate"]
+    chosen = picks(count, size * parts, seed, step, settings.get("pools"))
+    kinds = [{}, {"stream": True}] if settings.get("streams") else [{}]
+    return [
+        thinker_data.batch(
+            [example(i, **kinds[(first + k) % len(kinds)]) for i in chosen[k * size : (k + 1) * size]], pad
+        )
+        for k in range(parts)
+    ]
+
+
 def nll(model, batch):
     """The summed cross-entropy of a batch at its targets: the loss of the stages 1a and 2 before its division."""
     kind = model.pin.device.type
@@ -289,7 +311,9 @@ def two_channels(state, weights, beta, pad, read, whole=None):
     return update
 
 
-def run(out, model, stage, settings, count, example, pad, seed, manifest, deadline, update=None, hook=None) -> int:
+def run(
+    out, model, stage, settings, count, example, pad, seed, manifest, deadline, update=None, hook=None, aside=None
+) -> int:
     """Train `model` in stage `stage` in the folder `out`, from its checkpoint if it has one, and return the step
     that was reached (`loop.train`).
 
@@ -299,21 +323,18 @@ def run(out, model, stage, settings, count, example, pad, seed, manifest, deadli
     second micro-batch of an update is a stream batch, its examples made by `example(index, stream=True)`.
     `example(index)` makes example `index` of `count` (`saplex.train.thinker_data`), and `update(model, window)`
     back-propagates the loss of an accumulation window and returns it, None without a target: `one_stream()`
-    unless one is given. Before the first step the model is checked to be causal; after every
+    unless one is given. `aside(step)` gives the micro-batches of a step that is not of these examples (the
+    updates of stage 1b in a later stage, plan v2), None for the others: `update` takes both, and the examples of
+    such a step are not read. Before the first step the model is checked to be causal; after every
     backward pass, that nothing frozen has a gradient. The dropout of a step is drawn with the seed and the step,
     as its examples are, so a run that resumes is the run that never stopped.
     """
     named, adam = optimizer(model, stage, settings["rates"])
-    size, parts, update = settings["batch"], settings["accumulate"], update or one_stream()
+    update = update or one_stream()
 
     def batches(step):
         torch.manual_seed(seed * 1_000_003 + step)
-        chosen = picks(count, size * parts, seed, step, settings.get("pools"))
-        kinds = [{}, {"stream": True}] if settings.get("streams") else [{}]
-        return [
-            thinker_data.batch([example(i, **kinds[k % len(kinds)]) for i in chosen[k * size : (k + 1) * size]], pad)
-            for k in range(parts)
-        ]
+        return (aside and aside(step)) or drawn(count, example, settings, seed, pad, step)
 
     def learn(window):
         value = update(model, window)
