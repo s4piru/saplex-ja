@@ -24,6 +24,71 @@ def test_spans_are_the_samples_of_what_the_user_says():
     assert user_side.spans(events) == [(10 * SAMPLES, 31 * SAMPLES), (50 * SAMPLES, 56 * SAMPLES)]
 
 
+def test_quiet_pauses_are_the_pauses_of_a_users_turn_that_are_a_silence_against_its_speech():
+    import numpy as np
+
+    wave = np.full(1000 * SAMPLES, 0.001, np.float32)  # the user speaks in less than a tenth of the channel
+    for first, last, level in ((10, 20, 0.5), (30, 35, 0.5), (35, 42, 0.2), (42, 50, 0.5), (60, 70, 0.5)):
+        wave[first * SAMPLES : last * SAMPLES] = level  # a turn with a quiet pause, 20 to 30, and a loud one
+    events = [
+        {"type": "user_turn", "start_f": 10, "end_f": 49, "pause": [[20, 30], [44, 47]]},  # 44: no whole step inside
+        {"type": "agent_turn", "se_f": 52, "ss_f": 58},
+        {"type": "user_aizuchi", "start_f": 60, "end_f": 69},
+        {"type": "user_turn", "start_f": 80, "end_f": 90},  # a turn without the key `pause`
+    ]
+    assert user_side.quiet_pauses(events, wave) == [(21 * SAMPLES, 30 * SAMPLES)]  # behind the frame of the word end
+    assert user_side.spans(events)[0] == (10 * SAMPLES, 50 * SAMPLES)  # the turn's span stays whole
+    events[0]["pause"].append([35, 42])
+    assert user_side.quiet_pauses(events, wave) is None  # a loud pause: the record has no step `silence`
+
+
+def test_a_quiet_pause_is_silenced_as_if_the_turn_ended_at_the_word_before_it_and_began_again_behind_it():
+    import numpy as np
+
+    from saplex.datagen import augment
+
+    word = 20 * SAMPLES - 40  # the aligner's end of the word before the pause, late in its frame, 19
+    tail = word + round(user_side.GRID_S * augment.RATE)  # the word may sound that far past its end
+    wave = np.full(60 * SAMPLES, 0.001, np.float32)
+    wave[10 * SAMPLES : tail], wave[40 * SAMPLES : 50 * SAMPLES] = 0.5, 0.5
+    paused = [{"type": "user_turn", "start_f": 10, "end_f": 49, "pause": [[word // SAMPLES, 40]]}]
+    ended = [
+        {"type": "user_turn", "start_f": 10, "end_f": word // SAMPLES},
+        {"type": "user_turn", "start_f": 40, "end_f": 49},
+    ]
+    out = augment.silenced(wave, user_side.spans(paused), user_side.quiet_pauses(paused, wave))
+    assert np.array_equal(out[10 * SAMPLES : tail], wave[10 * SAMPLES : tail])  # the word's tail stays whole
+    assert np.array_equal(out, augment.silenced(wave, user_side.spans(ended)))  # zeros begin as behind a turn's end
+
+
+def test_a_pause_is_quiet_only_if_the_loudest_step_of_what_would_be_silenced_is_and_its_margins_are_not_judged():
+    import numpy as np
+
+    from saplex.datagen import augment
+
+    rate, at = augment.RATE, lambda frame: frame * SAMPLES
+    edge, ramp = round(augment.MARGIN * rate), round(augment.RAMP * rate)
+    wave = np.full(at(80), 0.001, np.float32)
+    for first in (10, 30, 50, 70):
+        wave[at(first) : at(first + 10)] = 0.5  # words around three pauses of ten frames
+    wave[at(25) : at(25) + round(0.06 * rate)] = 0.5  # in the first a burst of 60 ms at the speech's level
+    wave[at(40) : at(41) + edge - ramp] = wave[at(50) - edge + ramp : at(50)] = 0.5  # in the second its margins only
+    turn, pauses = {"type": "user_turn", "start_f": 10, "end_f": 79}, [[20, 30], [40, 50], [60, 70]]
+    loud = user_side.loudness(wave[at(10) :], rate)  # of the turn
+    assert user_side.hushed(loud, (at(20) - at(10)) / rate, (at(30) - at(10)) / rate)  # the burst's pause by median
+    judged = [user_side.quiet_pauses([turn | {"pause": [pause]}], wave) for pause in pauses]
+    assert judged == [None, [(at(41), at(50))], [(at(61), at(70))]]  # but not by its loudest step
+    events = [turn | {"pause": pauses}]
+    assert user_side.quiet_pauses(events, wave) is None  # nor is the record with it
+    found = judged[1] + judged[2]
+    out = augment.silenced(wave, user_side.spans(events), found)
+    assert np.array_equal(out[at(20) : at(30)], wave[at(20) : at(30)])  # the burst stays, its pause whole
+    for first, last in ((40, 50), (60, 70)):  # silenced inside the margins, and what the margins hold stays
+        assert not out[at(first + 1) + edge + ramp : at(last) - edge - ramp].any()
+        for kept in (slice(at(first), at(first + 1) + edge - ramp), slice(at(last) - edge + ramp, at(last))):
+            assert np.array_equal(out[kept], wave[kept])
+
+
 def test_refuse_fails_a_build_with_anything_of_the_evaluation_and_names_nobody():
     user_side.refuse(["u000", "u179"], user_side.HELD_VOICES, "voices")
     for voice in ("u180", "u189", "u190", "u228"):  # the dev and the sealed voices
