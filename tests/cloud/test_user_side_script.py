@@ -258,6 +258,12 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
     twice = "bargein=p3,backchannel=M7-A3/p3/005"  # a run whole under one kind, and one of its parts under another
     with pytest.raises(ValueError, match="--processed names M7-A3/p3/005 twice"):
         user_side.manifest.info.raw_f(processed=twice, real=late, out=str(out), stages="4a,4b")
+    # Refused: a real set named twice, in one kind or two.
+    with pytest.raises(ValueError, match="--real names r1-3b twice"):
+        user_side.manifest.info.raw_f(processed="dialogues=p2", real=f"{spoken}+r1-3b", out=str(out), stages="3b")
+    with pytest.raises(ValueError, match="--real names r0-4a twice"):
+        both = "bargein=p3,backchannel=M7-C8/p4"
+        user_side.manifest.info.raw_f(processed=both, real=f"{late},backchannel=r0-4a", out=str(out), stages="4a,4b")
     user_side.manifest.info.raw_f(processed=processed, real=real, out=str(out), seed=1)  # a full call: any seed
     assert json.loads(out.read_text(encoding="utf-8"))["seed"] == 1
 
