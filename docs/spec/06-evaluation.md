@@ -199,8 +199,9 @@ pause sounds, for which the chain has no such step, is a plain copy marked false
 the plain one; the item's clips are silenced all or none. A clip of `e11` has no pause and is all speech, so its variant
 is the plain clip but for a fade of 5 ms at either end: it measures nothing, and `configs/eval/c2_3b_end.json`
 (decision 0143's check at the end of C2's 3b; every run at `silence_temperature` 1.0 without the nudge, as the second
-C1 arm was measured: E1 of 100 records of `dev`, E11 on both dev sets, 40 conversations each) runs the E1 set and its
-variant, 300 items each (E11 variants written before stay on the volumes).
+C1 arm was measured: E1 of 100 records of `dev`, E11 on both dev sets, 40 conversations each, and `e1-jchat-dev`
+whole, that arm's real-voice set) runs the E1 set and its variant, 300 items each (E11 variants written before stay on
+the volumes).
 `make_variants.py::split`, given the variant's folder, counts the rows of the plain run and of the variant's run of
 such a plan, each for the items the variant silenced and for its plain copies: the paired readout is `silenced` of the
 variant's run against `silenced` of the plain run, the same items.

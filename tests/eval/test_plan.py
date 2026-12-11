@@ -294,10 +294,11 @@ def test_the_plan_of_3b_s_end_runs_decision_0143_s_sets_at_temperature_one_witho
     `dev` (its sentence ends), E11 on both sets, and the real-voice E1 set with its silenced copies (decision 0140)."""
     runs = PLANS["c2_3b_end.json"]
     assert all(entry["how"] == {"nudge": 0, "silence_temperature": 1.0} for entry in runs)
-    assert [(entry.get("set", entry.get("mode")), entry["count"]) for entry in runs] == [
+    assert [(entry.get("set", entry.get("mode")), entry.get("count")) for entry in runs] == [
         ("E1", 100),
         ("e11-dev-voices", 40),
         ("e11-common-voice-dev", 40),
+        ("e1-jchat-dev", None),
         ("e1-jchat-dev-v2", 300),
         ("e1-jchat-dev-v2-silence", 300),
     ]
