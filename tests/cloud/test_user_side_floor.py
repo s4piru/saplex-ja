@@ -473,7 +473,6 @@ def test_floor_paused_keeps_a_turn_only_with_a_pause_that_the_recognizer_hears_a
 
 
 def test_unused_pause_wants_a_pause_behind_a_filler_or_a_particle_and_a_text_no_earlier_run_took():
-    import numpy as np
 
     said = [("雨", 0.0, 0.4), ("です", 0.4, 0.8), ("晴れ", 1.8, 2.2), ("です", 2.2, 2.6)]
     loud = user_side.rules.loudness(wave(said, 3.0), RATE)
