@@ -1035,11 +1035,12 @@ SHORTEST = 0.1  # s of a stretch that the ruler hears at the least: the encoder'
 
 def unused_pause(said, loud, text, first, last, taken) -> str | None:
     """None if the turn of the words `first` to `last` of `said` (stored words of a window with the levels `loud`
-    and the text `text`) is one that `floor --paused` takes, else why not: its text is in, or holds, one of `taken`
-    (the texts of the voice's turns that earlier runs took), or no pause of PAUSE_S behind a filler or a particle
-    lies between these words."""
+    and the text `text`) is one that `floor --paused` takes, else why not: its text, punctuation and spaces aside,
+    is in or holds one of `taken` (the voice's texts of turns that earlier runs took, so stripped), or no pause of
+    PAUSE_S behind a filler or a particle lies between these words."""
     said_text = rules.excerpt(said, text, first, last)
-    if any(said_text in one or one in said_text for one in taken):
+    bare = re.sub(r"\W", "", said_text)
+    if any(bare in one or one in bare for one in taken):
         return "turns taken before"
     words = said[first : last + 1]
     places = rules.placed(words, said_text)
@@ -1215,8 +1216,9 @@ def floor_job(run_id: str, deadline: float, split: str, names: list, items: list
     before the deadline is not begun (counted), so the run ends with what it did. Every hearing goes longest first:
     its first batch is its worst. On the volume of the runs, `ruler.json` (stretches of audio and the folder of
     their part below the J-CHAT root, no voice) and `result.json` (counts). With `taken` (`floor --paused`), the
-    turns of `floor_cut_job` with `taken`, a voice with one heard turn is kept, and a turn kept has a pause by the
-    recognizer's words too (counted where it has none)."""
+    turns of `floor_cut_job` with `taken`, a voice with one heard turn is kept, and a turn is kept only if the
+    recognizer's words have such a pause too, inside them and with no gap over PAUSE_S[1], as `natural` takes one
+    (counted where not); the show counts the turns kept."""
     began, longest = time.time(), 0.0
     volume.claim(Path(volume.RUNS_MOUNT, TASK, run_id, "attempt-floor"), runs.commit)
     volume.check_deadline(deadline)
@@ -1248,15 +1250,19 @@ def floor_job(run_id: str, deadline: float, split: str, names: list, items: list
         kept = {"file": f"clips/{len(listed):06d}.wav", "source": "jchat", "voice": voice, "part": name}
         kept |= {"text": text, "end": end}
         kept["speech"] = [round(said[0][1] - first / rate, 3), round(said[-1][2] - first / rate, 3)]
-        if taken is not None and not paused:  # `--paused`: the recognizer's words have no pause there
-            counts["turns heard without a pause"] += 1
-            return
+        if taken is not None:  # `--paused`: the recognizer's words have the pause too, as `natural` takes one
+            longest = max(paused, key=lambda one: one[2] - one[1], default=(0, 0.0, 0.0))
+            gaps = [b[1] - a[2] for a, b in zip(said, said[1:], strict=False)]
+            if not paused or max(gaps) > rules.PAUSE_S[1] or not said[0][1] < longest[1] < longest[2] < said[-1][2]:
+                counts["turns heard without a pause"] += 1
+                return False
         if paused:
             k, a, b = max(paused, key=lambda one: one[2] - one[1])
             kept |= {"pause": [round(a - first / rate, 3), round(b - first / rate, 3)], "place": places[k]}
         clip = wave[first : round((said[-1][2] + builds.EDGE) * rate)]
         replay.write_wav(out / kept["file"], augment.levelled(clip, builds.LEVEL))
         listed.append(kept)
+        return True
 
     fewest = FLOOR_SIZES[0] if taken is None else 1  # `--paused`: a voice with one turn is a dialogue
     cuts = floor_cut_job.starmap([(split, one, items, True, taken) for one in names])
@@ -1287,10 +1293,10 @@ def floor_job(run_id: str, deadline: float, split: str, names: list, items: list
                 if len(heard_turns) < fewest:  # too few for a dialogue of `real`: not kept, not counted
                     counts["turns of voices under 2 heard"] += len(heard_turns)
                     continue
-                room -= len(heard_turns)
-                kept_voices.add(voice)
-                for turn in heard_turns:
-                    keep(*turn, name)
+                for turn in heard_turns:  # the show counts the turns kept
+                    if keep(*turn, name):
+                        room -= 1
+                        kept_voices.add(voice)
         used.append(rules.SHOW_TURNS - room)
         nods = result["nods"]
         for (voice, item, wave, entry), row in zip(
@@ -1777,8 +1783,9 @@ def floor(
     dialogues of one voice for training (then `reply --clips <run>` and `real`), or with `--split dev` the folder
     E5_SET. With `--cut-only`, the CPU cut alone (`floor_cut_job`, no wave kept), its counts summed and the turns
     drawn of each part: the pilot. With `--paused <run,...>` (runs below user-side with `clips.json`), only the turns
-    with a pause of their own whose text no clip of those runs of the same voice is in or holds (`unused_pause`),
-    a voice with one such turn or more a dialogue. The CPU is not in the price printed."""
+    with a pause of their own whose text, punctuation and spaces aside, no clip of those runs of the same voice is
+    in or holds (`unused_pause`), a voice with one such turn or more a dialogue. The CPU is not in the price
+    printed."""
     stored = sorted(Path(one.path).stem for one in data.listdir(f"jchat/words/{split}") if one.path.endswith(".json"))
     parted = [one for one in names.split(",") if one] or stored
     if len(set(parted)) < len(parted):
@@ -1792,11 +1799,11 @@ def floor(
         for row in json.loads(b"".join(data.read_file(f"user-side/{run}/clips.json")))
     }
     parted = [one for one in parted if one not in heard]
-    taken = None
-    for run in paused.split(",") if paused else []:  # the texts of each voice's turns in the runs `paused`
+    taken = {} if paused else None  # each voice's texts of the runs `paused`, punctuation and spaces aside
+    for run in paused.split(",") if paused else []:
         for row in json.loads(b"".join(data.read_file(f"user-side/{run}/clips.json"))):
-            taken = taken or {}
-            taken.setdefault(row["voice"], []).append(row["text"])
+            if bare := re.sub(r"\W", "", row["text"]):
+                taken.setdefault(row["voice"], []).append(bare)
     items = list(json.loads((CONFIGS / "backchannels.json").read_text(encoding="utf-8"))["u"])
     if cut_only:
         counts, drawn = Counter(), []
