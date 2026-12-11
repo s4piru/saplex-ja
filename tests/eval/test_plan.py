@@ -1,6 +1,8 @@
-"""Tests of `saplex.eval.plan`: the items of a stored set, and the runs of a plan in one open engine."""
+"""Tests of `saplex.eval.plan`: the items of a stored set, the runs of a plan in one open engine, and the plans of
+`configs/eval`."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,6 +11,13 @@ from saplex.eval import chain, plan, run, sets, tasks
 from saplex.serve.engines.base import StepOut
 
 FRAME = tasks.FRAME
+CONFIGS = Path(__file__).resolve().parents[2] / "configs" / "eval"
+PLANS = {  # the files of configs/eval that are plans: lists of runs of a set or a mode
+    path.name: found
+    for path in sorted(CONFIGS.glob("*.json"))
+    if isinstance(found := json.loads(path.read_text(encoding="utf-8")), list)
+    and any("set" in entry or "mode" in entry for entry in found)
+}
 
 
 class Engine:
@@ -270,3 +279,25 @@ def test_a_plan_runs_the_modes_over_the_records_of_dev_and_an_item_as_it_is_once
     assert traces[2]["clip_id"] == "s-1"  # the question of the next item of the voice is spoken into the answer
     with pytest.raises(ValueError, match="no mode 'E7'"):
         plan.main(engine, ["M1-10/a"], [{"mode": "E7", "count": 1}], tmp_path / "run")
+
+
+@pytest.mark.parametrize("name", sorted(PLANS))
+def test_every_plan_of_configs_eval_runs_a_set_or_a_mode_with_keys_that_plan_reads(name):
+    for entry in PLANS[name]:
+        assert ("set" in entry) != ("mode" in entry) and set(entry) <= {"set", "mode", "how", "count", "native", "data"}
+        assert isinstance(entry.get("how", {}), dict) and entry.get("count", 1) > 0
+        assert "set" in entry or (entry["mode"] in {*plan.SCORES, "E11"} and "count" in entry)
+
+
+def test_the_plan_of_3b_s_end_runs_decision_0143_s_sets_at_temperature_one_without_the_nudge():
+    """Decision 0143's check at the end of C2's 3b, measured as the second C1 arm's numbers were: E1 of the records of
+    `dev` (its sentence ends), E11 on both sets, and the real-voice E1 set with its silenced copies (decision 0140)."""
+    runs = PLANS["c2_3b_end.json"]
+    assert all(entry["how"] == {"nudge": 0, "silence_temperature": 1.0} for entry in runs)
+    assert [(entry.get("set", entry.get("mode")), entry["count"]) for entry in runs] == [
+        ("E1", 100),
+        ("e11-dev-voices", 40),
+        ("e11-common-voice-dev", 40),
+        ("e1-jchat-dev-v2", 300),
+        ("e1-jchat-dev-v2-silence", 300),
+    ]
