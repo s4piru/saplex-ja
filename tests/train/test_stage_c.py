@@ -48,13 +48,14 @@ def test_the_stage_files_load_with_the_keys_of_plan_v2_and_the_manifest_names_th
     }
     assert all(0.10 <= tables[stage]["ear"] <= 0.20 and tables[stage]["hold"] > 0 for stage in ("2", "3a", "3b"))
     assert (tables["3b"]["gaps"], tables["3b"]["gap_s"]) == (0.1, [2.0, 10.0]) and 0.10 <= tables["4b"]["basis"] <= 0.20
-    # The updates of a whole run are those of M4-03 (docs/reports/M4-03-stage4.md).
-    assert [(read[s] | tables[s])["steps"] for s in RECORDS] == [3000, 3375, 1500, 1000, 1000]
+    # The updates of a whole run are those of M4-03 (docs/reports/M4-03-stage4.md), 3b's raised to read C2's data as
+    # often as today's (M7-C8, decision 0144).
+    assert [(read[s] | tables[s])["steps"] for s in RECORDS] == [3000, 3375, 3188, 1000, 1000]
     # The data: whatever the manifest of the user side names for the stage, with the barge-ins of M7-A4 from 4a on.
     named = {stage: stage_data(f"{ROOT}/configs/data/user_side_mix.json:{stage}").split(",") for stage in RECORDS}
     sets = tomllib.loads((ROOT / "configs/data/user_side.toml").read_text("utf-8"))["sets"]
     assert all(named.values()) and named["2"] == named["3a"]
-    assert set(named["3b"]) < set(named["4a"]) < set(named["4b"])
+    assert set(named["4a"]) < set(named["4b"]) and not set(named["3b"]) & set(named["4a"])  # 3b: C2's own sets
     assert set(named["4a"]) & set(sets["bargein"]) and not set(named["3b"]) & set(sets["bargein"])
     assert all(folder.startswith("M7-A4/") for folder in sets["bargein"])
 
@@ -82,18 +83,18 @@ def test_the_entry_reads_the_table_with_its_flag_alone_and_a_fraction_scales_a_s
     lines = tomllib.loads((ROOT / "configs/stages/1b.toml").read_text("utf-8"))
     assert found == file | table | {
         "v2": True,
-        "steps": 375,  # a quarter of the 1,500 of M4-03, with a checkpoint and a pack every 62 updates
+        "steps": 797,  # a quarter of the 3,188 of C2's 3b, with a checkpoint and a pack every 62 updates
         "every": 62,
         "anchor": "M4-03/b",
         "asked": "M7-B4/q/train-000",
         "unseen": "M7-B4/q/dev-000",  # the dev questions, whose recordings the read-out leaves out
         "ears": lines,
-        "student": own | {"steps": 375, "every": 62},
+        "student": own | {"steps": 797, "every": 62},
     }
     assert (
         job.asked[1][-1] == "w" and found["warm"] == 0.03
     )  # no dev measure: the job is not given `dev`  # the warm-up and the cosine are shares of the run
-    assert [asked(stage=s, v2=True, fraction=0.25, **ears)["steps"] for s in RECORDS] == [750, 844, 375, 250, 250]
+    assert [asked(stage=s, v2=True, fraction=0.25, **ears)["steps"] for s in RECORDS] == [750, 844, 797, 250, 250]
     whole = asked(stage="2", v2=True, **ears)
     assert whole["steps"] == 3000 and "every" not in whole  # a whole run: the checkpoints of the loop
     assert asked(stage="2", v2=True, steps=10, **ears)["steps"] == 10
