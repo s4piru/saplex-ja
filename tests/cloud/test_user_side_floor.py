@@ -433,7 +433,9 @@ def test_floor_paused_takes_the_turns_with_a_pause_of_their_own_that_no_earlier_
     made = json.loads((jchat_root / "user-side" / "new" / "clips.json").read_text(encoding="utf-8"))
     counts = result["counts"]
     if taken:  # in the turn's text or holding it, punctuation aside: natural's `joined` text too
-        assert made == [] and counts["turns taken before"] >= 1
+        before = 2 if taken == ["雨です"] else 1  # "雨です" is in a second turn of the voice too
+        assert made == [] and counts["turns taken before"] == before
+        assert counts["turns without a pause"] == 4 - before
     else:
         assert [(row["voice"], row["text"], row["pause"]) for row in made] == [
             (voice, "今日はえっと、雨です。", [0.9, 1.9])
@@ -466,6 +468,8 @@ def test_floor_paused_keeps_a_turn_only_with_a_pause_that_the_recognizer_hears_a
     kept = words[1][0] == "えっと" and words[0][0] == "今日は"  # behind a filler, inside, no gap over 2.5 s
     assert (len(made), result["counts"].get("turns heard without a pause", 0)) == ((1, 0) if kept else (0, 1))
     assert result["counts"]["turns per show"] == [len(made)]  # the show counts the turns kept
+    bank = json.loads((jchat_root / "user-side" / "new" / "backchannels.json").read_text(encoding="utf-8"))
+    assert kept or bank == {}  # a voice with no turn kept leaves no acknowledgement
 
 
 def test_unused_pause_wants_a_pause_behind_a_filler_or_a_particle_and_a_text_no_earlier_run_took():
@@ -478,4 +482,3 @@ def test_unused_pause_wants_a_pause_behind_a_filler_or_a_particle_and_a_text_no_
     assert user_side.unused_pause(said, loud, "えっと、晴れです。", 0, 2, []) is None
     assert user_side.unused_pause(said, loud, "えっと、晴れです。", 0, 2, ["えっと晴れです"]) == "turns taken before"
     assert user_side.unused_pause(said, loud, "えっと、晴れです。", 0, 2, ["晴れですよね"]) is None
-    assert isinstance(np.asarray(loud), np.ndarray)
