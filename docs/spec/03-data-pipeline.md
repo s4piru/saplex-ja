@@ -422,7 +422,11 @@ turns is dropped (`FLOOR_SIZES`: such a run makes dialogues of 2 to 6 exchanges,
 source 3 to 6; `real` makes a voice of such a run, whose clips have `end`, one dialogue of its turns in time order,
 neither drawn nor cut, `--times` not applying). A part is heard once: `floor` refuses a part named twice, and
 `--after <run,...>` leaves out the parts of the clips of earlier finished runs; a part that might not end before the
-deadline is not begun (counted), so a run always writes its results.
+deadline is not begun (counted), so a run always writes its results. `--paused <run,...>` takes only the turns with a
+pause of their own (PAUSE_S behind a filler or a particle, on the stored words and again on the recognizer's, inside
+its words with no gap over PAUSE_S[1], as `natural` takes one) whose text, punctuation and spaces aside, no clip of
+those runs of the same voice is in or holds (`unused_pause`), a voice with one turn or more a dialogue (`real
+--fewest 1`).
 An acknowledgement (`acknowledgements`: a user item of `configs/backchannels.json` that opens its
 voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s behind, 1.2 s at most, heard as its item)
 of a voice kept goes to the run's `backchannels.json` as that voice's own (decision 0129); with `--split dev` every
