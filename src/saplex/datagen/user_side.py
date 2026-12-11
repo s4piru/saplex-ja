@@ -155,10 +155,10 @@ def stages(kinds, shares, seed, last, sources=None, only=tuple(NEEDS), drawn=Non
     pools at the shares of the others among themselves), of as many records as read no pool twice (`once`).
 
     2 and 3a read the single turns at the shares of `[mix]`, as many as the plain pool has (as C2 read them); 3b
-    the dialogues at those shares, once; 4a the barge-in kind alone at the late shares (`late_real` of them real,
-    processed and plain in their ratio), once. 4b reads `last` records: `late_backchannel` of them of the
-    backchannel kind, and of the barge-in kind, of each pool the first folders of the order 4a reads, what makes
-    `late_real` of the stage real.
+    the dialogues with `real_3b` of them real, processed and plain in their ratio, once; 4a the barge-in kind alone
+    at the late shares (`late_real` of them real, processed and plain in their ratio), once. 4b reads `last`
+    records: `late_backchannel` of them of the backchannel kind, and of the barge-in kind, of each pool the first
+    folders of the order 4a reads, what makes `late_real` of the stage real.
 
     From 3b on a stage names no composition twice: no folder twice, and no processed part beside the folder it was
     made from (`sources` maps a processed part to it: the same compositions, of the same draw). 4a and 4b read at
@@ -188,7 +188,7 @@ def stages(kinds, shares, seed, last, sources=None, only=tuple(NEEDS), drawn=Non
         if stage in only:
             data[stage] = mixed("single", early, sum(count for count, _ in kinds["single"]["plain"].values()))
     if "3b" in only:
-        data["3b"] = mixed("dialogues", early)
+        data["3b"] = mixed("dialogues", late(shares["real_3b"]))
     if "4a" in only:
         data["4a"] = mixed("bargein", late(shares["late_real"]))
     if "4b" in only:

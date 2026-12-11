@@ -45,12 +45,24 @@ def test_stages_2_and_3a_read_the_single_turns_as_c2_read_them():
 
 
 def test_3b_reads_every_real_dialogue_once_at_the_share_of_the_mix():
-    made = user_side.stages(KINDS, MIX, 0, LAST)
+    made = user_side.stages(KINDS, MIX | {"real_3b": 0.45}, 0, LAST)  # a fixed share: whole folders reach it here
     folders = listed(made, "3b")
     assert len(folders) == len(set(folders)) and set(folders) <= {f for one in KINDS["dialogues"].values() for f in one}
     assert {f for f in folders if f.startswith("rd/")} == set(KINDS["dialogues"]["real"])  # the scarce pool, whole
     assert share(made, "3b", "real") == pytest.approx(0.45, abs=0.01)
-    assert share(made, "3b", "processed") == pytest.approx(0.30, abs=0.02)
+    rest = (1 - 0.45) / (1 - MIX["real"])  # processed and plain keep their ratio
+    assert share(made, "3b", "processed") == pytest.approx(MIX["processed"] * rest, abs=0.02)
+
+
+def test_3b_alone_reads_real_3b_real_and_stages_2_and_3a_keep_the_real_share_of_the_mix():
+    shares = MIX | {"real_3b": 0.60}
+    made, before = user_side.stages(KINDS, shares, 0, LAST), user_side.stages(KINDS, MIX | {"real_3b": 0.45}, 0, LAST)
+    folders = listed(made, "3b")
+    assert {f for f in folders if f.startswith("rd/")} == set(KINDS["dialogues"]["real"])  # every real dialogue once
+    assert share(made, "3b", "real") == pytest.approx(0.60, abs=0.01)
+    assert share(made, "3b", "processed") / share(made, "3b", "plain") == pytest.approx(0.30 / 0.25, abs=0.1)
+    assert len(folders) < len(listed(before, "3b"))  # the same real records, fewer synthetic ones
+    assert all(listed(made, stage) == listed(before, stage) for stage in ("2", "3a", "4a", "4b"))
 
 
 def test_4a_reads_the_barge_in_kind_alone_with_the_late_real_share():
