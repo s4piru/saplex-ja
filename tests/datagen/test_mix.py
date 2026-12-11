@@ -10,6 +10,7 @@ import tomllib
 from saplex.datagen import user_side
 
 MIX = tomllib.loads((Path(__file__).parents[2] / "configs" / "data" / "user_side.toml").read_text("utf-8"))["mix"]
+MIX |= {"late_real": 0.30}  # a fixed share, as 3b's below: the pools of KINDS are sized for it, not for 0145's 0.50
 EARLY = {pool: MIX[pool] for pool in user_side.POOLS}
 
 

@@ -15,6 +15,11 @@ rows = 1e-4
 proj = 1e-4
 adapter = 5e-5
 
+# Stage C of plan v2 (`train --v2`): C2's 4a reads its 12,752 records as often as M4-03's 1,000 updates read its
+# 10,098 (1.188 reads a record): round(1000 x 12,752 / 10,098) (M7-C8, decision 0145).
+[v2]
+steps = 1263
+
 # A pack of the streaming ear (decision 0099): the ear is frozen from stage 2 on.
 [student.rates]
 lora = 1e-5
