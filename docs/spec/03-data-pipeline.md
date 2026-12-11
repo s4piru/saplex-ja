@@ -424,9 +424,11 @@ neither drawn nor cut, `--times` not applying). A part is heard once: `floor` re
 `--after <run,...>` leaves out the parts of the clips of earlier finished runs; a part that might not end before the
 deadline is not begun (counted), so a run always writes its results. `--paused <run,...>` takes only the turns with a
 pause of their own (PAUSE_S behind a filler or a particle, on the stored words and again on the recognizer's, inside
-its words with no gap over PAUSE_S[1], as `natural` takes one) whose text, punctuation and spaces aside, no clip of
-those runs of the same voice is in or holds (`unused_pause`), a voice with one turn or more a dialogue (`real
---fewest 1`).
+its words with no gap over PAUSE_S[1], as `natural` takes one) whose text, punctuation, spaces and `_` aside, no clip
+of those runs of the same voice is in or holds (`unused_pause`), of the dialogues with a voice of one diarizer turn of
+1.5 s or more, a voice with one turn or more a dialogue (`real --fewest 1`; a dialogue of one exchange is numbered by
+its place in the set, as every dialogue, so no two records of a set share a name); an acknowledgement that opens a
+turn it leaves out is in that turn, as in a turn taken, and stays out of the bank.
 An acknowledgement (`acknowledgements`: a user item of `configs/backchannels.json` that opens its
 voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s behind, 1.2 s at most, heard as its item)
 of a voice kept goes to the run's `backchannels.json` as that voice's own (decision 0129); with `--split dev` every
@@ -591,7 +593,8 @@ which are 157, 10 and 33 of the 200 voices (`docs/decisions/0039-splits-as-built
 
 Every user voice of the sets above is one generator on a clean line. A build of stages 1b to 4b (and the head
 data) reads three pools, at the shares of `[mix]` in `configs/data/user_side.toml` (real 0.45, processed 0.30,
-plain 0.25; starting values, settled in C1):
+plain 0.25; starting values, settled in C1; 3b at `real_3b` real and 4a and 4b at `late_real`, processed and plain
+in their ratio: `stages`):
 
 | Pool | What it is | Made by |
 |---|---|---|
@@ -682,11 +685,11 @@ numbers of training records, into the list for `--data` of `scripts/train_thinke
 an order drawn with the seed, a folder again when its pool is short for its share. `stages` mixes each kind of
 `[sets]` so (a kind without real records at the shares of the other two) and gives the data of each stage of C2,
 with the records and hours each reads by pool and kind (decision 0136): 2 and 3a the single turns at `[mix]`, as
-many as the plain set has (as C2 read them); 3b the dialogues (first compositions) with `real_3b` real (0144;
-processed and plain in their ratio), as many as read no pool twice (`once`: the scarce pool whole); 4a the
-barge-in kind alone (second compositions), once, at the late shares (`late_real` 0.30 real, processed and plain in
-their ratio); 4b as many records as its updates draw (steps x batch x accumulate of `4b.toml`): `late_backchannel`
-(0.17, today's share) of them of the backchannel
+many as the plain set has (as C2 read them); 3b the dialogues (the compositions named, of any draw) with `real_3b`
+real (for 0144's goal on real pause turns; processed and plain in their ratio), as many as read no pool twice
+(`once`: the scarce pool whole); 4a the barge-in kind alone (second compositions), once, at the late shares
+(`late_real` 0.30 real, processed and plain in their ratio); 4b as many records as its updates draw (steps x batch x
+accumulate of `4b.toml`): `late_backchannel` (0.17, today's share) of them of the backchannel
 kind, and of the barge-in kind, of each pool the first folders of the order 4a reads, as much as makes `late_real`
 of the stage real. From 3b on a stage names no composition twice: no folder twice, and no processed part beside the
 folder it was made from (`source` of its `records.json`: the same compositions, of the same draw). `stages` refuses
@@ -704,8 +707,8 @@ processed pool the runs of `process` or single parts of them that `--processed` 
 between the two pools is in what is named), and `--stages` writes those stages alone (each from the kinds it reads;
 2 and 3a together), keeping the others of the file, at its `seed`; `shares` are those of the last write, and the
 `pools` of a kind those of the last write that read it. A kind that no stage written reads, a kind read with no
-processed name, a part named twice, or a name with no part, is refused. 4b written alone takes the barge-in order of
-its own sets, so 4a and 4b are written together when the barge-in sets change. `--data
+processed name, a part or a real set named twice, or a name with no part, is refused. 4b written alone takes the
+barge-in order of its own sets, so 4a and 4b are written together when the barge-in sets change. `--data
 configs/data/user_side_mix.json:<stage>` of the trainer names the folders of a stage (`stage_data`).
 
 ## Real conversations (plan v2, A9)

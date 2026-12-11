@@ -251,16 +251,17 @@ def real(
     composed, and the user's channel of the record goes through a chain of the table. Every record is of the split
     `train`, has the label of its speaker as the user's voice and the rights row of its source. A user's turn that
     ends on a word that continues the sentence (`trailing`) has the response delay of one, and one whose clip has a
-    `pause` (s in the clip) holds it as its `natural` pause (`timeline.compose`), at the clip's speed. A dialogue is
-    numbered by its place in `groups` after `first`, the place of `groups` in the whole set. With `bank` (see
-    `own`), the user says the backchannels of its own voice over some answers (`compose`). `draw` as for
+    `pause` (s in the clip) holds it as its `natural` pause (`timeline.compose`), at the clip's speed. A single turn
+    (stage 1b) is numbered by its exchange, a dialogue (of one exchange too) by its place in `groups` after `first`,
+    the place of `groups` in the whole set. With `bank` (see `own`), the user says the backchannels of its own voice
+    over some answers (`compose`). `draw` as for
     `saplex.cloud.records.record`; the speed rates and the chain of the user's channel draw afresh with it. A record
     of 4a has the table's overlap in `gen.overlap_s` (`saplex.cloud.records.overlapping`).
     """
     cfg, gen = real_records.overlapping(cfg, gen, None, stage)
     records, dropped, kept, kinds = [], {}, [], {}
     for index, group in enumerate(groups):
-        number = int(group[0]) if len(group) == 1 else first + index
+        number = int(group[0]) if stage[0] == "1b" else first + index  # `held_records` reads a d1b name's exchange
         name, source = f"d{stage[0]}-{number:06d}", clips[group[0]]["source"]
         drawn = number + real_records.OFFSET * draw  # the speed and the chain draw afresh in another composition
         rng = random.Random(f"{drawn}:{name}")

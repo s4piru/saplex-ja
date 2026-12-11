@@ -1035,11 +1035,11 @@ SHORTEST = 0.1  # s of a stretch that the ruler hears at the least: the encoder'
 
 def unused_pause(said, loud, text, first, last, taken) -> str | None:
     """None if the turn of the words `first` to `last` of `said` (stored words of a window with the levels `loud`
-    and the text `text`) is one that `floor --paused` takes, else why not: its text, punctuation and spaces aside,
-    is in or holds one of `taken` (the voice's texts of turns that earlier runs took, so stripped), or no pause of
-    PAUSE_S behind a filler or a particle lies between these words."""
+    and the text `text`) is one that `floor --paused` takes, else why not: its text, punctuation, spaces and `_`
+    aside (an aligner drops them), is in or holds one of `taken` (the voice's texts of turns that earlier runs took,
+    so stripped), or no pause of PAUSE_S behind a filler or a particle lies between these words."""
     said_text = rules.excerpt(said, text, first, last)
-    bare = re.sub(r"\W", "", said_text)
+    bare = re.sub(r"[\W_]", "", said_text)
     if any(bare in one or one in bare for one in taken):
         return "turns taken before"
     words = said[first : last + 1]
@@ -1088,18 +1088,19 @@ def floor_cut_job(split: str, name: str, items: list, keep: bool = True, taken: 
     from its stored words (`words_job`) and the manifest of its archive read again in memory (its diarizer turns, whose
     labels become `rules.talker`). A dialogue of the corpus whose id a held-out part has, or another part of `split`
     (the same ids are in both subsets; a run of a part of them is as another), is passed over (the counts are kept); in
-    the others with a voice of FLOOR_SIZES[0] diarizer turns of SECONDS[0] or more, the turns of each voice where the
-    floor passes (`rules.floor_turns`: from a sentence's start to a sentence with a proof, "floor" or "quiet"; a window
-    begins a sentence if the stored window of its dialogue before it, or the dialogue's start, lies less than
-    `jchat.SHORT` before it and its text ends a sentence) that no diarizer turn of another voice overlaps
+    the others with a voice of FLOOR_SIZES[0] (with `taken`, one) diarizer turns of SECONDS[0] or more, the turns of
+    each voice where the floor passes (`rules.floor_turns`: from a sentence's start to a sentence with a proof, "floor"
+    or "quiet"; a window begins a sentence if the stored window of its dialogue before it, or the dialogue's start, lies
+    less than `jchat.SHORT` before it and its text ends a sentence) that no diarizer turn of another voice overlaps
     (`jchat.alone`); `rules.taken` takes every voice of each dialogue with FLOOR_SIZES turns, DRAWN x SHOW_TURNS in the
     part (a part has one show), in its order. A turn's text is the corpus's with its punctuation (`rules.excerpt`). The
-    acknowledgements of the user items `items` (`rules.acknowledgements`) outside the turns, each with an entry of the
-    ruler (`ruler_job`): the part's folder below the J-CHAT root, its stretch, the voice's other speech, the other
-    speaker's, and a control word of the voice. With `split` "dev", every acknowledgement and no turn. Returns the drawn
-    dialogues (voice, turns of (wave, text, proof)), the acknowledgements (voice, item, wave, entry) and counts; without
-    `keep`, the counts alone. With `taken` (voice: the texts of its turns in earlier runs, `floor --paused`), only the
-    turns that `unused_pause` passes, and a voice with one of them or more gives a dialogue."""
+    acknowledgements of the user items `items` (`rules.acknowledgements`) outside the turns (those that `taken` leaves
+    out too), each with an entry of the ruler (`ruler_job`): the part's folder below the J-CHAT root, its stretch, the
+    voice's other speech, the other speaker's, and a control word of the voice. With `split` "dev", every
+    acknowledgement and no turn. Returns the drawn dialogues (voice, turns of (wave, text, proof)), the acknowledgements
+    (voice, item, wave, entry) and counts; without `keep`, the counts alone. With `taken` (voice: the texts of its
+    turns in earlier runs, `floor --paused`), only the turns that `unused_pause` passes, and a voice with one of them
+    or more gives a dialogue."""
     import random
 
     from saplex.cloud import jchat
@@ -1121,13 +1122,14 @@ def floor_cut_job(split: str, name: str, items: list, keep: bool = True, taken: 
 
     def enough(cut):
         long = Counter(label for a, b, label in diarized.get(cut, ([], []))[0] if b - a >= builds.SECONDS[0])
-        return max(long.values(), default=0) >= FLOOR_SIZES[0]
+        return max(long.values(), default=0) >= (FLOOR_SIZES[0] if taken is None else 1)
 
     eligible = {cut for cut in cuts if cut not in held and twice[cut] == 1 and (split != "train" or enough(cut))}
     counts.update({"cuts": len(set(cuts)), "held cuts": len(set(cuts) & held), "cuts eligible": len(eligible)})
     counts["cuts in two parts"] = sum(twice[cut] > 1 for cut in set(cuts))
     audio = part_audio(part)
     by_cut, found, spoken_by, windows = {}, [], {}, {}  # spoken_by: every word of each voice of a dialogue
+    within = set()  # the words of every turn of one speaker, `--paused` leaving it out too: a nod in one is part of it
     for k, (text, said, (first, last), cut, second) in enumerate(zip(texts, stored, spans, cuts, starts, strict=True)):
         if cut not in eligible or not said:
             continue
@@ -1145,6 +1147,7 @@ def floor_cut_job(split: str, name: str, items: list, keep: bool = True, taken: 
             if jchat.alone(diarizer, second + said[a][1], second + said[b][2]) != voices[a]:
                 counts["turns not one speaker"] += 1  # another voice's diarizer turn inside its span
                 continue
+            within.update((k, at) for at in range(a, b + 1))
             if taken is not None and (why := unused_pause(said, loud, text, a, b, taken.get(voices[a], []))):
                 counts[why] += 1
                 continue
@@ -1160,9 +1163,6 @@ def floor_cut_job(split: str, name: str, items: list, keep: bool = True, taken: 
             span = (first + round(word[1] * jchat.RATE), first + round(word[2] * jchat.RATE))
             spoken_by.setdefault(cut, []).append((voice, span, inside, word[2] - word[1]))
     counts["voices with 2 turns"] = sum(len(t) >= FLOOR_SIZES[0] for v in by_cut.values() for t in v.values())
-    within = {
-        (k, at) for one in by_cut.values() for turns in one.values() for k, a, b, _ in turns for at in range(a, b + 1)
-    }
     counts["acknowledgements inside a turn"] = sum((nod[1], nod[2]) in within for nod in found)
     found = [nod for nod in found if (nod[1], nod[2]) not in within]  # an acknowledgement that begins a turn is in it
     owned, room = {nod[5] for nod in found}, DRAWN * rules.SHOW_TURNS
@@ -1629,9 +1629,9 @@ def manifest(
     `-3b` for its dialogues) below `saplex.cloud.user_side.RECORDS`; the plain sets are `[sets]` of
     `configs/data/user_side.toml`. `stages`: the stages written into `out` (2 and 3a, one mix, together); the others
     it has stay as they are, drawn with its `seed`; `shares` are those of the last write, and the `pools` of a kind
-    those of the last write that read it. Every kind that a stage written reads needs a processed name, and a part is
-    named once. Prints the folders read whose compositions are known by the folder alone (no `text`, `said` or `run`
-    in its `records.json`)."""
+    those of the last write that read it. Every kind that a stage written reads needs a processed name, and a part or
+    a real set is named once. Prints the folders read whose compositions are known by the folder alone (no `text`,
+    `said` or `run` in its `records.json`)."""
     only = stages.split(",")
     if ("2" in only) != ("3a" in only):
         raise ValueError("stages 2 and 3a are one mix: write them together")
@@ -1675,6 +1675,8 @@ def manifest(
         if kind not in needed:
             raise ValueError(f"--real names {kind}, which the stages {stages} do not read")
         for name in sets.split("+"):
+            if any(f"{builds.RECORDS}/{name}" in pools.get("real", {}) for pools in kinds.values()):
+                raise ValueError(f"--real names {name} twice")
             add(kind, "real", f"{builds.RECORDS}/{name}", listed(data, f"{on_data}/{name}"))
     kinds = {
         kind: {pool: {f: one for f, one in folders.items() if one[0]} for pool, folders in pools.items()}
@@ -1783,8 +1785,8 @@ def floor(
     dialogues of one voice for training (then `reply --clips <run>` and `real`), or with `--split dev` the folder
     E5_SET. With `--cut-only`, the CPU cut alone (`floor_cut_job`, no wave kept), its counts summed and the turns
     drawn of each part: the pilot. With `--paused <run,...>` (runs below user-side with `clips.json`), only the turns
-    with a pause of their own whose text, punctuation and spaces aside, no clip of those runs of the same voice is
-    in or holds (`unused_pause`), a voice with one such turn or more a dialogue. The CPU is not in the price
+    with a pause of their own whose text, punctuation, spaces and `_` aside, no clip of those runs of the same voice
+    is in or holds (`unused_pause`), a voice with one such turn or more a dialogue. The CPU is not in the price
     printed."""
     stored = sorted(Path(one.path).stem for one in data.listdir(f"jchat/words/{split}") if one.path.endswith(".json"))
     parted = [one for one in names.split(",") if one] or stored
@@ -1799,10 +1801,10 @@ def floor(
         for row in json.loads(b"".join(data.read_file(f"user-side/{run}/clips.json")))
     }
     parted = [one for one in parted if one not in heard]
-    taken = {} if paused else None  # each voice's texts of the runs `paused`, punctuation and spaces aside
+    taken = {} if paused else None  # each voice's texts of the runs `paused`, punctuation, spaces and `_` aside
     for run in paused.split(",") if paused else []:
         for row in json.loads(b"".join(data.read_file(f"user-side/{run}/clips.json"))):
-            if bare := re.sub(r"\W", "", row["text"]):
+            if bare := re.sub(r"[\W_]", "", row["text"]):
                 taken.setdefault(row["voice"], []).append(bare)
     items = list(json.loads((CONFIGS / "backchannels.json").read_text(encoding="utf-8"))["u"])
     if cut_only:
