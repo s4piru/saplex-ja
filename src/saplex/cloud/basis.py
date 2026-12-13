@@ -28,7 +28,7 @@ from saplex.datagen import basis
 from saplex.datagen.quality import check_record, dbfs
 from saplex.datagen.readings import reading
 from saplex.datagen.schema import DialogueMeta, Utterance
-from saplex.datagen.streams import FRAME, Rejection, build_stream
+from saplex.datagen.streams import FRAME, LEAD, Rejection, build_stream
 from saplex.datagen.timeline import RATE, SAMPLES
 from saplex.text import charset
 
@@ -88,7 +88,8 @@ def place(spell, words, tok_ids, clips, turns, spec, tokens) -> list[dict | str]
     `saplex.datagen.barge_in.cut`) is `alignment`: the clip does not hold them, so `lay` would feed tokens with no
     sound, or drop the turn (more than two such tokens) and leave its time in a record with no tokens. A clip with
     text whose loudest 10 ms (`loudest`) is below QUIET is `alignment` too, and not `silent`: its track lost the
-    turn that the person said, and a record must not leave the user's turn before it unanswered (decision 0146)."""
+    turn that the person said, and a record must not leave the user's turn before it unanswered (decision 0146); so
+    is one whose clip has sound but none under its tokens (`under`)."""
     out, texts = [None] * len(clips), []
     for at, ids in enumerate(tok_ids):
         display = spell(ids) if ids else ""
@@ -115,17 +116,26 @@ def place(spell, words, tok_ids, clips, turns, spec, tokens) -> list[dict | str]
         display, read = spell(ids), reading(spell(ids), {})
         timing = token_onsets(display, read, char_spans([spell(ids[: k + 1]) for k in range(len(ids))]), timed)
         made = build_stream(Utterance("agent", display, read, ids, "statement", "bs"), timing, spec, {})
-        out[at] = "alignment" if isinstance(made, Rejection) else {"ids": ids, "display": display, "built": made}
-        if not isinstance(made, Rejection):
-            out[at] |= {"onsets": timing.onset_s, "end": timed[-1][2]}
+        if isinstance(made, Rejection) or loudest(under(clips[at], made)) < QUIET:
+            out[at] = "alignment"
+            continue
+        out[at] = {"ids": ids, "display": display, "built": made, "onsets": timing.onset_s, "end": timed[-1][2]}
     return out
 
 
 def loudest(pcm) -> float:
-    """The level in dBFS (RMS) of the loudest 10 ms of `pcm` (24 kHz, at least 10 ms), on a grid from its start."""
+    """The level in dBFS (RMS) of the loudest 10 ms of `pcm` (24 kHz), on a grid from its start; -120 (the floor of
+    `dbfs`) when it is shorter than 10 ms, too short to hold a sound."""
     hop = RATE // 100
     windows = np.asarray(pcm[: len(pcm) // hop * hop], np.float64).reshape(-1, hop)
-    return dbfs(windows[np.square(windows).mean(axis=1).argmax()])
+    return dbfs(windows[np.square(windows).mean(axis=1).argmax()]) if len(windows) else -120.0
+
+
+def under(clip, built) -> np.ndarray:
+    """The samples of `clip` where the tokens of its stream `built` (what `build_stream` returned) sound: from its
+    SE to its SS, LEAD frames later (the clip starts `stats["clip"]` frames behind the SE)."""
+    label, _, _, stats = built
+    return clip[max(0, LEAD - stats["clip"]) * SAMPLES : max(0, len(label) + LEAD - stats["clip"]) * SAMPLES]
 
 
 def answers(turn, user_turns, agent_turns) -> bool:

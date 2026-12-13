@@ -749,7 +749,8 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
   own times, not its clip's) before the first or behind the last (`coverage`: speech with no tokens), whose words
   the aligner timed more than half a frame past the clip's end (`alignment`: tokens with no sound), whose clip's
   loudest 10 ms is below -50 dBFS while its transcript has text (`alignment`, not `silent`: the track lost the turn;
-  decision 0146), or whose alignment confidence is below 0.9 is not placed, nor is a turn that was not heard. A long one (over `BACK_S` =
+  decision 0146), whose clip has no such 10 ms where its tokens sound (SE to SS, 3 frames later; `alignment`), or
+  whose alignment confidence is below 0.9 is not placed, nor is a turn that was not heard. A long one (over `BACK_S` =
   1.2 s) ends the stretch there, and so does a short one, unless `silent`, that answers a long user turn (the user's
   last long turn before it ends at most 0.8 s after its start, and no agent turn starts between that end and it;
   short user turns between change nothing), as its SE would be PAD. Another short one is

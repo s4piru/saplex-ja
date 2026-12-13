@@ -504,22 +504,30 @@ def test_a_turn_whose_words_are_timed_past_its_clip_is_not_placed(past, placed, 
         assert basis.lay(40, np.zeros(40 * SAMPLES, "float32"), spoken, [], SPEC)["dropped"] == []
 
 
+SINE = np.sin(2 * np.pi * 1000 * np.arange(RATE) / RATE)  # 1 kHz, 1 s: its RMS is 3 dB under its peak
+
+
 @pytest.mark.parametrize(
-    ("level", "whole", "kind"),
+    ("level", "where", "kind"),
     [
-        (None, True, "alignment"),  # digital silence: the track lost the turn
-        (-60.0, True, "alignment"),
-        (-50.1, False, "alignment"),  # its loudest 10 ms just under QUIET
-        (-49.9, False, "placed"),  # and just over it
-        (-45.0, True, "placed"),  # quiet, and still a voice
+        (None, "all", "alignment"),  # digital silence: the track lost the turn
+        (-60.0, "all", "alignment"),
+        (-50.1, "10 ms", "alignment"),  # its loudest 10 ms just under QUIET
+        (-49.9, "10 ms", "placed"),  # and just over it
+        (-45.0, "all", "placed"),  # quiet, and still a voice
+        (-51.0, "sine", "alignment"),  # the level is the RMS: this sine's peak is at -48 dBFS
+        (-49.0, "sine", "placed"),
     ],
 )
-def test_a_turn_whose_clip_holds_no_sound_is_lost_as_alignment(level, whole, kind):
+def test_a_turn_whose_clip_holds_no_sound_is_lost_as_alignment(level, where, kind):
     turn = (5.0, 5.6)  # its clip is 4.8-5.8 s of the track
     first, last = basis.clip_range(turn)
     clip = np.zeros(last - first, "float32")
+    if where == "sine":
+        clip[:] = 10 ** (level / 20) * np.sqrt(2) * SINE[: len(clip)]
+    elif level is not None:
+        clip[slice(None) if where == "all" else slice(2400, 2640)] = 10 ** (level / 20)  # all of it, or one 10 ms
     if level is not None:
-        clip[slice(None) if whole else slice(2400, 2640)] = 10 ** (level / 20)  # all of it, or one 10 ms
         assert cloud.loudest(clip) == pytest.approx(level, abs=1e-3)
 
     def timed(clips, texts):  # the words of each clip, in its turn
@@ -528,6 +536,38 @@ def test_a_turn_whose_clip_holds_no_sound_is_lost_as_alignment(level, whole, kin
     [found] = cloud.place(spell, timed, [list(range(1000, 1004))], [clip], [turn], SPEC, TOKENS)
     assert (found if isinstance(found, str) else "placed") == kind
     assert cloud.place(spell, timed, [[]], [clip], [turn], SPEC, TOKENS) == ["silent"]  # no text: still `silent`
+
+
+@pytest.mark.parametrize(
+    ("sound", "kind"),
+    [
+        ((0, 24000), "placed"),  # all of the clip
+        ((7680, 7920), "placed"),  # the first 10 ms under its tokens: its SE, LEAD frames later, at 0.32 s
+        ((7440, 7680), "alignment"),  # the 10 ms before
+        ((22800, 23040), "placed"),  # the last 10 ms: its SS, LEAD frames later, ends at 0.96 s
+        ((23040, 23280), "alignment"),  # the 10 ms behind
+        ((0, 7680), "alignment"),  # sound, and none under its tokens
+    ],
+)
+def test_a_turn_whose_tokens_lie_over_no_sound_is_lost_as_alignment(sound, kind):
+    turn = (5.0, 5.6)  # its clip is 4.8-5.8 s of the track
+    first, last = basis.clip_range(turn)
+    clip = np.zeros(last - first, "float32")
+    clip[slice(*sound)] = 0.1
+
+    def timed(clips, texts):  # 4 tokens at 0.5-0.8 s of the clip
+        return [[(text, 0.5, 0.9)] for text in texts]
+
+    [found] = cloud.place(spell, timed, [list(range(1000, 1004))], [clip], [turn], SPEC, TOKENS)
+    assert (found if isinstance(found, str) else "placed") == kind
+
+
+def test_a_clip_or_a_window_under_10_ms_holds_no_sound():
+    short = np.full(RATE // 100 - 1, 0.5, "float32")
+    assert cloud.loudest(short) == -120.0
+    assert cloud.place(spell, words, [list(range(1000, 1004))], [short], [(5.0, 5.6)], SPEC, TOKENS) == ["alignment"]
+    built = ([0, 0], None, None, {"clip": 10})  # a stream that ends LEAD frames before its clip starts
+    assert cloud.loudest(cloud.under(np.full(RATE, 0.5, "float32"), built)) == -120.0
 
 
 def test_a_transcript_that_did_not_end_is_unended_and_an_empty_one_silent():
