@@ -1,6 +1,7 @@
 """Tests of `scripts/user_side.py` that need no provider: what its entry points start and print."""
 
 import json
+import re
 import time
 from types import SimpleNamespace
 
@@ -60,7 +61,8 @@ def test_process_spreads_the_sources_over_its_jobs_and_prints_the_cost_of_an_hou
     second.asked.clear()
     user_side.process.info.raw_f(kind="bargein", run="20261209T000000Z", sample=0)
     assert (
-        first.asked[-1][0] == "20261209T000000Z" and [s for _, s in first.asked[-1][2]][0] == "M7-A4/20261207T033302Z"
+        first.asked[-1][0] == "20261209T000000Z"
+        and [s for _, s in first.asked[-1][2]][0] == "M7-C8/20261206T153045Z-4a-p"  # the first of `[sets].bargein`
     )
     assert second.asked == []
 
@@ -162,6 +164,20 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
     monkeypatch.setattr(user_side.data, "read_file", read_file)
     monkeypatch.setattr(user_side.runs, "listdir", lambda run: [p for p in parts if p.path.startswith(run + "/")])
     out = tmp_path / "mix.json"
+    # The sets of the repository, with plain sets of the barge-in and backchannel kinds of this test's own and
+    # `late_real` at 0.30, for which its pools are sized (as tests/datagen/test_mix.py).
+    configs = tmp_path / "configs"
+    (configs / "data").mkdir(parents=True)
+    (configs / "stages").mkdir()
+    (configs / "stages" / "4b.toml").write_bytes((user_side.CONFIGS / "stages" / "4b.toml").read_bytes())
+    tables = (user_side.CONFIGS / "data" / "user_side.toml").read_text(encoding="utf-8")
+    tables = re.sub(r"(?m)^late_real = [0-9.]+", "late_real = 0.30", tables)
+    tables = re.sub(r"(?ms)^bargein = \[.*?\]\n", 'bargein = ["M7-A4/a", "M7-A4/b", "M7-A4/c", "M7-A4/d"]\n', tables)
+    tables = re.sub(
+        r"(?ms)^backchannel = \[.*?\]\n", 'backchannel = ["M4-02/a", "M4-02/b", "M4-02/c", "M4-02/d"]\n', tables
+    )
+    (configs / "data" / "user_side.toml").write_text(tables, encoding="utf-8")
+    monkeypatch.setattr(user_side, "CONFIGS", configs)
     processed = "single=p1,dialogues=p2,bargein=p3,backchannel=M7-C8/p4"
     real = "single=r1,dialogues=r1-3b+r2-3b,bargein=" + "+".join(f"r{n}-4a" for n in range(6))
     user_side.manifest.info.raw_f(processed=processed, real=real, out=str(out))

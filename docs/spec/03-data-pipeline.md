@@ -502,8 +502,8 @@ yields 0.3 to 0.8 s after its words start ("yield"); `-v<variants>` has the same
 own (seeded first from the record's), so they are the same up to `u0`. `scripts/user_side.py::survey` counts all of it
 (`rules.spoken_over`).
 
-**Echo** (M7-C8, decision 0134). In `echo.share` (0.29 of 4a, 0.32 of 4b: about 0.20 of each stage's reads, of
-which real voices, 0.30 of 4a, never have it) of the records of stage 4a or 4b whose user is a designed
+**Echo** (M7-C8, decisions 0134 and 0145). In `echo.share` (0.29 of 4a, 0.32 of 4b: about 0.15 of each stage's
+reads, of which real voices, half of 4a, never have it) of the records of stage 4a or 4b whose user is a designed
 voice, the user's channel has the agent's voice as a microphone hears it from a loudspeaker (`augment.echo`, added
 before the chain of the user's side): through a reverberation of `echo.room_s`, between `echo.hz`, `echo.db` below
 the agent's energy and `echo.delay_s` (0.08-0.40 s, the round trip and the buffer of a call) behind it. Labels and
@@ -688,8 +688,8 @@ with the records and hours each reads by pool and kind (decision 0136): 2 and 3a
 many as the plain set has (as C2 read them); 3b the dialogues (the compositions named, of any draw) with `real_3b`
 real (for 0144's goal on real pause turns; processed and plain in their ratio), as many as read no pool twice
 (`once`: the scarce pool whole); 4a the barge-in kind alone (second compositions), once, at the late shares
-(`late_real` 0.30 real, processed and plain in their ratio); 4b as many records as its updates draw (steps x batch x
-accumulate of `4b.toml`): `late_backchannel` (0.17, today's share) of them of the backchannel
+(`late_real` 0.50 of the records real, decision 0145; processed and plain in their ratio); 4b as many records as
+its updates draw (steps x batch x accumulate of `4b.toml`): `late_backchannel` (0.17, today's share) of them of the backchannel
 kind, and of the barge-in kind, of each pool the first folders of the order 4a reads, as much as makes `late_real`
 of the stage real. From 3b on a stage names no composition twice: no folder twice, and no processed part beside the
 folder it was made from (`source` of its `records.json`: the same compositions, of the same draw). `stages` refuses

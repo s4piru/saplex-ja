@@ -43,21 +43,34 @@ def test_the_stage_files_load_with_the_keys_of_plan_v2_and_the_manifest_names_th
         "2": ["ear", "hold", "steps"],
         "3a": ["ear", "hold"],
         "3b": ["ear", "gap_s", "gaps", "hold", "steps"],
-        "4a": [],
+        "4a": ["steps"],
         "4b": ["basis"],
     }
     assert all(0.10 <= tables[stage]["ear"] <= 0.20 and tables[stage]["hold"] > 0 for stage in ("2", "3a", "3b"))
     assert (tables["3b"]["gaps"], tables["3b"]["gap_s"]) == (0.1, [2.0, 10.0]) and 0.10 <= tables["4b"]["basis"] <= 0.20
-    # The updates of a whole run are those of M4-03 (docs/reports/M4-03-stage4.md), 3b's raised to read C2's data as
-    # often as today's (M7-C8, decision 0144).
-    assert [(read[s] | tables[s])["steps"] for s in RECORDS] == [3000, 3375, 3188, 1000, 1000]
+    # The updates of a whole run are those of M4-03 (docs/reports/M4-03-stage4.md), 3b's and 4a's set to read C2's
+    # data as often as today's (M7-C8, decisions 0144 and 0145).
+    assert [(read[s] | tables[s])["steps"] for s in RECORDS] == [3000, 3375, 3188, 1263, 1000]
     # The data: whatever the manifest of the user side names for the stage, with the barge-ins of M7-A4 from 4a on.
     named = {stage: stage_data(f"{ROOT}/configs/data/user_side_mix.json:{stage}").split(",") for stage in RECORDS}
     sets = tomllib.loads((ROOT / "configs/data/user_side.toml").read_text("utf-8"))["sets"]
     assert all(named.values()) and named["2"] == named["3a"]
-    assert set(named["4a"]) < set(named["4b"]) and not set(named["3b"]) & set(named["4a"])  # 3b: C2's own sets
+    assert not set(named["3b"]) & set(named["4a"])  # 3b: C2's own sets
+    # 4b reads of each pool the first folders of the order 4a reads, and the backchannel kind (M7-C8, decision 0145).
+    pool = {f: "real" if f[0] == "/" else "processed" if f[-1].isdigit() else "plain" for f in named["4a"]}
+    for one in ("real", "processed", "plain"):
+        early = [folder for folder in named["4a"] if pool[folder] == one]
+        late = [folder for folder in named["4b"] if folder in early]
+        assert late and late == early[: len(late)]
+    assert set(named["4b"]) & set(sets["backchannel"]) and not set(named["4a"]) & set(sets["backchannel"])
+    # Nothing twice, and beside 4a's folders only the backchannel kind: five plain sets, six parts of its three runs.
+    extra = [folder for folder in named["4b"] if folder not in pool]
+    assert len(set(named["4b"])) == len(named["4b"]) and len(extra) == 11
+    assert sum(folder in sets["backchannel"] for folder in extra) == 5
+    runs = {"M7-C8/20261211T025540Z", "M7-C8/20261211T025545Z", "M7-C8/20261211T062458Z"}
+    assert {folder.rsplit("/", 1)[0] for folder in extra if folder not in sets["backchannel"]} == runs
     assert set(named["4a"]) & set(sets["bargein"]) and not set(named["3b"]) & set(sets["bargein"])
-    assert all(folder.startswith("M7-A4/") for folder in sets["bargein"])
+    assert all(folder.startswith("M7-C8/") and folder.endswith(("-4a-p", "-c8-p")) for folder in sets["bargein"])
 
 
 def test_the_entry_reads_the_table_with_its_flag_alone_and_a_fraction_scales_a_short_run(monkeypatch):
@@ -94,11 +107,11 @@ def test_the_entry_reads_the_table_with_its_flag_alone_and_a_fraction_scales_a_s
     assert (
         job.asked[1][-1] == "w" and found["warm"] == 0.03
     )  # no dev measure: the job is not given `dev`  # the warm-up and the cosine are shares of the run
-    assert [asked(stage=s, v2=True, fraction=0.25, **ears)["steps"] for s in RECORDS] == [750, 844, 797, 250, 250]
+    assert [asked(stage=s, v2=True, fraction=0.25, **ears)["steps"] for s in RECORDS] == [750, 844, 797, 316, 250]
     whole = asked(stage="2", v2=True, **ears)
     assert whole["steps"] == 3000 and "every" not in whole  # a whole run: the checkpoints of the loop
     assert asked(stage="2", v2=True, steps=10, **ears)["steps"] == 10
-    late = asked(stage="4a", v2=True, fraction=0.25)  # no table: the barge-ins are in its data
+    late = asked(stage="4a", v2=True, fraction=0.25)  # a table of its updates alone: the barge-ins are in its data
     assert late["v2"] and late["every"] == 62 and not {"ear", "hold", "anchor", "ears", "basis"} & set(late)
     # The real conversations are read only when their folders are named.
     assert "basis" not in asked(stage="4b", v2=True) and "basis" not in asked(stage="4b")
