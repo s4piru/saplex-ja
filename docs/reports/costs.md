@@ -12,17 +12,16 @@ One cap since 2026-12-10 (the owner): $2,000 for the month's total in the Modal 
 together; the plan's own $800 and the monthly $840 are lifted. Plan v2's jobs carry the tag of a task `M7-*`, and its
 line is the sum of the bill over those tags (`modal billing report --tag-names task`).
 
-**December 2026: $1,446.42 of $2,000, left $553.58; plan v2 $772.78, outside the plan $673.64** (read 2026-12-11 05:10
-UTC; by tag: M7-A1 4.83, M7-A2 63.97, M7-A3 28.64, M7-A4 1.14, M7-A5 4.77, M7-A6 5.61, M7-A7 0.77, M7-A9 7.21, M7-B1
+**December 2026: $1,502.24 of $2,000, left $497.76; plan v2 $828.48, outside the plan $673.75** (read 2026-12-13 18:13
+UTC; by tag: M7-A1 4.83, M7-A2 63.97, M7-A3 28.64, M7-A4 1.14, M7-A5 4.77, M7-A6 5.61, M7-A7 0.77, M7-A9 13.84, M7-B1
 14.28, M7-B2 49.94, M7-B4 73.36, M7-B5 13.65, M7-B6 2.37, M7-B7 0.11, M7-B8 3.40, M7-B9 0.32, M7-B10 7.00, M7-B11 5.58,
-M7-C1 260.08, M7-C2 10.64, M7-C7 14.45, M7-C8 121.20, M7-D1 17.88, M7-D2 49.16, M7-D3 6.80, M7-D4 5.61; tasks still
+M7-C1 260.08, M7-C2 57.71, M7-C7 14.45, M7-C8 123.19, M7-D1 17.88, M7-D2 49.16, M7-D3 6.80, M7-D4 5.61; tasks still
 running are billed further). The four baseline runs of M7-A2 cost $60.8; the J-CHAT build of M7-B1 $14.3.
 
 A task's amount is a guide since 2026-12-10 (the owner); the limit is the month's total. Forecast of what is still to
-spend, at measured rates: C1 and C8's data none (done; C8's 4a and 4b manifest is CPU), C2's extra updates (3b at 3,188
-updates, not 1,500) $7, A9's build $15, and as forecast on 2026-12-10: C2 $37, C3 $35, C4 $45, C7 $43, D2 $30, D3 $43,
-C5 $15, D5 $25, E1 $30: about $325, so the month ends near $1,770, about $230 under the cap. Launch rule: the month's
-total + the job's ceiling + 100 <= 1,980.
+spend, at measured rates (2026-12-13): C2's 4a $13, its end check $19, plain 4b $11, Basis 4b $11, and as forecast on
+2026-12-10: C3 $35, C4 $45, C7 $43, D2 $30, D3 $43, C5 $15, D5 $25, E1 $30: about $320, so the month ends near $1,820,
+about $180 under the cap. Launch rule: the month's total + the job's ceiling + 100 <= 1,980.
 
 ## Rows by task
 
@@ -84,3 +83,4 @@ total + the job's ceiling + 100 <= 1,980.
 | 2026-12-13 | M7-A9 | Modal: the build of Basis run 20261210T212935Z at 655cbd6 on an L4 (9 min), the audit of its records and checks on CPUs | 15 | 0.33 | the other four runs wait for the fix of `place` and its review; M7-A9 in December about 7.54 |
 | 2026-12-13 | M7-A9 | Modal: place again (five runs, L4), five builds of the Basis records (L4) and their audits and checks (CPU) at e36cf04 | 15 | 2.54 | 2,764 records, gate passed; the review's probes on the same tag 1.44; M7-A9 in December about 11.5 |
 | 2026-12-13 | M7-A9 | Modal: the five Basis runs built again at 0478fc5 (L4), their audits and the id lists (CPU) | 20 | 2.08 | 2,659 records, gate passed; M7-A9 billed 6.64 today with the review's probes 1.69; December about 13.9 |
+| 2026-12-13 | M7-C2 | Modal: H200 for stage 3b whole (3,188 updates, run `20261213T104533Z`, $25.98), its smoke and resume tests, the pack and the check of decision 0143 at its end ($18.76) (`docs/reports/M7-C2-run.md`) | 37 | 47.07 | M7-C2 billed 57.71 in December with stages 2 and 3a (10.64) and 4a's start; 4a, its check and 4b are still to come |
