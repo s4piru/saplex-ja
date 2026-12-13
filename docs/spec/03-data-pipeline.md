@@ -747,8 +747,9 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
   `build_stream` make the turn, as for every record. A turn whose transcript did not end (`unended`), is empty
   (`silent`), has a character that the scripts do not allow, whose timed words leave more than 1 s of the turn (its
   own times, not its clip's) before the first or behind the last (`coverage`: speech with no tokens), whose words
-  the aligner timed more than half a frame past the clip's end (`alignment`: tokens with no sound), or whose
-  alignment confidence is below 0.9 is not placed, nor is a turn that was not heard. A long one (over `BACK_S` =
+  the aligner timed more than half a frame past the clip's end (`alignment`: tokens with no sound), whose clip's
+  loudest 10 ms is below -50 dBFS while its transcript has text (`alignment`, not `silent`: the track lost the turn;
+  decision 0146), or whose alignment confidence is below 0.9 is not placed, nor is a turn that was not heard. A long one (over `BACK_S` =
   1.2 s) ends the stretch there, and so does a short one, unless `silent`, that answers a long user turn (the user's
   last long turn before it ends at most 0.8 s after its start, and no agent turn starts between that end and it;
   short user turns between change nothing), as its SE would be PAD. Another short one is

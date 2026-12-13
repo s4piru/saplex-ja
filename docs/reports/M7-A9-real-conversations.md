@@ -22,7 +22,7 @@ pieces 0, 20, 26, 31, 32, 40 and the persons bs-01, -20, -25, -26, -33, -39, -47
 | Turns, two-party stretches, `lay` (stream of a stretch: SE/SS/pauses from `build_stream`, backchannels, barge-in cut by `barge_in.cut`, weights) | same | same, grammar checker passes |
 | `asked`, `place` (aligner and `token_onsets`), `convert` (records of the schema, `check_record`) with the models as functions | `saplex.cloud.basis` | `tests/cloud/test_basis_convert.py` |
 | Fetch (writable cache), explore, turns (CPU), four jobs (clips CPU, hear H200, place L4, build L4, the longest clips first), shard on `/data/basis/records/<run>/` | `scripts/basis.py` (app `saplex-basis`) | plumbing test below; pilot open (Open 1) |
-| Reader `read` (turns files, no text; echo rows as `cuts`), `echo`, `echoed`; `pairs` leaves echoed pairs out; `place` does not place a partial transcript (`coverage`) nor words timed past the clip (`alignment`); `convert` refuses a record that would lose a long agent turn or talk over the user; a short answer to a long user turn that was not placed ends the stretch; `kept` ends a record before the SE of the agent turn behind it or of a short one over its end, and one frame behind its last user turn when no agent event follows | `saplex.datagen.basis`, `saplex.cloud.basis` | both test files |
+| Reader `read` (turns files, no text; echo rows as `cuts`), `echo`, `echoed`; `pairs` leaves echoed pairs out; `place` does not place a partial transcript (`coverage`) nor words timed past the clip or a silent clip (`alignment`); `convert` refuses a record that would lose a long agent turn or talk over the user; a short answer to a long user turn that was not placed ends the stretch; `kept` ends a record before the SE of the agent turn behind it or of a short one over its end, and one frame behind its last user turn when no agent event follows | `saplex.datagen.basis`, `saplex.cloud.basis` | both test files |
 | Rights row `basis-conversations-1500-ja` with new field `talker: false`; `prepare` refuses it | `configs/rights.jsonl`, `saplex.datagen.rights`, `scripts/train_talker.py::talker_records` | `tests/train/test_talker_train.py` |
 
 Weight rule: 1 up to 8 tokens, 8 / tokens above, floor 0.1; in the event of every agent turn.
@@ -49,7 +49,8 @@ No human listened: the agent's text is the thinker's transcript, placed by the a
 | Built at 655cbd6 | run 20261210T212935Z (10 pieces): 464 records, 9,971 s; refused: long turn over the user 115, dropped 38, at an edge 22; turns not heard in stretches 4 |
 | Audit of its records (start found: 464 of 464) | (a), (c), (d), (e), (b) long: 0; (b) placed short inside: 4 (1 a short answer); accepted: short lost non-answer or silent 21, short dropped as too close 1 |
 | Cause of the 4 and of the pilot's bs-046-08-18-002 | the aligner timed words past the clip's end (to 0.96 s in 0.43 s); `lay` dropped the turn (3+ tokens not heard) |
-| Placed turns timed past their clip, five runs | 294 (63 long; a dropped long one refuses its record); `place` now gives `alignment`: about 0.860 placed |
+| Placed turns timed past their clip, five runs (real clip lengths) | 304 (238 short, 66 long; a dropped long one refuses its record); `place` now gives `alignment`: 0.859 placed |
+| Placed turns with a silent clip (loudest 10 ms below -50 dBFS), the rest | 246 (225 short, 21 long; 197 below -60, 102 between -60 and -40; short turns' median -13.5); `alignment` (decision 0146): 0.845 placed |
 
 ## Cost
 | Run | Machine | Cost |
@@ -59,4 +60,4 @@ No human listened: the agent's text is the thinker's transcript, placed by the a
 | Build of run 20261210T212935Z (L4, 9 min), its audit (CPU, 17 min), checks | L4, CPU | about $0.5 |
 
 ## Open
-1. Place the five runs again (the fix of `place`), build and audit them, then the gate (decision 0141).
+1. Place the five runs again (both rules of `place`), build and audit them, then the gate (decision 0141).

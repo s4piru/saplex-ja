@@ -21,9 +21,11 @@ behind it (`bounds`). Speakers get labels that say nothing about the dataset.
 
 from collections import Counter
 
+import numpy as np
+
 from saplex.align.mapping import char_spans, token_onsets
 from saplex.datagen import basis
-from saplex.datagen.quality import check_record
+from saplex.datagen.quality import check_record, dbfs
 from saplex.datagen.readings import reading
 from saplex.datagen.schema import DialogueMeta, Utterance
 from saplex.datagen.streams import FRAME, Rejection, build_stream
@@ -33,6 +35,7 @@ from saplex.text import charset
 SPEECH = 30.0  # s of speech that a speaker needs to be taken as an agent or a user
 STAGE = ("4a",)  # the stage whose data these records are (plan v2, A9)
 COVER = 1.0  # s of a turn's clip, before its first or behind its last timed word, beyond which it is not placed
+QUIET = -50.0  # dBFS: a clip whose loudest 10 ms is below this holds no sound (decision 0146)
 
 
 def label(speaker) -> str:
@@ -83,7 +86,9 @@ def place(spell, words, tok_ids, clips, turns, spec, tokens) -> list[dict | str]
     before the first or behind the last is `coverage`: the transcript misses speech, which would sound with no
     tokens. One whose words the aligner timed past its end (by more than half a frame, the slack of
     `saplex.datagen.barge_in.cut`) is `alignment`: the clip does not hold them, so `lay` would feed tokens with no
-    sound, or drop the turn (more than two such tokens) and leave its time in a record with no tokens."""
+    sound, or drop the turn (more than two such tokens) and leave its time in a record with no tokens. A clip with
+    text whose loudest 10 ms (`loudest`) is below QUIET is `alignment` too, and not `silent`: its track lost the
+    turn that the person said, and a record must not leave the user's turn before it unanswered (decision 0146)."""
     out, texts = [None] * len(clips), []
     for at, ids in enumerate(tok_ids):
         display = spell(ids) if ids else ""
@@ -93,6 +98,8 @@ def place(spell, words, tok_ids, clips, turns, spec, tokens) -> list[dict | str]
             out[at] = "silent"
         elif "\ufffd" in display or not charset.is_allowed_text(display) or any(i not in tokens for i in ids):
             out[at] = "characters"
+        elif loudest(clips[at]) < QUIET:
+            out[at] = "alignment"
         else:
             texts.append(at)
     found = words([clips[at] for at in texts], [spell(tok_ids[at]) for at in texts])
@@ -112,6 +119,13 @@ def place(spell, words, tok_ids, clips, turns, spec, tokens) -> list[dict | str]
         if not isinstance(made, Rejection):
             out[at] |= {"onsets": timing.onset_s, "end": timed[-1][2]}
     return out
+
+
+def loudest(pcm) -> float:
+    """The level in dBFS (RMS) of the loudest 10 ms of `pcm` (24 kHz, at least 10 ms), on a grid from its start."""
+    hop = RATE // 100
+    windows = np.asarray(pcm[: len(pcm) // hop * hop], np.float64).reshape(-1, hop)
+    return dbfs(windows[np.square(windows).mean(axis=1).argmax()])
 
 
 def answers(turn, user_turns, agent_turns) -> bool:
