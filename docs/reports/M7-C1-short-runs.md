@@ -76,3 +76,5 @@ model in M7-A2 (`20261209T071119Z`, `071255Z`). Turns of E11 are 200 in 40 conve
    manifest, $3.86) ran and its 4a was stopped when the owner cut it. No ablation, no E3, E2, E5.
 
 Billed for M7-C1: $55.82 of $100 at 05:24 UTC on 2026-12-10 (the smoke included).
+
+Step 2 (the pause turns, the two delay arms and the third arm): `docs/reports/M7-C1-pause-arms.md`.

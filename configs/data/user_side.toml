@@ -1,10 +1,11 @@
 # The user side of the training data (docs/spec/03-data-pipeline.md, "User side"). Starting values of plan v2, A3.
 
-[mix]  # the share of the records that stages 2 to 3b read from each pool (settled in C1)
+[mix]  # the share of the records that stages 2 and 3a read from each pool (settled in C1); 3b reads `real_3b` real
 real = 0.45  # the user is a recorded clip
 processed = 0.30  # a synthetic record whose user channel went through a chain of [processed]
 plain = 0.25  # a synthetic record as it was made
-late_real = 0.30  # the real share of stages 4a and 4b (the owner, 2026-12-10); processed and plain keep their ratio
+real_3b = 0.62  # the real share of stage 3b alone (decision 0144); processed and plain keep their ratio
+late_real = 0.50  # the real share of stages 4a and 4b by records (decision 0145); processed and plain keep their ratio
 least_real = 0.25  # 4a and 4b read at least this much real, measured (the owner's 0.25-0.30)
 late_backchannel = 0.17  # the share of stage 4b of the backchannel kind, at most: today's (the lead, 2026-12-10)
 
@@ -45,19 +46,21 @@ single = [  # stages 1b, 2, 3a: M1-10 and M2-04
  "M2-04/20261206T115026Z", "M2-04/20261206T112439Z", "M2-04/20261206T112504Z", "M2-04/20261206T112529Z",
  "M2-04/20261206T112655Z", "M2-04/20261206T112720Z",
 ]
-dialogues = [  # stage 3b: M1-11 and M2-04
- "M1-11/20261205T025246Z", "M1-11/20261205T025318Z", "M1-11/20261205T025638Z", "M1-11/20261205T033830Z",
- "M2-04/20261206T073125Z", "M2-04/20261206T073136Z", "M2-04/20261206T132713Z", "M2-04/20261206T075453Z",
- "M2-04/20261206T133005Z", "M2-04/20261206T133030Z", "M2-04/20261206T134203Z", "M2-04/20261206T145122Z",
- "M2-04/20261206T145450Z", "M2-04/20261206T150120Z", "M2-04/20261206T075514Z", "M2-04/20261206T132839Z",
- "M2-04/20261206T151455Z", "M2-04/20261206T151520Z", "M2-04/20261206T152049Z", "M2-04/20261206T152415Z",
- "M2-04/20261206T153045Z", "M2-04/20261206T153110Z", "M2-04/20261206T165737Z", "M2-04/20261206T170104Z",
- "M2-04/20261206T171035Z", "M2-04/20261206T171201Z", "M2-04/20261206T171327Z", "M2-04/20261206T172057Z",
- "M2-04/20261206T172727Z", "M2-04/20261206T172853Z",
+dialogues = [  # stage 3b (M7-C8, decision 0144): Track B's 11 plain compositions at 0.10, and 3 of Track C's
+ "M7-C8/20261206T073136Z-3b-p", "M7-C8/20261206T132839Z-3b-p", "M7-C8/20261206T133005Z-3b-p",
+ "M7-C8/20261206T133030Z-3b-p", "M7-C8/20261206T151520Z-3b-p", "M7-C8/20261206T152049Z-3b-p",
+ "M7-C8/20261206T153045Z-3b-p", "M7-C8/20261206T170104Z-3b-p", "M7-C8/20261206T171035Z-3b-p",
+ "M7-C8/20261206T171327Z-3b-p", "M7-C8/20261206T172057Z-3b-p", "M7-C8/20261210T115043Z-3b-p",
+ "M7-C8/20261210T135609Z-3b-p", "M7-C8/20261210T141609Z-3b-p",
 ]
-bargein = [  # stage 4a: the records of M4-01 composed again with the overlap of M7-A4
- "M7-A4/20261207T033302Z", "M7-A4/20261207T033342Z", "M7-A4/20261207T033422Z", "M7-A4/20261207T033502Z",
+bargein = [  # stages 4a and 4b (M7-C8, 0145): the sources of Track B's last 5 runs of `process`, Track C's six
+ "M7-C8/20261206T153045Z-4a-p", "M7-C8/20261207T033302Z-c8-p", "M7-C8/20261207T033502Z-c8-p",
+ "M7-C8/20261206T133030Z-4a-p", "M7-C8/20261206T165737Z-4a-p", "M7-C8/20261206T171327Z-4a-p",
+ "M7-C8/20261206T145122Z-4a-p", "M7-C8/20261207T033342Z-c8-p",
+ "M7-C8/20261210T115043Z-4a-p", "M7-C8/20261210T135609Z-4a-p", "M7-C8/20261210T141609Z-4a-p",
+ "M7-C8/20261210T142418Z-4a-p", "M7-C8/20261210T174420Z-4a-p", "M7-C8/20261210T174915Z-4a-p",
 ]
-backchannel = [  # stage 4b: M4-02
- "M4-02/20261207T073633Z", "M4-02/20261207T073713Z", "M4-02/20261207T073753Z", "M4-02/20261207T073833Z",
+backchannel = [  # stage 4b (M7-C8, 0145): the four M4-02 sets at draws 2 and 3 but the sources of process 062458Z
+ "M7-C8/20261207T073753Z-c8-d2", "M7-C8/20261207T073833Z-c8-d2", "M7-C8/20261207T073633Z-c8-d3",
+ "M7-C8/20261207T073713Z-c8-d3", "M7-C8/20261207T073753Z-c8-d3", "M7-C8/20261207T073833Z-c8-d3",
 ]

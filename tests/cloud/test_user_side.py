@@ -471,6 +471,14 @@ def test_real_numbers_the_dialogues_of_a_part_after_those_before_it():
     assert found[0]["meta"].id == "d3b-000000" and later[0]["meta"].id == "d3b-000400"
 
 
+def test_a_dialogue_of_one_exchange_is_numbered_by_its_place_and_a_single_turn_by_its_exchange():
+    found, _, _, kinds = built([["0000", "0001"], ["0002"], ["0003", "0004"]], exchanges(5), REAL, ("3b",))
+    assert [one["meta"].id for one in found] == ["d3b-000000", "d3b-000001", "d3b-000002"] and len(kinds) == 3
+    assert [one["meta"].seed for one in found] == [0, 1, 2]  # `real --fewest 1`: no two records share a name
+    single = built([["0002"]], exchanges(3))[0][0]["meta"]
+    assert single.id == "d1b-000002"  # `held_records` and `replied_from` read the exchange of a d1b name
+
+
 def test_kept_audio_finds_the_user_on_channel_0_at_24_khz():
     from test_shards import record
 
