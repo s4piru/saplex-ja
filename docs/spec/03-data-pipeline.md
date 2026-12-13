@@ -762,7 +762,10 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
   past the end), or it crosses the edge of the stretch (beyond the first frame, whose label is IGNORE). Such a record
   would teach the agent to leave a turn unanswered. So is a record in which a long agent turn starts more than 0.8 s
   (`TALK_OVER`) before the end of a long user turn: it would teach the agent to talk over the user; a later start
-  (latching) stays. One rule, `saplex.datagen.basis.kept`, ends a record: before the earliest SE (LEAD + 2 frames
+  (latching) stays. So is a record whose user channel is silent throughout (`silent user channel`: its loudest
+  10 ms below -50 dBFS) or in which the first held agent turn after the start of a user turn whose part of the user
+  channel is silent starts at most 2 s (`ANSWER`) after its end (`an answer to a silent user turn`): it would teach
+  the agent to answer silence (`saplex.cloud.basis.unanswerable`, decision 0147). One rule, `saplex.datagen.basis.kept`, ends a record: before the earliest SE (LEAD + 2 frames
   before the start of the turn's clip) of an agent turn, placed or not, that starts in its last frame or behind it,
   or is short and crosses its end or is short, placed and its stream crosses the end (again at the new end, until
   there is none: that SE is no PAD of it), and one frame behind its last user turn when no agent event reaches past

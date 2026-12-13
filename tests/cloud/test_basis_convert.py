@@ -562,6 +562,70 @@ def test_a_turn_whose_tokens_lie_over_no_sound_is_lost_as_alignment(sound, kind)
     assert (found if isinstance(found, str) else "placed") == kind
 
 
+def test_the_tokens_of_a_clip_that_starts_after_its_se_sound_from_its_first_sample():
+    turn = (5.0, 5.6)  # its clip is 4.8-5.8 s of the track
+    first, last = basis.clip_range(turn)
+    clip = np.zeros(last - first, "float32")
+    clip[:240] = 0.1  # sound in its first 10 ms only
+
+    def timed(clips, texts):  # 4 tokens from the clip's first sample: it starts 5 frames, over LEAD, behind the SE
+        return [[(text, 0.0, 0.3)] for text in texts]
+
+    [found] = cloud.place(spell, timed, [list(range(1000, 1004))], [clip], [turn], SPEC, TOKENS)
+    assert isinstance(found, dict) and found["built"][3]["clip"] == 5
+
+
+@pytest.mark.parametrize(
+    ("start", "why"),
+    [
+        (3.0, "an answer to a silent user turn"),  # 1 s after the silent user turn ends
+        (1.5, "an answer to a silent user turn"),  # under it
+        (4.0, "an answer to a silent user turn"),  # ANSWER s after its end: the edge
+        (4.01, ""),  # later: no answer to it
+        (None, ""),  # no agent turn
+    ],
+)
+def test_a_record_whose_agent_answers_a_silent_user_turn_is_unanswerable(start, why):
+    user = np.random.default_rng(1).normal(0, 0.1, 10 * RATE).astype("float32")
+    user[RATE : 2 * RATE] = 0  # the user's turn at 1-2 s is silent, the one at 6-7 s is not
+    said, starts = [(1.0, 2.0), (6.0, 7.0)], [] if start is None else [start]
+    assert cloud.unanswerable(user, said, starts) == why
+    user[RATE : 2 * RATE] = 10 ** (-45 / 20)  # quiet, and still a voice
+    assert cloud.unanswerable(user, said, starts) == ""
+    assert cloud.unanswerable(np.zeros(10 * RATE, "float32"), said, starts) == "silent user channel"
+
+
+@pytest.mark.parametrize(
+    ("silent", "level", "kept", "why"),
+    [
+        ((9.0, 14.0), None, ["bs-012-00-01-001"], "an answer to a silent user turn"),  # the agent speaks at 15 s
+        ((9.0, 14.0), -45.0, ["bs-012-00-01-000", "bs-012-00-01-001"], None),  # quiet, and a voice
+        ((26.5, 33.0), None, ["bs-012-00-01-000", "bs-012-00-01-001"], None),  # no agent turn within ANSWER s
+        ((0.0, 100.0), None, [], "silent user channel"),
+    ],
+)
+def test_a_record_that_answers_a_silent_user_turn_is_refused(monkeypatch, silent, level, kept, why):
+    monkeypatch.setattr(cloud, "SPEECH", 5.0)
+    by, tracks_ = {who: basis.turns(rows) for who, rows in BY.items()}, tracks()
+    part = slice(round(silent[0] * RATE), round(silent[1] * RATE))  # of the user's track
+    tracks_[1][part] = 0 if level is None else tracks_[1][part] * 10 ** (level / 20) / 0.1
+    records, stats = cloud.convert(12, tracks_, by, heard(tracks_, by), codes, pack, SPEC, TOKENS, {}, set(), set(), [])
+    refused = {name.removeprefix("records refused: ") for name in stats if name.startswith("records refused")}
+    assert sorted(one["meta"].id for one in records) == kept and refused == ({why} if why else set())
+
+
+def test_an_agent_turn_that_lay_drops_answers_no_silent_user_turn(monkeypatch):
+    monkeypatch.setattr(cloud, "SPEECH", 5.0)
+    by, tracks_ = {who: basis.turns(rows) for who, rows in BY.items()}, tracks()
+    tracks_[1][round(4.4 * RATE) : round(7.5 * RATE)] = 0  # the agent's short turn at 8 s would answer it
+    heard_, turn = heard(tracks_, by), (0, (8.0, 8.3))
+    label, fed, cls, made = heard_[turn]["built"]
+    heard_[turn] = heard_[turn] | {"built": (label, fed, cls, made | {"clip": 10**4})}  # its SE before the record
+    records, stats = cloud.convert(12, tracks_, by, heard_, codes, pack, SPEC, TOKENS, {}, set(), set(), [])
+    assert stats["turns dropped: too close"] == 1  # `lay` dropped it, and the record stays
+    assert sorted(one["meta"].id for one in records) == ["bs-012-00-01-000", "bs-012-00-01-001"]
+
+
 def test_a_clip_or_a_window_under_10_ms_holds_no_sound():
     short = np.full(RATE // 100 - 1, 0.5, "float32")
     assert cloud.loudest(short) == -120.0

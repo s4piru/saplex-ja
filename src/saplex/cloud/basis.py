@@ -36,6 +36,7 @@ SPEECH = 30.0  # s of speech that a speaker needs to be taken as an agent or a u
 STAGE = ("4a",)  # the stage whose data these records are (plan v2, A9)
 COVER = 1.0  # s of a turn's clip, before its first or behind its last timed word, beyond which it is not placed
 QUIET = -50.0  # dBFS: a clip whose loudest 10 ms is below this holds no sound (decision 0146)
+ANSWER = 2.0  # s after the end of a user turn in which a held agent turn that starts answers it (decision 0147)
 
 
 def label(speaker) -> str:
@@ -138,6 +139,21 @@ def under(clip, built) -> np.ndarray:
     return clip[max(0, LEAD - stats["clip"]) * SAMPLES : max(0, len(label) + LEAD - stats["clip"]) * SAMPLES]
 
 
+def unanswerable(user, said, starts) -> str:
+    """Why a record gives its agent no audible cause to speak, or "": its user channel `user` (samples from the
+    record's first frame) is silent throughout (`loudest` below QUIET), or the first held agent turn that starts
+    (`starts`, s from the record's start) after the start of a user turn of `said` (as `lay` takes them) whose part
+    of `user` is silent starts at most ANSWER s after that turn's end: the record would teach the agent to answer
+    silence (decision 0147)."""
+    if loudest(user) < QUIET:
+        return "silent user channel"
+    for s, e in said:
+        later = [a for a in starts if a > s][:1]
+        if later and later[0] <= e + ANSWER and loudest(user[round(s * RATE) : round(e * RATE)]) < QUIET:
+            return "an answer to a silent user turn"
+    return ""
+
+
 def answers(turn, user_turns, agent_turns) -> bool:
     """Whether the agent's `turn` answers a long turn of the user: the user's last long turn (over `BACK_S`) that
     starts before it (of `user_turns`, in order) ends at most `TALK_OVER` after the turn's start, and none of the
@@ -195,9 +211,10 @@ def convert(
     in which a long agent turn would not sound in full, as `lay` dropped it or it crosses the stretch's edge (past the
     first frame, whose label is IGNORE), is refused: it would teach the agent to leave a turn unanswered; so is one in
     which a long agent turn starts more than `TALK_OVER` before the end of a long user turn: it would teach the agent
-    to talk over the user. Where a record starts and ends is `bounds`'s: behind the SS of a placed agent turn whose
-    stream crosses its start, before the earliest SE of an agent turn behind it or short over its end, and (`lay`) one
-    frame behind its last user turn when no agent event reaches past it; one of fewer than 2 frames is refused.
+    to talk over the user; so is one that gives the agent no audible cause to speak (`unanswerable`). Where a record
+    starts and ends is `bounds`'s: behind the SS of a placed agent turn whose stream crosses its start, before the
+    earliest SE of an agent turn behind it or short over its end, and (`lay`) one frame behind its last user turn when
+    no agent event reaches past it; one of fewer than 2 frames is refused.
     `short turns lost in records` counts the agent's short turns inside a kept record that were not placed for
     another reason than `silent` and meet no turn of the user; `turns not heard in stretches` the agent turns that
     `heard` lacks inside the stretches that the turns lost while heard leave."""
@@ -230,7 +247,7 @@ def convert(
             if f1 - f0 < 2:  # the trims of `bounds` left no record
                 stats["records refused: empty"] += 1
                 continue
-            spoken, longs, starts, edge = [], set(), [], False
+            spoken, longs, starts, begins, edge = [], set(), [], {}, False
             for turn in by_speaker[agent]:
                 one, long = heard.get((agent, turn)), turn[1] - turn[0] > basis.BACK_S
                 if isinstance(one, dict) and f0 * FRAME <= turn[0] and turn[1] <= f1 * FRAME:
@@ -242,6 +259,7 @@ def convert(
                     )
                     longs |= {frame} if long else set()
                     starts += [turn[0]] * long
+                    begins[frame] = turn[0] - f0 * FRAME  # s from the record's start
                 else:
                     edge |= long and basis.meets((turn[0], turn[1] - FRAME), (f0 * FRAME, f1 * FRAME)) > 0
             said = [
@@ -260,6 +278,10 @@ def convert(
             dropped = longs.intersection(lay["dropped"])
             if why := "at an edge" if edge else "over the user" if over else "dropped" if dropped else "":
                 stats[f"records refused: long turn {why}"] += 1
+                continue
+            held = sorted(start for frame, start in begins.items() if frame not in lay["dropped"])
+            if why := unanswerable(lay["user"], said, held):
+                stats[f"records refused: {why}"] += 1
                 continue
             user_codes, agent_codes = codes(lay["user"], lay["agent"])
             meta = DialogueMeta(
