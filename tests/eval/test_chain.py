@@ -43,6 +43,10 @@ def test_the_closed_loop_waits_for_the_end_of_the_answer_or_for_seven_seconds_wi
     assert not chain.due(early + [0] * (chain.WAIT - 1), 5, 10) and chain.due(early + [0] * chain.WAIT, 5, 10)
     across = [0] * 9 + [1] * 4  # one that goes on behind the question is: its last sound at frame 12
     assert not chain.due(across + [0] * (chain.QUIET - 1), 5, 10) and chain.due(across + [0] * chain.QUIET, 5, 10)
+    last = [0] * 10 + [1]  # the question's last frame is inside it, the frame behind it is not
+    assert not chain.due(last + [0] * (chain.WAIT - 1), 5, 10) and chain.due(last + [0] * chain.WAIT, 5, 10)
+    first = [0] * 11 + [1]
+    assert not chain.due(first + [0] * (chain.QUIET - 1), 5, 10) and chain.due(first + [0] * chain.QUIET, 5, 10)
     before = [1] * 5 + [0] * 6  # one before the question does not
     assert not chain.due(before + [0] * 30, 5, 10)
     endless = quiet + [1] * (chain.LONG - 1)

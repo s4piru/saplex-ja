@@ -68,9 +68,10 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
   suppression sends. The engine is the one that is served (`profile_ja_live.yaml`: it lays its room tone under
   them). The next question starts 1.5 s behind the last audible frame of the agent behind the question, 7 s
   behind a question without one (a start inside the question that stops before its end is none, since M7-C2;
-  before, the next question then followed at once), 20 s behind it at the latest (the closed loop). A question
-  is answered if a take-over starts behind its last frame and before the next question; the delay is that of E3.
-  The traces keep a log of every frame (`saplex.serve.engines.paper_ja.FRAME`). `run_paper.py::evaluate --chains` runs it. It is
+  before, it counted, and the next question could follow at once), 20 s behind it at the latest (the closed
+  loop). A question is answered if a take-over starts behind its last frame and before the next question; the
+  delay is that of E3. The traces keep a log of every frame (`saplex.serve.engines.paper_ja.FRAME`).
+  `run_paper.py::evaluate --chains` runs it. It is
   run twice: in the `dev` voices, and in a voice that the model has not heard, the audio files of a folder
   (`--how '[{"data": "<folder>"}]'`; for M6 the 40 questions in Open JTalk of `M6-06/inputs/ojt` on the runs
   volume, which are not in the repository). The dev voices alone do not show a thinker that is silent to other
