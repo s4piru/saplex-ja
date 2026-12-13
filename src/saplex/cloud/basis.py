@@ -81,7 +81,9 @@ def place(spell, words, tok_ids, clips, turns, spec, tokens) -> list[dict | str]
     the text of ids, `words(clips, texts)` the `(word, start_s, end_s)` of the aligner for each clip and its text,
     `tokens` the bytes of the thinker's tokens by id. A clip whose timed words leave more than COVER s of its turn
     before the first or behind the last is `coverage`: the transcript misses speech, which would sound with no
-    tokens."""
+    tokens. One whose words the aligner timed past its end (by more than half a frame, the slack of
+    `saplex.datagen.barge_in.cut`) is `alignment`: the clip does not hold them, so `lay` would feed tokens with no
+    sound, or drop the turn (more than two such tokens) and leave its time in a record with no tokens."""
     out, texts = [None] * len(clips), []
     for at, ids in enumerate(tok_ids):
         display = spell(ids) if ids else ""
@@ -98,6 +100,9 @@ def place(spell, words, tok_ids, clips, turns, spec, tokens) -> list[dict | str]
         first = basis.clip_range(turns[at])[0] / RATE  # the turn's times in its clip: turn - first
         if not timed or max(timed[0][1] + first - turns[at][0], turns[at][1] - first - timed[-1][2]) > COVER:
             out[at] = "coverage"
+            continue
+        if max(end for *_, end in timed) * RATE > len(clips[at]) + SAMPLES // 2:
+            out[at] = "alignment"
             continue
         ids = tok_ids[at]
         display, read = spell(ids), reading(spell(ids), {})

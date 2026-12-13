@@ -22,7 +22,7 @@ pieces 0, 20, 26, 31, 32, 40 and the persons bs-01, -20, -25, -26, -33, -39, -47
 | Turns, two-party stretches, `lay` (stream of a stretch: SE/SS/pauses from `build_stream`, backchannels, barge-in cut by `barge_in.cut`, weights) | same | same, grammar checker passes |
 | `asked`, `place` (aligner and `token_onsets`), `convert` (records of the schema, `check_record`) with the models as functions | `saplex.cloud.basis` | `tests/cloud/test_basis_convert.py` |
 | Fetch (writable cache), explore, turns (CPU), four jobs (clips CPU, hear H200, place L4, build L4, the longest clips first), shard on `/data/basis/records/<run>/` | `scripts/basis.py` (app `saplex-basis`) | plumbing test below; pilot open (Open 1) |
-| Reader `read` (turns files, no text; echo rows as `cuts`), `echo`, `echoed`; `pairs` leaves echoed pairs out; `place` does not place a partial transcript (`coverage`); `convert` refuses a record that would lose a long agent turn or talk over the user; a short answer to a long user turn that was not placed ends the stretch; `kept` ends a record before the SE of the agent turn behind it or of a short one over its end, and one frame behind its last user turn when no agent event follows | `saplex.datagen.basis`, `saplex.cloud.basis` | both test files |
+| Reader `read` (turns files, no text; echo rows as `cuts`), `echo`, `echoed`; `pairs` leaves echoed pairs out; `place` does not place a partial transcript (`coverage`) nor words timed past the clip (`alignment`); `convert` refuses a record that would lose a long agent turn or talk over the user; a short answer to a long user turn that was not placed ends the stretch; `kept` ends a record before the SE of the agent turn behind it or of a short one over its end, and one frame behind its last user turn when no agent event follows | `saplex.datagen.basis`, `saplex.cloud.basis` | both test files |
 | Rights row `basis-conversations-1500-ja` with new field `talker: false`; `prepare` refuses it | `configs/rights.jsonl`, `saplex.datagen.rights`, `scripts/train_talker.py::talker_records` | `tests/train/test_talker_train.py` |
 
 Weight rule: 1 up to 8 tokens, 8 / tokens above, floor 0.1; in the event of every agent turn.
@@ -42,20 +42,21 @@ No human listened: the agent's text is the thinker's transcript, placed by the a
 | Reply gap, user end to agent turn SE (s): p10 / p50 / p90 (replies) | -1.04 / 0.40 / 1.92 (52) | -0.24 / 0.56 / 2.56 (52) |
 | Share of those gaps over 1.5 s / under 0 | 0.19 / 0.38 | 0.25 / 0.17 |
 | User turn ends: agent turn SE within 1.5 s / 3 s / none in the record | 0.45 / 0.54 / 0.34 of 105 | 0.40 / 0.51 / 0.32 of 124 |
-| None: record ends behind it (`kept`) / the user's next turn (gap p50, p90) / other | 22 / 14 (0.96, 2.32) / 0 | 24 / 14 (0.96, 2.24) / 2 |
-| Start later than 1.5 s: the user's next turn first / other | 16 / 6 | 27 / 7 |
-| Tokens per second of placed agent clip | 3.53 | 3.27 |
-Full set projected from the pilot (records per stretch 0.66, seconds 0.55, the higher talk-over rate of the full
-set): about 2,500 records and 15-16 h of 29.3 h of stretches, above the 1,800 of decision 0141.
+
+## Full set (heard and placed at 4d6e58c: 15,257 of 17,405 agent turns placed, 0.877)
+| Item | Value |
+|---|---|
+| Built at 655cbd6 | run 20261210T212935Z (10 pieces): 464 records, 9,971 s; refused: long turn over the user 115, dropped 38, at an edge 22; turns not heard in stretches 4 |
+| Audit of its records (start found: 464 of 464) | (a), (c), (d), (e), (b) long: 0; (b) placed short inside: 4 (1 a short answer); accepted: short lost non-answer or silent 21, short dropped as too close 1 |
+| Cause of the 4 and of the pilot's bs-046-08-18-002 | the aligner timed words past the clip's end (to 0.96 s in 0.43 s); `lay` dropped the turn (3+ tokens not heard) |
+| Placed turns timed past their clip, five runs | 294 (63 long; a dropped long one refuses its record); `place` now gives `alignment`: about 0.860 placed |
 
 ## Cost
 | Run | Machine | Cost |
 |---|---|---|
-| Probes and plumbing test (made-up conversation) | CPU, H200, L4 | about $0.4 |
-| Pilot: clips, hear (H200 112 s, load 55 s), place, build; place and build again after the review | H200, L4, CPU | $0.30 billed |
-| Full set, estimated from the pilot (17,947 clips, 49,844 s) | H200, L4, CPU | $8 to $14 |
+| Probes, plumbing test (made-up conversation), pilot (built twice) | CPU, H200, L4 | about $0.7 |
+| Full set: clips, hear, place (five runs) | H200, L4, CPU | $4.48 |
+| Build of run 20261210T212935Z (L4, 9 min), its audit (CPU, 17 min), checks | L4, CPU | about $0.5 |
 
 ## Open
-1. The full conversion on the lead's word, then the gate (decision 0141): records, hours, refusals, leak check.
-2. The pilot predates the second review of #316 (short answers cut, coverage from the turn, inward frames at cuts):
-   about 1% fewer records on made-up layouts. Run `turns` again first: the turns files now carry `tracks`.
+1. Place the five runs again (the fix of `place`), build and audit them, then the gate (decision 0141).

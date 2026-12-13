@@ -484,6 +484,21 @@ def test_the_untimed_time_of_a_turn_is_measured_from_the_turn_not_from_its_clip(
     assert (found if isinstance(found, str) else "placed") == ("placed" if placed else "coverage")
 
 
+@pytest.mark.parametrize(("past", "placed"), [(-0.2, True), (0.039, True), (0.05, False), (1.0, False)])
+def test_a_turn_whose_words_are_timed_past_its_clip_is_not_placed(past, placed):
+    # the aligner can time words past the end of a clip (seen: words to 0.96 s in a clip of 0.43 s); `lay` would feed
+    # tokens with no sound, or drop the turn (past 1.0 s: 3 of 4 tokens) and a record keep its time with no tokens
+    turn = (5.0, 5.6)  # its clip is 4.8-5.8 s of the track
+    clip = np.full(30 * RATE, 0.1, "float32")[slice(*basis.clip_range(turn))]
+    span = (0.2, len(clip) / RATE + past)  # the timed word, in the clip
+    ids = [list(range(1000, 1004))]
+    [found] = cloud.place(spell, lambda clips, texts: [[(texts[0], *span)]], ids, [clip], [turn], SPEC, TOKENS)
+    assert (found if isinstance(found, str) else "placed") == ("placed" if placed else "alignment")
+    if placed:  # and what is placed, `lay` lays
+        spoken = [{"frame": 10, "pcm": clip, "stream": found["built"]} | {k: found[k] for k in ("onsets", "end")}]
+        assert basis.lay(40, np.zeros(40 * SAMPLES, "float32"), spoken, [], SPEC)["dropped"] == []
+
+
 def test_a_transcript_that_did_not_end_is_unended_and_an_empty_one_silent():
     clips = [np.full(3 * RATE, 0.1, "float32")] * 2
     assert cloud.place(spell, words, [None, []], clips, [(0.2, 2.8)] * 2, SPEC, TOKENS) == ["unended", "silent"]

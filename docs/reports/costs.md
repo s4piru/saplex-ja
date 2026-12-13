@@ -77,3 +77,4 @@ rule: the month's total + the job's ceiling + 100 <= 1,980.
 | 2026-12-09 | M7-B11 | Modal: the short 1a on the student on an H200, its packs heard, the stream rows (`docs/reports/M7-B11-1a-student.md`) | 8 | 5.58 | |
 | 2026-12-09 | M7-B8 | Modal: 10,000 updates of the student with read speech on an L40S and two measures on an H200 (`docs/reports/M7-B8-student-read-speech.md`) | 5 | 3.40 | |
 | 2026-12-09 | M7-B10 | Modal: the engine with the student on an H200: step times, co-location, the head's measure again (`docs/reports/M7-B10-engine-student.md`) | 12 | 6.15 | |
+| 2026-12-13 | M7-A9 | Modal: the build of Basis run 20261210T212935Z at 655cbd6 on an L4 (9 min), the audit of its records and checks on CPUs | 15 | 0.33 | the other four runs wait for the fix of `place` and its review; M7-A9 in December 7.21 |
