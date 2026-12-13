@@ -2,7 +2,8 @@
 
     SAPLEX_TASK=M7-A9 modal run scripts/basis.py::fetch       the Japanese part of the dataset, to the private volume
     SAPLEX_TASK=M7-A9 modal run scripts/basis.py::explore     the file layout and the label format, no content
-    SAPLEX_TASK=M7-A9 modal run --detach scripts/basis.py::convert --numbers 0,1     records of conversations
+    SAPLEX_TASK=M7-A9 modal run scripts/basis.py::turns       the turns of every piece, from the transcript rows
+    SAPLEX_TASK=M7-A9 modal run --detach scripts/basis.py::convert --numbers 1,2     records of conversations
 
 `fetch` downloads only `ja/` (and the two documents of the labels) of the gated dataset, inside a Modal function, to
 `/data/basis/raw/` of the private data volume, and writes `/data/basis/index.json` (`saplex.datagen.basis.index`): a
@@ -11,13 +12,17 @@ and the file of each speaker by the speaker's number in the dataset. It returns 
 which go to `configs/eval/heldout.json` under `basis`; until they are there `build` raises. Nothing of the data is
 printed, committed or left outside the private volume. `convert` runs the four steps of `saplex.cloud.basis` as four
 jobs, each in its own image, and writes the shard below `/data/basis/records/<run id>/`. Turns are read from
-`/data/basis/turns/<number>.json`, `{"segments": [[speaker, start_s, end_s], ...]}` with the speakers as the speaker
-numbers of the conversation's tracks in index.json and the times in seconds from the start of the piece's files.
-For the step that will write the turns: the two numbers of a file name are the piece's seconds in the session; if the
-labels use session time, the first number is subtracted. FIELDS.md decides, and says what `_c<k>` in a stem means.
+`/data/basis/turns/<number>.json`, which `turns` writes for every piece (`saplex.datagen.basis.read`):
+`{"segments": [[speaker, start_s, end_s], ...], "echo": [[speaker, other, share], ...], "cuts": [[start_s, end_s],
+...], "tracks": {...}}`, the speakers as the speaker numbers of the piece's tracks in index.json, the times those of the
+transcript rows of `ja/segments.jsonl` (seconds from the start of the piece's files, one clock for every track), `cuts`
+the echo rows, `tracks` those of the piece in index.json when the file was written (a builder refuses a file whose
+tracks are not those of index.json now). No text is stored. `hear` writes what it has heard after every batch; the
+clips left at the deadline are not heard, and their turns are lost.
 """
 
 import json
+import math
 import os
 import time
 from collections import Counter
@@ -61,7 +66,7 @@ def image(*packages, **env):
     )
 
 
-plain = image("huggingface_hub==1.14.0", HF_HUB_OFFLINE="0")
+plain = image("huggingface_hub==1.14.0", HF_HUB_OFFLINE="0", HF_HOME="/tmp/hf")  # the models volume is read-only
 thinker = image(
     "torch==2.8.0",
     "transformers==5.12.1",
@@ -89,13 +94,32 @@ def read_track(path):
 
 
 def conversation(number):
-    """`(tracks, by_speaker)` of a conversation of the training: refused if it is held out."""
+    """`(tracks, by_speaker, apart, cuts)` of a conversation of the training: refused if it is held out."""
     entry = index()["conversations"][str(number)]
     basis.refuse(entry)
     files = entry["tracks"]
+    found = json.loads(Path(BASE, "turns", f"{number}.json").read_text(encoding="utf-8"))
+    if found.get("tracks") != files:
+        raise ValueError("a turns file is not that of the tracks of its piece in index.json: run `turns` again")
     tracks = {int(who): read_track(Path(BASE, "raw", name)) for who, name in files.items()}
-    rows = json.loads(Path(BASE, "turns", f"{number}.json").read_text(encoding="utf-8"))["segments"]
-    return tracks, {who: basis.turns([(s, e) for k, s, e in rows if k == who]) for who in tracks}
+    rows = found["segments"]
+    by = {who: basis.turns([(s, e) for k, s, e in rows if k == who]) for who in tracks}
+    return tracks, by, basis.echoed(found["echo"]), found["cuts"]
+
+
+@app.function(image=plain, **(HOST | {"cpu": 2, "memory": 8192, "timeout": 900}))
+def turns_job() -> dict:
+    """The turns file of every piece (`saplex.datagen.basis.read`); returns the echo shares of the training pieces,
+    numbers only."""
+    lines = Path(BASE, "raw", "ja", "segments.jsonl").read_text(encoding="utf-8").splitlines()
+    entries = index()
+    found = basis.read([json.loads(line) for line in lines], entries)
+    Path(BASE, "turns").mkdir(exist_ok=True)
+    for number, one in found.items():
+        mine = one | {"tracks": entries["conversations"][str(number)]["tracks"]}  # compared by `conversation`
+        Path(BASE, "turns", f"{number}.json").write_text(json.dumps(mine), encoding="utf-8")
+    data.commit()
+    return {number: one["echo"] for number, one in found.items() if not entries["conversations"][str(number)]["held"]}
 
 
 @app.function(image=plain, secrets=[secret], **(HOST | {"cpu": 4, "memory": 8192, "timeout": 3600}))
@@ -162,8 +186,8 @@ def clips_job(run_id: str, numbers: list) -> dict:
     out.mkdir(parents=True)
     clips, count, banned = {}, Counter(), set(basis.held_speakers(index()))
     for number in numbers:
-        tracks, by = conversation(number)
-        for who, turn in work.asked(by, work.seconds(tracks), banned):
+        tracks, by, apart, cuts = conversation(number)
+        for who, turn in work.asked(by, work.seconds(tracks), banned, apart, cuts):
             first, last = basis.clip_range(turn)
             if turn[1] - turn[0] > LONG:
                 count["too long"] += 1
@@ -176,7 +200,9 @@ def clips_job(run_id: str, numbers: list) -> dict:
 
 @app.function(image=thinker, **(HOST | {"gpu": "H200", "cpu": 8, "memory": 1024 * 128}))
 def hear_job(run_id: str, deadline: float) -> dict:
-    """Step 2: the thinker's transcript of every clip: the ids up to the end of its answer, none if it did not end."""
+    """Step 2: the thinker's transcript of every clip: the ids up to the end of its answer, none if it did not end.
+    `ids.json` holds what was heard after every batch (`japanese.batched`, halved when the memory does not hold it);
+    the clips left at the deadline are not heard."""
     import numpy as np
     import soxr
 
@@ -185,22 +211,32 @@ def hear_job(run_id: str, deadline: float) -> dict:
     thinker_, tok, extractor = japanese.load(False)
     loaded = time.time()
     clips = np.load(out / "clips.npz")
-    names = sorted(clips.files, key=lambda name: len(clips[name]))
+    names = sorted(clips.files, key=lambda name: -len(clips[name]))  # the longest first: memory fails early
     found = {}
-    for start in range(0, len(names), 8):
-        volume.check_deadline(deadline)
-        part = names[start : start + 8]
+
+    def save():
+        (out / "ids.json").write_text(json.dumps(found), encoding="utf-8")
+        data.commit()
+
+    def write(part):
         waves = [soxr.resample(clips[name], encode.RATE, 16000) for name in part]
         counts, audio = japanese.features(thinker_, extractor, waves)
         prompts = [japanese.asr_prompt(count) for count in counts]
-        for name, ids in zip(
-            part, japanese.generate(thinker_, tok, prompts, audio, max_new_tokens=NEW_TOKENS), strict=True
-        ):
+        made = japanese.generate(thinker_, tok, prompts, audio, max_new_tokens=NEW_TOKENS)
+        for name, ids in zip(part, made, strict=True):
             found[name] = ids[: ids.index(japanese.END)] if japanese.END in ids else None
-    (out / "ids.json").write_text(json.dumps(found), encoding="utf-8")
-    data.commit()
+        save()
+        return made
+
+    try:
+        if names:
+            japanese.batched(names, write, deadline)
+    except TimeoutError:  # the turns of the clips left are lost (`saplex.cloud.basis.convert`)
+        pass
+    save()
     return {
         "clips": len(found),
+        "left": len(names) - len(found),
         "unended": sum(ids is None for ids in found.values()),
         "seconds": {"load": loaded - began, "job": time.time() - began},
     }
@@ -218,19 +254,20 @@ def place_job(run_id: str) -> dict:
     aligner, tok, _ = format_diag.load()
     ids = json.loads((out / "ids.json").read_text(encoding="utf-8"))
     clips = np.load(out / "clips.npz")
-    names = sorted(ids)
+    names = sorted(ids, key=lambda name: -len(clips[name]))  # the longest first: memory fails early
 
-    def words(waves, texts):
-        found = []
-        for start in range(0, len(waves), 8):
-            found += align(aligner, [(w, encode.RATE) for w in waves[start : start + 8]], texts[start : start + 8])
-        return found
+    def words(waves, texts):  # in batches that the memory holds, halved when it does not (`japanese.batched`)
+        def write(part):
+            return align(aligner, [(waves[k], encode.RATE) for k in part], [texts[k] for k in part])
+
+        return japanese.batched(list(range(len(waves))), write, math.inf)[0] if waves else []
 
     placed = work.place(
         lambda token_ids: tok.decode(token_ids),
         words,
         [ids[name] for name in names],
         [clips[name] for name in names],
+        [tuple(float(t) for t in name.split(":")[2:]) for name in names],  # the turn of each clip
         SPEC,
         japanese.vocabulary(),
     )
@@ -268,13 +305,15 @@ def build_job(run_id: str, numbers: list) -> dict:
         return data.getvalue()
 
     for number in numbers:
-        tracks, by = conversation(number)
+        tracks, by, apart, cuts = conversation(number)
         heard = {}
         for name, one in placed.items():
             n, who, start, end = name.split(":")
             if int(n) == number:
                 heard[int(who), (float(start), float(end))] = one
-        made, stats[number] = work.convert(number, tracks, by, heard, codes, pack, SPEC, tokens, gen, set(held))
+        made, stats[number] = work.convert(
+            number, tracks, by, heard, codes, pack, SPEC, tokens, gen, set(held), apart, cuts
+        )
         records += made
     heldout.check(voice for one in records for voice in (one["meta"].agent_voice, one["meta"].user_voice))
     folder = Path(BASE, "records", run_id)
@@ -298,11 +337,17 @@ def explore():
 
 
 @app.local_entrypoint()
+def turns():
+    for number, pairs in turns_job.remote().items():
+        print(number, pairs)
+
+
+@app.local_entrypoint()
 def convert(numbers: str, minutes: int = 30):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    chosen = [int(n) for n in numbers.split(",")]
-    deadline = time.time() + 60 * minutes
+    chosen = sorted({int(n) for n in numbers.split(",")})  # a piece named twice is built once
     print(run_id, clips_job.remote(run_id, chosen))
+    deadline = time.time() + 60 * minutes  # of hearing, which starts now
     print(hear_job.with_options(timeout=60 * minutes).remote(run_id, deadline))
-    print(place_job.remote(run_id))
-    print(build_job.remote(run_id, chosen))
+    print(place_job.with_options(timeout=60 * minutes).remote(run_id))
+    print(build_job.with_options(timeout=60 * minutes).remote(run_id, chosen))
