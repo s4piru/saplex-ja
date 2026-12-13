@@ -23,29 +23,30 @@ pieces 0, 20, 26, 31, 32, 40 and the persons bs-01, -20, -25, -26, -33, -39, -47
 | Reader `read` (turns files, no text; echo rows as `cuts`), `echo`, `echoed`; `pairs` leaves echoed pairs out; `place` does not place a partial transcript (`coverage`) nor words timed past the clip, a silent clip or tokens over silence (`alignment`); `convert` refuses a record that would lose a long agent turn or talk over the user; a short answer to a long user turn that was not placed ends the stretch; `kept` ends a record before the SE of the agent turn behind it or of a short one over its end, and one frame behind its last user turn when no agent event follows | `saplex.datagen.basis`, `saplex.cloud.basis` | both test files |
 | Rights row `basis-conversations-1500-ja` with new field `talker: false`; `prepare` refuses it | `configs/rights.jsonl`, `saplex.datagen.rights`, `scripts/train_talker.py::talker_records` | `tests/train/test_talker_train.py` |
 
-## Full set (placed again and built at e36cf04; `heldout.check` passed in all five builds)
+## Full set (placed at e36cf04, built at 0478fc5; `heldout.check` passed in all five builds)
 No human listened: the agent's text is the thinker's transcript, placed by the aligner (issue #51).
-| Run (pieces) | Heard / placed | Records / seconds | Refused: long turn over the user, dropped, at an edge | Not heard in stretches |
+| Run (pieces) | Heard / placed | Records / seconds | Refused: over the user, dropped, at an edge; silent user | Not heard in stretches |
 |---|---|---|---|---|
-| 20261210T212935Z (10) | 3,361 / 2,758 | 468 / 9,967 | 109, 35, 22 | 4 |
-| 20261210T212941Z (10) | 3,499 / 2,969 | 601 / 13,328 | 93, 29, 12 | 8 |
-| 20261210T213017Z (10) | 3,277 / 2,698 | 530 / 11,928 | 89, 34, 11 | 13 |
-| 20261210T214013Z (11) | 3,579 / 3,057 | 555 / 12,058 | 92, 34, 18 | 6 |
-| 20261210T214016Z (11) | 3,689 / 3,191 | 610 / 12,706 | 75, 57, 32 | 2 |
-| Total | 17,405 / 14,673 (0.843) | 2,764 / 59,987 (16.7 h) | 458, 189, 95 (0 empty) | 33 |
+| 20261210T212935Z (10) | 3,361 / 2,758 | 447 / 9,504 | 109, 35, 22; 21 | 4 |
+| 20261210T212941Z (10) | 3,499 / 2,969 | 579 / 12,611 | 93, 29, 12; 22 | 8 |
+| 20261210T213017Z (10) | 3,277 / 2,698 | 508 / 11,444 | 89, 34, 11; 22 (1 channel) | 13 |
+| 20261210T214013Z (11) | 3,579 / 3,057 | 537 / 11,663 | 92, 34, 18; 18 (1 channel) | 6 |
+| 20261210T214016Z (11) | 3,689 / 3,191 | 588 / 12,232 | 75, 57, 32; 22 | 2 |
+| Total | 17,405 / 14,673 (0.843) | 2,659 / 57,453 (16.0 h) | 458, 189, 95 (0 empty); 105 | 33 |
 Lost: coverage 1,144, characters 856, alignment 722, unended 10; within records 269 short turns dropped as too close.
 `place`'s rules after the first build (decision 0146), counted on the placed turns of 4d6e58c: words timed past the
 clip 304 (66 long), silent clip 246 (21 long; 197 below -60 dBFS, 102 between -60 and -40), sound but none under
-the tokens 30 (the review's count).
+the tokens 30 (the review's count). Silent user (decision 0147): 103 records answer a silent user turn, 2 have a
+silent user channel throughout; per run equal to the review's count, all 74 of its example ids among them.
 
 ## Audit of the built records (each against the tracks and `placed.json`)
 | Class | Count |
 |---|---|
-| Records audited (start found from the user channel) | 2,763 of 2,764: bs-013-06-16-014's user channel peaks at -84 dBFS (its one user turn is its last 3 frames) |
-| Held agent turns: long / short / cut by a barge-in | 5,516 / 4,097 / 129 |
+| Records audited (start found from the user channel) | 2,659 of 2,659 |
+| Held agent turns: long / short / cut by a barge-in | 5,251 / 3,915 / 124 |
 | Faults: (a) labels, events, agent channel, silent held clip; (b) incl. long; (c); (d); (e) | 0 |
-| Accepted: short lost non-answer or silent / short placed dropped by `lay` as too close | 274 / 2 |
-| Accepted: tokens over silence only in the record (it ends before the turn's sound; the clip has sound) | 2 |
+| Accepted: short lost non-answer or silent / short placed dropped by `lay` as too close | 263 / 2 |
+| Accepted: tokens over silence only in the record (it ends before the turn's sound; the clip has sound) | 1 |
 
 ## Gate (decision 0141)
 | Item | Value | Passes |
@@ -53,7 +54,7 @@ the tokens 30 (the review's count).
 | Heard agent turns placed | 0.843 (0.8 needed) | yes |
 | Erased long agent turn (audit (b) long) | 0 | yes |
 | Echo pairs over 5% left out | 6 of 408 pairs | yes |
-| Records | 2,764 (1,800 needed) | yes |
+| Records | 2,659 (1,800 needed) | yes |
 | `heldout.check` | passed in all five builds | yes |
 
 ## Cost
@@ -61,4 +62,4 @@ the tokens 30 (the review's count).
 |---|---|---|
 | Probes, plumbing test (made-up conversation), pilot (built twice) | CPU, H200, L4 | about $0.7 |
 | Full set: clips, hear, place (five runs) | H200, L4, CPU | $4.48 |
-| First build of run 1, place again (five runs), five builds, audits and checks (2026-12-13) | L4, CPU | about $3 |
+| 2026-12-13: place again, three builds of the five runs (L4), audits and checks (CPU) | L4, CPU | about $5 |
