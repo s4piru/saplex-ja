@@ -28,7 +28,7 @@ proj = 1e-4
 # `--heard`), whose answers are held to the pack of 1b (`--anchor`) by `hold` times a KL. `gaps` of the user's gaps
 # behind a turn of the agent are made `gap_s` seconds long (`duplex_data.long_gaps`).
 [v2]
-steps = 1500
+steps = 3188  # C2's 3b of M7-C8 at today's 3.176 reads a record: 3188 - round(0.15 x 3188) >= 3.176 x 10,237 / 12
 ear = 0.15
 hold = 1.0
 gaps = 0.1

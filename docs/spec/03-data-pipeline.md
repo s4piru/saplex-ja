@@ -422,7 +422,13 @@ turns is dropped (`FLOOR_SIZES`: such a run makes dialogues of 2 to 6 exchanges,
 source 3 to 6; `real` makes a voice of such a run, whose clips have `end`, one dialogue of its turns in time order,
 neither drawn nor cut, `--times` not applying). A part is heard once: `floor` refuses a part named twice, and
 `--after <run,...>` leaves out the parts of the clips of earlier finished runs; a part that might not end before the
-deadline is not begun (counted), so a run always writes its results.
+deadline is not begun (counted), so a run always writes its results. `--paused <run,...>` takes only the turns with a
+pause of their own (PAUSE_S behind a filler or a particle, on the stored words and again on the recognizer's, inside
+its words with no gap over PAUSE_S[1], as `natural` takes one) whose text, punctuation, spaces and `_` aside, no clip
+of those runs of the same voice is in or holds (`unused_pause`), of the dialogues with a voice of one diarizer turn of
+1.5 s or more, a voice with one turn or more a dialogue (`real --fewest 1`; a dialogue of one exchange is numbered by
+its place in the set, as every dialogue, so no two records of a set share a name); an acknowledgement that opens a
+turn it leaves out is in that turn, as in a turn taken, and stays out of the bank.
 An acknowledgement (`acknowledgements`: a user item of `configs/backchannels.json` that opens its
 voice's turn right behind another voice, 0.2 s of quiet before and 0.3 s behind, 1.2 s at most, heard as its item)
 of a voice kept goes to the run's `backchannels.json` as that voice's own (decision 0129); with `--split dev` every
@@ -496,8 +502,8 @@ yields 0.3 to 0.8 s after its words start ("yield"); `-v<variants>` has the same
 own (seeded first from the record's), so they are the same up to `u0`. `scripts/user_side.py::survey` counts all of it
 (`rules.spoken_over`).
 
-**Echo** (M7-C8, decision 0134). In `echo.share` (0.29 of 4a, 0.32 of 4b: about 0.20 of each stage's reads, of
-which real voices, 0.30 of 4a, never have it) of the records of stage 4a or 4b whose user is a designed
+**Echo** (M7-C8, decisions 0134 and 0145). In `echo.share` (0.29 of 4a, 0.32 of 4b: about 0.15 of each stage's
+reads, of which real voices, half of 4a, never have it) of the records of stage 4a or 4b whose user is a designed
 voice, the user's channel has the agent's voice as a microphone hears it from a loudspeaker (`augment.echo`, added
 before the chain of the user's side): through a reverberation of `echo.room_s`, between `echo.hz`, `echo.db` below
 the agent's energy and `echo.delay_s` (0.08-0.40 s, the round trip and the buffer of a call) behind it. Labels and
@@ -587,7 +593,8 @@ which are 157, 10 and 33 of the 200 voices (`docs/decisions/0039-splits-as-built
 
 Every user voice of the sets above is one generator on a clean line. A build of stages 1b to 4b (and the head
 data) reads three pools, at the shares of `[mix]` in `configs/data/user_side.toml` (real 0.45, processed 0.30,
-plain 0.25; starting values, settled in C1):
+plain 0.25; starting values, settled in C1; 3b at `real_3b` real and 4a and 4b at `late_real`, processed and plain
+in their ratio: `stages`):
 
 | Pool | What it is | Made by |
 |---|---|---|
@@ -678,23 +685,37 @@ numbers of training records, into the list for `--data` of `scripts/train_thinke
 an order drawn with the seed, a folder again when its pool is short for its share. `stages` mixes each kind of
 `[sets]` so (a kind without real records at the shares of the other two) and gives the data of each stage of C2,
 with the records and hours each reads by pool and kind (decision 0136): 2 and 3a the single turns at `[mix]`, as
-many as the plain set has (as C2 read them); 3b the dialogues (first compositions) at `[mix]`, as many as read no
-pool twice (`once`: the scarce pool whole); 4a the barge-in kind alone (second compositions), once, at the late
-shares (`late_real` 0.30 real, processed and plain in their ratio); 4b as many records as its updates draw
-(steps x batch x accumulate of `4b.toml`): `late_backchannel` (0.17, today's share) of them of the backchannel
+many as the plain set has (as C2 read them); 3b the dialogues (the compositions named, of any draw) with `real_3b`
+real (for 0144's goal on real pause turns; processed and plain in their ratio), as many as read no pool twice
+(`once`: the scarce pool whole); 4a the barge-in kind alone (second compositions), once, at the late shares
+(`late_real` 0.50 of the records real, decision 0145; processed and plain in their ratio); 4b as many records as
+its updates draw (steps x batch x accumulate of `4b.toml`): `late_backchannel` (0.17, today's share) of them of the backchannel
 kind, and of the barge-in kind, of each pool the first folders of the order 4a reads, as much as makes `late_real`
 of the stage real. From 3b on a stage names no composition twice: no folder twice, and no processed part beside the
 folder it was made from (`source` of its `records.json`: the same compositions, of the same draw). `stages` refuses
 a mix in which 4a or 4b reads less than `least_real` (0.25) real, measured, or 4b lists records more than `ROOM`
 (0.05) of them away from what its updates draw, or a backchannel share more than `ROOM` above `late_backchannel`.
-`scripts/user_side.py::manifest` writes it to `configs/data/user_side_mix.json`; `--data
+It refuses as well a stage that would read two compositions of one dialogue at one draw from two folders
+(`compositions`: the text run of a synthetic set or the clips and first clip (`said`) of the replies of a real one,
+the record's name behind its stage, and `draw` of its `records.json`, 0 for a composition made before `--draw`; a
+processed part has its own records of its source's dialogues and draw); a synthetic set is known by its synthesis
+`run` as well, which a set composed again from its clips keeps. A folder with none of `text`, `said` and `run` is
+known by its own name alone, so this check does not see it beside another folder: `manifest` prints such folders
+that a stage written reads.
+`scripts/user_side.py::manifest` writes it to `configs/data/user_side_mix.json`: the plain pool is `[sets]`, the
+processed pool the runs of `process` or single parts of them that `--processed` names (the partition of the sources
+between the two pools is in what is named), and `--stages` writes those stages alone (each from the kinds it reads;
+2 and 3a together), keeping the others of the file, at its `seed`; `shares` are those of the last write, and the
+`pools` of a kind those of the last write that read it. A kind that no stage written reads, a kind read with no
+processed name, a part or a real set named twice, or a name with no part, is refused. 4b written alone takes the
+barge-in order of its own sets, so 4a and 4b are written together when the barge-in sets change. `--data
 configs/data/user_side_mix.json:<stage>` of the trainer names the folders of a stage (`stage_data`).
 
 ## Real conversations (plan v2, A9)
 
 `saplex.datagen.basis` and `saplex.cloud.basis` (`scripts/basis.py`, app `saplex-basis`) make records from the
-Japanese part of Basis Conversations 1500: one track for each speaker, 48 kHz, with labelled turns. The audio stays
-on the private data volume under `/data/basis/`. A conversation is one piece of a folder: the files
+Japanese part of Basis Conversations 1500: one track for each speaker, 48 kHz. The audio stays on the private data
+volume under `/data/basis/`. A conversation is one piece of a folder: the files
 `<stem>.spk_<key>.flac` of a folder that share a stem, one timeline with one file per person (66 pieces in 51 folders,
 10 folders with several). `saplex.datagen.basis.index` gives each piece an opaque number and each person (key) one
 speaker number in every piece (62), labelled `bs-NN`. Hold-out is by person: the pieces of the 6 folders that share
@@ -703,15 +724,56 @@ a person with the fewest other folders are held out and raise at the builder (`r
 as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be equally long within a frame
 (`saplex.cloud.basis.seconds`), or the conversion raises.
 
+- **Turns.** The Japanese part has no labels (no machine labels, no human judgments). The turns are the times of the
+  rows of `ja/segments.jsonl`, automatic recognition on each person's own track, in seconds from the start of the
+  piece's files on one clock for every track. `scripts/basis.py::turns` (`saplex.datagen.basis.read`, CPU) writes
+  `/data/basis/turns/<number>.json` for every piece: `{"segments": [[speaker, start_s, end_s], ...], "echo":
+  [[speaker, other, share], ...], "cuts": [[start_s, end_s], ...], "tracks": {...}}`, speaker numbers of the index
+  and times only, never text, and the piece's `tracks` of index.json (the builder refuses a file whose tracks are not
+  those of index.json now); rows of one speaker that overlap or lie closer than 0.6 s become one turn (`turns`).
+- **Echo.** A row is echo when at least half of its words are words of another speaker said within 0.3 s: the
+  other voice heard on this track (a one-word row too). `echo` is the share of a speaker's echo rows against the
+  other. Two speakers of whom one hears the other on more than 5% of its rows (`echoed`) are never agent and user of
+  one record. Below that share, the times of every echo row (and so of the row it repeats) are `cuts`: no stretch
+  holds them, as for a lost long turn. The text is compared in the Modal function and never stored or printed.
 - **Stretches.** For every ordered pair (agent, user) of speakers with at least 30 s of speech, a stretch is a run
   of turns of these two only (a turn of a third speaker, a 1.5 s overlap of two long turns, or 3 s of silence ends
-  it), 10 to 60 s long, with 1 s of room on both sides. Two speakers give records for both choices of the agent.
+  it), 10 to 60 s long, with 1 s of room on both sides, in whole frames of which none holds a forbidden time. Two
+  speakers give records for both choices of the agent.
   Nothing of a third speaker enters the user's channel: such a stretch is skipped (`docs/decisions/0084-*.md`).
 - **The agent's text** is not the bundled transcript. The frozen thinker hears each agent turn's clip
-  (`japanese.transcribe`, greedy, 512 ids at most), its ids are the turn's tokens, the aligner times the text and
-  `token_onsets` and `build_stream` make the turn, as for every record. A turn whose transcript is empty, has a
-  character that the scripts do not allow, or whose alignment confidence is below 0.9 is not placed: a long one (over
-  `BACK_S` = 1.2 s) ends the stretch there, a short one is left out of the stream and the agent channel.
+  (`japanese.transcribe`, greedy, 512 ids at most; `ids.json` is saved after every batch, and the clips left at
+  the deadline are not heard), its ids are the turn's tokens, the aligner times the text and `token_onsets` and
+  `build_stream` make the turn, as for every record. A turn whose transcript did not end (`unended`), is empty
+  (`silent`), has a character that the scripts do not allow, whose timed words leave more than 1 s of the turn (its
+  own times, not its clip's) before the first or behind the last (`coverage`: speech with no tokens), whose words
+  the aligner timed more than half a frame past the clip's end (`alignment`: tokens with no sound), whose clip's
+  loudest 10 ms is below -50 dBFS while its transcript has text (`alignment`, not `silent`: the track lost the turn;
+  decision 0146), whose clip has no such 10 ms where its tokens sound (SE to SS, 3 frames later; `alignment`), or
+  whose alignment confidence is below 0.9 is not placed, nor is a turn that was not heard. A long one (over `BACK_S` =
+  1.2 s) ends the stretch there, and so does a short one, unless `silent`, that answers a long user turn (the user's
+  last long turn before it ends at most 0.8 s after its start, and no agent turn starts between that end and it;
+  short user turns between change nothing), as its SE would be PAD. Another short one is
+  left out of the stream and the agent channel (`short turns lost in records` counts those lost for another reason
+  than `silent` that meet no user turn; `turns not heard in stretches` the agent turns that `asked` gave no step
+  and that lie in a stretch that the heard turns leave).
+- **No unanswered long turn, no talking over.** A record in which a long agent turn (over 1.2 s) would not sound in
+  full is refused: `lay` dropped it (its SE would fall before the stretch or the previous turn's SS, or its stream
+  past the end), or it crosses the edge of the stretch (beyond the first frame, whose label is IGNORE). Such a record
+  would teach the agent to leave a turn unanswered. So is a record in which a long agent turn starts more than 0.8 s
+  (`TALK_OVER`) before the end of a long user turn: it would teach the agent to talk over the user; a later start
+  (latching) stays. So is a record whose user channel is silent throughout (`silent user channel`: its loudest
+  10 ms below -50 dBFS) or in which the first held agent turn after the start of a user turn whose part of the user
+  channel is silent starts at most 2 s (`ANSWER`) after its end (`an answer to a silent user turn`): it would teach
+  the agent to answer silence (`saplex.cloud.basis.unanswerable`, decision 0147). One rule, `saplex.datagen.basis.kept`, ends a record: before the earliest SE (LEAD + 2 frames
+  before the start of the turn's clip) of an agent turn, placed or not, that starts in its last frame or behind it,
+  or is short and crosses its end or is short, placed and its stream crosses the end (again at the new end, until
+  there is none: that SE is no PAD of it), and one frame behind its last user turn when no agent event reaches past
+  it (what the agent did after it is not in the record). A record starts behind the SS of a placed agent turn whose
+  stream crosses its start (SE before its second frame, SS in it: that SS would be PAD) and that is short or ends
+  before its second frame; `saplex.cloud.basis.bounds` decides both ends, until neither moves, and a record they
+  leave under 2 frames is refused (`empty`). A turn whose clip starts before the stretch is laid when its SE is in
+  it; the clip's samples before the stretch (its PAD) are left out.
 - **Backchannels, overlaps.** A turn of at most two tokens and 1.2 s is an `agent_backchannel` event, the user's short
   sounds over the agent are `user_aizuchi`. When a long user turn starts in the middle of a long agent turn, the agent
   yields at the next group of its tokens that sounds at least 5 frames after the user's start, within 1.5 s, using

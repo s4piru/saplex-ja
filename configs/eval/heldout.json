@@ -6,6 +6,6 @@
  "open_jtalk": "never",
  "common_voice": null,
  "reazonspeech": null,
- "basis": null,
+ "basis": ["bs-01", "bs-20", "bs-25", "bs-26", "bs-33", "bs-39", "bs-47", "bs-50", "bs-52", "bs-56", "bs-58", "bs-59", "bs-61"],
  "jchat": {"dev": ["podcast-00018", "youtube-00341"], "sealed": ["podcast-00736", "youtube-00024", "podcast-04175", "youtube-00664"]}
 }

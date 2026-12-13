@@ -126,9 +126,28 @@ def mix(pools, shares, seed, size=None) -> tuple[list[str], dict]:
 
 POOLS = ("real", "processed", "plain")  # the pools of `[mix]`
 ROOM = 0.05  # how far 4b may be from its records `last` and above its share `late_backchannel`, as shares of them
+NEEDS = {  # the kinds of sets that each stage reads
+    "2": ("single",),
+    "3a": ("single",),
+    "3b": ("dialogues",),
+    "4a": ("bargein",),
+    "4b": ("bargein", "backchannel"),
+}
 
 
-def stages(kinds, shares, seed, last, sources=None) -> dict:
+def compositions(found, folder) -> set:
+    """The compositions that the training records of `folder` are, by its `records.json` `found`: (the dialogues
+    they are composed from: the text run of a synthetic set, the clips and first clip of the replies of a real one,
+    else the folder; the record's name behind its stage; the draw, 0 for a composition made before `--draw`). A
+    synthetic set is known by its synthesis `run` as well, which a set composed again from its clips keeps."""
+    said = found.get("said")
+    origin = found.get("text") or (said and f"{said['clips']}:{said['first']}") or folder
+    named = [name.split("-", 1)[1] for name, split, _ in found["manifest"] if split == "train"]
+    draw = int(found.get("draw", 0))
+    return {(one, name, draw) for one in (origin, found.get("run")) if one for name in named}
+
+
+def stages(kinds, shares, seed, last, sources=None, only=tuple(NEEDS), drawn=None) -> dict:
     """For each stage of the run of plan v2 (2, 3a, 3b, 4a, 4b), the folders that its `--data` names and what it
     then reads: training records and hours by pool and kind. `kinds` maps a kind of set (`single`, `dialogues`,
     `bargein`, `backchannel`) to its pools, and a pool to its folders with the training records and hours of each;
@@ -136,15 +155,19 @@ def stages(kinds, shares, seed, last, sources=None) -> dict:
     pools at the shares of the others among themselves), of as many records as read no pool twice (`once`).
 
     2 and 3a read the single turns at the shares of `[mix]`, as many as the plain pool has (as C2 read them); 3b
-    the dialogues at those shares, once; 4a the barge-in kind alone at the late shares (`late_real` of them real,
-    processed and plain in their ratio), once. 4b reads `last` records: `late_backchannel` of them of the
-    backchannel kind, and of the barge-in kind, of each pool the first folders of the order 4a reads, what makes
-    `late_real` of the stage real.
+    the dialogues with `real_3b` of them real, processed and plain in their ratio, once; 4a the barge-in kind alone
+    at the late shares (`late_real` of them real, processed and plain in their ratio), once. 4b reads `last`
+    records: `late_backchannel` of them of the backchannel kind, and of the barge-in kind, of each pool the first
+    folders of the order 4a reads, what makes `late_real` of the stage real.
 
     From 3b on a stage names no composition twice: no folder twice, and no processed part beside the folder it was
     made from (`sources` maps a processed part to it: the same compositions, of the same draw). 4a and 4b read at
     least `least_real` real, measured, and 4b lists `last` records and at most `late_backchannel` of the backchannel
-    kind, each within ROOM; anything else is refused."""
+    kind, each within ROOM; anything else is refused. `drawn` maps a folder to its `compositions`: from 3b on a stage
+    that would read one composition of a dialogue at one draw twice is refused too.
+
+    `only` names the stages made (each needs the kinds of NEEDS alone), so that a stage can be written before the
+    sets of a later one are."""
     early = {pool: shares[pool] for pool in POOLS}
 
     def late(real) -> dict:  # `real` of the records real, processed and plain in their ratio
@@ -160,20 +183,25 @@ def stages(kinds, shares, seed, last, sources=None) -> dict:
         once = min(sum(counts[pool].values()) / share[pool] for pool in counts)
         return mix(counts, share, seed, size or once)[0]
 
-    single = mixed("single", early, sum(count for count, _ in kinds["single"]["plain"].values()))
-    back = mixed("backchannel", early, shares["late_backchannel"] * last)
-    rest = last - sum(where[folder][2] for folder in back)
-    data = {
-        "2": single,
-        "3a": single,
-        "3b": mixed("dialogues", early),
-        "4a": mixed("bargein", late(shares["late_real"])),
-    }
-    data["4b"] = mixed("bargein", late(shares["late_real"] * last / rest), rest) + back
-    for stage in ("3b", "4a", "4b"):
+    data = {}
+    for stage in ("2", "3a"):
+        if stage in only:
+            data[stage] = mixed("single", early, sum(count for count, _ in kinds["single"]["plain"].values()))
+    if "3b" in only:
+        data["3b"] = mixed("dialogues", late(shares["real_3b"]))
+    if "4a" in only:
+        data["4a"] = mixed("bargein", late(shares["late_real"]))
+    if "4b" in only:
+        back = mixed("backchannel", early, shares["late_backchannel"] * last)
+        rest = last - sum(where[folder][2] for folder in back)
+        data["4b"] = mixed("bargein", late(shares["late_real"] * last / rest), rest) + back
+    for stage in sorted(set(data) & {"3b", "4a", "4b"}):
         made = [(sources or {}).get(folder, folder) for folder in data[stage]]
         if twice := sorted({folder for folder in made if made.count(folder) > 1}):
             raise ValueError(f"stage {stage} would read the compositions of {twice} twice")
+        keys = [key for folder in data[stage] for key in (drawn or {}).get(folder, ())]
+        if len(keys) > len(set(keys)):
+            raise ValueError(f"stage {stage} would read {len(keys) - len(set(keys))} compositions of a draw twice")
     out = {}
     for stage, folders in data.items():
         read = {}
@@ -183,7 +211,7 @@ def stages(kinds, shares, seed, last, sources=None) -> dict:
             read[f"{pool} {kind}"] = {"records": was["records"] + count, "hours": was["hours"] + hours}
         read = {name: one | {"hours": round(one["hours"], 2)} for name, one in sorted(read.items())}
         out[stage] = {"data": ",".join(folders), "read": read}
-    for stage in ("4a", "4b"):
+    for stage in sorted(set(out) & {"4a", "4b"}):
         read = out[stage]["read"]
         records = sum(one["records"] for one in read.values())
         real = sum(one["records"] for name, one in read.items() if name.startswith("real ")) / records

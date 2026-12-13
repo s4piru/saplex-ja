@@ -16,7 +16,7 @@ long = [2.0, 4.0]
 long_prob = 0.05
 
 [thinking_pause]  # inside a user utterance that has a place for one
-prob = 0.20
+prob = 0.10  # decision 0144: the share C1's arm 2 was trained at (0.20 before)
 dur_s = [0.6, 2.5]
 drawn = true  # the place drawn among the candidates, and always one behind which the writer put "…" (M7-C8; false: the longest)
 
@@ -41,7 +41,7 @@ user_prob = 0.30  # an answer of user_min_s or more has one of the user
 user_min_s = 3.0
 
 [echo]  # the agent's voice from a loudspeaker in the user's microphone (M7-C8): a share of the designed records
-# of a stage, by room tone (none: no echo); real voices never get it, so 4a and 4b read about 0.20 with it (decision 0134)
+# of a stage, by room tone (none: no echo); real voices never get it, so 4a and 4b read about 0.15 with it (0134, 0145)
 share = {stage4a = 0.29, stage4b = 0.32}
 delay_s = [0.08, 0.40]  # behind the agent: the round trip and the buffer of a call
 room_s = [0.1, 0.4]  # the reverberation falls by 60 dB in this time

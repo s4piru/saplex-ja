@@ -191,3 +191,17 @@ set `<name>-ns` (the clip mixed with a room tone of about -60 dBFS and run throu
 at -20 dB, as the noise suppression of a browser meets it) is written beside it, with the same items, ids, checks and
 clip lengths and the field `variant` set. The variants of a set of real speech stay on the private data volume. A
 variant is processed from the stored clips, not scored, so reading a sealed set for it leaves no line in `sets.USED`.
+
+The variant `silence` (task M7-C8, `make_variants.py::silence`, sets of dev alone) is the user channel after the step
+`silence` of the training chain, by the chain's own functions (`augment.silenced` with `user_side.spans` and
+`quiet_pauses`): digital silence outside the speech and inside a quiet pause. Each item has `silenced`; an item whose
+pause sounds, for which the chain has no such step, is a plain copy marked false, so the set pairs item by item with
+the plain one; the item's clips are silenced all or none. A clip of `e11` has no pause and is all speech, so its variant
+is the plain clip but for a fade of 5 ms at either end: it measures nothing, and `configs/eval/c2_3b_end.json`
+(decision 0143's check at the end of C2's 3b; every run at `silence_temperature` 1.0 without the nudge, as the second
+C1 arm was measured: E1 of 100 records of `dev`, E11 on both dev sets, 40 conversations each, and `e1-jchat-dev`
+whole, that arm's real-voice set) runs the E1 set and its variant, 300 items each (E11 variants written before stay on
+the volumes). `configs/eval/c2_4a_end.json` is that plan and E4 of 60 records, for 4a's end (decision 0145).
+`make_variants.py::split`, given the variant's folder, counts the rows of the plain run and of the variant's run of
+such a plan, each for the items the variant silenced and for its plain copies: the paired readout is `silenced` of the
+variant's run against `silenced` of the plain run, the same items.

@@ -378,7 +378,7 @@ over its settings; without it nothing of the table reaches the job, and a stage 
 
 | Key of `[v2]` | Stages | Meaning |
 |---|---|---|
-| `steps` | 2: 3,000; 3b: 1,500 | the updates of a whole run are those of M4-03 (3a 3,375; 4a and 4b 1,000) |
+| `steps` | 2: 3,000; 3b: 3,188; 4a: 1,263 | the updates of a whole run are those of M4-03 (3a 3,375; 4b 1,000); 3b's and 4a's read C2's data as often as today's (3.176 and 1.188 reads a record; M7-C8) |
 | `ear` 0.15 | 2, 3a, 3b | the share of the updates that are updates of stage 1b |
 | `hold` 1.0 | 2, 3a, 3b | the weight of the KL that holds their answers to the pack of 1b |
 | `gaps` 0.1, `gap_s` [2, 10] | 3b | the share of the user's gaps behind a turn of the agent made that long |

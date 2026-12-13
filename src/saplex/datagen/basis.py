@@ -9,6 +9,7 @@ Everything here is a pure function of seconds, samples and token times; the mode
 Speakers are small integers of the conversation, never a name of the dataset.
 """
 
+import bisect
 import hashlib
 import math
 
@@ -34,6 +35,9 @@ SHORT = 8  # tokens: a turn up to this long has weight 1
 FLOOR = 0.1  # lowest weight of a long turn
 REACT = 3  # frames from the first decision frame after the user's start to the earliest SS of a barge-in
 EDGE = 0.5  # s at the start and at the end of an agent's turn in which the user's start is no barge-in
+TALK_OVER = 0.8  # s: a long agent turn that starts this long before the end of a long user turn talks over the user
+ECHO_S = 0.3  # s: a word that another track has this close in time is the other voice heard on this track
+ECHO = 0.05  # share of echoed rows above which two speakers are never agent and user of one record
 
 
 def rank(items) -> dict:
@@ -90,6 +94,86 @@ def refuse(entry):
         raise ValueError("the conversation is held out of training")
 
 
+def letters(text) -> str:
+    """The letters and digits of `text`: a word without any is no word for `echo`."""
+    return "".join(ch for ch in text if ch.isalnum())
+
+
+def echo(rows, other) -> list[bool]:
+    """For each of `rows`, the transcript rows of one speaker (each a list of `(word, start_s)`), whether at least
+    half of its words are a word of `other`, the rows of another speaker, said within ECHO_S s: the other voice heard
+    on this speaker's track."""
+    theirs = {}
+    for words in other:
+        for word, start in words:
+            theirs.setdefault(letters(word), []).append(start)
+    times = {word: sorted(found) for word, found in theirs.items()}
+    hits = []
+    for words in rows:
+        kept = [(letters(word), start) for word, start in words if letters(word)]
+        same = 0
+        for word, start in kept:
+            found = times.get(word, [])
+            at = bisect.bisect_left(found, start - ECHO_S)
+            same += at < len(found) and found[at] <= start + ECHO_S
+        hits.append(bool(kept) and 2 * same >= len(kept))
+    return hits
+
+
+def read(segments, found) -> dict[int, dict]:
+    """The turns file of every piece of the index `found` from the rows of `ja/segments.jsonl` (`segments`): by the
+    piece's number `{"segments": [[speaker, start_s, end_s], ...], "echo": [[speaker, other, share], ...], "cuts":
+    [[start_s, end_s], ...]}`, the speakers as their numbers in the index, the times those of the rows (one clock for
+    every track of a piece), `echo` the share of a speaker's rows that are echo of the other (`echo`) for every
+    ordered pair of speakers with rows, and `cuts` the times of every row that is echo of some other speaker: no
+    stretch holds one (`saplex.cloud.basis`). The text and the dataset's speaker fields are read here and never
+    returned. ValueError, naming nothing of the dataset, if a segment is not one piece with all its tracks."""
+    by_path = {
+        name: (int(number), int(who))
+        for number, one in found["conversations"].items()
+        for who, name in one["tracks"].items()
+    }
+    out = {}
+    for segment in segments:
+        tracks = {key: by_path.get(path) for key, path in segment["tracks"].items()}
+        numbers = {one[0] for one in tracks.values() if one}
+        if None in tracks.values() or len(numbers) != 1:
+            raise ValueError("a segment's tracks are not those of one piece")
+        number = numbers.pop()
+        if number in out or sorted(segment["tracks"].values()) != sorted(
+            found["conversations"][str(number)]["tracks"].values()
+        ):
+            raise ValueError("a piece is not one segment with all its tracks")
+        rows = {}
+        for row in segment["transcript"]:
+            if row["speaker"] not in tracks:
+                raise ValueError("a row's speaker has no track")
+            if row["end"] > row["start"]:
+                rows.setdefault(tracks[row["speaker"]][1], []).append(row)
+        said = {who: [[(w["word"], w["start"]) for w in row["words"]] for row in mine] for who, mine in rows.items()}
+        hits = {(a, b): echo(said[a], said[b]) for a in sorted(said) for b in sorted(said) if a != b}
+        cuts = {
+            (row["start"], row["end"])
+            for (a, _), flags in hits.items()
+            for row, hit in zip(rows[a], flags, strict=True)
+            if hit
+        }
+        out[number] = {
+            "segments": sorted([who, row["start"], row["end"]] for who, mine in rows.items() for row in mine),
+            "echo": [[a, b, round(sum(flags) / len(flags), 4)] for (a, b), flags in hits.items()],
+            "cuts": [list(cut) for cut in sorted(cuts)],
+        }
+    if len(out) != len(found["conversations"]):
+        raise ValueError("a piece has no segment")
+    return out
+
+
+def echoed(pairs) -> set[frozenset]:
+    """The speakers `{a, b}` of the `echo` rows `pairs` of a turns file (`read`) of whom one hears the other on more
+    than ECHO of its rows: they are never agent and user of one record."""
+    return {frozenset((a, b)) for a, b, share in pairs if share > ECHO}
+
+
 def weight(tokens) -> float:
     """The weight of the word loss of an agent turn of `tokens` tokens, kept in the event of the turn: 1 up to SHORT
     tokens (backchannels and brief reactions), then SHORT / tokens, and at least FLOOR."""
@@ -119,7 +203,8 @@ def windows(by_speaker, agent, user, total, cuts=()) -> tuple[list[tuple[int, in
     reason. A stretch holds turns of the two only: a turn that meets a turn of a third speaker (GUARD around it),
     a long overlap of two long turns, or one of `cuts` (intervals in s) is left out and ends the stretch.
     A stretch also ends at IDLE seconds without speech or when it would pass MAX_S, and has both speakers,
-    MARGIN s of room on both sides (as far as nothing forbidden lies there) and at least MIN_S."""
+    MARGIN s of room on both sides (as far as nothing forbidden lies there: no frame of it holds a forbidden time) and
+    at least MIN_S."""
     mine = sorted([(s, e, who) for who in (agent, user) for s, e in by_speaker[who]])
     forbidden = [
         (s - GUARD, e + GUARD) for who, rows in by_speaker.items() if who not in (agent, user) for s, e in rows
@@ -147,11 +232,16 @@ def windows(by_speaker, agent, user, total, cuts=()) -> tuple[list[tuple[int, in
         run.append(row)
     runs += [run] * bool(run)
     out = []
-    for run in runs:
+    for run in runs:  # whole frames: out at the MARGIN, in at a forbidden time (1e-6: 73.04 / 0.08 > 913)
         first, last = run[0][0], max(r[1] for r in run)
-        start = max([first - MARGIN, *(f[1] for f in forbidden if f[1] <= first)])
-        end = min([last + MARGIN, *(f[0] for f in forbidden if f[0] >= last)])
-        begin, stop = max(0, math.floor(start / FRAME)), min(int(total / FRAME), math.ceil(end / FRAME))
+        begin = max(
+            [0, math.floor((first - MARGIN) / FRAME)]
+            + [math.ceil(f[1] / FRAME - 1e-6) for f in forbidden if f[1] <= first]
+        )
+        stop = min(
+            [int(total / FRAME), math.ceil((last + MARGIN) / FRAME)]
+            + [math.floor(f[0] / FRAME + 1e-6) for f in forbidden if f[0] >= last]
+        )
         if {who for *_, who in run} == {agent, user} and (stop - begin) * FRAME >= MIN_S:
             out.append((begin, stop))
             used["used"] += (stop - begin) * FRAME
@@ -170,13 +260,14 @@ def clip_range(turn) -> tuple[int, int]:
 def lay(frames, user, spoken, user_turns, spec) -> dict:
     """The agent's side of one stretch of `frames` frames. `user` is the user's channel (float32, frames x SAMPLES
     samples). `spoken` are the agent's turns in order, each `{frame, pcm, stream, onsets, end}`: the frame of
-    the stretch at which its clip starts (a frame of `pcm`), the clip, what `build_stream` returned, the seconds
-    of its tokens in the clip and the second at which its speech ends. `user_turns` are `(start_s, end_s)` in the
-    stretch.
+    the stretch at which its clip starts (a frame of `pcm`; below 0 when its PAD starts before the stretch, whose
+    samples there are left out), the clip, what `build_stream` returned, the seconds of its tokens in the clip and the
+    second at which its speech ends. `user_turns` are `(start_s, end_s)` in the stretch.
 
     Returns `user`, `agent`, `label`, `fed`, `cls`, `events` (as `DialogueMeta.events`: the word-loss `weight` is in
     the event of every agent turn), `heard` (`DialogueMeta.heard_tokens`) and `dropped`, the turns that did not
-    fit: one that begins before the previous one has ended (two frames of room), or too early.
+    fit: one that begins before the previous one has ended (two frames of room), or too early. The channels and
+    streams end one frame behind the last user turn when no agent event reaches past it (`kept`).
 
     A long turn of the user that starts in the middle of a long turn of the agent cuts it: the agent yields at the
     next group of its tokens that sounds at least 2 + REACT frames after the user's start and at most OVERLAP_MAX
@@ -211,8 +302,9 @@ def lay(frames, user, spoken, user_turns, spec) -> dict:
             dropped.append(turn["frame"])
             continue
         placed, pcm, counts = made
-        part = pcm[: len(agent) - clip]
-        agent[clip : clip + len(part)] += part
+        lo = max(0, -clip)  # a clip that starts before the stretch loses that part of its PAD
+        part = pcm[lo : len(agent) - clip]
+        agent[clip + lo : clip + lo + len(part)] += part
         for row, kind in zip(placed, classes([y for _, y, _ in placed], spec), strict=True):
             label[row[0]], fed[row[0]], cls[row[0]] = *row[1:], kind
         back = counts[0] <= BACK_TOKENS and over is None and (last - first) <= BACK_S
@@ -239,7 +331,24 @@ def lay(frames, user, spoken, user_turns, spec) -> dict:
     for at, event in enumerate(events):
         if "counts" in event:
             heard[str(at)] = event.pop("counts")
-    return {"user": user, "agent": agent, "label": label, "fed": fed, "cls": cls, "events": events} | {
-        "heard": heard,
-        "dropped": dropped,
-    }
+    keep = kept(frames, (), events)
+    streams = {"label": label[:keep], "fed": fed[:keep], "cls": cls[:keep]}
+    return (
+        {"user": user[: keep * SAMPLES], "agent": agent[: keep * SAMPLES], "events": events}
+        | streams
+        | {
+            "heard": heard,
+            "dropped": dropped,
+        }
+    )
+
+
+def kept(frames, behind, events=()) -> int:
+    """Where a record of a stretch of `frames` frames ends, the one rule for it: before the earliest SE of an agent
+    turn behind the stretch whose clip starts at one of the frames `behind` (LEAD + 2 frames before; decision 0142),
+    whose frame would be PAD in the record; and, given the `events` that `lay` laid, one frame behind the end of the
+    last user turn when no agent event reaches past it, as nothing after it shows what the agent did then (its
+    answer, if it came, lies behind the stretch). `convert` takes the first before `lay`, `lay` the second."""
+    stop = min([frames, *(first - LEAD - 2 for first in behind)])
+    last = max((e["end_f"] for e in events if e["type"] in ("user_turn", "user_aizuchi")), default=stop)
+    return min(stop, last + 1) if all(e["ss_f"] <= last for e in events if "ss_f" in e) else stop
