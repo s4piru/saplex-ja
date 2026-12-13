@@ -24,7 +24,8 @@ def two_channel(record, head, spec) -> dict:
     as the engine primes it, then a position for every frame. It reads the user's audio of the frame and the token
     fed in the frame before, SS before the first one, and its target is the label of the frame. `cls` is the
     class of every target, 0 where there is none; with `held` in the record (`held`), HELD at a PAD target inside
-    a pause of the user's turn.
+    a pause of the user's turn. `scale` (float32) multiplies the class weight of every target: with `scale` in the
+    record (`word_scale`), a word piece has the weight of its frame there; every other position has 1.
     """
     fed, label = (np.asarray(record[name]).tolist() for name in ("fed", "label"))
     ids = np.array([*head, spec.ss, *fed[:-1]], np.int64)
@@ -35,8 +36,24 @@ def two_channel(record, head, spec) -> dict:
     cls = classified(targets, spec)
     if "held" in record:  # the frames inside a pause of the user's turn (`held`)
         cls[len(head) :][np.asarray(record["held"]) & (cls[len(head) :] == 1)] = HELD
-    made = {"ids": ids, "codes": codes, "audio": audio, "targets": targets, "cls": cls}
+    scale = np.ones(len(ids), np.float32)
+    if "scale" in record:  # the word pieces of a turn of the agent weighted down (`word_scale`)
+        words = cls[len(head) :] == WORD
+        scale[len(head) :][words] = np.asarray(record["scale"])[words]
+    made = {"ids": ids, "codes": codes, "audio": audio, "targets": targets, "cls": cls, "scale": scale}
     return made | ({"wave": record["wave"]} if "wave" in record else {})
+
+
+def word_scale(record) -> np.ndarray:
+    """The word-loss weight of each frame of `record` (float32): the `weight` of an event of the agent (a turn or a
+    backchannel of the real conversations, spec 03) on its frames from its SE to its SS, 1 elsewhere and in a
+    record without one. `two_channel` gives it to the word pieces there alone: SE, SS, PAD and the pauses keep
+    their class weights."""
+    scale = np.ones(record["meta"].frames, np.float32)
+    for event in record["meta"].events:
+        if "weight" in event:
+            scale[event["se_f"] : event["ss_f"] + 1] = event["weight"]
+    return scale
 
 
 def rated(weights, held) -> list[float]:
@@ -65,7 +82,8 @@ def scripted(example, script, head) -> dict:
     if frames != sorted(set(frames)) or (frames and not 1 <= frames[0] <= frames[-1] < len(example["ids"]) - head):
         raise ValueError(f"positions of text before the frames {frames}: not rising frames of the example from 1")
     at = [head + frame for frame in frames]
-    fill = {"ids": [int(token) for _, token in script], "codes": 0, "audio": False, "targets": IGNORE, "cls": 0}
+    tokens = [int(token) for _, token in script]
+    fill = {"ids": tokens, "codes": 0, "audio": False, "targets": IGNORE, "cls": 0, "scale": 1.0}
     return example | {name: np.insert(example[name], at, value, axis=0) for name, value in fill.items()}
 
 
@@ -112,7 +130,8 @@ QUIET = 13  # frames behind the end of a sound of the user that may still hold i
 
 def long_gaps(record, spec, share, seconds, rng) -> dict:
     """The streams of a record in which the user leaves the agent waiting (plan v2, stage 3b): `fed`, `label`,
-    `user_codes` and, if the record has them, `wave` and `held` (no pause in the frames put in), with frames put
+    `user_codes` and, if the record has them, `wave`, `held` (no pause in the frames put in) and `scale` (1 there,
+    `word_scale`), with frames put
     into some of the gaps between the SS of a turn of the agent and the user's next turn. A gap is made longer
     with the probability `share`, to a length drawn from `seconds` (lowest, highest; a gap that is as long
     stays), in its middle: the agent is fed and gives PAD there, and the user's channel is what it was in the
@@ -122,13 +141,13 @@ def long_gaps(record, spec, share, seconds, rng) -> dict:
     the joins are not those of one pass of the codec; `meta` keeps the frames of the record as it was."""
     events = record["meta"].events
     made = {name: np.asarray(record[name]) for name in ("fed", "label", "user_codes")}
-    if "held" in record:
-        made["held"] = np.asarray(record["held"])
+    made |= {name: np.asarray(record[name]) for name in ("held", "scale") if name in record}
     if "wave" in record:
         made["wave"] = np.asarray(record["wave"]).reshape(-1, thinker_data.STEP)
     heard = [event for event in events if event["type"] in SOUNDS]
     starts = [event["start_f"] for event in heard if event["type"] == "user_turn"]
     turns = sorted((event for event in events if event["type"] == "agent_turn"), key=lambda e: -e["ss_f"])
+    put = {"held": False, "scale": 1.0}  # in a gap: no pause of the user, and no word piece
     for agent in turns:
         chosen, length = rng.random() < share, round(rng.uniform(*seconds) / FRAME)
         after = min((start for start in starts if start > agent["se_f"]), default=0)  # the user's next turn
@@ -141,7 +160,7 @@ def long_gaps(record, spec, share, seconds, rng) -> dict:
         again = np.resize(np.arange(max(quiet, at - more), at), more)  # the frames that the user's channel repeats
         for name, value in made.items():
             block = value[again] if name in ("user_codes", "wave") else np.full(more, spec.pad, value.dtype)
-            block = np.zeros(more, bool) if name == "held" else block  # a gap is no pause of the user
+            block = np.full(more, put[name], value.dtype) if name in put else block
             made[name] = np.concatenate([value[:at], block, value[at:]])
     if "wave" in made:
         made["wave"] = made["wave"].reshape(-1)

@@ -36,19 +36,21 @@ def kept(model):
     )
 
 
-def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep):
+def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep, scale):
     """The sums of Eq. 9 for a micro-batch: (the weighted cross-entropy, the weights, the KL, its positions).
 
     `h` [B, T, hidden] are the hidden states of the model that is trained, `label` [B, T] its targets and `cls`
     [B, T] their classes: 0 none, 1 PAD, 2 word piece, 3 pause, 4 SS, 5 SE, 8 a PAD inside a pause of the user
-    (`duplex_data.HELD`); `w` [6 or, with HELD, 9 entries] weighs a class, `w[0]` is 0.
+    (`duplex_data.HELD`); `w` [6 or, with HELD, 9 entries] weighs a class, `w[0]` is 0, and `scale` [B, T]
+    (float32) multiplies that weight at each position: the word-loss weight of a turn (`duplex_data.two_channel`),
+    1 elsewhere, so a record without one has the loss it had to the bit. It does not weigh the KL.
     `ref_logp_words` [N, kept] are the log-probabilities of the reference at the word pieces, over the ids `keep`,
     and `word_index` [N, 2] the (row, position) of the same word pieces in `h`, in the same order. `lm_head`
     projects to the vocabulary and is called for the positions with a target and for the word pieces alone.
     Without a word piece the KL is zero. The caller divides by the sums of a whole accumulation window.
     """
     at = cls > 0
-    weights = w[cls[at]]
+    weights = w[cls[at]] * scale[at]
     ce = (weights * cross_entropy(lm_head(h[at]).float(), label[at], reduction="none")).sum()
     if not len(word_index):
         return ce, weights.sum(), h.new_zeros((), dtype=torch.float32), 0
@@ -57,10 +59,10 @@ def loss_terms(h, label, cls, lm_head, ref_logp_words, word_index, w, keep):
     return ce, weights.sum(), kl, len(word_index)
 
 
-def calm_terms(h, label, cls, calm, lm_head, ref_logp, w, parts):
-    """The sums of Eq. 9 for a micro-batch of the head LoRA, as `loss_terms` gives them: the KL is over every id,
-    at the positions `calm` [B, T] (`duplex_data.calm`), which in each row are its first targets; `ref_logp`
-    [N, vocabulary] are the log-probabilities of the reference there, row by row. The vocabulary is projected
+def calm_terms(h, label, cls, calm, lm_head, ref_logp, w, parts, scale):
+    """The sums of Eq. 9 for a micro-batch of the head LoRA, as `loss_terms` gives them (`scale` too): the KL is
+    over every id, at the positions `calm` [B, T] (`duplex_data.calm`), which in each row are its first targets;
+    `ref_logp` [N, vocabulary] are the log-probabilities of the reference there, row by row. The vocabulary is projected
     once, at the targets, for the cross-entropy and the KL: the positions of the KL are slices of it, not copies
     (all of them at B 2, T 2,560 are 3.1 GB in float32, for each model). ValueError for other positions.
 
@@ -72,7 +74,7 @@ def calm_terms(h, label, cls, calm, lm_head, ref_logp, w, parts):
     if not torch.equal(calm, at & (at.cumsum(1) <= counts)):
         raise ValueError("the positions of the KL are not the first targets of their rows")
     logp = log_softmax(lm_head(h[at]).float(), -1)
-    weights = w[cls[at]]
+    weights = w[cls[at]] * scale[at]
     nll = -logp.gather(1, label[at][:, None])[:, 0]
     ce = (weights * nll).sum()
     kind = torch.where((cls[at] == WORD) & ~calm[at], READ, cls[at])
@@ -122,14 +124,15 @@ def window(batches, terms, w, beta) -> float | None:
     """Back-propagate Eq. 9 for one update over the micro-batches `batches` and return its value, or None if no
     position of the window carries a loss: then nothing is back-propagated and the caller makes no update.
 
-    The summed weights and the count of the positions of the KL of the window are taken from all its micro-batches
-    first, the positions `kl` of a batch that has them (the head LoRA) and the word pieces of `cls` of any other;
-    then each micro-batch back-propagates the cross-entropy of `terms(batch)` (the sums of `loss_terms`) over the
-    weights, plus `beta` times its KL over the count, so only one graph is alive at a time.
+    The summed weights (the class weights times `scale`, as `loss_terms` has them) and the count of the positions
+    of the KL of the window are taken from all its micro-batches first, the positions `kl` of a batch that has them
+    (the head LoRA) and the word pieces of `cls` of any other; then each micro-batch back-propagates the
+    cross-entropy of `terms(batch)` (the sums of `loss_terms`) over the weights, plus `beta` times its KL over the
+    count, so only one graph is alive at a time.
     """
     classes = [np.asarray(one["cls"]) for one in batches]
     weights, words = (
-        sum(float(np.asarray(w)[cls].sum()) for cls in classes),
+        sum(float((np.asarray(w)[cls] * one["scale"]).sum()) for one, cls in zip(batches, classes, strict=True)),
         sum(int(np.asarray(one.get("kl", cls == WORD)).sum()) for one, cls in zip(batches, classes, strict=True)),
     )
     if not weights:

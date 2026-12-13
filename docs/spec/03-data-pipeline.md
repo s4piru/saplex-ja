@@ -780,7 +780,9 @@ as a third speaker's (`docs/decisions/0097-*.md`). The tracks of a piece must be
   `saplex.datagen.barge_in.cut` (`barge_in` event, `heard_tokens`); the audio of the turn ends there with the same
   30 ms fade. Both channels are the real tracks at 24 kHz; no room tone is added.
 - **Word-loss weight.** Every agent event has `weight` in its meta: 1 up to 8 tokens, 8 / tokens above, at least 0.1.
-  The records teach timing; human chit-chat does not fit the persona. The training loss does not read it yet.
+  The records teach timing; human chit-chat does not fit the persona. The trainer multiplies the class weight of
+  each word piece of the turn by it (spec 04, "Loss (stage 3 onward)"); SE, SS, PAD and the pauses keep theirs, and
+  a backchannel (at most two tokens) always weighs 1.
 - **Rights.** `rights_id` is `basis-conversations-1500-ja`, whose row has `talker: false`:
   `scripts/train_talker.py::prepare` raises for a run that holds such a record. The user and agent voices are
   labels `bs-NN` (the speaker number) that say nothing of the dataset.

@@ -277,8 +277,9 @@ def one_stream(numerator=nll):
 
 
 def two_channels(state, weights, beta, pad, read, whole=None):
-    """The update of a stage with two channels: Eq. 9 (`duplex_loss.window`) with the class weights `weights` and
-    `beta` times the KL from the reference model, whose trained parts are `state`. An example of the window
+    """The update of a stage with two channels: Eq. 9 (`duplex_loss.window`) with the class weights `weights`, times
+    the `scale` of each position (the word-loss weight of a turn, `duplex_data.two_channel`), and `beta` times the
+    KL from the reference model, whose trained parts are `state`. An example of the window
     carries what the reference reads of the same dialogue under `reference`; `read` is how the reference reads
     it (`thinker_loss.inputs` for one stream), and `pad` fills these examples up.
 
@@ -296,14 +297,14 @@ def two_channels(state, weights, beta, pad, read, whole=None):
                 theirs = thinker_data.batch(batch["reference"], pad)
                 at, there = duplex_data.word_index(batch, theirs)
             wanted = duplex_loss.reference_logp(model, state, theirs, there, read, keep)
-            label, cls = (torch.as_tensor(batch[name], device=device) for name in ("targets", "cls"))
+            label, cls, scale = (torch.as_tensor(batch[name], device=device) for name in ("targets", "cls", "scale"))
             with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
                 states = model(duplex_loss.inputs(model, batch))
                 rated = torch.tensor(weights, device=device)
                 if whole is not None:
                     calm = torch.as_tensor(batch["kl"], device=device)
-                    return duplex_loss.calm_terms(states, label, cls, calm, model.logits, wanted, rated, whole)
-                return duplex_loss.loss_terms(states, label, cls, model.logits, wanted, at, rated, keep)
+                    return duplex_loss.calm_terms(states, label, cls, calm, model.logits, wanted, rated, whole, scale)
+                return duplex_loss.loss_terms(states, label, cls, model.logits, wanted, at, rated, keep, scale)
 
         return duplex_loss.window(window, terms, weights, beta)
 

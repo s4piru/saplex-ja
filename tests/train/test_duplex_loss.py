@@ -43,9 +43,9 @@ def terms(tiny, state, ours, theirs):
     at, there = duplex_data.word_index(ours, theirs)
     keep = duplex_loss.kept(tiny)
     wanted = duplex_loss.reference_logp(tiny, state, theirs, there, thinker_loss.inputs, keep)
-    label, cls = torch.as_tensor(ours["targets"]), torch.as_tensor(ours["cls"])
+    label, cls, scale = (torch.as_tensor(ours[name]) for name in ("targets", "cls", "scale"))
     hidden = tiny(duplex_loss.inputs(tiny, ours))
-    return duplex_loss.loss_terms(hidden, label, cls, tiny.logits, wanted, at, torch.tensor(W), keep)
+    return duplex_loss.loss_terms(hidden, label, cls, tiny.logits, wanted, at, torch.tensor(W), keep, scale)
 
 
 def test_a_frame_of_two_channels_reads_the_users_audio_and_the_token_fed_before_it():
@@ -103,7 +103,10 @@ def test_the_terms_are_the_weighted_cross_entropy_and_the_kl_projected_at_the_ne
         seen.append(tuple(states.shape))
         return head(states)
 
-    ce, weights, kl, count = duplex_loss.loss_terms(hidden, label, cls, lm_head, wanted, index, torch.tensor(W), keep)
+    ones = torch.ones(2, 5)
+    ce, weights, kl, count = duplex_loss.loss_terms(
+        hidden, label, cls, lm_head, wanted, index, torch.tensor(W), keep, ones
+    )
     assert seen == [(8, 4), (2, 4)]  # the positions with a target, then the word pieces: never [B, T, vocabulary]
     logp = torch.log_softmax(head(hidden), -1)
     by_hand = sum(W[cls[b, t]] * -logp[b, t, label[b, t]] for b in range(2) for t in range(1, 5))
@@ -122,9 +125,11 @@ def test_a_batch_of_pad_alone_has_a_kl_of_zero_and_a_finite_loss():
     keep = duplex_loss.kept(tiny)
     wanted = duplex_loss.reference_logp(tiny, state_of(tiny), batch, there, duplex_loss.inputs, keep)
     assert wanted.shape == (0, 64 - 17)
-    label, cls = torch.as_tensor(batch["targets"]), torch.as_tensor(batch["cls"])
+    label, cls, scale = (torch.as_tensor(batch[name]) for name in ("targets", "cls", "scale"))
     hidden = tiny(duplex_loss.inputs(tiny, batch))
-    ce, weights, kl, count = duplex_loss.loss_terms(hidden, label, cls, tiny.logits, wanted, at, torch.tensor(W), keep)
+    ce, weights, kl, count = duplex_loss.loss_terms(
+        hidden, label, cls, tiny.logits, wanted, at, torch.tensor(W), keep, scale
+    )
     assert (kl.item(), count) == (0.0, 0) and torch.isfinite(ce) and weights.item() == pytest.approx(14 * 0.3)
     value = duplex_loss.window([batch], lambda one: (ce, weights, kl, count), W, 0.8)
     assert value == pytest.approx(ce.item() / (14 * 0.3)) and np.isfinite(value)
@@ -190,9 +195,9 @@ def test_the_reference_reads_with_its_own_parts_in_evaluation_mode_and_leaves_th
 
     # A student that is its own reference in the same layout has no KL when it draws no dropout.
     tiny.eval()
-    label, cls = torch.as_tensor(ours["targets"]), torch.as_tensor(ours["cls"])
+    label, cls, scale = (torch.as_tensor(ours[name]) for name in ("targets", "cls", "scale"))
     hidden = tiny(duplex_loss.inputs(tiny, ours))
-    kl = duplex_loss.loss_terms(hidden, label, cls, tiny.logits, own, at, torch.tensor(W), keep)[2]
+    kl = duplex_loss.loss_terms(hidden, label, cls, tiny.logits, own, at, torch.tensor(W), keep, scale)[2]
     assert abs(kl.item()) < 1e-4
 
 
@@ -239,7 +244,7 @@ def test_the_script_trains_stage_3b_on_cut_dialogues_with_the_ear_and_proj(scrip
     lines, made, update = script.staged("3b", records, None, Tok(), "persona", settings, start)
     one, whole = made(3), duplex_data.two_channel(record(3), [1, 2], SPEC)
     assert len(whole["ids"]) > 14 and {name: len(value) for name, value in one.items() if name != "reference"} == (
-        dict.fromkeys(("ids", "codes", "audio", "targets", "cls"), 14)  # the persona and 12 frames
+        dict.fromkeys(("ids", "codes", "audio", "targets", "cls", "scale"), 14)  # the persona and 12 frames
     )
     assert one["ids"].tolist() == whole["ids"][:14].tolist() and one["reference"]["ids"] is one["ids"]
 
