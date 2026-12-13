@@ -63,6 +63,12 @@ def test_the_stage_files_load_with_the_keys_of_plan_v2_and_the_manifest_names_th
         late = [folder for folder in named["4b"] if folder in early]
         assert late and late == early[: len(late)]
     assert set(named["4b"]) & set(sets["backchannel"]) and not set(named["4a"]) & set(sets["backchannel"])
+    # Nothing twice, and beside 4a's folders only the backchannel kind: five plain sets, six parts of its three runs.
+    extra = [folder for folder in named["4b"] if folder not in pool]
+    assert len(set(named["4b"])) == len(named["4b"]) and len(extra) == 11
+    assert sum(folder in sets["backchannel"] for folder in extra) == 5
+    runs = {"M7-C8/20261211T025540Z", "M7-C8/20261211T025545Z", "M7-C8/20261211T062458Z"}
+    assert {folder.rsplit("/", 1)[0] for folder in extra if folder not in sets["backchannel"]} == runs
     assert set(named["4a"]) & set(sets["bargein"]) and not set(named["3b"]) & set(sets["bargein"])
     assert all(folder.startswith("M7-C8/") and folder.endswith(("-4a-p", "-c8-p")) for folder in sets["bargein"])
 
