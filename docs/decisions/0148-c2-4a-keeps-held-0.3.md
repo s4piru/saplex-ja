@@ -8,4 +8,4 @@ copies (72 against 21 of 150; at most 5). E11 holds (dev 197 of 200, early 3, p5
 3b's end is better than the second C1 arm's 4b pack on every row (`docs/reports/M7-C2-run.md`). Open: a pause sent as
 digital silence is taken over far more often, and the page asks the browser for noise suppression (`web/site/app.js`):
 measure the silenced set again at 4a's and 4b's end and decide the page's microphone settings at C4.
-**Undo:** `held` in `configs/stages/4a.toml`, before 4a's run `M7-C2/20261213T180107Z` ends, or run 4a again.
+**Undo:** `held` in `configs/stages/4a.toml`, before 4a's run `M7-C2/20261213T181646Z` ends, or run 4a again.

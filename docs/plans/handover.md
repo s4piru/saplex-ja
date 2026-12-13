@@ -5,10 +5,12 @@
 **State**
 - 3b done: `M7-C2/20261213T104533Z` (3,188 updates, loss 0.620), pack `M7-C2/20261213T150044Z`; its end check is in
   `docs/reports/M7-C2-run.md`; decision 0148: `held` stays 0.3.
-- 4a runs: `M7-C2/20261213T180107Z` (H200, `--minutes 130`, ceiling $13.30, 1,263 updates, about 100 min), launched
-  from main at b5f22ee (checkout `wt/C2RUN4`) with the command of `docs/guide/M7.md` (M7-C2), `--stage 4a --data
-  configs/data/user_side_mix.json:4a --start M7-C2/20261213T104533Z`. Resume: the same command plus
-  `--run 20261213T180107Z` from b5f22ee; no `clean` and no change of `left_out.json` meanwhile.
+- 4a runs: `M7-C2/20261213T181646Z` (H200, `--minutes 130`, ceiling $13.30, 1,263 updates, about 100 min), launched
+  from main at b5f22ee (checkout `wt/C2RUN4`): `scripts/train_thinker.py::train --stage 4a --data
+  configs/data/user_side_mix.json:4a --v2 --start M7-C2/20261213T104533Z --minutes 130`. Stages 4a and 4b take no
+  `--anchor`, `--asked`, `--dev` or `--heard` (their `[v2]` tables have no `ear`; the first start with them,
+  `20261213T180107Z`, was refused before any update). Resume: the same command plus `--run 20261213T181646Z` from
+  b5f22ee; no `clean` and no change of `left_out.json` meanwhile.
 - Basis: 2,659 records in `basis/records/<five runs>` (16.0 h), gate of 0141 passed, decisions 0146 and 0147, #316
   merged. Not read by any run yet.
 - Month's Modal total: $1,502.24 of $2,000 (2026-12-13 18:13 UTC).
