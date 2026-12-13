@@ -22,11 +22,12 @@ def due(loud, start, end, gap=None) -> bool:
     """Whether the next question starts at the frame `len(loud)`. The last one was spoken from the frame `start`
     to the frame `end`, and `loud` says for every frame so far whether the agent was audible. `gap` are the frames
     of silence between two questions; None is the closed loop: QUIET frames behind the last sound of the agent
-    since the question began, WAIT frames behind the question if there was none, LONG frames at the latest."""
+    behind the question, WAIT frames behind the question if there was none, LONG frames at the latest. A start
+    inside the question that stops before its end is no answer: the user who was talked into waits for one."""
     now = len(loud)
     if gap is not None:
         return now > end + gap
-    heard = [frame for frame in range(start, now) if loud[frame]]
+    heard = [frame for frame in range(end + 1, now) if loud[frame]]
     return now > end + LONG or now > (heard[-1] + QUIET if heard else end + WAIT)
 
 
