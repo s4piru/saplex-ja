@@ -56,8 +56,13 @@ def test_the_stage_files_load_with_the_keys_of_plan_v2_and_the_manifest_names_th
     sets = tomllib.loads((ROOT / "configs/data/user_side.toml").read_text("utf-8"))["sets"]
     assert all(named.values()) and named["2"] == named["3a"]
     assert not set(named["3b"]) & set(named["4a"])  # 3b: C2's own sets
-    # 4b reads what it read before C2's 4a until it is written with its new backchannel draws (M7-C8, decision 0145).
-    assert not set(named["4a"]) & set(named["4b"])
+    # 4b reads of each pool the first folders of the order 4a reads, and the backchannel kind (M7-C8, decision 0145).
+    pool = {f: "real" if f[0] == "/" else "processed" if f[-1].isdigit() else "plain" for f in named["4a"]}
+    for one in ("real", "processed", "plain"):
+        early = [folder for folder in named["4a"] if pool[folder] == one]
+        late = [folder for folder in named["4b"] if folder in early]
+        assert late and late == early[: len(late)]
+    assert set(named["4b"]) & set(sets["backchannel"]) and not set(named["4a"]) & set(sets["backchannel"])
     assert set(named["4a"]) & set(sets["bargein"]) and not set(named["3b"]) & set(sets["bargein"])
     assert all(folder.startswith("M7-C8/") and folder.endswith(("-4a-p", "-c8-p")) for folder in sets["bargein"])
 

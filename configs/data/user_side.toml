@@ -60,4 +60,7 @@ bargein = [  # stages 4a and 4b (M7-C8, 0145): the sources of Track B's last 5 r
  "M7-C8/20261210T115043Z-4a-p", "M7-C8/20261210T135609Z-4a-p", "M7-C8/20261210T141609Z-4a-p",
  "M7-C8/20261210T142418Z-4a-p", "M7-C8/20261210T174420Z-4a-p", "M7-C8/20261210T174915Z-4a-p",
 ]
-backchannel = []  # stage 4b: two more draws of the four M4-02 sets at 0.10 (M7-C8, decision 0145), to come
+backchannel = [  # stage 4b (M7-C8, 0145): the four M4-02 sets at draws 2 and 3 but the sources of process 062458Z
+ "M7-C8/20261207T073753Z-c8-d2", "M7-C8/20261207T073833Z-c8-d2", "M7-C8/20261207T073633Z-c8-d3",
+ "M7-C8/20261207T073713Z-c8-d3", "M7-C8/20261207T073753Z-c8-d3", "M7-C8/20261207T073833Z-c8-d3",
+]

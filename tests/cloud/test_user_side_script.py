@@ -173,7 +173,9 @@ def test_manifest_counts_the_training_records_of_every_folder_and_writes_what_da
     tables = (user_side.CONFIGS / "data" / "user_side.toml").read_text(encoding="utf-8")
     tables = re.sub(r"(?m)^late_real = [0-9.]+", "late_real = 0.30", tables)
     tables = re.sub(r"(?ms)^bargein = \[.*?\]\n", 'bargein = ["M7-A4/a", "M7-A4/b", "M7-A4/c", "M7-A4/d"]\n', tables)
-    tables = re.sub(r"(?m)^backchannel = .*\n", 'backchannel = ["M4-02/a", "M4-02/b", "M4-02/c", "M4-02/d"]\n', tables)
+    tables = re.sub(
+        r"(?ms)^backchannel = \[.*?\]\n", 'backchannel = ["M4-02/a", "M4-02/b", "M4-02/c", "M4-02/d"]\n', tables
+    )
     (configs / "data" / "user_side.toml").write_text(tables, encoding="utf-8")
     monkeypatch.setattr(user_side, "CONFIGS", configs)
     processed = "single=p1,dialogues=p2,bargein=p3,backchannel=M7-C8/p4"
