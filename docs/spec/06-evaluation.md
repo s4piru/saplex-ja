@@ -201,7 +201,7 @@ is the plain clip but for a fade of 5 ms at either end: it measures nothing, and
 (decision 0143's check at the end of C2's 3b; every run at `silence_temperature` 1.0 without the nudge, as the second
 C1 arm was measured: E1 of 100 records of `dev`, E11 on both dev sets, 40 conversations each, and `e1-jchat-dev`
 whole, that arm's real-voice set) runs the E1 set and its variant, 300 items each (E11 variants written before stay on
-the volumes).
+the volumes). `configs/eval/c2_4a_end.json` is that plan and E4 of 60 records, for 4a's end (decision 0145).
 `make_variants.py::split`, given the variant's folder, counts the rows of the plain run and of the variant's run of
 such a plan, each for the items the variant silenced and for its plain copies: the paired readout is `silenced` of the
 variant's run against `silenced` of the plain run, the same items.

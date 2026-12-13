@@ -302,3 +302,10 @@ def test_the_plan_of_3b_s_end_runs_decision_0143_s_sets_at_temperature_one_witho
         ("e1-jchat-dev-v2", 300),
         ("e1-jchat-dev-v2-silence", 300),
     ]
+
+
+def test_the_plan_of_4a_s_end_is_that_of_3b_s_end_and_e4():
+    """Decision 0145 compares 4a's end with 3b's before 4b: the same runs measured the same way, and E4 of 60 records
+    as the second C1 arm's was measured."""
+    how = {"nudge": 0, "silence_temperature": 1.0}
+    assert PLANS["c2_4a_end.json"] == [*PLANS["c2_3b_end.json"], {"mode": "E4", "how": how, "count": 60}]
