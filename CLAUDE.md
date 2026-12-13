@@ -109,6 +109,22 @@ text; this section.
 - Start every Modal job longer than a few minutes with `modal run --detach` and wait on its state in Modal, not
   on the local process.
 
+## Agents, reviews, context (set by the owner on 2026-12-13)
+
+- At most 3 agents at a time. One agent owns one task from start to finish and is ended when the task is done; no
+  new agent per step. Brief it with the paths, sections and numbers it needs, not the whole "Read first" list.
+- No polling: start a Modal job detached and end the turn, or wait with one blocking command. An agent reports to
+  the lead once per finished step and sends no progress pings.
+- No dynamic workflow unless one agent cannot finish the task; keep tasks small; ultracode stays off.
+- Review: one independent review (Opus 5.5, xhigh) of code that builds data, trains, evaluates or serves. None for
+  docs, plans, reports, logs or test-only pull requests. Before a full build, always check the first files written
+  and their labels.
+- Context: one session. At each phase boundary (C2's start, C4 done, D3 done, before D5) write a short hand-over note
+  in `docs/plans/` (state, open items, decisions), then compact the context at once.
+- Trim tool output: grep the lines needed (the tail of a test run, a Modal log); never print a whole report or plan.
+- To the owner: a short status in Japanese at each milestone and decision; no running commentary.
+- `.claude/settings.json` holds `promptCacheTtl` and `subagentPromptCacheTtl` "1h", `workflowSizeGuideline` "small".
+
 ## Commands
 
 ```
