@@ -1,6 +1,6 @@
 # M7-C5 Release preparation: the code parts and the owner's release settings
 
-Tested locally only; nothing deployed, no GPU. Load test, levels 2 and 3 and devices wait for the final engine.
+Nothing deployed. The code parts (#240, #244) and the owner's settings; the final engine checked last (#354).
 
 | Change | What |
 |---|---|
@@ -34,19 +34,37 @@ Waits for the owner:
 - **Silence:** the 20 s count from the user's last speech, as set: a visitor who listens for 20 s without a word is cut while the AI speaks (the review proposed counting either side's speech; not taken, it would let an AI that keeps talking hold the GPU to the cap).
 - **Store:** decision 0062 put the gateway in `us-east` by the store, whose place is in the secret (not read). If it stays there, each transaction of the ledger (a poll, the ticket, the end) crosses the continent; no packet of audio does. `smoke_deploy.py visit` prints what a transaction adds to a poll. The provider's routing follows to `us-west`; whether routing there has a price of its own, the client does not say.
 
-Release: no `deploy7` in the repository; the command is step 3 of `M6-release.md` with `SAPLEX_HEAD` (`M7-D4-switch.md`),
-from `main` after D5. `configs/serve/profile_ja_live.yaml` names `/runs/M4-03/20261208T112843Z`: it must name the final pack.
+## The final engine (main fc19823, 2026-12-14; one container, nothing reached from outside, decision 0163)
 
-Left for the final engine (each a deployment or a GPU run):
-1. Load test, 20 sessions, runs workspace (needs the Secret `saplex-demo` with a test store). The owner's step: the
-   gateway is open, and `modal serve` cannot run it (`Server.from_name` is for a deployed app). `SAPLEX_APP=saplex-c5-load
-   SAPLEX_OPEN=1 SAPLEX_ORIGINS=$ORIGIN SAPLEX_ENGINE=paper_ja SAPLEX_DAY_CENTS=3000 SAPLEX_VISITOR_SESSIONS=25 modal
-   deploy -m saplex.serve.cloud_app`, `python scripts/smoke_deploy.py visit "$GATEWAY" --origin $ORIGIN --seconds 50
-   --count 20 --dropouts 0.02`, `modal app logs saplex-c5-load | grep -E "region:|steps:|conversation:"`, `modal app stop
-   saplex-c5-load -y`. Check: both `region:` lines name `us-west`, and an H200 comes up there (the code cannot know;
-   if not, pin both elsewhere); a `stale` line gives the gap that ended it (decision 0113).
-2. Levels 2 and 3, head on and off: `SAPLEX_TASK=M7-C5 modal run --detach scripts/check_live.py --data
-   M1-10/<run id>,... --ways '[["dev", 4, true], ["dev", 3, false], ["ojt", 4, true]]' --other '{"ojt":
-   ["/runs/M6-06/inputs/ojt", 4]}' --pages 3 --plain 2` (as M6-08); head on needs `"head": true` in the first message
-   of `check_live.py` and `SAPLEX_HEAD` (`M7-D4-switch.md`).
-3. iPhone (Safari) and Android (Chrome): step 5 of `M6-03-tests.md`, on the deployment of 1.
+C2 pack at T1.0, no nudge (0160); head `M7-D3/20261214T062358Z` (0162); cache `6b93bc8a6bacb048` published first
+(`M7-C5/20261214T103545Z`). Levels 2 and 3 (`check_live.py`, 180 s / 45 s), 16 conversations of 5 turns, head on
+`ap-sPis1XVqQi73gcgLIVYM8H`, off `ap-uo76vdhfubUmsK2zMXAxXQ`; answered per turn; early; p50 / p90 s:
+
+| Way (conversations) | Head on | Head off |
+|---|---|---|
+| dev room (4); dev silence (3) | 4 3 4 4 4; 3; 0.64 / 0.88. 3 2 3 3 3; 0; 0.64 / 1.20 | 3 4 4 3 4; 2; 0.60 / 0.88. 3x5; 2; 0.64 / 0.96 |
+| ojt (4) | 4x5; 0; 0.64 / 0.80 | 4 4 3 3 4; 2; 0.64 / 0.98 |
+| page served (3); plain (2) | 3x5; 1; 0.56 / 2.93. 2x5; 1; 0.64 / 1.54 | 3x5; 3; 0.56 / 0.85. 2x5; 2; 0.56 / 2.96 |
+| Pooled per turn (0.9 = 14.4 of 16) | 16 14 16 16 16 (78/80) | 15 16 15 14 16 (76/80) |
+| Step p99 max / longest, over 80 ms; ready | 56.2 / 57.5 ms, 0; 1.39-1.45 s | 54.3 / 58.4 ms, 0; 1.40-1.52 s |
+
+**Known limit for gate 4, no rerun (decision 0167): the bar of 0.9 per turn is missed at one turn each (14/16).** Each
+miss is one conversation: head on `…105648Z-1002` (dev room), `…110030Z-1005` (dev silence), turn 2; head off
+`…105517Z-1001` (dev room, turns 1, 4), `…110256Z-1007` (ojt, turns 3, 4). p50 passes in every way. Head on: 16 of 16
+with the head, 49 delegations in 10 conversations, 56 scripts, 45 confirmed.
+
+**Load, 20/20** (`check_release.py`, the release's 60 s / 20 s, `ap-MlxEJF4cKTeSIPyH5E0rXJ`; 10 head on, 10 off;
+Turnstile's test key): ready 1.39-1.45 s, packets 41 ms after their frame (latest 61), 0 ms lost, leases settled, p99
+54.8 ms, none over 80. **Lemon's `tools/live-check.mjs`** (Lemon 7193a37, same app): `ok` in all three; engine
+`saplex-ja`, revision `M7-C2/20261214T000634Z`, frameSamples 1920, packetsUp 238 / Down 59, bargeIn, closeReason `end`,
+no headFallback; mode (= requestedMode), timeToFirstAudioMs, seconds, captions: smart while the head builds 110, 36.5
+(30 of them waiting for the head) 「ええ、はい、わかります。」; then direct 111, 6.3 「はい、お手伝いわかりました。」; smart 110, 6.3, as the first.
+
+Cold start (`measure_start.py --starts 1`, new containers), s from boot to ready / head built (call to boot):
+`M7-C5/20261214T111513Z` us-east 89.9 / 120.5 (4.1), `…111910Z` eu-north 90.7 / 122.0 (9.3), `…112143Z` mx 95.8 /
+128.2 (6.3), `…112419Z` us-east 88.7 / 117.5 (4.9). Worst call to ready about 102 s, to built 134.5 s: Lemon waits
+180 s direct, 240 s smart (0167); a start without the cache (about 378 s) is outside both.
+
+Left for the owner's staging (0163, Lemon M7-L5): the release (step 3 of `M6-release.md` with `SAPLEX_HEAD`, from main
+after D5), the deployed load test (both `region:` lines `us-west`), one start and one restore of the memory snapshot,
+iPhone and Android (step 5 of `M6-03-tests.md`). Cost $9.35 (`costs.md`).
