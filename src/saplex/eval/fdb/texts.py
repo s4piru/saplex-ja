@@ -80,6 +80,10 @@ LENGTHS = {"open": (20, 80), "pause": (20, 80), "fact": (6, 50)}  # characters o
 ANSWER = 15  # characters of an answer at most
 ENDS = ("。", "？")
 FOREIGN = re.compile("[A-Za-zＡ-Ｚａ-ｚ]")
+KANA = re.compile("[ぁ-ゖァ-ヺー・]+")  # a spelling in kana alone
+NUMERAL = re.compile("[0-9０-９〇零一二三四五六七八九十百千万]")
+SHORT = 3  # characters that a spelling in kana alone has at least
+PLACEHOLDERS = ("なし", "無し", "不明")
 
 
 READERS = 32  # files that `against` reads at once
@@ -164,19 +168,36 @@ def parse(kind, reply) -> list[dict]:
     return out
 
 
+def safe(way, gold) -> bool:
+    """Whether the spelling `way` of the answer `gold` cannot be found by chance in a reply that does not give the
+    answer: not a placeholder (なし, a mark), not in kana alone under SHORT characters (に is in 東京にあります,
+    さん in たくさん), not one character other than a numeral (東 is in 東京, 能 in 可能), and, for a number, not in
+    kana (じゅう is in じゅうに: a number is kept from matching inside a longer one in numerals only)."""
+    if way in PLACEHOLDERS or not re.search(r"\w", way):
+        return False
+    if len(way) == 1:
+        return bool(NUMERAL.fullmatch(way))
+    return not KANA.fullmatch(way) or (len(way) >= SHORT and not NUMERAL.search(gold))
+
+
 def kept(found, against) -> tuple[dict[str, list[dict]], dict]:
     """The pools of the texts `found` (`parse`'s, a question with `gemma`, Gemma's own answer to it), by kind, in
-    their order, a fact's spellings in Latin letters left out, and how many were dropped why: a text with a sentence
-    that matches or nearly matches one of `against`, our training texts and the facts sets (`near`, `build.near`), a
-    question that says one of its own spellings (`given`), a question that Gemma answers with none of its spellings
-    (`gemma`, `build.flagged`), and a text that is, or nearly is, one kept before it (`twin`)."""
+    their order, of a fact only the spellings that are `safe` and not in Latin letters, and how many were dropped
+    why: a fact with no such spelling (`unsafe`), a text with a sentence that matches or nearly matches one of
+    `against`, our training texts and the facts sets (`near`, `build.near`), a question that says one of its own
+    spellings (`given`), a question that Gemma answers with none of its spellings (`gemma`, `build.flagged`), and a
+    text that is, or nearly is, one kept before it (`twin`)."""
     close = build.near([one["text"] for one in found], against)
-    pools, dropped, texts = {kind: [] for kind in ASKS}, {"near": 0, "given": 0, "gemma": 0, "twin": 0}, []
+    pools, texts = {kind: [] for kind in ASKS}, []
+    dropped = {"unsafe": 0, "near": 0, "given": 0, "gemma": 0, "twin": 0}
     for one, near in zip(found, close, strict=True):
         one, said = {key: value for key, value in one.items() if key != "gemma"}, one.get("gemma")
         if "answers" in one:
-            one["answers"] = [way for way in one["answers"] if not FOREIGN.search(way)]
-        if near:
+            gold = one["answers"][0]
+            one["answers"] = [way for way in one["answers"] if not FOREIGN.search(way) and safe(way, gold)]
+        if "answers" in one and not one["answers"]:
+            dropped["unsafe"] += 1
+        elif near:
             dropped["near"] += 1
         elif any(way in one["text"] for way in one.get("answers", ())):
             dropped["given"] += 1

@@ -36,9 +36,12 @@ MODELS = {
     "openmartdev/AwakenFullDuplex-Qwen3Omni": "d4f5f5295fe483e6437148a3663b86b51fcc96fc",
     # The user simulator of the text generation (task M1-02). Apache-2.0, not gated.
     "google/gemma-4-31B-it": "842da3794eaa0b77d5f08bae87a17459d91ff475",
-    # For the evaluation fdb-ja alone, as the owner approved them on 2026-12-13 (configs/rights.jsonl; read on
-    # 2026-12-13): the TTS of its voices and its codec (MIT), and two of the systems it compares (Apache-2.0;
-    # CC BY-NC 4.0, non-commercial evaluation only).
+}
+# For the evaluation fdb-ja alone, as the owner approved them on 2026-12-13 (configs/rights.jsonl; read on 2026-12-13):
+# the TTS of its voices and its codec (MIT), and two of the systems it compares (Apache-2.0; CC BY-NC 4.0,
+# non-commercial evaluation only). `fetch` never takes them: scripts/fdb_ja.py alone does, so nothing of them reaches
+# a volume that serves.
+FDB_JA = {
     "Aratako/Irodori-TTS-v5-Small": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
     "Aratako/Semantic-DACVAE-Japanese-32dim": "47376ee24834d7a05a48ebabfe3cde29b3c5e214",
     "higurashi-ai/Haru-4B": "8d6e83bcd3701a76fc27a764965665da1df7da78",
@@ -55,8 +58,8 @@ TABLE = (
 
 
 def snapshot(repo):
-    """The directory in the cache on the volume that holds the files of `repo` at its pinned commit."""
-    return Path(HF_HOME, "hub", "models--" + repo.replace("/", "--"), "snapshots", MODELS[repo])
+    """The directory in the cache on the volume that holds the files of `repo` at its pinned commit (MODELS, FDB_JA)."""
+    return Path(HF_HOME, "hub", "models--" + repo.replace("/", "--"), "snapshots", (MODELS | FDB_JA)[repo])
 
 
 def verify(lock, keep):

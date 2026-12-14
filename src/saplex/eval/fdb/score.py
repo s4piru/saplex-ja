@@ -1,13 +1,15 @@
 """The scoring of fdb-ja, the same for every system: a row of outcomes for each item from a system's output, and the
-paired table over the systems. Nobody scores any output before the owner's 'fdb-ja: run ours'. The models are
+paired table over the systems. Nobody scores any output before task M7-D5 is merged. The models are
 functions given to it: `vad(samples)` -> [(start, end)] in samples (Silero-VAD at vad.min_silence.output) and
 `transcribe(samples)` -> [(word, start_s, end_s)] (Qwen3-ASR, timed by Qwen3-ForcedAligner)."""
+
+import re
 
 from saplex.eval import paired
 from saplex.eval.fdb import CONFIG
 from saplex.eval.fdb.build import kana
 from saplex.eval.fdb.protocol import timeline
-from saplex.eval.sets import right
+from saplex.eval.sets import HIRAGANA, numbers
 from saplex.text.kana import count_morae
 
 METRICS = {  # of a row, by scenario; None where a metric does not count (not applicable, no answer, no stop)
@@ -22,6 +24,19 @@ LATENCIES = ("latency", "stop_latency")  # seconds, compared by their median; ev
 
 def samples(seconds) -> int:
     return round(seconds * CONFIG["rate"])
+
+
+def right(reply, answers) -> bool:
+    """Whether `reply` has one of the spellings `answers`, as `saplex.eval.sets.right` finds them, but with a number
+    not found inside a longer one, a decimal included: 2 is not in 20, 二十, 2.5 nor 二点五."""
+    text = numbers(reply).translate(HIRAGANA)
+
+    def found(way):
+        before = r"(?<!\d)(?<!\d[.．点])" * way[:1].isdigit()
+        after = r"(?!\d)(?![.．点]\d)" * way[-1:].isdigit()
+        return re.search(before + re.escape(way) + after, text)
+
+    return any(found(numbers(way).translate(HIRAGANA)) for way in answers)
 
 
 def turns(segments, words) -> list[tuple[int, int, bool]]:

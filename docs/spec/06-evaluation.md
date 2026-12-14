@@ -240,7 +240,9 @@ it.
 - **Texts** (`texts`): Gemma 4 31B writes, at the set's seed, questions that ask for a long answer (turn-taking,
   backchannel, an interruption's first one), questions with a filler in the middle (pause) and questions with a
   short answer and their spellings, gold first (an interruption's second one, QA), and answers each of the last
-  greedily. Our training texts are every utterance of the scripts of the text generation and the fresh questions of
+  greedily. A fact keeps only the spellings that no reply can hold by chance (`texts.safe`: no placeholder, no kana
+  under 3 characters, no one character but a numeral, a number not in kana); one with none left is dropped. Our
+  training texts are every utterance of the scripts of the text generation and the fresh questions of
   stage 1b on the volume of the runs; the facts sets are every string of `configs/eval/` but fdb-ja's own config. A
   text that is, or nearly is, one kept before it is dropped; a set takes no text another set took. A voice's one
   reference clip is designed from its description (who speaks as Irodori's Voice caption, how as its Style caption)
@@ -252,21 +254,24 @@ it.
 - **Adapters** (`adapters`, `scripts/fdb_ja.py`, one image per system, the model loaded once, its own sampling with
   the run's seed). A frame system (ours with 80 ms frames on the engine as served, the two Moshi models with 80 ms
   Mimi frames, Haru-4B with 133 ms frames, its card with the persona and our voice a000 as its reference) is given
-  the input frame by frame, the last frame filled with silence; a step's chunk is sent at the end of its input
-  frame, a chunk that comes before any input (Haru's first) at 0. GPT-Live-1 gets the persona as instructions over
-  its WebSocket from a CPU job, the input in real time in 20 ms chunks of PCM16, and every audio chunk is kept with
-  its arrival time, the session's usage and its round trips. An output is one file an item on the private volume,
-  written as it is made: a run that starts again goes on.
+  the input frame by frame, the last frame filled with silence; every chunk is one frame at 24 kHz, a step's sent at
+  the end of its input frame, one that comes before any input (Haru's first) at 0. GPT-Live-1 gets the persona as
+  instructions over its WebSocket from a CPU job, the input in real time in 20 ms chunks of PCM16, each sent once its
+  20 ms have passed, and every audio chunk is kept with its arrival time, the session's usage and its round trips; a
+  session with an `error` event or without its usage fails and is run again. fdb-ja's own models are a table of
+  their own (`volume.FDB_JA`) that only `scripts/fdb_ja.py` fetches. An output is one file an item on the private
+  volume, written as it is made: a run that starts again goes on.
 - **Scoring** (`score.score`, the same for every system): the output on the input's clock (a chunk that comes early
   waits for the one before), segments by Silero-VAD (0.5 s of least silence), words by Qwen3-ASR and
   Qwen3-ForcedAligner (a word belongs to the segment its middle lies in). A segment is a backchannel if it is under
   1.0 s with at most 4 morae, or its text is a word of the list; any other is a take-over. TOR: a take-over starts at
   or after the user's end; latency: its start less that end. TOR in the pause: a take-over starts in the pause.
   Stopped: a silence of 0.8 s or more begins between the overlap's start and its end + 1 s; stop latency: its start
-  less the overlap's start; stopped within 2 s: that latency at most 2 s; answered: an accepted spelling (`sets.right`)
-  in the words that end after the overlap. Kept talking: not stopped. QA: right (no answer is wrong), right among the
-  answered, answered (a take-over that ends after the question, or right), latency. An overlap item in which the model
-  is not speaking as the overlap starts is not applicable for that model: its metrics are None and it is counted.
+  less the overlap's start; stopped within 2 s: that latency at most 2 s; answered: an accepted spelling
+  (`score.right`: `sets.right`, a number not found inside a decimal either) in the words that end after the overlap.
+  Kept talking: not stopped. QA: right (no answer is wrong), right among the answered, answered (a take-over that
+  ends after the question, or right), latency. An overlap item in which the model is not speaking as the overlap
+  starts is not applicable for that model: its metrics are None and it is counted.
 - **Table** (`score.table`): for each scenario, metric and system the share or the median, n, the not-applicable
   count and the lowest and highest value over the voices; against ours (mouth + head), on the items both have, the
   difference with its 95% interval by a paired bootstrap of 10,000 and McNemar's test for a share. Within about 7.5

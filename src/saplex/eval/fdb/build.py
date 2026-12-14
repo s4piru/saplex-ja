@@ -217,8 +217,11 @@ def near(texts, against) -> list[bool]:
     A sentence of n n-grams shares at least ceil(jaccard * n) of them with any sentence that is that near it, so it
     shares one of any n - ceil(jaccard * n) + 1 of them: a sentence of `against` is compared only with the sentences
     of `texts` that it shares one of those with, their rarest among `texts` (the n-grams of every sentence are
-    common, as ください)."""
+    common, as ください). ValueError for a threshold other than 0.5, for which ceil(jaccard * n) is exact in floats: of
+    0.55, ceil(0.55 * 100) is 56, and the shortcut would miss a pair that shares 55 of 100."""
     size, least = CONFIG["checks"]["near"]["gram"], CONFIG["checks"]["near"]["jaccard"]
+    if least != 0.5:
+        raise ValueError(f"near's shortcut is exact for a threshold of 0.5, not {least}")
 
     def grams(text):
         sentences = filter(None, map(factsets.plain, factsets.ENDS.split(text)))

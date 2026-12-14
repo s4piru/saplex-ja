@@ -1,7 +1,7 @@
 # fdb-ja (M7-E3: the set and the smoke runs)
 
 Protocol `configs/eval/fdb_ja.json` frozen at 4aa7e7b; M7-E3 filled its pins only. One TTS (Irodori-TTS-v5-Small).
-No human listened (issue #51): every check is automatic. Nothing is scored before the owner's 'fdb-ja: run ours'.
+No human listened (issue #51): every check is automatic. Nothing is scored before task M7-D5 is merged.
 
 | Set (private volume `saplex-fdb-ja`) | Value |
 |---|---|

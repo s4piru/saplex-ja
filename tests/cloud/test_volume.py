@@ -85,11 +85,6 @@ def test_pinned_list_is_the_one_the_owner_confirmed():
         "Qwen/Qwen3-ForcedAligner-0.6B",
         "openmartdev/AwakenFullDuplex-Qwen3Omni",
         "google/gemma-4-31B-it",
-        # fdb-ja alone (decision 0154)
-        "Aratako/Irodori-TTS-v5-Small",
-        "Aratako/Semantic-DACVAE-Japanese-32dim",
-        "higurashi-ai/Haru-4B",
-        "nu-dialogue/j-moshi-ext",
     }
     assert all(re.fullmatch("[0-9a-f]{40}", revision) for revision in volume.MODELS.values())
     assert len(set(volume.MODELS.values())) == len(volume.MODELS)
@@ -97,10 +92,23 @@ def test_pinned_list_is_the_one_the_owner_confirmed():
     assert volume.ONLY == {"kyutai/moshiko-pytorch-bf16": ("README.md", MIMI)}
 
 
+def test_the_models_of_fdb_ja_are_a_table_of_their_own_that_fetch_never_takes():
+    # fdb-ja alone (decision 0154); J-Moshi-ext is CC BY-NC: nothing of these may reach a volume that serves.
+    assert set(volume.FDB_JA) == {
+        "Aratako/Irodori-TTS-v5-Small",
+        "Aratako/Semantic-DACVAE-Japanese-32dim",
+        "higurashi-ai/Haru-4B",
+        "nu-dialogue/j-moshi-ext",
+    }
+    assert not set(volume.FDB_JA) & set(volume.MODELS)
+    assert all(re.fullmatch("[0-9a-f]{40}", revision) for revision in volume.FDB_JA.values())
+    assert volume.snapshot("higurashi-ai/Haru-4B").name == volume.FDB_JA["higurashi-ai/Haru-4B"]
+
+
 def test_committed_lock_holds_only_files_of_pinned_repositories_at_their_pinned_revisions():
     snapshots = {
         f"huggingface/hub/models--{repo.replace('/', '--')}/snapshots/{revision}/": revision
-        for repo, revision in volume.MODELS.items()
+        for repo, revision in (volume.MODELS | volume.FDB_JA).items()
     }
     for path, found in json.loads((ROOT / "locks" / "models.json").read_text(encoding="utf-8")).items():
         assert [revision for prefix, revision in snapshots.items() if path.startswith(prefix)] == [found["revision"]]

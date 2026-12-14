@@ -18,7 +18,7 @@ smoke set, with an image of its own, its model loaded once and the run's seed: `
 (`saplex.eval.fdb.adapters.save`). Ours runs on the engine as served: `--pack` names the thinker (ours-mouth),
 `--head` the head LoRA (ours-mouth-head, with the thinker of `--pack` or of the served profile). `complete` says what
 keeps a system's outputs from being complete. Nothing here scores (the owner's firewall), and our systems never run
-on the set before the owner's 'fdb-ja: run ours'.
+on the set before task M7-D5 is merged.
 """
 
 import asyncio
@@ -50,10 +50,9 @@ IRODORI, DACVAE = PINS["irodori_tts"]["model"], "Aratako/Semantic-DACVAE-Japanes
 HARU, GEMMA = PINS["haru_4b"]["model"], PINS["gemma"]["model"]
 ASR, ALIGNER = PINS["qwen3_asr"]["model"], PINS["qwen3_forced_aligner"]["model"]
 MOSHI = {"llm-jp-moshi-v1": PINS["llm_jp_moshi_v1"]["model"], "j-moshi-ext": PINS["j_moshi_ext"]["model"]}
-FETCH = (IRODORI, DACVAE, HARU, MOSHI["j-moshi-ext"])  # the repositories that fdb-ja alone reads
 FDB = "/fdb"  # where the jobs mount the private volume of fdb-ja
 AGENT = "M1-04/20261204T111537Z/line/a000"  # our agent's voice a000 on the volume of the runs: Haru's reference
-OURS_ON_SET = False  # the owner's 'fdb-ja: run ours' (task M7-E5) alone turns it on
+OURS_ON_SET = False  # task M7-E5 turns it on, once task M7-D5 is merged
 LIVE_URL = "wss://api.openai.com/v1/live/sessions"
 THREADS = 4  # items that `build` makes at once
 SEED = CONFIG["seeds"]["run"]
@@ -149,9 +148,9 @@ def verify(*repos):
 def fetch_job() -> list:
     writable = modal.Volume.from_name(volume.NAME)
     found = []
-    for repo in FETCH:
+    for repo, revision in volume.FDB_JA.items():
         try:
-            found.append(volume._fetch(repo, volume.MODELS[repo], Path(volume.HF_HOME, "hub"), False, writable.commit))
+            found.append(volume._fetch(repo, revision, Path(volume.HF_HOME, "hub"), False, writable.commit))
         except Exception as error:  # an error of the hub client holds its request, whose headers hold the token
             raise RuntimeError(f"{repo}: {type(error).__name__}") from None
     return found
@@ -442,6 +441,8 @@ def haru_job(name: str, part: int = 0, parts: int = 1) -> dict:
     protocol.ready()
     verify(HARU)
     model = HaruModel.from_pretrained(str(volume.snapshot(HARU)))
+    if model.config.sample_rate != adapters.RATE:
+        raise ValueError(f"Haru speaks at {model.config.sample_rate} Hz, not at {adapters.RATE}")
     card = render_card({"persona": CONFIG["persona"]}, card_templates()["templates"]["ja"])
     reference = agent_voice()
 
@@ -457,7 +458,7 @@ def haru_job(name: str, part: int = 0, parts: int = 1) -> dict:
     image=live,
     cpu=1,
     memory=2048,
-    retries=0,
+    retries=2,  # a session that fails is not kept (`adapters.converse`), so its item is run again
     timeout=900,
     max_containers=10,
     volumes={FDB: store},
@@ -500,7 +501,7 @@ def live_job(name: str, ident: str) -> dict:
 )
 def ours_job(system: str, name: str, pack: str, head: str) -> dict:
     if name != "smoke" and not OURS_ON_SET:
-        raise PermissionError("our systems run on the set only after the owner's 'fdb-ja: run ours'")
+        raise PermissionError("our systems run on the set only once task M7-D5 is merged")
     stop = threading.Event()
 
     def keep():  # an output is written whole under its own name, so a commit between two loses nothing
@@ -529,7 +530,6 @@ def complete_job(system: str, name: str) -> dict:
     if system == "gpt-live-1":  # that every session closed with its usage, the usage and the round trips
         noted = [adapters.noted(path) for path in files]
         found["closed"] = sum(one["usage"] is not None for one in noted)
-        found["errors"] = sum(len(one["errors"]) for one in noted)
         found["usage"] = [one["usage"] for one in noted]
         found["rtt_ms"] = sorted(rtt for one in noted for rtt in one["rtt_ms"])
     return found

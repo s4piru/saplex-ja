@@ -36,7 +36,8 @@ def drive(engine, audio, seed) -> Output:
     a frame), for the input `audio`: started with `seed`, then given every frame of `audio`, the last one filled
     with silence. A step's chunk is sent once that step's frame of input has come in: at its end on the input's
     clock. A chunk that `start` gives (a model that speaks before it hears, as Haru-4B) is sent at 0. The text is
-    that of its tokens (`token_text`, else `str`)."""
+    that of its tokens (`token_text`, else `str`). ValueError unless every chunk is one frame (the engine's audio is
+    at RATE, `saplex.serve.engines.base`): a chunk of another length would shift every later one on the clock."""
     size, said = engine.frame_samples, getattr(engine, "token_text", str)
     audio = padded(audio, size)
     first = engine.start(seed)
@@ -47,6 +48,8 @@ def drive(engine, audio, seed) -> Output:
     chunks = [np.asarray(out.pcm, np.float32) for out in outs]
     text = "".join(said(out.token) for out in outs if out.token is not None)
     lengths = [len(chunk) for chunk in chunks]
+    if set(lengths) != {size}:
+        raise ValueError(f"chunks of {sorted(set(lengths))} samples, not one frame of {size} at {RATE} Hz each")
     return Output(audio=np.concatenate(chunks), times=times, lengths=lengths, fed=len(audio) / RATE, text=text)
 
 
@@ -87,14 +90,16 @@ def heard(arrived, fed, text) -> Output:
 async def converse(ws, audio, session, wait=15.0, every=1.0) -> tuple[Output, dict]:
     """One session of the GPT-Live primary WebSocket on the open connection `ws` (`send`, `recv`, `ping` and
     iteration, as `websockets` has them): `session.start` with `session`; once `session.started` has come,
-    `audio` in real time in CHUNK pieces of PCM16 (the last one filled with silence), the first at 0 on the
-    input's clock; then `session.close`, and the events until `session.closed`, at most `wait` s more. Every
-    audio delta is kept with the second at which it came; the output transcript is the text. Returns the output
-    and `session` (its id), `usage` (of `session.closed`), `rtt_ms` (the round trip of a ping every `every` s while
-    the session runs) and `errors` (the `error` events). RuntimeError if the session does not start."""
+    `audio` in real time in CHUNK pieces of PCM16 (the last one filled with silence), each sent once its 20 ms
+    have passed on the input's clock, as a frame system's step comes at its frame's end; then `session.close`, and
+    the events until `session.closed`, at most `wait` s more. Every audio delta is kept with the second at which it
+    came; the output transcript is the text. Returns the output and `session` (its id), `usage` (of
+    `session.closed`) and `rtt_ms` (the round trip of a ping every `every` s while the session runs). RuntimeError
+    if the session does not start, if an `error` event comes, or if `session.closed` has no usage: a failed session
+    is never kept as an output."""
     loop = asyncio.get_running_loop()
     await ws.send(json.dumps({"type": "session.start", "event_id": "start", "session": session}))
-    found = {"session": None, "usage": None, "rtt_ms": [], "errors": []}
+    found = {"session": None, "usage": None, "rtt_ms": []}
     while found["session"] is None:
         event = json.loads(await ws.recv())
         if event["type"] == "error":
@@ -106,7 +111,7 @@ async def converse(ws, audio, session, wait=15.0, every=1.0) -> tuple[Output, di
 
     async def send():
         for number, at in enumerate(range(0, len(pcm), 2 * CHUNK)):
-            await asyncio.sleep(max(0.0, origin + number * CHUNK / RATE - loop.time()))
+            await asyncio.sleep(max(0.0, origin + (number + 1) * CHUNK / RATE - loop.time()))
             piece = base64.b64encode(pcm[at : at + 2 * CHUNK]).decode("ascii")
             await ws.send(json.dumps({"type": "session.input_audio.append", "audio": piece}))
         await ws.send(json.dumps({"type": "session.close", "event_id": "close"}))
@@ -119,7 +124,7 @@ async def converse(ws, audio, session, wait=15.0, every=1.0) -> tuple[Output, di
             elif event["type"] == "session.output_transcript.delta":
                 said.append(event["delta"])
             elif event["type"] == "error":
-                found["errors"].append(event.get("error"))
+                raise RuntimeError(f"the session failed: {event.get('error')}")
             elif event["type"] == "session.closed":
                 found["usage"] = event.get("usage")
                 return
@@ -138,6 +143,8 @@ async def converse(ws, audio, session, wait=15.0, every=1.0) -> tuple[Output, di
     finally:
         for task in (receiving, pinging):
             task.cancel()
+    if not found["usage"]:
+        raise RuntimeError("the session ended without the usage of session.closed")
     return heard(arrived, len(pcm) / 2 / RATE, "".join(said)), found
 
 

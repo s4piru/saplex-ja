@@ -56,7 +56,7 @@ def test_a_frame_system_runs_over_its_part_of_a_set_and_commits_each_output(scri
     assert [path.name for path in (tmp_path / "outputs" / "j-moshi-ext" / "smoke").iterdir()] == ["smoke-qa-001.npz"]
 
 
-def test_our_systems_never_run_on_the_set_before_the_owners_word(script):
+def test_our_systems_never_run_on_the_set_before_m7_d5_is_merged(script):
     assert script.OURS_ON_SET is False
-    with pytest.raises(PermissionError, match="fdb-ja: run ours"):
+    with pytest.raises(PermissionError, match="M7-D5 is merged"):
         script.ours_job.local("ours-mouth", "set", "M7-C2/run", "")

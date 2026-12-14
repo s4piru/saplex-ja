@@ -48,6 +48,15 @@ def test_drive_sends_a_steps_chunk_at_the_end_of_its_input_frame_and_fills_the_l
     assert output["text"] == "<1><3>"  # the frames with a token, as the engine spells them
 
 
+def test_drive_refuses_a_step_that_gives_other_than_one_frame():
+    engine = Frames(1920)
+    engine.step = lambda pcm: StepOut(pcm=np.zeros(1919, np.float32), token=None, kind="none")
+    with pytest.raises(ValueError, match="not one frame of 1920 at 24000 Hz"):
+        adapters.drive(engine, np.zeros(1920), 0)
+    with pytest.raises(ValueError, match="not one frame"):  # a first chunk of another length too
+        adapters.drive(Frames(1920, StepOut(pcm=np.zeros(3840, np.float32), token=None, kind="none")), np.zeros(10), 0)
+
+
 def test_a_session_that_speaks_before_it_hears_gives_its_first_frame_at_zero_with_a_new_session_per_item():
     made = []
 
@@ -87,10 +96,11 @@ def test_heard_keeps_chunks_with_their_arrival_and_carries_an_odd_byte_to_the_ne
 
 class Socket:
     """A fake connection of GPT-Live: it starts the session, answers the third chunk with two audio deltas (one of
-    an odd length), a transcript and an error, and closes with its usage once it is asked to."""
+    an odd length), a transcript and, if `fail`, an error, and closes with `closed` once it is asked to."""
 
-    def __init__(self, start=None):
-        self.sent, self.closing, self.queue = [], False, asyncio.Queue()
+    def __init__(self, start=None, fail=False, closed=None):
+        self.sent, self.fail, self.queue = [], fail, asyncio.Queue()
+        self.closed = closed or {"type": "session.closed", "usage": {"audio_seconds": 1}}
         self.queue.put_nowait(json.dumps(start or {"type": "session.started", "session": {"id": "sess_1"}}))
 
     async def send(self, text):
@@ -100,9 +110,10 @@ class Socket:
             for delta in (b"\x01\x00\x02", b"\x00"):
                 self.queue.put_nowait(json.dumps({"type": "session.output_audio.delta", "delta": encode(delta)}))
             self.queue.put_nowait(json.dumps({"type": "session.output_transcript.delta", "delta": "はい"}))
-            self.queue.put_nowait(json.dumps({"type": "error", "error": {"code": "late"}}))
+            if self.fail:
+                self.queue.put_nowait(json.dumps({"type": "error", "error": {"code": "late"}}))
         if event["type"] == "session.close":
-            self.queue.put_nowait(json.dumps({"type": "session.closed", "usage": {"audio_seconds": 1}}))
+            self.queue.put_nowait(json.dumps(self.closed))
 
     async def recv(self):
         return await self.queue.get()
@@ -135,9 +146,17 @@ def test_converse_streams_20_ms_chunks_in_real_time_and_keeps_every_delta_with_i
     assert np.frombuffer(base64.b64decode(chunks[-1]["audio"]), "<i2")[10:].tolist() == [0] * (adapters.CHUNK - 10)
     assert output["fed"] == 5 * adapters.CHUNK / RATE and output["text"] == "はい"
     assert output["lengths"] == [1, 1] and (output["audio"] * 32768).round().tolist() == [1, 2]
-    assert 2 * adapters.CHUNK / RATE <= output["times"][0] <= output["times"][1] < 1.0  # after the third chunk
-    assert found["session"] == "sess_1" and found["usage"] == {"audio_seconds": 1}
-    assert found["errors"] == [{"code": "late"}] and found["rtt_ms"] and min(found["rtt_ms"]) >= 0
+    # The third chunk goes once its 20 ms have passed, at 0.06 s, as a frame system's step at its frame's end.
+    assert 3 * adapters.CHUNK / RATE <= output["times"][0] <= output["times"][1] < 1.0
+    assert found == {"session": "sess_1", "usage": {"audio_seconds": 1}, "rtt_ms": found["rtt_ms"]}
+    assert found["rtt_ms"] and min(found["rtt_ms"]) >= 0
+
+
+def test_a_session_with_an_error_or_without_its_usage_fails_and_gives_no_output():
+    with pytest.raises(RuntimeError, match="the session failed: {'code': 'late'}"):
+        asyncio.run(adapters.converse(Socket(fail=True), np.zeros(adapters.CHUNK * 4), {}, wait=2.0))
+    with pytest.raises(RuntimeError, match="without the usage"):
+        asyncio.run(adapters.converse(Socket(closed={"type": "session.closed"}), np.zeros(100), {}, wait=2.0))
 
 
 def test_converse_stops_when_the_session_does_not_start():
@@ -251,8 +270,44 @@ def test_kept_drops_near_copies_of_our_texts_twins_given_answers_and_facts_that_
     pools, dropped = texts.kept(found, ["おすすめの朝ごはんの作り方を教えてください。"])
     assert [one["text"] for one in pools["open"]] == [found[0]["text"]] and pools["pause"] == []
     assert pools["fact"] == [fuji | {"answers": ["富士山", "ふじさん"]}]  # no spelling in Latin letters
-    assert dropped == {"near": 1, "given": 1, "gemma": 1, "twin": 1}
+    assert dropped == {"unsafe": 0, "near": 1, "given": 1, "gemma": 1, "twin": 1}
     assert found[3]["gemma"] == "富士山です"  # what it was given stays as it was
+
+
+@pytest.mark.parametrize(
+    ("way", "gold", "kept"),
+    [
+        ("富士山", "富士山", True),
+        ("ふじさん", "富士山", True),
+        ("パリ", "パリ", False),  # kana under three characters: ぱり is in やっぱり
+        ("に", "二", False),  # in 東京にあります
+        ("さん", "三", False),  # in たくさん
+        ("ご", "五", False),  # in ございます
+        ("東", "東", False),  # one character: in 東京
+        ("二", "二", True),  # a numeral, never found inside a longer number
+        ("4", "4つ", True),
+        ("4つ", "4つ", True),
+        ("じゅうに", "12", False),  # a number in kana is in にじゅうにかい
+        ("ろっぽん", "6本", False),
+        ("せんメートル", "1000メートル", False),
+        ("モナ・リザ", "モナリザ", True),
+        ("なし", "なし", False),  # placeholders
+        ("不明", "不明", False),
+        ("—", "—", False),
+    ],
+)
+def test_a_spelling_is_safe_unless_a_reply_that_does_not_give_the_answer_can_hold_it(way, gold, kept):
+    assert texts.safe(way, gold) is kept
+
+
+def test_kept_keeps_the_safe_spellings_of_a_fact_and_drops_a_fact_that_has_none():
+    found = [
+        {"kind": "fact", "text": "呼吸をする臓器は何ですか。", "answers": ["肺", "はい"], "gemma": "肺"},
+        {"kind": "fact", "text": "一年は何か月ですか。", "answers": ["12ヶ月", "じゅうにかげつ"], "gemma": "12ヶ月"},
+    ]
+    pools, dropped = texts.kept(found, [])
+    assert pools["fact"] == [{"kind": "fact", "text": found[1]["text"], "answers": ["12ヶ月"]}]
+    assert dropped["unsafe"] == 1
 
 
 def test_against_reads_the_sets_but_fdb_jas_own_config_and_our_training_texts(tmp_path):

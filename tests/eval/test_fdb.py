@@ -107,7 +107,7 @@ def test_the_config_freezes_the_checks_the_scoring_the_statistics_and_the_system
     assert CONFIG["persona"] == "あなたは質問に答える、丁寧な日本語の会話相手です。"
 
 
-def test_every_pin_is_filled_by_m7_e3_an_empty_one_stops_a_run_and_the_models_are_those_of_the_model_volume():
+def test_every_pin_is_filled_by_m7_e3_an_empty_one_stops_a_run_and_the_models_are_those_of_the_model_tables():
     assert protocol.unpinned() == []
     protocol.ready()
     emptied = copy.deepcopy(CONFIG)
@@ -118,7 +118,7 @@ def test_every_pin_is_filled_by_m7_e3_an_empty_one_stops_a_run_and_the_models_ar
         protocol.ready(emptied)
     for pin in CONFIG["pins"].values():
         if "model" in pin and "revision" in pin:
-            assert pin["revision"] == volume.MODELS[pin["model"]]
+            assert pin["revision"] == (volume.MODELS | volume.FDB_JA)[pin["model"]]
     for pin in (CONFIG["pins"]["irodori_tts"], CONFIG["pins"]["haru_4b"]):
         assert re.fullmatch("[0-9a-f]{40}", pin["commit"])  # a commit, never a branch
 
@@ -237,6 +237,12 @@ def test_near_compares_only_where_a_rare_n_gram_is_shared_and_finds_what_compari
 
 
 # The layout
+
+
+def test_near_refuses_a_threshold_for_which_its_shortcut_is_not_exact(monkeypatch):
+    monkeypatch.setitem(CONFIG["checks"]["near"], "jaccard", 0.55)
+    with pytest.raises(ValueError, match="exact for a threshold of 0.5, not 0.55"):
+        build.near(["日本で一番高い山は何ですか。"], [])
 
 
 def test_the_pause_goes_after_the_particle_or_filler_nearest_the_middle_of_the_speech():
@@ -456,6 +462,14 @@ def test_a_question_is_right_with_an_accepted_spelling_and_no_answer_is_wrong():
     assert (wrong["right"], wrong["right_answered"], wrong["answered"]) == (False, False, True)
     short = score.outcomes(QA, [(s(3.0), s(3.6))], [("富士山", 3.1, 3.5)], s(17.5))  # a backchannel by its length
     assert (short["right"], short["answered"], short["latency"]) == (True, True, None)
+
+
+def test_a_number_is_not_found_inside_a_longer_one_a_decimal_included():
+    assert score.right("1年は12ヶ月です。", ["12ヶ月"]) and score.right("二つです。", ["2つ"])
+    assert score.right("42.195キロです。", ["42.195キロ"]) and score.right("2.5です。", ["2.5"])
+    for reply in ("20です。", "二十です。", "2.5です。", "二点五です。", "0.2です。", "12です。"):
+        assert not score.right(reply, ["2", "二"]), reply
+    assert score.right("2点差でした。", ["2"])  # a score of points, not a decimal
 
 
 def test_score_hears_the_output_on_the_inputs_clock():
