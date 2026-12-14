@@ -972,7 +972,7 @@ def test_our_state_machine_samples_what_the_authors_does_under_the_mask_and_the_
     runs = []
     for ours in (False, True):
         content, ear = paper_ja.Mask(whole, SS, PAUSE, ROWS, "cpu"), paper_ja.Ear()
-        content.on = mask
+        content.on, ear.bias = mask, 4.0  # the nudge on: it is off as served (decision 0160)
         ear.reset()
         theirs = paper_ja.nudged(paper_ja.masked(engine.apply_state_machine, content), ear)
         apply = paper_step.machine(content, ear, ids, "cpu") if ours else theirs

@@ -28,29 +28,12 @@ recording (`scripts/fetch_recording.py`), the seconds until `ready`, and the lin
 conversation's row is printed as it ends, so that the log of the app keeps it. The WAV of the fake microphone
 stays in the container.
 
-The checks of the release run apart, with its limits of a session (60 s, 20 s without speech) and without the
-debug recording (task M7-C5, decision 0163):
-
-    SAPLEX_TASK=M7-C5 SAPLEX_LEMON=<checkout of Lemon> modal run --detach scripts/check_live.py --load 20 --lemon \
-        --head /runs/M7-D3/<run id>/pack.pt
-
-- `--load`: that many sessions through a gateway on the loopback interface, one behind the other, as the load test
-  of a deployment holds them (`smoke_deploy.visit`: admission, the ticket, 50 s of a tone, `closed`, the lease
-  settled in the ledger, at most 2 % of the agent's audio lost); the result says how many passed and why the others
-  failed.
-- `--lemon`: Lemon's live check (`tools/live-check.mjs` of the checkout in SAPLEX_LEMON, copied into the image)
-  through a gateway of its own, at the revision that the profile names. With `--head`: in smart mode at once while
-  the worker builds its head, then in direct and in smart mode once it is built; else in direct mode alone.
-
-Their gateways ask Turnstile with the secret key that its documentation gives for tests, which passes the test
-token of both clients, if the container reaches Turnstile; else their bot check says yes, and the result says so.
+The checks of the release run in `scripts/check_release.py`, on the worker and the gateways of this script.
 """
 
 import contextlib
-import io
 import json
 import os
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -64,8 +47,8 @@ from pathlib import Path
 
 os.environ["SAPLEX_ENGINE"] = "paper_ja"  # before the app of the demo is imported: its worker is that of this engine
 # And the limits of a session as M6-08 had them, so that its numbers compare: the release ends a session at 60 s and
-# after 20 s without speech (decision 0120), and a conversation of five questions here has 176 s. The image of
-# `release_job` sets RELEASE: its checks have the release's limits, which Lemon's client asks for.
+# after 20 s without speech (decision 0120), and a conversation of five questions here has 176 s. RELEASE, which
+# `scripts/check_release.py` sets before it imports this script, keeps the release's: Lemon's client asks for them.
 os.environ |= {} if os.environ.get("SAPLEX_CHECK_RELEASE") else {"SAPLEX_SESSION_S": "180", "SAPLEX_SILENCE_S": "45"}
 
 import modal
@@ -74,19 +57,14 @@ import numpy as np
 from saplex import locks
 from saplex.cloud import commonvoice, paper
 from saplex.eval import chain, live
-from saplex.serve import cloud_app, gateway, ledger, paper_worker, recordings
+from saplex.serve import cloud_app, gateway, ledger, recordings
 from saplex.serve.protocol import MAX_CONTROL_BYTES, MIC, pack_audio, pack_control, unpack_audio
 from saplex.serve.relay import SPEECH_PEAK
 
 TASK = os.environ.get("SAPLEX_TASK", "M6-08")
-RELEASE = "SAPLEX_CHECK_RELEASE"
 TURNS = 5  # questions of a conversation
 SESSION_S = 176.0  # of a conversation, inside the 180 s that this check sets as the cap
 FRONT, SITE = 8001, 8080  # on the loopback interface: the gateway, where `web/site/app.js` looks for it, and the page
-LOAD = {"seconds": 50.0, "dropouts": 0.02, "sessions": "25"}  # of the load test of a deployment (M7-C5-release.md)
-LEMON = os.environ.get("SAPLEX_LEMON", "")  # a checkout of Lemon, for `--lemon`
-LEMON_S = 300  # Lemon's live check ends by then: a session, and the wait for the head before it
-NODE = "22.14.0", "69b09dba5c8dcb05c4e4273a4340db1005abeafe3927efda2bc5b249e80437ec"  # Lemon's; nodejs.org's SHA-256
 TURNSTILE_TEST = "1x0000000000000000000000000000000AA"  # the secret key of tests that passes every token (public)
 ORIGIN = f"http://127.0.0.1:{SITE}"
 CHECK_S, START_S, GAP_S = 1.5, 10.0, 6.0  # the fake microphone: speech for the check, the wait for a session, the gaps
@@ -103,20 +81,10 @@ PLAIN = """const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaD
 navigator.mediaDevices.getUserMedia = (how) => ask({ audio: { ...how.audio, noiseSuppression: false } });"""
 
 checkout = Path(__file__).resolve().parents[1]
-built = cloud_app.worker_built.uv_pip_install(*cloud_app.SERVER, "playwright==1.65.3").run_commands(
+# The layers that are built, below the files of the checkout (`mounted`); `scripts/check_release.py` adds its own.
+layers = cloud_app.worker_built.uv_pip_install(*cloud_app.SERVER, "playwright==1.65.3").run_commands(
     "playwright install --with-deps chromium"
 )
-node = f"node-v{NODE[0]}-linux-x64"
-released = built.apt_install("curl", "xz-utils").run_commands(
-    f"curl -fsSLo /tmp/node.tar.xz https://nodejs.org/dist/v{NODE[0]}/{node}.tar.xz",
-    f"echo '{NODE[1]}  /tmp/node.tar.xz' | sha256sum -c -",
-    "tar -xJf /tmp/node.tar.xz -C /opt && rm /tmp/node.tar.xz",
-    f"ln -s /opt/{node}/bin/node /opt/{node}/bin/npm /usr/local/bin/",
-)
-if LEMON:  # its packages as its lock has them
-    ignored = ["node_modules", "**/node_modules", ".git", "dist", "dist-peer"]
-    released = released.add_local_dir(LEMON, "/lemon", copy=True, ignore=ignored)
-    released = released.run_commands("cd /lemon && npm ci --ignore-scripts")
 
 
 def mounted(base):
@@ -130,7 +98,7 @@ def mounted(base):
     )
 
 
-image, released = mounted(built), mounted(released.env({RELEASE: "1"}))
+image = mounted(layers)
 app = modal.App("saplex-check-live", tags={"task": TASK})
 volumes = {mount: modal.Volume.from_name(name).with_mount_options(read_only=True) for mount, name in cloud_app.VOLUMES}
 volumes |= {"/voices": modal.Volume.from_name(commonvoice.NAME).with_mount_options(read_only=True)}
@@ -321,49 +289,6 @@ def level3(sets: dict, ids: dict, pages: int, plain: int, work: Path, offer: boo
     return rows
 
 
-def load(count: int, db: str) -> dict:
-    """`count` sessions through the gateway at FRONT, whose ledger is the file `db`, one behind the other, as the
-    load test of a deployment holds them (LOAD, `smoke_deploy.visit`). Their lines are printed. Returns how many
-    passed, and for each of the others its number and the lines of what failed."""
-    import smoke_deploy
-
-    failed, store, url = [], sqlite3.connect(db), f"http://127.0.0.1:{FRONT}"
-    for k in range(count):
-        said, ok = io.StringIO(), [False]
-        with contextlib.redirect_stdout(said):
-            try:
-                seconds, dropouts = LOAD["seconds"], LOAD["dropouts"]
-                ok = smoke_deploy.visit(url, ORIGIN, smoke_deploy.DUMMY, seconds, dropouts=dropouts, db=store)
-            except SystemExit as error:  # a session that never began
-                print(error.code)
-        print(f"session {k + 1} of {count}\n{said.getvalue()}", end="", flush=True)
-        if not all(ok):
-            lines = [line for line in said.getvalue().splitlines() if "FAIL" in line]
-            failed.append({"session": k + 1, "lines": lines})
-    return {"passed": count - len(failed), "of": count, "failed": failed}
-
-
-def lemon(mode: str, port: int, bot: bool) -> dict:
-    """Lemon's live check in `mode` (direct, smart) through a gateway of its own at `port`, on a new ledger with the
-    release's 2 sessions of a visitor a day, which its client asks for, at the revision that the profile names.
-    Returns its JSON summary, which is printed, or what it said if it gave none."""
-    gate(port, "", bot)
-    revision = re.search(paper_worker.PACK, Path(cloud_app.PROFILE).read_text(encoding="utf-8")).group(1)
-    command = ["node", "tools/live-check.mjs", "--gateway", f"http://127.0.0.1:{port}", "--origin", ORIGIN]
-    command += ["--mode", mode, "--expect-revision", revision]
-    began = time.monotonic()
-    try:
-        done = subprocess.run(command, cwd="/lemon", capture_output=True, text=True, timeout=LEMON_S)
-        found = json.loads(done.stdout.strip().splitlines()[-1])
-    except subprocess.TimeoutExpired:
-        found = {"ok": False, "said": f"no summary within {LEMON_S} s"}
-    except (IndexError, ValueError):
-        found = {"ok": False, "said": (done.stdout + done.stderr)[-2000:]}
-    found |= {"seconds": round(time.monotonic() - began, 1)}
-    print(json.dumps({"lemon": found}, ensure_ascii=False), flush=True)
-    return found
-
-
 @contextlib.contextmanager
 def worker(work: Path):
     """The worker started as a deployment starts it, its log in the file `work/worker`, for the block; ended
@@ -432,33 +357,9 @@ def check_job(
     return found | {"listening_s": listening, "seconds": time.time() - began}
 
 
-@app.function(image=released, **host)
-def release_job(count: int, checks: bool, head: str = "") -> dict:
-    """The checks of the release (`--load`, `--lemon`) on a worker without the debug recording."""
-    import smoke_deploy
-
-    began, work = time.time(), Path(tempfile.mkdtemp())
-    os.environ["SAPLEX_HEAD"] = head  # empty: no head pack
-    bot = gateway.turnstile(TURNSTILE_TEST)(smoke_deploy.DUMMY)  # Turnstile is reached, and passes its test token
-    found = {"bot_check": "Turnstile, test key" if bot else "yes to every token: Turnstile not reached", "lemon": []}
-    with worker(work):
-        found["listening_s"] = time.time() - began
-        ports = iter(range(FRONT + 1, FRONT + 4))
-        if checks and head:  # while the head is built
-            found["lemon"].append(lemon("smart", next(ports), bot) | {"while": "building"})
-        if head:
-            built(work / "worker")
-        for mode in ("direct", "smart")[: 1 + bool(head)] if checks else ():
-            found["lemon"].append(lemon(mode, next(ports), bot))
-        if count:
-            gate(FRONT, LOAD["sessions"], bot, str(work / "ledger.db"))
-            found["load"] = load(count, str(work / "ledger.db"))
-    return found | {"worker": logged(work), "seconds": time.time() - began}
-
-
 @app.local_entrypoint()
 def main(
-    data: str = "",
+    data: str,
     ways: str = "[]",
     other: str = "{}",
     pages: int = 0,
@@ -466,19 +367,9 @@ def main(
     minutes: int = 40,
     head: str = "",
     off: bool = False,
-    load: int = 0,
-    lemon: bool = False,
 ):
     late = time.time() + 60 * minutes
-    if load or lemon:
-        if json.loads(ways) or pages or plain:
-            raise SystemExit("levels 2 and 3 run with the limits of M6-08, --load and --lemon with the release's")
-        if lemon and not LEMON:
-            raise SystemExit("--lemon needs SAPLEX_LEMON, the folder of a checkout of Lemon")
-        call = release_job.spawn(load, lemon, head)
-    else:
-        call = check_job.spawn(data.split(","), json.loads(ways), json.loads(other), pages, plain, late, head, off)
-    found = call.get()
+    found = check_job.spawn(data.split(","), json.loads(ways), json.loads(other), pages, plain, late, head, off).get()
     print(json.dumps(found, ensure_ascii=False, indent=1))
     prices = json.loads((checkout / "locks" / "prices.json").read_text(encoding="utf-8"))
     host = locks.usd_per_second(prices, cloud_app.GPU, cloud_app.CORES, cloud_app.GIB)

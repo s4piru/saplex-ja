@@ -6,7 +6,7 @@
 
 Memory snapshots exist only in deployed apps. Before the snapshot (`snap=True`) the class starts the child of
 `saplex.cloud.snapshot` on the image, the host and the files of the worker of `saplex.serve.cloud_app`: the
-engine as the worker starts it, its head built (with the provisional head pack: a test only), and its check held
+engine as the worker starts it, its head built (with the head pack of the release), and its check held
 once. A container restored from the snapshot has that child as it was. Every call takes a new container (restored
 once there is a snapshot), holds the check again in the child and, with `--cold`, in a new child on the same host.
 Outputs vary between containers, so each is compared within one container. The class has no web endpoint: nothing
@@ -28,7 +28,7 @@ from saplex.serve import cloud_app
 
 APP = "saplex-snapshot-check"
 TASK = os.environ.get("SAPLEX_TASK", "M7-C7")
-HEAD = "/runs/M7-D3/20261210T010654Z/pack.pt"  # the provisional head pack
+HEAD = "/runs/M7-D3/20261214T062358Z/pack.pt"  # the head pack of the release, of the C2 profile (decision 0162)
 PERSONA = "/configs/persona_ja.txt"  # the head's system message, in the image of the worker
 ARGS = {"profile": cloud_app.PROFILE, "pack": HEAD, "folder": "/runs/M6-06/inputs/ojt", "seconds": 36.0}
 LIMIT_S = 900  # a start with the head and a check take about 5 minutes; a call with a second start about as long

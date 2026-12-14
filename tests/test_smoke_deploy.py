@@ -559,6 +559,13 @@ def test_visit_reads_the_ledger_it_is_given_without_the_store_of_the_secret(monk
     monkeypatch.delenv("SAPLEX_LEDGER_DSN")  # the gateway of `scripts/check_live.py` has a ledger on the host
     monkeypatch.setattr(smoke_deploy.store, "connect", lambda dsn: pytest.fail("the store was opened"))
     assert smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2, db=sqlite3.connect(deployed.path)) == 5 * [True]
+    assert unpack_control(deployed.socket.sent[0])["head"] is False
+
+
+def test_a_visit_may_choose_the_head(monkeypatch, clock, tmp_path):
+    deployed = Gateway(monkeypatch, clock, tmp_path)
+    assert smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2, head=True) == 5 * [True]
+    assert unpack_control(deployed.socket.sent[0])["head"] is True
 
 
 def test_visit_reads_the_lease_of_its_own_request(monkeypatch, clock, tmp_path):

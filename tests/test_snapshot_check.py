@@ -30,7 +30,7 @@ def script():
 
 def test_the_app_is_a_test_of_its_own_with_the_provisional_head_on_the_host_of_the_worker(script):
     assert script.app.name == "saplex-snapshot-check" and script.cloud_app.GPU == "H200"
-    assert script.ARGS["pack"] == "/runs/M7-D3/20261210T010654Z/pack.pt" and "SAPLEX_OPEN" not in os.environ
+    assert script.ARGS["pack"] == "/runs/M7-D3/20261214T062358Z/pack.pt" and "SAPLEX_OPEN" not in os.environ
 
 
 def test_the_child_started_before_the_snapshot_holds_the_check_again_and_a_new_one_does_on_the_same_host(
