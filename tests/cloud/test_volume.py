@@ -111,8 +111,11 @@ def test_committed_lock_holds_only_files_of_pinned_repositories_at_their_pinned_
         f"huggingface/hub/models--{repo.replace('/', '--')}/snapshots/{revision}/": revision
         for repo, revision in (volume.MODELS | volume.FDB_JA).items()
     }
-    for path, found in json.loads((ROOT / "locks" / "models.json").read_text(encoding="utf-8")).items():
+    lock = json.loads((ROOT / "locks" / "models.json").read_text(encoding="utf-8"))
+    for path, found in lock.items():
         assert [revision for prefix, revision in snapshots.items() if path.startswith(prefix)] == [found["revision"]]
+    # every pinned repository is fetched and recorded, Haru-122B's 80 GB too (task M7-E4), so a job can verify it
+    assert all(any(path.startswith(prefix) for path in lock) for prefix in snapshots)
 
 
 def test_deadline_that_has_not_passed_lets_the_job_go_on(monkeypatch):
