@@ -1,48 +1,39 @@
 # Hand-over note (rewritten at each phase boundary; newest state only)
 
-## 2026-12-14, before D5; C5's checks done, fdb-ja's second freeze in flight
+## 2026-12-14, the release kit is ready; fdb-ja's runs and scoring in flight
 
 **State**
-- Stage C is final. **The mouth: C2's pack `M7-C2/20261214T000634Z`** (decision 0151), **decoded at T1.0 without the
-  nudge** (`{"nudge": 0, "silence_temperature": 1.0}`, decisions 0157 and 0160). Gate 4's shortfalls on the sets that
-  are not sealed are known limits with their numbers in `docs/reports/M7-C4-evaluation.md` (E1 0.35; E4 0.70 of 60
-  and 1.20 s; Common Voice turn 2 0.750, 0.882 without the measurement items; E2 placement 0.85-0.89). No run fixes one.
-- **The head: `M7-D3/20261214T062358Z/pack.pt`**, bias 0, the safety net off (decision 0162;
-  `docs/reports/M7-D3-head.md`). Plans: `--pack M7-C2/20261214T000634Z --head M7-D3/20261214T062358Z`.
-- **C5 on the final engine** (main fc19823; `scripts/check_live.py`, `scripts/check_release.py`; report
-  `docs/reports/M7-C5-release.md`): load test 20 of 20 (10 head on, 10 off); Lemon's live check passed three times
-  (direct, smart, smart while the head was building); cold start at worst 102 s to `ready`, 134.5 s to the head
-  built, with the compiler cache `/runs/compiled/6b93bc8a6bacb048.bin`. Levels 2 and 3 miss 0.9 at every turn by one
-  conversation per miss (16 conversations a run: 78 of 80 turns answered with the head on, 76 of 80 off; p50 passes):
-  a known limit for D5, no rerun (decision 0167). Lemon waits 180 s (direct) and 240 s (smart).
-- The release front end is Lemon, `s4piru/saplex-ja-lemon-demo` (decision 0158). L1 and L4 are done (Lemon's pull
-  requests #7, #8, #9; the volume copy trusts a file of the same size already in the demo workspace, decision 0168).
-  Checkout: `scratchpad/lemon`. A serve, config or page change here moves Lemon's pin and snapshot in the same step.
-- The microphone: Lemon's `micProcessing` gets echo cancellation on, gain control on, noise suppression off
-  (decision 0161); set in L3. The public demo's month cap is $100 (decision 0159); one Modal environment, `main`.
-- The deployed load test, the snapshot's start and restore and the phone checks are the owner's staging steps
-  (decision 0163): the runs workspace has no Secret `saplex-demo`. L5 hands them over as one command each.
-- Month's Modal total: $1,696.37 of $2,000 (2026-12-14, after C5); OpenAI $0 of $130. Forecast: D5 $25-60, fdb-ja
-  $40-75, Haru-122B $30-100 (waits for January if the month cannot hold it): about $1,790-1,930.
+- **Gate 4 is approved with known limits** (decision 0172; `docs/reports/M7-release-gate.md`). The release candidate:
+  the C2 mouth `M7-C2/20261214T000634Z` (T1.0, no nudge) with the D3 head `M7-D3/20261214T062358Z` (bias 0, net off)
+  offered behind its switch, by the owner's decision (0171). The sealed sets were read once (20 lines of gate 4 in
+  `/runs/M7-A1/used.jsonl`; decision 0169). Misses kept as known limits: mouth E1 0.35, E4 0.80-0.82 stopped, E2
+  placement 0.77-0.84, Common Voice E11 0.860 (0.956 without the measurement items); head 0.686 of native mode on
+  sealed Common Voice, copy errors 6/30, stops 0.48 s later on sealed designed voices after a delegation.
+- **Plan v2's tasks are done:** C4, C5, C7, D3, D5, E1 (`docs/reports/M7-final.md`), L1 to L5. The release commit
+  is main `c2aff5b`; Lemon (`s4piru/saplex-ja-lemon-demo`, main e789e14) pins it and holds every model-side value in
+  `config/release.json` (revision, head path, compiled key `6b93bc8a6bacb048`, cold start 134.5 s, `us-west`, snapshot
+  off); waits 180 / 240 s; noise suppression off (0161). At the release pair: levels 2 and 3 78/80 and 77/80, load
+  20/20, Lemon's live check ok (`docs/reports/M7-C5-release.md`). No deployed load test (decision 0173).
+- **The owner has the commands** (Lemon's `docs/release-ja.md`, "オーナーの操作の順番"): checkout on the release commit,
+  accounts and the Turnstile widget, env files, the volume copy, `ops/gateway.sh adopt`, gateway then Pages staging,
+  smoke and her own checks (voice, iPhone, Android), ledger rows, the release decision, production.
+- **fdb-ja:** the protocol is frozen a second time at main 4f02ff8 (decisions 0164-0166, 0170: `multi_qa`, the room
+  tone, the calibration systems, the real scorer). Ours runs on the set since D5's merge (main bd26033); Haru-122B
+  (the Preview's NVFP4 build through `haru_vllm`, main 84369c8) is the seventh system.
+- Month's Modal total: about $1,830 of $2,000 (2026-12-14, evening UTC); OpenAI under $20 of $130.
 
-**In flight** (at most 3 agents; each reports once per step)
-- C5 with L2 (Opus, xhigh): its last step, the docs pull request here and Lemon's pin, snapshot and wait times.
-- D5 (Opus, xhigh): the gate's plan files and a dry run on dev sets (stop 1: one independent review, then merge);
-  the sealed sets once with `--gate 4`, head off and on (stop 2: the lead decides the gate); the report
-  `docs/reports/M7-release-gate.md`.
-- E3 (Opus, xhigh), fdb-ja's second freeze: the scenario `multi_qa`, the played timeline of GPT-Live, the pause
-  scenario rebuilt, the room tone, the calibration systems `silent` and `babble`, Haru-122B's configuration (decisions
-  0164-0166); then one narrow review, the merge (tell the owner in one line: the protocol is frozen again), and E4.
-  Firewall: ours never runs on fdb-ja items and nothing is scored until M7-D5 is merged.
+**In flight** (at most 5 agents since 2026-12-14; each reports once per step)
+- E4 with E5 (Opus, xhigh): LLM-jp-Moshi-v1, Haru-4B, J-Moshi-ext, GPT-Live, `silent`, `babble` and our two systems
+  on the 800 items (outputs and completeness); then the full-set calibration check first, the scoring of every
+  system, `docs/reports/M7-fdb-ja.md`, costs, one PR.
+- Haru-122B (Opus, xhigh): its full run (ceiling $15), then its docs PR; scored with the rest or in an addendum.
 
-**Next, in order of priority:** plan v2 (D5); Lemon (L3: `config/release.json` with the release commit, the
-revision, the head's path, the cold start, the compiled key and `micProcessing`; L5: docs at the release state and
-the owner's commands in at most 10 lines of Japanese); fdb-ja (E4 now; E5 by itself once D5 is merged, the
-calibration systems checked first; Haru-122B when the month holds it); E1 (`docs/reports/M7-final.md`) after D5.
+**Next:** merge fdb-ja's report; tell the owner in Japanese, in 3-5 lines of headline with the money spent. Nothing
+else of plan v2 is open on the agents' side.
 
-**Still the owner's:** deploying anything public (Pages, the saplex-demo app), accounts and logins, the Turnstile
-widget, secrets, the volume copy into the demo workspace, opening admission, deleting ledger rows, any budget or cap,
-the page links, the release decision; pull requests #37 and #47 are never merged by the agent.
+**Still the owner's:** every step of the release (deploys, accounts, secrets, the volume copy, opening admission,
+ledger rows, budgets, page links, the release decision); pull requests #37 and #47 are never merged by the agent.
 
-**Decisions since the last note:** 0164-0166 (fdb-ja's second freeze, on its branch), 0167 (C5's levels are a known
-limit; Lemon's wait times), 0168 (the volume copy trusts a present file by its size).
+**Decisions since the last note:** 0164-0166 and 0170 (fdb-ja's second freeze), 0167 (C5's levels; Lemon's waits),
+0168 (the copy trusts a file by its size), 0169 (the plain sealed sets, once), 0171 (the head ships), 0172 (gate 4),
+0173 (no deployed load test).
