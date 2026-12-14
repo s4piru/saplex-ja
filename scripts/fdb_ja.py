@@ -96,6 +96,9 @@ tts = mine(
         "uv pip install --system --index-strategy unsafe-best-match"
         " --extra-index-url https://download.pytorch.org/whl/cu128 -r /opt/req.txt",
         "uv pip install --system --no-deps -e /opt/irodori",
+        # Its lock has protobuf 3.19 (for descript-audiotools and tensorboard); the container's Modal client needs
+        # 4.21.3 or later, which tensorboard 2.20 takes too.
+        "uv pip install --system protobuf==4.25.8",
     )
 )
 ears = mine(base.uv_pip_install("torch==2.8.0", "qwen-asr==0.0.6", f"silero-vad=={PINS['silero_vad']['version']}"))
