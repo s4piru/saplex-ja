@@ -26,8 +26,8 @@ names the thinker (ours-mouth), `--head` the head LoRA (ours-mouth-head, with th
 profile). `run` runs one system on the whole set, in `--parts` containers (at most MOST), GPT-Live in up to 10
 sessions at once, halved when it is rate limited, stopped before its estimated spend passes `--usd`; it goes on from
 what an earlier start wrote and ends with the completeness check. `complete` says what keeps a system's outputs from
-being complete. Nothing here scores (the owner's firewall), and our systems never run on the set before task M7-D5 is
-merged.
+being complete. Nothing here scores a system under comparison (the owner's firewall); our systems run on the set
+since task M7-D5 was merged, each in one container.
 """
 
 import asyncio
@@ -65,7 +65,7 @@ ASR, ALIGNER = PINS["qwen3_asr"]["model"], PINS["qwen3_forced_aligner"]["model"]
 MOSHI = {"llm-jp-moshi-v1": PINS["llm_jp_moshi_v1"]["model"], "j-moshi-ext": PINS["j_moshi_ext"]["model"]}
 FDB = "/fdb"  # where the jobs mount the private volume of fdb-ja
 AGENT = "M1-04/20261204T111537Z/line/a000"  # our agent's voice a000 on the volume of the runs: Haru's reference
-OURS_ON_SET = False  # task M7-E5 turns it on, once task M7-D5 is merged
+OURS_ON_SET = True  # task M7-D5 is merged (2026-12-14): our systems run on the set (task M7-E5)
 LIVE_URL = "wss://api.openai.com/v1/live/sessions"
 PRICE = 0.05 / 60  # dollars a second of a GPT-Live session (gpt-live-1.1 active, the pricing page of 2026-12-13)
 WIDTH = 10  # GPT-Live sessions at once at most, halved when rate limited
@@ -808,7 +808,11 @@ def score_job(system: str, name: str) -> dict:
 
 
 @app.function(
-    image=ours, **machine, retries=0, timeout=3600, volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs, FDB: store}
+    image=ours,
+    **machine,
+    retries=0,
+    timeout=FRAME["timeout"],
+    volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs, FDB: store},
 )
 def ours_job(system: str, name: str, pack: str, head: str, ids: str = "") -> dict:
     if name != "smoke" and not OURS_ON_SET:
@@ -823,7 +827,7 @@ def ours_job(system: str, name: str, pack: str, head: str, ids: str = "") -> dic
     out, chosen = folder("outputs") / system / name, Path("/tmp/items.json")
     chosen.write_text(json.dumps(items_of(name, ids), ensure_ascii=False), encoding="utf-8")
     try:
-        paper.fdb(chosen, folder(name) / "audio", out, time.time() + 3300, head, pack, PERSONA)
+        paper.fdb(chosen, folder(name) / "audio", out, time.time() + FRAME["timeout"] - 300, head, pack, PERSONA)
     finally:
         stop.set()
         store.commit()
@@ -921,12 +925,18 @@ def spawned(system, name, parts, ids="") -> list:
     return [job.spawn(name, k, parts, ids) for k in range(parts)]
 
 
+def packed(system, pack, head) -> None:
+    """ValueError unless our `system` is given what it runs: ours-mouth its `pack` alone, ours-mouth-head its `head`
+    (and `pack` if not the served one)."""
+    if system == "ours-mouth" and (not pack or head) or system == "ours-mouth-head" and not head:
+        raise ValueError("ours-mouth takes --pack alone, ours-mouth-head --head (and --pack if not the served one)")
+
+
 @app.local_entrypoint()
 def smoke(system: str, ids: str = "", pack: str = "", head: str = ""):
     if system not in (*CONFIG["systems"], *CALIBRATION):
         raise ValueError(f"--system is one of {[*CONFIG['systems'], *CALIBRATION]}")
-    if system == "ours-mouth" and (not pack or head) or system == "ours-mouth-head" and not head:
-        raise ValueError("ours-mouth takes --pack alone, ours-mouth-head --head (and --pack if not the served one)")
+    packed(system, pack, head)
     if system == "gpt-live-1":
         items = json.loads(b"".join(store.read_file("smoke/items.json")))
         chosen = [item["id"] for item in items if not ids or item["id"] in ids.split(",")]
@@ -939,13 +949,14 @@ def smoke(system: str, ids: str = "", pack: str = "", head: str = ""):
 
 
 @app.local_entrypoint()
-def run(system: str, name: str = "set", parts: int = 3, usd: float = 40.0):
-    if system.startswith("ours"):
-        raise PermissionError("our systems run on the set only once task M7-D5 is merged (task M7-E5)")
+def run(system: str, name: str = "set", parts: int = 3, usd: float = 40.0, pack: str = "", head: str = ""):
     if system not in (*CONFIG["systems"], *CALIBRATION) or not 1 <= parts <= MOST:
-        raise ValueError(f"--system is one of {[*CONFIG['systems'], *CALIBRATION]} but ours, --parts 1 to {MOST}")
+        raise ValueError(f"--system is one of {[*CONFIG['systems'], *CALIBRATION]}, --parts 1 to {MOST}")
+    packed(system, pack, head)
     if system == "gpt-live-1":
         live_run(name, usd)
+    elif system.startswith("ours"):  # in one container: the run writes its profile in its folder of outputs
+        print(ours_job.remote(system, name, pack, head))
     else:
         print(json.dumps([call.get() for call in spawned(system, name, parts)], ensure_ascii=False, indent=1))
     found = complete_job.remote(system, name)
