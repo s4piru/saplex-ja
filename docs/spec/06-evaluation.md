@@ -318,8 +318,8 @@ it.
   output's VAD hears one, over and over; no answer of the sets is in its text or in Qwen3-ASR's transcript of it,
   each said twice as the loop does). fdb-ja's own models are a table of their own (`volume.FDB_JA`) that only
   `scripts/fdb_ja.py` fetches, one at a time. An output is one file an item on the private volume, written as it is
-  made: a run that starts again goes on. `scripts/fdb_ja.py::run` runs one system on the whole set (ours refused
-  until M7-D5), in 1 to 8 containers (3 unless told), GPT-Live in waves of up to 10 sessions, halved after a rate
+  made: a run that starts again goes on. `scripts/fdb_ja.py::run` runs one system on the whole set (ours, since
+  M7-D5 was merged, in one container), in 1 to 8 containers (3 unless told), GPT-Live in waves of up to 10 sessions, halved after a rate
   limit, a failed session tried twice more, stopped before the estimated spend ($0.05 a minute of usage; a session
   not yet run at its longest) passes `--usd` (40 unless told); it ends with the completeness check.
 - **Scoring** (`score.score`, the same for every system; `scripts/fdb_ja.py::score_job`, which first removes the
