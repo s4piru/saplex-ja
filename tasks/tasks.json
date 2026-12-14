@@ -3118,20 +3118,21 @@
     "06-evaluation.md",
     "07-serving.md"
    ],
-   "goal": "Evaluate the new model as in A2 with the nudge on and off, drop the nudge if the targets hold without it, and decide whether this mouth is good enough to build stage D on (no release, no owner).",
+   "goal": "Pick the decoding (nudge on/off, temperature) for the C2 pack and record each gate-4 shortfall as a known limit. Stage D builds on this mouth (owner, 2026-12-13); C4 gates nothing.",
    "files": [
     "docs/reports/M7-C4-evaluation.md",
     "docs/decisions/"
    ],
    "steps": [
-    "All sets of A1 that are not sealed and E1 to E5, paired against the baselines of A2.",
-    "The mouth's conditions of the release gate (D5) on those sets; if taking the floor or timing misses badly, fix it within C before D3 starts; keep the C2 pack as the fallback."
+    "All sets of A1 that are not sealed and E1 to E5, paired against the baselines of A2, with the nudge on and off.",
+    "Pick the decoding by the owner's standing order: E11 (answered turns, both sets) first, then E4 (stop and respond), then E1; when in doubt the agent speaks; a setting that improves E11 or E4 at a cost to E1 wins.",
+    "The mouth's conditions of the release gate (D5) on those sets: each shortfall recorded as a known limit with its number. No runs to fix a shortfall, no rule-based decoding fixes."
    ],
    "tests": [
     "None new."
    ],
    "done": [
-    "The table of section 2 of the plan for the new model; the nudge decided; the decision whether stage D builds on this mouth, recorded"
+    "The table of section 2 of the plan for the C2 pack; the decoding picked and recorded; each gate-4 shortfall recorded as a known limit"
    ],
    "branch": "exp/M7-C4-evaluation"
   },
@@ -3209,8 +3210,7 @@
    "depends": [
     "M7-D1",
     "M7-D2",
-    "M7-C2",
-    "M7-C4"
+    "M7-C2"
    ],
    "spec": [
     "04-thinker-training.md"
@@ -3222,7 +3222,7 @@
    ],
    "steps": [
     "The whole pipeline first, on a provisional mouth (the latest 4b of a C1 short run, or the 4b of M4-03): a short pilot run and its measures; the provisional head LoRA is for testing only and is never released.",
-    "The final run on C2's 4b once it has passed C4.",
+    "The final run on the C2 pack (`M7-C2/20261214T000634Z`), without waiting for C4 (the owner, 2026-12-13); a decoding needed before C4 ends is C1's (temperature 1.0, no nudge), the same on both sides of any comparison.",
     "The safety net as a switch, reported on and off; a bias on the delegate token against accuracy, head-call rate and latency."
    ],
    "tests": [
@@ -3366,31 +3366,159 @@
   {
    "id": "M7-E1",
    "milestone": "M7",
-   "title": "Final comparison",
+   "title": "Final comparison from the logs",
    "size": "M",
-   "gpu": true,
-   "budget_usd": 30,
+   "gpu": false,
+   "budget_usd": 0,
    "human": false,
    "depends": [
-    "M7-C4"
+    "M7-D5"
    ],
    "spec": [
     "06-evaluation.md"
    ],
-   "goal": "Compare every system on the same evaluations and say what each change bought.",
+   "goal": "Say what each change bought from the logged per-item results of our own systems, with no new runs and no other models.",
    "files": [
     "docs/reports/M7-final.md"
    ],
    "steps": [
-    "M4-03; the stage-C mouth with the nudge off and on; the control of C3; mouth and head with the safety net on and off (if stage D ran); LLM-jp-Moshi; Haru-4B. M3-DuplexBench only with the owner's OpenAI key."
+    "From the logs only: M4-03; the stage-C mouth with the nudge off and on; mouth and head with the safety net on and off. Compare with `saplex.eval.paired` wherever two logged `result.json` files share items.",
+    "A comparison with no logged pair, or one that crosses an eval-code change (E11 before decision 0150) or a decoding change, is marked 'no comparable log' with the reason, not filled."
    ],
    "tests": [
     "None new."
    ],
    "done": [
-    "The final report with paired comparisons"
+    "docs/reports/M7-final.md from the logs, with every empty cell's reason"
    ],
-   "branch": "exp/M7-E1-final-comparison"
+   "branch": "docs/M7-E1-final-comparison"
+  },
+  {
+   "id": "M7-E2",
+   "milestone": "M7",
+   "title": "fdb-ja: protocol, builder and scoring code",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": 0,
+   "human": false,
+   "depends": [],
+   "spec": [
+    "06-evaluation.md"
+   ],
+   "goal": "Freeze the protocol of fdb-ja, a Japanese full-duplex benchmark after Full-Duplex-Bench v1/v1.5, before any system runs on it.",
+   "files": [
+    "configs/eval/fdb_ja.json",
+    "docs/spec/06-evaluation.md",
+    "src/saplex/eval/fdb/",
+    "tests/eval/"
+   ],
+   "steps": [
+    "The config, frozen: five scenarios of 150 items (turn-taking, pause, interruption, backchannel, QA), 20 voices and 2 smoke voices of Irodori-TTS-v5-Small, thresholds, seeds, the backchannel list, the quality checks.",
+    "The builder (texts with Gemma 4 31B, voices, the pause by Qwen3-ForcedAligner, the checks by Qwen3-ASR, VAD and Gemma) and the scoring (Silero-VAD, Qwen3-ASR and Qwen3-ForcedAligner, string matching against accepted spellings; McNemar and a paired bootstrap of 10,000), with the models as functions.",
+    "The rules in docs/spec/06-evaluation.md; no LLM judge; nothing of fdb-ja feeds a plan v2 decision."
+   ],
+   "tests": [
+    "The builder's layout and checks and every scoring rule on tiny fixtures."
+   ],
+   "done": [
+    "The config, the code and its tests are merged; the commit that freezes the protocol is recorded"
+   ],
+   "branch": "feat/M7-E2-fdb-ja-protocol"
+  },
+  {
+   "id": "M7-E3",
+   "milestone": "M7",
+   "title": "fdb-ja: the set, the adapters and the smoke runs",
+   "size": "L",
+   "gpu": true,
+   "budget_usd": 20,
+   "human": false,
+   "depends": [
+    "M7-E2"
+   ],
+   "spec": [
+    "06-evaluation.md"
+   ],
+   "goal": "Build the set and the smoke set with Irodori-TTS and run every system once on the smoke set.",
+   "files": [
+    "scripts/fdb_ja.py",
+    "src/saplex/eval/fdb/",
+    "docs/reports/M7-fdb-ja.md"
+   ],
+   "steps": [
+    "The 22 designed voices (one reference clip each, never a real person), the 750 items and the 10 smoke items on a private eval volume; the automatic quality checks, the remake rate (find the cause above 20%); no human listened (issue #51).",
+    "One entry point `run(system, item)` and an adapter with its own Modal image for each of the six systems: ours (mouth only; mouth + head), LLM-jp-Moshi-v1, J-Moshi-ext, Haru-4B, GPT-Live-1 (smoke set only until the owner confirms the OpenAI terms; one hand-over issue for the full run).",
+    "One smoke run of every system on the smoke set: outputs complete, nothing scored. Then this part's single review, of E2's and E3's code."
+   ],
+   "tests": [
+    "The adapters' framing and timestamps on fakes."
+   ],
+   "done": [
+    "The set exists and passes its checks; six smoke outputs are complete; the review is done"
+   ],
+   "branch": "feat/M7-E3-fdb-ja-set"
+  },
+  {
+   "id": "M7-E4",
+   "milestone": "M7",
+   "title": "fdb-ja: the four other systems",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 35,
+   "human": false,
+   "depends": [
+    "M7-E3"
+   ],
+   "spec": [
+    "06-evaluation.md"
+   ],
+   "goal": "Run LLM-jp-Moshi-v1, J-Moshi-ext, Haru-4B and GPT-Live-1 on fdb-ja and keep their outputs.",
+   "files": [
+    "docs/reports/M7-fdb-ja.md",
+    "docs/reports/costs.md"
+   ],
+   "steps": [
+    "One run per item with each system's default sampling and a fixed seed, up to 8 containers a system; GPT-Live-1 only after the owner's OK on the OpenAI terms, up to 10 sessions at once, its usage recorded.",
+    "Outputs and completeness only: nobody scores any system's outputs before the owner's 'fdb-ja: run ours'. A GPU job that would take room plan v2 still needs this month is deferred."
+   ],
+   "tests": [
+    "None new."
+   ],
+   "done": [
+    "The outputs of the four systems are complete on the eval volume; the owner is told that fdb-ja is ready for 'fdb-ja: run ours'"
+   ],
+   "branch": "exp/M7-E4-fdb-ja-others"
+  },
+  {
+   "id": "M7-E5",
+   "milestone": "M7",
+   "title": "fdb-ja: ours, the scores and the report",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 25,
+   "human": true,
+   "depends": [
+    "M7-E4"
+   ],
+   "spec": [
+    "06-evaluation.md"
+   ],
+   "goal": "After the owner's 'fdb-ja: run ours': run the released configuration, score all six systems and report.",
+   "files": [
+    "docs/reports/M7-fdb-ja.md",
+    "docs/reports/costs.md"
+   ],
+   "steps": [
+    "Ours as released when the owner sends 'fdb-ja: run ours' (the D5 pick plus the owner's hands-on tuning, read from the release config): mouth only, and mouth + head with the safety net as released.",
+    "Score all six the same way; one table with paired 95% CIs, n and the not-applicable count in every cell, the spread over the 20 voices, the remake rate, GPT-Live's round trip and backend, snapshots and pinned commits, the config commit."
+   ],
+   "tests": [
+    "None new."
+   ],
+   "done": [
+    "docs/reports/M7-fdb-ja.md is merged; the owner has the headline and the money spent"
+   ],
+   "branch": "exp/M7-E5-fdb-ja-ours"
   }
  ]
 }
