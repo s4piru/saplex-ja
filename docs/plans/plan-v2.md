@@ -492,17 +492,18 @@ still to be trained and counts them in what is trained.
 
 Stages 2-4 on the new ear (the student, frozen from stage 2 on) with the data of M4-03, to separate the effect of the ear from that of the voices.
 
-### C4 Evaluation of the stage-C mouth, and the nudge
+### C4 Evaluation of the stage-C mouth, and the nudge (amended by the owner, 2026-12-13)
 
-Evaluate as in A2 with the nudge on and off. Drop the nudge if the model meets the targets without it.
+Evaluate as in A2 with the nudge on and off. Pick the decoding (nudge on/off, temperature) for the C2 pack and
+record each gate-4 shortfall as a known limit. Stage D builds on this mouth (owner, 2026-12-13); C4 gates nothing.
 
-No release hangs on this and the owner is not asked. C4 decides whether the mouth of C2 is good enough to build
-stage D on: it reads the mouth's conditions of the release gate (D5) on the sets of A1 that are not sealed (the
-sealed voices are kept for D5; the load test and levels 2 and 3 belong to C5). Facts and answers on topic are what
-stage D adds, so a miss there alone does not hold D. If taking the floor or timing misses badly (E11, E3, E1, E4,
-E5, E2), fix it within C before D3 starts (more updates, another mix of C1, the Mimi-ear fallback): the agent's
-call, recorded in `docs/decisions`. The C2 pack is kept as the fallback either way. Report at the end of stage C
-and go straight on to stage D.
+Stage C is final: the C2 pack (`M7-C2/20261214T000634Z`, decision 0151) is the mouth of stage D and of the release,
+whatever C4 shows; no retraining and no new data for the mouth. C4 reads the mouth's conditions of the release gate
+(D5) on the sets of A1 that are not sealed (the sealed voices are kept for D5; the load test and levels 2 and 3
+belong to C5) and does two things only: it picks the decoding by the owner's standing order (E11, answered turns on
+both sets, first, then E4, stop and respond, then E1; when in doubt the agent speaks; a setting that improves E11 or
+E4 at a cost to E1 wins), and it records each shortfall with its number. No runs to fix a shortfall, no rule-based
+decoding fixes. Report C4's result and the decoding it picked.
 
 ## 6. Stage D: the head, and the release (about $95-175; only if gate 1 passed)
 
@@ -517,9 +518,15 @@ breaks the step time.
 **Order (set by the owner on 2026-12-09).** Stage D runs alongside stage C wherever it does not need the C2 mouth.
 D2 and D4 start at once. D3's whole pipeline is built and tested now on a provisional mouth (the latest 4b of a C1
 short run, or the 4b of M4-03 while there is none), with a short pilot run and its measures, so that only the final
-D3 run remains when C2's 4b has passed C4; the provisional head LoRA is for testing only and is never released. The
+D3 run remains when C2's 4b is there; the provisional head LoRA is for testing only and is never released. The
 code parts of C5 (one region, `STALE_S`) are prepared now; its load test runs once, on the final engine, before the
 release gate. C2 keeps priority on GPUs; at most 10 GPU containers run in all.
+
+**Amended by the owner on 2026-12-13.** D3 starts on the C2 pack without waiting for C4; D4 may go ahead as well. A
+decoding that D3 needs before C4 ends is C1's (temperature 1.0, no nudge), the same on both sides of any comparison;
+D5 measures with C4's pick. Only a defect stops D: something that makes the audio, a label, the pack or the serving
+wrong (a bug), not a quality shortfall; then stop D, fix it and tell the owner. D5 still measures everything in the
+plan; each shortfall goes in the gate report as a known limit with its number, with no loop of fixes.
 
 - **D1** The head's runtime and the end-of-turn confirmation, on one or two GPUs as A6 found.
 - **D2** Head data with the user side of A3: short reactions the mouth handles itself; delegated turns where the
@@ -598,11 +605,16 @@ The only release gate. The sealed voices are used here once.
 Report the gate. The owner checks with her own voice, picks the demo's GPU layout, approves the page text and
 decides on the release. Publishing is the owner's action.
 
-## 7. Stage E: final comparison (about $20-40)
+## 7. Stage E: final comparison (amended by the owner, 2026-12-13)
 
-On the same evaluations: M4-03; the stage-C mouth with the nudge off and on; the control of C3; mouth and head with
-the safety net on and off; LLM-jp-Moshi; Haru-4B. M3-DuplexBench (Japanese part) only if the owner gives an OpenAI
-API key. Write the final report: what each change bought, with paired comparisons.
+Two parts. (1) M7-E1, our own systems from the logs only: M4-03; the stage-C mouth with the nudge off and on;
+mouth and head with the safety net on and off. No new runs and no other models. Pairs come from the logged
+per-item results; a comparison with no comparable logged pair is left empty with its reason. (C3 was dropped,
+decision 0152.) (2) fdb-ja, the comparison with other models: a Japanese full-duplex benchmark after
+Full-Duplex-Bench v1/v1.5, Irodori-TTS voices only, five scenarios of 150 items, scored by VAD, ASR and string
+matching (no LLM judge), on six systems: ours (mouth only; mouth + head), LLM-jp-Moshi-v1, J-Moshi-ext,
+Haru-4B, GPT-Live-1. M3-DuplexBench is not used. fdb-ja is prepared beside stages C and D; our systems run on
+it only after the release and the owner's hands-on tuning. About $35-80 of Modal and $20-35 of OpenAI.
 
 ## 8. Evaluation rules
 
@@ -626,8 +638,8 @@ API key. Write the final report: what each change bought, with paired comparison
 | B the ear | $175-330 | J-CHAT codes and teacher representations, 1,000 -> 4,000 h, 1b (more questions, 2-3x updates, checks), the streaming student ($50) |
 | C re-run | $95-155 | data, short runs, the run, control ($35), Basis with and without, evaluation |
 | D the head and the release | $95-175 | head data, head LoRA, evaluation, release preparation (C5, $15), checks |
-| E final comparison | $20-40 | six systems |
-| **Total** | **$455-800** | the estimate; the cap is the month's $2,000 (the owner, 2026-12-10); B5 is paid from what B2-B3 do not use if it is adopted |
+| E final comparison | $35-80 of Modal, $20-35 of OpenAI | E1 from the logs ($0); fdb-ja: the set and its smoke runs $10-20, the four other systems $15-35, ours $10-25 (amended 2026-12-13) |
+| **Total** | **$470-840** | the estimate; the cap is the month's $2,000 (the owner, 2026-12-10); B5 is paid from what B2-B3 do not use if it is adopted |
 
 After decision 0099 (spent $200.38 by 2026-12-09, $599.62 left; `docs/reports/costs.md`), at measured rates:
 
@@ -639,7 +651,7 @@ After decision 0099 (spent $200.38 by 2026-12-09, $599.62 left; `docs/reports/co
 | C1 | $100 ceiling | stage 2 $1.12, 3a $4.26, a quarter of 3b-4b about $6; E11 $0.084 a conversation, E1 $0.036, E4 $0.045 |
 | C2, C3 | $45, $35 | tasks |
 | C4 | $45 | about $15 a run (A2), three runs |
-| D1-D5, C5 (after D4), E1 | $130, $15, $30 | tasks |
+| D1-D5, C5 (after D4), E1 | $130, $15, $30 (since 2026-12-13: E1 $0, fdb-ja $35-80, section 7) | tasks |
 | C7 (the cold start) | $50 | set by the owner on 2026-12-10, from the reserve |
 | **All** | **about $480-500** | reserve about $100-120 |
 
@@ -665,7 +677,7 @@ second nudge setting of C4, E1 to four systems. Nothing above is priced to run t
 | Head and mouth do not fit one GPU in 80 ms | experiments on any working layout; the owner picks the demo's layout |
 | Waiting for confirmation makes delegated turns slow | prefill, early start at "delegate", fillers |
 | Scripts are copied with wrong numbers or names | copy-error rate in the release gate; option A if B is bad |
-| The stage-C mouth is not good enough to build the head on | C4 decides without the owner; fix within C before D3; the C2 pack stays the fallback |
+| The stage-C mouth misses conditions of gate 4 | stage D builds on it all the same (the owner, 2026-12-13): C4 records each shortfall as a known limit; only a defect stops D |
 | Stage D misses its bar | the release candidate is the stage-C mouth with the head off; the owner decides at D5 |
 | Release checks done on an engine that changes afterwards | C5 runs once, on the final engine, after D4 |
 | J-CHAT noise, overlapping speakers, teacher errors | 5-30 s windows, quality filters, mixing with other data |
