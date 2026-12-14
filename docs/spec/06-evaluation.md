@@ -104,9 +104,11 @@ or, with audio of real people, on the private data volume below `sets/<name>/` (
   `facts`: 1 to 5 clips and one check. `e4`: a question that draws a long answer, then the barge-in. `e2`: one
   monologue. `cer`: one clip with its text.
 - `sets.check` rejects any other index, and `sets.load` reads the clips. A set of the split `sealed` is read only
-  when the caller names gate 4, the release gate (M7-D5; the evaluation of stage C reads no sealed set); every such use adds a line (set, gate, time, run) to one file on the runs
+  when the caller names gate 4, the release gate (M7-D5; the evaluation of stage C reads no sealed set); the first use of a set by a run adds a line (set, gate, time, run) to one file on the runs
   volume, `/runs/M7-A1/used.jsonl` (`sets.USED`), whichever volume holds the set, so that no job mounts the data
-  volume to write. `native.read` reads by the same function. The leak sweep of the training data (`sets.lengths`,
+  volume to write. A job commits its lines before its engine runs, on the volume as reloaded just before
+  (`plan.record` in `run_paper.py::evaluate_job`, the first commit of `native.run`), so that jobs side by side keep
+  each other's lines; their starts are staggered until the lines of the one before are on the volume. `native.read` reads by the same function. The leak sweep of the training data (`sets.lengths`,
   for `scripts/user_side.py::clean`) reads a sealed set's index and the lengths of its clips (its stored spans, else
   wav headers, never a sample) and adds a line with the gate "leak"; an audit of D5 counts the lines of gate 4.
 
@@ -216,13 +218,16 @@ the volumes). `configs/eval/c2_4a_end.json` is that plan and E4 of 60 records, f
 C4 measures C2's pack as A2 measured the baseline: `configs/eval/c4_chains.json`, `c4_facts.json` and
 `c4_records.json` are the baseline's plans at that decoding without the runs that 4b's end has already (E11 on the two
 dev sets, E1, E4), and `c4_nudge.json` is the baseline's plan without the nudge, with it (4.0) at that decoding.
-D5 reads the sealed sets with `--gate 4`, once: `configs/eval/d5_mouth.json` (the served engine at C4's decoding: E11
-and facts in the `-opus16` variant, the release's page path of decision 0161, E4 and E2 as they are),
-`d5_baseline.json` (M4-03 as served, `--pack M4-03/20261208T112843Z` with the nudge 4.0 and silence temperature 0.0, on
-the mouth's fact sets) and `d5_head.json` (`--head`, bias 0, no safety net: real speech's facts against native mode's
-copy `/runs/M7-D5/native-sealed.json`, and E11 and E4 on the mouth's items). `d5_head_dev.json`, run before it, has the
-head's E1, E3, E4 and E5 over the records of `dev`, paired with C4's and 4b's end's runs. `d5_dry_*.json` are the
-sealed plans on dev at 3 items a run; no other plan names a sealed set.
+D5 reads the sealed sets with `--gate 4`, once, as they are (no browser-path variant; decision 0169):
+`configs/eval/d5_mouth.json` (`--pack M7-C2/20261214T000634Z` at C4's decoding: E11, facts, E4 and E2 in the three
+unheard groups), `d5_baseline.json` (M4-03 as served, `--pack M4-03/20261208T112843Z` with the nudge 4.0 and silence
+temperature 0.0, on the mouth's fact sets) and `d5_head.json` (`--head`, bias 0, no safety net: real speech's facts
+against native mode's copy `/runs/M7-D5/native-sealed.json`, and E11 and E4 on the mouth's items).
+`d5_head_dev.json`, run before it, has the head's E1, E3, E4 and E5 over the records of `dev`, paired with C4's and 4b's
+end's runs. `d5_dry_*.json` are the sealed plans on dev at 3 items a run; no other plan names a sealed set. With
+`--gate`, `--pack` is named; `result.json` names the `pack` and `head` it ran on; a run whose `how` has `"head"` ends
+before a set is read without `--head`, and so does a run whose result of native mode or its set is not there. A
+restarted plan runs only the entries missing from the dead run's `result.json`, in a plan of its own (decision 0169).
 `make_variants.py::split`, given the variant's folder, counts the rows of the plain run and of the variant's run of
 such a plan, each for the items the variant silenced and for its plain copies: the paired readout is `silenced` of the
 variant's run against `silenced` of the plain run, the same items.

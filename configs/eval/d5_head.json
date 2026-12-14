@@ -1,8 +1,8 @@
 [
- {"set": "facts-common-voice-sealed-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 60, "native": "/runs/M7-D5/native-sealed.json"},
- {"set": "e11-sealed-voices-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40},
- {"set": "e11-ojt-sealed-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40},
- {"set": "e11-common-voice-sealed-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40},
- {"set": "e4-sealed-voices", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 60},
- {"set": "e4-ojt-sealed", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 60}
+ {"set": "facts-common-voice-sealed", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 45, "native": "/runs/M7-D5/native-sealed.json"},
+ {"set": "e11-sealed-voices", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 40},
+ {"set": "e11-ojt-sealed", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 40},
+ {"set": "e11-common-voice-sealed", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 40},
+ {"set": "e4-sealed-voices", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 60},
+ {"set": "e4-ojt-sealed", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 60}
 ]

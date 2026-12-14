@@ -57,9 +57,46 @@ def test_an_evaluation_that_fails_keeps_what_it_wrote(monkeypatch):
 
     monkeypatch.setattr(run_paper.paper, "evaluate", evaluate)
     monkeypatch.setattr(run_paper.runs, "commit", lambda: done.append("commit"))
+    monkeypatch.setattr(run_paper.volume, "claim", lambda marker, commit: done.append(str(marker)))
     with pytest.raises(RuntimeError, match="the deadline"):
         run_paper.evaluate_job.local("run", 9.0, [""], 0, 0, 0, "", 0, 0, None, [{"set": "facts"}])
-    assert done == [f"/runs/{run_paper.TASK}/run", "commit"]  # the results of the runs before it are on the volume
+    out = f"/runs/{run_paper.TASK}/run"
+    assert done == [f"{out}/attempt", out, "commit"]  # attempted once; the runs before the failure are on the volume
+
+
+def test_a_job_at_a_gate_commits_the_lines_of_its_sealed_sets_before_the_plan_and_names_its_pack_and_head(
+    monkeypatch, tmp_path
+):
+    done, plan = [], [{"set": "e11-sealed-voices", "how": {"head": True}, "count": 40}]
+
+    def evaluate(out, *given):
+        done.append(("evaluate", given[-3:-1]))
+        (out / "result.json").write_text(json.dumps({"engine": "saplex-ja", "runs": []}), encoding="utf-8")
+        return {"runs": []}
+
+    monkeypatch.setattr(run_paper.volume, "RUNS_MOUNT", str(tmp_path))
+    monkeypatch.setattr(
+        run_paper.volume, "claim", lambda marker, commit: done.append("claim") or marker.parent.mkdir(parents=True)
+    )
+    monkeypatch.setattr(run_paper.runs, "reload", lambda: done.append("reload"))
+    monkeypatch.setattr(run_paper.runs, "commit", lambda: done.append("commit"))
+    monkeypatch.setattr(run_paper.paper, "record", lambda *given: done.append(("record", given[:3])))
+    monkeypatch.setattr(run_paper.paper, "evaluate", evaluate)
+    run_paper.evaluate_job.local("run", 9.0, [""], 0, 0, 0, "", 0, 0, None, plan, 4, "M7-D3/h", "M7-C2/p")
+    run = f"{run_paper.TASK}/run"
+    assert done == [
+        "claim",
+        "reload",
+        ("record", (plan, 4, run)),
+        "commit",
+        ("evaluate", ("M7-D3/h", "M7-C2/p")),
+        "commit",
+    ]
+    written = json.loads((tmp_path / run_paper.TASK / "run" / "result.json").read_text(encoding="utf-8"))
+    assert written == {"engine": "saplex-ja", "runs": [], "pack": "M7-C2/p", "head": "M7-D3/h"}
+    done.clear()
+    run_paper.evaluate_job.local("other", 9.0, [""], 0, 0, 0, "", 0, 0, None, plan, None, "M7-D3/h", "M7-C2/p")
+    assert "record" not in str(done)  # no gate: no sealed set, nothing to note before the plan
 
 
 def test_hear_prints_what_the_recognizer_heard(monkeypatch, capsys):
@@ -97,13 +134,18 @@ def test_evaluate_runs_the_plan_of_a_file_and_prints_its_scores_without_the_rows
     monkeypatch.setattr(run_paper, "evaluate_job", job)
     run_paper.evaluate.info.raw_f(data="M1-10/a", plan=str(tmp_path / "plan.json"), minutes=30)
     assert job.spawned[0][2:] == (["M1-10/a"], 1000, 0, 0, "", 0, 0, None, plan, None)
-    _, *scores, last = capsys.readouterr().out.splitlines()
+    _, given, *scores, last = capsys.readouterr().out.splitlines()
+    assert json.loads(given) == {"pack": "", "head": "", "gate": None, "how": [{"nudge": 0}, {}]}  # before any set
     printed = json.loads("".join(scores))
     assert printed["runs"] == [{"name": "e11-ojt-m6", "kind": "e11", "E11": {"conversations": 5}}] and last == "$0.64"
     sealed = Job({"engine": "saplex-ja", "runs": [], "seconds": 360.0})
     monkeypatch.setattr(run_paper, "evaluate_job", sealed)
-    run_paper.evaluate.info.raw_f(data="", plan=str(tmp_path / "plan.json"), gate=4)  # a sealed set, at gate 4
-    assert sealed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, 4)
+    with pytest.raises(ValueError, match="--gate needs --pack"):  # a sealed set is read for a pack that is named
+        run_paper.evaluate.info.raw_f(data="", plan=str(tmp_path / "plan.json"), gate=4)
+    capsys.readouterr()
+    run_paper.evaluate.info.raw_f(plan=str(tmp_path / "plan.json"), gate=4, pack="M7-C2/p")  # at gate 4
+    assert sealed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, 4, "", "M7-C2/p")
+    assert json.loads(capsys.readouterr().out.splitlines()[1])["gate"] == 4
     # With the head LoRA of a run, on the engine with its head; on the thinker of another pack.
     headed = Job({"engine": "saplex-ja", "runs": [], "seconds": 360.0})
     monkeypatch.setattr(run_paper, "evaluate_job", headed)

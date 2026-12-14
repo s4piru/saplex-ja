@@ -205,6 +205,31 @@ def test_a_plan_reads_everything_before_the_engine_is_opened_and_a_sealed_set_at
     assert engine.calls == ["open", "start", "close"]  # no run names a setting: the engine is not tuned
 
 
+def test_a_job_notes_its_sealed_sets_once_before_the_plan_and_a_plan_checks_the_head_and_native_mode_first(
+    homes, tmp_path, used
+):
+    talk = [{"id": "c-0", "clips": [clip("c-0", turn) for turn in range(5)]}]
+    name, engine = stored(homes, "e11", talk, split="sealed"), Engine()
+    run, out = "M7-D5/20261220T000000Z", tmp_path / "M7-D5" / "20261220T000000Z"
+    monologue = [{"id": "m-0", "clips": [clip("m-0", 0, "monologue", clauses=[0.8])]}]
+    plan.record([{"set": name}, {"set": stored(homes, "e2", monologue)}], 4, run)  # what the job commits first
+    plan.main(engine, [], [{"set": name}], out, gate=4)  # the same run reads it: no second line
+    plan.record([{"set": name}], 4, "M7-D5/other")
+    assert [(one["set"], one["run"]) for one in map(json.loads, used.read_text(encoding="utf-8").splitlines())] == [
+        (name, run),
+        (name, "M7-D5/other"),
+    ]
+    native = tmp_path / "native.json"
+    with pytest.raises(FileNotFoundError):  # the result of native mode that a run names is not there
+        plan.record([{"set": name}, {"set": "facts-x", "native": str(native)}], 4, "M7-D5/third")
+    native.write_text(json.dumps({"sets": [{"name": "facts-y", "rows": []}]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="no set 'facts-x' of native mode"):
+        plan.main(engine, [], [{"set": name}, {"set": "facts-x", "native": str(native)}], out, gate=4)
+    with pytest.raises(ValueError, match="sets the head: the engine has none"):  # --head was not given
+        plan.main(engine, [], [{"set": name, "how": {"head": True}}], out, gate=4)
+    assert len(used.read_text(encoding="utf-8").splitlines()) == 2 and engine.calls == ["open", "start", "close"]
+
+
 def item(name, pause=None):
     """A question in the frames 5 to 20 of 110, as `tasks.item` gives one."""
     pcm = np.zeros(110 * FRAME, np.float32)
@@ -327,36 +352,40 @@ def test_the_plans_of_c4_are_the_baseline_plans_at_c2_s_decoding_and_with_the_nu
     assert all(run["how"] == {"nudge": 0} for run in PLANS["baseline_off.json"])
 
 
-def test_the_gate_s_plans_read_the_sealed_sets_on_the_release_path_and_their_dry_runs_are_the_same_on_dev():
-    """D5 reads each sealed set at gate 4: the mouth at C4's decoding (decision 0160), E11 and facts in the variant of
-    the page as the release serves it (Opus, no noise suppression, decision 0161; E4 and E2 have no variant), M4-03 as
-    it was served on the same fact sets, and the head (bias 0, no safety net: decision 0162) on items that the mouth
-    alone has too: real speech's facts against native mode, E11 and E4. The head's runs over the records of dev are
-    a plan of their own, read before its sealed one. Each sealed plan runs first on dev at 3 items a run, the same
-    runs but for the split, and no other plan names a sealed set."""
+def test_the_gate_s_plans_read_the_sealed_sets_as_they_are_and_their_dry_runs_are_the_same_on_dev():
+    """D5 reads each sealed set at gate 4, as it is, as the gate's bars and C4's limits were read (decision 0169;
+    the page sends the microphone as PCM16): the mouth at C4's decoding (decision 0160), M4-03 as it was served on
+    the same fact sets, and the head (bias 0, no safety net: decision 0162) on items that the mouth alone has too:
+    real speech's facts against native mode, E11 and E4. The head's runs over the records of dev are a plan of
+    their own, read before its sealed one. Each sealed plan runs first on dev at 3 items a run, the same runs but
+    for the split, and no other plan names a sealed set."""
     off, served = {"nudge": 0, "silence_temperature": 1.0}, {"nudge": 4.0, "silence_temperature": 0.0}
     gate = {f"d5_{name}.json": PLANS[f"d5_{name}.json"] for name in ("mouth", "baseline", "head")}
     mouth, base, head = gate.values()
     stored = [run for runs in gate.values() for run in runs]
-    assert all("sealed" in run["set"] for run in stored)
-    assert all(run["set"].endswith("-opus16") != run["set"].startswith(("e4-", "e2-")) for run in stored)
-    assert all(run["how"] == off for run in mouth + head) and all(run["how"] == served for run in base)
+    assert all("sealed" in run["set"] and not run["set"].endswith(("-opus16", "-ns")) for run in stored)
+    assert all(run["how"] == off for run in mouth) and all(run["how"] == served for run in base)
+    assert all(run["how"] == {"head": True} | off for run in head + PLANS["d5_head_dev.json"])
     assert {run["set"][: run["set"].index("-")] for run in mouth} == {"e11", "facts", "e4", "e2"}
     assert {run["set"].split("-")[1] for run in mouth} == {"sealed", "ojt", "common"}  # the three unheard groups
     assert base == [run | {"how": served} for run in mouth if run["set"].startswith("facts-")]
-    real = [run for run in mouth if run["set"].startswith("facts-common-voice")]
-    assert [{key: run[key] for key in ("set", "how", "count")} for run in head] == real + [
-        run for run in mouth if run["set"].startswith(("e11-", "e4-"))
+    real = [run for run in mouth if run["set"] == "facts-common-voice-sealed"]
+    assert [run["count"] for run in real] == [45]  # all its items
+    assert [{key: run[key] for key in ("set", "count")} for run in head] == [
+        {key: run[key] for key in ("set", "count")}
+        for run in real + [run for run in mouth if run["set"].startswith(("e11-", "e4-"))]
     ]
     assert [run.get("native") for run in head] == ["/runs/M7-D5/native-sealed.json"] + [None] * (len(head) - 1)
+    data = [f"M1-10/20261204T{time}Z" for time in ("183509", "183544", "183619", "183654", "185023", "185058")]
     assert PLANS["d5_head_dev.json"] == [
-        {"mode": mode, "how": off, "count": count} for mode, count in (("E3", 60), ("E4", 60), ("E5", 60), ("E1", 100))
+        {"mode": mode, "how": {"head": True} | off, "count": count, "data": data}
+        for mode, count in (("E3", 60), ("E4", 60), ("E5", 60), ("E1", 100))
     ]
     for name, runs in gate.items():
         dry = [
             run
             | {"count": 3, "set": run["set"].replace("sealed", "dev")}
-            | ({"native": "/runs/M7-D5/native-dev.json"} if "native" in run else {})
+            | ({"native": "/runs/M7-A7/20261209T070833Z/result.json"} if "native" in run else {})
             for run in runs
         ]
         assert PLANS[name.replace("d5_", "d5_dry_")] == dry

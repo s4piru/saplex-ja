@@ -1,5 +1,5 @@
 [
- {"set": "facts-sealed-voices-opus16", "how": {"nudge": 4.0, "silence_temperature": 0.0}, "count": 120},
- {"set": "facts-ojt-sealed-opus16", "how": {"nudge": 4.0, "silence_temperature": 0.0}, "count": 120},
- {"set": "facts-common-voice-sealed-opus16", "how": {"nudge": 4.0, "silence_temperature": 0.0}, "count": 60}
+ {"set": "facts-sealed-voices", "how": {"nudge": 4.0, "silence_temperature": 0.0}, "count": 120},
+ {"set": "facts-ojt-sealed", "how": {"nudge": 4.0, "silence_temperature": 0.0}, "count": 120},
+ {"set": "facts-common-voice-sealed", "how": {"nudge": 4.0, "silence_temperature": 0.0}, "count": 45}
 ]

@@ -1,6 +1,6 @@
 [
- {"mode": "E3", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 60},
- {"mode": "E4", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 60},
- {"mode": "E5", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 60},
- {"mode": "E1", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 100}
+ {"mode": "E3", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 60, "data": ["M1-10/20261204T183509Z", "M1-10/20261204T183544Z", "M1-10/20261204T183619Z", "M1-10/20261204T183654Z", "M1-10/20261204T185023Z", "M1-10/20261204T185058Z"]},
+ {"mode": "E4", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 60, "data": ["M1-10/20261204T183509Z", "M1-10/20261204T183544Z", "M1-10/20261204T183619Z", "M1-10/20261204T183654Z", "M1-10/20261204T185023Z", "M1-10/20261204T185058Z"]},
+ {"mode": "E5", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 60, "data": ["M1-10/20261204T183509Z", "M1-10/20261204T183544Z", "M1-10/20261204T183619Z", "M1-10/20261204T183654Z", "M1-10/20261204T185023Z", "M1-10/20261204T185058Z"]},
+ {"mode": "E1", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 100, "data": ["M1-10/20261204T183509Z", "M1-10/20261204T183544Z", "M1-10/20261204T183619Z", "M1-10/20261204T183654Z", "M1-10/20261204T185023Z", "M1-10/20261204T185058Z"]}
 ]
