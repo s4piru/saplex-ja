@@ -61,11 +61,11 @@ def test_an_evaluation_that_fails_keeps_what_it_wrote(monkeypatch):
     with pytest.raises(RuntimeError, match="the deadline"):
         run_paper.evaluate_job.local("run", 9.0, [""], 0, 0, 0, "", 0, 0, None, [{"set": "facts"}])
     out = f"/runs/{run_paper.TASK}/run"
-    assert done == [f"{out}/attempt", out, "commit"]  # attempted once; the runs before the failure are on the volume
+    assert done == [f"{out}/attempt", out, "commit", "commit"]  # attempted once; the runs before the failure kept
 
 
 def test_a_job_at_a_gate_commits_the_lines_of_its_sealed_sets_before_the_plan_and_names_its_pack_and_head(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, capsys
 ):
     done, plan = [], [{"set": "e11-sealed-voices", "how": {"head": True}, "count": 40}]
 
@@ -80,18 +80,20 @@ def test_a_job_at_a_gate_commits_the_lines_of_its_sealed_sets_before_the_plan_an
     )
     monkeypatch.setattr(run_paper.runs, "reload", lambda: done.append("reload"))
     monkeypatch.setattr(run_paper.runs, "commit", lambda: done.append("commit"))
-    monkeypatch.setattr(run_paper.paper, "record", lambda *given: done.append(("record", given[:3])))
+    monkeypatch.setattr(run_paper.paper, "record", lambda *given: done.append(("record", given[:5])) or ["e11-x"])
     monkeypatch.setattr(run_paper.paper, "evaluate", evaluate)
     run_paper.evaluate_job.local("run", 9.0, [""], 0, 0, 0, "", 0, 0, None, plan, 4, "M7-D3/h", "M7-C2/p")
     run = f"{run_paper.TASK}/run"
     assert done == [
         "claim",
         "reload",
-        ("record", (plan, 4, run)),
+        ("record", (plan, 4, run, "M7-C2/p", "M7-D3/h")),
         "commit",
         ("evaluate", ("M7-D3/h", "M7-C2/p")),
         "commit",
+        "commit",
     ]
+    assert "noted 1 sealed sets: e11-x" in capsys.readouterr().out  # the next gate job starts behind this line
     written = json.loads((tmp_path / run_paper.TASK / "run" / "result.json").read_text(encoding="utf-8"))
     assert written == {"engine": "saplex-ja", "runs": [], "pack": "M7-C2/p", "head": "M7-D3/h"}
     done.clear()
@@ -142,6 +144,10 @@ def test_evaluate_runs_the_plan_of_a_file_and_prints_its_scores_without_the_rows
     monkeypatch.setattr(run_paper, "evaluate_job", sealed)
     with pytest.raises(ValueError, match="--gate needs --pack"):  # a sealed set is read for a pack that is named
         run_paper.evaluate.info.raw_f(data="", plan=str(tmp_path / "plan.json"), gate=4)
+    (tmp_path / "head.json").write_text(json.dumps([{"set": "e4-x", "how": {"head": True}}]), encoding="utf-8")
+    with pytest.raises(ValueError, match="sets the head: --head names it"):  # before the job starts
+        run_paper.evaluate.info.raw_f(plan=str(tmp_path / "head.json"), gate=4, pack="M7-C2/p")
+    assert not sealed.spawned
     capsys.readouterr()
     run_paper.evaluate.info.raw_f(plan=str(tmp_path / "plan.json"), gate=4, pack="M7-C2/p")  # at gate 4
     assert sealed.spawned[0][2:] == ([""], 1000, 0, 0, "", 0, 0, None, plan, 4, "", "M7-C2/p")

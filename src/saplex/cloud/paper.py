@@ -150,10 +150,15 @@ def evaluate(
     return json.loads((Path(out) / "result.json").read_text(encoding="utf-8"))
 
 
-def record(plan, gate, run, deadline) -> None:
-    """`saplex.eval.plan.record` in the authors' Python: the checks of `plan` and the lines of the sealed sets it
-    reads at the gate `gate` in the run `run`, for the job to commit before the plan runs."""
-    call("record", {"plan": plan, "gate": gate, "run": run}, deadline)
+def record(plan, gate, run, pack, head, deadline) -> list[str]:
+    """`saplex.eval.plan.record` in the authors' Python: the checks of `plan`, which runs on the pack `pack` and the
+    head LoRA `head` (runs on the volume of the runs, or ""), and the lines of the sealed sets it reads at the gate
+    `gate` in the run `run`, for the job to commit before the plan runs. Returns the names of those sets."""
+    folders = {
+        name: str(Path(volume.RUNS_MOUNT, value)) if value else "" for name, value in (("pack", pack), ("head", head))
+    }
+    printed, _ = call("record", {"plan": plan, "gate": gate, "run": run} | folders, deadline)
+    return json.loads(next(line for line in reversed(printed.splitlines()) if line.startswith(MARK))[len(MARK) :])
 
 
 def fdb(items, folder, out, deadline, head="", pack="", persona=""):
@@ -368,7 +373,7 @@ def main(action, args):
     elif action == "record":
         from saplex.eval import plan
 
-        plan.record(**args)
+        print(MARK + json.dumps(plan.record(**args)), flush=True)
     elif action == "fdb":
         from saplex.eval.fdb import CONFIG, adapters, protocol
 

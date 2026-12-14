@@ -106,13 +106,20 @@ def natives(plan) -> None:
                 raise ValueError(f"{entry['native']} has no set {Path(entry['set']).name!r} of native mode")
 
 
-def record(plan, gate, run) -> None:
+def record(plan, gate, run, pack="", head="") -> list[str]:
     """What a job commits before its engine opens, so that jobs side by side lose no line of `sets.USED`: the
-    checks of `plan` that need no engine (`natives`, every set there), then a line for every sealed set that it
-    reads at the gate `gate` in the run `run`, which `main` then finds and does not write again."""
+    checks of `plan` that need no engine, then a line for every sealed set that it reads at the gate `gate` in the
+    run `run`, which `main` then finds and does not write again. The checks: `pack` and `head`, the folders of the
+    pack and of the head LoRA that it runs on, if named, hold `checkpoints/thinker/model.pt` and `pack.pt`; a run
+    that sets the head has one; `natives`; every set is there. Returns the names of the sealed sets noted."""
+    if any("head" in entry.get("how", {}) for entry in plan) and not head:
+        raise ValueError("a run of the plan sets the head: no head is named (--head)")
+    for file in [Path(pack, "checkpoints", "thinker", "model.pt")] * bool(pack) + [Path(head, "pack.pt")] * bool(head):
+        if not file.exists():
+            raise FileNotFoundError(f"{file} is not there")
     natives(plan)
-    for folder in [sets.find(entry["set"]) for entry in plan if "set" in entry]:
-        sets.read(folder, gate, run)
+    found = [sets.read(folder, gate, run) for folder in [sets.find(entry["set"]) for entry in plan if "set" in entry]]
+    return [index["name"] for index in found if index["split"] == "sealed"]
 
 
 def main(engine, folders, plan, out, bank="", gate=None) -> dict:

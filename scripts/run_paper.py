@@ -39,6 +39,7 @@ of native mode that it is scored against. `configs/eval/head_pilot.json` is the 
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
 """
 
+import contextlib
 import json
 import os
 import time
@@ -131,16 +132,18 @@ def evaluate_job(
     volume.claim(out / "attempt", runs.commit)  # a restart by the provider would read the sealed sets again
     if gate:  # their lines in sets.USED, on the volume before the plan runs: a job beside this one keeps its own
         runs.reload()
-        paper.record(plan, gate, f"{TASK}/{run_id}", deadline)
+        noted = paper.record(plan, gate, f"{TASK}/{run_id}", pack, head, deadline)
         runs.commit()
+        print(f"noted {len(noted)} sealed sets: {' '.join(noted)}", flush=True)  # the next job may start
     found = (folders, count, paused, deadline, barged, plain, backs, BANK, mono, chains, plan, gate)
     try:
         result = paper.evaluate(out, *found, head, pack, "/configs/persona_ja.txt")
     finally:
-        if (out / "result.json").exists():  # what it ran on, beside what the runs before a failure wrote
+        runs.commit()  # what the runs before a failure or the deadline wrote is kept
+        with contextlib.suppress(FileNotFoundError, ValueError):  # none written, or cut while it was written
             written = json.loads((out / "result.json").read_text(encoding="utf-8"))
             (out / "result.json").write_text(json.dumps(written | {"pack": pack, "head": head}, ensure_ascii=False))
-        runs.commit()  # what the runs before a failure or the deadline wrote is kept
+        runs.commit()  # and what it ran on
     return result | {"seconds": time.time() - began}
 
 
@@ -217,6 +220,12 @@ def evaluate(
         raise ValueError("--head and --pack are for a plan")
     if gate and not pack:
         raise ValueError("--gate needs --pack: the pack that a sealed set is read for is named")
+    if (
+        plan
+        and not head
+        and any("head" in entry.get("how", {}) for entry in json.loads(Path(plan).read_text(encoding="utf-8")))
+    ):
+        raise ValueError("a run of the plan sets the head: --head names it")
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id}: at most ${usd(60 * minutes, CORES[1], GIB[1]):.2f} at list price")
     job = evaluate_job.with_options(timeout=60 * minutes + 300)

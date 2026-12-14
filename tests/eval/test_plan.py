@@ -230,6 +230,25 @@ def test_a_job_notes_its_sealed_sets_once_before_the_plan_and_a_plan_checks_the_
     assert len(used.read_text(encoding="utf-8").splitlines()) == 2 and engine.calls == ["open", "start", "close"]
 
 
+def test_a_job_at_a_gate_notes_nothing_unless_the_pack_and_the_head_it_names_are_there(homes, tmp_path, used):
+    talk = [{"id": "c-0", "clips": [clip("c-0", turn) for turn in range(5)]}]
+    sealed = [{"set": stored(homes, "e11", talk, split="sealed"), "how": {"head": True}}]
+    pack, head = tmp_path / "M7-C2" / "p", tmp_path / "M7-D3" / "h"
+    with pytest.raises(ValueError, match="no head is named"):  # --head was left out
+        plan.record(sealed, 4, "M7-D5/a", str(pack))
+    with pytest.raises(FileNotFoundError, match="model.pt is not there"):  # a pack of another name
+        plan.record(sealed, 4, "M7-D5/a", str(pack), str(head))
+    (pack / "checkpoints" / "thinker").mkdir(parents=True)
+    (pack / "checkpoints" / "thinker" / "model.pt").touch()
+    with pytest.raises(FileNotFoundError, match="pack.pt is not there"):
+        plan.record(sealed, 4, "M7-D5/a", str(pack), str(head))
+    assert not used.exists()  # no line of a job that cannot run
+    head.mkdir(parents=True)
+    (head / "pack.pt").touch()
+    assert plan.record(sealed, 4, "M7-D5/a", str(pack), str(head)) == ["e11-made"]
+    assert [json.loads(line)["run"] for line in used.read_text(encoding="utf-8").splitlines()] == ["M7-D5/a"]
+
+
 def item(name, pause=None):
     """A question in the frames 5 to 20 of 110, as `tasks.item` gives one."""
     pcm = np.zeros(110 * FRAME, np.float32)

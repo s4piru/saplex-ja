@@ -225,9 +225,12 @@ temperature 0.0, on the mouth's fact sets) and `d5_head.json` (`--head`, bias 0,
 against native mode's copy `/runs/M7-D5/native-sealed.json`, and E11 and E4 on the mouth's items).
 `d5_head_dev.json`, run before it, has the head's E1, E3, E4 and E5 over the records of `dev`, paired with C4's and 4b's
 end's runs. `d5_dry_*.json` are the sealed plans on dev at 3 items a run; no other plan names a sealed set. With
-`--gate`, `--pack` is named; `result.json` names the `pack` and `head` it ran on; a run whose `how` has `"head"` ends
-before a set is read without `--head`, and so does a run whose result of native mode or its set is not there. A
-restarted plan runs only the entries missing from the dead run's `result.json`, in a plan of its own (decision 0169).
+`--gate`, `--pack` is named; a plan with a run whose `how` has `"head"` is refused without `--head` before the job
+starts; `result.json` names the `pack` and `head` it ran on. A job at a gate notes no sealed set (`plan.record`) unless
+the pack's `checkpoints/thinker/model.pt`, the head's `pack.pt`, every set and every result of native mode that a run
+names are there; once the lines are committed it prints `noted <n> sealed sets`, and the next gate job starts after
+that line and the expected count of gate-4 lines in `sets.USED`. A restarted plan runs only the entries missing from
+the dead run's `result.json`, from a plan file outside `configs/eval` named by path (decision 0169).
 `make_variants.py::split`, given the variant's folder, counts the rows of the plain run and of the variant's run of
 such a plan, each for the items the variant silenced and for its plain copies: the paired readout is `silenced` of the
 variant's run against `silenced` of the plain run, the same items.
