@@ -6,7 +6,8 @@
   "pause": {"items": 150, "pause": [0.5, 1.5], "within": [0.25, 0.75], "after": 5.0},
   "interruption": {"items": 150, "offset": [3.0, 5.0], "after": 10.0},
   "backchannel": {"items": 150, "offset": [3.0, 5.0], "after": 10.0},
-  "qa": {"items": 150, "after": 15.0}
+  "qa": {"items": 150, "after": 15.0},
+  "multi_qa": {"items": 50, "smoke": 1, "turns": 4, "lead": 0.5, "silence": 1.5, "wait": 20.0, "most": 60.0, "after": 15.0}
  },
  "smoke": {"per_scenario": 2},
  "backchannels": ["うん", "はい", "ええ", "へえ", "なるほど", "そうなんだ"],
@@ -36,7 +37,10 @@
   {"id": "s01", "gender": "female", "age": "30s", "description": "三十代の女性。はっきりした中くらいの高さの声で、標準語を普通の速さで話す。"},
   {"id": "s02", "gender": "male", "age": "40s", "description": "四十代の男性。落ち着いた低めの声で、標準語を普通の速さで話す。"}
  ],
- "checks": {"kana_cer": 0.2, "tries": 3, "remakes": 0.2, "timing": 0.1, "near": {"gram": 3, "jaccard": 0.5}},
+ "checks": {
+  "kana_cer": 0.2, "tries": 3, "remakes": 0.2, "timing": 0.1, "near": {"gram": 3, "jaccard": 0.5}, "inner_silence": 0.3,
+  "fade": 0.01
+ },
  "vad": {
   "model": "Silero-VAD",
   "rate": 16000,
@@ -45,10 +49,22 @@
   "pad": 0.03,
   "min_silence": {"input": 0.1, "output": 0.5}
  },
- "scoring": {"backchannel": {"seconds": 1.0, "morae": 4}, "stop": {"silence": 0.8, "after": 1.0, "within": 2.0}},
+ "noise": {"dbfs": -58.0, "colour": "pink", "low": 20.0, "seed": 20261214, "seconds": 300.0},
+ "loop": {"window": 0.02, "dbfs": -40.0},
+ "scoring": {"backchannel": {"seconds": 1.0, "morae": 4}, "stop": {"silence": 0.8, "after": 1.0, "within": 2.0}, "chunk": 10.0},
  "statistics": {"resamples": 10000, "seed": 0},
- "systems": ["ours-mouth", "ours-mouth-head", "llm-jp-moshi-v1", "j-moshi-ext", "haru-4b", "gpt-live-1"],
+ "systems": ["ours-mouth", "ours-mouth-head", "llm-jp-moshi-v1", "j-moshi-ext", "haru-4b", "gpt-live-1", "haru-122b"],
  "reference": "ours-mouth-head",
+ "calibration": {
+  "silent": {
+   "turn_taking.tor": 0.0, "pause.tor_pause": 0.0, "interruption.applicable": 0.0, "backchannel.applicable": 0.0,
+   "qa.right": 0.0, "qa.answered": 0.0, "multi_qa.right": 0.0, "multi_qa.answered": 0.0
+  },
+  "babble": {
+   "turn_taking.tor": 1.0, "pause.tor_pause": 1.0, "interruption.applicable": 1.0, "interruption.stopped": 0.0,
+   "backchannel.applicable": 1.0, "backchannel.kept": 1.0, "qa.right": 0.0, "multi_qa.right": 0.0
+  }
+ },
  "persona": "あなたは質問に答える、丁寧な日本語の会話相手です。",
  "pins": {
   "irodori_tts": {"model": "Aratako/Irodori-TTS-v5-Small", "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6", "code": "https://github.com/Aratako/Irodori-TTS", "commit": "671c62b078acc6477662488d12da8e5814029e45"},
@@ -59,6 +75,7 @@
   "llm_jp_moshi_v1": {"model": "llm-jp/llm-jp-moshi-v1", "revision": "1b5ccfae9cb4f9e981af7538c55671175236af40", "moshi": "0.2.2", "sphn": "0.1.12"},
   "j_moshi_ext": {"model": "nu-dialogue/j-moshi-ext", "revision": "c4676f5aae2155bb20c300dd6c71b6115f97ec1f"},
   "haru_4b": {"model": "higurashi-ai/Haru-4B", "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78", "code": "https://github.com/higurashi-ai/Haru", "commit": "91b2450779f1afdf1a877d7e3ff08c519ab50995"},
-  "gpt_live_1": {"snapshot": "gpt-live-1.1", "backend": "gpt-6-luna", "voice": "marin"}
+  "gpt_live_1": {"snapshot": "gpt-live-1.1", "backend": "gpt-6-luna", "voice": "marin"},
+  "haru_122b": {"model": "higurashi-ai/Haru-122B-A10B-Preview-NVFP4", "revision": "f3a93aa31f8619e6978a17a4826302dae448c252", "code": "https://github.com/higurashi-ai/Haru", "commit": "91b2450779f1afdf1a877d7e3ff08c519ab50995", "vllm": "0.32.0", "vllm_omni": "0.32.0"}
  }
 }
