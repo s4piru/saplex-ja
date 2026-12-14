@@ -1,44 +1,39 @@
 # Hand-over note (rewritten at each phase boundary; newest state only)
 
-## 2026-12-14, C2 done, C4 next
+## 2026-12-14, C4 done; D3, Lemon and fdb-ja in flight
 
 **State**
-- C2 is done. Runs: 3b `M7-C2/20261213T104533Z`, 4a `M7-C2/20261213T181646Z`, 4b `M7-C2/20261213T225858Z` (loss
-  0.541). **C2's pack: `M7-C2/20261214T000634Z`** (decision 0151); its end check `M7-C2/20261214T000730Z`. The 4b with
-  the real conversations (`M7-C2/20261214T001304Z`, pack `M7-C2/20261214T011928Z`) is worse on every measure and is
-  not used. All ends are in `docs/reports/M7-C2-run.md` (temperature 1.0, no nudge).
-- #317 (the word-loss weight of `--basis` runs) and #334 (E11's closed loop, decision 0150) are merged. Launch from a
-  checkout of main (`wt/C2EV2` is at 82664d5).
-- Basis: 2,659 records in `basis/records/<five runs>` (16.0 h), gate of 0141 passed, decisions 0146 and 0147, #316
-  merged. Read by the second 4b only.
-- Month's Modal total: $1,587.38 of $2,000 (2026-12-14 04:28 UTC).
+- Stage C is final. **The mouth: C2's pack `M7-C2/20261214T000634Z`** (decision 0151), **decoded at T1.0 without the
+  nudge** (`{"nudge": 0, "silence_temperature": 1.0}`, decisions 0157 and 0160). Gate 4's shortfalls on the sets that
+  are not sealed are known limits with their numbers in `docs/reports/M7-C4-evaluation.md` (E1 0.35; E4 0.70 of 60
+  and 1.20 s; Common Voice turn 2 0.750, 0.882 without the measurement items; E2 placement 0.85-0.89). No run fixes one.
+- The release front end is Lemon, `s4piru/saplex-ja-lemon-demo` (decision 0158; tasks M7-L1 to L5, issues #343 to
+  #347; plan v2, "L1-L5"). Checkout: `scratchpad/lemon`; our reference checkout: `scratchpad/wt/LREF`. The UI follows
+  the model: our interfaces never change for Lemon; a serve change here moves Lemon's pin and vendored snapshot.
+- The microphone: Lemon's `micProcessing` gets echo cancellation on, gain control on, noise suppression off
+  (decision 0161); set in L3.
+- The public demo's month cap is $100 (`SAPLEX_MONTH_CENTS=10000`, decision 0159); one Modal environment, `main`.
+- Month's Modal total: $1,677.12 of $2,000 (2026-12-14 08:42 UTC); OpenAI $0 of $130. Forecast: near $1,810-1,850.
+- The Common Voice window audio of stage C is deleted (2026-12-14 08:42 UTC; `held.json` stays).
 
-**The owner's amendments of 2026-12-13** (decisions 0153-0155; plan v2 sections 5, 6, 7; tasks M7-E1 to E5)
-- Stage C is final: C2's pack is the mouth of stage D and the release. C4 only picks the decoding (E11 on both sets,
-  then E4, then E1) and records each gate-4 shortfall as a known limit. D3 runs now, without C4 (C1's decoding until
-  the pick). Only a defect stops D. Tell the owner when D3's run starts and with C4's result and pick.
-- fdb-ja (M7-E2 done, E3 running, E4 next; one agent, low priority): firewall - ours never runs on its items and
-  nothing is scored before the owner's 'fdb-ja: run ours'. OpenAI's terms are confirmed; tell the owner before $50.
+**In flight** (at most 3 agents; each reports once)
+- D3 (Opus, xhigh): the final head run `M7-D3/20261214T062358Z` on the C2 pack; step 2 measures against the pack at
+  T1.0 without the nudge, then its report and one pull request (Part of #173); one independent review before merging
+  if it changed train, eval, data or serve code. Only a defect stops D. Hand-over note again when D3 is done.
+- E3 (Opus, xhigh): fdb-ja's set, adapters and smoke runs; then this part's single review of E2's and E3's code,
+  then E4 (the four other systems, outputs and completeness only, budget allowing). Firewall: ours never runs on
+  fdb-ja items and nothing is scored until M7-D5 is merged; M7-E5 then starts with no signal from the owner.
+- L1 (Opus, xhigh): the review of Lemon's pull requests #1-#6 against our code and the fixes (branch
+  `fix/M7-L1-review` in Lemon); the lead reads the diff and merges once Lemon's CI is green.
 
-**Open**
-- C4 on C2's pack: the four baseline plans of A2 (`configs/eval/baseline_*.json`) at the decoding chosen there, the
-  nudge on and off; the mouth's conditions of gate 4 (plan v2, section 7). At 4b's end without the nudge: E1 0.35
-  (gate 0.30), E4 42 of 46 with p50 1.20 s (gate 1.0 s), Common Voice turn 2 answered 30 of 40 (gate 0.9).
-- At 4b's end 7 of 200 Common Voice turns get a backchannel and no answer (they are read sentences, not questions):
-  read E2 and E11 together at C4.
-- E11 on recorded voices counts an answer begun in the clip's quiet tail as early and not answered (9 of 200 turns at
-  4a's end): decide at C4 how gate 4 reads it.
-- A pause sent as digital silence is taken over far more often (72 against 21 of 150 at 3b's end) and the page asks
-  the browser for noise suppression; 38 against 14 at 4a's end, 33 against 10 at 4b's: decide the microphone
-  settings at C4.
-- Delete `/data/read-windows/common-voice/` at the end of stage C and record it (#166).
-- Waiting for the owner, never merged by the agent: #37, #47; the public page's text; the release.
+**Next, in order of priority:** plan v2 (D3's report; C7's rest; C5 with L2's live check and the cold start on the
+final engine; D5 with `--gate 4`, the sealed sets once, shortfalls as known limits); Lemon (L4 by D5; L3 and L5
+after D5); fdb-ja (E4; E5 and E1 after D5).
 
-**Decisions since the last note** (records in `docs/decisions/`)
-- 0145: 4a and 4b (merged, #329); the real share is above the owner's "about 0.25-0.30" by records, inside by hours.
-- 0146, 0147: Basis loses a turn with a silent clip or no sound under its tokens as `alignment`, and refuses a record
-  that answers a silent user turn.
-- 0148: 4a keeps `held` 0.3. 0149: 4b reads its manifest unchanged. 0150: E11's closed loop gives room behind an
-  early start that stopped. 0151: C2's pack is the 4b without the real conversations. 0152: no C3.
-- Real barge-in onsets lead their labels by 1-2 frames in about 0.15 of the sampled cases: data unchanged; compare
-  stop delays on real and designed voices at C4.
+**Still the owner's:** deploying anything public (Pages, the saplex-demo app), accounts and logins, the Turnstile
+widget, secrets, the volume copy into the demo workspace, opening admission, deleting ledger rows, any budget or cap,
+the page links, the release decision; pull requests #37 and #47 are never merged by the agent.
+
+**Decisions since the last note:** 0153 (stage C final), 0154 and 0155 (stage E, fdb-ja; OpenAI's terms, $130), 0156
+(fdb-ja's open numbers), 0157 (a clear improvement, accuracy first), 0158 (Lemon), 0159 ($100 a month), 0160 (the
+pick), 0161 (no noise suppression).
