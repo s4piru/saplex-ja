@@ -325,3 +325,35 @@ def test_the_plans_of_c4_are_the_baseline_plans_at_c2_s_decoding_and_with_the_nu
         assert PLANS[f"c4_{name}.json"] == left and len(base) - len(left) == skipped
     assert PLANS["c4_nudge.json"] == [run | {"how": on} for run in PLANS["baseline_off.json"]]
     assert all(run["how"] == {"nudge": 0} for run in PLANS["baseline_off.json"])
+
+
+def test_the_gate_s_plans_read_the_sealed_sets_on_the_release_path_and_their_dry_runs_are_the_same_on_dev():
+    """D5 reads each sealed set at gate 4: the mouth at C4's decoding (decision 0160), E11 and facts in the variant of
+    the page as the release serves it (Opus, no noise suppression, decision 0161; E4 and E2 have no variant), M4-03 as
+    it was served on the same fact sets, and the head (bias 0, no safety net: decision 0162) on items that the mouth
+    alone has too. Each plan runs first on dev at 3 items a run, the same runs but for the split."""
+    off, served = {"nudge": 0, "silence_temperature": 1.0}, {"nudge": 4.0, "silence_temperature": 0.0}
+    mouth, base, head = (PLANS[f"d5_{name}.json"] for name in ("mouth", "baseline", "head"))
+    stored = [run for runs in (mouth, base, head) for run in runs if "set" in run]
+    assert all("sealed" in run["set"] for run in stored)
+    assert all(run["set"].endswith("-opus16") != run["set"].startswith(("e4-", "e2-")) for run in stored)
+    assert all(run["how"] == off for run in mouth + head) and all(run["how"] == served for run in base)
+    assert {run["set"][: run["set"].index("-")] for run in mouth} == {"e11", "facts", "e4", "e2"}
+    assert base == [run | {"how": served} for run in mouth if run["set"].startswith("facts-")]
+    assert all({key: run[key] for key in ("set", "how", "count")} in mouth for run in head if "set" in run)
+    assert [run.get("native") for run in head if "native" in run] == ["/runs/M7-D5/native-sealed.json"]
+    assert [(run["mode"], run["count"]) for run in head if "mode" in run] == [
+        ("E3", 60),
+        ("E4", 60),
+        ("E5", 60),
+        ("E1", 100),
+    ]
+    for name, runs in (("mouth", mouth), ("baseline", base), ("head", head)):
+        dry = [
+            run
+            | {"count": 3}
+            | ({"set": run["set"].replace("sealed", "dev")} if "set" in run else {})
+            | ({"native": "/runs/M7-D5/native-dev.json"} if "native" in run else {})
+            for run in runs
+        ]
+        assert PLANS[f"d5_dry_{name}.json"] == dry

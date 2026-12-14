@@ -216,6 +216,12 @@ the volumes). `configs/eval/c2_4a_end.json` is that plan and E4 of 60 records, f
 C4 measures C2's pack as A2 measured the baseline: `configs/eval/c4_chains.json`, `c4_facts.json` and
 `c4_records.json` are the baseline's plans at that decoding without the runs that 4b's end has already (E11 on the two
 dev sets, E1, E4), and `c4_nudge.json` is the baseline's plan without the nudge, with it (4.0) at that decoding.
+D5 reads the sealed sets with `--gate 4`, once: `configs/eval/d5_mouth.json` (the served engine at C4's decoding: E11
+and facts in the `-opus16` variant, the release's page path of decision 0161, E4 and E2 as they are),
+`d5_baseline.json` (M4-03 as served, `--pack M4-03/20261208T112843Z` with the nudge 4.0 and silence temperature 0.0, on
+the mouth's fact sets) and `d5_head.json` (`--head`, bias 0, no safety net: real speech's facts against native mode's
+copy `/runs/M7-D5/native-sealed.json`, E11 on the mouth's Common Voice items, and E1, E3, E4 and E5 over the records
+of `dev`, paired with C4's and 4b's end's runs). `d5_dry_*.json` are the same plans on dev at 3 items a run.
 `make_variants.py::split`, given the variant's folder, counts the rows of the plain run and of the variant's run of
 such a plan, each for the items the variant silenced and for its plain copies: the paired readout is `silenced` of the
 variant's run against `silenced` of the plain run, the same items.
