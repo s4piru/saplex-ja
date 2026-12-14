@@ -67,6 +67,7 @@ FDB = "/fdb"  # where the jobs mount the private volume of fdb-ja
 AGENT = "M1-04/20261204T111537Z/line/a000"  # our agent's voice a000 on the volume of the runs: Haru's reference
 OURS_ON_SET = True  # task M7-D5 is merged (2026-12-14): our systems run on the set (task M7-E5)
 LIVE_URL = "wss://api.openai.com/v1/live/sessions"
+LOCAL = "http://127.0.0.1:8000"  # the vLLM server of Haru-122B in its job's own container
 PRICE = 0.05 / 60  # dollars a second of a GPT-Live session (gpt-live-1.1 active, the pricing page of 2026-12-13)
 WIDTH = 10  # GPT-Live sessions at once at most, halved when rate limited
 MOST = 8  # containers of one system at most; `run` takes 3 unless told
@@ -617,6 +618,20 @@ def haru_job(name: str, part: int = 0, parts: int = 1, ids: str = "") -> dict:
     return found | {"versions": versions("haru-speech", "torch", "transformers")}
 
 
+def biased(snapshot, rate, frame) -> None:
+    """Raise ValueError unless the checkpoint at `snapshot` has its experts chosen with their bias where haru_vllm
+    serves it (its model adds the bias only if the config sets `router_bias`, and loads it from the `expert_bias` of
+    every layer in the index) and speaks at `rate` Hz in frames of `frame` samples, as the adapter takes it."""
+    config = json.loads(Path(snapshot, "config.json").read_text(encoding="utf-8"))
+    names = json.loads(Path(snapshot, "model.safetensors.index.json").read_text(encoding="utf-8"))["weight_map"]
+    layers = {f"lm.layers.{k}.mlp.expert_bias" for k in range(config["lm"]["num_hidden_layers"])}
+    if not config.get("router_bias") or not layers <= set(names):
+        raise ValueError(f"{snapshot}: no router_bias or not every layer's expert_bias; its experts would go unbiased")
+    if (config["sample_rate"], config["frame_samples"]) != (rate, frame):
+        found = f"{config['sample_rate']} Hz in frames of {config['frame_samples']}"
+        raise ValueError(f"{snapshot}: {found}, not {rate} Hz in frames of {frame}")
+
+
 @app.function(
     image=big,
     gpu="RTX-PRO-6000",  # one Blackwell GPU of 96 GB holds the NVFP4 build (its deploy configuration)
@@ -639,23 +654,25 @@ def big_job(name: str, part: int = 0, parts: int = 1, ids: str = "") -> dict:
     verify(BIG)
     if SAMPLE_RATE != adapters.RATE:
         raise ValueError(f"Haru-122B speaks at {SAMPLE_RATE} Hz, not at {adapters.RATE}")
+    biased(volume.snapshot(BIG), adapters.RATE, FRAME_SAMPLES)
     deploy = subprocess.run(
         ["python", "-m", "haru_vllm.deploy", "haru_122b_nvfp4"], capture_output=True, text=True, check=True
     ).stdout.strip()
-    server = subprocess.Popen(["vllm", "serve", str(volume.snapshot(BIG)), "--omni", "--deploy-config", deploy])
+    serve = ["vllm", "serve", str(volume.snapshot(BIG)), "--omni", "--deploy-config", deploy, "--host", "127.0.0.1"]
+    server = subprocess.Popen(serve)  # this container's own, on its loopback interface alone
     loop, held, started = asyncio.new_event_loop(), [], time.time()
     try:
         for _ in range(240):  # the 80 GB load and the warm-up: 20 minutes at most, and not past the server's end
             if server.poll() is not None:
                 raise RuntimeError(f"vllm serve ended with {server.returncode}")
             try:
-                urllib.request.urlopen("http://localhost:8000/health", timeout=5)
+                urllib.request.urlopen(f"{LOCAL}/health", timeout=5)
                 break
             except OSError:
                 time.sleep(5)
         else:
             raise RuntimeError("vllm serve was not ready in 20 minutes")
-        backend = VllmBackend("http://localhost:8000")
+        backend = VllmBackend(LOCAL)
         loop.run_until_complete(backend.load())
         told, reference, loaded = card(), agent_voice(), time.time()
 

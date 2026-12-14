@@ -71,6 +71,28 @@ def test_our_systems_run_on_the_set_now_that_m7_d5_is_merged_each_in_one_contain
         script.run.info.raw_f(system="ours-mouth-head")
 
 
+def test_haru_122b_is_served_only_from_a_checkpoint_whose_experts_are_chosen_with_their_bias(script, tmp_path):
+    def snapshot(router_bias=True, layers=(0, 1), rate=adapters.RATE):
+        folder = tmp_path / f"{router_bias}-{len(layers)}-{rate}"
+        folder.mkdir()
+        config = {"lm": {"num_hidden_layers": 2}, "sample_rate": rate, "frame_samples": 3200}
+        if router_bias:
+            config["router_bias"] = {"tensor": "lm.layers.N.mlp.expert_bias", "applies_to": "expert selection only"}
+        shard = "model-00001-of-00001.safetensors"
+        names = {f"lm.layers.{k}.mlp.gate.weight": shard for k in (0, 1)}
+        names |= {f"lm.layers.{k}.mlp.expert_bias": shard for k in layers}
+        (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        (folder / "model.safetensors.index.json").write_text(json.dumps({"weight_map": names}), encoding="utf-8")
+        return folder
+
+    script.biased(snapshot(), adapters.RATE, 3200)
+    for faulty in (snapshot(router_bias=False), snapshot(layers=(0,))):  # haru_vllm would route without the bias
+        with pytest.raises(ValueError, match="expert_bias"):
+            script.biased(faulty, adapters.RATE, 3200)
+    with pytest.raises(ValueError, match="16000 Hz in frames of 3200"):
+        script.biased(snapshot(rate=16000), adapters.RATE, 3200)
+
+
 def test_the_driver_refuses_more_than_8_containers(script):
     with pytest.raises(ValueError, match="--parts 1 to 8"):
         script.run.info.raw_f(system="haru-4b", parts=9)
