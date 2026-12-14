@@ -7,9 +7,11 @@ No human listened (issue #51): every check is automatic. Nothing is scored befor
 |---|---|
 | Items | 750: 150 each of turn-taking, pause, interruption, backchannel, QA; smoke set 10 (2 a scenario) |
 | Voices | 20 + 2 smoke, designed from text, one reference clip each (11.9-19.0 s, all read right at the first try); 7-8 items per voice and scenario |
-| Texts | Gemma 4 31B run `20261214T064822Z`: 2,705 written; dropped 29 near our training texts or the facts sets, 44 saying their own answer, 83 answered otherwise by Gemma, 769 twins |
-| Attempts | 1,111 for the 750 items: 361 slots refilled (321 timing off the design by over 0.1 s, mostly pause and backchannel; 19 misread 3 times; 13 a clip without speech for the VAD; 8 no pause point) |
-| Remakes | 6.2% of 1,609 utterances (limit 20%) |
+| Texts | Gemma 4 31B run `20261214T064822Z`: 2,705 written; dropped 161 facts with no spelling safe from chance matches (`texts.safe`), 29 near our training texts or the facts sets, 26 saying their own answer, 101 answered otherwise by Gemma, 675 twins |
+| Attempts | 1,145 for the 750 items: 395 slots refilled (325 timing off the design by over 0.1 s, mostly pause and backchannel; 19 misread 3 times; 13 a clip without speech for the VAD; 8 no pause point) |
+| Remakes | 6.0% of 1,663 utterances (limit 20%) |
+| Review of #352 | 110 interruption and QA items had a spelling a reply can hold by chance (に, さん, 東, じゅう): 80 kept their safe spellings, 30 had none and were refilled (34 attempts) |
+| Pause items (count only) | 78 of 150 hold a silence of 0.3 s or more inside a user span besides the designed pause (median of the longest 0.32 s); the cut falls after a particle in 149, after the filler in 0 (1 unmatched) |
 
 | Pin | Value |
 |---|---|
