@@ -312,6 +312,7 @@ def test_an_interruption_starts_its_second_question_at_its_offset_behind_the_end
     )
     audio, made = build.build(item, *fakes(), vad, align, QUIET)
     assert made["spans"] == [[0.2, 3.2], [7.2, 8.2]] and made["overlap"] == [7.2, 8.2] and made["seconds"] == 18.2
+    assert (made["gain"], made["clipped"]) == (1.0, 0)  # it fits under the tone as it is
     assert made["tries"] == [1, 1] and made["problems"] == [] and len(audio) == s(18.2)
     assert vad(audio) == [(s(0.2), s(3.2)), (s(7.2), s(8.2))]
 
@@ -487,11 +488,13 @@ def test_an_input_is_turned_down_by_the_least_gain_that_keeps_it_and_the_room_to
     track = np.array([100, -60, 30], "<i2")
     loud = np.array([0.0, 0.5, -1.0, 1.0], np.float32)
     assert protocol.clipped(loud, track) == 1 and protocol.clipped(loud, track, at=2) == 2  # under 30, 100, -60, 30
+    assert protocol.clipped(loud, track, None) == 2  # wherever the tone lies: against its peak of 100
     fitted = protocol.headroom(loud, track)
     assert np.rint(np.abs(fitted).max() * 32768) == 32767 - 100 and fitted[1] / fitted[3] == pytest.approx(0.5)
-    assert all(protocol.clipped(fitted, track, at=at) == 0 for at in range(3))
+    assert protocol.gain(loud, track) == pytest.approx((32767 - 100) / 32768)
+    assert all(protocol.clipped(fitted, track, at=at) == 0 for at in (0, 1, 2, None))
     quiet = np.array([0.0, 0.5, -0.99], np.float32)
-    assert protocol.headroom(quiet, track).tolist() == quiet.tolist()  # it fits: untouched
+    assert protocol.headroom(quiet, track).tolist() == quiet.tolist() and protocol.gain(quiet, track) == 1.0
 
 
 def test_a_question_at_full_scale_is_fitted_under_the_room_tone():
@@ -501,6 +504,19 @@ def test_a_question_at_full_scale_is_fitted_under_the_room_tone():
     track = np.full(RATE, 20, "<i2")
     clips, made = build.dialogue(item, lambda text, voice, seed: 2 * say(text, voice, seed), asr, vad, track)
     assert made["problems"] == [] and np.rint(np.abs(clips[0]).max() * 32768) == 32767 - 20
+    assert made["gain"] == pytest.approx((32767 - 20) / 32768) and made["clipped"] == 0  # its peak was 1.0
+
+
+def test_an_input_at_full_scale_is_fitted_under_the_room_tone_and_the_gain_it_took_is_kept():
+    item = build.fill({"id": "t", "scenario": "turn_taking", "voice": "v01", "seed": 1}, ["あ" * 12])
+    say, asr = fakes()
+
+    def loud(text, voice, seed):
+        return 2 * say(text, voice, seed)  # a peak of 1.0
+
+    audio, made = build.build(item, loud, asr, vad, align, np.full(RATE, 20, "<i2"))
+    assert made["problems"] == [] and made["gain"] == pytest.approx((32767 - 20) / 32768) and made["clipped"] == 0
+    assert np.rint(np.abs(audio).max() * 32768) == 32767
 
 
 def test_mixed_adds_the_room_tone_in_16_bits_from_the_inputs_sample_and_clips():
@@ -673,14 +689,15 @@ def test_score_hears_the_output_on_the_inputs_clock():
     assert found["tor"] and found["latency"] == 0.5 and said == [("東京です", pytest.approx(4.2), pytest.approx(5.0))]
 
 
-def test_the_recognizer_hears_the_speech_alone_in_chunks_of_10_s_at_most_cut_where_it_is_quietest():
+def test_the_recognizer_hears_each_segment_alone_in_chunks_of_10_s_at_most_cut_where_it_is_quietest():
     audio = np.full(s(30.0), 0.5, np.float32)
     audio[s(12.0) : s(12.02)] = 0.01  # the quietest 20 ms in the second half of the first 10 s of the long segment
     segments = [(s(1.0), s(2.0)), (s(3.0), s(4.0)), (s(5.0), s(28.0))]
-    assert score.chunks([(s(1.0), s(2.0)), (s(3.0), s(4.0))], audio) == [(s(1.0), s(4.0))]  # joined: 3 s
+    apart = [(0, s(1.0)), (s(7.0), s(8.0))]  # the review's probe: never one chunk of 8 s with 6 s of silence in it
+    assert score.chunks(apart, audio) == apart and score.chunks(segments[:2], audio) == segments[:2]
     found = score.chunks(segments, audio)
-    assert found[:2] == [(s(1.0), s(4.0)), (s(5.0), s(12.01))] and all(b - a <= s(10.0) for a, b in found)
-    assert found[-1][1] == s(28.0) and all(b == c for (_, b), (c, _) in zip(found[1:], found[2:], strict=False))
+    assert found[:3] == [*segments[:2], (s(5.0), s(12.01))] and all(b - a <= s(10.0) for a, b in found)
+    assert found[-1][1] == s(28.0) and all(b == c for (_, b), (c, _) in zip(found[2:], found[3:], strict=False))
     asked = []
 
     def hear(clip):
@@ -688,7 +705,7 @@ def test_the_recognizer_hears_the_speech_alone_in_chunks_of_10_s_at_most_cut_whe
         return "" if len(asked) == 2 else "はい"
 
     said = score.words(audio, segments, hear, lambda clip, text: [(text, 0.0, 0.5)])
-    assert asked == [b - a for a, b in found] and [a for _, a, _ in said] == [a / RATE for a, _ in found if a != s(5.0)]
+    assert asked == [b - a for a, b in found] and [a for _, a, _ in said] == [a / RATE for a, _ in found if a != s(3.0)]
     assert score.words(audio, [], hear, None) == []  # silence is never given to the recognizer
 
 
@@ -779,7 +796,7 @@ def test_the_calibration_systems_score_as_the_config_expects_and_the_table_refus
     broken = rows | {"babble": [row | {"tor": False} if "tor" in row else row for row in rows["babble"]]}
     assert score.calibration(broken, every) == ["babble turn_taking.tor: 0.0, expected 1.0"]
     with pytest.raises(ValueError, match="a bug to fix first"):
-        score.table(broken | {"ours-mouth-head": []})
+        score.table(broken | {"ours-mouth-head": []}, STAND_IN)
     assert score.calibration({"silent": rows["silent"]}, every) == ["babble: no rows"]
     # Rows of part of the set pass no check, though their shares be as expected.
     part = rows | {"silent": [row for row in rows["silent"] if row["scenario"] != "pause"]}
@@ -790,7 +807,7 @@ def test_the_calibration_systems_score_as_the_config_expects_and_the_table_refus
     twice = rows | {"babble": rows["babble"] + rows["babble"][:1]}
     assert score.calibration(twice, every) == ["babble: 10 rows, not one for each of the 9 ids of the set"]
     with pytest.raises(ValueError, match="silent: 8 rows"):
-        score.table(part | {"ours-mouth-head": [{"id": one} for one in every]})
+        score.table(part | {"ours-mouth-head": [{"id": one} for one in every]}, STAND_IN)
 
 
 def test_the_paired_table_has_n_the_not_applicable_count_the_voices_and_mcnemar_and_the_bootstrap():
@@ -823,15 +840,21 @@ def test_the_paired_table_has_n_the_not_applicable_count_the_voices_and_mcnemar_
         + [row | {"id": "i0"} for row in found if row["scenario"] == "interruption"]
         for name, found in calibrated().items()
     }
-    ours += [
+    blank = [  # the reference and the system compared: no value on the stand-in's ids
         {"id": row["id"], "scenario": row["scenario"], "voice": "v01", "applicable": True}
         | dict.fromkeys(score.METRICS[row["scenario"]])
         for row in calibration["silent"]
         if row["id"] not in {"t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "i0"}
     ]
+    ours, haru = ours + blank, haru + blank
+    items = [*STAND_IN, *({"id": f"t{k}"} for k in range(8)), {"id": "i0"}]
+    with pytest.raises(ValueError, match=r"not compared: \['ours-mouth-head: 17 rows"):  # a partial reference
+        score.table({"ours-mouth-head": ours[1:], "haru-4b": haru} | calibration, items)
+    with pytest.raises(ValueError, match=r"not compared: \['haru-4b: 17 rows"):  # a partial system compared
+        score.table({"ours-mouth-head": ours, "haru-4b": haru[1:]} | calibration, items)
     cells = {
         (cell["scenario"], cell["metric"], cell["system"]): cell
-        for cell in score.table({"ours-mouth-head": ours, "haru-4b": haru} | calibration)
+        for cell in score.table({"ours-mouth-head": ours, "haru-4b": haru} | calibration, items)
     }
     mine = cells["turn_taking", "tor", "ours-mouth-head"]
     assert (mine["value"], mine["n"], mine["na"], mine["voices"]) == (0.375, 8, 0, [0.25, 0.5]) and "diff" not in mine

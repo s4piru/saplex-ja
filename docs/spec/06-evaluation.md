@@ -258,9 +258,9 @@ it.
   under 20 Hz, -58 dBFS RMS, stored once with the set as `noise.wav`), over speech, pauses, waits and trailing
   silence, added in 16 bits (`protocol.mixed`), so that every system reads the same bytes and none hears digital
   silence; speech whose peak and the tone's would pass 16 bits is turned down by the least gain that fits
-  (`protocol.headroom`), so that no sample clips. When the config's tone changes, the builder takes the old one out
-  of every stored input without a true clean copy (`untone`) and puts the new one under all (`renoise`), checking
-  each again; an input that fails is rebuilt. An item stores its
+  (`protocol.headroom`; the gain and the clipped samples, none, kept in `noisy.jsonl`). When the config's tone
+  changes, the builder takes the old one out of every stored input without a true clean copy (`untone`) and puts the
+  new one under all (`renoise`), checking each again; an input that fails is rebuilt. An item stores its
   input (24 kHz mono, on the private eval volume; a dialogue its question clips), `texts`, `voice`, `spans` (s, the
   user's speech of each utterance by the VAD; of a pause item as measured, its design in `designed`), `overlap` (the
   second span), `answers` (the accepted spellings, gold first; of a dialogue, each question's) and of a dialogue
@@ -322,11 +322,12 @@ it.
   until M7-D5), in 1 to 8 containers (3 unless told), GPT-Live in waves of up to 10 sessions, halved after a rate
   limit, a failed session tried twice more, stopped before the estimated spend ($0.05 a minute of usage; a session
   not yet run at its longest) passes `--usd` (40 unless told); it ends with the completeness check.
-- **Scoring** (`score.score`, the same for every system; `scripts/fdb_ja.py::score_job`): the output on the input's
-  clock (a chunk that comes early waits for the one before), segments by Silero-VAD (0.5 s of least silence), words
-  by Qwen3-ASR and Qwen3-ForcedAligner on the segments alone (`score.chunks`: joined while a chunk lasts 10 s at most,
-  a longer one cut at its quietest 20 ms in the second half of each 10 s; silence is never transcribed), a word
-  belonging to the segment its middle lies in. A segment is a backchannel if it is under
+- **Scoring** (`score.score`, the same for every system; `scripts/fdb_ja.py::score_job`, which first removes the
+  scores of an earlier run and fails on an output that `protocol.check` faults): the output on the input's clock (a
+  chunk that comes early waits for the one before), segments by Silero-VAD (0.5 s of least silence), words by
+  Qwen3-ASR and Qwen3-ForcedAligner on each segment alone (`score.chunks`: never joined across the silence between
+  two, one longer than 10 s cut at its quietest 20 ms in the second half of each 10 s; silence is never
+  transcribed), a word belonging to the segment its middle lies in. A segment is a backchannel if it is under
   1.0 s with at most 4 morae, or its text is a word of the list; any other is a take-over. TOR: a take-over ends after
   the user's end; latency: the start of the first such less that end (below 0 if it began over the user). TOR in the
   pause: a take-over overlaps the pause.
@@ -340,10 +341,11 @@ it.
   words that end after that end and start before that start; no answer is wrong), answered (right, or a take-over that
   ends after that end and starts before that start), latency (the first such take-over's start less that end), right
   by turn (1-4) and, on the first turn's row, all four right.
-- **Table** (`score.table`): first the calibration systems must score as the config expects (`score.calibration`:
-  one row for each id of the reference's rows, the full set; silent: no turn or pause taken, no overlap applicable,
-  no answer; babble: every turn and pause taken, every overlap applicable, never stopped, kept through every
-  backchannel, never right), else it refuses: a mismatch is a scoring bug to fix before any other number is read.
+- **Table** (`score.table(rows, items)`): first the calibration systems must score as the config expects
+  (`score.calibration`: one row for each id of the set's items, `score.ids`; silent: no turn or pause taken, no
+  overlap applicable, no answer; babble: every turn and pause taken, every overlap applicable, never stopped, kept
+  through every backchannel, never right), else it refuses: a mismatch is a scoring bug to fix before any other
+  number is read. It refuses too unless the reference and every system compared have one row for each id of the set.
   `scripts/fdb_ja.py::calibrate` scores the two over a set with the real models and runs that check; only they are
   scored before M7-D5 is merged. They are calibration rows, never compared. For each scenario, metric
   and system the share or the median, n, the not-applicable count and the lowest and highest value over the voices;

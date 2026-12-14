@@ -124,19 +124,27 @@ def mixed(audio, track, at=0) -> np.ndarray:
 
 
 def clipped(audio, track, at=0) -> int:
-    """The samples of `audio` that the room tone `track` under it would push past 16 bits (`summed`)."""
+    """The samples of `audio` that the room tone `track` under it from sample `at` would push past 16 bits
+    (`summed`); with `at` None, wherever the tone lies (against its peak: a question clip, which the loop places)."""
+    if at is None:
+        worst = int(np.abs(track.astype(np.int32)).max())
+        return int(np.sum(np.abs(np.rint(np.asarray(audio, np.float64) * 32768)) + worst > 32767))
     total = summed(audio, track, at)
     return int(np.sum((total > 32767) | (total < -32768)))
 
 
-def headroom(audio, track) -> np.ndarray:
-    """`audio` (floats), turned down if its peak and the room tone `track`'s together would pass 16 bits, by the
-    least gain that fits them, so that no input clips wherever the tone lies under it (Irodori-TTS speaks up to full
-    scale)."""
-    audio = np.asarray(audio, np.float32)
+def gain(audio, track) -> float:
+    """The least gain that keeps the peak of `audio` (floats) and the room tone `track`'s together within 16 bits:
+    1.0 if they fit as they are (Irodori-TTS speaks up to full scale)."""
     room = (32767 - int(np.abs(track.astype(np.int32)).max())) / 32768
     peak = float(np.max(np.abs(audio), initial=0.0))
-    return audio if peak <= room else (audio.astype(np.float64) * (room / peak)).astype(np.float32)
+    return 1.0 if peak <= room else room / peak
+
+
+def headroom(audio, track) -> np.ndarray:
+    """`audio` (floats) turned down by its `gain`, so that no input clips wherever the tone lies under it."""
+    audio, least = np.asarray(audio, np.float32), gain(audio, track)
+    return audio if least == 1.0 else (audio.astype(np.float64) * least).astype(np.float32)
 
 
 class Loop:

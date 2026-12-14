@@ -16,7 +16,7 @@ import numpy as np
 from saplex.datagen.quality import plain
 from saplex.eval import factsets
 from saplex.eval.fdb import CONFIG
-from saplex.eval.fdb.protocol import headroom, mixed
+from saplex.eval.fdb.protocol import clipped, gain, headroom, mixed
 from saplex.eval.sets import right
 from saplex.text.cer import edit_distance, normalize
 from saplex.text.kana import numerals, to_kana
@@ -223,7 +223,7 @@ def build(item, tts, asr, vad, align, track) -> tuple[np.ndarray | None, dict]:
     place of the synthesis's own (`natural`, else after the particle or filler of `pause_at`), the timing of the
     input as the systems read it checked by `timing`; a pause item's spans are then those the VAD measures. The input
     is None if anything fails: the slot then gets a new text. A pause item keeps where it was cut (`cut`: natural or
-    particle)."""
+    particle); an item that passes, the `gain` it was turned down by and the samples that clip (`clipped`, none)."""
     clips, tries = [], []
     for k, text in enumerate(item["texts"]):
         word = item["scenario"] == "backchannel" and k == 1
@@ -245,13 +245,15 @@ def build(item, tts, asr, vad, align, track) -> tuple[np.ndarray | None, dict]:
         audio, made = compose(item, clips, vad, cut)
     except ValueError as error:  # a clip that reads right but in which the VAD hears no speech: a word too short
         return None, item | {"tries": tries, "problems": [str(error)]}
-    audio = mixed(headroom(audio, track), track)
+    fitted = headroom(audio, track)
+    fit = {"gain": gain(audio, track), "clipped": clipped(fitted, track)}
+    audio = mixed(fitted, track)
     segments = vad(audio)
     if problems := timing(made, segments):
         return None, made | {"tries": tries, "problems": problems}
     if item["scenario"] == "pause":
         made |= {"designed": made["spans"], "spans": measured(made, segments), "cut": way}
-    return audio, made | {"tries": tries, "problems": []}
+    return audio, made | {"tries": tries, "problems": []} | fit
 
 
 def alone(item, clip, vad, track) -> list[str]:
@@ -267,19 +269,20 @@ def dialogue(item, tts, asr, vad, track) -> tuple[list[np.ndarray] | None, dict]
     the room tone `track` (`protocol.headroom`), and the item as built with `sizes` (samples of each clip), `seconds`
     (the shortest input it can have: multi_qa.lead, the questions one after the other and multi_qa.after), `tries`
     and `problems`: every question spoken by `speak`, and heard alone as designed (`alone`), each made again with the
-    next seed when it is not, as when it is misread. The closed loop places them as the model answers
+    next seed when it is not, as when it is misread; if all pass, the least `gain` they took and the samples that
+    clip wherever the tone lies (`clipped`, none). The closed loop places them as the model answers
     (`saplex.eval.fdb.protocol.Loop`). None for the clips if a question fails every try."""
     rate, rules = CONFIG["rate"], CONFIG["scenarios"]["multi_qa"]
     clips, tries, problems = [], [], []
 
-    def kept(clip):  # the clip cut to its speech, faded and fitted if it is heard alone as designed, else None
+    def kept(clip):  # the clip cut to its speech and faded if, fitted, it is heard alone as designed, else None
         try:
             first, last = extent(clip, vad)
         except ValueError as error:
             problems[:] = [str(error)]
             return None
-        clip = headroom(faded(clip[first:last], start=True, end=True), track)
-        problems[:] = alone(item, clip, vad, track)
+        clip = faded(clip[first:last], start=True, end=True)
+        problems[:] = alone(item, headroom(clip, track), vad, track)
         return None if problems else clip
 
     for k, text in enumerate(item["texts"]):
@@ -290,9 +293,12 @@ def dialogue(item, tts, asr, vad, track) -> tuple[list[np.ndarray] | None, dict]
             found = [f"utterance {k}: {problem}" for problem in problems] or [f"utterance {k} misread {used} times"]
             return None, item | {"tries": tries, "problems": found}
         clips.append(clip)
+    least = min(gain(clip, track) for clip in clips)
+    clips = [headroom(clip, track) for clip in clips]
+    fit = {"gain": least, "clipped": sum(clipped(clip, track, None) for clip in clips)}
     sizes = [len(clip) for clip in clips]
     seconds = rules["lead"] + sum(sizes) / rate + rules["after"]
-    return clips, item | {"sizes": sizes, "seconds": seconds, "tries": tries, "problems": []}
+    return clips, item | {"sizes": sizes, "seconds": seconds, "tries": tries, "problems": []} | fit
 
 
 def remakes(built) -> float:

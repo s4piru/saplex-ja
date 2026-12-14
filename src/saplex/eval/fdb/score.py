@@ -136,14 +136,11 @@ def outcomes(item, segments, words, length, starts=()) -> list[dict]:
 
 
 def chunks(segments, audio) -> list[tuple[int, int]]:
-    """Where the recognizer hears an output `audio`: its `segments` of speech (samples), joined while a chunk lasts
-    scoring.chunk s at most, a longer one cut at the quietest loop.window s in the second half of each scoring.chunk
-    s, so that no transcript passes the recognizer's 128 tokens."""
+    """Where the recognizer hears an output `audio`: each of its `segments` of speech (samples) alone, never joined
+    across the silence between two, one longer than scoring.chunk s cut at the quietest loop.window s in the second
+    half of each scoring.chunk s, so that no transcript passes the recognizer's 128 tokens."""
     most, window, out = samples(CONFIG["scoring"]["chunk"]), samples(CONFIG["loop"]["window"]), []
     for start, end in segments:
-        if out and end - out[-1][0] <= most:
-            out[-1] = (out[-1][0], end)
-            continue
         while end - start > most:
             low = start + most // 2
             energy = [
@@ -186,6 +183,15 @@ def ids(items) -> list[str]:
     return out
 
 
+def whole(rows, every) -> list[str]:
+    """The systems of `rows` (by system, `outcomes`) without one row for each id of `every` (the set's, `ids`)."""
+    return [
+        f"{system}: {len(found)} rows, not one for each of the {len(every)} ids of the set"
+        for system, found in rows.items()
+        if sorted(row["id"] for row in found) != sorted(every)
+    ]
+
+
 def calibration(rows, every) -> list[str]:
     """How the rows of the calibration systems (`rows` by system, `outcomes`) differ from what the config expects
     of them: one row for each id of `every` (the set's, `ids`), and calibration's `scenario.metric`, the share of True
@@ -196,8 +202,7 @@ def calibration(rows, every) -> list[str]:
         if system not in rows:
             out.append(f"{system}: no rows")
             continue
-        if sorted(row["id"] for row in rows[system]) != sorted(every):
-            out.append(f"{system}: {len(rows[system])} rows, not one for each of the {len(every)} ids of the set")
+        out += whole({system: rows[system]}, every)
         for key, want in expected.items():
             scenario, metric = key.split(".")
             values = [row[metric] for row in rows[system] if row["scenario"] == scenario and row[metric] is not None]
@@ -206,18 +211,22 @@ def calibration(rows, every) -> list[str]:
     return out
 
 
-def table(rows) -> list[dict]:
+def table(rows, items) -> list[dict]:
     """The paired table of fdb-ja from every system's rows (`outcomes`), `rows` by system, the two calibration
-    systems among them: ValueError unless they score as expected over the rows of the reference system, the full set
-    (`calibration`), before any other number is read.
+    systems among them, over the set's `items`: ValueError unless they score as expected over the full set
+    (`calibration`, `ids`), before any other number is read, and unless the reference and every other system has one
+    row for each id of the set (`whole`).
     For each scenario, metric and system: `value` (the share of True, or the median in s), `n` (rows with a value),
     `na` (rows not applicable), `voices` (the lowest and the highest value over the voices); of a calibration system
     `calibration`, and nothing against another system; of a system under comparison, against the reference system:
     `pairs` (rows with a value in both), `diff` (the system less the reference) with its 95% interval `low` to
     `high` (the paired bootstrap of statistics.resamples over the rows), and for a share McNemar's `only_first`
     (the reference alone True), `only_second` and `p`."""
-    if problems := calibration(rows, [row["id"] for row in rows.get(CONFIG["reference"], [])]):
+    every = ids(items)
+    if problems := calibration(rows, every):
         raise ValueError(f"the calibration systems score otherwise than expected, a bug to fix first: {problems}")
+    if problems := whole({CONFIG["reference"]: []} | rows, every):
+        raise ValueError(f"a system without a row for each item of the set is not compared: {problems}")
     reference, rules = CONFIG["reference"], CONFIG["statistics"]
     out = []
     for scenario, metrics in METRICS.items():

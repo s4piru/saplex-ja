@@ -155,7 +155,7 @@ def test_the_calibration_systems_run_on_cpu_over_a_set_and_babble_says_its_clip(
     assert not adapters.load(tmp_path / "outputs" / "silent" / "smoke" / "smoke-qa-000.npz")["audio"].any()
 
 
-def test_only_a_calibration_system_is_scored_with_the_real_models_and_its_rows_and_words_are_kept(
+def test_only_a_calibration_system_is_scored_its_rows_and_words_kept_and_a_faulty_output_leaves_none(
     script, tmp_path, monkeypatch
 ):
     with pytest.raises(PermissionError, match="M7-D5"):
@@ -188,6 +188,13 @@ def test_only_a_calibration_system_is_scored_with_the_real_models_and_its_rows_a
     assert row["id"] == "smoke-qa-000" and row["right"] and row["latency"] == 0.5
     [words] = script.read_lines(tmp_path / "scores" / "babble" / "smoke-words.jsonl")
     assert words["id"] == "smoke-qa-000" and words["words"] == [["東京です", 1.6, 2.4]]
+    # Run again on an output given less than its input: it fails, and the scores of the first run are gone.
+    adapters.save(
+        out / "smoke-qa-000.npz", {"audio": said, "times": [1.5], "lengths": [rate], "fed": 2.0, "text": None}
+    )
+    with pytest.raises(ValueError, match="fed 2.0 s of 3.0 s"):
+        script.score_job.local("babble", "smoke")
+    assert not [*(tmp_path / "scores" / "babble").iterdir()]
 
 
 def test_babbles_clip_is_read_right_joined_in_one_piece_and_says_no_answer_of_the_set(script, tmp_path, monkeypatch):

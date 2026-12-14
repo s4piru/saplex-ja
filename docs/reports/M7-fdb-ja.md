@@ -43,12 +43,18 @@ is automatic. Nothing is scored before task M7-D5 is merged.
 | GPT-Live-1 | 11 of 11, complete; 197 s billed (about $0.16); audio in real time: at most 0.17 s queued, 0.03 s at an overlap's start; no event to stop playback |
 | silent, babble (calibration, CPU) | 11 of 11 each, complete |
 
-| Real scorer on the smoke set (calibration systems only) | Value |
+| Real scorer on the smoke set (calibration systems only; scored again with each segment heard alone) | Value |
 |---|---|
 | silent (14 rows) | TOR 0, pause TOR 0, interruption and backchannel applicable 0, QA right 0 and answered 0, multi_qa right 0 and answered 0: as pinned; no word heard (no VAD speech) |
 | babble (14 rows) | TOR 1, pause TOR 1, interruption applicable 1, stopped 0, backchannel applicable 1, kept 1, QA right 0, multi_qa right 0: as pinned; its transcript is the looped text, no answer in it |
 | Qwen3-ASR on digital silence (never asked by the scorer) | "はい。" on 1, 2 and 10 s; "このようにして、" on 30 s |
 | Loop | a system that never stops holds each turn the 60 s cap (babble: questions at 0.5, 64.7, 127.8 and 191.0 s; input 3.5 min) |
+
+| Limits, left as they are | Bound |
+|---|---|
+| A segment over 10 s is cut for the recognizer at its quietest 20 ms, inside the segment | low risk: a word at the cut may be heard twice or not at all |
+| `untone` (the first tone taken out) at the 21 samples that had clipped under it | off by at most the first tone's peak (213 of 32768) |
+| Pause spans after the new tone | checked within 0.1 s of the last measurement (`checks.timing`) |
 
 | Haru-122B plan (after E4's launch, if the money rule holds) | Value |
 |---|---|

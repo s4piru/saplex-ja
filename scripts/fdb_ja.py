@@ -145,6 +145,9 @@ live = mine(base.uv_pip_install("websockets==17.4"))
 ours = sources(authors)  # the authors' runtime of scripts/run_paper.py: numpy is in its Python, not in the provider's
 app = modal.App("saplex-fdb-ja", tags={"task": TASK})
 L4 = {"gpu": "L4", "cpu": 4, "memory": 16384, "retries": 0, "timeout": 3600}
+# A frame system runs in about real time and a part of the set is hours of input (the set about 5 h, the closed loop
+# included); its outputs are kept item by item, so a part that stops goes on when run again.
+FRAME = L4 | {"timeout": 12 * 3600}
 
 
 def folder(name) -> Path:
@@ -383,12 +386,9 @@ def renoise(here, track, vad) -> list[str]:
     `vad`; a pause item's spans measured again); fit a dialogue's question clips under it too and check each alone
     again (`build.alone`). An item that no longer passes is dropped, and its slot then rebuilds it. The ids done are
     in `noisy.jsonl`, with the gain each took and the samples that clip (none). Returns the ids dropped."""
-    import numpy as np
-
     from saplex.eval.fdb import adapters, build, protocol
 
     done = {row["id"] for row in read_lines(here / "noisy.jsonl")}
-    worst = int(np.abs(track.astype(np.int32)).max())
 
     def one(row):
         if "sizes" in row:
@@ -399,16 +399,15 @@ def renoise(here, track, vad) -> list[str]:
             if not problems:
                 for path, clip in zip(files, fitted, strict=True):
                     adapters.write_wav(path, clip)
-            gain = min(float(np.abs(a).max() / np.abs(b).max()) for a, b in zip(fitted, clips, strict=True))
-            clipped = sum(int(np.sum(np.abs(np.rint(clip * 32768)) + worst > 32767)) for clip in fitted)
-            return row, problems, gain, clipped
+            gain = min(protocol.gain(clip, track) for clip in clips)
+            return row, problems, gain, sum(protocol.clipped(clip, track, None) for clip in fitted)
         clean, path = here / "clean" / f"{row['id']}.wav", here / "audio" / f"{row['id']}.wav"
         if not clean.exists():
             clean.parent.mkdir(exist_ok=True)
             shutil.copyfile(path, clean)
         source = adapters.read_wav(clean)
         fitted = protocol.headroom(source, track)
-        audio, gain = protocol.mixed(fitted, track), float(np.abs(fitted).max() / max(np.abs(source).max(), 1e-9))
+        audio, gain = protocol.mixed(fitted, track), protocol.gain(source, track)
         segments = vad(audio)
         problems = build.timing(row, segments)
         if not problems:
@@ -499,6 +498,7 @@ def build_job(name: str, run: str) -> dict:
                 audio, made = build.build(item, tts, ears.hear.remote, ears.vad.remote, ears.align.remote, track)
                 clips = None if audio is None else [audio]
             made["reference"] = notes[slot["voice"]]["sha256"]  # every utterance of an item from one clip
+            fit = {key: made.pop(key) for key in ("gain", "clipped") if key in made}  # kept in noisy.jsonl alone
             with lock:
                 append(here / "built.jsonl", made)
                 if clips is not None:
@@ -506,7 +506,7 @@ def build_job(name: str, run: str) -> dict:
                     for clip, file in zip(clips, names, strict=True):
                         adapters.write_wav(here / "audio" / f"{file}.wav", clip)
                     append(here / "items.jsonl", made)  # built under the room tone and checked with it
-                    append(here / "noisy.jsonl", {"id": slot["id"], "problems": []})
+                    append(here / "noisy.jsonl", {"id": slot["id"], "problems": []} | fit)
                 store.commit()
             if clips is not None:
                 return made["id"]
@@ -549,7 +549,7 @@ def frames(system, engine, name, part, parts, ids="") -> list[str]:
     return adapters.run_items(run, items_of(name, ids)[part::parts], folder(name) / "audio", out, store.commit)
 
 
-@app.function(image=moshi, **L4, max_containers=MOST, volumes={volume.MOUNT: models, FDB: store})
+@app.function(image=moshi, **FRAME, max_containers=MOST, volumes={volume.MOUNT: models, FDB: store})
 def moshi_job(system: str, name: str, part: int = 0, parts: int = 1, ids: str = "") -> dict:
     from saplex.eval.fdb import protocol
     from saplex.serve.engines.llm_jp_moshi import LlmJpMoshiEngine
@@ -589,7 +589,7 @@ def card():
 
 
 @app.function(
-    image=haru, **L4, max_containers=MOST, volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs, FDB: store}
+    image=haru, **FRAME, max_containers=MOST, volumes={volume.MOUNT: models, volume.RUNS_MOUNT: runs, FDB: store}
 )
 def haru_job(name: str, part: int = 0, parts: int = 1, ids: str = "") -> dict:
     from haru import DuplexConfig, DuplexSession, HaruModel
@@ -774,15 +774,22 @@ def calibration_job(system: str, name: str, part: int = 0, parts: int = 1, ids: 
 def score_job(system: str, name: str) -> dict:
     """The rows of `system` over the set `name` with the real models (`score.score`: Silero-VAD at the output's least
     silence, Qwen3-ASR and Qwen3-ForcedAligner in chunks, of `Ears`) as `scores/<system>/<name>.jsonl`, and the words
-    they were scored on as `<name>-words.jsonl`. Only a calibration system is scored before task M7-D5 is merged."""
-    from saplex.eval.fdb import adapters, score
+    they were scored on as `<name>-words.jsonl`; the two of an earlier run are removed first, so that a run that
+    fails leaves none, and an output that `protocol.check` faults fails the run. Only a calibration system is scored
+    before task M7-D5 is merged."""
+    from saplex.eval.fdb import adapters, protocol, score
 
     if system not in CALIBRATION:
         raise PermissionError("no system under comparison is scored before task M7-D5 is merged (task M7-E5)")
     ears, out = Ears(), folder("scores") / system
+    for file in (f"{name}.jsonl", f"{name}-words.jsonl"):
+        (out / file).unlink(missing_ok=True)
+    store.commit()
 
     def one(item):
         output = adapters.load(folder("outputs") / system / name / f"{item['id']}.npz")
+        if problems := protocol.check(item, output):
+            raise ValueError(f"the output of {system} for {item['id']} is faulty: {problems}")
         rows, said = score.score(
             item, output, lambda audio: ears.vad.remote(audio, True), ears.hear.remote, ears.align.remote
         )
