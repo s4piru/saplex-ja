@@ -1,8 +1,8 @@
 [
  {"set": "facts-common-voice-dev-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3, "native": "/runs/M7-D5/native-dev.json"},
+ {"set": "e11-dev-voices-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e11-ojt-dev-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
  {"set": "e11-common-voice-dev-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
- {"mode": "E3", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
- {"mode": "E4", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
- {"mode": "E5", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
- {"mode": "E1", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3}
+ {"set": "e4-dev-voices", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e4-ojt-dev", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3}
 ]

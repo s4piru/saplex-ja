@@ -3,6 +3,7 @@
  {"set": "e11-ojt-sealed-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40},
  {"set": "e11-common-voice-sealed-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40},
  {"set": "facts-sealed-voices-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 120},
+ {"set": "facts-ojt-sealed-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 120},
  {"set": "facts-common-voice-sealed-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 60},
  {"set": "e4-sealed-voices", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 60},
  {"set": "e4-ojt-sealed", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 60},

@@ -220,8 +220,9 @@ D5 reads the sealed sets with `--gate 4`, once: `configs/eval/d5_mouth.json` (th
 and facts in the `-opus16` variant, the release's page path of decision 0161, E4 and E2 as they are),
 `d5_baseline.json` (M4-03 as served, `--pack M4-03/20261208T112843Z` with the nudge 4.0 and silence temperature 0.0, on
 the mouth's fact sets) and `d5_head.json` (`--head`, bias 0, no safety net: real speech's facts against native mode's
-copy `/runs/M7-D5/native-sealed.json`, E11 on the mouth's Common Voice items, and E1, E3, E4 and E5 over the records
-of `dev`, paired with C4's and 4b's end's runs). `d5_dry_*.json` are the same plans on dev at 3 items a run.
+copy `/runs/M7-D5/native-sealed.json`, and E11 and E4 on the mouth's items). `d5_head_dev.json`, run before it, has the
+head's E1, E3, E4 and E5 over the records of `dev`, paired with C4's and 4b's end's runs. `d5_dry_*.json` are the
+sealed plans on dev at 3 items a run; no other plan names a sealed set.
 `make_variants.py::split`, given the variant's folder, counts the rows of the plain run and of the variant's run of
 such a plan, each for the items the variant silenced and for its plain copies: the paired readout is `silenced` of the
 variant's run against `silenced` of the plain run, the same items.
