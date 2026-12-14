@@ -12,19 +12,19 @@ One cap since 2026-12-10 (the owner): $2,000 for the month's total in the Modal 
 together; the plan's own $800 and the monthly $840 are lifted. Plan v2's jobs carry the tag of a task `M7-*`, and its
 line is the sum of the bill over those tags (`modal billing report --tag-names task`).
 
-**December 2026: $1,696.51 of $2,000, left $303.49; plan v2 $1,022.76, outside the plan $673.75** (read 2026-12-14 11:41
+**December 2026: $1,800.00 of $2,000, left $200.00; plan v2 $1,126.23, outside the plan $673.77** (read 2026-12-14 19:14
 UTC, by tag: M7-A1 4.83, M7-A2 63.97, M7-A3 28.64, M7-A4 1.14, M7-A5 4.77, M7-A6 5.61, M7-A7 0.77, M7-A9 13.84, M7-B1
 14.28, M7-B2 49.94, M7-B4 73.36, M7-B5 13.65, M7-B6 2.37, M7-B7 0.11, M7-B8 3.40, M7-B9 0.32, M7-B10 7.00, M7-B11 5.58,
 M7-C1 260.08, M7-C2 142.86, M7-C4 61.45, M7-C5 9.35, M7-C7 14.45, M7-C8 123.19, M7-D1 17.88, M7-D2 51.33, M7-D3 34.55,
-M7-D4 5.61, M7-E3 8.39; tasks still running are billed further). The four baseline runs of M7-A2 cost $60.8; the J-CHAT
-build of M7-B1 $14.3. **fdb-ja (M7-E2 to E5), its own line: $27.21 of Modal so far (M7-E3, tag read 2026-12-14
-18:35 UTC), inside plan v2's sum; OpenAI about $0.46 of the owner's $130.**
+M7-D4 5.61, M7-D5 80.98, M7-E3 27.21, M7-E4 3.67; tasks still running are billed further). The four baseline runs of
+M7-A2 cost $60.8; the J-CHAT build of M7-B1 $14.3. **fdb-ja (M7-E2 to E5), its own line: $30.88 of Modal so far (M7-E3
+27.21, M7-E4 3.67, tags read 2026-12-14 19:14 UTC), inside plan v2's sum; OpenAI about $0.46 of the owner's $130.**
 
 A task's amount is a guide since 2026-12-10 (the owner); the limit is the month's total. Forecast of what is still to
-spend (2026-12-14, 11:41 UTC; C4, C5, C7 and D3 are done, C7's remainder rides the owner's staging, E1 needs no GPU): D5
-$25-60, fdb-ja $27-72, Haru-122B $30-100 (waits for January if the month cannot hold it): about $82-232, so the month
-ends near $1,780-1,930. Launch rule (the lead's, after the owner's word of 2026-12-14 that the month may be used up to
-$2,000): the month's total + the job's ceiling + what plan v2 still needs <= 2,000; an fdb-ja job waits whenever it
+spend (2026-12-14, 19:14 UTC; C4, C5, C7, D3 and D5 are done, D5 at $80.98 of its $100 ceiling, C7's remainder rides the
+owner's staging, E1 needs no GPU): fdb-ja's remainder and Haru-122B $30-100 (waits for January if the month cannot hold
+it) within the $200.00 left. Launch rule (the lead's, after the owner's word of 2026-12-14 that the month may be used up
+to $2,000): the month's total + the job's ceiling + what plan v2 still needs <= 2,000; an fdb-ja job waits whenever it
 would take room plan v2 needs.
 
 ## Rows by task
@@ -94,6 +94,7 @@ would take room plan v2 needs.
 | 2026-12-14 | M7-C5 | Modal: H200 for the final engine's checks, one container each (decision 0163): precompile `M7-C5/20261214T103545Z` (key `6b93bc8a6bacb048`), levels 2 and 3 head on and off, 20 sessions and Lemon's live check, four cold starts (`docs/reports/M7-C5-release.md`) | 25 | 9.35 | by label: check-live 4.75, check-release 2.10, precompile 1.62, measure-start 0.89 |
 | 2026-12-14 | M7-D2 | Modal: the labels of the full, real and real 2 head sets by the C2 4b (H200, `M7-D2/20261214T053302Z`, `…053305Z`, `…053308Z`) and their three builds `--alone 1.0 --tag c1` (L4), for M7-D3 | 3 | 2.18 | list 1.43 and 0.71; M7-D2 billed 51.33 in December |
 | 2026-12-14 | M7-D3 | Modal: H200 for the final run of the head LoRA (`M7-D3/20261214T062358Z`, $6.49), a start that stopped in its first minutes, the two evaluation plans (`…072846Z` $10.67, `…072852Z` $9.97) and a CPU read of the sets (`docs/reports/M7-D3-head.md`) | 50 | 27.75 | M7-D3 billed 34.55 in December with the pilot (6.80); decision 0162 |
+| 2026-12-14 | M7-D5 | Modal: H200 for the release gate (`docs/reports/M7-release-gate.md`): the dry runs on dev and the weight check before the gate, native mode on sealed Common Voice (`M7-D5/20261214T134223Z`), the mouth's, M4-03's and the head's sealed plans (`…134252Z`, `…134328Z`, `…153905Z`), the head on dev (`…134430Z`) and level 2 with the head loaded and off (`scripts/check_live.py`) | 25 | 80.98 | by label: dry runs and checks 12.23 billed before the gate; list: mouth 24.05, head 22.23, head on dev 11.99, M4-03 9.16, level 2 1.10, native mode 0.13; ceiling 100 (the lead); decisions 0169, 0171, 0172 |
 | 2026-12-14 | M7-E3 | Modal (fdb-ja): fetch of four repositories (CPU), Gemma texts (A100-80GB), the smoke set and the 750 items (two L4 for Irodori-TTS, one L4 for the ears, CPU), smoke runs of LLM-jp-Moshi-v1, J-Moshi-ext, Haru-4B (L4), ours twice (H200), GPT-Live-1 (CPU); the review's refill of 30 items and the pause count (L4) | 20 | 6.58 | fdb-ja, outside plan v2 decisions (decision 0154); read 10:16 UTC, the last hours may be billed further; OpenAI: 151 s of GPT-Live, about $0.13 |
 | 2026-12-14 | M7-E3 | Modal (fdb-ja), Step B: four Gemma runs of dialogues (A100-80GB), the pause rebuild, the room tone re-check and the 50 + 1 dialogues (two L4 for Irodori-TTS, one L4 for the ears, CPU), the babble clip (L4), smoke runs of the six systems on the new smoke set (L4, H200 for ours) and of silent and babble (CPU) | 15 | 17.87 | fdb-ja, outside plan v2 decisions (decision 0154); M7-E3's tag $24.45 in all; month $1,758.22 at 15:40 UTC; OpenAI: 197 s of GPT-Live, about $0.16 (about $0.29 in all) |
 | 2026-12-14 | M7-E3 | Modal (fdb-ja), the review of #359: the band-limited tone under both sets (L4 for the VAD, Irodori for 14 rebuilt items), the babble clip again (L4), the smoke runs again under the new tone (L4, H200 for ours, CPU), the real scorer on the smoke set for silent and babble, twice (L4) | 5 | 2.76 | fdb-ja; M7-E3's tag $27.21 in all; month $1,793.06 at 18:35 UTC; OpenAI: GPT-Live on the smoke set again, 197 s, about $0.16 (about $0.46 in all) |
