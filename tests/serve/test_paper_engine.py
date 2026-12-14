@@ -658,13 +658,13 @@ def test_tune_changes_the_floor_the_mask_and_the_decoding_of_the_loaded_profile(
     ours.open()
     (theirs,) = made
     theirs.thinker.content = types.SimpleNamespace(on=True)
-    ours.tune(floor=False, mask=False, se_bias=2.0, nudge=0.0, after=6)
-    assert (theirs.thinker.ear.bias, theirs.thinker.ear.AFTER) == (0.0, 6)
+    ours.tune(floor=False, mask=False, se_bias=2.0, nudge=4.0, after=6)
+    assert (theirs.thinker.ear.bias, theirs.thinker.ear.AFTER) == (4.0, 6)
     wanted = {"thinker.decode": {"se_bias": 2.0, "speech_temperature": 0.2}, "frontend.floor_bands": []}
     assert theirs.prof.was is loaded and theirs.prof.thinker == wanted and theirs.thinker.p == wanted
     assert theirs.thinker.content.on is False
     ours.tune()  # what was loaded
-    assert (theirs.thinker.ear.bias, theirs.thinker.ear.AFTER) == (4.0, 8)  # the nudge that is served
+    assert (theirs.thinker.ear.bias, theirs.thinker.ear.AFTER) == (0.0, 8)  # served without the nudge (decision 0160)
     assert theirs.prof.thinker == {"thinker.decode": loaded.thinker.decode} and theirs.thinker.content.on is True
     assert loaded.thinker.decode == {"se_bias": 0.0, "speech_temperature": 0.2}
 
@@ -972,7 +972,7 @@ def test_our_state_machine_samples_what_the_authors_does_under_the_mask_and_the_
     runs = []
     for ours in (False, True):
         content, ear = paper_ja.Mask(whole, SS, PAUSE, ROWS, "cpu"), paper_ja.Ear()
-        content.on = mask
+        content.on, ear.bias = mask, 4.0  # the nudge on: it is off as served (decision 0160)
         ear.reset()
         theirs = paper_ja.nudged(paper_ja.masked(engine.apply_state_machine, content), ear)
         apply = paper_step.machine(content, ear, ids, "cpu") if ours else theirs
@@ -1432,13 +1432,14 @@ def test_the_streaming_ear_runs_on_our_step_alone_and_swaps_with_the_trained_par
     stub = types.SimpleNamespace(from_pretrained=lambda repo, revision: extractor())
     monkeypatch.setattr(transformers, "WhisperFeatureExtractor", stub)
     ours, other = make(ckpt=make.students[0]), str(make.students[1])
+    ours.tune(nudge=4.0)  # with the nudge the tiny thinker takes the floor: each set of parts says something of its own
     first = held(ours)
     for parts in ((), ("machine",), ("tick", "machine"), ("step", "machine")):
         with pytest.raises(ValueError, match="the streaming ear needs our tick and our step"):
             ours.tune(ours=parts)
-    ours.tune(ours=("tick", "step"))  # the authors' state machine under our step
+    ours.tune(ours=("tick", "step"), nudge=4.0)  # the authors' state machine under our step
     assert held(ours) == first
-    ours.tune()
+    ours.tune(nudge=4.0)
     weights = ours.hearing.encoder.state_dict()
     was, at = (
         {key: part.clone() for key, part in weights.items()},

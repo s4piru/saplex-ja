@@ -1,10 +1,11 @@
 """Tests of `scripts/check_live.py` that need no provider, no GPU and no browser: the client of level 2, the rows
-of the result and the gateway of level 3."""
+of the result, the gateway of level 3 and those of `scripts/check_release.py`."""
 
 import importlib
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import types
 from pathlib import Path
@@ -186,3 +187,19 @@ def test_main_starts_one_job_and_prints_its_result_and_the_list_price(script, mo
     assert spawned[0][:5] == (["M1-10/a", "M1-10/b"], [["dev", 5, True]], {}, 3, 2) and spawned[0][6:] == ("", False)
     assert json.loads(out.rsplit("\n", 2)[0]) == {"E11": [], "seconds": 3600.0}
     assert out.endswith("$6.39\n")  # an hour of the worker's host at the list price
+
+
+def test_a_gateway_of_the_release_checks_asks_turnstile_with_its_test_key(script, tmp_path, monkeypatch):
+    built, served = [], []
+    monkeypatch.setattr(script.gateway, "build", lambda *given: built.append(given) or "the gateway")
+    monkeypatch.setattr(script, "serve", lambda asgi, port: served.append((asgi, port)))
+    monkeypatch.setattr(script.gateway, "turnstile", gateway.turnstile)  # put back behind the test
+    monkeypatch.setenv("SAPLEX_HEAD", "/runs/M7-D3/a/pack.pt")
+    script.gate(8002, "", True, str(tmp_path / "ledger.db"))
+    ((environ, db, worker, _, cold),) = built
+    assert environ["SAPLEX_TURNSTILE_SECRET"] == "1x0000000000000000000000000000000AA"  # Cloudflare's, for tests
+    assert script.gateway.turnstile is gateway.turnstile  # asked for real
+    assert environ["SAPLEX_VISITOR_SESSIONS"] == "" and environ["SAPLEX_HEAD"] == "/runs/M7-D3/a/pack.pt"
+    assert environ["SAPLEX_OPEN"] == "1" and environ["SAPLEX_RECORD"] == "0" and not gateway.recording(environ)
+    assert sqlite3.connect(tmp_path / "ledger.db").execute("SELECT count(*) FROM slot").fetchone() == (1,)
+    assert served == [("the gateway", 8002)] and worker == "http://127.0.0.1:8000" and cold == script.cloud_app.COLD_S

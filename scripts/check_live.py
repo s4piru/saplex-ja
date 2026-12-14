@@ -27,8 +27,11 @@ Every conversation is scored as E11 from its recording, which has what the engin
 recording (`scripts/fetch_recording.py`), the seconds until `ready`, and the lines that the worker logged. Each
 conversation's row is printed as it ends, so that the log of the app keeps it. The WAV of the fake microphone
 stays in the container.
+
+The checks of the release run in `scripts/check_release.py`, on the worker and the gateways of this script.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -44,8 +47,9 @@ from pathlib import Path
 
 os.environ["SAPLEX_ENGINE"] = "paper_ja"  # before the app of the demo is imported: its worker is that of this engine
 # And the limits of a session as M6-08 had them, so that its numbers compare: the release ends a session at 60 s and
-# after 20 s without speech (decision 0120), and a conversation of five questions here has 176 s.
-os.environ |= {"SAPLEX_SESSION_S": "180", "SAPLEX_SILENCE_S": "45"}
+# after 20 s without speech (decision 0120), and a conversation of five questions here has 176 s. RELEASE, which
+# `scripts/check_release.py` sets before it imports this script, keeps the release's: Lemon's client asks for them.
+os.environ |= {} if os.environ.get("SAPLEX_CHECK_RELEASE") else {"SAPLEX_SESSION_S": "180", "SAPLEX_SILENCE_S": "45"}
 
 import modal
 import numpy as np
@@ -61,6 +65,7 @@ TASK = os.environ.get("SAPLEX_TASK", "M6-08")
 TURNS = 5  # questions of a conversation
 SESSION_S = 176.0  # of a conversation, inside the 180 s that this check sets as the cap
 FRONT, SITE = 8001, 8080  # on the loopback interface: the gateway, where `web/site/app.js` looks for it, and the page
+TURNSTILE_TEST = "1x0000000000000000000000000000000AA"  # the secret key of tests that passes every token (public)
 ORIGIN = f"http://127.0.0.1:{SITE}"
 CHECK_S, START_S, GAP_S = 1.5, 10.0, 6.0  # the fake microphone: speech for the check, the wait for a session, the gaps
 CHROMIUM = (
@@ -76,15 +81,24 @@ PLAIN = """const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaD
 navigator.mediaDevices.getUserMedia = (how) => ask({ audio: { ...how.audio, noiseSuppression: false } });"""
 
 checkout = Path(__file__).resolve().parents[1]
-image = (
-    cloud_app.worker_built.uv_pip_install(*cloud_app.SERVER, "playwright==1.65.3")
-    .run_commands("playwright install --with-deps chromium")
-    .add_local_dir(checkout / "configs" / "serve", str(Path(cloud_app.PROFILE).parent))
-    .add_local_file(checkout / "configs" / "persona_ja.txt", "/configs/persona_ja.txt")  # of the head, as served
-    .add_local_dir(checkout / "locks", cloud_app.LOCKS)
-    .add_local_dir(checkout / "web" / "site", "/site")
-    .add_local_python_source("saplex", "smoke_deploy", "replay")
+# The layers that are built, below the files of the checkout (`mounted`); `scripts/check_release.py` adds its own.
+layers = cloud_app.worker_built.uv_pip_install(*cloud_app.SERVER, "playwright==1.65.3").run_commands(
+    "playwright install --with-deps chromium"
 )
+
+
+def mounted(base):
+    """`base` with the files of the checkout that the worker and the checks read."""
+    return (
+        base.add_local_dir(checkout / "configs" / "serve", str(Path(cloud_app.PROFILE).parent))
+        .add_local_file(checkout / "configs" / "persona_ja.txt", "/configs/persona_ja.txt")  # of the head, as served
+        .add_local_dir(checkout / "locks", cloud_app.LOCKS)
+        .add_local_dir(checkout / "web" / "site", "/site")
+        .add_local_python_source("saplex", "smoke_deploy", "replay")
+    )
+
+
+image = mounted(layers)
 app = modal.App("saplex-check-live", tags={"task": TASK})
 volumes = {mount: modal.Volume.from_name(name).with_mount_options(read_only=True) for mount, name in cloud_app.VOLUMES}
 volumes |= {"/voices": modal.Volume.from_name(commonvoice.NAME).with_mount_options(read_only=True)}
@@ -176,20 +190,31 @@ def serve(asgi, port: int) -> None:
         time.sleep(0.1)
 
 
-def front(site="/site") -> None:
-    """The gateway and the page, the files in `site`, on the loopback interface. Admission is open for the page
-    alone, on a ledger in memory with room for every session of the check; the worker stays that of a closed
-    deployment."""
+def gate(port: int, sessions: str, bot: bool, db: str = ":memory:") -> None:
+    """A gateway on the loopback interface at `port`, open to the origin of the page alone, on a ledger in the file
+    `db` with `sessions` of a visitor a day (empty: the release's 2) and caps that every session of the check fits
+    in. With `bot` the bot check is Turnstile's with TURNSTILE_TEST, else it says yes to every token. The worker
+    stays that of a closed deployment, and the gateway knows its head pack, as in a deployment."""
     made_up = dict.fromkeys(gateway.SECRETS, "made-up-for-the-check")
-    limits = {"SAPLEX_DAY_CENTS": "1000000", "SAPLEX_MONTH_CENTS": "1000000", "SAPLEX_VISITOR_SESSIONS": "1000"}
+    limits = {"SAPLEX_DAY_CENTS": "1000000", "SAPLEX_MONTH_CENTS": "1000000", "SAPLEX_VISITOR_SESSIONS": sessions}
     # A browser sends no header of a proxy: the host, which every request has, stands for the visitor's address.
     environ = {**gateway.SETTINGS, **made_up, **limits, "SAPLEX_OPEN": "1", "SAPLEX_ORIGINS": ORIGIN}
-    environ |= {"SAPLEX_CLIENT_HEADER": "host", "SAPLEX_RECORD": "0"}
-    gateway.turnstile = lambda secret: lambda token: True  # the page has no widget (its SITE_KEY is empty)
-    db = sqlite3.connect(":memory:", check_same_thread=False)
-    ledger.create(db)
+    environ |= {"SAPLEX_CLIENT_HEADER": "host", "SAPLEX_RECORD": "0", "SAPLEX_HEAD": os.environ.get("SAPLEX_HEAD", "")}
+    if bot:
+        environ["SAPLEX_TURNSTILE_SECRET"] = TURNSTILE_TEST
+    else:
+        gateway.turnstile = lambda secret: lambda token: True
+    store = sqlite3.connect(db, check_same_thread=False)
+    ledger.create(store)
     worker = f"http://127.0.0.1:{cloud_app.PORT}"
-    serve(gateway.build(environ, db, worker, Fraction(1, 500), cloud_app.COLD_S), FRONT)  # a made-up price
+    serve(gateway.build(environ, store, worker, Fraction(1, 500), cloud_app.COLD_S), port)  # a made-up price
+
+
+def front(site="/site") -> None:
+    """The gateway and the page, the files in `site`, on the loopback interface. Admission is open for the page
+    alone, on a ledger in memory with room for every session of the check; the page has no widget of the bot check
+    (its SITE_KEY is empty)."""
+    gate(FRONT, "1000", False)
     command = [sys.executable, "-m", "http.server", str(SITE), "--bind", "127.0.0.1", "--directory", str(site)]
     subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -264,16 +289,41 @@ def level3(sets: dict, ids: dict, pages: int, plain: int, work: Path, offer: boo
     return rows
 
 
-@app.function(
-    image=image,
-    gpu=cloud_app.GPU,
-    cpu=cloud_app.CORES,
-    memory=1024 * cloud_app.GIB,
-    volumes=volumes,
-    max_containers=1,
-    retries=0,
-    timeout=2700,  # the ceiling of a run: 45 minutes of the host of the worker
-)
+@contextlib.contextmanager
+def worker(work: Path):
+    """The worker started as a deployment starts it, its log in the file `work/worker`, for the block; ended
+    behind it. The end of the log of a worker that does not start is printed."""
+    with (work / "worker").open("w") as log:
+        try:
+            child = cloud_app._paper(log)
+        except RuntimeError:
+            print((work / "worker").read_text()[-4000:])  # why the worker ended
+            raise
+        try:
+            yield
+        finally:
+            child.terminate()
+            child.wait()
+
+
+def logged(work: Path) -> list:
+    """The lines of the worker's log in `work` that the result keeps."""
+    kept = ("cold start:", "steps:", "turns:", "conversation:", "the head", "the engine")
+    return [line for line in (work / "worker").read_text().splitlines() if line.startswith(kept)]
+
+
+host = {
+    "gpu": cloud_app.GPU,
+    "cpu": cloud_app.CORES,
+    "memory": 1024 * cloud_app.GIB,
+    "volumes": volumes,
+    "max_containers": 1,
+    "retries": 0,
+    "timeout": 2700,  # the ceiling of a run: 45 minutes of the host of the worker
+}
+
+
+@app.function(image=image, **host)
 def check_job(
     folders: list, ways: list, other: dict, pages: int, plain: int, deadline: float, head: str = "", off: bool = False
 ) -> dict:
@@ -289,33 +339,21 @@ def check_job(
         name: [list(np.load(work / "questions" / f"{name}-{k}.npz").values()) for k in range(len(found))]
         for name, found in ids.items()
     }
-    with (work / "worker").open("w") as log:
-        try:
-            child = cloud_app._paper(log)
-        except RuntimeError:
-            print((work / "worker").read_text()[-4000:])  # why the worker ended
-            raise
+    with worker(work):
         listening = time.time() - began
-        try:
-            if head:
-                built(work / "worker")
-            on = bool(head) and not off
-            rows = level2(sets, ids, ways, on)
-            rows += level3(sets, ids, pages, plain, work, bool(head), on) if pages + plain else []
-        finally:
-            child.terminate()
-            child.wait()
+        if head:
+            built(work / "worker")
+        on = bool(head) and not off
+        rows = level2(sets, ids, ways, on)
+        rows += level3(sets, ids, pages, plain, work, bool(head), on) if pages + plain else []
     cloud_app.recorded.commit()
-    lines = (work / "worker").read_text().splitlines()
-    kept = ("cold start:", "steps:", "turns:", "conversation:", "the head", "the engine")
-    lines = [line for line in lines if line.startswith(kept)]
     by_way = {}
     for one in rows:
         by_way.setdefault(json.dumps(one["way"]), []).append(one)
     scores = [{"way": json.loads(way)} | chain.e11(found) for way, found in by_way.items()]
     for one in rows:
         del one["loud"]  # by frame: in the recording
-    found = {"E11": scores, "conversations": rows, "worker": lines}
+    found = {"E11": scores, "conversations": rows, "worker": logged(work)}
     return found | {"listening_s": listening, "seconds": time.time() - began}
 
 
