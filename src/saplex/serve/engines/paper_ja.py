@@ -122,7 +122,8 @@ class Ear:
     said in the frame that is stepped (`nudged`), whatever the bias."""
 
     HEARD, AFTER, UNTIL = 6, 8, 25  # frames: about 0.5 s of speech, then 0.64 s to 2 s of quiet
-    bias = 4.0  # what the logit of SE gains then (docs/decisions/0072-a-nudge-to-take-the-floor.md); 0 is off
+    # What the logit of SE gains then; 0 is off, as served since decision 0160 (4.0 was decision 0072's nudge).
+    bias = 0.0
     loud = due = False
 
     def reset(self):

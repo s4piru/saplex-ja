@@ -82,6 +82,10 @@ The harness (`saplex.eval`, since M3-04; E1, E3 and E7 paths A and B):
   interface. Both are scored from the debug recording of the worker, which has what the engine heard. With
   `--head <file>` the worker has that head pack and every conversation chooses the head; the conversations begin
   once the worker says that it has built its head behind its start (at most 120 s), or the check fails.
+  `--load <n>` and `--lemon` run the checks of the release in a run of their own, with its limits of a session and
+  without the debug recording (decision 0163): n sessions through a gateway on the loopback interface as the load
+  test of a deployment holds them (`smoke_deploy.visit`), and Lemon's `tools/live-check.mjs` (a checkout named by
+  SAPLEX_LEMON) through gateways of their own; their bot check is Turnstile with its public test key when reached.
 
 Stored sets (`saplex.eval.sets`, since M7-A1): a set is written once and read by every run, so that two runs
 have the same items. It is a folder with `index.json` and `clips/`, on the runs volume below `M7-A1/sets/<name>/`
@@ -111,7 +115,7 @@ back in one container, on the engine that is served (`profile_ja_live.yaml`), wh
 - A run is `{"set": <name or folder>, "how": {...}, "count": n}` for a stored set, or
   `{"mode": "E1" | "E2" | "E3" | "E4" | "E5" | "E11", "how": {...}, "count": n, "data": [folders]}` for the items
   that the records of `dev` give (above; `data` defaults to `--data`). `how` is what `PaperJaEngine.tune` takes:
-  `{"nudge": 0}` switches the nudge off, for every kind. A run over records has `"floor": false` unless its
+  `{"nudge": 4.0}` switches the nudge on, for every kind (off as served, decision 0160). A run over records has `"floor": false` unless its
   `how` says otherwise, because the records have their own room tone (the profile of the evaluations has none).
 - `e11` and `facts`: the closed loop of E11. `e4`: the question in digital silence (1 s before, 8 s behind), as
   it is and then with the barge-in from the frame on at which the answer has been audible for 13 frames, by the

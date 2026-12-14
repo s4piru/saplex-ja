@@ -1,40 +1,40 @@
 name: ja
 description: >-
-  The thinker after stage 4b (M4-03) and talker v1 (M4-05) for the engine `paper_ja`, full-duplex: the thinker takes
-  the floor by itself. The files are those of `scripts/run_paper.py::pack` on the volume of the runs.
-  Thinker: the decoding of the authors' default profile, under the content mask. Talker: text lead 3 frames, the
-  prefix of its training as the voice prompt, the canonicalizer of M4-05, moshi's sampler at temperature 0.8 and
-  top-k 250.
+  The thinker of stage C (the C2 pack, decision 0151) and talker v1 (M4-05) for the engine `paper_ja`, full-duplex:
+  the thinker takes the floor by itself. The files are those of the pack on the volume of the runs.
+  Thinker: the decoding of the authors' default profile, under the content mask, but sampled at temperature 1.0
+  while the agent is silent (C4's decoding, decision 0160). Talker: text lead 3 frames, the prefix of its training
+  as the voice prompt, the canonicalizer of M4-05, moshi's sampler at temperature 0.8 and top-k 250.
   The profile that the worker serves: `profile_ja.yaml` with the room tone of stage 4 (-78 to -63 dBFS) under the
   user's channel, because a microphone behind a noise suppression is digitally silent between two utterances
   (decision 0071).
 thinker:
-  ckpt: /runs/M4-03/20261208T112843Z/checkpoints/thinker/model.pt
-  ckpt_md5: 12f46da6b9ffc70a9839d5e67a58e92e
-  persona: /runs/M4-03/20261208T112843Z/checkpoints/thinker/persona_ja.txt
+  ckpt: /runs/M7-C2/20261214T000634Z/checkpoints/thinker/model.pt
+  ckpt_md5: 810ee452d4c42dbe4696e8d989c80c97
+  persona: /runs/M7-C2/20261214T000634Z/checkpoints/thinker/persona_ja.txt
   persona_md5: 98356daa0cf3843ad656ae818e2988cc
   lora_alloc_rank: null
   max_cache_len: 4096
   prefill_micro_batch: 1
   decode:
     temperature: 0.0
-    silence_temperature: 0.0
+    silence_temperature: 1.0
     speech_temperature: 0.2
     rep_control: {no_repeat_ngram: 3, rep_penalty: 1.2, rep_window: 24}
     ss_bias: 0.0
     se_bias: 0.0
 talker:
-  ckpt: /runs/M4-03/20261208T112843Z/checkpoints/talker/model.safetensors
+  ckpt: /runs/M7-C2/20261214T000634Z/checkpoints/talker/model.safetensors
   ckpt_md5: 9d2227d8d02f368c13ff7f715835d513
-  config: /runs/M4-03/20261208T112843Z/data/talker_ja.yaml
+  config: /runs/M7-C2/20261214T000634Z/data/talker_ja.yaml
   config_md5: cde6b590edaa3f24a51f34fa8ef9fe54
-  vp_codes: /runs/M4-03/20261208T112843Z/data/vp_codes_ja.npy
+  vp_codes: /runs/M7-C2/20261214T000634Z/data/vp_codes_ja.npy
   vp_codes_md5: f9e3d475d8250205599a375be0c68f62
-  vp_text: /runs/M4-03/20261208T112843Z/data/vp_text_ja.npy
+  vp_text: /runs/M7-C2/20261214T000634Z/data/vp_text_ja.npy
   vp_text_md5: 44a2a76b89181a5e7b7b37ece7d23390
   layout: train
-  canon_table: /runs/M4-03/20261208T112843Z/data/talker_canon_ja.json
-  canon_md5: ed8dc0fc554289704f37e09cd3ae8937
+  canon_table: /runs/M7-C2/20261214T000634Z/data/talker_canon_ja.json
+  canon_md5: dc202a530a14e5e52cffb21677161cf6
   canon_mode: c1
   sampler: {noise: legacy, temp: 0.8, top_k: 250, top_p: 0.0}
   session: persistent

@@ -1,10 +1,13 @@
 """Tests of `scripts/check_live.py` that need no provider, no GPU and no browser: the client of level 2, the rows
-of the result and the gateway of level 3."""
+of the result, the gateway of level 3 and the checks of the release."""
 
+import contextlib
 import importlib
 import json
 import os
 import shutil
+import sqlite3
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -186,3 +189,155 @@ def test_main_starts_one_job_and_prints_its_result_and_the_list_price(script, mo
     assert spawned[0][:5] == (["M1-10/a", "M1-10/b"], [["dev", 5, True]], {}, 3, 2) and spawned[0][6:] == ("", False)
     assert json.loads(out.rsplit("\n", 2)[0]) == {"E11": [], "seconds": 3600.0}
     assert out.endswith("$6.39\n")  # an hour of the worker's host at the list price
+
+
+DUMMY = "XXXX.DUMMY.TOKEN.XXXX"
+
+
+def test_the_checks_of_the_release_have_its_limits_of_a_session(script, monkeypatch):
+    saved = {name: sys.modules.pop(name) for name in ("check_live", "saplex.serve.cloud_app")}
+    cloud = vars(serve).pop("cloud_app")
+    try:
+        monkeypatch.setenv("SAPLEX_ENGINE", "fake")
+        monkeypatch.setenv("SAPLEX_CHECK_RELEASE", "1")  # what the image of `release_job` sets
+        monkeypatch.delenv("SAPLEX_SESSION_S")
+        monkeypatch.delenv("SAPLEX_SILENCE_S")
+        assert importlib.import_module("check_live").RELEASE == "SAPLEX_CHECK_RELEASE"
+        assert "SAPLEX_SESSION_S" not in os.environ and "SAPLEX_SILENCE_S" not in os.environ  # 60 s and 20 s
+    finally:
+        sys.modules.update(saved)
+        serve.cloud_app = cloud
+
+
+def test_a_gateway_of_the_release_checks_asks_turnstile_with_its_test_key(script, tmp_path, monkeypatch):
+    built, served = [], []
+    monkeypatch.setattr(script.gateway, "build", lambda *given: built.append(given) or "the gateway")
+    monkeypatch.setattr(script, "serve", lambda asgi, port: served.append((asgi, port)))
+    monkeypatch.setattr(script.gateway, "turnstile", gateway.turnstile)  # put back behind the test
+    monkeypatch.setenv("SAPLEX_HEAD", "/runs/M7-D3/a/pack.pt")
+    script.gate(8002, "", True, str(tmp_path / "ledger.db"))
+    ((environ, db, worker, _, cold),) = built
+    assert environ["SAPLEX_TURNSTILE_SECRET"] == "1x0000000000000000000000000000000AA"  # Cloudflare's, for tests
+    assert script.gateway.turnstile is gateway.turnstile  # asked for real
+    assert environ["SAPLEX_VISITOR_SESSIONS"] == "" and environ["SAPLEX_HEAD"] == "/runs/M7-D3/a/pack.pt"
+    assert environ["SAPLEX_OPEN"] == "1" and environ["SAPLEX_RECORD"] == "0" and not gateway.recording(environ)
+    assert sqlite3.connect(tmp_path / "ledger.db").execute("SELECT count(*) FROM slot").fetchone() == (1,)
+    assert served == [("the gateway", 8002)] and worker == "http://127.0.0.1:8000" and cold == script.cloud_app.COLD_S
+
+
+def test_the_load_counts_the_sessions_that_passed_and_keeps_why_the_others_failed(
+    script, tmp_path, capsys, monkeypatch
+):
+    calls = []
+
+    def visit(url, origin, bot, seconds, dropouts=None, db=None):
+        calls.append((url, origin, bot, seconds, dropouts, db))
+        print(f"ok    the relay is ready ({len(calls)})")
+        if len(calls) == 3:
+            raise SystemExit("FAIL  POST /api/session is answered with 403 {'reason': 'quota'}")
+        if len(calls) == 2:
+            print("FAIL  the relay closed the session with the reason stale")
+        return [True, len(calls) != 2]
+
+    monkeypatch.setitem(sys.modules, "smoke_deploy", types.SimpleNamespace(visit=visit, DUMMY=DUMMY))
+    found = script.load(4, str(tmp_path / "ledger.db"))
+    assert found == {
+        "passed": 2,
+        "of": 4,
+        "failed": [
+            {"session": 2, "lines": ["FAIL  the relay closed the session with the reason stale"]},
+            {"session": 3, "lines": ["FAIL  POST /api/session is answered with 403 {'reason': 'quota'}"]},
+        ],
+    }
+    assert calls[0][:5] == ("http://127.0.0.1:8001", "http://127.0.0.1:8080", DUMMY, 50.0, 0.02)
+    assert all(call[5] is calls[0][5] for call in calls)  # the ledger of the gateway, read by one connection
+    out = capsys.readouterr().out
+    assert out.startswith("session 1 of 4\nok    the relay is ready (1)\nsession 2 of 4\n") and "session 4 of 4" in out
+
+
+def test_lemons_live_check_runs_on_a_gateway_of_its_own_at_the_revision_of_the_profile(script, monkeypatch, capsys):
+    gates, ran = [], []
+    monkeypatch.setattr(script, "gate", lambda port, sessions, bot: gates.append((port, sessions, bot)))
+    monkeypatch.setattr(script.cloud_app, "PROFILE", str(ROOT / "configs" / "serve" / "profile_ja_live.yaml"))
+
+    def run(command, **how):
+        ran.append((command, how))
+        return types.SimpleNamespace(stdout='{"ok": true, "mode": "smart"}\n', stderr="")
+
+    monkeypatch.setattr(script.subprocess, "run", run)
+    found = script.lemon("smart", 8002, True)
+    assert gates == [(8002, "", True)] and found["ok"] is True and found["mode"] == "smart" and found["seconds"] >= 0
+    gateway_, origin = ["--gateway", "http://127.0.0.1:8002"], ["--origin", "http://127.0.0.1:8080"]
+    revision = ["--expect-revision", "M7-C2/20261214T000634Z"]  # the C2 pack (decision 0151)
+    assert ran[0][0] == ["node", "tools/live-check.mjs", *gateway_, *origin, "--mode", "smart", *revision]
+    assert ran[0][1] == {"cwd": "/lemon", "capture_output": True, "text": True, "timeout": 300}
+    assert json.loads(capsys.readouterr().out)["lemon"] == found
+    monkeypatch.setattr(script.subprocess, "run", lambda command, **how: types.SimpleNamespace(stdout="", stderr="!"))
+    assert script.lemon("direct", 8003, False) | {"seconds": 0} == {"ok": False, "said": "!", "seconds": 0}
+
+    def late(command, **how):
+        raise subprocess.TimeoutExpired(command, how["timeout"])
+
+    monkeypatch.setattr(script.subprocess, "run", late)
+    assert script.lemon("direct", 8004, False)["said"] == "no summary within 300 s"
+
+
+def test_the_release_checks_run_lemon_while_the_head_builds_then_in_both_modes_then_the_load(script, monkeypatch):
+    steps = []
+
+    @contextlib.contextmanager
+    def worker(work):
+        (work / "worker").write_text("cold start: the engine is open at 90.0 s\nanother line\n")
+        steps.append("started")
+        yield
+        steps.append("ended")
+
+    monkeypatch.setenv("SAPLEX_HEAD", "")  # put back behind the test
+    monkeypatch.setattr(script, "worker", worker)
+    monkeypatch.setattr(script, "built", lambda log: steps.append("built"))
+    monkeypatch.setattr(script, "lemon", lambda mode, port, bot: steps.append((mode, port, bot)) or {"ok": True})
+    monkeypatch.setattr(script, "gate", lambda port, sessions, bot, db: steps.append(("gate", port, sessions, bot)))
+    monkeypatch.setattr(script, "load", lambda count, db: steps.append(("load", count)) or {"passed": count})
+    monkeypatch.setitem(sys.modules, "smoke_deploy", types.SimpleNamespace(DUMMY=DUMMY))
+    test_key = script.TURNSTILE_TEST
+    monkeypatch.setattr(script.gateway, "turnstile", lambda secret: lambda token: (secret, token) == (test_key, DUMMY))
+    found = script.release_job.local(20, True, "/runs/M7-D3/a/pack.pt")
+    assert steps == [
+        "started",
+        ("smart", 8002, True),  # at once, while the worker builds its head
+        "built",
+        ("direct", 8003, True),
+        ("smart", 8004, True),
+        ("gate", 8001, "25", True),
+        ("load", 20),
+        "ended",
+    ]
+    assert found["lemon"] == [{"ok": True, "while": "building"}, {"ok": True}, {"ok": True}]
+    assert found["bot_check"] == "Turnstile, test key" and found["load"] == {"passed": 20}
+    assert found["worker"] == ["cold start: the engine is open at 90.0 s"] and os.environ["SAPLEX_HEAD"]
+    assert "SAPLEX_RECORD" not in os.environ or os.environ["SAPLEX_RECORD"] != "1"  # nothing is recorded
+    steps.clear()
+    monkeypatch.setattr(script.gateway, "turnstile", lambda secret: lambda token: False)  # Turnstile not reached
+    found = script.release_job.local(0, True)
+    assert steps == ["started", ("direct", 8002, False), "ended"] and "load" not in found
+    assert found["bot_check"] == "yes to every token: Turnstile not reached"
+
+
+def test_main_runs_the_checks_of_the_release_apart_from_the_levels(script, monkeypatch):
+    spawned = []
+
+    class Job:
+        def spawn(self, *given):
+            spawned.append(given)
+            return types.SimpleNamespace(get=lambda: {"lemon": [], "seconds": 1800.0})
+
+    monkeypatch.setattr(script, "release_job", Job())
+    monkeypatch.setattr(script, "LEMON", "/a/checkout/of/lemon")
+    script.main.info.raw_f(load=20, lemon=True, head="/runs/M7-D3/a/pack.pt")
+    assert spawned == [(20, True, "/runs/M7-D3/a/pack.pt")]
+    with pytest.raises(SystemExit, match="M6-08"):
+        script.main.info.raw_f(data="M1-10/a", ways='[["dev", 4, true]]', load=20)
+    monkeypatch.setattr(script, "LEMON", "")
+    with pytest.raises(SystemExit, match="SAPLEX_LEMON"):
+        script.main.info.raw_f(lemon=True)
+    assert len(spawned) == 1

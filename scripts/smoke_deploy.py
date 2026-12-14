@@ -300,11 +300,13 @@ def visit(
     hold: float = 0.0,
     ends: str = "end",
     dropouts: float | None = None,
+    db=None,
 ) -> list:
     """Be one visitor, and return what each check found. With `hold` the microphone sends in bursts of that many
     seconds (`converse`), and `ends` is the reason that the session must then end with. With `dropouts`, at most
-    that share of the agent's audio may be lost at the loudspeaker (`lost`)."""
-    db = store.connect(os.environ["SAPLEX_LEDGER_DSN"])
+    that share of the agent's audio may be lost at the loudspeaker (`lost`). `db` is the store of the ledger, if
+    not that of SAPLEX_LEDGER_DSN (`scripts/check_live.py`: its gateway on the loopback interface)."""
+    db = store.connect(os.environ["SAPLEX_LEDGER_DSN"]) if db is None else db
     # The entry of X-Forwarded-For is made up: a proxy that lets the entry of a visitor win gives every network of
     # this script one visitor hash, and the ledger shows it. Without a proxy, `address` is the visitor.
     headers = {"Origin": origin, "Content-Type": "application/json", "X-Forwarded-For": address}

@@ -271,8 +271,14 @@ def test_for_the_snapshot_a_piece_of_the_head_that_fails_is_logged_and_the_engin
 def test_the_profiles_of_the_repository_name_a_run_of_the_pack(name):
     text = (ROOT / "configs" / "serve" / name).read_text(encoding="utf-8")
     found = re.search(paper_worker.PACK, text)
-    assert re.fullmatch(r"M\d\w*-\d+/\d{8}T\d{6}Z", found.group(1))
+    assert re.fullmatch(r"M\d\w*-[A-Z]?\d+/\d{8}T\d{6}Z", found.group(1))  # a task as M4-03 or M7-C2, and its run
     assert text.count(f"/runs/{found.group(1)}/") == text.count("/runs/")  # every file of the profile is of that run
+
+
+def test_the_served_profile_is_the_c2_pack_at_the_decoding_of_c4():
+    text = (ROOT / "configs" / "serve" / "profile_ja_live.yaml").read_text(encoding="utf-8")
+    assert re.search(paper_worker.PACK, text).group(1) == "M7-C2/20261214T000634Z"  # decision 0151
+    assert "    silence_temperature: 1.0\n" in text and paper_worker.paper_ja.Ear.bias == 0.0  # decision 0160
 
 
 def test_the_served_profile_is_that_of_the_evaluations_with_the_room_tone_of_stage_4():

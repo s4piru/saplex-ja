@@ -241,8 +241,9 @@ behind the prefix of its training as the voice prompt) and the content mask, und
 samples. Since M3-04 the thinker is full-duplex (stage 3a or later): their runner reads the user's frame and the
 thinker's own token at every frame, and the thinker takes the floor by itself (the half-duplex runner of
 `docs/decisions/0046-half-duplex-paper-engine.md` is gone, as its undo says). Where the user has just ended a turn (6 or more frames above the relay's microphone threshold while the agent is
-silent, then 8 to 25 quiet frames), the logit of SE gains 4: a thinker that is unsure of an unfamiliar voice then
-takes the floor (`docs/decisions/0072-a-nudge-to-take-the-floor.md`). `open` runs a dry conversation, so
+silent, then 8 to 25 quiet frames), the logit of SE can gain a bias (`Ear.bias`), so that a thinker that is unsure of
+an unfamiliar voice takes the floor (`docs/decisions/0072-a-nudge-to-take-the-floor.md`: 4). Both profiles name the
+C2 pack (decision 0151) at temperature 1.0 while the agent is silent, and the nudge is off, 0 (decision 0160). `open` runs a dry conversation, so
 that no first step is left for a served one; `start` re-arms the authors' session (about 1 s) and resets the mask.
 `report()` ends the conversation and returns what their session measured of it. `end()` ends it too, when the
 relay says that it is over, and returns the level of its room tone for the log; an engine that was given a folder

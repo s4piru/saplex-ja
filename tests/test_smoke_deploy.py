@@ -554,6 +554,13 @@ def test_a_visit_that_must_end_with_stale_fails_when_the_relay_takes_its_bursts_
     assert smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2, hold=0.1, ends="stale")[1:3] == [False, False]
 
 
+def test_visit_reads_the_ledger_it_is_given_without_the_store_of_the_secret(monkeypatch, clock, tmp_path):
+    deployed = Gateway(monkeypatch, clock, tmp_path)
+    monkeypatch.delenv("SAPLEX_LEDGER_DSN")  # the gateway of `scripts/check_live.py` has a ledger on the host
+    monkeypatch.setattr(smoke_deploy.store, "connect", lambda dsn: pytest.fail("the store was opened"))
+    assert smoke_deploy.visit(GATEWAY, ORIGIN, "a-bot-token", 2, db=sqlite3.connect(deployed.path)) == 5 * [True]
+
+
 def test_visit_reads_the_lease_of_its_own_request(monkeypatch, clock, tmp_path):
     deployed = Gateway(monkeypatch, clock, tmp_path, settle=False)
     other = deployed.ledger.reserve("the-key-of-another-visit", "another-visitor", 3, T0)
