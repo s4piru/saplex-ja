@@ -6,6 +6,7 @@ QA)."""
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from saplex.eval.fdb import PATH, build
@@ -81,6 +82,7 @@ ENDS = ("。", "？")
 FOREIGN = re.compile("[A-Za-zＡ-Ｚａ-ｚ]")
 
 
+READERS = 32  # files that `against` reads at once
 CHECK = "次の質問に、答えの言葉だけを書いてください。\n{question}"  # what Gemma is asked to check a question
 # What a designed voice says in its one reference clip, from which Irodori-TTS makes every utterance of that voice.
 REFERENCE = (
@@ -109,15 +111,19 @@ def against(configs, runs) -> list[str]:
     """What a text of fdb-ja may not match or nearly match: every string of the sets in the folder `configs`
     (configs/eval, fdb-ja's own config aside), and below `runs`, the volume of the runs, our training texts: every
     utterance of the scripts of the text generation as written (`display` of `<task>/<run>/scripts/*.jsonl`) and
-    the `text` of every row of the fresh questions of stage 1b (`M7-B4/<run>/rows.json`)."""
+    the `text` of every row of the fresh questions of stage 1b (`M7-B4/<run>/rows.json`). The tens of thousands of
+    scripts are read READERS at a time: one after the other, a volume takes half an hour."""
     out = [
         text
         for path in sorted(Path(configs).glob("*.json"))
         if path.name != PATH.name
         for text in strings(json.loads(path.read_text(encoding="utf-8")))
     ]
-    for path in sorted(Path(runs).glob("*/*/scripts/*.jsonl")):
-        out += [json.loads(line)["display"] for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    with ThreadPoolExecutor(READERS) as pool:
+        for text in pool.map(
+            lambda path: path.read_text(encoding="utf-8"), sorted(Path(runs).glob("*/*/scripts/*.jsonl"))
+        ):
+            out += [json.loads(line)["display"] for line in text.splitlines() if line.strip()]
     for path in sorted(Path(runs).glob("M7-B4/*/rows.json")):
         out += [row["text"] for row in json.loads(path.read_text(encoding="utf-8"))]
     return out

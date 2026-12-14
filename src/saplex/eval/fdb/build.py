@@ -4,6 +4,7 @@ input from its utterances, and the automatic checks (no human listens). The mode
 clip), `asr(samples)` -> text (Qwen3-ASR), `align(samples, text)` -> [(word, start_s, end_s)] (Qwen3-ForcedAligner),
 `vad(samples)` -> [(start, end)] in samples (Silero-VAD at vad.min_silence.input), `ask(question)` -> text (Gemma)."""
 
+import math
 import random
 from collections import Counter, defaultdict
 from itertools import accumulate
@@ -208,7 +209,12 @@ def flagged(item, ask) -> bool:
 def near(texts, against) -> list[bool]:
     """For each of `texts`, whether one of its sentences matches or nearly matches one of `against` (our training
     texts, the texts of the facts sets): a Jaccard similarity of at least checks.near.jaccard between their sets of
-    character n-grams (checks.near.gram), both as `factsets.plain` writes them."""
+    character n-grams (checks.near.gram), both as `factsets.plain` writes them.
+
+    A sentence of n n-grams shares at least ceil(jaccard * n) of them with any sentence that is that near it, so it
+    shares one of any n - ceil(jaccard * n) + 1 of them: a sentence of `against` is compared only with the sentences
+    of `texts` that it shares one of those with, their rarest among `texts` (the n-grams of every sentence are
+    common, as ください)."""
     size, least = CONFIG["checks"]["near"]["gram"], CONFIG["checks"]["near"]["jaccard"]
 
     def grams(text):
@@ -216,12 +222,16 @@ def near(texts, against) -> list[bool]:
         return [{one[k : k + size] for k in range(max(1, len(one) - size + 1))} for one in sentences]
 
     mine = [(n, found) for n, text in enumerate(texts) for found in grams(text)]
+    often = Counter(gram for _, found in mine for gram in found)
     index = defaultdict(list)
     for at, (_, found) in enumerate(mine):
-        for gram in found:
+        for gram in sorted(found, key=lambda gram: (often[gram], gram))[
+            : len(found) - math.ceil(least * len(found)) + 1
+        ]:
             index[gram].append(at)
     out = [False] * len(texts)
     for theirs in (found for text in against for found in grams(text)):
-        for at, shared in Counter(at for gram in theirs for at in index.get(gram, ())).items():
+        for at in {at for gram in theirs for at in index.get(gram, ())}:
+            shared = len(theirs & mine[at][1])
             out[mine[at][0]] |= shared / (len(theirs) + len(mine[at][1]) - shared) >= least
     return out

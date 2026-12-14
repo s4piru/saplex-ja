@@ -2,6 +2,7 @@
 point and the completeness check, and every scoring rule at its boundary, on tiny fixtures with fake models."""
 
 import copy
+import random
 import re
 from collections import Counter
 
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 
 from saplex.cloud import volume
+from saplex.eval import factsets
 from saplex.eval.fdb import CONFIG, build, protocol, score
 
 RATE = CONFIG["rate"]
@@ -202,6 +204,36 @@ def test_a_text_that_matches_or_nearly_matches_a_training_or_facts_text_is_found
     texts = ["日本で一番高い山は何ですか。", "あいうえお。", "あいうかき。", "今日の夕飯は何にしますか。"]
     against = ["えっと。日本で一番高い山はどこですか。", "あいうえか。"]
     assert build.near(texts, against) == [True, True, False, False]  # 8/15, 2/4 (the boundary), 1/5, nothing
+
+
+def test_near_compares_only_where_a_rare_n_gram_is_shared_and_finds_what_comparing_every_pair_finds():
+    chance = random.Random(0)
+
+    def grams(text):
+        one = factsets.plain(text)
+        return {one[k : k + 3] for k in range(max(1, len(one) - 2))}
+
+    def every_pair(texts, against):  # the definition: every sentence of a text with every sentence of `against`
+        theirs = [grams(one) for text in against for one in factsets.ENDS.split(text) if factsets.plain(one)]
+        return [
+            any(
+                len(a & b) / len(a | b) >= 0.5
+                for one in factsets.ENDS.split(text)
+                if factsets.plain(one)
+                for a in [grams(one)]
+                for b in theirs
+            )
+            for text in texts
+        ]
+
+    def text():
+        return "。".join(
+            "".join(chance.choice("あいうえおかきくけこ") for _ in range(chance.randint(1, 12))) for _ in range(2)
+        )
+
+    texts, against = [text() for _ in range(300)], [text() for _ in range(300)]
+    found = build.near(texts, against)
+    assert found == every_pair(texts, against) and 0 < sum(found) < len(texts)
 
 
 # The layout
