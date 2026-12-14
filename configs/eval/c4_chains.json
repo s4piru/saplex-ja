@@ -1,0 +1,7 @@
+[
+ {"set": "e11-ojt-dev", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40},
+ {"set": "e11-dev-voices-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40},
+ {"set": "e11-dev-voices-ns", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40},
+ {"set": "e11-common-voice-dev-opus16", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40},
+ {"set": "e11-common-voice-dev-ns", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 40}
+]
