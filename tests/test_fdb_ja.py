@@ -56,15 +56,22 @@ def test_a_frame_system_runs_over_its_part_of_a_set_and_commits_each_output(scri
     assert [path.name for path in (tmp_path / "outputs" / "j-moshi-ext" / "smoke").iterdir()] == ["smoke-qa-001.npz"]
 
 
-def test_our_systems_never_run_on_the_set_before_m7_d5_is_merged(script):
-    assert script.OURS_ON_SET is False
-    with pytest.raises(PermissionError, match="M7-D5 is merged"):
-        script.ours_job.local("ours-mouth", "set", "M7-C2/run", "")
-
-
-def test_e4s_driver_refuses_our_systems_and_more_than_8_containers(script):
-    with pytest.raises(PermissionError, match="M7-D5"):
+def test_our_systems_run_on_the_set_now_that_m7_d5_is_merged_each_in_one_container(script, monkeypatch):
+    assert script.OURS_ON_SET is True  # M7-D5 was merged on 2026-12-14
+    called = []
+    monkeypatch.setattr(script, "ours_job", types.SimpleNamespace(remote=lambda *args: called.append(args)))
+    monkeypatch.setattr(
+        script,
+        "complete_job",
+        types.SimpleNamespace(remote=lambda *args: dict.fromkeys(("items", "outputs", "problems"))),
+    )
+    script.run.info.raw_f(system="ours-mouth-head", head="M7-D3/run")
+    assert called == [("ours-mouth-head", "set", "", "M7-D3/run")]
+    with pytest.raises(ValueError, match="ours-mouth-head --head"):
         script.run.info.raw_f(system="ours-mouth-head")
+
+
+def test_the_driver_refuses_more_than_8_containers(script):
     with pytest.raises(ValueError, match="--parts 1 to 8"):
         script.run.info.raw_f(system="haru-4b", parts=9)
     assert script.MOST == 8 and script.WIDTH == 10
