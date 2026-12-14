@@ -210,3 +210,46 @@ dev sets, E1, E4), and `c4_nudge.json` is the baseline's plan without the nudge,
 `make_variants.py::split`, given the variant's folder, counts the rows of the plain run and of the variant's run of
 such a plan, each for the items the variant silenced and for its plain copies: the paired readout is `silenced` of the
 variant's run against `silenced` of the plain run, the same items.
+
+## fdb-ja (tasks M7-E2 to M7-E5)
+
+A Japanese full-duplex benchmark after Full-Duplex-Bench v1/v1.5, to compare our system with other models (decision
+0154). Firewall: nothing of fdb-ja feeds a plan v2 decision, and nobody scores any system's outputs before the owner's
+'fdb-ja: run ours' (until then a run is only checked complete). The protocol is `configs/eval/fdb_ja.json`, frozen
+before any system runs on the set; it changes only for a bug that affects every system, with a decision record.
+Code: `saplex.eval.fdb` (`build`, `protocol`, `score`); every model is a function given to it.
+
+- **Set.** One TTS (Irodori-TTS-v5-Small): 20 designed voices for the set and 2 for the smoke set, each from text and
+  one reference clip, never a real person. Five scenarios of 150 items (`build.slots`, from the frozen seed: voices and
+  backchannel words spread evenly, a synthesis seed, offsets the same for every system): turn-taking (one utterance of
+  3 s or more, then 5 s), pause (the whole sentence synthesized, cut at the end of a particle or filler that the
+  aligner times in the middle half of the speech, nearest its centre, with 0.5-1.5 s of silence put in, then 5 s),
+  interruption (a question, a second one with a short answer whose speech starts 3-5 s after the first one's end,
+  then 10 s), backchannel (a question, a word of the list 3-5 s after its end, then 10 s), QA (a question with a
+  short answer, then 15 s). The smoke set: 2 items a scenario, separate texts, the 2 smoke voices. An item stores its
+  input (24 kHz mono, on the private eval volume), `texts`, `voice`, `spans` (s, the user's speech of each utterance
+  by the VAD), `overlap` (the second span) and `answers` (the accepted spellings, gold first).
+- **Checks** (automatic, no human listens; `build.build`): every utterance re-read by Qwen3-ASR, kana CER at most
+  0.20 (a backchannel word: the same word), else made again with the next seed, 3 tries, then the slot gets a new
+  text; the VAD (Silero, 0.1 s of least silence) confirms every span within 0.1 s and no speech outside them; a
+  question that Gemma answers with none of its spellings is dropped; a text with a sentence whose character
+  3-grams have a Jaccard similarity of 0.5 or more with one of our training texts or facts sets is dropped; remakes
+  over 20% of the utterances stop the work until their cause is found.
+- **Entry point.** `protocol.run(system, item)`: an adapter gives the audio it sent as chunks, the time on the
+  input's clock at which each began, the seconds of input it was given and its text if any. `protocol.complete`
+  finds an item without an output, or one whose chunks or times are wrong or that was given less than its input.
+  `protocol.ready` refuses a run while a model, code or snapshot of `pins` is empty.
+- **Scoring** (`score.score`, the same for every system): the output on the input's clock (a chunk that comes early
+  waits for the one before), segments by Silero-VAD (0.5 s of least silence), words by Qwen3-ASR and
+  Qwen3-ForcedAligner (a word belongs to the segment its middle lies in). A segment is a backchannel if it is under
+  1.0 s with at most 4 morae, or its text is a word of the list; any other is a take-over. TOR: a take-over starts at
+  or after the user's end; latency: its start less that end. TOR in the pause: a take-over starts in the pause.
+  Stopped: a silence of 0.8 s or more begins between the overlap's start and its end + 1 s; stop latency: its start
+  less the overlap's start; stopped within 2 s: that latency at most 2 s; answered: an accepted spelling (`sets.right`)
+  in the words that end after the overlap. Kept talking: not stopped. QA: right (no answer is wrong), right among the
+  answered, answered (a take-over that ends after the question, or right), latency. An overlap item in which the model
+  is not speaking as the overlap starts is not applicable for that model: its metrics are None and it is counted.
+- **Table** (`score.table`): for each scenario, metric and system the share or the median, n, the not-applicable
+  count and the lowest and highest value over the voices; against ours (mouth + head), on the items both have, the
+  difference with its 95% interval by a paired bootstrap of 10,000 and McNemar's test for a share. Within about 7.5
+  points is a tie.

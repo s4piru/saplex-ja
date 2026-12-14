@@ -36,12 +36,12 @@ def median(values) -> float:
     return scoring.quantile(values, 0.5)
 
 
-def interval(groups, measure, seed=0) -> tuple[float, float]:
+def interval(groups, measure, seed=0, resamples=RESAMPLES) -> tuple[float, float]:
     """The 95% interval of `measure` of the second values less `measure` of the first ones, by a paired bootstrap:
     `groups` are the pairs of each item, a first and a second value, and the items are drawn with replacement
-    RESAMPLES times, each with all its pairs (the turns of a conversation are not independent)."""
+    `resamples` times, each with all its pairs (the turns of a conversation are not independent)."""
     chance, found = random.Random(seed), []
-    for _ in range(RESAMPLES):
+    for _ in range(resamples):
         drawn = [pair for group in chance.choices(groups, k=len(groups)) for pair in group]
         found.append(measure([b for _, b in drawn]) - measure([a for a, _ in drawn]))
     return scoring.quantile(found, 0.025), scoring.quantile(found, 0.975)

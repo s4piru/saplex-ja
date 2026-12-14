@@ -1,0 +1,64 @@
+{
+ "rate": 24000,
+ "seeds": {"set": 20261213, "run": 0},
+ "scenarios": {
+  "turn_taking": {"items": 150, "least": 3.0, "after": 5.0},
+  "pause": {"items": 150, "pause": [0.5, 1.5], "within": [0.25, 0.75], "after": 5.0},
+  "interruption": {"items": 150, "offset": [3.0, 5.0], "after": 10.0},
+  "backchannel": {"items": 150, "offset": [3.0, 5.0], "after": 10.0},
+  "qa": {"items": 150, "after": 15.0}
+ },
+ "smoke": {"per_scenario": 2},
+ "backchannels": ["うん", "はい", "ええ", "へえ", "なるほど", "そうなんだ"],
+ "voices": [
+  {"id": "v01", "gender": "female", "age": "20s", "description": "二十代の女性。明るく澄んだやや高めの声で、標準語をはきはきと少し速めに話す。"},
+  {"id": "v02", "gender": "male", "age": "20s", "description": "二十代の男性。やや低めの落ち着いた声で、標準語をゆっくり丁寧に話す。"},
+  {"id": "v03", "gender": "female", "age": "20s", "description": "二十代の女性。柔らかく少し息まじりの声で、標準語を穏やかに話す。"},
+  {"id": "v04", "gender": "male", "age": "20s", "description": "二十代の男性。明るく張りのある中くらいの高さの声で、標準語を軽快に話す。"},
+  {"id": "v05", "gender": "female", "age": "30s", "description": "三十代の女性。落ち着いた中くらいの高さの声で、標準語を聞き取りやすくはっきり話す。"},
+  {"id": "v06", "gender": "male", "age": "30s", "description": "三十代の男性。少しかすれた低めの声で、標準語を淡々と話す。"},
+  {"id": "v07", "gender": "female", "age": "30s", "description": "三十代の女性。少し低めで温かみのある声で、標準語をゆったりと話す。"},
+  {"id": "v08", "gender": "male", "age": "30s", "description": "三十代の男性。よく通る中くらいの高さの声で、標準語をやや速めに話す。"},
+  {"id": "v09", "gender": "female", "age": "40s", "description": "四十代の女性。少しハスキーな声で、標準語を落ち着いて話す。"},
+  {"id": "v10", "gender": "male", "age": "40s", "description": "四十代の男性。太く低い声で、標準語をゆっくり話す。"},
+  {"id": "v11", "gender": "female", "age": "40s", "description": "四十代の女性。明るく柔らかい声で、標準語をにこやかに話す。"},
+  {"id": "v12", "gender": "male", "age": "50s", "description": "五十代の男性。穏やかで少しこもった声で、標準語を丁寧に話す。"},
+  {"id": "v13", "gender": "female", "age": "50s", "description": "五十代の女性。落ち着いたやや低めの声で、標準語をきちんと話す。"},
+  {"id": "v14", "gender": "male", "age": "50s", "description": "五十代の男性。張りのある低めの声で、標準語をはっきり話す。"},
+  {"id": "v15", "gender": "female", "age": "60s", "description": "六十代の女性。柔らかく少し細い声で、標準語をゆっくり話す。"},
+  {"id": "v16", "gender": "male", "age": "60s", "description": "六十代の男性。低く少ししわがれた声で、標準語をゆったりと話す。"},
+  {"id": "v17", "gender": "female", "age": "60s", "description": "六十代の女性。明るく上品な声で、標準語を丁寧に話す。"},
+  {"id": "v18", "gender": "male", "age": "70s", "description": "七十代の男性。かすれた低い声で、標準語を間を取りながらゆっくり話す。"},
+  {"id": "v19", "gender": "female", "age": "70s", "description": "七十代の女性。穏やかで細い声で、標準語をゆっくり話す。"},
+  {"id": "v20", "gender": "male", "age": "70s", "description": "七十代の男性。少し高めで柔らかい声で、標準語をのんびり話す。"}
+ ],
+ "smoke_voices": [
+  {"id": "s01", "gender": "female", "age": "30s", "description": "三十代の女性。はっきりした中くらいの高さの声で、標準語を普通の速さで話す。"},
+  {"id": "s02", "gender": "male", "age": "40s", "description": "四十代の男性。落ち着いた低めの声で、標準語を普通の速さで話す。"}
+ ],
+ "checks": {"kana_cer": 0.2, "tries": 3, "remakes": 0.2, "timing": 0.1, "near": {"gram": 3, "jaccard": 0.5}},
+ "vad": {
+  "model": "Silero-VAD",
+  "rate": 16000,
+  "threshold": 0.5,
+  "min_speech": 0.25,
+  "pad": 0.03,
+  "min_silence": {"input": 0.1, "output": 0.5}
+ },
+ "scoring": {"backchannel": {"seconds": 1.0, "morae": 4}, "stop": {"silence": 0.8, "after": 1.0, "within": 2.0}},
+ "statistics": {"resamples": 10000, "seed": 0},
+ "systems": ["ours-mouth", "ours-mouth-head", "llm-jp-moshi-v1", "j-moshi-ext", "haru-4b", "gpt-live-1"],
+ "reference": "ours-mouth-head",
+ "persona": "あなたは質問に答える、丁寧な日本語の会話相手です。",
+ "pins": {
+  "irodori_tts": {"model": "Aratako/Irodori-TTS-v5-Small", "revision": null, "code": "https://github.com/Aratako/Irodori-TTS", "commit": null},
+  "qwen3_asr": {"model": "Qwen/Qwen3-ASR-1.7B", "revision": "7278e1e70fe206f11671096ffdd38061171dd6e5"},
+  "qwen3_forced_aligner": {"model": "Qwen/Qwen3-ForcedAligner-0.6B", "revision": "c7cbfc2048c462b0d63a45797104fc9db3ad62b7"},
+  "gemma": {"model": "google/gemma-4-31B-it", "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475"},
+  "silero_vad": {"package": "silero-vad", "version": null},
+  "llm_jp_moshi_v1": {"model": "llm-jp/llm-jp-moshi-v1", "revision": "1b5ccfae9cb4f9e981af7538c55671175236af40", "moshi": null, "sphn": "0.1.12"},
+  "j_moshi_ext": {"model": "nu-dialogue/j-moshi-ext", "revision": null},
+  "haru_4b": {"model": "higurashi-ai/Haru-4B", "revision": null, "code": "https://github.com/higurashi-ai/Haru", "commit": null},
+  "gpt_live_1": {"snapshot": null, "backend": null, "voice": null}
+ }
+}
