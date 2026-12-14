@@ -533,5 +533,200 @@
     "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
     "size": 3082,
     "sha256": "9f4fec4b1dc6ecddf8f4a92e9caea5971c0e67d81309f3f9066a2bee8c362633"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/.gitattributes": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 2507,
+    "sha256": "65a339e946b31edc1ef3d46efae6e3ee2ae6b73123ead6cc6cee14864843f991"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/README.md": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 24257,
+    "sha256": "ef58cf4ffeb7e590366994cb6b8fde059a8a02f1071905466f315516efca9f93"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/architecture.svg": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 11811,
+    "sha256": "aae486509a490a770df607306ce90a9a8e7bff73a1d73082005a28381d619d2d"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/model.safetensors": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 4747968826,
+    "sha256": "2f586748437a555f8d319b4c9b80c17563a50542715a6565ac351022c35ba718"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/clone_1.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 499278,
+    "sha256": "cac86f73f8de37eaa15aed9be0f531dfa81cda1318576cab191b584224884f50"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/clone_2.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 441678,
+    "sha256": "03ce37b412bc11a41032bd0fcac592b4d0dbf6a96c7c482154bf668ad3bc5574"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/clone_ref1.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 729644,
+    "sha256": "99f6bedd737df9c5f7c831d8e471eaeaa59360efe771b33b0c45bfe5d47f6ac1"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/clone_ref2.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 758564,
+    "sha256": "01f6baad852750e284f739527e7021c069a8313c30355d462fa3258397a9cc85"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/combined_1.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 449358,
+    "sha256": "05bf983d3b2be15ca18403283f574f621197e18cfe0167f337c76f520a080f27"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/combined_2.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 334158,
+    "sha256": "c9840ac5dce637eabec3e13da05f92c80b9c6c1c10e4a3073cb4ced253f4bb2a"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/continuation_1.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 821838,
+    "sha256": "dc24c1255a8dbfcc24eb68925eaa2642e0ad9409970df4bf1d9bd4e600960a5d"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/continuation_prefix.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 702798,
+    "sha256": "9ace99e87e243b1a7210fec9fc10363861f5b9987b62999173a8eb357db08253"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/design_1.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 556878,
+    "sha256": "ea813969da37c040df0707480e77bab52d11810f32c7953586d81c4d197a623b"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/design_2.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 510798,
+    "sha256": "20ba79b13fb348bd4a1561deb3a905902a88a24f341d60b5e5e713ba45ae71cf"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/design_3.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 495438,
+    "sha256": "3b0670593d3fddf16d2c61b16180ffe2c31bad90ed248f27b8d68460f7f5ba94"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/long_1.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 5345358,
+    "sha256": "bca93cd07a30eea433bfa247603e442595267c33676ad26ceb1444cb53b43ca3"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/tag_1_plain.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 491598,
+    "sha256": "f23b152879f75eea97b0eee5742befa64781f10ae0a86fc0bf3d1c421aabb65b"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/tag_1_tagged.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 499278,
+    "sha256": "ccd14571072ce67aef6b62c0411aa1815517bdac9da5df6f8469026c1512e012"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/tag_2.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 384078,
+    "sha256": "163c96592249f9a042febe86e0ac0a6ea60f6497a1da32a65268b1e816ff7c9c"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/tag_3.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 426318,
+    "sha256": "6d89017497f20799f4ed6aee7ec1150c03f30ee2962a9ab0de2b75b1755060e5"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/samples/tag_4.wav": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 268878,
+    "sha256": "baccd035ec952770ace10f9b611306bbc20750d792f31852c799556f12720368"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/tokenizer/tokenizer.json": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 6721090,
+    "sha256": "49db3a9c8fd42d33e573900414a3533867ba50119853cea8efeca9c451b2d785"
+  },
+  "huggingface/hub/models--Aratako--Irodori-TTS-v5-Small/snapshots/4d96f8a7c51ae62c70b89ee34b735e521eb074c6/tokenizer/tokenizer_config.json": {
+    "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
+    "size": 928,
+    "sha256": "f099107fde98d0c2d77a759f0f0212ae941ae2c55251be1f95147e0d0a9dc877"
+  },
+  "huggingface/hub/models--Aratako--Semantic-DACVAE-Japanese-32dim/snapshots/47376ee24834d7a05a48ebabfe3cde29b3c5e214/.gitattributes": {
+    "revision": "47376ee24834d7a05a48ebabfe3cde29b3c5e214",
+    "size": 1519,
+    "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361"
+  },
+  "huggingface/hub/models--Aratako--Semantic-DACVAE-Japanese-32dim/snapshots/47376ee24834d7a05a48ebabfe3cde29b3c5e214/README.md": {
+    "revision": "47376ee24834d7a05a48ebabfe3cde29b3c5e214",
+    "size": 5128,
+    "sha256": "105a6541b90e1c7817f2c5012f431ad107fed066aaa35d5b501c6d09d31f99ec"
+  },
+  "huggingface/hub/models--Aratako--Semantic-DACVAE-Japanese-32dim/snapshots/47376ee24834d7a05a48ebabfe3cde29b3c5e214/weights.pth": {
+    "revision": "47376ee24834d7a05a48ebabfe3cde29b3c5e214",
+    "size": 429620065,
+    "sha256": "db120339c5ee7eca1912cdf29bc612b947a0808e69c3cebfb4936b45a762c1d5"
+  },
+  "huggingface/hub/models--higurashi-ai--Haru-4B/snapshots/8d6e83bcd3701a76fc27a764965665da1df7da78/.gitattributes": {
+    "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+    "size": 1570,
+    "sha256": "34448b82c17d60fec9b65b1f093c115ddbaadc04beb1b0140b6bfed2e012a930"
+  },
+  "huggingface/hub/models--higurashi-ai--Haru-4B/snapshots/8d6e83bcd3701a76fc27a764965665da1df7da78/README.md": {
+    "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+    "size": 4113,
+    "sha256": "c39e053e4b08954c1f809a2e77430c6e3878e35eb46a1e514c845de953bd8f93"
+  },
+  "huggingface/hub/models--higurashi-ai--Haru-4B/snapshots/8d6e83bcd3701a76fc27a764965665da1df7da78/assets/architecture.svg": {
+    "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+    "size": 78410,
+    "sha256": "911d4165c7d16038bd1f45267f460a7713cc476f96ac09fb2bf577dc23b8a3e4"
+  },
+  "huggingface/hub/models--higurashi-ai--Haru-4B/snapshots/8d6e83bcd3701a76fc27a764965665da1df7da78/config.json": {
+    "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+    "size": 2735,
+    "sha256": "ff29b2dab25780d33fe1ea8efc3d1364d31e7bef95b0b08514b935305ba2f427"
+  },
+  "huggingface/hub/models--higurashi-ai--Haru-4B/snapshots/8d6e83bcd3701a76fc27a764965665da1df7da78/model.safetensors": {
+    "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+    "size": 10540113510,
+    "sha256": "ad2c3534ef6bd88525e22e5da3ac4fb739368406bf3b1c852cbafbade647c0fa"
+  },
+  "huggingface/hub/models--higurashi-ai--Haru-4B/snapshots/8d6e83bcd3701a76fc27a764965665da1df7da78/tokenizer.json": {
+    "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+    "size": 19989325,
+    "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+  },
+  "huggingface/hub/models--higurashi-ai--Haru-4B/snapshots/8d6e83bcd3701a76fc27a764965665da1df7da78/tokenizer_config.json": {
+    "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78",
+    "size": 496,
+    "sha256": "7df4f800f74978c0ede927b5938f137ec112f872059adf76ddb9918f3281668a"
+  },
+  "huggingface/hub/models--nu-dialogue--j-moshi-ext/snapshots/c4676f5aae2155bb20c300dd6c71b6115f97ec1f/.gitattributes": {
+    "revision": "c4676f5aae2155bb20c300dd6c71b6115f97ec1f",
+    "size": 1519,
+    "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361"
+  },
+  "huggingface/hub/models--nu-dialogue--j-moshi-ext/snapshots/c4676f5aae2155bb20c300dd6c71b6115f97ec1f/README-en.md": {
+    "revision": "c4676f5aae2155bb20c300dd6c71b6115f97ec1f",
+    "size": 5661,
+    "sha256": "b3dc8cbda846b993fa13a46b4de6e7d55cea7a2bbf84c705a777e11ab21ec59a"
+  },
+  "huggingface/hub/models--nu-dialogue--j-moshi-ext/snapshots/c4676f5aae2155bb20c300dd6c71b6115f97ec1f/README.md": {
+    "revision": "c4676f5aae2155bb20c300dd6c71b6115f97ec1f",
+    "size": 7110,
+    "sha256": "af0e39692f78b87d81cabbfec830cceebea9907f759d6e904e00eb293b328738"
+  },
+  "huggingface/hub/models--nu-dialogue--j-moshi-ext/snapshots/c4676f5aae2155bb20c300dd6c71b6115f97ec1f/model.safetensors": {
+    "revision": "c4676f5aae2155bb20c300dd6c71b6115f97ec1f",
+    "size": 15375500136,
+    "sha256": "24b89af07dddd5b2d2d1adef35834fe996e4e2518d0fe58b3be1aebab8fe86f9"
+  },
+  "huggingface/hub/models--nu-dialogue--j-moshi-ext/snapshots/c4676f5aae2155bb20c300dd6c71b6115f97ec1f/tokenizer-e351c8d8-checkpoint125.safetensors": {
+    "revision": "c4676f5aae2155bb20c300dd6c71b6115f97ec1f",
+    "size": 384644900,
+    "sha256": "09b782f0629851a271227fb9d36db65c041790365f11bbe5d3d59369cf863f50"
+  },
+  "huggingface/hub/models--nu-dialogue--j-moshi-ext/snapshots/c4676f5aae2155bb20c300dd6c71b6115f97ec1f/tokenizer_spm_32k_3.model": {
+    "revision": "c4676f5aae2155bb20c300dd6c71b6115f97ec1f",
+    "size": 805634,
+    "sha256": "b5cbdfa8aa7c54c8c5af85b78c309c54a5f2749a20468bf6f60eee007fe6fec1"
   }
 }
