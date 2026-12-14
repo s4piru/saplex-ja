@@ -24,6 +24,7 @@ on the set before the owner's 'fdb-ja: run ours'.
 import asyncio
 import functools
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -343,12 +344,15 @@ def build_job(name: str, run: str) -> dict:
 
     def make(slot):
         kinds = texts.NEEDS[slot["scenario"]]
-        while True:
+        for attempt in itertools.count():
             with lock:
                 if any(not queues[kind] for kind in kinds):
                     return None
                 chosen = [queues[kind].pop(0) for kind in kinds]
-            item = build.fill(slot, [one["text"] for one in chosen], chosen[-1].get("answers", ()))
+            # A later attempt synthesizes with other seeds: a backchannel slot keeps its word, which the same seed
+            # would say the same way.
+            seeded = slot | {"seed": slot["seed"] + 1000 * attempt}
+            item = build.fill(seeded, [one["text"] for one in chosen], chosen[-1].get("answers", ()))
             audio, made = build.build(item, tts, ears.hear.remote, ears.vad.remote, ears.align.remote)
             made["reference"] = notes[slot["voice"]]["sha256"]  # every utterance of an item from one clip
             with lock:

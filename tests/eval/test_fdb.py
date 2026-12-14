@@ -278,6 +278,16 @@ def test_an_item_whose_utterance_is_misread_three_times_is_dropped():
     assert audio is None and made["tries"] == [3] and made["problems"] == ["utterance 0 misread 3 times"]
 
 
+def test_an_item_with_a_clip_in_which_the_vad_hears_no_speech_is_dropped():
+    item = build.fill(
+        {"id": "b", "scenario": "backchannel", "voice": "v01", "seed": 1, "backchannel": "うん"}, ["あ" * 16]
+    )
+    deaf = lambda clip: [] if len(clip) < s(1.5) else vad(clip)  # noqa: E731  # the word's clip is 1.0 s
+    audio, made = build.build(item | {"offset": 3.0}, *fakes(), deaf, align)
+    assert audio is None and made["tries"] == [1, 1]
+    assert made["problems"] == ["the VAD hears no speech in a clip that passed its reading check"]
+
+
 def test_the_timing_check_finds_speech_in_a_pause_and_a_span_heard_off_its_design():
     item = {"scenario": "pause", "spans": [[0.2, 2.6], [3.4, 6.0]]}
     heard = [(s(0.2), s(2.6)), (s(3.4), s(6.0))]

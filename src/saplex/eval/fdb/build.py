@@ -183,7 +183,10 @@ def build(item, tts, asr, vad, align) -> tuple[np.ndarray | None, dict]:
         if at is None:
             return None, item | {"tries": tries, "problems": ["no particle or filler to pause after"]}
         cut = round(at * CONFIG["rate"])
-    audio, made = compose(item, clips, vad, cut)
+    try:
+        audio, made = compose(item, clips, vad, cut)
+    except ValueError as error:  # a clip that reads right but in which the VAD hears no speech: a word too short
+        return None, item | {"tries": tries, "problems": [str(error)]}
     problems = timing(made, vad(audio))
     return None if problems else audio, made | {"tries": tries, "problems": problems}
 

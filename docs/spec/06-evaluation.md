@@ -232,7 +232,7 @@ it.
   by the VAD), `overlap` (the second span) and `answers` (the accepted spellings, gold first).
 - **Checks** (automatic, no human listens; `build.build`): every utterance re-read by Qwen3-ASR, kana CER at most
   0.20 (a backchannel word: the same word), else made again with the next seed, 3 tries, then the slot gets a new
-  text; the VAD (Silero, 0.1 s of least silence) confirms every span within 0.1 s and no speech outside them; a
+  text and seeds 1000 further on (a backchannel slot keeps its word); a clip with no speech for the VAD fails; the VAD (Silero, 0.1 s of least silence) confirms every span within 0.1 s and no speech outside them; a
   question that Gemma answers with none of its spellings is dropped; a text with a sentence whose character
   3-grams have a Jaccard similarity of 0.5 or more with one of our training texts or facts sets is dropped; remakes
   over 20% of the utterances stop the work until their cause is found.
