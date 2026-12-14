@@ -309,3 +309,19 @@ def test_the_plan_of_4a_s_end_is_that_of_3b_s_end_and_e4():
     as the second C1 arm's was measured."""
     how = {"nudge": 0, "silence_temperature": 1.0}
     assert PLANS["c2_4a_end.json"] == [*PLANS["c2_3b_end.json"], {"mode": "E4", "how": how, "count": 60}]
+
+
+def test_the_plans_of_c4_are_the_baseline_plans_at_c2_s_decoding_and_with_the_nudge():
+    """C4 measures C2's pack as A2 measured the baseline, row for row: the baseline's runs at the decoding of C2's
+    ends, but those that 4b's end has already (E11 on the two dev sets, E1, E4), and the runs of the baseline without
+    the nudge once more with it."""
+    off, on = {"nudge": 0, "silence_temperature": 1.0}, {"nudge": 4.0, "silence_temperature": 1.0}
+    end = PLANS["c2_4a_end.json"]
+    assert all(run["how"] == off for run in end)
+    has = {(run.get("set") or run["mode"], run.get("count")) for run in end}
+    for name, skipped in (("chains", 2), ("facts", 0), ("records", 2)):
+        base = [run | {"how": off} for run in PLANS[f"baseline_{name}.json"]]
+        left = [run for run in base if (run.get("set") or run["mode"], run["count"]) not in has]
+        assert PLANS[f"c4_{name}.json"] == left and len(base) - len(left) == skipped
+    assert PLANS["c4_nudge.json"] == [run | {"how": on} for run in PLANS["baseline_off.json"]]
+    assert all(run["how"] == {"nudge": 0} for run in PLANS["baseline_off.json"])

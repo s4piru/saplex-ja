@@ -204,6 +204,9 @@ is the plain clip but for a fade of 5 ms at either end: it measures nothing, and
 C1 arm was measured: E1 of 100 records of `dev`, E11 on both dev sets, 40 conversations each, and `e1-jchat-dev`
 whole, that arm's real-voice set) runs the E1 set and its variant, 300 items each (E11 variants written before stay on
 the volumes). `configs/eval/c2_4a_end.json` is that plan and E4 of 60 records, for 4a's end (decision 0145).
+C4 measures C2's pack as A2 measured the baseline: `configs/eval/c4_chains.json`, `c4_facts.json` and
+`c4_records.json` are the baseline's plans at that decoding without the runs that 4b's end has already (E11 on the two
+dev sets, E1, E4), and `c4_nudge.json` is the baseline's plan without the nudge, with it (4.0) at that decoding.
 `make_variants.py::split`, given the variant's folder, counts the rows of the plain run and of the variant's run of
 such a plan, each for the items the variant silenced and for its plain copies: the paired readout is `silenced` of the
 variant's run against `silenced` of the plain run, the same items.
