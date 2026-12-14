@@ -10,8 +10,9 @@ them. When a task is done, start the next one. Run independent tasks in parallel
 for the items listed under "Owner only" below, and never let one of those block other work.
 
 **Budget.** Set by the owner on 2026-12-10: the plan's own total of $800 is lifted; the one cap is **$2,000 for the
-month's total in the Modal runs workspace**, this plan and all other work together (the public demo's serving cost,
-capped at $40 a month, is separate). The stage estimates in section 9 are a guide: move money between stages as the
+month's total in the Modal runs workspace**, this plan and all other work together (the public demo's serving cost
+is separate: $100 a month since 2026-12-14, the ledger's month cap `SAPLEX_MONTH_CENTS=10000`; the day cap stays the
+gateway's default, 60 GPU-minutes of the worker's host). The stage estimates in section 9 are a guide: move money between stages as the
 results call for. Before each job, estimate its cost; after it, record the billed cost in `docs/reports/costs.md`.
 Stop and ask the owner only when the month's total would pass $2,000, which is also the workspace's limit
 (then say how much you need). Keep jobs lean: load the engine once per container and run every conversation of a
@@ -505,6 +506,13 @@ both sets, first, then E4, stop and respond, then E1; when in doubt the agent sp
 E4 at a cost to E1 wins), and it records each shortfall with its number. No runs to fix a shortfall, no rule-based
 decoding fixes. Report C4's result and the decoding it picked.
 
+Accuracy first (the owner, 2026-12-14): "improves" means a clear improvement, one whose paired 95% CI excludes no
+difference, not one inside the noise; a tie goes to the simpler setting (section 8). The nudge buys nothing on E11
+(196/197, 194/193, 176/174 of 200) and costs E1 35 -> 60 of 100: nudge off unless the nudge's E4 is clearly better;
+no further measurements for this choice. C4's report also says how much of Common Voice's shortfall at the second
+turn is the measurement (a read sentence answered with a backchannel; an answer begun in the clip's quiet tail
+counted as early) and gives the gate numbers with and without those items.
+
 ## 6. Stage D: the head, and the release (about $95-175; only if gate 1 passed)
 
 **Design.** The mouth runs the conversation and delegates content answers to the head: the same frozen Qwen3-Omni,
@@ -605,7 +613,43 @@ The only release gate. The sealed voices are used here once.
 Report the gate. The owner checks with her own voice, picks the demo's GPU layout, approves the page text and
 decides on the release. Publishing is the owner's action.
 
-## 7. Stage E: final comparison (amended by the owner, 2026-12-13)
+### L1-L5 Lemon, the release front end (set by the owner on 2026-12-14)
+
+The release front end is Lemon (`s4piru/saplex-ja-lemon-demo`), not `web/site`, which stays working for our own
+tests with no design work beyond D4's and C5's "Done when". **The UI follows the model:** saplex-ja's interfaces
+(the admission HTTP API, WebSocket v2, the PCM header, the frame sizes of `ready`, the `token` messages,
+`cloud_app`'s deploy) are the reference of an open-source release and never change for Lemon's convenience; if D4
+or C5 must change one, Lemon changes in the same step, both pull requests say so with the impact, and Lemon's pin
+moves. The lead reads and writes both repositories; Codex writes Lemon only. In Lemon: Japanese docs and UI text,
+English commits and pull requests, one branch and one pull request per task, merged once its CI is green. One Modal
+environment for the public demo: `main` of the saplex-demo workspace, for staging and production alike. The contact
+email on the release page follows Lemon's handling; the rule of our own page is unchanged. Priority: plan v2's own
+tasks first, Lemon second, fdb-ja last.
+
+- **L1 (now).** One review (Opus 5.5) of Lemon's pull requests #1-#6 against our code: the wire contract, the head
+  fallback, the vendored snapshot and its hashes, the deploy kit against `cloud_app.py` and
+  `docs/reports/M1b-05-deploy.md`, the origin guard, the live check; fix what is wrong in Lemon. Whenever
+  `src/saplex/serve`, `configs/serve` or `web/site` change here, move Lemon's pin and refresh the vendored snapshot
+  in the same step, with Lemon's CI green.
+- **L2 (with C5).** On C5's temporary server, Lemon's `tools/live-check.mjs` against the final engine (the mouth,
+  and the head if D5 will offer it; Turnstile test keys), its JSON summary in C5's report; the final engine's cold
+  start (worst of several) sets Lemon's `prepareDirectSeconds` and `prepareSmartSeconds` (worst case plus a margin).
+- **L3 (after C4, C5 and D5).** Every release value filled by the lead in one committed file of Lemon that
+  `ops/release.py` reads: `micProcessing` (C4's microphone decision; echo cancellation stays on), the release commit,
+  the released revision, the head pack's path and whether the head is offered, the measured cold start. The owner's
+  env files keep only what only the owner knows.
+- **L4 (by D5).** The owner's work cut to the minimum: the volume copy as one command with `--dry-run` (sizes and
+  hashes verified, the release records untouched); the origin guard's receipts and lock off the model volume and its
+  first adoption scripted; what the saplex-demo workspace already has is reused; a script lists old ledger test rows
+  (deleting stays the owner's command). Every script has `--dry-run` and unit tests in CI.
+- **L5 (after D5).** Lemon's docs at the release state, Lemon's CI and our levels run, then the owner's commands in
+  order in at most 10 lines.
+
+Still the owner's: deploying anything public (Pages, the saplex-demo app), Cloudflare and Modal accounts and logins,
+the Turnstile widget, secret values and keys, running the volume copy, opening admission, deleting ledger rows, any
+budget or cap, the page links, and the release decision. Nothing here spends from the saplex-demo workspace.
+
+## 7. Stage E: final comparison (amended by the owner, 2026-12-13 and 2026-12-14)
 
 Two parts. (1) M7-E1, our own systems from the logs only: M4-03; the stage-C mouth with the nudge off and on;
 mouth and head with the safety net on and off. No new runs and no other models. Pairs come from the logged
@@ -613,8 +657,10 @@ per-item results; a comparison with no comparable logged pair is left empty with
 decision 0152.) (2) fdb-ja, the comparison with other models: a Japanese full-duplex benchmark after
 Full-Duplex-Bench v1/v1.5, Irodori-TTS voices only, five scenarios of 150 items, scored by VAD, ASR and string
 matching (no LLM judge), on six systems: ours (mouth only; mouth + head), LLM-jp-Moshi-v1, J-Moshi-ext,
-Haru-4B, GPT-Live-1. M3-DuplexBench is not used. fdb-ja is prepared beside stages C and D; our systems run on
-it only after the release and the owner's hands-on tuning. About $35-80 of Modal and $20-35 of OpenAI.
+Haru-4B, GPT-Live-1. M3-DuplexBench is not used. fdb-ja is prepared beside stages C and D. M7-E5 needs no signal
+from the owner (2026-12-14; the owner changes no configuration in the hands-on tuning): it starts as soon as M7-D5
+is merged, with the configuration D5 approves. Until then the firewall holds: ours never runs on fdb-ja items and
+nothing is scored. About $35-80 of Modal and $20-35 of OpenAI (the owner's limit there: $130).
 
 ## 8. Evaluation rules
 

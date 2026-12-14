@@ -139,7 +139,8 @@ back in one container, on the engine that is served (`profile_ja_live.yaml`), wh
   of native mode>` has the score `native`: native mode on the same turns by the checks as they are now, and
   McNemar's test of the run against it; a native result without a reply for an item of the run stops the plan
   before the engine is opened, so both sides have the same turns. The pack alone and the head are paired as
-  two runs of one name in one result (`paired`). `configs/eval/head_pilot.json` is the plan of the pilot.
+  two runs of one name in one result (`paired`). `configs/eval/head_pilot.json` is the plan of the pilot,
+  `head_final_cv.json` and `head_final_voices.json` those of D3's final run, at C1's decoding on both sides.
   A conversation in which the engine can sample nothing (`paper_step.Stuck`: every row is banned, inside a
   character under the rule of repetition) is left out of the rows of that run and of its native mode alone, and
   the run has `failed`, by item what the state machine had read: its `items` are fewer than those of the other
@@ -214,8 +215,8 @@ variant's run against `silenced` of the plain run, the same items.
 ## fdb-ja (tasks M7-E2 to M7-E5)
 
 A Japanese full-duplex benchmark after Full-Duplex-Bench v1/v1.5, to compare our system with other models (decision
-0154). Firewall: nothing of fdb-ja feeds a plan v2 decision, and nobody scores any system's outputs before the owner's
-'fdb-ja: run ours' (until then a run is only checked complete). The protocol is `configs/eval/fdb_ja.json`, frozen
+0154). Firewall: nothing of fdb-ja feeds a plan v2 decision, and nobody scores any system's outputs before M7-D5 is
+merged; M7-E5 then starts with no signal (the owner, 2026-12-14; until then a run is only checked complete). The protocol is `configs/eval/fdb_ja.json`, frozen
 before any system runs on the set; it changes only for a bug that affects every system, with a decision record.
 Code: `saplex.eval.fdb` (`build`, `texts`, `protocol`, `adapters`, `score`); every model is a function given to
 it.

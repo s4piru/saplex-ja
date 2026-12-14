@@ -199,6 +199,22 @@ def test_the_plan_of_the_pilot_pairs_the_head_with_the_pack_alone_on_sets_of_dev
     assert counts == {("facts-common-voice-dev", 20), ("facts-dev-voices", 12)}  # the same items under every setting
 
 
+def test_the_plans_of_the_final_run_pair_the_head_with_the_pack_alone_at_c1s_decoding_on_the_same_items():
+    folder = Path(__file__).parents[2] / "configs" / "eval"
+    decoding = {"nudge": 0, "silence_temperature": 1.0}  # C1's, on both sides of every comparison (decision 0153)
+    wanted = {
+        # Real speech: the pack alone, then the head at three biases, and under the safety net.
+        "head_final_cv.json": [{"head": False}, {}, {"delegate": 3.0}, {"delegate": -3.0}, {"net": True}],
+        "head_final_voices.json": [{"head": False}, {}, {"net": True}],
+    }
+    for name, hows in wanted.items():
+        asked = json.loads((folder / name).read_text(encoding="utf-8"))
+        assert [entry["how"] for entry in asked] == [how | decoding for how in hows]
+        assert all(entry["native"] == "/runs/M7-A7/20261209T070833Z/result.json" for entry in asked)
+        assert len({(entry["set"], entry["count"]) for entry in asked}) == 1  # the same items under every setting
+        assert all("sealed" not in entry["set"] and "-dev" in entry["set"] for entry in asked)
+
+
 def test_a_stuck_conversation_is_left_out_on_both_sides_and_a_missing_native_reply_stops_the_plan_before_it_opens(
     homes,  # noqa: F811
     tmp_path,
