@@ -273,6 +273,53 @@ def test_evaluate_runs_the_engine_over_the_items_in_the_child(child, tmp_path, m
     assert ran[4][0].profile == file and ran[4][0].head is None  # another pack alone: no head
 
 
+def test_fdb_runs_the_served_engine_over_the_items_of_fdb_ja_frame_by_frame_with_the_runs_seed(
+    child, tmp_path, monkeypatch
+):
+    from saplex.eval.fdb import CONFIG, adapters
+    from saplex.serve.engines.base import StepOut
+
+    items = [{"id": "smoke-qa-000", "seconds": 0.1}]
+    (tmp_path / "items.json").write_text(json.dumps(items), encoding="utf-8")
+    adapters.write_wav(tmp_path / "smoke-qa-000.wav", np.zeros(2400))
+    paper.fdb(tmp_path / "items.json", tmp_path, tmp_path / "out", 99.0, pack="M7-C2/run", persona="/p.txt")
+    asked = json.loads(child[0][0][-1])
+    assert child[0][0][-2] == "fdb" and child[0][2] == 99.0
+    assert asked == {
+        "items": str(tmp_path / "items.json"),
+        "folder": str(tmp_path),
+        "out": str(tmp_path / "out"),
+        "head": "",
+        "pack": "M7-C2/run",
+        "persona": "/p.txt",
+    }
+    events = []
+
+    class Engine:
+        frame_samples = 1920
+
+        def open(self):
+            events.append("open")
+
+        def start(self, seed):
+            events.append(("start", seed))
+
+        def step(self, pcm):
+            return StepOut(pcm=np.zeros(1920, np.float32), token=None, kind="none")
+
+        def close(self):
+            events.append("close")
+
+    monkeypatch.setattr(paper, "profile", lambda pack, out: f"the profile of {pack}")
+    monkeypatch.setattr(
+        "saplex.serve.engines.paper_ja.served", lambda profile, watch: events.append(profile) or Engine()
+    )
+    paper.main("fdb", asked)
+    assert events == ["the profile of /runs/M7-C2/run", "open", ("start", CONFIG["seeds"]["run"]), "close"]
+    output = adapters.load(tmp_path / "out" / "smoke-qa-000.npz")
+    assert output["times"] == [0.08, 0.16] and output["fed"] == 0.16  # two frames of 80 ms for 0.1 s of input
+
+
 def test_cold_starts_the_worker_again_and_again_and_keeps_the_phases_of_every_start_as_it_goes(
     tmp_path, monkeypatch, capsys
 ):

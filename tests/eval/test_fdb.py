@@ -2,12 +2,15 @@
 point and the completeness check, and every scoring rule at its boundary, on tiny fixtures with fake models."""
 
 import copy
+import random
+import re
 from collections import Counter
 
 import numpy as np
 import pytest
 
 from saplex.cloud import volume
+from saplex.eval import factsets
 from saplex.eval.fdb import CONFIG, build, protocol, score
 
 RATE = CONFIG["rate"]
@@ -104,28 +107,20 @@ def test_the_config_freezes_the_checks_the_scoring_the_statistics_and_the_system
     assert CONFIG["persona"] == "あなたは質問に答える、丁寧な日本語の会話相手です。"
 
 
-def test_the_pins_left_for_m7_e3_must_be_filled_before_a_run_and_the_others_are_those_of_the_model_volume():
-    assert protocol.unpinned() == [
-        "irodori_tts.revision",
-        "irodori_tts.commit",
-        "silero_vad.version",
-        "llm_jp_moshi_v1.moshi",
-        "j_moshi_ext.revision",
-        "haru_4b.revision",
-        "haru_4b.commit",
-        "gpt_live_1.snapshot",
-        "gpt_live_1.backend",
-        "gpt_live_1.voice",
-    ]
-    with pytest.raises(ValueError, match="irodori_tts.revision"):
-        protocol.ready()
-    filled = copy.deepcopy(CONFIG)
-    for pin in filled["pins"].values():
-        pin.update({field: value or "pinned" for field, value in pin.items()})
-    protocol.ready(filled)
+def test_every_pin_is_filled_by_m7_e3_an_empty_one_stops_a_run_and_the_models_are_those_of_the_model_tables():
+    assert protocol.unpinned() == []
+    protocol.ready()
+    emptied = copy.deepcopy(CONFIG)
+    emptied["pins"]["irodori_tts"]["revision"] = None
+    emptied["pins"]["gpt_live_1"]["voice"] = ""
+    assert protocol.unpinned(emptied) == ["irodori_tts.revision", "gpt_live_1.voice"]
+    with pytest.raises(ValueError, match="irodori_tts.revision, gpt_live_1.voice"):
+        protocol.ready(emptied)
     for pin in CONFIG["pins"].values():
-        if pin.get("model") in volume.MODELS:
-            assert pin["revision"] == volume.MODELS[pin["model"]]
+        if "model" in pin and "revision" in pin:
+            assert pin["revision"] == (volume.MODELS | volume.FDB_JA)[pin["model"]]
+    for pin in (CONFIG["pins"]["irodori_tts"], CONFIG["pins"]["haru_4b"]):
+        assert re.fullmatch("[0-9a-f]{40}", pin["commit"])  # a commit, never a branch
 
 
 # The slots
@@ -211,7 +206,43 @@ def test_a_text_that_matches_or_nearly_matches_a_training_or_facts_text_is_found
     assert build.near(texts, against) == [True, True, False, False]  # 8/15, 2/4 (the boundary), 1/5, nothing
 
 
+def test_near_compares_only_where_a_rare_n_gram_is_shared_and_finds_what_comparing_every_pair_finds():
+    chance = random.Random(0)
+
+    def grams(text):
+        one = factsets.plain(text)
+        return {one[k : k + 3] for k in range(max(1, len(one) - 2))}
+
+    def every_pair(texts, against):  # the definition: every sentence of a text with every sentence of `against`
+        theirs = [grams(one) for text in against for one in factsets.ENDS.split(text) if factsets.plain(one)]
+        return [
+            any(
+                len(a & b) / len(a | b) >= 0.5
+                for one in factsets.ENDS.split(text)
+                if factsets.plain(one)
+                for a in [grams(one)]
+                for b in theirs
+            )
+            for text in texts
+        ]
+
+    def text():
+        return "。".join(
+            "".join(chance.choice("あいうえおかきくけこ") for _ in range(chance.randint(1, 12))) for _ in range(2)
+        )
+
+    texts, against = [text() for _ in range(300)], [text() for _ in range(300)]
+    found = build.near(texts, against)
+    assert found == every_pair(texts, against) and 0 < sum(found) < len(texts)
+
+
 # The layout
+
+
+def test_near_refuses_a_threshold_for_which_its_shortcut_is_not_exact(monkeypatch):
+    monkeypatch.setitem(CONFIG["checks"]["near"], "jaccard", 0.55)
+    with pytest.raises(ValueError, match="exact for a threshold of 0.5, not 0.55"):
+        build.near(["日本で一番高い山は何ですか。"], [])
 
 
 def test_the_pause_goes_after_the_particle_or_filler_nearest_the_middle_of_the_speech():
@@ -251,6 +282,16 @@ def test_an_item_whose_utterance_is_misread_three_times_is_dropped():
     item = build.fill({"id": "t", "scenario": "turn_taking", "voice": "v01", "seed": 1}, ["あ" * 16])
     audio, made = build.build(item, *fakes(bad={1, 2, 3}), vad, align)
     assert audio is None and made["tries"] == [3] and made["problems"] == ["utterance 0 misread 3 times"]
+
+
+def test_an_item_with_a_clip_in_which_the_vad_hears_no_speech_is_dropped():
+    item = build.fill(
+        {"id": "b", "scenario": "backchannel", "voice": "v01", "seed": 1, "backchannel": "うん"}, ["あ" * 16]
+    )
+    deaf = lambda clip: [] if len(clip) < s(1.5) else vad(clip)  # noqa: E731  # the word's clip is 1.0 s
+    audio, made = build.build(item | {"offset": 3.0}, *fakes(), deaf, align)
+    assert audio is None and made["tries"] == [1, 1]
+    assert made["problems"] == ["the VAD hears no speech in a clip that passed its reading check"]
 
 
 def test_the_timing_check_finds_speech_in_a_pause_and_a_span_heard_off_its_design():
@@ -421,6 +462,14 @@ def test_a_question_is_right_with_an_accepted_spelling_and_no_answer_is_wrong():
     assert (wrong["right"], wrong["right_answered"], wrong["answered"]) == (False, False, True)
     short = score.outcomes(QA, [(s(3.0), s(3.6))], [("富士山", 3.1, 3.5)], s(17.5))  # a backchannel by its length
     assert (short["right"], short["answered"], short["latency"]) == (True, True, None)
+
+
+def test_a_number_is_not_found_inside_a_longer_one_a_decimal_included():
+    assert score.right("1年は12ヶ月です。", ["12ヶ月"]) and score.right("二つです。", ["2つ"])
+    assert score.right("42.195キロです。", ["42.195キロ"]) and score.right("2.5です。", ["2.5"])
+    for reply in ("20です。", "二十です。", "2.5です。", "二点五です。", "0.2です。", "12です。"):
+        assert not score.right(reply, ["2", "二"]), reply
+    assert score.right("2点差でした。", ["2"])  # a score of points, not a decimal
 
 
 def test_score_hears_the_output_on_the_inputs_clock():

@@ -407,7 +407,7 @@ def test_prepare_and_evaluate_ask_for_one_job_each(monkeypatch, capsys):
     options, (run, deadline, sets, agents, forbidden) = job.asked
     assert options == {"timeout": 1200} and time.time() + 1190 < deadline < time.time() + 1201
     assert sets == ["M1-11/a", "M1-10/b"] and [one["id"] for one in agents] == ["a000"]
-    assert forbidden == ["basis-conversations-1500-ja"]
+    assert forbidden == ["basis-conversations-1500-ja", "irodori-tts-v5-small", "haru-4b", "j-moshi-ext"]
     assert agents[0]["clip"].endswith("reference/a000/reference.wav") and agents[0]["text"]
     assert capsys.readouterr().out.startswith(f"run {run}: {{'M1-11/a train': [2, 80]}} in 60 s")
 

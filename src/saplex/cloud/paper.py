@@ -3,8 +3,9 @@
 `pack_models` and `measure` run in the container of the job on the provider's Python. Torch, moshi and the authors'
 package are in the authors' environment alone, so both start the authors' Python on this module, and `main` is
 that child: `pack` writes the files that a profile names, `answer` lets the engine answer spoken questions,
-`evaluate` runs it over the items of JA-FDB-mini (`saplex.eval.run`). `live` starts the worker of a deployment on
-this host, and its child `visit` is the client of that worker, as the gateway is one (`scripts/measure_live.py`).
+`evaluate` runs it over the items of JA-FDB-mini (`saplex.eval.run`), `fdb` over those of fdb-ja
+(`saplex.eval.fdb.adapters`). `live` starts the worker of a deployment on this host, and its child `visit` is the
+client of that worker, as the gateway is one (`scripts/measure_live.py`).
 `cold` starts that worker several times for the phases of its cold start (`scripts/measure_start.py`). `snapshot`
 holds the check of the compiler's cache in an engine that a GPU memory snapshot keeps (`saplex.cloud.snapshot`).
 """
@@ -146,6 +147,40 @@ def evaluate(
     args |= {"head": head, "pack": pack, "persona": persona} if head or pack else {}
     call("evaluate", args, deadline)
     return json.loads((Path(out) / "result.json").read_text(encoding="utf-8"))
+
+
+def fdb(items, folder, out, deadline, head="", pack="", persona=""):
+    """The engine as it is served, of the thinker of the pack `pack` if one is named (`profile`), with the head of
+    the head LoRA `head` if one is named (the system message in the file `persona`), at real-time pace then, over
+    the items of fdb-ja in the file `items` whose inputs are in `folder` (`saplex.eval.fdb.adapters.run_items`):
+    one output a file in `out`, 80 ms frames, the run's seed. Only the smoke set until the owner's 'fdb-ja: run
+    ours'."""
+    args = {"items": str(items), "folder": str(folder), "out": str(out), "head": head, "pack": pack}
+    args["persona"] = persona
+    call("fdb", args, deadline)
+
+
+def engine_of(out, live, head="", other="", persona=""):
+    """The paper engine of an evaluation, not yet open: the engine that is served if `live` (else the profile of
+    the evaluations), of the thinker of the pack in the folder `other` on the volume of the runs if one is named
+    (`profile`, below `out`), and with `head`, the run of a head LoRA, with its head (the system message in the
+    file `persona`) and the head pack of that LoRA (`paper_ja.head_pack`), held at real-time pace
+    (`saplex.eval.headed.Paced`)."""
+    import replay
+
+    from saplex.serve.engines.paper_ja import head_pack, served
+
+    file = replay.LIVE
+    if other:
+        Path(out).mkdir(parents=True, exist_ok=True)
+        file = profile(Path(volume.RUNS_MOUNT, other), out)
+    if head:
+        from saplex.eval.headed import Paced
+
+        engine = served(file, watch=True, head=Path(persona).read_text(encoding="utf-8").strip())
+        engine.head_pack = str(head_pack(file, Path(volume.RUNS_MOUNT, head)))
+        return Paced(engine)
+    return served(file, watch=True) if live else replay.ENGINES["paper_ja"]()
 
 
 def compare(rows, heard) -> dict:
@@ -317,27 +352,22 @@ def main(action, args):
         args["prompt"] = PERSONA.format(args.pop("persona"))  # the system turn alone: two channels
         print(MARK + json.dumps(pack(**args, ear=student)), flush=True)
     elif action == "evaluate":
-        import replay
-
         from saplex.eval import run
-        from saplex.serve.engines.paper_ja import head_pack, served
 
         # E11 and a plan are measured on the engine that is served, the others on the profile of the evaluations.
         live = args["chains"] or args.get("plan")
         head, other, persona = (args.pop(name, "") for name in ("head", "pack", "persona"))
-        file = replay.LIVE
-        if other:
-            Path(args["out"]).mkdir(parents=True, exist_ok=True)
-            file = profile(Path(volume.RUNS_MOUNT, other), args["out"])
-        if head:
-            from saplex.eval.headed import Paced
+        run.main(engine_of(args["out"], live, head, other, persona), **args)
+    elif action == "fdb":
+        from saplex.eval.fdb import CONFIG, adapters, protocol
 
-            engine = served(file, watch=True, head=Path(persona).read_text(encoding="utf-8").strip())
-            engine.head_pack = str(head_pack(file, Path(volume.RUNS_MOUNT, head)))
-            engine = Paced(engine)
-        else:
-            engine = served(file, watch=True) if live else replay.ENGINES["paper_ja"]()
-        run.main(engine, **args)
+        protocol.ready()
+        items = json.loads(Path(args["items"]).read_text(encoding="utf-8"))
+        engine = engine_of(args["out"], True, args["head"], args["pack"], args["persona"])
+        engine.open()
+        seed = CONFIG["seeds"]["run"]
+        adapters.run_items(lambda item: adapters.drive(engine, item["audio"], seed), items, args["folder"], args["out"])
+        engine.close()
     elif action == "visit":
         visit(**args)
     elif action == "questions":
