@@ -109,7 +109,7 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-C5 | Release preparation | M7-D3, M7-D4, M7-C7 | doing | #169, PRs #240, #244: one region (`us-west`, the owner's), `STALE_S` 1.5 s, sessions of 60 s, 20 s of silence (decisions 0113, 0120); the load test once, on the final engine |
 | M7-D5 | The release gate | M7-D3, M7-D4, M7-C5 | todo | #175: the one release gate, the head behind its switch |
 | M7-E1 | Final comparison from the logs | M7-D5 | todo | from the logged per-item results only (the owner, 2026-12-13; decision 0154) |
-| M7-E2 | fdb-ja: protocol, builder and scoring code | | todo | decision 0154; low priority, beside stages C and D |
+| M7-E2 | fdb-ja: protocol, builder and scoring code | | doing | #339, PR #340: the protocol frozen in `configs/eval/fdb_ja.json`, `saplex.eval.fdb`; decision 0154; low priority, beside stages C and D |
 | M7-E3 | fdb-ja: the set, the adapters and the smoke runs | M7-E2 | todo | |
 | M7-E4 | fdb-ja: the four other systems | M7-E3 | todo | GPT-Live-1 waits for the owner's OK on the OpenAI terms |
 | M7-E5 | fdb-ja: ours, the scores and the report | M7-E4 | todo | waits for the owner's 'fdb-ja: run ours' |
