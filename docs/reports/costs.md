@@ -22,9 +22,10 @@ about $0.13 of the owner's $130.**
 
 A task's amount is a guide since 2026-12-10 (the owner); the limit is the month's total. Forecast of what is still to
 spend (2026-12-14, 11:41 UTC; C4, C5, C7 and D3 are done, C7's remainder rides the owner's staging, E1 needs no GPU): D5
-$25, fdb-ja $27-72: about $52-97, so the month ends near $1,750-1,795, $205 or more under the cap. Launch rule (the
-owner, 2026-12-14): the month's total + the job's ceiling + 45 <= 2,000; an fdb-ja job waits whenever it would take room
-plan v2 needs.
+$25-60, fdb-ja $27-72, Haru-122B $30-100 (waits for January if the month cannot hold it): about $82-232, so the month
+ends near $1,780-1,930. Launch rule (the lead's, after the owner's word of 2026-12-14 that the month may be used up to
+$2,000): the month's total + the job's ceiling + what plan v2 still needs <= 2,000; an fdb-ja job waits whenever it
+would take room plan v2 needs.
 
 ## Rows by task
 
