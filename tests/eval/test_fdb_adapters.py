@@ -229,13 +229,41 @@ def test_the_loop_waits_20_s_for_a_model_that_never_speaks_and_ends_15_s_after_t
     assert np.array_equal(heard[: round(starts[0] * RATE)], track[: round(starts[0] * RATE)] / 32768)
 
 
-def test_the_loop_starts_the_next_question_once_the_model_has_spoken_and_then_been_silent_1_5_s(monkeypatch):
+def test_the_loop_starts_the_next_question_once_the_model_has_taken_the_turn_and_then_been_silent_1_5_s(monkeypatch):
     monkeypatch.setitem(CONFIG["noise"], "seconds", 5.0)
-    output, starts, ends = looped(Heard(delay=11), [RATE, RATE // 2, RATE, RATE], protocol.noise())
-    # Its echo of each question ends 0.96 s after it, and the room tone it echoes is not speech.
+    output, starts, ends = looped(Heard(delay=11), [RATE, RATE, 3 * RATE // 2, RATE], protocol.noise())
+    # Its echo of each question, 1 s or longer, ends 0.96 s after it, and the room tone it echoes is not speech.
     assert all(0.96 + 1.5 <= b - a < 0.96 + 1.5 + 0.1 for a, b in zip(ends, starts[1:], strict=False))
     output, starts, ends = looped(Heard(delay=11), [RATE // 5] * 4, protocol.noise())
-    assert all(b - a >= 20.0 for a, b in zip(ends, starts[1:], strict=False))  # 0.2 s of speech is not 0.25 s
+    assert all(b - a >= 20.0 for a, b in zip(ends, starts[1:], strict=False))  # 0.2 s of speech is no take-over
+
+
+class Talker(adapters.Silent):
+    """Says 0.3 of full scale over the spans `plan` (s, counted from the first frame its input is quiet after a
+    question) and nothing else."""
+
+    def __init__(self, plan):
+        self.plan = plan
+
+    def start(self, seed):
+        self.quiet = 0
+
+    def step(self, pcm):
+        self.quiet = 0 if np.abs(pcm).max() > 0.1 else self.quiet + 1
+        said = any(a <= self.quiet * 0.08 < b for a, b in self.plan)
+        return StepOut(pcm=np.full(1920, 0.3 if said else 0.0, np.float32), token=None, kind="none")
+
+
+def test_a_filler_and_a_thinking_silence_do_not_bring_the_next_question_onto_the_answer():
+    # 0.4 s of filler 0.2 s after the question, 2 s of thought, then an answer of 1.5 s: the turn is taken by the
+    # answer alone (the filler is under scoring.backchannel.seconds), and the next question waits 1.5 s behind it.
+    output, starts, ends = looped(Talker([(0.2, 0.6), (2.6, 4.1)]), [RATE] * 4, np.zeros(RATE, "<i2"))
+    assert all(4.1 + 1.5 <= b - a < 4.1 + 1.5 + 0.25 for a, b in zip(ends, starts[1:], strict=False)), starts
+
+
+def test_a_short_answer_does_not_take_the_turn_and_the_next_question_comes_after_20_s():
+    output, starts, ends = looped(Talker([(0.2, 0.8)]), [RATE] * 4, np.zeros(RATE, "<i2"))  # 0.6 s
+    assert all(0 <= b - a - 20.0 < 0.08 for a, b in zip(ends, starts[1:], strict=False)), starts
 
 
 def test_the_loop_gives_a_model_that_never_stops_60_s_after_each_question():
@@ -256,7 +284,7 @@ def test_check_finds_a_dialogue_without_a_start_for_each_question_or_its_15_s_be
 
 
 class Peer(Socket):
-    """A fake GPT-Live that answers each question, once it has gone quiet, with 0.3 s of speech in one delta."""
+    """A fake GPT-Live that answers each question, once it has gone quiet, with 1.2 s of speech in one delta."""
 
     def __init__(self):
         super().__init__(closed={"type": "session.closed", "usage": {"seconds": 3}})
@@ -267,7 +295,7 @@ class Peer(Socket):
         if event["type"] == "session.input_audio.append":
             loud = np.abs(np.frombuffer(base64.b64decode(event["audio"]), "<i2")).max() > 1000
             if self.loud and not loud:
-                answer = np.full(round(0.3 * RATE), 16384, "<i2").tobytes()
+                answer = np.full(round(1.2 * RATE), 16384, "<i2").tobytes()
                 self.queue.put_nowait(json.dumps({"type": "session.output_audio.delta", "delta": encode(answer)}))
             self.loud = loud
             self.sent.append(event)
@@ -276,15 +304,15 @@ class Peer(Socket):
 
 
 def test_converse_runs_the_loop_on_the_audio_as_a_listener_hears_it(monkeypatch):
-    rules = {"lead": 0.06, "silence": 0.1, "wait": 1.0, "most": 3.0, "after": 0.1}
+    rules = {"lead": 0.06, "silence": 0.1, "wait": 2.0, "most": 3.0, "after": 0.1}
     for key, value in rules.items():
         monkeypatch.setitem(CONFIG["scenarios"]["multi_qa"], key, value)
     given = adapters.source({"clips": [np.full(2400, 0.5, np.float32)] * 4, "track": np.zeros(RATE, "<i2")})
     output, found = asyncio.run(adapters.converse(Peer(), given, {}, wait=2.0, every=0.05))
     starts, ends = output["starts"], [start + 0.1 for start in output["starts"]]
     assert len(starts) == 4 and starts[0] == 0.06 and found["usage"] == {"seconds": 3}
-    # Each answer came at once but plays for 0.3 s: the next question waits for its end and 0.1 s of silence.
-    assert all(0.4 <= b - a < 0.9 for a, b in zip(ends, starts[1:], strict=False)), (starts, output["times"])
+    # Each answer came at once but plays for 1.2 s: the next question waits for its end and 0.1 s of silence.
+    assert all(1.3 <= b - a < 1.8 for a, b in zip(ends, starts[1:], strict=False)), (starts, output["times"])
     assert len(output["times"]) == 4 and output["fed"] >= round(ends[-1] + 0.1, 6)
 
 

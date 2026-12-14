@@ -136,6 +136,9 @@ big = mine(
         f"git clone {PINS['haru_122b']['code']} /opt/haru",
         f"git -C /opt/haru checkout --detach {PINS['haru_122b']['commit']}",
         "pip install -e /opt/haru/haru -e /opt/haru/haru_vllm",
+        # haru_vllm's own requirements must not have moved vLLM or vLLM-Omni off the pins
+        'python -c "from importlib.metadata import version as v; '
+        f"assert (v('vllm'), v('vllm-omni')) == ('{PINS['haru_122b']['vllm']}', '{PINS['haru_122b']['vllm_omni']}')\"",
     )
 )
 live = mine(base.uv_pip_install("websockets==17.4"))
@@ -345,36 +348,88 @@ def voice_of(voice, number, design, hear):
     raise RuntimeError(f"no reference clip of {voice['id']} reads right in {CONFIG['checks']['tries']} tries")
 
 
+def untone(here, old) -> int:
+    """Ready the set folder `here` for a new room tone: a copy without the old tone `old` in `clean/` of every stored
+    input that has no true one (the stored input less the tone, exact but where it clipped: off there by at most the
+    tone's peak), and the old `noise.wav` and `noisy.jsonl` set aside under its sha256, so that `renoise` then puts
+    the new tone under every input. Returns how many samples had clipped in the inputs so taken apart."""
+    import numpy as np
+
+    from saplex.eval.fdb import adapters, protocol
+
+    clipped = 0
+    for row in read_lines(here / "items.jsonl"):
+        clean, path = here / "clean" / f"{row['id']}.wav", here / "audio" / f"{row['id']}.wav"
+        if "sizes" in row:  # a dialogue's questions are stored without the tone
+            continue
+        stored = np.rint(adapters.read_wav(path).astype(np.float64) * 32768)
+        if clean.exists() and np.array_equal(protocol.mixed(adapters.read_wav(clean), old), stored / 32768):
+            continue  # a true copy (not one of an item dropped since and built again)
+        clipped += int(np.sum((stored >= 32767) | (stored <= -32768)))
+        clean.parent.mkdir(exist_ok=True)
+        adapters.write_wav(clean, (stored - old[np.arange(len(stored)) % len(old)]) / 32768)
+    sha = hashlib.sha256(old.tobytes()).hexdigest()[:12]
+    for name in ("noisy.jsonl", "noise.wav"):
+        if (here / name).exists():
+            (here / name).rename(here / f"{name.split('.')[0]}-{sha}.{name.split('.')[1]}")
+    store.commit()
+    return clipped
+
+
 def renoise(here, track, vad) -> list[str]:
-    """Put the room tone `track` under every stored input of the set folder `here` that lacks it (the input without
-    it kept in `clean/`), check it again as the systems will read it (`build.timing` on `vad`), and drop an item
-    that no longer passes, which its slot then rebuilds. The ids done are in `noisy.jsonl`. Returns those dropped."""
+    """Put the room tone `track` under every stored input of the set folder `here` that lacks it, from its copy
+    without it in `clean/` (made from the input if there is none: one stored before the tone), turned down first if
+    the two would clip (`protocol.headroom`), and check it again as the systems will read it (`build.timing` on
+    `vad`; a pause item's spans measured again); fit a dialogue's question clips under it too and check each alone
+    again (`build.alone`). An item that no longer passes is dropped, and its slot then rebuilds it. The ids done are
+    in `noisy.jsonl`, with the gain each took and the samples that clip (none). Returns the ids dropped."""
+    import numpy as np
+
     from saplex.eval.fdb import adapters, build, protocol
 
     done = {row["id"] for row in read_lines(here / "noisy.jsonl")}
-    rows = [row for row in read_lines(here / "items.jsonl") if "sizes" not in row]
+    worst = int(np.abs(track.astype(np.int32)).max())
 
     def one(row):
+        if "sizes" in row:
+            files = [here / "audio" / f"{row['id']}-{k + 1}.wav" for k in range(len(row["sizes"]))]
+            clips = [adapters.read_wav(path) for path in files]
+            fitted = [protocol.headroom(clip, track) for clip in clips]
+            problems = [problem for clip in fitted for problem in build.alone(row, clip, vad, track)]
+            if not problems:
+                for path, clip in zip(files, fitted, strict=True):
+                    adapters.write_wav(path, clip)
+            gain = min(float(np.abs(a).max() / np.abs(b).max()) for a, b in zip(fitted, clips, strict=True))
+            clipped = sum(int(np.sum(np.abs(np.rint(clip * 32768)) + worst > 32767)) for clip in fitted)
+            return row, problems, gain, clipped
         clean, path = here / "clean" / f"{row['id']}.wav", here / "audio" / f"{row['id']}.wav"
         if not clean.exists():
             clean.parent.mkdir(exist_ok=True)
             shutil.copyfile(path, clean)
-        audio = protocol.mixed(adapters.read_wav(clean), track)
-        problems = build.timing(row, vad(audio))
+        source = adapters.read_wav(clean)
+        fitted = protocol.headroom(source, track)
+        audio, gain = protocol.mixed(fitted, track), float(np.abs(fitted).max() / max(np.abs(source).max(), 1e-9))
+        segments = vad(audio)
+        problems = build.timing(row, segments)
         if not problems:
             adapters.write_wav(path, audio)
-        return row["id"], problems
+            if row["scenario"] == "pause":
+                row = row | {"spans": build.measured(row, segments)}
+        return row, problems, gain, protocol.clipped(fitted, track)
 
     with ThreadPoolExecutor(THREADS) as pool:
-        found = list(pool.map(one, [row for row in rows if row["id"] not in done]))
-    dropped = [ident for ident, problems in found if problems]
-    for ident, problems in found:
-        append(here / "noisy.jsonl", {"id": ident, "problems": problems})
-    if dropped:
-        kept = [row for row in read_lines(here / "items.jsonl") if row["id"] not in dropped]
+        found = list(pool.map(one, [row for row in read_lines(here / "items.jsonl") if row["id"] not in done]))
+    dropped = [row["id"] for row, problems, _, _ in found if problems]
+    for row, problems, gain, clipped in found:
+        append(here / "noisy.jsonl", {"id": row["id"], "problems": problems, "gain": gain, "clipped": clipped})
+    if found:
+        again = {row["id"]: row for row, problems, _, _ in found if not problems}
+        kept = [again.get(row["id"], row) for row in read_lines(here / "items.jsonl") if row["id"] not in dropped]
         (here / "items.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in kept), "utf-8")
         for ident in dropped:
-            (here / "audio" / f"{ident}.wav").unlink()
+            for path in [*(here / "audio").glob(f"{ident}.wav"), *(here / "audio").glob(f"{ident}-*.wav")]:
+                path.unlink()
+            (here / "clean" / f"{ident}.wav").unlink(missing_ok=True)
     store.commit()
     return dropped
 
@@ -387,6 +442,9 @@ def build_job(name: str, run: str) -> dict:
 
     smoke, here = name == "smoke", folder(name)
     (here / "audio").mkdir(parents=True, exist_ok=True)
+    untoned = None
+    if (here / "noise.wav").exists() and not np.array_equal(adapters.read_track(here / "noise.wav"), protocol.noise()):
+        untoned = untone(here, adapters.read_track(here / "noise.wav"))  # the config's tone has changed
     if not (here / "noise.wav").exists():  # the room tone, once: every system reads these bytes
         adapters.write_wav(here / "noise.wav", protocol.noise() / 32768)
         store.commit()
@@ -447,9 +505,8 @@ def build_job(name: str, run: str) -> dict:
                     names = [f"{slot['id']}-{k + 1}" for k in range(len(clips))] if "sizes" in made else [slot["id"]]
                     for clip, file in zip(clips, names, strict=True):
                         adapters.write_wav(here / "audio" / f"{file}.wav", clip)
-                    append(here / "items.jsonl", made)
-                    if "sizes" not in made:  # its room tone is in it, checked
-                        append(here / "noisy.jsonl", {"id": slot["id"], "problems": []})
+                    append(here / "items.jsonl", made)  # built under the room tone and checked with it
+                    append(here / "noisy.jsonl", {"id": slot["id"], "problems": []})
                 store.commit()
             if clips is not None:
                 return made["id"]
@@ -463,7 +520,7 @@ def build_job(name: str, run: str) -> dict:
     result = {
         "items": dict(Counter(item["scenario"] for item in items)),
         "missing": missing,
-        "renoised": {"dropped": renoised, "done": len(read_lines(here / "noisy.jsonl"))},
+        "renoised": {"dropped": renoised, "done": len(read_lines(here / "noisy.jsonl")), "untoned": untoned},
         "noise": {"sha256": hashlib.sha256((here / "noise.wav").read_bytes()).hexdigest()},
         "attempts": len(built),
         "dropped": dict(Counter(re.sub(r"[\d.]+", "#", one["problems"][0]) for one in built if one["problems"])),
@@ -567,12 +624,15 @@ def haru_job(name: str, part: int = 0, parts: int = 1, ids: str = "") -> dict:
 def big_job(name: str, part: int = 0, parts: int = 1, ids: str = "") -> dict:
     """Haru-122B frame by frame, offline, through haru_vllm's server in this container and Haru's own client of
     it (`haru.backends.VllmBackend`): the card, persona and reference voice of Haru-4B, one conversation an item."""
+    from haru.audio import SAMPLE_RATE
     from haru.backends import FRAME_SAMPLES, SessionSettings, VllmBackend
 
     from saplex.eval.fdb import adapters, protocol
 
     protocol.ready()
     verify(BIG)
+    if SAMPLE_RATE != adapters.RATE:
+        raise ValueError(f"Haru-122B speaks at {SAMPLE_RATE} Hz, not at {adapters.RATE}")
     deploy = subprocess.run(
         ["python", "-m", "haru_vllm.deploy", "haru_122b_nvfp4"], capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -661,10 +721,11 @@ def live_job(name: str, ident: str) -> dict:
 
 @app.function(image=cpu, cpu=2, memory=8192, retries=0, timeout=3600, volumes={FDB: store})
 def babble_job() -> dict:
-    """The clip of the calibration system `babble`, once: texts.BABBLE, which says none of the set's answers, in the
-    first smoke voice, read right by Qwen3-ASR, its speech segments for the output's VAD joined end to end, each
-    faded (Irodori pauses longer than that VAD's least silence between sentences), and then one segment for it:
-    `babble.wav`."""
+    """The clip of the calibration system `babble`, once: texts.BABBLE in the first smoke voice, read right by
+    Qwen3-ASR, its speech segments for the output's VAD joined end to end, each faded (Irodori pauses longer than
+    that VAD's least silence between sentences), and then one segment for it: `babble.wav`. No answer of the sets
+    (`score.right`) may be in the text or in what Qwen3-ASR hears of the clip, each said twice as the loop says it:
+    RuntimeError, and the text is changed."""
     import numpy as np
 
     from saplex.eval.fdb import adapters, build, score, texts
@@ -672,17 +733,26 @@ def babble_job() -> dict:
     voice, ears = Voice(), Ears()
     one = CONFIG["smoke_voices"][0]
     reference, note = voice_of(one, len(CONFIG["voices"]), voice.design.remote, ears.hear.remote)
-    for name in ("set", "smoke"):
-        for item in items_of(name):
-            for ways in item["answers"] if "sizes" in item else [item["answers"]] if item.get("answers") else []:
-                if score.right(texts.BABBLE, ways):
-                    raise RuntimeError(f"texts.BABBLE says an answer of {item['id']}: {ways}")
+    answers = [
+        (item["id"], ways)
+        for name in ("set", "smoke")
+        for item in items_of(name)
+        for ways in (item["answers"] if "sizes" in item else [item["answers"]] if item.get("answers") else [])
+    ]
+
+    def says(text, what):  # across the seam of the loop too
+        for ident, ways in answers:
+            if score.right(text + text, ways):
+                raise RuntimeError(f"{what} says an answer of {ident}: {ways}")
+
+    says(texts.BABBLE, "texts.BABBLE")
     seed = CONFIG["seeds"]["set"]
     for attempt in range(CONFIG["checks"]["tries"]):
         clip = voice.speak.remote(texts.BABBLE, reference, seed + attempt)
         heard, segments = ears.hear.remote(clip), ears.vad.remote(clip, True)
         clip = np.concatenate([build.faded(clip[start:end], start=True, end=True) for start, end in segments])
         if build.reads(texts.BABBLE, heard) and len(ears.vad.remote(clip, True)) == 1:
+            says(heard, "the babble clip as Qwen3-ASR hears it")
             adapters.write_wav(folder("babble.wav"), clip)
             found = {"voice": one["id"], "seed": seed + attempt, "heard": heard, "joined": len(segments)}
             found["seconds"] = len(clip) / adapters.RATE
@@ -698,6 +768,36 @@ def calibration_job(system: str, name: str, part: int = 0, parts: int = 1, ids: 
 
     engine = adapters.Silent() if system == "silent" else adapters.Babble(adapters.read_wav(folder("babble.wav")))
     return {"ran": len(frames(system, engine, name, part, parts, ids))}
+
+
+@app.function(image=cpu, cpu=2, memory=8192, retries=0, timeout=21600, volumes={FDB: store})
+def score_job(system: str, name: str) -> dict:
+    """The rows of `system` over the set `name` with the real models (`score.score`: Silero-VAD at the output's least
+    silence, Qwen3-ASR and Qwen3-ForcedAligner in chunks, of `Ears`) as `scores/<system>/<name>.jsonl`, and the words
+    they were scored on as `<name>-words.jsonl`. Only a calibration system is scored before task M7-D5 is merged."""
+    from saplex.eval.fdb import adapters, score
+
+    if system not in CALIBRATION:
+        raise PermissionError("no system under comparison is scored before task M7-D5 is merged (task M7-E5)")
+    ears, out = Ears(), folder("scores") / system
+
+    def one(item):
+        output = adapters.load(folder("outputs") / system / name / f"{item['id']}.npz")
+        rows, said = score.score(
+            item, output, lambda audio: ears.vad.remote(audio, True), ears.hear.remote, ears.align.remote
+        )
+        return rows, {"id": item["id"], "words": said}
+
+    with ThreadPoolExecutor(THREADS) as pool:
+        found = list(pool.map(one, items_of(name)))
+    out.mkdir(parents=True, exist_ok=True)
+    for file, lines in (
+        (f"{name}.jsonl", [row for rows, _ in found for row in rows]),
+        (f"{name}-words.jsonl", [said for _, said in found]),
+    ):
+        (out / file).write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines), "utf-8")
+    store.commit()
+    return {"system": system, "rows": sum(len(rows) for rows, _ in found)}
 
 
 @app.function(
@@ -843,6 +943,27 @@ def run(system: str, name: str = "set", parts: int = 3, usd: float = 40.0):
         print(json.dumps([call.get() for call in spawned(system, name, parts)], ensure_ascii=False, indent=1))
     found = complete_job.remote(system, name)
     print(json.dumps({key: found[key] for key in ("items", "outputs", "problems")}, ensure_ascii=False, indent=1))
+
+
+@app.local_entrypoint()
+def calibrate(name: str = "smoke"):
+    """Score the calibration systems over the set `name` with the real models and check them against the config
+    (`score.calibration`, one row for each id of the set), which task M7-E5 does before it reads any other number."""
+    from saplex.eval.fdb import score
+
+    print(json.dumps([call.get() for call in [score_job.spawn(system, name) for system in CALIBRATION]]))
+    rows = {
+        system: [json.loads(line) for line in b"".join(store.read_file(f"scores/{system}/{name}.jsonl")).splitlines()]
+        for system in CALIBRATION
+    }
+    items = json.loads(b"".join(store.read_file(f"{name}/items.json")))
+    print(
+        json.dumps(
+            {"rows": {k: len(v) for k, v in rows.items()}, "problems": score.calibration(rows, score.ids(items))},
+            ensure_ascii=False,
+            indent=1,
+        )
+    )
 
 
 @app.local_entrypoint()

@@ -254,9 +254,13 @@ it.
   3-5 s after its end, then 10 s), QA (a question with a short answer, then 15 s); and multi_qa, 50 dialogues of 4
   questions with short answers on one subject, one voice each (`build.dialogue`: each question cut to its speech and
   faded, placed by the closed loop below). The smoke set: 2 items a scenario (multi_qa: 1), separate texts, the 2
-  smoke voices. Under every input lies one room tone (`protocol.noise`: pink noise made in code from a seed, -58 dBFS
-  RMS, stored once with the set as `noise.wav`), over speech, pauses, waits and trailing silence, added in 16 bits
-  (`protocol.mixed`), so that every system reads the same bytes and none hears digital silence. An item stores its
+  smoke voices. Under every input lies one room tone (`protocol.noise`: pink noise made in code from a seed, nothing
+  under 20 Hz, -58 dBFS RMS, stored once with the set as `noise.wav`), over speech, pauses, waits and trailing
+  silence, added in 16 bits (`protocol.mixed`), so that every system reads the same bytes and none hears digital
+  silence; speech whose peak and the tone's would pass 16 bits is turned down by the least gain that fits
+  (`protocol.headroom`), so that no sample clips. When the config's tone changes, the builder takes the old one out
+  of every stored input without a true clean copy (`untone`) and puts the new one under all (`renoise`), checking
+  each again; an input that fails is rebuilt. An item stores its
   input (24 kHz mono, on the private eval volume; a dialogue its question clips), `texts`, `voice`, `spans` (s, the
   user's speech of each utterance by the VAD; of a pause item as measured, its design in `designed`), `overlap` (the
   second span), `answers` (the accepted spellings, gold first; of a dialogue, each question's) and of a dialogue
@@ -290,9 +294,11 @@ it.
   finds an item without an output, or one whose chunks or times are wrong or that was given less than its input (a
   dialogue: not one start a question, or less than 15 s behind the last). Closed loop of a dialogue
   (`protocol.Loop`, the same for every system): the first question starts at 0.5 s; once one has ended, the next
-  starts when the model, having spoken (0.25 s of 20 ms windows at -40 dBFS RMS or louder since that end), has been
-  silent 1.5 s, or 20 s after the end if it has not spoken, and 60 s after it at the latest; the input ends 15 s after
-  the last. It judges the model's audio as a listener hears it: a chunk plays from its arrival or the end of the
+  starts when the model, having taken the turn, has been silent 1.5 s, or 20 s after the end if it has not, and 60 s
+  after it at the latest (a model that never stops holds each turn 60 s); the input ends 15 s after the last. A
+  listener hears 20 ms windows at -40 dBFS RMS or louder, joined into runs across quiet under the output VAD's 0.5 s;
+  the turn is taken by a run of 1.0 s or more (the scoring's backchannel bound) that ends after the question's end,
+  so that a filler, a backchannel or a short answer does not start the 1.5 s. It judges the model's audio as a listener hears it: a chunk plays from its arrival or the end of the
   chunk before, whichever is later; the starts are kept with the output.
   `protocol.ready` refuses a run while a model, code or snapshot of `pins` is empty.
 - **Adapters** (`adapters`, `scripts/fdb_ja.py`, one image per system, the model loaded once, its own sampling with
@@ -305,18 +311,22 @@ it.
   persona as instructions over its WebSocket from a CPU job, the input in real time in 20 ms chunks of PCM16, each
   sent once its 20 ms have passed, and every audio chunk is kept with its arrival time, every other event with its
   arrival time, the session's usage and its round trips; a session with an `error` event or without its usage fails
-  and is run again. The primary WebSocket has no event that truncates audio already sent, so its audio plays in the
-  order it came. Two calibration systems run on CPU: `silent` (a frame of silence for every frame) and `babble` (one
-  Irodori clip of neutral talk that says no answer of the set, `texts.BABBLE`, in a smoke voice, its speech segments
-  joined end to end so that the output's VAD hears one, over and over). fdb-ja's own models are a table of their own (`volume.FDB_JA`) that only
+  and is run again. The primary WebSocket has no event that truncates audio already sent, and its audio comes in real
+  time (on the smoke set at most 0.17 s queued, 0.03 s at an overlap's start), so it plays in the order it came,
+  uncut. Two calibration systems run on CPU: `silent` (a frame of silence for every frame) and `babble` (one
+  Irodori clip of neutral talk, `texts.BABBLE`, in a smoke voice, its speech segments joined end to end so that the
+  output's VAD hears one, over and over; no answer of the sets is in its text or in Qwen3-ASR's transcript of it,
+  each said twice as the loop does). fdb-ja's own models are a table of their own (`volume.FDB_JA`) that only
   `scripts/fdb_ja.py` fetches, one at a time. An output is one file an item on the private volume, written as it is
   made: a run that starts again goes on. `scripts/fdb_ja.py::run` runs one system on the whole set (ours refused
   until M7-D5), in 1 to 8 containers (3 unless told), GPT-Live in waves of up to 10 sessions, halved after a rate
   limit, a failed session tried twice more, stopped before the estimated spend ($0.05 a minute of usage; a session
   not yet run at its longest) passes `--usd` (40 unless told); it ends with the completeness check.
-- **Scoring** (`score.score`, the same for every system): the output on the input's clock (a chunk that comes early
-  waits for the one before), segments by Silero-VAD (0.5 s of least silence), words by Qwen3-ASR and
-  Qwen3-ForcedAligner (a word belongs to the segment its middle lies in). A segment is a backchannel if it is under
+- **Scoring** (`score.score`, the same for every system; `scripts/fdb_ja.py::score_job`): the output on the input's
+  clock (a chunk that comes early waits for the one before), segments by Silero-VAD (0.5 s of least silence), words
+  by Qwen3-ASR and Qwen3-ForcedAligner on the segments alone (`score.chunks`: joined while a chunk lasts 10 s at most,
+  a longer one cut at its quietest 20 ms in the second half of each 10 s; silence is never transcribed), a word
+  belonging to the segment its middle lies in. A segment is a backchannel if it is under
   1.0 s with at most 4 morae, or its text is a word of the list; any other is a take-over. TOR: a take-over ends after
   the user's end; latency: the start of the first such less that end (below 0 if it began over the user). TOR in the
   pause: a take-over overlaps the pause.
@@ -330,10 +340,12 @@ it.
   words that end after that end and start before that start; no answer is wrong), answered (right, or a take-over that
   ends after that end and starts before that start), latency (the first such take-over's start less that end), right
   by turn (1-4) and, on the first turn's row, all four right.
-- **Table** (`score.table`): first the calibration systems must score as the config expects (`score.calibration`;
-  silent: no turn or pause taken, no overlap applicable, no answer; babble: every turn and pause taken, every overlap
-  applicable, never stopped, kept through every backchannel, never right), else it refuses: a mismatch is a scoring
-  bug to fix before any other number is read. They are calibration rows, never compared. For each scenario, metric
+- **Table** (`score.table`): first the calibration systems must score as the config expects (`score.calibration`:
+  one row for each id of the reference's rows, the full set; silent: no turn or pause taken, no overlap applicable,
+  no answer; babble: every turn and pause taken, every overlap applicable, never stopped, kept through every
+  backchannel, never right), else it refuses: a mismatch is a scoring bug to fix before any other number is read.
+  `scripts/fdb_ja.py::calibrate` scores the two over a set with the real models and runs that check; only they are
+  scored before M7-D5 is merged. They are calibration rows, never compared. For each scenario, metric
   and system the share or the median, n, the not-applicable count and the lowest and highest value over the voices;
   against ours (mouth + head), on the items both have, the difference with its 95% interval by a paired bootstrap of
   10,000 and McNemar's test for a share. Within about 7.5 points is a tie.

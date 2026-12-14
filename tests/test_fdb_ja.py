@@ -78,13 +78,14 @@ def test_the_room_tone_goes_once_under_every_stored_input_and_an_input_that_fail
     rows = [
         {"id": "a", "scenario": "qa", "spans": [[0.2, 1.0]]},
         {"id": "b", "scenario": "qa", "spans": [[0.5, 1.0]]},  # its speech starts at 0.2 s: off its design
-        {"id": "m", "scenario": "multi_qa", "sizes": [rate]},  # a dialogue's room tone comes with the loop
+        {"id": "m", "scenario": "multi_qa", "sizes": [rate // 2]},  # a dialogue's questions are stored without it
     ]
     (here / "items.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     clean = np.zeros(2 * rate, np.float32)
     clean[round(0.2 * rate) : rate] = 0.5
     for ident in "ab":
         adapters.write_wav(here / "audio" / f"{ident}.wav", clean)
+    adapters.write_wav(here / "audio" / "m-1.wav", np.full(rate // 2, -1.0, np.float32))  # at full scale
     track = np.full(rate, 20, "<i2")
 
     def vad(audio):
@@ -92,11 +93,53 @@ def test_the_room_tone_goes_once_under_every_stored_input_and_an_input_that_fail
         return [(int(loud[0]), int(loud[-1]) + 1)]
 
     assert script.renoise(here, track, vad) == ["b"]
-    assert adapters.read_wav(here / "clean" / "a.wav").tolist() == adapters.read_wav(here / "clean" / "b.wav").tolist()
+    assert adapters.read_wav(here / "clean" / "a.wav").tolist() == clean.tolist()
     assert adapters.read_wav(here / "audio" / "a.wav")[0] == 20 / 32768 and not (here / "audio" / "b.wav").exists()
+    assert not (here / "clean" / "b.wav").exists()  # its slot builds another item under the same id
+    assert adapters.read_wav(here / "audio" / "m-1.wav")[0] == -(32767 - 20) / 32768  # fitted under the tone
     assert [row["id"] for row in script.read_lines(here / "items.jsonl")] == ["a", "m"]
-    assert [row["problems"] == [] for row in script.read_lines(here / "noisy.jsonl")] == [True, False]
+    noisy = script.read_lines(here / "noisy.jsonl")
+    assert [row["problems"] == [] for row in noisy] == [True, False, True] and [row["clipped"] for row in noisy] == [
+        0
+    ] * 3
+    assert noisy[0]["gain"] == 1.0 and noisy[2]["gain"] == pytest.approx((32767 - 20) / 32768)
     assert script.renoise(here, track, vad) == [] and adapters.read_wav(here / "audio" / "a.wav")[0] == 20 / 32768
+
+
+def test_a_new_room_tone_takes_the_old_one_out_of_every_input_without_a_true_copy_of_its_own(script, tmp_path):
+    import hashlib
+
+    from saplex.eval.fdb import protocol
+
+    here, rate = tmp_path / "set", adapters.RATE
+    (here / "audio").mkdir(parents=True)
+    (here / "clean").mkdir()
+    rows = [{"id": one, "scenario": "qa", "spans": [[0.2, 1.0]]} for one in "acd"]
+    rows.append({"id": "m", "scenario": "multi_qa", "sizes": [rate]})
+    (here / "items.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    old = np.array([20, -10, 5], "<i2")
+    clean = np.zeros(2 * rate, np.float32)
+    clean[round(0.2 * rate) : rate] = 0.5
+    loud = np.where(clean > 0, np.float32(1.0), np.float32(0.0))
+    adapters.write_wav(here / "clean" / "a.wav", clean)  # a true copy
+    adapters.write_wav(here / "clean" / "c.wav", np.zeros(2 * rate))  # the copy of an item dropped since
+    for ident, audio in (("a", clean), ("c", clean), ("d", loud)):
+        adapters.write_wav(here / "audio" / f"{ident}.wav", protocol.mixed(audio, old))
+    (here / "noisy.jsonl").write_text("{}\n", encoding="utf-8")
+    adapters.write_wav(here / "noise.wav", old / 32768)
+    clipped = int(np.sum(protocol.summed(loud, old) > 32767))
+    assert clipped > 0 and script.untone(here, old) == clipped
+    assert adapters.read_wav(here / "clean" / "a.wav").tolist() == clean.tolist()
+    assert adapters.read_wav(here / "clean" / "c.wav").tolist() == clean.tolist()  # the old tone taken out
+    sha = hashlib.sha256(old.tobytes()).hexdigest()[:12]
+    assert sorted(path.name for path in here.iterdir()) == [
+        "audio",
+        "clean",
+        "items.jsonl",
+        f"noise-{sha}.wav",
+        f"noisy-{sha}.jsonl",
+    ]
+    assert not (here / "clean" / "m.wav").exists() and script.commits == [1]
 
 
 def test_the_calibration_systems_run_on_cpu_over_a_set_and_babble_says_its_clip(script, tmp_path):
@@ -110,6 +153,41 @@ def test_the_calibration_systems_run_on_cpu_over_a_set_and_babble_says_its_clip(
     said = adapters.load(tmp_path / "outputs" / "babble" / "smoke" / "smoke-qa-000.npz")["audio"]
     assert said.tolist() == [0.25] * 3840
     assert not adapters.load(tmp_path / "outputs" / "silent" / "smoke" / "smoke-qa-000.npz")["audio"].any()
+
+
+def test_only_a_calibration_system_is_scored_with_the_real_models_and_its_rows_and_words_are_kept(
+    script, tmp_path, monkeypatch
+):
+    with pytest.raises(PermissionError, match="M7-D5"):
+        script.score_job.local("ours-mouth-head", "smoke")
+    rate = adapters.RATE
+    item = {"id": "smoke-qa-000", "scenario": "qa", "voice": "s01", "spans": [[0.0, 1.0]], "seconds": 3.0}
+    (tmp_path / "smoke").mkdir()
+    (tmp_path / "smoke" / "items.json").write_text(json.dumps([item | {"answers": ["東京"]}]), encoding="utf-8")
+    out = tmp_path / "outputs" / "babble" / "smoke"
+    out.mkdir(parents=True)
+    said = np.full(rate, 0.5, np.float32)
+    adapters.save(
+        out / "smoke-qa-000.npz", {"audio": said, "times": [1.5], "lengths": [rate], "fed": 3.0, "text": None}
+    )
+    asked = []
+
+    def vad(audio, output=False):
+        asked.append((len(audio), output))
+        return [(round(1.5 * rate), round(2.5 * rate))]
+
+    ears = types.SimpleNamespace(
+        vad=types.SimpleNamespace(remote=vad),
+        hear=types.SimpleNamespace(remote=lambda clip: "東京です"),
+        align=types.SimpleNamespace(remote=lambda clip, text: [(text, 0.1, 0.9)]),
+    )
+    monkeypatch.setattr(script, "Ears", lambda: ears)
+    assert script.score_job.local("babble", "smoke") == {"system": "babble", "rows": 1}
+    assert asked == [(3 * rate, True)]  # the output on the input's clock, by the output's VAD
+    [row] = script.read_lines(tmp_path / "scores" / "babble" / "smoke.jsonl")
+    assert row["id"] == "smoke-qa-000" and row["right"] and row["latency"] == 0.5
+    [words] = script.read_lines(tmp_path / "scores" / "babble" / "smoke-words.jsonl")
+    assert words["id"] == "smoke-qa-000" and words["words"] == [["東京です", 1.6, 2.4]]
 
 
 def test_babbles_clip_is_read_right_joined_in_one_piece_and_says_no_answer_of_the_set(script, tmp_path, monkeypatch):
@@ -140,8 +218,10 @@ def test_babbles_clip_is_read_right_joined_in_one_piece_and_says_no_answer_of_th
         script, "Voice", lambda: types.SimpleNamespace(design=design, speak=types.SimpleNamespace(remote=speak))
     )
 
+    said = {"babble": texts.BABBLE}  # what the recognizer hears of a babble clip read right
+
     def heard(clip):  # the first babble clip is misread
-        return texts.REFERENCE if len(clip) == rate else "まったくちがうことば" if len(spoken) == 1 else texts.BABBLE
+        return texts.REFERENCE if len(clip) == rate else "まったくちがうことば" if len(spoken) == 1 else said["babble"]
 
     hear = types.SimpleNamespace(remote=heard)
     monkeypatch.setattr(script, "Ears", lambda: types.SimpleNamespace(hear=hear, vad=types.SimpleNamespace(remote=vad)))
@@ -150,10 +230,18 @@ def test_babbles_clip_is_read_right_joined_in_one_piece_and_says_no_answer_of_th
     clip = adapters.read_wav(tmp_path / "babble.wav")
     assert found["joined"] == 2 and len(clip) == 2 * rate and found["seconds"] == pytest.approx(2.0)
     assert len(vad(clip, True)) == 1 and clip[0] < 0.01 and clip[rate - 1] < 0.01 and clip[rate // 2] == 0.5
+    said["babble"] = texts.BABBLE + "長野県"  # read right, but the recognizer hears an answer in the clip
+    with pytest.raises(RuntimeError, match="the babble clip as Qwen3-ASR hears it says an answer of smoke-0"):
+        script.babble_job.local()
     smoke = json.loads((tmp_path / "smoke" / "items.json").read_text(encoding="utf-8"))
     smoke[0]["answers"][1] = ["飲み物"]  # said in texts.BABBLE
     (tmp_path / "smoke" / "items.json").write_text(json.dumps(smoke, ensure_ascii=False), encoding="utf-8")
-    with pytest.raises(RuntimeError, match="says an answer of smoke-0"):
+    with pytest.raises(RuntimeError, match="texts.BABBLE says an answer of smoke-0"):
+        script.babble_job.local()
+    smoke[0]["answers"][1] = ["ますええと"]  # across the seam of the loop: its end, then its start
+    (tmp_path / "smoke" / "items.json").write_text(json.dumps(smoke, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(texts, "BABBLE", texts.BABBLE.removesuffix("います。") + "ます")
+    with pytest.raises(RuntimeError, match="texts.BABBLE says an answer of smoke-0"):
         script.babble_job.local()
 
 

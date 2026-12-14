@@ -49,9 +49,9 @@
   "pad": 0.03,
   "min_silence": {"input": 0.1, "output": 0.5}
  },
- "noise": {"dbfs": -58.0, "colour": "pink", "seed": 20261214, "seconds": 300.0},
- "loop": {"window": 0.02, "dbfs": -40.0, "spoken": 0.25},
- "scoring": {"backchannel": {"seconds": 1.0, "morae": 4}, "stop": {"silence": 0.8, "after": 1.0, "within": 2.0}},
+ "noise": {"dbfs": -58.0, "colour": "pink", "low": 20.0, "seed": 20261214, "seconds": 300.0},
+ "loop": {"window": 0.02, "dbfs": -40.0},
+ "scoring": {"backchannel": {"seconds": 1.0, "morae": 4}, "stop": {"silence": 0.8, "after": 1.0, "within": 2.0}, "chunk": 10.0},
  "statistics": {"resamples": 10000, "seed": 0},
  "systems": ["ours-mouth", "ours-mouth-head", "llm-jp-moshi-v1", "j-moshi-ext", "haru-4b", "gpt-live-1", "haru-122b"],
  "reference": "ours-mouth-head",

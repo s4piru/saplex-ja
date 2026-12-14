@@ -105,14 +105,14 @@ def test_the_config_freezes_the_checks_the_scoring_the_statistics_and_the_system
         "fade": 0.01,
     }
     stop = {"silence": 0.8, "after": 1.0, "within": 2.0}
-    assert CONFIG["scoring"] == {"backchannel": {"seconds": 1.0, "morae": 4}, "stop": stop}
+    assert CONFIG["scoring"] == {"backchannel": {"seconds": 1.0, "morae": 4}, "stop": stop, "chunk": 10.0}
     assert CONFIG["statistics"] == {"resamples": 10000, "seed": 0}
     assert CONFIG["vad"]["model"] == "Silero-VAD" and CONFIG["vad"]["min_silence"] == {"input": 0.1, "output": 0.5}
     systems = ["ours-mouth", "ours-mouth-head", "llm-jp-moshi-v1", "j-moshi-ext", "haru-4b", "gpt-live-1"]
     assert CONFIG["systems"] == [*systems, "haru-122b"] and CONFIG["reference"] == "ours-mouth-head"
     assert CONFIG["persona"] == "あなたは質問に答える、丁寧な日本語の会話相手です。"
-    assert CONFIG["noise"] == {"dbfs": -58.0, "colour": "pink", "seed": 20261214, "seconds": 300.0}
-    assert CONFIG["loop"] == {"window": 0.02, "dbfs": -40.0, "spoken": 0.25}
+    assert CONFIG["noise"] == {"dbfs": -58.0, "colour": "pink", "low": 20.0, "seed": 20261214, "seconds": 300.0}
+    assert CONFIG["loop"] == {"window": 0.02, "dbfs": -40.0}
 
 
 def test_the_config_expects_of_the_calibration_systems_what_the_owner_wrote():
@@ -475,11 +475,32 @@ def test_the_room_tone_is_pink_noise_at_58_dbfs_from_its_seed_made_in_code(monke
     power, hz = np.abs(np.fft.rfft(track / 32768.0)) ** 2, np.fft.rfftfreq(len(track), 1 / RATE)
     low, high = (power[(hz >= a) & (hz < 2 * a)].mean() for a in (100, 1000))
     assert 7 < low / high < 14  # power falling as 1/f: ten times less a decade up
+    assert power[hz < 20].sum() / power.sum() < 1e-6  # nothing under 20 Hz but the rounding to 16 bits
     monkeypatch.setitem(CONFIG["noise"], "seed", 1)
     assert not np.array_equal(track, protocol.noise())
     monkeypatch.setitem(CONFIG["noise"], "colour", "white")
     with pytest.raises(ValueError, match="no room tone of colour white"):
         protocol.noise()
+
+
+def test_an_input_is_turned_down_by_the_least_gain_that_keeps_it_and_the_room_tone_within_16_bits():
+    track = np.array([100, -60, 30], "<i2")
+    loud = np.array([0.0, 0.5, -1.0, 1.0], np.float32)
+    assert protocol.clipped(loud, track) == 1 and protocol.clipped(loud, track, at=2) == 2  # under 30, 100, -60, 30
+    fitted = protocol.headroom(loud, track)
+    assert np.rint(np.abs(fitted).max() * 32768) == 32767 - 100 and fitted[1] / fitted[3] == pytest.approx(0.5)
+    assert all(protocol.clipped(fitted, track, at=at) == 0 for at in range(3))
+    quiet = np.array([0.0, 0.5, -0.99], np.float32)
+    assert protocol.headroom(quiet, track).tolist() == quiet.tolist()  # it fits: untouched
+
+
+def test_a_question_at_full_scale_is_fitted_under_the_room_tone():
+    slot = {"id": "multi_qa-000", "scenario": "multi_qa", "voice": "v01", "seed": 1}
+    item = build.fill(slot, ["あ" * 4] * 4, [["あ"]] * 4)
+    say, asr = fakes()
+    track = np.full(RATE, 20, "<i2")
+    clips, made = build.dialogue(item, lambda text, voice, seed: 2 * say(text, voice, seed), asr, vad, track)
+    assert made["problems"] == [] and np.rint(np.abs(clips[0]).max() * 32768) == 32767 - 20
 
 
 def test_mixed_adds_the_room_tone_in_16_bits_from_the_inputs_sample_and_clips():
@@ -641,10 +662,34 @@ def test_a_number_is_not_found_inside_a_longer_one_a_decimal_included():
     assert score.right("2点差でした。", ["2"])  # a score of points, not a decimal
 
 
+def heard(text):
+    """A fake recognizer that hears `text` in any clip, and a fake aligner that times it from 0.1 to 0.9 s."""
+    return (lambda clip: text), (lambda clip, said: [(said, 0.1, 0.9)])
+
+
 def test_score_hears_the_output_on_the_inputs_clock():
     chunk = output([4.1], [s(1.9)])
-    [found] = score.score(TURN, chunk, vad, lambda audio: [("東京です", 4.2, 5.0)])
-    assert found["tor"] and found["latency"] == 0.5
+    [found], said = score.score(TURN, chunk, vad, *heard("東京です"))
+    assert found["tor"] and found["latency"] == 0.5 and said == [("東京です", pytest.approx(4.2), pytest.approx(5.0))]
+
+
+def test_the_recognizer_hears_the_speech_alone_in_chunks_of_10_s_at_most_cut_where_it_is_quietest():
+    audio = np.full(s(30.0), 0.5, np.float32)
+    audio[s(12.0) : s(12.02)] = 0.01  # the quietest 20 ms in the second half of the first 10 s of the long segment
+    segments = [(s(1.0), s(2.0)), (s(3.0), s(4.0)), (s(5.0), s(28.0))]
+    assert score.chunks([(s(1.0), s(2.0)), (s(3.0), s(4.0))], audio) == [(s(1.0), s(4.0))]  # joined: 3 s
+    found = score.chunks(segments, audio)
+    assert found[:2] == [(s(1.0), s(4.0)), (s(5.0), s(12.01))] and all(b - a <= s(10.0) for a, b in found)
+    assert found[-1][1] == s(28.0) and all(b == c for (_, b), (c, _) in zip(found[1:], found[2:], strict=False))
+    asked = []
+
+    def hear(clip):
+        asked.append(len(clip))
+        return "" if len(asked) == 2 else "はい"
+
+    said = score.words(audio, segments, hear, lambda clip, text: [(text, 0.0, 0.5)])
+    assert asked == [b - a for a, b in found] and [a for _, a, _ in said] == [a / RATE for a, _ in found if a != s(5.0)]
+    assert score.words(audio, [], hear, None) == []  # silence is never given to the recognizer
 
 
 DIALOGUE = {
@@ -677,8 +722,10 @@ def test_a_dialogue_scores_each_turn_between_its_questions_end_and_the_next_star
 
 def test_score_hears_a_dialogue_over_the_input_the_loop_made():
     chunk = output([1.7], [s(1.0)], fed=28.0) | {"starts": [0.5, 4.0, 8.0, 12.0]}
-    rows = score.score(DIALOGUE, chunk, vad, lambda audio: [("富士山です", 1.8, 2.6)] if len(audio) == s(28.0) else [])
+    lengths = []
+    rows, _ = score.score(DIALOGUE, chunk, lambda audio: lengths.append(len(audio)) or vad(audio), *heard("富士山です"))
     assert [row["right"] for row in rows] == [True, False, False, False] and rows[0]["latency"] == pytest.approx(0.2)
+    assert lengths == [s(28.0)] and score.ids([TURN, DIALOGUE]) == ["t", "m-1", "m-2", "m-3", "m-4"]
 
 
 # The calibration systems, on a tiny stand-in of the smoke set: an item of each scenario, with fake models
@@ -708,30 +755,42 @@ def calibrated() -> dict:
     them: Babble's clip is talk without silence and says no answer (texts.BABBLE)."""
     systems = {"silent": adapters.Silent(), "babble": adapters.Babble(np.full(s(4.0), 0.5, np.float32))}
 
-    def transcribe(audio):
-        return [(texts.BABBLE, 0.0, len(audio) / RATE)] if audio.any() else []
+    def hear(clip):
+        return texts.BABBLE if clip.any() else ""
 
     rows = {}
     for name, engine in systems.items():
         for item in STAND_IN:
-            heard = protocol.run(
+            said = protocol.run(
                 lambda one, engine=engine: adapters.drive(engine, adapters.source(one), 0), stood_in(item)
             )
-            rows.setdefault(name, []).extend(score.score(item, heard, vad, transcribe))
+            rows.setdefault(name, []).extend(
+                score.score(item, said, vad, hear, lambda clip, text: [(text, 0.0, 1.0)])[0]
+            )
     return rows
 
 
 def test_the_calibration_systems_score_as_the_config_expects_and_the_table_refuses_otherwise():
-    rows = calibrated()
-    assert score.calibration(rows) == []
+    rows, every = calibrated(), score.ids(STAND_IN)
+    assert score.calibration(rows, every) == []
     assert [row["latency"] < 0 for row in rows["babble"] if row["scenario"] == "multi_qa"] == [True] * 4
     starts = rows["silent"]  # silence: each question 20 s after the one before ended
     assert all(row["answered"] is False for row in starts if row["scenario"] == "multi_qa")
     broken = rows | {"babble": [row | {"tor": False} if "tor" in row else row for row in rows["babble"]]}
-    assert score.calibration(broken) == ["babble turn_taking.tor: 0.0, expected 1.0"]
+    assert score.calibration(broken, every) == ["babble turn_taking.tor: 0.0, expected 1.0"]
     with pytest.raises(ValueError, match="a bug to fix first"):
         score.table(broken | {"ours-mouth-head": []})
-    assert score.calibration({"silent": rows["silent"]}) == ["babble: no rows"]
+    assert score.calibration({"silent": rows["silent"]}, every) == ["babble: no rows"]
+    # Rows of part of the set pass no check, though their shares be as expected.
+    part = rows | {"silent": [row for row in rows["silent"] if row["scenario"] != "pause"]}
+    assert score.calibration(part, every) == [
+        "silent: 8 rows, not one for each of the 9 ids of the set",
+        "silent pause.tor_pause: None, expected 0.0",
+    ]
+    twice = rows | {"babble": rows["babble"] + rows["babble"][:1]}
+    assert score.calibration(twice, every) == ["babble: 10 rows, not one for each of the 9 ids of the set"]
+    with pytest.raises(ValueError, match="silent: 8 rows"):
+        score.table(part | {"ours-mouth-head": [{"id": one} for one in every]})
 
 
 def test_the_paired_table_has_n_the_not_applicable_count_the_voices_and_mcnemar_and_the_bootstrap():
@@ -756,9 +815,23 @@ def test_the_paired_table_has_n_the_not_applicable_count_the_voices_and_mcnemar_
     haru.append(
         na | {"applicable": True, "stopped": True, "stop_latency": 0.6, "stopped_2s": True, "answered_right": F}
     )
+    # The calibration systems over the same ids as the reference (the full set): the stand-in's rows, and of the
+    # turns and interruptions above the stand-in's own; the reference with no value on the stand-in's ids.
+    calibration = {
+        name: found
+        + [row | {"id": f"t{k}"} for k in range(8) for row in found if row["id"] == "t"]
+        + [row | {"id": "i0"} for row in found if row["scenario"] == "interruption"]
+        for name, found in calibrated().items()
+    }
+    ours += [
+        {"id": row["id"], "scenario": row["scenario"], "voice": "v01", "applicable": True}
+        | dict.fromkeys(score.METRICS[row["scenario"]])
+        for row in calibration["silent"]
+        if row["id"] not in {"t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "i0"}
+    ]
     cells = {
         (cell["scenario"], cell["metric"], cell["system"]): cell
-        for cell in score.table({"ours-mouth-head": ours, "haru-4b": haru} | calibrated())
+        for cell in score.table({"ours-mouth-head": ours, "haru-4b": haru} | calibration)
     }
     mine = cells["turn_taking", "tor", "ours-mouth-head"]
     assert (mine["value"], mine["n"], mine["na"], mine["voices"]) == (0.375, 8, 0, [0.25, 0.5]) and "diff" not in mine

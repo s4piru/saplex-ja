@@ -3,7 +3,8 @@ input from its utterances, and the automatic checks (no human listens). The mode
 `tts(text, voice, seed)` -> samples at CONFIG["rate"] (Irodori-TTS-v5-Small, each voice from its one reference
 clip), `asr(samples)` -> text (Qwen3-ASR), `align(samples, text)` -> [(word, start_s, end_s)] (Qwen3-ForcedAligner),
 `vad(samples)` -> [(start, end)] in samples (Silero-VAD at vad.min_silence.input), `ask(question)` -> text (Gemma).
-Every input has the same room tone under it (`protocol.mixed`), and is checked as the systems will read it."""
+Every input has the same room tone under it (`protocol.mixed`), turned down first if the two would clip
+(`protocol.headroom`), and is checked as the systems will read it."""
 
 import math
 import random
@@ -15,7 +16,7 @@ import numpy as np
 from saplex.datagen.quality import plain
 from saplex.eval import factsets
 from saplex.eval.fdb import CONFIG
-from saplex.eval.fdb.protocol import mixed
+from saplex.eval.fdb.protocol import headroom, mixed
 from saplex.eval.sets import right
 from saplex.text.cer import edit_distance, normalize
 from saplex.text.kana import numerals, to_kana
@@ -216,7 +217,8 @@ def measured(item, segments) -> list[list[float]]:
 
 
 def build(item, tts, asr, vad, align, track) -> tuple[np.ndarray | None, dict]:
-    """The input of `item` (`fill`), with the room tone `track` under it (`protocol.mixed`), and the item as built
+    """The input of `item` (`fill`), with the room tone `track` under it (`protocol.headroom`, `protocol.mixed`), and
+    the item as built
     (`compose`) with `tries`, of each utterance, and `problems`: every utterance spoken by `speak`, the pause put in
     place of the synthesis's own (`natural`, else after the particle or filler of `pause_at`), the timing of the
     input as the systems read it checked by `timing`; a pause item's spans are then those the VAD measures. The input
@@ -243,7 +245,7 @@ def build(item, tts, asr, vad, align, track) -> tuple[np.ndarray | None, dict]:
         audio, made = compose(item, clips, vad, cut)
     except ValueError as error:  # a clip that reads right but in which the VAD hears no speech: a word too short
         return None, item | {"tries": tries, "problems": [str(error)]}
-    audio = mixed(audio, track)
+    audio = mixed(headroom(audio, track), track)
     segments = vad(audio)
     if problems := timing(made, segments):
         return None, made | {"tries": tries, "problems": problems}
@@ -252,37 +254,44 @@ def build(item, tts, asr, vad, align, track) -> tuple[np.ndarray | None, dict]:
     return audio, made | {"tries": tries, "problems": []}
 
 
+def alone(item, clip, vad, track) -> list[str]:
+    """What `timing` finds of a question `clip` of the multi_qa `item` heard alone, after multi_qa.lead s and before
+    1 s of the room tone `track`."""
+    rate, lead = CONFIG["rate"], round(CONFIG["scenarios"]["multi_qa"]["lead"] * CONFIG["rate"])
+    heard = mixed(np.concatenate([np.zeros(lead, np.float32), clip, np.zeros(rate, np.float32)]), track)
+    return timing(item | {"spans": [[lead / rate, (lead + len(clip)) / rate]]}, vad(heard))
+
+
 def dialogue(item, tts, asr, vad, track) -> tuple[list[np.ndarray] | None, dict]:
-    """The question clips of a multi_qa `item` (`fill`), each cut to its speech (`extent`) and faded, and the item
-    as built with `sizes` (samples of each clip), `seconds` (the shortest input it can have: multi_qa.lead, the
-    questions one after the other and multi_qa.after), `tries` and `problems`: every question spoken by `speak`, and
-    heard alone after multi_qa.lead s of the room tone `track` as designed (`timing`), each made again with the next
-    seed when it is not, as when it is misread. The closed loop places them as the model answers
+    """The question clips of a multi_qa `item` (`fill`), each cut to its speech (`extent`), faded and fitted under
+    the room tone `track` (`protocol.headroom`), and the item as built with `sizes` (samples of each clip), `seconds`
+    (the shortest input it can have: multi_qa.lead, the questions one after the other and multi_qa.after), `tries`
+    and `problems`: every question spoken by `speak`, and heard alone as designed (`alone`), each made again with the
+    next seed when it is not, as when it is misread. The closed loop places them as the model answers
     (`saplex.eval.fdb.protocol.Loop`). None for the clips if a question fails every try."""
     rate, rules = CONFIG["rate"], CONFIG["scenarios"]["multi_qa"]
-    lead, clips, tries, problems = round(rules["lead"] * rate), [], [], []
+    clips, tries, problems = [], [], []
 
-    def alone(clip):  # the clip cut to its speech and faded if it is heard alone as designed, else None
+    def kept(clip):  # the clip cut to its speech, faded and fitted if it is heard alone as designed, else None
         try:
             first, last = extent(clip, vad)
         except ValueError as error:
             problems[:] = [str(error)]
             return None
-        clip = faded(clip[first:last], start=True, end=True)
-        heard = mixed(np.concatenate([np.zeros(lead, np.float32), clip, np.zeros(rate, np.float32)]), track)
-        problems[:] = timing(item | {"spans": [[lead / rate, (lead + len(clip)) / rate]]}, vad(heard))
+        clip = headroom(faded(clip[first:last], start=True, end=True), track)
+        problems[:] = alone(item, clip, vad, track)
         return None if problems else clip
 
     for k, text in enumerate(item["texts"]):
         problems.clear()
-        clip, used = speak(text, item["voice"], item["seed"] + k * CONFIG["checks"]["tries"], False, tts, asr, alone)
+        clip, used = speak(text, item["voice"], item["seed"] + k * CONFIG["checks"]["tries"], False, tts, asr, kept)
         tries.append(used)
         if clip is None:
             found = [f"utterance {k}: {problem}" for problem in problems] or [f"utterance {k} misread {used} times"]
             return None, item | {"tries": tries, "problems": found}
         clips.append(clip)
     sizes = [len(clip) for clip in clips]
-    seconds = (lead + sum(sizes)) / rate + rules["after"]
+    seconds = rules["lead"] + sum(sizes) / rate + rules["after"]
     return clips, item | {"sizes": sizes, "seconds": seconds, "tries": tries, "problems": []}
 
 

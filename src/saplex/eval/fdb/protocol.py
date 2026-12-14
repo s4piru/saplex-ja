@@ -96,36 +96,60 @@ def timeline(output, length) -> np.ndarray:
 
 
 def noise() -> np.ndarray:
-    """The room tone under every input (`mixed`): noise.seconds of pink noise, its RMS at noise.dbfs, in 16 bits,
-    drawn from noise.seed by numpy's legacy generator, whose stream never changes. No recording: made in code, once,
-    and stored with the set, so that every system reads the same bytes."""
+    """The room tone under every input (`mixed`): noise.seconds of pink noise with nothing under noise.low Hz, its
+    RMS at noise.dbfs, in 16 bits, drawn from noise.seed by numpy's legacy generator, whose stream never changes. No
+    recording: made in code, once, and stored with the set, so that every system reads the same bytes."""
     rules = CONFIG["noise"]
     if rules["colour"] != "pink":
         raise ValueError(f"no room tone of colour {rules['colour']}")
     length = round(rules["seconds"] * CONFIG["rate"])
     spectrum = np.fft.rfft(np.random.RandomState(rules["seed"]).standard_normal(length))
-    spectrum[0] = 0.0
+    spectrum[np.fft.rfftfreq(length, 1 / CONFIG["rate"]) < rules["low"]] = 0.0  # no energy that nobody hears
     spectrum[1:] /= np.sqrt(np.arange(1, len(spectrum)))  # power falling as 1/f
     pink = np.fft.irfft(spectrum, length)
     pink *= 10 ** (rules["dbfs"] / 20) / np.sqrt(np.mean(pink**2))
     return np.rint(pink * 32768).astype("<i2")
 
 
-def mixed(audio, track, at=0) -> np.ndarray:
-    """`audio` (floats, from the sample `at` of an input) with the room tone `track` (`noise`, again from its start
-    once it ends) under it, as the 16 bits that a system reads, in floats."""
+def summed(audio, track, at=0) -> np.ndarray:
+    """`audio` (floats, from the sample `at` of an input) in 16 bits plus the room tone `track` (`noise`, again from
+    its start once it ends), before any clipping."""
     tone = track[(at + np.arange(len(audio))) % len(track)].astype(np.float64)
-    total = np.rint(np.asarray(audio, np.float64) * 32768) + tone
-    return (np.clip(total, -32768, 32767) / 32768).astype(np.float32)
+    return np.rint(np.asarray(audio, np.float64) * 32768) + tone
+
+
+def mixed(audio, track, at=0) -> np.ndarray:
+    """`audio` with the room tone `track` under it (`summed`), as the 16 bits that a system reads, in floats."""
+    return (np.clip(summed(audio, track, at), -32768, 32767) / 32768).astype(np.float32)
+
+
+def clipped(audio, track, at=0) -> int:
+    """The samples of `audio` that the room tone `track` under it would push past 16 bits (`summed`)."""
+    total = summed(audio, track, at)
+    return int(np.sum((total > 32767) | (total < -32768)))
+
+
+def headroom(audio, track) -> np.ndarray:
+    """`audio` (floats), turned down if its peak and the room tone `track`'s together would pass 16 bits, by the
+    least gain that fits them, so that no input clips wherever the tone lies under it (Irodori-TTS speaks up to full
+    scale)."""
+    audio = np.asarray(audio, np.float32)
+    room = (32767 - int(np.abs(track.astype(np.int32)).max())) / 32768
+    peak = float(np.max(np.abs(audio), initial=0.0))
+    return audio if peak <= room else (audio.astype(np.float64) * (room / peak)).astype(np.float32)
 
 
 class Loop:
     """The closed loop of a multi_qa item (scenarios.multi_qa), the same for every system: what the input is and when
     each question starts, from what a listener hears of the model. The questions are `clips` (floats, at the rate);
     the room tone `track` (`noise`) runs under the whole input. The first question starts at `lead` s; once a
-    question has ended, the next starts when the model, having spoken (loop.spoken s of windows of loop.window s at
-    loop.dbfs RMS or louder since that end), has been silent for `silence` s; or `wait` s after the question's end if
-    it has not spoken; and at the latest `most` s after it. The input ends `after` s behind the last question.
+    question has ended, the next starts when the model, having taken the turn, has been silent for `silence` s; or
+    `wait` s after the question's end if it has not taken it; and at the latest `most` s after it, so that a model
+    that never stops holds each turn `most` s. The input ends `after` s behind the last question. A listener hears
+    windows of loop.window s at loop.dbfs RMS or louder, joined into runs across quiet shorter than the output VAD's
+    least silence (vad.min_silence.output); the model takes the turn with a run that ends after the question's end
+    and lasts scoring.backchannel.seconds or longer, the scoring's take-over (`score.outcomes`) by its length alone,
+    as the loop hears no words. A filler or a backchannel, and a short answer, do not start the clock of `silence`.
 
     `heard(at, chunk)`: a chunk of the model's audio that the listener hears from the sample `at`, or from the end of
     the chunk before if that is later (`timeline`). `advance(now)`: judge what is heard up to the sample `now` and
@@ -137,11 +161,16 @@ class Loop:
         rate, self.rules = CONFIG["rate"], CONFIG["scenarios"]["multi_qa"]
         self.clips = [np.asarray(clip, np.float32) for clip in clips]
         self.track, self.window = track, round(CONFIG["loop"]["window"] * rate)
-        self.loud, self.least = 10 ** (CONFIG["loop"]["dbfs"] / 20), round(CONFIG["loop"]["spoken"] * rate)
+        self.loud, self.least = (
+            10 ** (CONFIG["loop"]["dbfs"] / 20),
+            round(CONFIG["scoring"]["backchannel"]["seconds"] * rate),
+        )
+        self.gap = round(CONFIG["vad"]["min_silence"]["output"] * rate)
         self.starts = [round(self.rules["lead"] * rate)]
         self.buffer = np.zeros(0, np.float32)  # what is heard from the sample `judged` on
         self.queued = self.judged = 0  # the end of what is heard, and of what is judged
-        self.spoken = self.last = 0  # loud windows since the question's end, and the end of the last one
+        self.first = self.last = None  # the start and the end of the last run of loud windows
+        self.took = False  # whether the model has taken the turn since the question's end
 
     def seconds(self, key) -> int:
         return round(self.rules[key] * CONFIG["rate"])
@@ -165,16 +194,18 @@ class Loop:
     def advance(self, now) -> None:
         while self.judged + self.window <= now:
             piece = self.buffer[: self.window].astype(np.float64)
-            if self.judged >= self.end() and np.sqrt(np.sum(piece**2) / self.window) >= self.loud:
-                self.spoken, self.last = self.spoken + 1, self.judged + self.window
+            if np.sqrt(np.sum(piece**2) / self.window) >= self.loud:
+                if self.last is None or self.judged - self.last >= self.gap:
+                    self.first = self.judged
+                self.last = self.judged + self.window
+                self.took |= self.last > self.end() and self.last - self.first >= self.least
             self.buffer, self.judged = self.buffer[self.window :], self.judged + self.window
         if self.length is not None or now < self.end():
             return
-        spoke = self.spoken * self.window >= self.least
-        due = now >= self.end() + self.seconds("wait" if not spoke else "most")
-        if spoke and now - self.last >= self.seconds("silence") or due:
+        due = now >= self.end() + self.seconds("most" if self.took else "wait")
+        if self.took and now - self.last >= self.seconds("silence") or due:
             self.starts.append(now)
-            self.spoken = 0
+            self.took = False
 
     def input(self, at, size) -> np.ndarray:
         audio = np.zeros(size, np.float32)

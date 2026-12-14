@@ -1,10 +1,12 @@
 """The scoring of fdb-ja, the same for every system: a row of outcomes for each item from a system's output, and the
 paired table over the systems, which first checks the two calibration systems. Nobody scores the output of a system
 under comparison before task M7-D5 is merged; the calibration systems may be scored at any time. The models are
-functions given to it: `vad(samples)` -> [(start, end)] in samples (Silero-VAD at vad.min_silence.output) and
-`transcribe(samples)` -> [(word, start_s, end_s)] (Qwen3-ASR, timed by Qwen3-ForcedAligner)."""
+functions given to it: `vad(samples)` -> [(start, end)] in samples (Silero-VAD at vad.min_silence.output),
+`hear(samples)` -> text (Qwen3-ASR) and `align(samples, text)` -> [(word, start_s, end_s)] (Qwen3-ForcedAligner)."""
 
 import re
+
+import numpy as np
 
 from saplex.eval import paired
 from saplex.eval.fdb import CONFIG
@@ -133,23 +135,69 @@ def outcomes(item, segments, words, length, starts=()) -> list[dict]:
     ]
 
 
-def score(item, output, vad, transcribe) -> list[dict]:
+def chunks(segments, audio) -> list[tuple[int, int]]:
+    """Where the recognizer hears an output `audio`: its `segments` of speech (samples), joined while a chunk lasts
+    scoring.chunk s at most, a longer one cut at the quietest loop.window s in the second half of each scoring.chunk
+    s, so that no transcript passes the recognizer's 128 tokens."""
+    most, window, out = samples(CONFIG["scoring"]["chunk"]), samples(CONFIG["loop"]["window"]), []
+    for start, end in segments:
+        if out and end - out[-1][0] <= most:
+            out[-1] = (out[-1][0], end)
+            continue
+        while end - start > most:
+            low = start + most // 2
+            energy = [
+                np.sum(np.square(audio[at : at + window], dtype=np.float64))
+                for at in range(low, start + most - window + 1, window)
+            ]
+            cut = low + window * int(np.argmin(energy)) + window // 2
+            out.append((start, cut))
+            start = cut
+        out.append((start, end))
+    return out
+
+
+def words(audio, segments, hear, align) -> list[tuple[str, float, float]]:
+    """The model's timed words in `audio` (s, on its clock): each chunk of its `segments` (`chunks`) heard by `hear`
+    and its text timed by `align`. Only the VAD's speech is heard: the recognizer is never given silence to read."""
+    rate, out = CONFIG["rate"], []
+    for start, end in chunks(segments, audio):
+        if text := hear(audio[start:end]).strip():
+            out += [(word, a + start / rate, b + start / rate) for word, a, b in align(audio[start:end], text)]
+    return out
+
+
+def score(item, output, vad, hear, align) -> tuple[list[dict], list]:
     """The rows of `item` (`outcomes`) for a system's `output` (`saplex.eval.fdb.protocol.Output`), heard on the
-    input's clock over the input's length (of a multi_qa item, the input the closed loop made)."""
+    input's clock over the input's length (of a multi_qa item, the input the closed loop made), and the timed words
+    they were scored on (`words`)."""
     length = samples(output["fed"]) if "sizes" in item else samples(item["seconds"])
     audio = timeline(output, length)
-    return outcomes(item, vad(audio), transcribe(audio), len(audio), output.get("starts", ()))
+    segments = vad(audio)
+    said = words(audio, segments, hear, align)
+    return outcomes(item, segments, said, len(audio), output.get("starts", ())), said
 
 
-def calibration(rows) -> list[str]:
+def ids(items) -> list[str]:
+    """The ids of the rows of `items` (`outcomes`): an item's id, of a multi_qa item one a turn."""
+    out = []
+    for item in items:
+        out += [f"{item['id']}-{k}" for k in range(1, len(item["sizes"]) + 1)] if "sizes" in item else [item["id"]]
+    return out
+
+
+def calibration(rows, every) -> list[str]:
     """How the rows of the calibration systems (`rows` by system, `outcomes`) differ from what the config expects
-    of them (calibration: `scenario.metric`, the share of True over the rows with a value; of `applicable` over all
-    the scenario's rows): a system without rows or a share otherwise. Empty if they score as expected."""
+    of them: one row for each id of `every` (the set's, `ids`), and calibration's `scenario.metric`, the share of True
+    over the rows with a value (of `applicable`, over all the scenario's rows). A system without rows, with other ids
+    or with a share otherwise is found; empty if they score as expected."""
     out = []
     for system, expected in CONFIG["calibration"].items():
         if system not in rows:
             out.append(f"{system}: no rows")
             continue
+        if sorted(row["id"] for row in rows[system]) != sorted(every):
+            out.append(f"{system}: {len(rows[system])} rows, not one for each of the {len(every)} ids of the set")
         for key, want in expected.items():
             scenario, metric = key.split(".")
             values = [row[metric] for row in rows[system] if row["scenario"] == scenario and row[metric] is not None]
@@ -160,14 +208,15 @@ def calibration(rows) -> list[str]:
 
 def table(rows) -> list[dict]:
     """The paired table of fdb-ja from every system's rows (`outcomes`), `rows` by system, the two calibration
-    systems among them: ValueError unless they score as expected (`calibration`), before any other number is read.
+    systems among them: ValueError unless they score as expected over the rows of the reference system, the full set
+    (`calibration`), before any other number is read.
     For each scenario, metric and system: `value` (the share of True, or the median in s), `n` (rows with a value),
     `na` (rows not applicable), `voices` (the lowest and the highest value over the voices); of a calibration system
     `calibration`, and nothing against another system; of a system under comparison, against the reference system:
     `pairs` (rows with a value in both), `diff` (the system less the reference) with its 95% interval `low` to
     `high` (the paired bootstrap of statistics.resamples over the rows), and for a share McNemar's `only_first`
     (the reference alone True), `only_second` and `p`."""
-    if problems := calibration(rows):
+    if problems := calibration(rows, [row["id"] for row in rows.get(CONFIG["reference"], [])]):
         raise ValueError(f"the calibration systems score otherwise than expected, a bug to fix first: {problems}")
     reference, rules = CONFIG["reference"], CONFIG["statistics"]
     out = []
