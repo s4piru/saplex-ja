@@ -17,8 +17,8 @@ line is the sum of the bill over those tags (`modal billing report --tag-names t
 M7-B1 14.28, M7-B2 49.94, M7-B4 73.36, M7-B5 13.65, M7-B6 2.37, M7-B7 0.11, M7-B8 3.40, M7-B9 0.32, M7-B10 7.00, M7-B11
 5.58, M7-C1 260.08, M7-C2 142.86, M7-C4 61.45, M7-C7 14.45, M7-C8 123.19, M7-D1 17.88, M7-D2 51.33, M7-D3 34.55, M7-D4
 5.61, M7-E3 5.40; tasks still running are billed further). The four baseline runs of M7-A2 cost $60.8; the J-CHAT build
-of M7-B1 $14.3. **fdb-ja (M7-E2 to E5), its own line: $6.58 of Modal so far (M7-E3), inside plan v2's sum; OpenAI about $0.13
-of the owner's $130.**
+of M7-B1 $14.3. **fdb-ja (M7-E2 to E5), its own line: $24.45 of Modal so far (M7-E3, tag read 2026-12-14 15:40 UTC), inside plan v2's
+sum; OpenAI about $0.29 of the owner's $130.**
 
 A task's amount is a guide since 2026-12-10 (the owner); the limit is the month's total. Forecast of what is still to
 spend (2026-12-14, 09:14 UTC; C4 and D3 are done, E1 needs no GPU): C7 $43, C5 with Lemon's live check $15, D5 $25,
@@ -92,3 +92,4 @@ month's total + the job's ceiling + 100 <= 1,980; an fdb-ja job waits whenever i
 | 2026-12-14 | M7-D2 | Modal: the labels of the full, real and real 2 head sets by the C2 4b (H200, `M7-D2/20261214T053302Z`, `…053305Z`, `…053308Z`) and their three builds `--alone 1.0 --tag c1` (L4), for M7-D3 | 3 | 2.18 | list 1.43 and 0.71; M7-D2 billed 51.33 in December |
 | 2026-12-14 | M7-D3 | Modal: H200 for the final run of the head LoRA (`M7-D3/20261214T062358Z`, $6.49), a start that stopped in its first minutes, the two evaluation plans (`…072846Z` $10.67, `…072852Z` $9.97) and a CPU read of the sets (`docs/reports/M7-D3-head.md`) | 50 | 27.75 | M7-D3 billed 34.55 in December with the pilot (6.80); decision 0162 |
 | 2026-12-14 | M7-E3 | Modal (fdb-ja): fetch of four repositories (CPU), Gemma texts (A100-80GB), the smoke set and the 750 items (two L4 for Irodori-TTS, one L4 for the ears, CPU), smoke runs of LLM-jp-Moshi-v1, J-Moshi-ext, Haru-4B (L4), ours twice (H200), GPT-Live-1 (CPU); the review's refill of 30 items and the pause count (L4) | 20 | 6.58 | fdb-ja, outside plan v2 decisions (decision 0154); read 10:16 UTC, the last hours may be billed further; OpenAI: 151 s of GPT-Live, about $0.13 |
+| 2026-12-14 | M7-E3 | Modal (fdb-ja), Step B: four Gemma runs of dialogues (A100-80GB), the pause rebuild, the room tone re-check and the 50 + 1 dialogues (two L4 for Irodori-TTS, one L4 for the ears, CPU), the babble clip (L4), smoke runs of the six systems on the new smoke set (L4, H200 for ours) and of silent and babble (CPU) | 15 | 17.87 | fdb-ja, outside plan v2 decisions (decision 0154); M7-E3's tag $24.45 in all; month $1,758.22 at 15:40 UTC; OpenAI: 197 s of GPT-Live, about $0.16 (about $0.29 in all) |
