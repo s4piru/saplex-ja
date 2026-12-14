@@ -214,8 +214,8 @@ variant's run against `silenced` of the plain run, the same items.
 ## fdb-ja (tasks M7-E2 to M7-E5)
 
 A Japanese full-duplex benchmark after Full-Duplex-Bench v1/v1.5, to compare our system with other models (decision
-0154). Firewall: nothing of fdb-ja feeds a plan v2 decision, and nobody scores any system's outputs before the owner's
-'fdb-ja: run ours' (until then a run is only checked complete). The protocol is `configs/eval/fdb_ja.json`, frozen
+0154). Firewall: nothing of fdb-ja feeds a plan v2 decision, and nobody scores any system's outputs before M7-D5 is
+merged; M7-E5 then starts with no signal (the owner, 2026-12-14; until then a run is only checked complete). The protocol is `configs/eval/fdb_ja.json`, frozen
 before any system runs on the set; it changes only for a bug that affects every system, with a decision record.
 Code: `saplex.eval.fdb` (`build`, `protocol`, `score`); every model is a function given to it.
 

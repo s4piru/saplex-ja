@@ -4,7 +4,7 @@ The owner, 2026-12-13 (plan v2, section 7, replaced). **Choice:** M7-E1 compares
 per-item results only (no new runs; no comparable log: the cell stays empty with its reason). Other models go to
 fdb-ja (M7-E2 to E5): Irodori-TTS-v5-Small voices only, 5 scenarios of 150 items, VAD, ASR and string matching, no LLM
 judge, six systems; no M3-DuplexBench. Firewall: nothing of fdb-ja feeds a plan v2 decision; ours runs and anything is
-scored only after the owner's 'fdb-ja: run ours'. Approved for this evaluation only: Irodori-TTS-v5-Small (MIT; never
+scored only once M7-D5 is merged (no signal: the owner, 2026-12-14). Approved for this evaluation only: Irodori-TTS-v5-Small (MIT; never
 a real person's voice), Haru-4B (Apache-2.0), J-Moshi-ext (CC BY-NC 4.0). GPT-Live-1: smoke set only until the owner
 confirms OpenAI's terms. Low priority. **Reason:** our sets are built as our training data is (decision 0073): unfair
 to other models; M3-DuplexBench's Japanese audio cannot be downloaded. **Undo:** the owner's; section 7, M7-E1 to E5.
