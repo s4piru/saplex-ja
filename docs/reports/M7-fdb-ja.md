@@ -62,6 +62,6 @@ is automatic. Nothing is scored before task M7-D5 is merged.
 | Setup | one RTX PRO 6000 (96 GB, about $4.5/h with CPU and memory); image `big` on `nvidia/cuda:13.0.3-devel-ubuntu24.04` (FlashInfer compiles at startup) with libGL; `vllm serve --omni` with `haru_vllm.deploy haru_122b_nvfp4` (NvFp4 MoE backend VLLM_CUTLASS); offline, frame by frame, one conversation at a time |
 | Smoke on the frozen inputs | 11 of 11 complete; load 235 s; run 106.5 s for 217.7 s of input (real-time factor 0.49); GPU 86.2 of 97.9 GB |
 | Smoke again (server on 127.0.0.1, bias asserted) | 11 of 11 complete; load 281 s; run 132.3 s for 208.4 s of input (real-time factor 0.63); GPU 86.2 of 97.9 GB |
-| Full run (measured estimate) | about 15,460 s of input at a real-time factor of 0.49-0.63: 2.2-2.8 h in one container (`--parts 1`), about $10-13 |
+| Full run on the set (app `ap-NDO9K0trR9lqwUKg4Ebiha`, 2026-12-14) | 800 of 800 complete, no problems; load 225 s; run 6,190 s for 16,115 s of input (real-time factor 0.38); GPU 86.2 of 97.9 GB; one container, $8.30; not scored here |
 
 The audio is not watermarked (SilentCipher's model is not on the model volume; the audio stays private).
