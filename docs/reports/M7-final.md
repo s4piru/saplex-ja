@@ -34,7 +34,8 @@ voices) head off → on, net on +0.08 [0.00, +0.16] and 0.00 [-0.08, +0.08]. E4 
   set; D5 runs no net.
 - (f) M4-03's fact rows were scored before the scorer fixes of 2026-12-09 (katakana as hiragana, no numeral inside a
   longer number); M7-A1 recounted M4-03 from its stored replies with the scorer on main and kept 0/51 and 12/120;
-  Open JTalk's 1/120 was not recounted. The 9 Common Voice items pruned later (M7-A1) are left out of the pair.
+  Open JTalk's stored replies, rescored here against `M7-A1/sets/facts-ojt-dev/index.json`, keep 1/120 (no row
+  changed; the mouth's 63/120 too). The 9 Common Voice items pruned later (M7-A1) are left out of the pair.
 
 ## Runs (`saplex-runs:/<task>/<run>/result.json`)
 
