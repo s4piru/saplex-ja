@@ -116,5 +116,5 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-L1 | Lemon: review and keep the pin current | | done | #343, Lemon's pull request #7: no defect in saplex-ja, 5 risks and 2 nits fixed in Lemon; the pin is ac416f1 (no serve, config or page change on main since); a later change moves the pin in its own task |
 | M7-L2 | Lemon: the live check on the final engine | M7-L1, M7-D3, M7-C7 | doing | #344: with C5, in the one container of `scripts/check_live.py` (decision 0163) |
 | M7-L3 | Lemon: every release value | M7-C4, M7-C5, M7-D5, M7-L2 | todo | #345 |
-| M7-L4 | Lemon: the owner's work cut to the minimum | M7-L1 | doing | #346 |
+| M7-L4 | Lemon: the owner's work cut to the minimum | M7-L1 | done | #346, Lemon's pull request #8 (one independent review): the volume copy, the origin guard in its own volume with `adopt`, the ledger's old rows listed, each owner step one command with `--dry-run`; L3 fills `config/release.json` |
 | M7-L5 | Lemon: final pass | M7-D5, M7-L3, M7-L4 | todo | #347 |
