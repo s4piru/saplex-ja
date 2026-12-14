@@ -123,6 +123,7 @@ def run(out, commit, deadline, lock, folders, gate, persona, size) -> dict:
     asked = [
         (folder, read(folder, gate, f"{Path(out).parent.name}/{Path(out).name}")) for folder in folders
     ]  # first: a set that may not be read ends the job
+    commit()  # the lines of the sealed sets in sets.USED, at once: a job beside this one keeps its own
     japanese.verify(lock, weights=False)
     tokens = japanese.vocabulary()
     thinker, tok, extractor = japanese.load(False)

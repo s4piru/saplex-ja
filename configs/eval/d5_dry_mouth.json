@@ -1,0 +1,12 @@
+[
+ {"set": "e11-dev-voices", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e11-ojt-dev", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e11-common-voice-dev", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "facts-dev-voices", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "facts-ojt-dev", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "facts-common-voice-dev", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e4-dev-voices", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e4-ojt-dev", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e2-dev-voices", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e2-ojt-dev", "how": {"nudge": 0, "silence_temperature": 1.0}, "count": 3}
+]

@@ -1,0 +1,8 @@
+[
+ {"set": "facts-common-voice-dev", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 3, "native": "/runs/M7-A7/20261209T070833Z/result.json"},
+ {"set": "e11-dev-voices", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e11-ojt-dev", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e11-common-voice-dev", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e4-dev-voices", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 3},
+ {"set": "e4-ojt-dev", "how": {"head": true, "nudge": 0, "silence_temperature": 1.0}, "count": 3}
+]

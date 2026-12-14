@@ -95,6 +95,19 @@ def test_pack_models_names_the_files_of_the_runs_and_returns_what_the_child_pack
     assert calls[-1][1]["talker"] == checkpoints[1:]
 
 
+def test_record_names_the_folders_of_the_pack_and_the_head_on_the_volume_and_returns_the_sets_noted(monkeypatch):
+    calls = []
+
+    def call(action, args, deadline):
+        calls.append((action, args, deadline))
+        return f'{paper.MARK}["e11-sealed-voices"]\n', []
+
+    monkeypatch.setattr(paper, "call", call)
+    assert paper.record([{"set": "e11-sealed-voices"}], 4, "M7-D5/a", "M7-C2/p", "", 5.0) == ["e11-sealed-voices"]
+    wanted = {"plan": [{"set": "e11-sealed-voices"}], "gate": 4, "run": "M7-D5/a", "pack": "/runs/M7-C2/p", "head": ""}
+    assert calls == [("record", wanted, 5.0)]
+
+
 def test_measure_adds_the_largest_sample_of_the_device_to_the_result_of_the_child(tmp_path, monkeypatch):
     out = tmp_path / "M2-07/now"
 

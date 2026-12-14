@@ -86,17 +86,22 @@ def find(name) -> Path:
 def read(folder, gate=None, run="") -> dict:
     """The index of the set in `folder` (`check`). A set of the split `sealed` is read only for a gate of GATES,
     named by `gate`: then `USED` gains a line with the set, the gate, the time and `run`, the run that reads it,
-    so that every use of a sealed set is on record. PermissionError without such a gate."""
+    unless it has one of that set, gate and run already, so that every use of a sealed set is on record once.
+    PermissionError without such a gate."""
     folder = Path(folder)
     found = json.loads((folder / "index.json").read_text(encoding="utf-8"))
     check(found)
     if found["split"] == "sealed":
         if gate not in GATES:
             raise PermissionError(f"set {found['name']!r} is sealed: it is read at the gate {GATES[0]} alone")
-        used = {"set": found["name"], "gate": gate, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        Path(USED).parent.mkdir(parents=True, exist_ok=True)
-        with Path(USED).open("a", encoding="utf-8") as file:
-            file.write(json.dumps(used | {"run": run}) + "\n")
+        lines = Path(USED).read_text(encoding="utf-8").splitlines() if Path(USED).exists() else []
+        if not any(
+            (one["set"], one["gate"], one["run"]) == (found["name"], gate, run) for one in map(json.loads, lines)
+        ):
+            used = {"set": found["name"], "gate": gate, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            Path(USED).parent.mkdir(parents=True, exist_ok=True)
+            with Path(USED).open("a", encoding="utf-8") as file:
+                file.write(json.dumps(used | {"run": run}) + "\n")
     return found
 
 

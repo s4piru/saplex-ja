@@ -96,6 +96,32 @@ def recorded(mode, folders, count, bank, read) -> tuple[list[dict], object]:
     return japanese.spread(every, count), interrupted
 
 
+def natives(plan) -> None:
+    """Before a set is read: FileNotFoundError or ValueError unless every result of native mode that a run of
+    `plan` names is there and has a set of that run's name."""
+    for entry in plan:
+        if "native" in entry:
+            found = json.loads(Path(entry["native"]).read_text(encoding="utf-8"))["sets"]
+            if Path(entry["set"]).name not in {one["name"] for one in found}:
+                raise ValueError(f"{entry['native']} has no set {Path(entry['set']).name!r} of native mode")
+
+
+def record(plan, gate, run, pack="", head="") -> list[str]:
+    """What a job commits before its engine opens, so that jobs side by side lose no line of `sets.USED`: the
+    checks of `plan` that need no engine, then a line for every sealed set that it reads at the gate `gate` in the
+    run `run`, which `main` then finds and does not write again. The checks: `pack` and `head`, the folders of the
+    pack and of the head LoRA that it runs on, if named, hold `checkpoints/thinker/model.pt` and `pack.pt`; a run
+    that sets the head has one; `natives`; every set is there. Returns the names of the sealed sets noted."""
+    if any("head" in entry.get("how", {}) for entry in plan) and not head:
+        raise ValueError("a run of the plan sets the head: no head is named (--head)")
+    for file in [Path(pack, "checkpoints", "thinker", "model.pt")] * bool(pack) + [Path(head, "pack.pt")] * bool(head):
+        if not file.exists():
+            raise FileNotFoundError(f"{file} is not there")
+    natives(plan)
+    found = [sets.read(folder, gate, run) for folder in [sets.find(entry["set"]) for entry in plan if "set" in entry]]
+    return [index["name"] for index in found if index["split"] == "sealed"]
+
+
 def main(engine, folders, plan, out, bank="", gate=None) -> dict:
     """Every run of `plan` on `engine`, which is opened once. A run is `{"set": ..., "how": {...}, "count": n}`, a
     stored set by its name or folder (`sets.find`; a sealed one needs `gate`), or `{"mode": ...}` with one of E1,
@@ -108,14 +134,19 @@ def main(engine, folders, plan, out, bank="", gate=None) -> dict:
     `runs` has for each its name, kind and `how`, the number of its items, the `seconds` it took and the `audio_s`
     it stepped, its scores, and `rows`, the outcome of every item (`saplex.eval.outcomes`).
 
-    A conversation of an engine with its head (`headed.Paced`; `how` may have `"head": false`) has in its rows
-    what the head did (`headed.turns`), and its run the score `head` (`headed.score`). A run of a set of facts
-    with `"native": <result.json of saplex.eval.native.run>` has the score `native`: native mode on the same
-    turns, and the test of the run against it (`outcomes.native`); ValueError, before the engine is opened, if
-    native mode has no reply for one of its items. A conversation in which the engine can sample nothing
-    (`paper_step.Stuck`) is left out of the rows and the traces of that run alone: the run has it under `failed`,
-    by its item (`paired` compares two settings on the items that both have)."""
+    A conversation of an engine with its head (`headed.Paced`; `how` may have `"head"`, which no other engine
+    takes: ValueError before a set is read) has in its rows what the head did (`headed.turns`), and its run the
+    score `head` (`headed.score`). A run of a set of facts with `"native": <result.json of saplex.eval.native.run>`
+    has the score `native`: native mode on the same turns, and the test of the run against it
+    (`outcomes.native`); before a set is read, an error if that file or its set is not there (`natives`), and
+    ValueError, before the engine is opened, if native mode has no reply for one of its items. A conversation in
+    which the engine can sample nothing (`paper_step.Stuck`) is left out of the rows and the traces of that run
+    alone: the run has it under `failed`, by its item (`paired` compares two settings on the items that both
+    have)."""
     out, read, asked, replies = Path(out), {}, [], {}
+    if any("head" in entry.get("how", {}) for entry in plan) and not isinstance(engine, headed.Paced):
+        raise ValueError("a run of the plan sets the head: the engine has none (--head)")
+    natives(plan)
     plan = [entry if "set" in entry else entry | {"how": {"floor": False} | entry.get("how", {})} for entry in plan]
     folders_of = {entry["set"]: sets.find(entry["set"]) for entry in plan if "set" in entry}  # a set that is not there
     for entry in plan:  # ends the plan before a sealed one is read and recorded

@@ -63,6 +63,7 @@ app = modal.App("saplex-native-facts", image=image, tags={"task": TASK})
 def facts_job(run_id: str, deadline: float, folders: list, gate: int, persona: str, size: int) -> dict:
     out = Path(volume.RUNS_MOUNT, TASK, run_id)
     volume.claim(out / "attempt", runs.commit)
+    runs.reload()  # the lines of sets.USED that jobs before this one committed, before it adds its own
     volume.check_deadline(deadline)
     return native.run(out, runs.commit, deadline, "/root/locks/models.json", folders, gate, persona, size)
 
