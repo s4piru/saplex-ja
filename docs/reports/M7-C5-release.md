@@ -68,3 +68,9 @@ Cold start (`measure_start.py --starts 1`, new containers), s from boot to ready
 Left for the owner's staging (0163, Lemon M7-L5): the release (step 3 of `M6-release.md` with `SAPLEX_HEAD`, from main
 after D5), the deployed load test (both `region:` lines `us-west`), one start and one restore of the memory snapshot,
 iPhone and Android (step 5 of `M6-03-tests.md`). Cost $9.35 (`costs.md`).
+
+**At the release pair (M7-L5, saplex-ja c2aff5b with Lemon bf680cd, the same commands):** levels 2 and 3 head on
+16 14 16 16 16 (78/80, `ap-58UIuWge93qT4YRhEcpnKL`), off 14 16 16 16 15 (77/80, `ap-CTiqzJRcsDjVMe5hbELpR0`): one
+turn under 14.4 each, the known limit of 0167; p50 by way 0.56-0.76 s; one step in each run over 80 ms (89.6, 87.6;
+C5 none). Load 20/20 (ready 1.42-1.48 s, 0 ms lost, p99 55.0 ms) and Lemon's live check `ok` three times
+(`ap-AY0raiXumDWLa5fLDglc7T`, smart while the head builds 40.7 s). Level 1 `make check` at c2aff5b passed. $6.84.
