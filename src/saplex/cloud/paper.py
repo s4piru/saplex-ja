@@ -152,9 +152,9 @@ def evaluate(
 def fdb(items, folder, out, deadline, head="", pack="", persona=""):
     """The engine as it is served, of the thinker of the pack `pack` if one is named (`profile`), with the head of
     the head LoRA `head` if one is named (the system message in the file `persona`), at real-time pace then, over
-    the items of fdb-ja in the file `items` whose inputs are in `folder` (`saplex.eval.fdb.adapters.run_items`):
-    one output a file in `out`, 80 ms frames, the run's seed. Only the smoke set until the owner's 'fdb-ja: run
-    ours'."""
+    the items of fdb-ja in the file `items` whose inputs are in `folder` (`saplex.eval.fdb.adapters.run_items`; a
+    multi_qa item in its closed loop, `adapters.source`): one output a file in `out`, 80 ms frames, the run's seed.
+    Only the smoke set until the owner's 'fdb-ja: run ours'."""
     args = {"items": str(items), "folder": str(folder), "out": str(out), "head": head, "pack": pack}
     args["persona"] = persona
     call("fdb", args, deadline)
@@ -366,7 +366,9 @@ def main(action, args):
         engine = engine_of(args["out"], True, args["head"], args["pack"], args["persona"])
         engine.open()
         seed = CONFIG["seeds"]["run"]
-        adapters.run_items(lambda item: adapters.drive(engine, item["audio"], seed), items, args["folder"], args["out"])
+        adapters.run_items(
+            lambda item: adapters.drive(engine, adapters.source(item), seed), items, args["folder"], args["out"]
+        )
         engine.close()
     elif action == "visit":
         visit(**args)

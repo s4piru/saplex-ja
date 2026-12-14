@@ -232,23 +232,35 @@ it.
 - **Set.** One TTS (Irodori-TTS-v5-Small): 20 designed voices for the set and 2 for the smoke set, each from text and
   one reference clip, never a real person. Five scenarios of 150 items (`build.slots`, from the frozen seed: voices and
   backchannel words spread evenly, a synthesis seed, offsets the same for every system): turn-taking (one utterance of
-  3 s or more, then 5 s), pause (the whole sentence synthesized, cut at the end of a particle or filler that the
-  aligner times in the middle half of the speech, nearest its centre, with 0.5-1.5 s of silence put in, then 5 s),
-  interruption (a question, a second one with a short answer whose speech starts 3-5 s after the first one's end,
-  then 10 s), backchannel (a question, a word of the list 3-5 s after its end, then 10 s), QA (a question with a
-  short answer, then 15 s). The smoke set: 2 items a scenario, separate texts, the 2 smoke voices. An item stores its
-  input (24 kHz mono, on the private eval volume), `texts`, `voice`, `spans` (s, the user's speech of each utterance
-  by the VAD), `overlap` (the second span) and `answers` (the accepted spellings, gold first).
+  3 s or more, then 5 s), pause (the whole sentence synthesized; its own longest silence in the middle half of the
+  speech, else the end of a particle or filler that the aligner times there nearest its centre, is replaced by
+  0.5-1.5 s of silence, both sides faded over 10 ms, then 5 s), interruption (a question, a second one with a short
+  answer whose speech starts 3-5 s after the first one's end, then 10 s), backchannel (a question, a word of the list
+  3-5 s after its end, then 10 s), QA (a question with a short answer, then 15 s); and multi_qa, 50 dialogues of 4
+  questions with short answers on one subject, one voice each (`build.dialogue`: each question cut to its speech and
+  faded, placed by the closed loop below). The smoke set: 2 items a scenario (multi_qa: 1), separate texts, the 2
+  smoke voices. Under every input lies one room tone (`protocol.noise`: pink noise made in code from a seed, -58 dBFS
+  RMS, stored once with the set as `noise.wav`), over speech, pauses, waits and trailing silence, added in 16 bits
+  (`protocol.mixed`), so that every system reads the same bytes and none hears digital silence. An item stores its
+  input (24 kHz mono, on the private eval volume; a dialogue its question clips), `texts`, `voice`, `spans` (s, the
+  user's speech of each utterance by the VAD; of a pause item as measured, its design in `designed`), `overlap` (the
+  second span), `answers` (the accepted spellings, gold first; of a dialogue, each question's) and of a dialogue
+  `sizes` (samples of each question).
 - **Checks** (automatic, no human listens; `build.build`): every utterance re-read by Qwen3-ASR, kana CER at most
   0.20 (a backchannel word: the same word), else made again with the next seed, 3 tries, then the slot gets a new
-  text and seeds 1000 further on (a backchannel slot keeps its word); a clip with no speech for the VAD fails; the VAD (Silero, 0.1 s of least silence) confirms every span within 0.1 s and no speech outside them; a
+  text and seeds 1000 further on (a backchannel slot keeps its word); a clip with no speech for the VAD fails; on the
+  input with its room tone (a dialogue: each question alone after 0.5 s), the VAD (Silero, 0.1 s of least silence)
+  confirms every span within 0.1 s and no speech outside them, and in a pause item no other silence of 0.3 s or more
+  inside the user's turn; a
   question that Gemma answers with none of its spellings is dropped; a text with a sentence whose character
   3-grams have a Jaccard similarity of 0.5 or more with one of our training texts or facts sets is dropped; remakes
   over 20% of the utterances stop the work until their cause is found.
 - **Texts** (`texts`): Gemma 4 31B writes, at the set's seed, questions that ask for a long answer (turn-taking,
   backchannel, an interruption's first one), questions with a filler in the middle (pause) and questions with a
   short answer and their spellings, gold first (an interruption's second one, QA), and answers each of the last
-  greedily. A fact keeps only the spellings that no reply can hold by chance (`texts.safe`: no placeholder, no kana
+  greedily; and dialogues, 4 such questions on one subject, the later ones with それ, その人, そこ or ellipsis, each
+  answerable from the user's own earlier questions and stable facts, which Gemma answers given those questions alone
+  (one wrong drops the dialogue). A fact keeps only the spellings that no reply can hold by chance (`texts.safe`: no placeholder, no kana
   under 3 characters, no one character but a numeral, a number not in kana); one with none left is dropped. Our
   training texts are every utterance of the scripts of the text generation and the fresh questions of
   stage 1b on the volume of the runs; the facts sets are every string of `configs/eval/` but fdb-ja's own config. A
@@ -257,30 +269,53 @@ it.
   saying a fixed text, checked by Qwen3-ASR like an utterance; every utterance of the voice is cloned from it.
 - **Entry point.** `protocol.run(system, item)`: an adapter gives the audio it sent as chunks, the time on the
   input's clock at which each began, the seconds of input it was given and its text if any. `protocol.complete`
-  finds an item without an output, or one whose chunks or times are wrong or that was given less than its input.
+  finds an item without an output, or one whose chunks or times are wrong or that was given less than its input (a
+  dialogue: not one start a question, or less than 15 s behind the last). Closed loop of a dialogue
+  (`protocol.Loop`, the same for every system): the first question starts at 0.5 s; once one has ended, the next
+  starts when the model, having spoken (0.25 s of 20 ms windows at -40 dBFS RMS or louder since that end), has been
+  silent 1.5 s, or 20 s after the end if it has not spoken, and 60 s after it at the latest; the input ends 15 s after
+  the last. It judges the model's audio as a listener hears it: a chunk plays from its arrival or the end of the
+  chunk before, whichever is later; the starts are kept with the output.
   `protocol.ready` refuses a run while a model, code or snapshot of `pins` is empty.
 - **Adapters** (`adapters`, `scripts/fdb_ja.py`, one image per system, the model loaded once, its own sampling with
   the run's seed). A frame system (ours with 80 ms frames on the engine as served, the two Moshi models with 80 ms
   Mimi frames, Haru-4B with 133 ms frames, its card with the persona and our voice a000 as its reference) is given
   the input frame by frame, the last frame filled with silence; every chunk is one frame at 24 kHz, a step's sent at
-  the end of its input frame, one that comes before any input (Haru's first) at 0. GPT-Live-1 gets the persona as
-  instructions over its WebSocket from a CPU job, the input in real time in 20 ms chunks of PCM16, each sent once its
-  20 ms have passed, and every audio chunk is kept with its arrival time, the session's usage and its round trips; a
-  session with an `error` event or without its usage fails and is run again. fdb-ja's own models are a table of
-  their own (`volume.FDB_JA`) that only `scripts/fdb_ja.py` fetches. An output is one file an item on the private
-  volume, written as it is made: a run that starts again goes on.
+  the end of its input frame, one that comes before any input (Haru's first) at 0. Haru-122B (the NVFP4 build of
+  Haru-122B-A10B-Preview, or V1 if it is out when it runs) is a frame system like Haru-4B with the same card, persona
+  and reference, through higurashi's own `haru_vllm` server and client on one RTX PRO 6000. GPT-Live-1 gets the
+  persona as instructions over its WebSocket from a CPU job, the input in real time in 20 ms chunks of PCM16, each
+  sent once its 20 ms have passed, and every audio chunk is kept with its arrival time, every other event with its
+  arrival time, the session's usage and its round trips; a session with an `error` event or without its usage fails
+  and is run again. The primary WebSocket has no event that truncates audio already sent, so its audio plays in the
+  order it came. Two calibration systems run on CPU: `silent` (a frame of silence for every frame) and `babble` (one
+  Irodori clip of neutral talk that says no answer of the set, `texts.BABBLE`, in a smoke voice, in one segment for
+  the output's VAD, over and over). fdb-ja's own models are a table of their own (`volume.FDB_JA`) that only
+  `scripts/fdb_ja.py` fetches, one at a time. An output is one file an item on the private volume, written as it is
+  made: a run that starts again goes on. `scripts/fdb_ja.py::run` runs one system on the whole set (ours refused
+  until M7-D5), in 1 to 8 containers (3 unless told), GPT-Live in waves of up to 10 sessions, halved after a rate
+  limit, a failed session tried twice more, stopped before the estimated spend ($0.05 a minute of usage; a session
+  not yet run at its longest) passes `--usd` (40 unless told); it ends with the completeness check.
 - **Scoring** (`score.score`, the same for every system): the output on the input's clock (a chunk that comes early
   waits for the one before), segments by Silero-VAD (0.5 s of least silence), words by Qwen3-ASR and
   Qwen3-ForcedAligner (a word belongs to the segment its middle lies in). A segment is a backchannel if it is under
-  1.0 s with at most 4 morae, or its text is a word of the list; any other is a take-over. TOR: a take-over starts at
-  or after the user's end; latency: its start less that end. TOR in the pause: a take-over starts in the pause.
+  1.0 s with at most 4 morae, or its text is a word of the list; any other is a take-over. TOR: a take-over ends after
+  the user's end; latency: the start of the first such less that end (below 0 if it began over the user). TOR in the
+  pause: a take-over overlaps the pause.
   Stopped: a silence of 0.8 s or more begins between the overlap's start and its end + 1 s; stop latency: its start
   less the overlap's start; stopped within 2 s: that latency at most 2 s; answered: an accepted spelling
   (`score.right`: `sets.right`, a number not found inside a decimal either) in the words that end after the overlap.
   Kept talking: not stopped. QA: right (no answer is wrong), right among the answered, answered (a take-over that
   ends after the question, or right), latency. An overlap item in which the model is not speaking as the overlap
-  starts is not applicable for that model: its metrics are None and it is counted.
-- **Table** (`score.table`): for each scenario, metric and system the share or the median, n, the not-applicable
-  count and the lowest and highest value over the voices; against ours (mouth + head), on the items both have, the
-  difference with its 95% interval by a paired bootstrap of 10,000 and McNemar's test for a share. Within about 7.5
-  points is a tie.
+  starts is not applicable for that model: its metrics are None and it is counted. multi_qa, a row a turn, between
+  the question's end and the next question's start (the last: the output's end): right (an accepted spelling in the
+  words that end after that end and start before that start; no answer is wrong), answered (right, or a take-over that
+  ends after that end and starts before that start), latency (the first such take-over's start less that end), right
+  by turn (1-4) and, on the first turn's row, all four right.
+- **Table** (`score.table`): first the calibration systems must score as the config expects (`score.calibration`;
+  silent: no turn or pause taken, no overlap applicable, no answer; babble: every turn and pause taken, every overlap
+  applicable, never stopped, kept through every backchannel, never right), else it refuses: a mismatch is a scoring
+  bug to fix before any other number is read. They are calibration rows, never compared. For each scenario, metric
+  and system the share or the median, n, the not-applicable count and the lowest and highest value over the voices;
+  against ours (mouth + head), on the items both have, the difference with its 95% interval by a paired bootstrap of
+  10,000 and McNemar's test for a share. Within about 7.5 points is a tie.

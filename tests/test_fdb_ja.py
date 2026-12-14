@@ -60,3 +60,126 @@ def test_our_systems_never_run_on_the_set_before_m7_d5_is_merged(script):
     assert script.OURS_ON_SET is False
     with pytest.raises(PermissionError, match="M7-D5 is merged"):
         script.ours_job.local("ours-mouth", "set", "M7-C2/run", "")
+
+
+def test_e4s_driver_refuses_our_systems_and_more_than_8_containers(script):
+    with pytest.raises(PermissionError, match="M7-D5"):
+        script.run.info.raw_f(system="ours-mouth-head")
+    with pytest.raises(ValueError, match="--parts 1 to 8"):
+        script.run.info.raw_f(system="haru-4b", parts=9)
+    assert script.MOST == 8 and script.WIDTH == 10
+
+
+def test_the_room_tone_goes_once_under_every_stored_input_and_an_input_that_fails_its_check_again_is_dropped(
+    script, tmp_path
+):
+    here, rate = tmp_path / "smoke", adapters.RATE
+    (here / "audio").mkdir(parents=True)
+    rows = [
+        {"id": "a", "scenario": "qa", "spans": [[0.2, 1.0]]},
+        {"id": "b", "scenario": "qa", "spans": [[0.5, 1.0]]},  # its speech starts at 0.2 s: off its design
+        {"id": "m", "scenario": "multi_qa", "sizes": [rate]},  # a dialogue's room tone comes with the loop
+    ]
+    (here / "items.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    clean = np.zeros(2 * rate, np.float32)
+    clean[round(0.2 * rate) : rate] = 0.5
+    for ident in "ab":
+        adapters.write_wav(here / "audio" / f"{ident}.wav", clean)
+    track = np.full(rate, 20, "<i2")
+
+    def vad(audio):
+        loud = np.flatnonzero(np.abs(audio) > 1e-3)
+        return [(int(loud[0]), int(loud[-1]) + 1)]
+
+    assert script.renoise(here, track, vad) == ["b"]
+    assert adapters.read_wav(here / "clean" / "a.wav").tolist() == adapters.read_wav(here / "clean" / "b.wav").tolist()
+    assert adapters.read_wav(here / "audio" / "a.wav")[0] == 20 / 32768 and not (here / "audio" / "b.wav").exists()
+    assert [row["id"] for row in script.read_lines(here / "items.jsonl")] == ["a", "m"]
+    assert [row["problems"] == [] for row in script.read_lines(here / "noisy.jsonl")] == [True, False]
+    assert script.renoise(here, track, vad) == [] and adapters.read_wav(here / "audio" / "a.wav")[0] == 20 / 32768
+
+
+def test_the_calibration_systems_run_on_cpu_over_a_set_and_babble_says_its_clip(script, tmp_path):
+    items = [{"id": "smoke-qa-000", "seconds": 0.16}]
+    (tmp_path / "smoke" / "audio").mkdir(parents=True)
+    (tmp_path / "smoke" / "items.json").write_text(json.dumps(items), encoding="utf-8")
+    adapters.write_wav(tmp_path / "smoke" / "audio" / "smoke-qa-000.wav", np.zeros(3840))
+    adapters.write_wav(tmp_path / "babble.wav", np.full(100, 0.25, np.float32))
+    assert script.calibration_job.local("silent", "smoke") == {"ran": 1}
+    assert script.calibration_job.local("babble", "smoke", ids="smoke-qa-000") == {"ran": 1}
+    said = adapters.load(tmp_path / "outputs" / "babble" / "smoke" / "smoke-qa-000.npz")["audio"]
+    assert said.tolist() == [0.25] * 3840
+    assert not adapters.load(tmp_path / "outputs" / "silent" / "smoke" / "smoke-qa-000.npz")["audio"].any()
+
+
+def test_babbles_clip_is_read_right_in_one_piece_and_says_no_answer_of_the_set(script, tmp_path, monkeypatch):
+    rate = adapters.RATE
+    for name, answers in (("set", ["富士山"]), ("smoke", [["信濃川"], ["長野県"]])):
+        (tmp_path / name).mkdir()
+        item = {"id": f"{name}-0", "answers": answers} | ({"sizes": [1, 1]} if name == "smoke" else {})
+        (tmp_path / name / "items.json").write_text(json.dumps([item], ensure_ascii=False), encoding="utf-8")
+    spoken = []
+
+    def speak(text, reference, seed):
+        spoken.append(seed)
+        gap = np.zeros(rate if len(spoken) == 1 else rate // 10, np.float32)  # a silence of 1 s, then of 0.1 s
+        return np.concatenate([np.zeros(rate // 5), np.full(rate, 0.5), gap, np.full(rate, 0.5), np.zeros(rate)])
+
+    def vad(clip, output=False):
+        assert output  # the output's VAD, which stops at 0.5 s of silence
+        loud = np.flatnonzero(np.abs(clip) > 1e-3)
+        breaks = np.flatnonzero(np.diff(loud) > rate // 2)
+        return [
+            (int(a), int(b))
+            for a, b in zip([loud[0], *loud[breaks + 1]], [*(loud[breaks] + 1), loud[-1] + 1], strict=True)
+        ]
+
+    design = types.SimpleNamespace(remote=lambda description, seed: np.full(rate, 0.5, np.float32))
+    monkeypatch.setattr(
+        script, "Voice", lambda: types.SimpleNamespace(design=design, speak=types.SimpleNamespace(remote=speak))
+    )
+    hear = types.SimpleNamespace(remote=lambda clip: texts.REFERENCE if len(clip) == rate else texts.BABBLE)
+    monkeypatch.setattr(script, "Ears", lambda: types.SimpleNamespace(hear=hear, vad=types.SimpleNamespace(remote=vad)))
+    found = script.babble_job.local()
+    assert spoken == [CONFIG["seeds"]["set"], CONFIG["seeds"]["set"] + 1] and found["voice"] == "s01"
+    clip = adapters.read_wav(tmp_path / "babble.wav")
+    assert len(clip) == round(2.1 * rate) and found["seconds"] == pytest.approx(2.1) and clip[0] < 0.01
+    smoke = json.loads((tmp_path / "smoke" / "items.json").read_text(encoding="utf-8"))
+    smoke[0]["answers"][1] = ["飲み物"]  # said in texts.BABBLE
+    (tmp_path / "smoke" / "items.json").write_text(json.dumps(smoke, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="says an answer of smoke-0"):
+        script.babble_job.local()
+
+
+class Live:
+    """A fake of the GPT-Live job: each call gives the usage of a session, or for an id in `fails` its error."""
+
+    def __init__(self, fails):
+        self.fails, self.calls = fails, []
+
+    def map(self, names, ids, return_exceptions):
+        assert return_exceptions
+        self.calls.append(list(ids))
+        return [RuntimeError(f"{one}: {self.fails[one]}: X") if one in self.fails else {"seconds": 10} for one in ids]
+
+
+def test_gpt_live_runs_in_waves_halved_when_rate_limited_and_stops_before_the_spend_passes_its_limit(
+    script, monkeypatch, capsys
+):
+    items = [{"id": f"i{k}", "seconds": 5.0} for k in range(6)]  # 20 s at most each
+    monkeypatch.setattr(script, "WIDTH", 4)
+    monkeypatch.setattr(script.store, "read_file", lambda path: [json.dumps(items).encode()], raising=False)
+    done = types.SimpleNamespace(remote=lambda system, name: {"usage": [{"seconds": 60}], "done": ["i0"]})
+    monkeypatch.setattr(script, "complete_job", done)
+    live = Live({"i2": "rate limited"})
+    monkeypatch.setattr(script, "live_job", live)
+    script.live_run("set", 0.12)  # $0.05 before, 30 s billed and 20 s for the failed one: $0.092, then 2 x 20 s more
+    assert live.calls == [["i1", "i2", "i3", "i4"]] and "stopped at about $0.09" in capsys.readouterr().out
+    live = Live({"i2": "rate limited"})
+    monkeypatch.setattr(script, "live_job", live)
+    script.live_run("set", 1.0)
+    assert live.calls == [["i1", "i2", "i3", "i4"], ["i5", "i2"], ["i2"]]  # half as wide after each rate limit
+    live = Live({"i1": "failed"})
+    monkeypatch.setattr(script, "live_job", live)
+    script.live_run("set", 1.0)
+    assert live.calls == [["i1", "i2", "i3", "i4"], ["i5", "i1"], ["i1"]]  # an item fails three times at most

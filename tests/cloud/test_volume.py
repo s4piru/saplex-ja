@@ -99,6 +99,7 @@ def test_the_models_of_fdb_ja_are_a_table_of_their_own_that_fetch_never_takes():
         "Aratako/Semantic-DACVAE-Japanese-32dim",
         "higurashi-ai/Haru-4B",
         "nu-dialogue/j-moshi-ext",
+        "higurashi-ai/Haru-122B-A10B-Preview-NVFP4",
     }
     assert not set(volume.FDB_JA) & set(volume.MODELS)
     assert all(re.fullmatch("[0-9a-f]{40}", revision) for revision in volume.FDB_JA.values())

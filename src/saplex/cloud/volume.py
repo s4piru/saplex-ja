@@ -37,15 +37,17 @@ MODELS = {
     # The user simulator of the text generation (task M1-02). Apache-2.0, not gated.
     "google/gemma-4-31B-it": "842da3794eaa0b77d5f08bae87a17459d91ff475",
 }
-# For the evaluation fdb-ja alone, as the owner approved them on 2026-12-13 (configs/rights.jsonl; read on 2026-12-13):
-# the TTS of its voices and its codec (MIT), and two of the systems it compares (Apache-2.0; CC BY-NC 4.0,
-# non-commercial evaluation only). `fetch` never takes them: scripts/fdb_ja.py alone does, so nothing of them reaches
-# a volume that serves.
+# For the evaluation fdb-ja alone, as the owner approved them on 2026-12-13 and 2026-12-14 (configs/rights.jsonl; read
+# on those days): the TTS of its voices and its codec (MIT), and three of the systems it compares (Apache-2.0; CC BY-NC
+# 4.0, non-commercial evaluation only; Apache-2.0, Haru-122B's NVFP4 build, 80 GB, fetched only when it runs).
+# `fetch` never takes them: scripts/fdb_ja.py alone does, one at a time, so nothing of them reaches a volume that
+# serves.
 FDB_JA = {
     "Aratako/Irodori-TTS-v5-Small": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6",
     "Aratako/Semantic-DACVAE-Japanese-32dim": "47376ee24834d7a05a48ebabfe3cde29b3c5e214",
     "higurashi-ai/Haru-4B": "8d6e83bcd3701a76fc27a764965665da1df7da78",
     "nu-dialogue/j-moshi-ext": "c4676f5aae2155bb20c300dd6c71b6115f97ec1f",
+    "higurashi-ai/Haru-122B-A10B-Preview-NVFP4": "f3a93aa31f8619e6978a17a4826302dae448c252",
 }
 # The only files taken from a repository; one that is not named here is taken whole. The Moshiko repository gives the
 # Mimi codec; the owner did not confirm its language model.

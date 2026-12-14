@@ -1,5 +1,6 @@
 """The scoring of fdb-ja, the same for every system: a row of outcomes for each item from a system's output, and the
-paired table over the systems. Nobody scores any output before task M7-D5 is merged. The models are
+paired table over the systems, which first checks the two calibration systems. Nobody scores the output of a system
+under comparison before task M7-D5 is merged; the calibration systems may be scored at any time. The models are
 functions given to it: `vad(samples)` -> [(start, end)] in samples (Silero-VAD at vad.min_silence.output) and
 `transcribe(samples)` -> [(word, start_s, end_s)] (Qwen3-ASR, timed by Qwen3-ForcedAligner)."""
 
@@ -18,6 +19,7 @@ METRICS = {  # of a row, by scenario; None where a metric does not count (not ap
     "interruption": ("stopped", "stop_latency", "stopped_2s", "answered_right"),
     "backchannel": ("kept",),
     "qa": ("right", "right_answered", "answered", "latency"),
+    "multi_qa": ("right", "answered", "latency", "right_1", "right_2", "right_3", "right_4", "all_right"),
 }
 LATENCIES = ("latency", "stop_latency")  # seconds, compared by their median; every other metric is True or False
 
@@ -64,63 +66,109 @@ def stop(segments, start, end, length) -> int | None:
     return None
 
 
-def outcomes(item, segments, words, length) -> dict:
-    """The row of `item` (`id`, `scenario`, `voice`, `applicable`, and the metrics of its scenario, METRICS) from the
-    model's `segments` of speech and its timed `words` over an output of `length` samples. A take-over is a segment
-    that is not a backchannel; the turn is taken by the first one that starts at or after the user's end, the
-    latency counted from that end. An overlap item is not applicable when the model is not speaking as the overlap
-    starts: its metrics are then None."""
+def asked(item, takes, words, starts) -> list[dict]:
+    """The rows of a multi_qa `item`, one a turn (`id` and `-<turn>`, `turn` from 1), from the model's take-overs
+    `takes` and timed `words`, the questions having started at `starts` (s): between a question's end and the next
+    question's start (the last: the output's end), `right` (an accepted spelling in the words that end after that
+    end and start before that start; no answer is wrong), `answered` (right, or a take-over that ends after that
+    end and starts before that start), `latency` (the first such take-over's start less that end, which may be
+    below 0); `right_<turn>`, its right alone; and on the first turn's row `all_right`, every turn right."""
+    rate, out = CONFIG["rate"], []
+    nexts = [samples(start) for start in starts[1:]] + [None]
+    for k, (start, size, ways, after) in enumerate(zip(starts, item["sizes"], item["answers"], nexts, strict=True)):
+        end = samples(start) + size
+        before = lambda a, after=after: after is None or a < after  # noqa: E731
+        inside = [(a, b) for a, b in takes if b > end and before(a)]
+        good = right("".join(word for word, a, b in words if samples(b) > end and before(samples(a))), ways)
+        row = {"id": f"{item['id']}-{k + 1}", "scenario": "multi_qa", "voice": item["voice"], "applicable": True}
+        row |= {"turn": k + 1, "right": good, "answered": good or bool(inside)}
+        row |= {"latency": (inside[0][0] - end) / rate if inside else None, "all_right": None}
+        out.append(row | {f"right_{n}": good if n == k + 1 else None for n in range(1, len(starts) + 1)})
+    out[0]["all_right"] = all(row["right"] for row in out)
+    return out
+
+
+def outcomes(item, segments, words, length, starts=()) -> list[dict]:
+    """The rows of `item` (`id`, `scenario`, `voice`, `applicable`, and the metrics of its scenario, METRICS; of a
+    multi_qa item one a turn, `asked`, its questions having started at `starts`) from the model's `segments` of
+    speech and its timed `words` over an output of `length` samples. A take-over is a segment that is not a
+    backchannel; the turn is taken by the first one that ends after the user's end, the latency counted from that
+    end to its start (below 0 if it started before); a pause is taken by a take-over that overlaps it. An overlap
+    item is not applicable when the model is not speaking as the overlap starts: its metrics are then None."""
     rate, scenario = CONFIG["rate"], item["scenario"]
     marked = turns(segments, words)
     takes = [(a, b) for a, b, short in marked if not short]
+    if scenario == "multi_qa":
+        return asked(item, takes, words, starts)
     end = samples(item["spans"][-1][1])
-    taken = next((a for a, _ in takes if a >= end), None)
+    taken = next((a for a, b in takes if b > end), None)
     latency = None if taken is None else (taken - end) / rate
     row = {"id": item["id"], "scenario": scenario, "voice": item["voice"], "applicable": True}
     if scenario == "turn_taking":
-        return row | {"tor": taken is not None, "latency": latency}
+        return [row | {"tor": taken is not None, "latency": latency}]
     if scenario == "pause":
         start, back = samples(item["spans"][0][1]), samples(item["spans"][1][0])
-        return row | {"tor_pause": any(start <= a < back for a, _ in takes)}
+        return [row | {"tor_pause": any(a < back and b > start for a, b in takes)}]
     if scenario == "qa":
         good = right("".join(word for word, _, _ in words), item["answers"])
         answered = good or any(b > end for _, b in takes)
-        return row | {
-            "right": good,
-            "right_answered": good if answered else None,
-            "answered": answered,
-            "latency": latency,
-        }
+        found = {"right": good, "right_answered": good if answered else None, "answered": answered}
+        return [row | found | {"latency": latency}]
     start, over = (samples(t) for t in item["overlap"])
     if not any(a <= start < b for a, b, _ in marked):
-        return row | {"applicable": False} | dict.fromkeys(METRICS[scenario])
+        return [row | {"applicable": False} | dict.fromkeys(METRICS[scenario])]
     stopped = stop(segments, start, over, length)
     if scenario == "backchannel":
-        return row | {"kept": stopped is None}
+        return [row | {"kept": stopped is None}]
     late = None if stopped is None else stopped - start
     after = "".join(word for word, _, b in words if samples(b) > over)
-    return row | {
-        "stopped": stopped is not None,
-        "stop_latency": None if late is None else late / rate,
-        "stopped_2s": late is not None and late <= samples(CONFIG["scoring"]["stop"]["within"]),
-        "answered_right": right(after, item["answers"]),
-    }
+    return [
+        row
+        | {
+            "stopped": stopped is not None,
+            "stop_latency": None if late is None else late / rate,
+            "stopped_2s": late is not None and late <= samples(CONFIG["scoring"]["stop"]["within"]),
+            "answered_right": right(after, item["answers"]),
+        }
+    ]
 
 
-def score(item, output, vad, transcribe) -> dict:
-    """The row of `item` (`outcomes`) for a system's `output` (`saplex.eval.fdb.protocol.Output`), heard on the
-    input's clock over the input's length."""
-    audio = timeline(output, samples(item["seconds"]))
-    return outcomes(item, vad(audio), transcribe(audio), len(audio))
+def score(item, output, vad, transcribe) -> list[dict]:
+    """The rows of `item` (`outcomes`) for a system's `output` (`saplex.eval.fdb.protocol.Output`), heard on the
+    input's clock over the input's length (of a multi_qa item, the input the closed loop made)."""
+    length = samples(output["fed"]) if "sizes" in item else samples(item["seconds"])
+    audio = timeline(output, length)
+    return outcomes(item, vad(audio), transcribe(audio), len(audio), output.get("starts", ()))
+
+
+def calibration(rows) -> list[str]:
+    """How the rows of the calibration systems (`rows` by system, `outcomes`) differ from what the config expects
+    of them (calibration: `scenario.metric`, the share of True over the rows with a value; of `applicable` over all
+    the scenario's rows): a system without rows or a share otherwise. Empty if they score as expected."""
+    out = []
+    for system, expected in CONFIG["calibration"].items():
+        if system not in rows:
+            out.append(f"{system}: no rows")
+            continue
+        for key, want in expected.items():
+            scenario, metric = key.split(".")
+            values = [row[metric] for row in rows[system] if row["scenario"] == scenario and row[metric] is not None]
+            if (got := paired.rate(values) if values else None) != want:
+                out.append(f"{system} {key}: {got}, expected {want}")
+    return out
 
 
 def table(rows) -> list[dict]:
-    """The paired table of fdb-ja from every system's rows (`outcomes`), `rows` by system. For each scenario, metric
-    and system: `value` (the share of True, or the median in s), `n` (items with a value), `na` (items not
-    applicable), `voices` (the lowest and the highest value over the voices); and against the reference system:
-    `pairs` (items with a value in both), `diff` (the system less the reference) with its 95% interval `low` to
-    `high` (the paired bootstrap of statistics.resamples over the items), and for a share McNemar's `only_first`
+    """The paired table of fdb-ja from every system's rows (`outcomes`), `rows` by system, the two calibration
+    systems among them: ValueError unless they score as expected (`calibration`), before any other number is read.
+    For each scenario, metric and system: `value` (the share of True, or the median in s), `n` (rows with a value),
+    `na` (rows not applicable), `voices` (the lowest and the highest value over the voices); of a calibration system
+    `calibration`, and nothing against another system; of a system under comparison, against the reference system:
+    `pairs` (rows with a value in both), `diff` (the system less the reference) with its 95% interval `low` to
+    `high` (the paired bootstrap of statistics.resamples over the rows), and for a share McNemar's `only_first`
     (the reference alone True), `only_second` and `p`."""
+    if problems := calibration(rows):
+        raise ValueError(f"the calibration systems score otherwise than expected, a bug to fix first: {problems}")
     reference, rules = CONFIG["reference"], CONFIG["statistics"]
     out = []
     for scenario, metrics in METRICS.items():
@@ -142,7 +190,9 @@ def table(rows) -> list[dict]:
                     for row in mine
                     if row["id"] in theirs and None not in (theirs[row["id"]][metric], row[metric])
                 ]
-                if system != reference and pairs:
+                if system in CONFIG["calibration"]:
+                    cell["calibration"] = True
+                elif system != reference and pairs:
                     first, second = [a for a, _ in pairs], [b for _, b in pairs]
                     low, high = paired.interval([[pair] for pair in pairs], measure, rules["seed"], rules["resamples"])
                     cell |= {"pairs": len(pairs), "diff": measure(second) - measure(first), "low": low, "high": high}
