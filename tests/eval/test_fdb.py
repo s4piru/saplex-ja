@@ -2,6 +2,7 @@
 point and the completeness check, and every scoring rule at its boundary, on tiny fixtures with fake models."""
 
 import copy
+import re
 from collections import Counter
 
 import numpy as np
@@ -104,28 +105,20 @@ def test_the_config_freezes_the_checks_the_scoring_the_statistics_and_the_system
     assert CONFIG["persona"] == "あなたは質問に答える、丁寧な日本語の会話相手です。"
 
 
-def test_the_pins_left_for_m7_e3_must_be_filled_before_a_run_and_the_others_are_those_of_the_model_volume():
-    assert protocol.unpinned() == [
-        "irodori_tts.revision",
-        "irodori_tts.commit",
-        "silero_vad.version",
-        "llm_jp_moshi_v1.moshi",
-        "j_moshi_ext.revision",
-        "haru_4b.revision",
-        "haru_4b.commit",
-        "gpt_live_1.snapshot",
-        "gpt_live_1.backend",
-        "gpt_live_1.voice",
-    ]
-    with pytest.raises(ValueError, match="irodori_tts.revision"):
-        protocol.ready()
-    filled = copy.deepcopy(CONFIG)
-    for pin in filled["pins"].values():
-        pin.update({field: value or "pinned" for field, value in pin.items()})
-    protocol.ready(filled)
+def test_every_pin_is_filled_by_m7_e3_an_empty_one_stops_a_run_and_the_models_are_those_of_the_model_volume():
+    assert protocol.unpinned() == []
+    protocol.ready()
+    emptied = copy.deepcopy(CONFIG)
+    emptied["pins"]["irodori_tts"]["revision"] = None
+    emptied["pins"]["gpt_live_1"]["voice"] = ""
+    assert protocol.unpinned(emptied) == ["irodori_tts.revision", "gpt_live_1.voice"]
+    with pytest.raises(ValueError, match="irodori_tts.revision, gpt_live_1.voice"):
+        protocol.ready(emptied)
     for pin in CONFIG["pins"].values():
-        if pin.get("model") in volume.MODELS:
+        if "model" in pin and "revision" in pin:
             assert pin["revision"] == volume.MODELS[pin["model"]]
+    for pin in (CONFIG["pins"]["irodori_tts"], CONFIG["pins"]["haru_4b"]):
+        assert re.fullmatch("[0-9a-f]{40}", pin["commit"])  # a commit, never a branch
 
 
 # The slots

@@ -1,0 +1,273 @@
+"""The adapters of fdb-ja without a model (saplex.eval.fdb.adapters): frame systems driven over an input, a remote
+system fed in real time and heard as it answers, the VAD on the input's clock, resampling, the files of the eval
+volume and a run that resumes; the texts that Gemma writes (saplex.eval.fdb.texts). All on fakes."""
+
+import asyncio
+import base64
+import json
+import types
+import wave
+from collections import Counter
+
+import numpy as np
+import pytest
+
+from saplex.eval.fdb import CONFIG, adapters, texts
+from saplex.serve.engines.base import StepOut
+
+RATE = CONFIG["rate"]
+
+
+class Frames:
+    """An engine of `size`-sample frames that answers each frame with its frame number as a constant, token k."""
+
+    def __init__(self, size, first=None):
+        self.frame_samples, self.first, self.seeds, self.heard = size, first, [], []
+
+    def start(self, seed):
+        self.seeds.append(seed)
+        return self.first
+
+    def step(self, pcm):
+        self.heard.append(np.asarray(pcm).copy())
+        k = len(self.heard)
+        return StepOut(pcm=np.full(self.frame_samples, k / 100, np.float32), token=k if k % 2 else None, kind="none")
+
+    def token_text(self, token):
+        return f"<{token}>"
+
+
+def test_drive_sends_a_steps_chunk_at_the_end_of_its_input_frame_and_fills_the_last_frame_with_silence():
+    engine, audio = Frames(1920), np.ones(1920 * 2 + 100, np.float32)
+    output = adapters.drive(engine, audio, 7)
+    assert engine.seeds == [7] and len(engine.heard) == 3
+    assert engine.heard[2][:100].tolist() == [1.0] * 100 and not engine.heard[2][100:].any()
+    assert output["times"] == [1920 / RATE, 2 * 1920 / RATE, 3 * 1920 / RATE]  # 0.08 s, 0.16 s, 0.24 s
+    assert output["lengths"] == [1920] * 3 and len(output["audio"]) == 3 * 1920
+    assert output["audio"][1920] == pytest.approx(0.02) and output["fed"] == 3 * 1920 / RATE
+    assert output["text"] == "<1><3>"  # the frames with a token, as the engine spells them
+
+
+def test_a_session_that_speaks_before_it_hears_gives_its_first_frame_at_zero_with_a_new_session_per_item():
+    made = []
+
+    class Haru:
+        def __init__(self, seed):
+            made.append(seed)
+            self.k = 0
+
+        def frame(self, text=""):
+            self.k += 1
+            return types.SimpleNamespace(audio=np.full(3200, self.k, np.float32), text=text)
+
+        def start(self):
+            return self.frame()
+
+        def step(self, pcm):
+            assert len(pcm) == 3200
+            return self.frame("はい" if self.k == 1 else "")
+
+    engine = adapters.Session(Haru, 3200)
+    output = adapters.drive(engine, np.zeros(3200 * 2), 0)
+    assert output["times"] == [0.0, 3200 / RATE, 2 * 3200 / RATE] and output["text"] == "はい"
+    assert output["lengths"] == [3200] * 3 and output["audio"][::3200].tolist() == [1.0, 2.0, 3.0]
+    adapters.drive(engine, np.zeros(10), 5)
+    assert made == [0, 5]
+
+
+def test_heard_keeps_chunks_with_their_arrival_and_carries_an_odd_byte_to_the_next_chunk():
+    samples = np.array([1000, -2000, 3000], "<i2").tobytes()
+    output = adapters.heard([(0.5, samples[:3]), (0.7, samples[3:])], 2.0, "はい")
+    assert output["times"] == [0.5, 0.7] and output["lengths"] == [1, 2]
+    assert (output["audio"] * 32768).round().tolist() == [1000, -2000, 3000]
+    assert output["fed"] == 2.0 and output["text"] == "はい"
+    empty = adapters.heard([], 1.0, "")
+    assert len(empty["audio"]) == 0 and empty["times"] == []
+
+
+class Socket:
+    """A fake connection of GPT-Live: it starts the session, answers the third chunk with two audio deltas (one of
+    an odd length), a transcript and an error, and closes with its usage once it is asked to."""
+
+    def __init__(self, start=None):
+        self.sent, self.closing, self.queue = [], False, asyncio.Queue()
+        self.queue.put_nowait(json.dumps(start or {"type": "session.started", "session": {"id": "sess_1"}}))
+
+    async def send(self, text):
+        event = json.loads(text)
+        self.sent.append(event)
+        if event["type"] == "session.input_audio.append" and len(self.sent) == 4:
+            for delta in (b"\x01\x00\x02", b"\x00"):
+                self.queue.put_nowait(json.dumps({"type": "session.output_audio.delta", "delta": encode(delta)}))
+            self.queue.put_nowait(json.dumps({"type": "session.output_transcript.delta", "delta": "はい"}))
+            self.queue.put_nowait(json.dumps({"type": "error", "error": {"code": "late"}}))
+        if event["type"] == "session.close":
+            self.queue.put_nowait(json.dumps({"type": "session.closed", "usage": {"audio_seconds": 1}}))
+
+    async def recv(self):
+        return await self.queue.get()
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        return await self.queue.get()
+
+    async def ping(self):
+        done = asyncio.get_running_loop().create_future()
+        done.set_result(0.001)
+        return done
+
+
+def encode(data) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def test_converse_streams_20_ms_chunks_in_real_time_and_keeps_every_delta_with_its_arrival_and_the_usage():
+    socket, audio = Socket(), np.full(adapters.CHUNK * 4 + 10, 0.5, np.float32)
+    output, found = asyncio.run(adapters.converse(socket, audio, {"model": "m"}, wait=2.0, every=0.01))
+    start, *chunks, close = socket.sent
+    assert start == {"type": "session.start", "event_id": "start", "session": {"model": "m"}}
+    assert close == {"type": "session.close", "event_id": "close"}
+    sizes = [len(base64.b64decode(chunk["audio"])) for chunk in chunks]
+    assert sizes == [2 * adapters.CHUNK] * 5 and adapters.CHUNK == 480  # 20 ms at 24 kHz: 960 bytes
+    assert {chunk["type"] for chunk in chunks} == {"session.input_audio.append"}
+    assert np.frombuffer(base64.b64decode(chunks[-1]["audio"]), "<i2")[10:].tolist() == [0] * (adapters.CHUNK - 10)
+    assert output["fed"] == 5 * adapters.CHUNK / RATE and output["text"] == "はい"
+    assert output["lengths"] == [1, 1] and (output["audio"] * 32768).round().tolist() == [1, 2]
+    assert 2 * adapters.CHUNK / RATE <= output["times"][0] <= output["times"][1] < 1.0  # after the third chunk
+    assert found["session"] == "sess_1" and found["usage"] == {"audio_seconds": 1}
+    assert found["errors"] == [{"code": "late"}] and found["rtt_ms"] and min(found["rtt_ms"]) >= 0
+
+
+def test_converse_stops_when_the_session_does_not_start():
+    socket = Socket({"type": "error", "error": {"code": "invalid_model"}})
+    with pytest.raises(RuntimeError, match="invalid_model"):
+        asyncio.run(adapters.converse(socket, np.zeros(100), {}, wait=0.1))
+    assert [event["type"] for event in socket.sent] == ["session.start"]
+
+
+def test_speech_runs_the_vad_at_its_rate_with_the_configs_settings_and_maps_back_to_the_input_clock():
+    asked = {}
+
+    def detect(audio, **settings):
+        asked.update(settings, samples=len(audio))
+        return [{"start": 1600, "end": 8000}, {"start": 15000, "end": 16010}]
+
+    found = adapters.speech(np.zeros(RATE), detect, CONFIG["vad"]["min_silence"]["output"])
+    assert found == [(2400, 12000), (22500, RATE)]  # an end past the input is cut at its end
+    assert asked == {
+        "threshold": 0.5,
+        "sampling_rate": 16000,
+        "min_speech_duration_ms": 250,
+        "min_silence_duration_ms": 500,
+        "speech_pad_ms": 30,
+        "samples": 16000,
+    }
+
+
+def test_at_rate_resamples_a_48_khz_clip_to_24_khz_and_leaves_a_24_khz_one_alone():
+    t = np.arange(48000) / 48000
+    found = adapters.at_rate(np.sin(2 * np.pi * 440 * t)[None, :], 48000)
+    assert found.shape == (24000,) and found.dtype == np.float32
+    assert np.abs(found - np.sin(2 * np.pi * 440 * np.arange(24000) / 24000)).max() < 0.01
+    same = np.arange(10, dtype=np.float32)
+    assert adapters.at_rate(same, RATE).tolist() == same.tolist()
+
+
+def test_wav_and_output_files_round_trip_and_a_wav_of_another_kind_is_refused(tmp_path):
+    clip = np.array([0.0, 0.5, -0.5, 1.0], np.float32)
+    adapters.write_wav(tmp_path / "a.wav", clip)
+    assert adapters.read_wav(tmp_path / "a.wav").tolist() == [0.0, 0.5, -0.5, 32767 / 32768]
+    with wave.open(str(tmp_path / "b.wav"), "wb") as file:
+        file.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        file.writeframes(b"\x00\x00")
+    with pytest.raises(ValueError, match="expected mono, 16 bits and 24000 Hz"):
+        adapters.read_wav(tmp_path / "b.wav")
+    output = adapters.heard([(0.25, np.array([100, 200], "<i2").tobytes())], 1.5, None)
+    adapters.save(tmp_path / "x.npz", output, usage={"tokens": 3})
+    back = adapters.load(tmp_path / "x.npz")
+    assert back["times"] == [0.25] and back["lengths"] == [2] and back["fed"] == 1.5 and back["text"] is None
+    assert (back["audio"] * 32768).round().tolist() == [100, 200]
+    assert adapters.noted(tmp_path / "x.npz") == {"usage": {"tokens": 3}}
+
+
+def test_run_items_writes_each_output_as_it_is_made_skips_those_written_and_refuses_a_faulty_one(tmp_path):
+    items = [{"id": f"i{k}", "seconds": 0.08} for k in range(3)]
+    for item in items:
+        adapters.write_wav(tmp_path / f"{item['id']}.wav", np.zeros(1920))
+    ran, commits = [], []
+
+    def system(item):
+        ran.append(item["id"])
+        output = adapters.drive(Frames(1920), item["audio"], 0)
+        return output | {"extra": {"id": item["id"]}} if item["id"] == "i1" else output
+
+    out = tmp_path / "out"
+    assert adapters.run_items(system, items[:2], tmp_path, out, lambda: commits.append(1)) == ["i0", "i1"]
+    assert sorted(path.name for path in out.iterdir()) == ["i0.npz", "i1.npz"] and len(commits) == 2
+    assert adapters.noted(out / "i1.npz") == {"id": "i1"} and adapters.noted(out / "i0.npz") == {}
+    assert adapters.run_items(system, items, tmp_path, out) == ["i2"] and ran == ["i0", "i1", "i2"]
+    long = [{"id": "i0", "seconds": 1.0}]
+    with pytest.raises(ValueError, match="fed 0.08 s of 1.0 s"):
+        adapters.run_items(system, long, tmp_path, tmp_path / "other")
+
+
+def test_the_requests_ask_for_every_kind_and_take_the_subjects_in_turn():
+    asked = texts.requests()
+    assert Counter(kind for kind, _ in asked) == texts.REQUESTS
+    assert "「料理」" in asked[0][1] and "「旅行」" in asked[1][1] and "8個" in asked[0][1]
+    assert all('"spellings"' in text for kind, text in asked if kind == "fact")
+
+
+def test_parse_keeps_the_lines_of_their_form_and_a_facts_gold_answer_first_with_each_spelling_once():
+    reply = "週末に家でできる、簡単で体にいい運動を教えてもらえますか。\nshort?\nPython を学ぶにはどうしますか？"
+    assert texts.parse("open", reply) == [{"kind": "open", "text": reply.splitlines()[0]}]
+    facts = "\n".join(
+        [
+            '{"q": "日本で一番高い山は何ですか。", "a": "富士山", "spellings": ["富士山", "ふじさん"]}',
+            '{"q": "一年は何日ですか。", "a": "三百六十五日", "spellings": ["さんびゃくろくじゅうごにち", "365日"]}',
+            "not json",
+            '{"q": "答えが長すぎる質問ですか。", "a": "とても長くて一語では言えない答えの例です", "spellings": []}',
+            '{"q": "No Japanese?", "a": "x", "spellings": []}',
+        ]
+    )
+    found = texts.parse("fact", facts)
+    assert [one["text"] for one in found] == ["日本で一番高い山は何ですか。", "一年は何日ですか。"]
+    assert found[0]["answers"] == ["富士山", "ふじさん"]
+    assert found[1]["answers"] == ["三百六十五日", "さんびゃくろくじゅうごにち", "365日"]
+
+
+def test_kept_drops_near_copies_of_our_texts_twins_and_facts_that_gemma_answers_otherwise():
+    found = [
+        {"kind": "open", "text": "週末に家でできる簡単な運動を教えてもらえますか。"},
+        {"kind": "open", "text": "週末に家でできる簡単な運動を教えてもらえますか？"},  # a twin of the first
+        {"kind": "open", "text": "おすすめの朝ごはんの作り方を教えてください。"},  # one of our training texts
+        {"kind": "fact", "text": "日本で一番高い山は何ですか。", "answers": ["富士山"], "gemma": "富士山です"},
+        {"kind": "fact", "text": "日本で一番長い川は何ですか。", "answers": ["信濃川"], "gemma": "利根川"},
+    ]
+    pools, dropped = texts.kept(found, ["おすすめの朝ごはんの作り方を教えてください。"])
+    assert [one["text"] for one in pools["open"]] == [found[0]["text"]] and pools["pause"] == []
+    assert pools["fact"] == [{"kind": "fact", "text": "日本で一番高い山は何ですか。", "answers": ["富士山"]}]
+    assert dropped == {"near": 1, "twin": 1, "gemma": 1}
+
+
+def test_against_reads_the_sets_but_fdb_jas_own_config_and_our_training_texts(tmp_path):
+    sets, runs = tmp_path / "sets", tmp_path / "runs"
+    sets.mkdir()
+    (sets / "facts.json").write_text(json.dumps({"items": [{"q": "問い", "answers": ["答え"]}]}), encoding="utf-8")
+    (sets / "fdb_ja.json").write_text(json.dumps({"persona": "会話相手"}), encoding="utf-8")
+    (runs / "M1-02" / "r" / "scripts").mkdir(parents=True)
+    line = json.dumps({"role": "user", "display": "台本の文", "reading": "だいほんのぶん"}, ensure_ascii=False)
+    (runs / "M1-02" / "r" / "scripts" / "f.jsonl").write_text(line + "\n", encoding="utf-8")
+    (runs / "M7-B4" / "b").mkdir(parents=True)
+    (runs / "M7-B4" / "b" / "rows.json").write_text(json.dumps([{"id": 1, "text": "新しい問い"}]), encoding="utf-8")
+    assert texts.against(sets, runs) == ["問い", "答え", "台本の文", "新しい問い"]
+
+
+def test_captions_split_a_description_into_who_speaks_and_how():
+    description = CONFIG["voices"][0]["description"]
+    voice, style = texts.captions(description)
+    assert voice.endswith("声。") and style and voice[:-1] + "で、" + style == description
+    assert texts.captions("落ち着いた声。") == ("落ち着いた声。", None)
+    assert all(texts.captions(one["description"])[1] for one in CONFIG["voices"] + CONFIG["smoke_voices"])

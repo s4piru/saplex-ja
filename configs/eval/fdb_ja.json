@@ -51,14 +51,14 @@
  "reference": "ours-mouth-head",
  "persona": "あなたは質問に答える、丁寧な日本語の会話相手です。",
  "pins": {
-  "irodori_tts": {"model": "Aratako/Irodori-TTS-v5-Small", "revision": null, "code": "https://github.com/Aratako/Irodori-TTS", "commit": null},
+  "irodori_tts": {"model": "Aratako/Irodori-TTS-v5-Small", "revision": "4d96f8a7c51ae62c70b89ee34b735e521eb074c6", "code": "https://github.com/Aratako/Irodori-TTS", "commit": "671c62b078acc6477662488d12da8e5814029e45"},
   "qwen3_asr": {"model": "Qwen/Qwen3-ASR-1.7B", "revision": "7278e1e70fe206f11671096ffdd38061171dd6e5"},
   "qwen3_forced_aligner": {"model": "Qwen/Qwen3-ForcedAligner-0.6B", "revision": "c7cbfc2048c462b0d63a45797104fc9db3ad62b7"},
   "gemma": {"model": "google/gemma-4-31B-it", "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475"},
-  "silero_vad": {"package": "silero-vad", "version": null},
-  "llm_jp_moshi_v1": {"model": "llm-jp/llm-jp-moshi-v1", "revision": "1b5ccfae9cb4f9e981af7538c55671175236af40", "moshi": null, "sphn": "0.1.12"},
-  "j_moshi_ext": {"model": "nu-dialogue/j-moshi-ext", "revision": null},
-  "haru_4b": {"model": "higurashi-ai/Haru-4B", "revision": null, "code": "https://github.com/higurashi-ai/Haru", "commit": null},
-  "gpt_live_1": {"snapshot": null, "backend": null, "voice": null}
+  "silero_vad": {"package": "silero-vad", "version": "6.3"},
+  "llm_jp_moshi_v1": {"model": "llm-jp/llm-jp-moshi-v1", "revision": "1b5ccfae9cb4f9e981af7538c55671175236af40", "moshi": "0.2.2", "sphn": "0.1.12"},
+  "j_moshi_ext": {"model": "nu-dialogue/j-moshi-ext", "revision": "c4676f5aae2155bb20c300dd6c71b6115f97ec1f"},
+  "haru_4b": {"model": "higurashi-ai/Haru-4B", "revision": "8d6e83bcd3701a76fc27a764965665da1df7da78", "code": "https://github.com/higurashi-ai/Haru", "commit": "91b2450779f1afdf1a877d7e3ff08c519ab50995"},
+  "gpt_live_1": {"snapshot": "gpt-live-1.1", "backend": "gpt-6-luna", "voice": "marin"}
  }
 }
