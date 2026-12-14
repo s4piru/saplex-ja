@@ -55,11 +55,13 @@ is automatic. Nothing is scored before task M7-D5 is merged.
 | A segment over 10 s is cut for the recognizer at its quietest 20 ms, inside the segment | low risk: a word at the cut may be heard twice or not at all |
 | `untone` (the first tone taken out) at the 21 samples that had clipped under it | off by at most the first tone's peak (213 of 32768) |
 | Pause spans after the new tone | checked within 0.1 s of the last measurement (`checks.timing`) |
+| Haru-122B: run-time downloads (`HF_HUB_OFFLINE=1`) | none in its smoke logs; FlashInfer compiles its sampler in each container (part of the load) |
 
 | Haru-122B (M7-E4) | Value |
 |---|---|
 | Setup | one RTX PRO 6000 (96 GB, about $4.5/h with CPU and memory); image `big` on `nvidia/cuda:13.0.3-devel-ubuntu24.04` (FlashInfer compiles at startup) with libGL; `vllm serve --omni` with `haru_vllm.deploy haru_122b_nvfp4` (NvFp4 MoE backend VLLM_CUTLASS); offline, frame by frame, one conversation at a time |
-| Smoke (11 items, before the freeze) | 11 of 11 complete; load 236 s; run 97.6 s for 208 s of input (real-time factor 0.47); GPU 86.2 of 97.9 GB |
-| Full run (measured estimate) | about 15,460 s of input: about 2.1 h in one container (`--parts 1`), about $10-12 |
+| Smoke on the frozen inputs | 11 of 11 complete; load 235 s; run 106.5 s for 217.7 s of input (real-time factor 0.49); GPU 86.2 of 97.9 GB |
+| Smoke again (server on 127.0.0.1, bias asserted) | 11 of 11 complete; load 281 s; run 132.3 s for 208.4 s of input (real-time factor 0.63); GPU 86.2 of 97.9 GB |
+| Full run (measured estimate) | about 15,460 s of input at a real-time factor of 0.49-0.63: 2.2-2.8 h in one container (`--parts 1`), about $10-13 |
 
 The audio is not watermarked (SilentCipher's model is not on the model volume; the audio stays private).
