@@ -1432,13 +1432,14 @@ def test_the_streaming_ear_runs_on_our_step_alone_and_swaps_with_the_trained_par
     stub = types.SimpleNamespace(from_pretrained=lambda repo, revision: extractor())
     monkeypatch.setattr(transformers, "WhisperFeatureExtractor", stub)
     ours, other = make(ckpt=make.students[0]), str(make.students[1])
+    ours.tune(nudge=4.0)  # with the nudge the tiny thinker takes the floor: each set of parts says something of its own
     first = held(ours)
     for parts in ((), ("machine",), ("tick", "machine"), ("step", "machine")):
         with pytest.raises(ValueError, match="the streaming ear needs our tick and our step"):
             ours.tune(ours=parts)
-    ours.tune(ours=("tick", "step"))  # the authors' state machine under our step
+    ours.tune(ours=("tick", "step"), nudge=4.0)  # the authors' state machine under our step
     assert held(ours) == first
-    ours.tune()
+    ours.tune(nudge=4.0)
     weights = ours.hearing.encoder.state_dict()
     was, at = (
         {key: part.clone() for key, part in weights.items()},
