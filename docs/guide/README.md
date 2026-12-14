@@ -17,7 +17,7 @@ Generated from `tasks/tasks.json` by `scripts/render_guides.py`. Edit the JSON, 
 | [M4](M4.md) | Stage 4 (barge-in, backchannel) and talker v1 | 6 | 6-8 | $390 |
 | [M5](M5.md) | Evaluation and baseline comparison | 4 | 5-6 | $510 |
 | [M6](M6.md) | Switch the demo to the paper engine and release | 8 | 3-5 | $130 |
-| [M7](M7.md) | Plan v2: voices, the ear and the head | 38 | - | $1344 |
+| [M7](M7.md) | Plan v2: voices, the ear and the head | 43 | - | $1344 |
 
 Total planned GPU spend over all tasks: $3034 (allowances by tranche are in
 `docs/spec/08-costs-licenses-risks.md`; the difference is contingency).

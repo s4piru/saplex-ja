@@ -3479,13 +3479,13 @@
    ],
    "steps": [
     "One run per item with each system's default sampling and a fixed seed, up to 8 containers a system; GPT-Live-1 only after the owner's OK on the OpenAI terms, up to 10 sessions at once, its usage recorded.",
-    "Outputs and completeness only: nobody scores any system's outputs before the owner's 'fdb-ja: run ours'. A GPU job that would take room plan v2 still needs this month is deferred."
+    "Outputs and completeness only: nobody scores any system's outputs before M7-D5 is merged (M7-E5). A GPU job that would take room plan v2 still needs this month is deferred."
    ],
    "tests": [
     "None new."
    ],
    "done": [
-    "The outputs of the four systems are complete on the eval volume; the owner is told that fdb-ja is ready for 'fdb-ja: run ours'"
+    "The outputs of the four systems are complete on the eval volume; the owner is told in one line that fdb-ja is ready for M7-E5"
    ],
    "branch": "exp/M7-E4-fdb-ja-others"
   },
@@ -3496,20 +3496,21 @@
    "size": "M",
    "gpu": true,
    "budget_usd": 25,
-   "human": true,
+   "human": false,
    "depends": [
-    "M7-E4"
+    "M7-E4",
+    "M7-D5"
    ],
    "spec": [
     "06-evaluation.md"
    ],
-   "goal": "After the owner's 'fdb-ja: run ours': run the released configuration, score all six systems and report.",
+   "goal": "As soon as M7-D5 is merged, with no signal from the owner (2026-12-14): run the configuration D5 approves, score all six systems and report.",
    "files": [
     "docs/reports/M7-fdb-ja.md",
     "docs/reports/costs.md"
    ],
    "steps": [
-    "Ours as released when the owner sends 'fdb-ja: run ours' (the D5 pick plus the owner's hands-on tuning, read from the release config): mouth only, and mouth + head with the safety net as released.",
+    "Ours with the configuration D5 approves (the owner changes none in the hands-on tuning): mouth only, and mouth + head with the safety net as approved. Until M7-D5 is merged the firewall holds: ours never runs on fdb-ja items and nothing is scored.",
     "Score all six the same way; one table with paired 95% CIs, n and the not-applicable count in every cell, the spread over the 20 voices, the remake rate, GPT-Live's round trip and backend, snapshots and pinned commits, the config commit."
    ],
    "tests": [
@@ -3519,6 +3520,162 @@
     "docs/reports/M7-fdb-ja.md is merged; the owner has the headline and the money spent"
    ],
    "branch": "exp/M7-E5-fdb-ja-ours"
+  },
+  {
+   "id": "M7-L1",
+   "milestone": "M7",
+   "title": "Lemon: review and keep the pin current",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": 0,
+   "human": false,
+   "depends": [],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "Review Codex's pull requests #1-#6 of s4piru/saplex-ja-lemon-demo (Lemon, the release front end) against our code, and keep Lemon's pin current.",
+   "files": [
+    "docs/logs/M7-L1.md"
+   ],
+   "steps": [
+    "One review (Opus 5.5) against our code: the wire contract, the head fallback, the vendored snapshot and its hashes, the deploy kit's commands against cloud_app.py and docs/reports/M1b-05-deploy.md, the origin guard, the live check. Fix what is wrong in Lemon.",
+    "Whenever src/saplex/serve, configs/serve or web/site change here (D4, C5), move Lemon's pin and refresh the vendored snapshot in the same step. saplex-ja's interfaces never change for Lemon's convenience."
+   ],
+   "tests": [
+    "Lemon's own tests for each fix."
+   ],
+   "done": [
+    "The review's findings are fixed in Lemon with its CI green; the pin and the vendored snapshot match our main"
+   ],
+   "branch": "docs/M7-L1-lemon-review"
+  },
+  {
+   "id": "M7-L2",
+   "milestone": "M7",
+   "title": "Lemon: the live check on the final engine",
+   "size": "M",
+   "gpu": true,
+   "budget_usd": 0,
+   "human": false,
+   "depends": [
+    "M7-L1",
+    "M7-D3",
+    "M7-C7"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "Prove the Lemon path on the final engine without a public deploy, and set Lemon's preparation times from the measured cold start.",
+   "files": [
+    "docs/logs/M7-L2.md"
+   ],
+   "steps": [
+    "On C5's temporary server (C5's budget), run Lemon's tools/live-check.mjs against the final engine: the mouth, and the head if D5 will offer it (Turnstile test keys). Its JSON summary goes in C5's report.",
+    "Measure the final engine's cold start (worst of several) and set Lemon's prepareDirectSeconds and prepareSmartSeconds from it (the worst case plus a margin), with the reason in Lemon's docs."
+   ],
+   "tests": [
+    "Lemon's settings check."
+   ],
+   "done": [
+    "The live check passes on the final engine; the two preparation times are merged in Lemon with their reason"
+   ],
+   "branch": "exp/M7-L2-lemon-live-check"
+  },
+  {
+   "id": "M7-L3",
+   "milestone": "M7",
+   "title": "Lemon: every release value",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": 0,
+   "human": false,
+   "depends": [
+    "M7-C4",
+    "M7-C5",
+    "M7-D5",
+    "M7-L2"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "Fill every model-side release value in one committed file of Lemon that ops/release.py reads.",
+   "files": [
+    "docs/logs/M7-L3.md"
+   ],
+   "steps": [
+    "micProcessing from C4's microphone decision (echo cancellation stays on); the release commit of saplex-ja, the released revision (ready.revision), the head pack's path on the worker and whether the head is offered (D5), the measured cold start.",
+    "One committed file (for example config/release.json) checked by tests; the owner's env files keep only the Pages project and hostnames, the Turnstile site key, the Gateway's address, the allowed origins and the local path of the owner's saplex-ja checkout."
+   ],
+   "tests": [
+    "Lemon's tests of the release file."
+   ],
+   "done": [
+    "The release file is merged in Lemon and ops/release.py reads it; the env examples hold only the owner's values"
+   ],
+   "branch": "docs/M7-L3-lemon-release-values"
+  },
+  {
+   "id": "M7-L4",
+   "milestone": "M7",
+   "title": "Lemon: the owner's work cut to the minimum",
+   "size": "M",
+   "gpu": false,
+   "budget_usd": 0,
+   "human": false,
+   "depends": [
+    "M7-L1"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "Make every owner step of the release one command or one screen, tested with --dry-run.",
+   "files": [
+    "docs/logs/M7-L4.md"
+   ],
+   "steps": [
+    "The volume copy: one owner command that copies the released pack (and head pack) and any missing model files from the runs workspace into saplex-models and saplex-runs of the saplex-demo workspace (main), verifies sizes and hashes and prints what it did; --dry-run first; it never touches the release records. It replaces the placeholder step of docs/release-ja.md. The lead never runs it.",
+    "The origin guard keeps its safety (no origin dropped without --drop-origin); its receipts and lock move off the model volume to a small volume of their own; the first adoption (finding the app and its current version) is scripted.",
+    "ops/gateway.sh preflight lists what the saplex-demo workspace already has (the saplex-demo secret, the ledger, the worker token); the docs ask the owner to create only what is missing. A script lists old ledger test rows; deleting stays a separate command of the owner's."
+   ],
+   "tests": [
+    "Unit tests and --dry-run of every script in Lemon's CI."
+   ],
+   "done": [
+    "Each owner step in docs/release-ja.md is one command or one screen, in order, with what it checks; Lemon's CI is green"
+   ],
+   "branch": "feat/M7-L4-lemon-owner-steps"
+  },
+  {
+   "id": "M7-L5",
+   "milestone": "M7",
+   "title": "Lemon: final pass",
+   "size": "S",
+   "gpu": false,
+   "budget_usd": 0,
+   "human": false,
+   "depends": [
+    "M7-D5",
+    "M7-L3",
+    "M7-L4"
+   ],
+   "spec": [
+    "07-serving.md"
+   ],
+   "goal": "Bring Lemon's docs to the release state and hand the owner the commands.",
+   "files": [
+    "docs/logs/M7-L5.md"
+   ],
+   "steps": [
+    "Update docs/integration-ja.md, docs/release-ja.md, docs/hosting.md and docs/operations.md; run Lemon's CI and our levels.",
+    "Tell the owner in Japanese, in at most 10 lines: the commands to run, in order, and what is waiting for the owner."
+   ],
+   "tests": [
+    "None new."
+   ],
+   "done": [
+    "Lemon's docs are merged at the release state; the owner has the commands"
+   ],
+   "branch": "docs/M7-L5-lemon-final-pass"
   }
  ]
 }

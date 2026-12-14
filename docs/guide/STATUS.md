@@ -112,4 +112,9 @@ A status change rides in a pull request: the task's own, or the housekeeping one
 | M7-E2 | fdb-ja: protocol, builder and scoring code | | done | #339, PR #340: the protocol frozen at main 4aa7e7b in `configs/eval/fdb_ja.json`, `saplex.eval.fdb` (decisions 0154, 0156); its review comes with E3's |
 | M7-E3 | fdb-ja: the set, the adapters and the smoke runs | M7-E2 | doing | pins, the set and the smoke runs; then this part's one review |
 | M7-E4 | fdb-ja: the four other systems | M7-E3 | todo | the owner confirmed OpenAI's terms on 2026-12-14 (decision 0155) |
-| M7-E5 | fdb-ja: ours, the scores and the report | M7-E4 | todo | waits for the owner's 'fdb-ja: run ours' |
+| M7-E5 | fdb-ja: ours, the scores and the report | M7-E4, M7-D5 | todo | starts by itself once M7-D5 is merged (the owner, 2026-12-14) |
+| M7-L1 | Lemon: review and keep the pin current | | doing | #343: the release front end (decision 0158) |
+| M7-L2 | Lemon: the live check on the final engine | M7-L1, M7-D3, M7-C7 | todo | #344: with C5, on its temporary server |
+| M7-L3 | Lemon: every release value | M7-C4, M7-C5, M7-D5, M7-L2 | todo | #345 |
+| M7-L4 | Lemon: the owner's work cut to the minimum | M7-L1 | todo | #346 |
+| M7-L5 | Lemon: final pass | M7-D5, M7-L3, M7-L4 | todo | #347 |
