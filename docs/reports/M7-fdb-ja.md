@@ -30,7 +30,7 @@ is automatic. Nothing is scored before task M7-D5 is merged.
 |---|---|
 | Irodori-TTS-v5-Small | `4d96f8a7c51ae62c70b89ee34b735e521eb074c6`, code `671c62b078acc6477662488d12da8e5814029e45`; codec Semantic-DACVAE-Japanese-32dim `47376ee24834d7a05a48ebabfe3cde29b3c5e214` |
 | Haru-4B | `8d6e83bcd3701a76fc27a764965665da1df7da78`, code `91b2450779f1afdf1a877d7e3ff08c519ab50995` (haru-speech 0.2.1) |
-| Haru-122B (not fetched) | `higurashi-ai/Haru-122B-A10B-Preview-NVFP4` `f3a93aa31f8619e6978a17a4826302dae448c252`, `haru_vllm` at `91b2450`, vLLM and vLLM-Omni 0.32.0 |
+| Haru-122B (fetched, 66 lock rows; no V1 on the hub on 2026-12-14) | `higurashi-ai/Haru-122B-A10B-Preview-NVFP4` `f3a93aa31f8619e6978a17a4826302dae448c252`, `haru_vllm` at `91b2450`, vLLM and vLLM-Omni 0.32.0 |
 | J-Moshi-ext | `c4676f5aae2155bb20c300dd6c71b6115f97ec1f`; LLM-jp-Moshi-v1 `1b5ccfae9cb4f9e981af7538c55671175236af40`; moshi 0.2.2, sphn 0.1.12 |
 | GPT-Live-1 | snapshot `gpt-live-1.1`, backend `gpt-6-luna`, voice `marin` |
 | Silero-VAD | 6.3 |
@@ -55,10 +55,13 @@ is automatic. Nothing is scored before task M7-D5 is merged.
 | A segment over 10 s is cut for the recognizer at its quietest 20 ms, inside the segment | low risk: a word at the cut may be heard twice or not at all |
 | `untone` (the first tone taken out) at the 21 samples that had clipped under it | off by at most the first tone's peak (213 of 32768) |
 | Pause spans after the new tone | checked within 0.1 s of the last measurement (`checks.timing`) |
+| Haru-122B: run-time downloads (`HF_HUB_OFFLINE=1`) | none in its smoke logs; FlashInfer compiles its sampler in each container (part of the load) |
 
-| Haru-122B plan (after E4's launch, if the money rule holds) | Value |
+| Haru-122B (M7-E4) | Value |
 |---|---|
-| Setup | one RTX PRO 6000 (96 GB, $3.39/h, about $4.5/h with CPU and memory); image `big`; `vllm serve --omni` with `haru_vllm.deploy haru_122b_nvfp4`; offline, frame by frame, one conversation at a time |
-| Cost | fetch on CPU, image build, smoke, full run (about 4.4 h of input): about $20-35 |
+| Setup | one RTX PRO 6000 (96 GB, about $4.5/h with CPU and memory); image `big` on `nvidia/cuda:13.0.3-devel-ubuntu24.04` (FlashInfer compiles at startup) with libGL; `vllm serve --omni` with `haru_vllm.deploy haru_122b_nvfp4` (NvFp4 MoE backend VLLM_CUTLASS); offline, frame by frame, one conversation at a time |
+| Smoke on the frozen inputs | 11 of 11 complete; load 235 s; run 106.5 s for 217.7 s of input (real-time factor 0.49); GPU 86.2 of 97.9 GB |
+| Smoke again (server on 127.0.0.1, bias asserted) | 11 of 11 complete; load 281 s; run 132.3 s for 208.4 s of input (real-time factor 0.63); GPU 86.2 of 97.9 GB |
+| Full run (measured estimate) | about 15,460 s of input at a real-time factor of 0.49-0.63: 2.2-2.8 h in one container (`--parts 1`), about $10-13 |
 
 The audio is not watermarked (SilentCipher's model is not on the model volume; the audio stays private).

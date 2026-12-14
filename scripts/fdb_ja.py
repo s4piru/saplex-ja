@@ -67,6 +67,7 @@ FDB = "/fdb"  # where the jobs mount the private volume of fdb-ja
 AGENT = "M1-04/20261204T111537Z/line/a000"  # our agent's voice a000 on the volume of the runs: Haru's reference
 OURS_ON_SET = True  # task M7-D5 is merged (2026-12-14): our systems run on the set (task M7-E5)
 LIVE_URL = "wss://api.openai.com/v1/live/sessions"
+LOCAL = "http://127.0.0.1:8000"  # the vLLM server of Haru-122B in its job's own container
 PRICE = 0.05 / 60  # dollars a second of a GPT-Live session (gpt-live-1.1 active, the pricing page of 2026-12-13)
 WIDTH = 10  # GPT-Live sessions at once at most, halved when rate limited
 MOST = 8  # containers of one system at most; `run` takes 3 unless told
@@ -129,8 +130,13 @@ haru = mine(
 )
 # Haru-122B through higurashi's own runtime, haru_vllm on vLLM-Omni at the pinned versions, which applies the router's
 # expert bias (its deploy configuration takes vLLM's cutlass MoE kernel; FlashInfer TRT-LLM is refused at startup).
+# vLLM-Omni brings opencv-python, whose cv2 needs libGL: without it the failed import leaves cv2's folder on sys.path,
+# and the engine's spawned process then takes cv2/typing for the standard library's typing. FlashInfer compiles its
+# sampler and its GDN kernels when the engine starts: with the CUDA toolkit of torch's runtime (13.0.3), at CUDA_HOME.
 big = mine(
-    base.apt_install("git")
+    modal.Image.from_registry("nvidia/cuda:13.0.3-devel-ubuntu24.04", add_python="3.12")
+    .env({"CUDA_HOME": "/usr/local/cuda"})
+    .apt_install("git", "libgl1", "libglib2.0-0")
     .uv_pip_install(f"vllm=={PINS['haru_122b']['vllm']}", f"vllm-omni=={PINS['haru_122b']['vllm_omni']}")
     .run_commands(
         f"git clone {PINS['haru_122b']['code']} /opt/haru",
@@ -139,6 +145,7 @@ big = mine(
         # haru_vllm's own requirements must not have moved vLLM or vLLM-Omni off the pins
         'python -c "from importlib.metadata import version as v; '
         f"assert (v('vllm'), v('vllm-omni')) == ('{PINS['haru_122b']['vllm']}', '{PINS['haru_122b']['vllm_omni']}')\"",
+        'python -c "import cv2"',
     )
 )
 live = mine(base.uv_pip_install("websockets==17.4"))
@@ -611,6 +618,20 @@ def haru_job(name: str, part: int = 0, parts: int = 1, ids: str = "") -> dict:
     return found | {"versions": versions("haru-speech", "torch", "transformers")}
 
 
+def biased(snapshot, rate, frame) -> None:
+    """Raise ValueError unless the checkpoint at `snapshot` has its experts chosen with their bias where haru_vllm
+    serves it (its model adds the bias only if the config sets `router_bias`, and loads it from the `expert_bias` of
+    every layer in the index) and speaks at `rate` Hz in frames of `frame` samples, as the adapter takes it."""
+    config = json.loads(Path(snapshot, "config.json").read_text(encoding="utf-8"))
+    names = json.loads(Path(snapshot, "model.safetensors.index.json").read_text(encoding="utf-8"))["weight_map"]
+    layers = {f"lm.layers.{k}.mlp.expert_bias" for k in range(config["lm"]["num_hidden_layers"])}
+    if not config.get("router_bias") or not layers <= set(names):
+        raise ValueError(f"{snapshot}: no router_bias or not every layer's expert_bias; its experts would go unbiased")
+    if (config["sample_rate"], config["frame_samples"]) != (rate, frame):
+        found = f"{config['sample_rate']} Hz in frames of {config['frame_samples']}"
+        raise ValueError(f"{snapshot}: {found}, not {rate} Hz in frames of {frame}")
+
+
 @app.function(
     image=big,
     gpu="RTX-PRO-6000",  # one Blackwell GPU of 96 GB holds the NVFP4 build (its deploy configuration)
@@ -633,25 +654,27 @@ def big_job(name: str, part: int = 0, parts: int = 1, ids: str = "") -> dict:
     verify(BIG)
     if SAMPLE_RATE != adapters.RATE:
         raise ValueError(f"Haru-122B speaks at {SAMPLE_RATE} Hz, not at {adapters.RATE}")
+    biased(volume.snapshot(BIG), adapters.RATE, FRAME_SAMPLES)
     deploy = subprocess.run(
         ["python", "-m", "haru_vllm.deploy", "haru_122b_nvfp4"], capture_output=True, text=True, check=True
     ).stdout.strip()
-    server = subprocess.Popen(["vllm", "serve", str(volume.snapshot(BIG)), "--omni", "--deploy-config", deploy])
-    loop, held = asyncio.new_event_loop(), []
+    serve = ["vllm", "serve", str(volume.snapshot(BIG)), "--omni", "--deploy-config", deploy, "--host", "127.0.0.1"]
+    server = subprocess.Popen(serve)  # this container's own, on its loopback interface alone
+    loop, held, started = asyncio.new_event_loop(), [], time.time()
     try:
         for _ in range(240):  # the 80 GB load and the warm-up: 20 minutes at most, and not past the server's end
             if server.poll() is not None:
                 raise RuntimeError(f"vllm serve ended with {server.returncode}")
             try:
-                urllib.request.urlopen("http://localhost:8000/health", timeout=5)
+                urllib.request.urlopen(f"{LOCAL}/health", timeout=5)
                 break
             except OSError:
                 time.sleep(5)
         else:
             raise RuntimeError("vllm serve was not ready in 20 minutes")
-        backend = VllmBackend("http://localhost:8000")
+        backend = VllmBackend(LOCAL)
         loop.run_until_complete(backend.load())
-        told, reference = card(), agent_voice()
+        told, reference, loaded = card(), agent_voice(), time.time()
 
         def session(seed):  # the conversation of the item before is closed: the server holds two at most
             if held:
@@ -665,11 +688,17 @@ def big_job(name: str, part: int = 0, parts: int = 1, ids: str = "") -> dict:
             )
 
         ran = frames("haru-122b", adapters.Session(session, FRAME_SAMPLES), name, part, parts, ids)
+        # what the cost of a run is estimated from: the load, the run against the input it was fed, the GPU's memory
+        query = ["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader"]
+        gpu = subprocess.run(query, capture_output=True, text=True, check=True).stdout.strip()
+        out, ended = folder("outputs") / "haru-122b" / name, time.time()
+        fed = sum(adapters.load(out / f"{one}.npz")["fed"] for one in ran)
     finally:
         if held:
             loop.run_until_complete(held.pop().close())
         server.terminate()
     found = {"ran": len(ran), "model": BIG, "card": told, "reference_s": len(reference) / adapters.RATE}
+    found |= {"load_s": loaded - started, "run_s": ended - loaded, "fed_s": fed, "gpu": gpu}
     return found | {"versions": versions("haru-speech", "haru-speech-vllm", "vllm", "vllm-omni", "torch")}
 
 

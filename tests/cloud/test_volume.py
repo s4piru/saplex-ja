@@ -111,8 +111,17 @@ def test_committed_lock_holds_only_files_of_pinned_repositories_at_their_pinned_
         f"huggingface/hub/models--{repo.replace('/', '--')}/snapshots/{revision}/": revision
         for repo, revision in (volume.MODELS | volume.FDB_JA).items()
     }
-    for path, found in json.loads((ROOT / "locks" / "models.json").read_text(encoding="utf-8")).items():
+    lock = json.loads((ROOT / "locks" / "models.json").read_text(encoding="utf-8"))
+    for path, found in lock.items():
         assert [revision for prefix, revision in snapshots.items() if path.startswith(prefix)] == [found["revision"]]
+    # every pinned repository is fetched and recorded, Haru-122B's 80 GB too (task M7-E4), so a job can verify it
+    assert all(any(path.startswith(prefix) for path in lock) for prefix in snapshots)
+    big = volume.snapshot("higurashi-ai/Haru-122B-A10B-Preview-NVFP4").relative_to(volume.MOUNT)
+    shards = sorted(
+        Path(path).name for path in lock if Path(path).parent == big and Path(path).name.startswith("model-")
+    )
+    count = len(shards)  # 1..N of N, none left out
+    assert count and shards == [f"model-{k:05d}-of-{count:05d}.safetensors" for k in range(1, count + 1)]
 
 
 def test_deadline_that_has_not_passed_lets_the_job_go_on(monkeypatch):
