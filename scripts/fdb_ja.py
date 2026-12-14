@@ -311,7 +311,7 @@ def voice_of(voice, number, design, hear):
     raise RuntimeError(f"no reference clip of {voice['id']} reads right in {CONFIG['checks']['tries']} tries")
 
 
-@app.function(image=cpu, cpu=4, memory=16384, retries=0, timeout=86400, volumes={FDB: store, volume.RUNS_MOUNT: runs})
+@app.function(image=cpu, cpu=4, memory=16384, retries=0, timeout=14400, volumes={FDB: store, volume.RUNS_MOUNT: runs})
 def build_job(name: str, run: str) -> dict:
     from saplex.eval.fdb import adapters, build, texts
 

@@ -238,18 +238,21 @@ def test_parse_keeps_the_lines_of_their_form_and_a_facts_gold_answer_first_with_
     assert found[1]["answers"] == ["三百六十五日", "さんびゃくろくじゅうごにち", "365日"]
 
 
-def test_kept_drops_near_copies_of_our_texts_twins_and_facts_that_gemma_answers_otherwise():
+def test_kept_drops_near_copies_of_our_texts_twins_given_answers_and_facts_that_gemma_answers_otherwise():
+    fuji = {"kind": "fact", "text": "日本で一番高い山は何ですか。", "answers": ["富士山", "ふじさん", "Mt. Fuji"]}
     found = [
         {"kind": "open", "text": "週末に家でできる簡単な運動を教えてもらえますか。"},
         {"kind": "open", "text": "週末に家でできる簡単な運動を教えてもらえますか？"},  # a twin of the first
         {"kind": "open", "text": "おすすめの朝ごはんの作り方を教えてください。"},  # one of our training texts
-        {"kind": "fact", "text": "日本で一番高い山は何ですか。", "answers": ["富士山"], "gemma": "富士山です"},
+        fuji | {"gemma": "富士山です"},
         {"kind": "fact", "text": "日本で一番長い川は何ですか。", "answers": ["信濃川"], "gemma": "利根川"},
+        {"kind": "fact", "text": "太陽のような恒星は何ですか。", "answers": ["太陽"], "gemma": "太陽"},  # said
     ]
     pools, dropped = texts.kept(found, ["おすすめの朝ごはんの作り方を教えてください。"])
     assert [one["text"] for one in pools["open"]] == [found[0]["text"]] and pools["pause"] == []
-    assert pools["fact"] == [{"kind": "fact", "text": "日本で一番高い山は何ですか。", "answers": ["富士山"]}]
-    assert dropped == {"near": 1, "twin": 1, "gemma": 1}
+    assert pools["fact"] == [fuji | {"answers": ["富士山", "ふじさん"]}]  # no spelling in Latin letters
+    assert dropped == {"near": 1, "given": 1, "gemma": 1, "twin": 1}
+    assert found[3]["gemma"] == "富士山です"  # what it was given stays as it was
 
 
 def test_against_reads_the_sets_but_fdb_jas_own_config_and_our_training_texts(tmp_path):

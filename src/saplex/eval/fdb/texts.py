@@ -160,20 +160,25 @@ def parse(kind, reply) -> list[dict]:
 
 def kept(found, against) -> tuple[dict[str, list[dict]], dict]:
     """The pools of the texts `found` (`parse`'s, a question with `gemma`, Gemma's own answer to it), by kind, in
-    their order, and how many were dropped why: a text with a sentence that matches or nearly matches one of
-    `against`, our training texts and the facts sets (`near`, `build.near`), a question that Gemma answers with none
-    of its spellings (`gemma`, `build.flagged`), and a text that is, or nearly is, one kept before it (`twin`)."""
+    their order, a fact's spellings in Latin letters left out, and how many were dropped why: a text with a sentence
+    that matches or nearly matches one of `against`, our training texts and the facts sets (`near`, `build.near`), a
+    question that says one of its own spellings (`given`), a question that Gemma answers with none of its spellings
+    (`gemma`, `build.flagged`), and a text that is, or nearly is, one kept before it (`twin`)."""
     close = build.near([one["text"] for one in found], against)
-    pools, dropped, texts = {kind: [] for kind in ASKS}, {"near": 0, "twin": 0, "gemma": 0}, []
+    pools, dropped, texts = {kind: [] for kind in ASKS}, {"near": 0, "given": 0, "gemma": 0, "twin": 0}, []
     for one, near in zip(found, close, strict=True):
-        asked = {"texts": [one["text"]], "answers": one.get("answers")}
+        one, said = {key: value for key, value in one.items() if key != "gemma"}, one.get("gemma")
+        if "answers" in one:
+            one["answers"] = [way for way in one["answers"] if not FOREIGN.search(way)]
         if near:
             dropped["near"] += 1
-        elif "answers" in one and build.flagged(asked, lambda _, said=one["gemma"]: said):
+        elif any(way in one["text"] for way in one.get("answers", ())):
+            dropped["given"] += 1
+        elif "answers" in one and build.flagged({"texts": [one["text"]], **one}, lambda _, said=said: said):
             dropped["gemma"] += 1
         elif one["text"] in texts or build.near([one["text"]], texts)[0]:
             dropped["twin"] += 1
         else:
-            pools[one["kind"]].append({key: value for key, value in one.items() if key != "gemma"})
+            pools[one["kind"]].append(one)
             texts.append(one["text"])
     return pools, dropped
