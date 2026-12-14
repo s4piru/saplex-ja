@@ -139,7 +139,8 @@ back in one container, on the engine that is served (`profile_ja_live.yaml`), wh
   of native mode>` has the score `native`: native mode on the same turns by the checks as they are now, and
   McNemar's test of the run against it; a native result without a reply for an item of the run stops the plan
   before the engine is opened, so both sides have the same turns. The pack alone and the head are paired as
-  two runs of one name in one result (`paired`). `configs/eval/head_pilot.json` is the plan of the pilot.
+  two runs of one name in one result (`paired`). `configs/eval/head_pilot.json` is the plan of the pilot,
+  `head_final_cv.json` and `head_final_voices.json` those of D3's final run, at C1's decoding on both sides.
   A conversation in which the engine can sample nothing (`paper_step.Stuck`: every row is banned, inside a
   character under the rule of repetition) is left out of the rows of that run and of its native mode alone, and
   the run has `failed`, by item what the state machine had read: its `items` are fewer than those of the other

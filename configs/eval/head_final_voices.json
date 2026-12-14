@@ -1,0 +1,5 @@
+[
+  {"set": "facts-dev-voices", "count": 60, "how": {"head": false, "nudge": 0, "silence_temperature": 1.0}, "native": "/runs/M7-A7/20261209T070833Z/result.json"},
+  {"set": "facts-dev-voices", "count": 60, "how": {"nudge": 0, "silence_temperature": 1.0}, "native": "/runs/M7-A7/20261209T070833Z/result.json"},
+  {"set": "facts-dev-voices", "count": 60, "how": {"net": true, "nudge": 0, "silence_temperature": 1.0}, "native": "/runs/M7-A7/20261209T070833Z/result.json"}
+]
