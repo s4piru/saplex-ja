@@ -7,5 +7,5 @@ matching, no LLM judge, six systems; M3-DuplexBench is not used. Firewall: nothi
 ours runs and anything is scored only after the owner's 'fdb-ja: run ours'. Approved for this evaluation only:
 Irodori-TTS-v5-Small (MIT; never a real person's voice), Haru-4B (Apache-2.0), J-Moshi-ext (CC BY-NC 4.0). GPT-Live-1:
 the smoke set only until the owner confirms OpenAI's terms. Low priority: one agent, deferred when plan v2 needs room.
-**Reason:** our sets are built as our training data is (decision 0073), so other models on them are not a fair
-comparison; M3-DuplexBench's Japanese audio cannot be downloaded. **Undo:** the owner's; section 7 and M7-E1 to E5.
+**Reason:** our sets are built as our training data is (decision 0073): unfair to other models; M3-DuplexBench's
+Japanese audio cannot be downloaded. **Undo:** the owner's; section 7 and M7-E1 to E5.
