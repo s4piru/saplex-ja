@@ -27,15 +27,19 @@ questions of `dev`, `{"floor": false}` leaves the room tone out, `{"mask": false
 `--plan <file>` runs the plan of a JSON file in one container on the engine as it is served (`saplex.eval.plan`):
 a list of runs, each a stored set, `{"set": "<name or folder>", "how": {"nudge": 0}, "count": 5}`, or a mode over
 the records of `dev` in `--data` or in its own `data`, `{"mode": "E3", "how": {}, "count": 40}`. `result.json` has
-the scores and the outcome of every item of each run; `--gate 4` lets the plan read a sealed set. `--pack <task>/<run
-id>` runs the plan on the thinker of another pack. `--head <task>/<run id>` runs it on the engine with its head and
+the scores and the outcome of every item of each run, and the `pack` and `head` it ran on; `--gate 4` lets the plan
+read a sealed set, with `--pack` named, and the job commits the lines of the sets it reads (`saplex.eval.plan.record`)
+before the plan runs. A run is attempted once (`attempt`). `--pack <task>/<run id>` runs the plan on the thinker of
+another pack. `--head <task>/<run id>` runs it on the engine with its head and
 the head LoRA of that run, at real-time pace (`saplex.eval.headed`; a plan of stored sets needs no `--data`): `how`
-then also takes `"head": false` (the pack as it is, the mouth cannot delegate), `"delegate": <bias>` and `"net":
+then also takes `"head"` (false: the pack as it is, the mouth cannot delegate; a plan that sets it ends without
+`--head`), `"delegate": <bias>` and `"net":
 true` (the safety net), and a run of a set of facts takes `"native": "/runs/M7-A7/<run id>/result.json"`, the rows
 of native mode that it is scored against. `configs/eval/head_pilot.json` is the plan of the pilot of the head LoRA.
 The task is M2-07 unless SAPLEX_TASK names another. Every job ends at its deadline, `--minutes` after the command.
 """
 
+import contextlib
 import json
 import os
 import time
@@ -125,11 +129,21 @@ def evaluate_job(
 ) -> dict:
     began = time.time()
     out, plain = Path(volume.RUNS_MOUNT, TASK, run_id), str(Path(volume.RUNS_MOUNT, plain))
+    volume.claim(out / "attempt", runs.commit)  # a restart by the provider would read the sealed sets again
+    if gate:  # their lines in sets.USED, on the volume before the plan runs: a job beside this one keeps its own
+        runs.reload()
+        noted = paper.record(plan, gate, f"{TASK}/{run_id}", pack, head, deadline)
+        runs.commit()
+        print(f"noted {len(noted)} sealed sets: {' '.join(noted)}", flush=True)  # the next job may start
     found = (folders, count, paused, deadline, barged, plain, backs, BANK, mono, chains, plan, gate)
     try:
         result = paper.evaluate(out, *found, head, pack, "/configs/persona_ja.txt")
     finally:
         runs.commit()  # what the runs before a failure or the deadline wrote is kept
+        with contextlib.suppress(FileNotFoundError, ValueError):  # none written, or cut while it was written
+            written = json.loads((out / "result.json").read_text(encoding="utf-8"))
+            (out / "result.json").write_text(json.dumps(written | {"pack": pack, "head": head}, ensure_ascii=False))
+        runs.commit()  # and what it ran on
     return result | {"seconds": time.time() - began}
 
 
@@ -204,6 +218,14 @@ def evaluate(
 ):
     if (head or pack) and not plan:
         raise ValueError("--head and --pack are for a plan")
+    if gate and not pack:
+        raise ValueError("--gate needs --pack: the pack that a sealed set is read for is named")
+    if (
+        plan
+        and not head
+        and any("head" in entry.get("how", {}) for entry in json.loads(Path(plan).read_text(encoding="utf-8")))
+    ):
+        raise ValueError("a run of the plan sets the head: --head names it")
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id}: at most ${usd(60 * minutes, CORES[1], GIB[1]):.2f} at list price")
     job = evaluate_job.with_options(timeout=60 * minutes + 300)
@@ -211,6 +233,9 @@ def evaluate(
     args = [run_id, late, data.split(","), count, paused, barged, plain, backs, monologues]
     chained = [chains, turns, json.loads(how)] if chains else None
     planned = [None, json.loads(Path(plan).read_text(encoding="utf-8")), gate or None] if plan else [chained]
+    if plan:  # before a set is read: what the plan runs on
+        hows = [entry.get("how", {}) for entry in planned[1]]
+        print(json.dumps({"pack": pack, "head": head, "gate": gate or None, "how": hows}, ensure_ascii=False))
     more = [*planned, head, pack] if head or pack else planned
     result = job.spawn(*args, *more).get()
     for one in result.get("runs", []):

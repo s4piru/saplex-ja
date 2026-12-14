@@ -3,7 +3,8 @@
 `pack_models` and `measure` run in the container of the job on the provider's Python. Torch, moshi and the authors'
 package are in the authors' environment alone, so both start the authors' Python on this module, and `main` is
 that child: `pack` writes the files that a profile names, `answer` lets the engine answer spoken questions,
-`evaluate` runs it over the items of JA-FDB-mini (`saplex.eval.run`), `fdb` over those of fdb-ja
+`evaluate` runs it over the items of JA-FDB-mini (`saplex.eval.run`), `record` notes the sealed sets of a plan
+before (`saplex.eval.plan.record`), `fdb` over those of fdb-ja
 (`saplex.eval.fdb.adapters`). `live` starts the worker of a deployment on this host, and its child `visit` is the
 client of that worker, as the gateway is one (`scripts/measure_live.py`).
 `cold` starts that worker several times for the phases of its cold start (`scripts/measure_start.py`). `snapshot`
@@ -147,6 +148,17 @@ def evaluate(
     args |= {"head": head, "pack": pack, "persona": persona} if head or pack else {}
     call("evaluate", args, deadline)
     return json.loads((Path(out) / "result.json").read_text(encoding="utf-8"))
+
+
+def record(plan, gate, run, pack, head, deadline) -> list[str]:
+    """`saplex.eval.plan.record` in the authors' Python: the checks of `plan`, which runs on the pack `pack` and the
+    head LoRA `head` (runs on the volume of the runs, or ""), and the lines of the sealed sets it reads at the gate
+    `gate` in the run `run`, for the job to commit before the plan runs. Returns the names of those sets."""
+    folders = {
+        name: str(Path(volume.RUNS_MOUNT, value)) if value else "" for name, value in (("pack", pack), ("head", head))
+    }
+    printed, _ = call("record", {"plan": plan, "gate": gate, "run": run} | folders, deadline)
+    return json.loads(next(line for line in reversed(printed.splitlines()) if line.startswith(MARK))[len(MARK) :])
 
 
 def fdb(items, folder, out, deadline, head="", pack="", persona=""):
@@ -358,6 +370,10 @@ def main(action, args):
         live = args["chains"] or args.get("plan")
         head, other, persona = (args.pop(name, "") for name in ("head", "pack", "persona"))
         run.main(engine_of(args["out"], live, head, other, persona), **args)
+    elif action == "record":
+        from saplex.eval import plan
+
+        print(MARK + json.dumps(plan.record(**args)), flush=True)
     elif action == "fdb":
         from saplex.eval.fdb import CONFIG, adapters, protocol
 

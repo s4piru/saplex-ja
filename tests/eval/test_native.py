@@ -148,10 +148,11 @@ def test_run_scores_the_reply_to_the_checked_clip_and_keeps_a_row_per_item(think
     out = tmp_path / "run"
     out.mkdir()
     commits = []
-    args = (out, lambda: commits.append(1), time.time() + 60, "lock")
+    args = (out, lambda: commits.append(thinker["load"]), time.time() + 60, "lock")
     result = native.run(*args, [facts, stored(tmp_path / "cer", "cer", lines)], 0, "役", 2)
 
-    assert thinker["load"] == 1 and thinker["weights"] is False and len(commits) == 2
+    assert thinker["load"] == 1 and thinker["weights"] is False
+    assert commits == [0, 1, 1]  # the lines of the sets that it reads before the model loads, then every set
     assert json.loads((out / "result.json").read_text(encoding="utf-8")) == result
     first, second = result["sets"]
     head = {"name": "facts", "kind": "facts", "group": "open-jtalk", "split": "dev", "variant": "plain"}
