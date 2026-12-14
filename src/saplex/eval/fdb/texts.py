@@ -14,7 +14,9 @@ from saplex.eval.fdb import PATH, build
 NEEDS = {"turn_taking": ("open",), "pause": ("pause",), "interruption": ("open", "fact"), "backchannel": ("open",)}
 NEEDS |= {"qa": ("fact",), "multi_qa": ("dialogue",)}  # the kinds of an item's texts, in the order it says them
 PER = {"open": 8, "pause": 8, "fact": 8, "dialogue": 4}  # texts (of a dialogue: dialogues) a request asks for
-REQUESTS = {"open": 140, "pause": 50, "fact": 150, "dialogue": 60}  # requests of each kind: 2 to 5 times the need
+# Requests of each kind: 2 to 5 times the need; of dialogues far more, as one question of four drops a dialogue (a
+# first run of 60 kept 18 of 220 dialogues that no set's text nearly matches; one of 240, 66 of 877).
+REQUESTS = {"open": 140, "pause": 50, "fact": 150, "dialogue": 240}
 THEMES = (
     "料理",
     "旅行",
@@ -81,8 +83,11 @@ ASKS = {
         "です。一つの会話では、ユーザーが一つの話題について四つの質問を順にします。二つ目からの質問は、それまでの質問を"
         "受けて「それ」「その人」「そこ」などの言葉や省略を使います。どの質問も、それまでのユーザー自身の質問と、時代に"
         "よって変わらない一般常識だけから答えが一つに決まり、相手の答えを聞かなくても分かるものにしてください。答えは"
-        "数、人の名前、地名などの短い一語です。質問は話し言葉で十字から四十字、「か。」で終わります。一行に一つの会話"
-        "を、次の形のJSONで書き、ほかには何も書かないでください。"
+        "数、人の名前、地名などの短い一語です。教科書に載っている確かな事実だけを使い、答えがいくつもある問い、時代や"
+        "数え方で変わる問い、色や用途を問う問い、答えが前の質問の中にある問い、計算だけの問い、日本一高い山や日本の"
+        "首都のような定番の問いは避けてください。"
+        "質問は丁寧な話し言葉で十字から四十字、「ですか。」か「ますか。」で終わります。一行に一つの会話を、次の形の"
+        "JSONで書き、ほかには何も書かないでください。"
         '{{"turns": [{{"q": "質問", "a": "答え", "spellings": ["漢字の書き方", "ひらがなの書き方", "数字の書き方"]}}, '
         "（四つの質問）]}}",
     ),

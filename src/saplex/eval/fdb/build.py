@@ -84,13 +84,14 @@ def reads(text, heard, word=False) -> bool:
     return edit_distance(want, got) <= CONFIG["checks"]["kana_cer"] * len(want)
 
 
-def speak(text, voice, seed, word, tts, asr) -> tuple[np.ndarray | None, int]:
+def speak(text, voice, seed, word, tts, asr, keep=None) -> tuple[np.ndarray | None, int]:
     """The clip of `text` in `voice` and the tries it took: made again with the next seed while the reading check
-    fails, at most checks.tries times; None for the clip if every try fails."""
+    fails or `keep` (a clip that reads right to the clip kept, or None) gives None, at most checks.tries times; None
+    for the clip if every try fails."""
     tries = CONFIG["checks"]["tries"]
     for attempt in range(tries):
         clip = tts(text, voice, seed + attempt)
-        if reads(text, asr(clip), word):
+        if reads(text, asr(clip), word) and (keep is None or (clip := keep(clip)) is not None):
             return clip, attempt + 1
     return None, tries
 
@@ -219,7 +220,8 @@ def build(item, tts, asr, vad, align, track) -> tuple[np.ndarray | None, dict]:
     (`compose`) with `tries`, of each utterance, and `problems`: every utterance spoken by `speak`, the pause put in
     place of the synthesis's own (`natural`, else after the particle or filler of `pause_at`), the timing of the
     input as the systems read it checked by `timing`; a pause item's spans are then those the VAD measures. The input
-    is None if anything fails: the slot then gets a new text."""
+    is None if anything fails: the slot then gets a new text. A pause item keeps where it was cut (`cut`: natural or
+    particle)."""
     clips, tries = [], []
     for k, text in enumerate(item["texts"]):
         word = item["scenario"] == "backchannel" and k == 1
@@ -228,10 +230,11 @@ def build(item, tts, asr, vad, align, track) -> tuple[np.ndarray | None, dict]:
         if clip is None:
             return None, item | {"tries": tries, "problems": [f"utterance {k} misread {used} times"]}
         clips.append(clip)
-    cut = None
+    cut = way = None
     if item["scenario"] == "pause":
-        cut = natural(clips[0], vad)
+        cut, way = natural(clips[0], vad), "natural"
         if cut is None:
+            way = "particle"
             at = pause_at(item["texts"][0], align(clips[0], item["texts"][0]))
             if at is None:
                 return None, item | {"tries": tries, "problems": ["no particle or filler to pause after"]}
@@ -245,7 +248,7 @@ def build(item, tts, asr, vad, align, track) -> tuple[np.ndarray | None, dict]:
     if problems := timing(made, segments):
         return None, made | {"tries": tries, "problems": problems}
     if item["scenario"] == "pause":
-        made |= {"designed": made["spans"], "spans": measured(made, segments)}
+        made |= {"designed": made["spans"], "spans": measured(made, segments), "cut": way}
     return audio, made | {"tries": tries, "problems": []}
 
 
@@ -253,24 +256,30 @@ def dialogue(item, tts, asr, vad, track) -> tuple[list[np.ndarray] | None, dict]
     """The question clips of a multi_qa `item` (`fill`), each cut to its speech (`extent`) and faded, and the item
     as built with `sizes` (samples of each clip), `seconds` (the shortest input it can have: multi_qa.lead, the
     questions one after the other and multi_qa.after), `tries` and `problems`: every question spoken by `speak`, and
-    heard alone after multi_qa.lead s of the room tone `track` as designed (`timing`). The closed loop places them
-    as the model answers (`saplex.eval.fdb.protocol.Loop`). None for the clips if anything fails."""
+    heard alone after multi_qa.lead s of the room tone `track` as designed (`timing`), each made again with the next
+    seed when it is not, as when it is misread. The closed loop places them as the model answers
+    (`saplex.eval.fdb.protocol.Loop`). None for the clips if a question fails every try."""
     rate, rules = CONFIG["rate"], CONFIG["scenarios"]["multi_qa"]
-    lead, clips, tries = round(rules["lead"] * rate), [], []
-    for k, text in enumerate(item["texts"]):
-        clip, used = speak(text, item["voice"], item["seed"] + k * CONFIG["checks"]["tries"], False, tts, asr)
-        tries.append(used)
-        if clip is None:
-            return None, item | {"tries": tries, "problems": [f"utterance {k} misread {used} times"]}
+    lead, clips, tries, problems = round(rules["lead"] * rate), [], [], []
+
+    def alone(clip):  # the clip cut to its speech and faded if it is heard alone as designed, else None
         try:
             first, last = extent(clip, vad)
         except ValueError as error:
-            return None, item | {"tries": tries, "problems": [str(error)]}
+            problems[:] = [str(error)]
+            return None
         clip = faded(clip[first:last], start=True, end=True)
-        alone = item | {"spans": [[lead / rate, (lead + len(clip)) / rate]]}
         heard = mixed(np.concatenate([np.zeros(lead, np.float32), clip, np.zeros(rate, np.float32)]), track)
-        if problems := timing(alone, vad(heard)):
-            return None, item | {"tries": tries, "problems": [f"utterance {k}: {problem}" for problem in problems]}
+        problems[:] = timing(item | {"spans": [[lead / rate, (lead + len(clip)) / rate]]}, vad(heard))
+        return None if problems else clip
+
+    for k, text in enumerate(item["texts"]):
+        problems.clear()
+        clip, used = speak(text, item["voice"], item["seed"] + k * CONFIG["checks"]["tries"], False, tts, asr, alone)
+        tries.append(used)
+        if clip is None:
+            found = [f"utterance {k}: {problem}" for problem in problems] or [f"utterance {k} misread {used} times"]
+            return None, item | {"tries": tries, "problems": found}
         clips.append(clip)
     sizes = [len(clip) for clip in clips]
     seconds = (lead + sum(sizes)) / rate + rules["after"]

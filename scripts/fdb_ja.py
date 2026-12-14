@@ -3,7 +3,7 @@ smoke set and the set, and the runs of its systems and of the two calibration sy
 private volume `saplex-fdb-ja`.
 
     SAPLEX_TASK=M7-E3 modal run scripts/fdb_ja.py::fetch --repo <repository of volume.FDB_JA>
-    SAPLEX_TASK=M7-E3 modal run --detach scripts/fdb_ja.py::texts --kinds open,pause,fact   (or dialogue)
+    SAPLEX_TASK=M7-E3 modal run --detach scripts/fdb_ja.py::texts --kinds open,pause,fact   (or dialogue [--draw k])
     SAPLEX_TASK=M7-E3 modal run --detach scripts/fdb_ja.py::build --name smoke --texts <run>   then --name set
     SAPLEX_TASK=M7-E3 modal run --detach scripts/fdb_ja.py::babble
     SAPLEX_TASK=M7-E3 modal run --detach scripts/fdb_ja.py::smoke --system <system> [--ids <id,...>] [--pack ...]
@@ -265,11 +265,11 @@ class Ears:
     cpu=8,
     memory=98304,
     retries=0,
-    timeout=3600,
+    timeout=7200,  # the load, then two generations of at most 3,000 s each
     single_use_containers=True,
     volumes={volume.MOUNT: models, FDB: store},
 )
-def texts_job(run_id: str, kinds: str) -> dict:
+def texts_job(run_id: str, kinds: str, draw: int = 0) -> dict:
     import torch
 
     from saplex.cloud import japanese
@@ -292,7 +292,7 @@ def texts_job(run_id: str, kinds: str) -> dict:
         )
         return [textgen.utterance(tok, row) or "" for row in made]
 
-    torch.manual_seed(CONFIG["seeds"]["set"])
+    torch.manual_seed(CONFIG["seeds"]["set"] + draw)  # a later draw takes other texts from the same requests
     asked = texts.requests(kinds.split(","))
     replies = write([text for _, text in asked], **textgen.SIMULATOR | {"max_new_tokens": 2048})
     found = [one for (kind, _), reply in zip(asked, replies, strict=True) for one in texts.parse(kind, reply)]
@@ -304,7 +304,11 @@ def texts_job(run_id: str, kinds: str) -> dict:
         one["gemma"] = answers if one["kind"] == "dialogue" else answers[0]
     (out / "texts.json").write_text(json.dumps(found, ensure_ascii=False, indent=1), encoding="utf-8")
     store.commit()
-    return dict(Counter(one["kind"] for one in found)) | {"requests": len(asked), "empty": replies.count("")}
+    return dict(Counter(one["kind"] for one in found)) | {
+        "requests": len(asked),
+        "empty": replies.count(""),
+        "draw": draw,
+    }
 
 
 def read_lines(path) -> list[dict]:
@@ -397,10 +401,10 @@ def build_job(name: str, run: str) -> dict:
         store.commit()
     pools = json.loads(kept.read_text(encoding="utf-8"))["pools"]
     taken = sorted(
-        {text for path in Path(FDB).glob("*/built.jsonl") for row in read_lines(path) for text in row["texts"]}
+        {text for path in Path(FDB).glob("*/items.jsonl") for row in read_lines(path) for text in row["texts"]}
     )
 
-    def fresh(pool):  # the texts of which no question is, or nearly is, one that a set took (of another run too)
+    def fresh(pool):  # the texts of which no question is, or nearly is, one that a set holds (of another run too)
         asked = [texts.questions(one)[0] for one in pool]
         close = iter(build.near([text for these in asked for text in these], taken))
         return [one for one, these in zip(pool, asked, strict=True) if not any([next(close) for _ in these])]
@@ -658,8 +662,11 @@ def live_job(name: str, ident: str) -> dict:
 @app.function(image=cpu, cpu=2, memory=8192, retries=0, timeout=3600, volumes={FDB: store})
 def babble_job() -> dict:
     """The clip of the calibration system `babble`, once: texts.BABBLE, which says none of the set's answers, in the
-    first smoke voice, read right by Qwen3-ASR and one segment for the output's VAD (no silence that would stop
-    it), cut to its speech and faded: `babble.wav`."""
+    first smoke voice, read right by Qwen3-ASR, its speech segments for the output's VAD joined end to end, each
+    faded (Irodori pauses longer than that VAD's least silence between sentences), and then one segment for it:
+    `babble.wav`."""
+    import numpy as np
+
     from saplex.eval.fdb import adapters, build, score, texts
 
     voice, ears = Voice(), Ears()
@@ -674,10 +681,11 @@ def babble_job() -> dict:
     for attempt in range(CONFIG["checks"]["tries"]):
         clip = voice.speak.remote(texts.BABBLE, reference, seed + attempt)
         heard, segments = ears.hear.remote(clip), ears.vad.remote(clip, True)
-        if build.reads(texts.BABBLE, heard) and len(segments) == 1:
-            clip = build.faded(clip[segments[0][0] : segments[0][1]], start=True, end=True)
+        clip = np.concatenate([build.faded(clip[start:end], start=True, end=True) for start, end in segments])
+        if build.reads(texts.BABBLE, heard) and len(ears.vad.remote(clip, True)) == 1:
             adapters.write_wav(folder("babble.wav"), clip)
-            found = {"voice": one["id"], "seed": seed + attempt, "heard": heard, "seconds": len(clip) / adapters.RATE}
+            found = {"voice": one["id"], "seed": seed + attempt, "heard": heard, "joined": len(segments)}
+            found["seconds"] = len(clip) / adapters.RATE
             (folder("babble.json")).write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
             store.commit()
             return found
@@ -778,10 +786,10 @@ def fetch(repo: str):
 
 
 @app.local_entrypoint()
-def texts(kinds: str):
+def texts(kinds: str, draw: int = 0):
     run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     print(f"run {run_id}")
-    print(json.dumps(texts_job.remote(run_id, kinds), indent=1))
+    print(json.dumps(texts_job.remote(run_id, kinds, draw), indent=1))
 
 
 @app.local_entrypoint()

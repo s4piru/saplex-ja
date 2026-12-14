@@ -366,7 +366,7 @@ def test_the_requests_ask_for_the_kinds_given_and_take_the_subjects_in_turn():
     assert "「料理」" in asked[0][1] and "「旅行」" in asked[1][1] and "8個" in asked[0][1]
     assert all('"spellings"' in text for kind, text in asked if kind in ("fact", "dialogue"))
     dialogues = texts.requests(["dialogue"])
-    assert len(dialogues) == 60 and all("4個" in text and '"turns"' in text for _, text in dialogues)
+    assert len(dialogues) == 240 and all("4個" in text and '"turns"' in text for _, text in dialogues)
 
 
 def test_a_dialogue_is_a_line_of_four_facts_and_gemma_checks_each_question_after_the_users_own_before_it():

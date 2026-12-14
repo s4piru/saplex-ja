@@ -330,6 +330,7 @@ def test_a_pause_without_a_pause_of_the_synthesis_goes_where_the_aligner_finds_i
     audio, made = build.build(item, *fakes(), vad, align, QUIET)
     designed = [[0.2, 2.6], [3.4, 6.0]]
     assert made["designed"] == designed and made["seconds"] == 11.0 and "overlap" not in made
+    assert made["cut"] == "particle"
     assert sum(made["spans"], []) == pytest.approx(sum(designed, []), abs=0.001)  # measured: the fades are quieter
     assert made["problems"] == [] and len(vad(audio)) == 2
     assert audio[s(2.6) - s(0.01) - 1] == audio[s(3.4) + s(0.01)] == 0.5  # 10 ms of fade on each side of the cut
@@ -342,6 +343,7 @@ def test_a_pause_goes_in_place_of_the_synthesiss_own_and_is_then_the_only_silenc
     tts, asr = spoken((0.2, 2.0), (0.25, 2.0))  # its own pause of 0.25 s from 2.2 s
     audio, made = build.build(item, tts, asr, vad, lambda clip, text: pytest.fail("no aligner"), QUIET)
     assert made["designed"] == [[0.2, 2.2], [3.0, 5.0]] and made["seconds"] == 10.0 and made["problems"] == []
+    assert made["cut"] == "natural"
     assert sum(made["spans"], []) == pytest.approx(sum(made["designed"], []), abs=0.001) and len(vad(audio)) == 2
 
 
@@ -374,6 +376,28 @@ def test_a_dialogues_questions_are_cut_to_their_speech_faded_and_checked_alone_a
     assert build.dialogue(item, tts, asr, vad, QUIET) == (
         None,
         item | {"tries": [1, 1, 3], "problems": ["utterance 2 misread 3 times"]},
+    )
+
+
+def test_a_question_not_heard_alone_as_designed_is_made_again_with_the_next_seed():
+    slot = {"id": "multi_qa-000", "scenario": "multi_qa", "voice": "v01", "seed": 1}
+    item = build.fill(slot, ["あ" * 4] * 4, [["あ"]] * 4)
+    track = np.full(RATE, 20, "<i2")  # under the fake VAD's 1e-3; it hides a soft onset of the other sign
+
+    def made(soft):  # the seeds in `soft` begin their speech with 0.2 s that only the clip alone is heard to have
+        say, asr = fakes()
+
+        def tts(text, voice, seed):
+            clip = say(text, voice, seed)
+            return np.concatenate([np.full(s(0.2), -1.2e-3, np.float32), clip[s(0.2) :]]) if seed in soft else clip
+
+        return build.dialogue(item, tts, asr, vad, track)
+
+    clips, built = made({1})
+    assert built["tries"] == [2, 1, 1, 1] and built["problems"] == [] and built["sizes"] == [s(1.0)] * 4
+    assert made({1, 2, 3}) == (
+        None,
+        item | {"tries": [3], "problems": ["utterance 0: the span 0.50-1.70 s is not heard as designed"]},
     )
 
 

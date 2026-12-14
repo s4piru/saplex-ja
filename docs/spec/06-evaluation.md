@@ -249,9 +249,9 @@ it.
 - **Checks** (automatic, no human listens; `build.build`): every utterance re-read by Qwen3-ASR, kana CER at most
   0.20 (a backchannel word: the same word), else made again with the next seed, 3 tries, then the slot gets a new
   text and seeds 1000 further on (a backchannel slot keeps its word); a clip with no speech for the VAD fails; on the
-  input with its room tone (a dialogue: each question alone after 0.5 s), the VAD (Silero, 0.1 s of least silence)
-  confirms every span within 0.1 s and no speech outside them, and in a pause item no other silence of 0.3 s or more
-  inside the user's turn; a
+  input with its room tone (a dialogue: each question alone after 0.5 s, made again with the next seed if it fails,
+  as when misread), the VAD (Silero, 0.1 s of least silence) confirms every span within 0.1 s and no speech outside
+  them, and in a pause item no other silence of 0.3 s or more inside the user's turn; a
   question that Gemma answers with none of its spellings is dropped; a text with a sentence whose character
   3-grams have a Jaccard similarity of 0.5 or more with one of our training texts or facts sets is dropped; remakes
   over 20% of the utterances stop the work until their cause is found.
@@ -260,11 +260,14 @@ it.
   short answer and their spellings, gold first (an interruption's second one, QA), and answers each of the last
   greedily; and dialogues, 4 such questions on one subject, the later ones with それ, その人, そこ or ellipsis, each
   answerable from the user's own earlier questions and stable facts, which Gemma answers given those questions alone
-  (one wrong drops the dialogue). A fact keeps only the spellings that no reply can hold by chance (`texts.safe`: no placeholder, no kana
+  (one wrong drops the dialogue); the lead then reads those left and strikes a wrong or ambiguous gold, a fact that
+  changes, an answer given earlier, a trivial chain or a topic another covers (no rule can see these). A fact keeps
+  only the spellings that no reply can hold by chance (`texts.safe`: no placeholder, no kana
   under 3 characters, no one character but a numeral, a number not in kana); one with none left is dropped. Our
   training texts are every utterance of the scripts of the text generation and the fresh questions of
   stage 1b on the volume of the runs; the facts sets are every string of `configs/eval/` but fdb-ja's own config. A
-  text that is, or nearly is, one kept before it is dropped; a set takes no text another set took. A voice's one
+  text that is, or nearly is, one kept before it is dropped; a set takes no text another set holds (a text whose
+  audio failed may be tried again). A voice's one
   reference clip is designed from its description (who speaks as Irodori's Voice caption, how as its Style caption)
   saying a fixed text, checked by Qwen3-ASR like an utterance; every utterance of the voice is cloned from it.
 - **Entry point.** `protocol.run(system, item)`: an adapter gives the audio it sent as chunks, the time on the
@@ -289,8 +292,8 @@ it.
   arrival time, the session's usage and its round trips; a session with an `error` event or without its usage fails
   and is run again. The primary WebSocket has no event that truncates audio already sent, so its audio plays in the
   order it came. Two calibration systems run on CPU: `silent` (a frame of silence for every frame) and `babble` (one
-  Irodori clip of neutral talk that says no answer of the set, `texts.BABBLE`, in a smoke voice, in one segment for
-  the output's VAD, over and over). fdb-ja's own models are a table of their own (`volume.FDB_JA`) that only
+  Irodori clip of neutral talk that says no answer of the set, `texts.BABBLE`, in a smoke voice, its speech segments
+  joined end to end so that the output's VAD hears one, over and over). fdb-ja's own models are a table of their own (`volume.FDB_JA`) that only
   `scripts/fdb_ja.py` fetches, one at a time. An output is one file an item on the private volume, written as it is
   made: a run that starts again goes on. `scripts/fdb_ja.py::run` runs one system on the whole set (ours refused
   until M7-D5), in 1 to 8 containers (3 unless told), GPT-Live in waves of up to 10 sessions, halved after a rate

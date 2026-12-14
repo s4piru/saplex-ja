@@ -112,7 +112,7 @@ def test_the_calibration_systems_run_on_cpu_over_a_set_and_babble_says_its_clip(
     assert not adapters.load(tmp_path / "outputs" / "silent" / "smoke" / "smoke-qa-000.npz")["audio"].any()
 
 
-def test_babbles_clip_is_read_right_in_one_piece_and_says_no_answer_of_the_set(script, tmp_path, monkeypatch):
+def test_babbles_clip_is_read_right_joined_in_one_piece_and_says_no_answer_of_the_set(script, tmp_path, monkeypatch):
     rate = adapters.RATE
     for name, answers in (("set", ["富士山"]), ("smoke", [["信濃川"], ["長野県"]])):
         (tmp_path / name).mkdir()
@@ -120,10 +120,11 @@ def test_babbles_clip_is_read_right_in_one_piece_and_says_no_answer_of_the_set(s
         (tmp_path / name / "items.json").write_text(json.dumps([item], ensure_ascii=False), encoding="utf-8")
     spoken = []
 
-    def speak(text, reference, seed):
+    def speak(text, reference, seed):  # two sentences with a silence of 1 s between them
         spoken.append(seed)
-        gap = np.zeros(rate if len(spoken) == 1 else rate // 10, np.float32)  # a silence of 1 s, then of 0.1 s
-        return np.concatenate([np.zeros(rate // 5), np.full(rate, 0.5), gap, np.full(rate, 0.5), np.zeros(rate)])
+        return np.concatenate(
+            [np.zeros(rate // 5), np.full(rate, 0.5), np.zeros(rate), np.full(rate, 0.5), np.zeros(rate)]
+        )
 
     def vad(clip, output=False):
         assert output  # the output's VAD, which stops at 0.5 s of silence
@@ -138,12 +139,17 @@ def test_babbles_clip_is_read_right_in_one_piece_and_says_no_answer_of_the_set(s
     monkeypatch.setattr(
         script, "Voice", lambda: types.SimpleNamespace(design=design, speak=types.SimpleNamespace(remote=speak))
     )
-    hear = types.SimpleNamespace(remote=lambda clip: texts.REFERENCE if len(clip) == rate else texts.BABBLE)
+
+    def heard(clip):  # the first babble clip is misread
+        return texts.REFERENCE if len(clip) == rate else "まったくちがうことば" if len(spoken) == 1 else texts.BABBLE
+
+    hear = types.SimpleNamespace(remote=heard)
     monkeypatch.setattr(script, "Ears", lambda: types.SimpleNamespace(hear=hear, vad=types.SimpleNamespace(remote=vad)))
     found = script.babble_job.local()
     assert spoken == [CONFIG["seeds"]["set"], CONFIG["seeds"]["set"] + 1] and found["voice"] == "s01"
     clip = adapters.read_wav(tmp_path / "babble.wav")
-    assert len(clip) == round(2.1 * rate) and found["seconds"] == pytest.approx(2.1) and clip[0] < 0.01
+    assert found["joined"] == 2 and len(clip) == 2 * rate and found["seconds"] == pytest.approx(2.0)
+    assert len(vad(clip, True)) == 1 and clip[0] < 0.01 and clip[rate - 1] < 0.01 and clip[rate // 2] == 0.5
     smoke = json.loads((tmp_path / "smoke" / "items.json").read_text(encoding="utf-8"))
     smoke[0]["answers"][1] = ["飲み物"]  # said in texts.BABBLE
     (tmp_path / "smoke" / "items.json").write_text(json.dumps(smoke, ensure_ascii=False), encoding="utf-8")
