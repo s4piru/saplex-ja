@@ -1064,14 +1064,17 @@ profile of the command. It is two Modal Servers. Each is a container that serves
 
 ### Release of the weights
 
-The released files (`saplex.release.files`: every file below `/runs` that `profile_ja_live.yaml` pins with an MD5,
-and the head pack `M7-D3/20261214T062358Z/pack.pt`) are in the model repository `s4piru/saplex-ja` on Hugging Face at
-their paths below `/runs`, with `MODEL_CARD.md` as its README (decision 0174). `scripts/release.py::push [--public]`
-checks their MD5s on the volume of the runs, uploads them in one commit to a private repository and checks the size
-and hash that the hub states; `--public` makes it public after that check. `pull` downloads into a user's
-`saplex-runs` the files it lacks, never overwrites one with another MD5, and checks them all. `talk --wav <file>
-[--head]` lets the engine as it is served (`profile_ja_live.yaml`; with `--head`, the head pack as the worker sets it)
-answer one mono PCM16 file at 24 kHz at real-time pace on one H200, with no audio kept beyond the job.
+The released files (`saplex.release.files`: every file below `/runs` that `profile_ja_live.yaml` pins with an MD5, and
+the head pack `M7-D3/20261214T062358Z/pack.pt`) are in the model repository `s4piru/saplex-ja` on Hugging Face at their
+paths below `/runs`, with `MODEL_CARD.md` as its README (decision 0174). `scripts/release.py::push` checks their MD5s on
+the volume of the runs, uploads them in one commit to a private repository and checks the size and hash that the hub
+states, and the files it holds beyond them; `push --public` downloads the repository whole again, checks every MD5 and
+only then makes it public; a public repository is checked and never written (`saplex.release.push`). A user takes the
+three base models with `scripts/fetch_models.py::fetch --release --full` (`saplex.release.BASES`; the lock and its
+report stay as they are); `pull` downloads into the user's `saplex-runs` the files it lacks, each checked before it
+takes its name, and never overwrites one with another MD5. `talk --wav <file> [--head]` lets the engine as it is served
+(`profile_ja_live.yaml`; with `--head`, the head pack, its MD5 checked first, as the worker sets it) answer one mono
+PCM16 file at 24 kHz at real-time pace on one H200; the question reaches the job as its input and no volume.
 
 ## Limits (defaults, all configurable)
 

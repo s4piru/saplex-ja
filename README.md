@@ -48,24 +48,24 @@ the key `HF_TOKEN` (a Hugging Face read token).
 ```
 git clone --recurse-submodules https://github.com/s4piru/saplex-ja && cd saplex-ja
 make setup && python -m pip install -e ".[cloud]" && modal setup
-modal run --detach scripts/fetch_models.py::fetch --full --minutes 120   # once: the base models
-modal run scripts/release.py::pull                                       # once: the released files
-modal run scripts/release.py::talk --wav question.wav                    # fast mode: writes answer.wav
-modal run scripts/release.py::talk --wav question.wav --head             # smart mode: the head on
+modal run --detach scripts/fetch_models.py::fetch --release --full --minutes 90   # once: the base models
+modal run scripts/release.py::pull                                              # once: the released files
+modal run scripts/release.py::talk --wav question.wav                           # fast mode: writes answer.wav
+modal run scripts/release.py::talk --wav question.wav --head                    # smart mode: the head on
 ```
 
-`fetch` takes no GPU and puts every model that this project pins into your volume `saplex-models`, about 173 GB; the
-released model reads three of them (Qwen3-Omni-30B-A3B-Instruct, LLM-jp-Moshi-v1 and Mimi, about 87 GB). It also
-rewrites `locks/models.json` and `docs/reports/M0-09-models.md` in your checkout with what it fetched. `pull` takes no
-GPU and downloads the files of the Hugging Face repository into your volume `saplex-runs` at the paths that
+`fetch --release` takes no GPU and puts the three base models that the released model reads into your volume
+`saplex-models` at the revisions this project pins: Qwen3-Omni-30B-A3B-Instruct, LLM-jp-Moshi-v1 and the Mimi codec of
+`kyutai/moshiko-pytorch-bf16`, about 87 GB (without `--release` it takes every pinned model, about 173 GB). `pull` takes
+no GPU and downloads the files of the Hugging Face repository into your volume `saplex-runs` at the paths that
 `configs/serve/profile_ja_live.yaml` names, and checks every MD5; it never overwrites a file that differs.
 
-`talk` lets the engine as it is served answer a mono PCM16 WAV file at 24 kHz, followed by 20 s of silence (`--seconds`
-sets the whole length, at most 180 s), at real-time pace, writes the agent's audio to `--out` (`answer.wav`) and prints
-the text and the cost. Every `talk` starts a new container, which loads the models and compiles the engine first
+`talk` lets the engine as it is served answer a mono PCM16 WAV file at 24 kHz, followed by 20 s of silence up to 180 s
+in all (`--seconds` sets the whole length), at real-time pace, writes the agent's audio to `--out` (`answer.wav`) and
+prints the text and the cost. Every `talk` starts a new container, which loads the models and compiles the engine first
 (the first one also builds its image): that takes minutes. At Modal's H200 price with this project's CPU and memory,
-6.39 USD an hour, a try of a 16 s question costs about 0.30 USD in fast mode (open in 122 s) and 0.60 USD in smart
-mode (open in 275 s). The question stays in the job's temporary files only.
+6.39 USD an hour, a try of a 16 s question costs about 0.30 USD in fast mode (open in 122 s) and 0.60 USD in smart mode
+(open in 275 s). Modal carries the question to the job as its input; it is written to no volume.
 
 ## License
 

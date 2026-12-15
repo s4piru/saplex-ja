@@ -12,14 +12,14 @@ One cap since 2026-12-10 (the owner): $2,000 for the month's total in the Modal 
 together; the plan's own $800 and the monthly $840 are lifted. Plan v2's jobs carry the tag of a task `M7-*`, and its
 line is the sum of the bill over those tags (`modal billing report --tag-names task`).
 
-**December 2026: $1,894.24 of $2,000, left $105.76; plan v2 $1,220.47, outside the plan $673.77** (read 2026-12-15 03:01
-UTC, by tag: M7-A1 4.83, M7-A2 63.97, M7-A3 28.64, M7-A4 1.14, M7-A5 4.77, M7-A6 5.61, M7-A7 0.77, M7-A9 13.84, M7-B1
-14.28, M7-B2 49.94, M7-B4 73.36, M7-B5 13.65, M7-B6 2.37, M7-B7 0.11, M7-B8 3.40, M7-B9 0.32, M7-B10 7.00, M7-B11 5.58,
-M7-C1 260.08, M7-C2 142.86, M7-C4 61.45, M7-C5 9.35, M7-C7 14.45, M7-C8 123.19, M7-D1 17.88, M7-D2 51.33, M7-D3 34.55,
-M7-D4 5.61, M7-D5 80.98, M7-E3 27.21, M7-E4 32.46, M7-E5 58.49, M7-L5 6.97). The four baseline runs of M7-A2 cost $60.8;
-the J-CHAT build of M7-B1 $14.3. **fdb-ja (M7-E2 to E5), its own line: $118.16 of Modal (M7-E3 27.21, M7-E4 32.46 with
-Haru-122B's 11.13, M7-E5 58.49: ours 49.56 and the scoring 8.93, tags read 2026-12-15 03:01 UTC), inside plan v2's sum;
-OpenAI about $13.16 of the owner's $130.**
+**December 2026: $1,895.14 of $2,000, left $104.86; plan v2 $1,221.35, outside the plan $673.79** (read 2026-12-15 07:32
+UTC, M7-R1 by app; earlier tags read 03:01 UTC, by tag: M7-A1 4.83, M7-A2 63.97, M7-A3 28.64, M7-A4 1.14, M7-A5 4.77,
+M7-A6 5.61, M7-A7 0.77, M7-A9 13.84, M7-B1 14.28, M7-B2 49.94, M7-B4 73.36, M7-B5 13.65, M7-B6 2.37, M7-B7 0.11, M7-B8
+3.40, M7-B9 0.32, M7-B10 7.00, M7-B11 5.58, M7-C1 260.08, M7-C2 142.86, M7-C4 61.45, M7-C5 9.35, M7-C7 14.45, M7-C8
+123.19, M7-D1 17.88, M7-D2 51.33, M7-D3 34.55, M7-D4 5.61, M7-D5 80.98, M7-E3 27.21, M7-E4 32.46, M7-E5 58.49, M7-L5
+6.97, M7-R1 0.88). The four baseline runs of M7-A2 cost $60.8; the J-CHAT build of M7-B1 $14.3. **fdb-ja (M7-E2 to E5),
+its own line: $118.16 of Modal (M7-E3 27.21, M7-E4 32.46 with Haru-122B's 11.13, M7-E5 58.49: ours 49.56 and the scoring
+8.93, tags read 2026-12-15 03:01 UTC), inside plan v2's sum; OpenAI about $13.16 of the owner's $130.**
 
 A task's amount is a guide since 2026-12-10 (the owner); the limit is the month's total. Forecast of what is still to
 spend (2026-12-14, 19:14 UTC; C4, C5, C7, D3 and D5 are done, D5 at $80.98 of its $100 ceiling, C7's remainder rides the
@@ -102,3 +102,4 @@ the job's ceiling + what plan v2 still needs <= 2,000; an fdb-ja job waits whene
 | 2026-12-14 | M7-E4 | Modal (fdb-ja), the four other systems on the set: LLM-jp-Moshi-v1 (2 L4), J-Moshi-ext (1 L4), Haru-4B (2 L4), GPT-Live-1's sessions and silent and babble (CPU), the calibration scored on the set (1 L4) | 35 | 21.33 | fdb-ja; M7-E4's tag $32.46 less Haru-122B's $11.13; month $1,885.14 at 2026-12-15 00:16 UTC; OpenAI: GPT-Live-1 on the set, 15,239 s billed, about $12.70 (about $13.16 in all) |
 | 2026-12-15 | M7-E5 | Modal (fdb-ja): ours on the set, ours-mouth and ours-mouth-head one H200 each ($49.56), and the seven systems scored on the set, one L4 recognizer and a CPU job each ($8.93) | 65 + 35 | 58.49 | fdb-ja; month $1,894.24 at 2026-12-15 03:01 UTC; no OpenAI spend |
 | 2026-12-14 | M7-L5 | Modal: H200 for the levels at the release pair (saplex-ja c2aff5b, Lemon bf680cd): levels 2 and 3 head on and off, 20 sessions and Lemon's live check, one container each (`docs/reports/M7-C5-release.md`) | 12 | 6.84 | by app: check-live 2.48 and 2.38, check-release 1.98 (read 2026-12-14) |
+| 2026-12-15 | M7-R1 | Modal: `talk` of the released model on one H200, fast mode ($0.29) and `--head` ($0.58); CPU: the head pack's MD5, `pull` against our volume, the sources of the card's data rows, the smoke of `fetch --release` | 5 | 0.88 | by app (`saplex-release` 0.878, scratch apps 0.001); month $1,895.14 at 2026-12-15 07:32 UTC |

@@ -41,16 +41,18 @@ pull these files, talk to the model with a WAV file).
 | Data | Terms | What it trained |
 |---|---|---|
 | Synthetic conversations of this project: texts by Qwen3-Omni-30B-A3B-Instruct and Gemma 4 31B, speech by Qwen3-TTS (one designed agent voice, 200 designed user voices), checked and aligned by Qwen3-ASR and Qwen3-ForcedAligner | made here with Apache-2.0 models | the thinker's LoRA, token rows and channel projection in every stage; the head LoRA; the talker (the agent's side and coverage sentences, 239 h) |
-| Common Voice Japanese 27.0, Mozilla | CC0 | the user's side of records of stage C and of the head LoRA (884 of their 5,404 user voices) |
-| ReazonSpeech `medium`, Reazon Human Interaction Laboratory | CDLA-Sharing-1.0, to be used solely for the purpose of Article 30-4 of the Japanese Copyright Act | the ear in stages 1a and 1b (read speech) |
-| J-CHAT, Nakata et al. (arXiv:2407.15828) | CC BY-NC 4.0, for the purposes of Article 30-4 of the Japanese Copyright Act | the streaming ear's distillation (400 h of windows) and the ear's stage 1a windows; the user's side of records of stage C and of the head LoRA, among them 2,655 one-voice dialogues (22.69 h; 4,363 of the 5,404 user voices) |
+| Common Voice Japanese 27.0, Mozilla | CC0 | the user's side of the single turns of stages 2 and 3a; the user's side of records of stage C (1,962 records, 27.02 h; 884 of its 5,404 user voices) and of the head LoRA |
+| ReazonSpeech `medium`, Reazon Human Interaction Laboratory | CDLA-Sharing-1.0, to be used solely for the purpose of Article 30-4 of the Japanese Copyright Act | the ear in stages 1a and 1b (read speech: windows, and recorded questions in 1b); the user's side of the single turns of stages 2 and 3a; the head LoRA's sets draw on the stage 2 records too |
+| J-CHAT, Nakata et al. (arXiv:2407.15828) | CC BY-NC 4.0, for the purposes of Article 30-4 of the Japanese Copyright Act | the streaming ear's distillation (400 h of windows) and the ear's windows in stages 1a and 1b; the user's side of records of stage C, among them 2,655 one-voice dialogues (22.69 h; 4,363 of its 5,404 user voices), which the head LoRA's training also read in stage 4b's folders |
 | Qwen3-Omni-30B-A3B-Instruct, the Qwen team | Apache-2.0 | the frozen base of the thinker and the head; the teacher of the ear |
 | LLM-jp-Moshi-v1, LLM-jp | Apache-2.0 | the start of the talker |
 | Mimi, Kyutai | CC BY 4.0 | the codec of the talker (not trained) |
 
-Real voices never trained the talker (decision 0085): its voice is the one designed synthetic voice. Basis
-Conversations 1500 was tried and dropped (decision 0151) and Emilia was never used: neither is in this release. No
-audio of any dataset is re-hosted.
+The thinker files (`model.pt`, `pack.pt`) were trained in sequence, each stage on the one before, so every dataset
+of this table influenced them; the talker file (`model.safetensors`) was trained only on this project's synthetic
+speech, from LLM-jp-Moshi-v1. Real voices never trained the talker (decision 0085): its voice is the one designed
+synthetic voice. Basis Conversations 1500 was tried and dropped (decision 0151) and Emilia was never used: neither
+is in this release. No audio of any dataset is re-hosted.
 
 **Licence:** Apache-2.0, as far as the authors' own rights go. The code may be used commercially without limits. For
 the weights, look at the list of training data used above and, in the end, use them at your own responsibility.

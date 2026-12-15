@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import sys
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -63,9 +62,9 @@ def test_pull_downloads_only_what_is_missing_and_checks_it(tmp_path):
         path.write_bytes(hub[name])
 
     files = [there, ("b/c/y.npy", hashlib.md5(b"y").hexdigest())]
-    assert release.pull(tmp_path, files, download) == {"missing": [], "wrong": [], "ok": ["a/x.pt", "b/c/y.npy"]}
+    assert release.pull(tmp_path, files, download) == {"kept": ["a/x.pt"], "downloaded": ["b/c/y.npy"]}
     assert asked == [("b/c/y.npy", "y.npy.part")] and (tmp_path / "b/c/y.npy").read_bytes() == b"y"
-    assert release.pull(tmp_path, files, download) and len(asked) == 1  # all there: the hub is never asked
+    assert release.pull(tmp_path, files, download)["downloaded"] == [] and len(asked) == 1  # the hub is never asked
 
 
 def test_pull_never_overwrites_a_file_with_another_md5(tmp_path):
@@ -76,15 +75,27 @@ def test_pull_never_overwrites_a_file_with_another_md5(tmp_path):
     assert asked == [] and (tmp_path / "x.pt").read_bytes() == b"mine"
 
 
-def test_pull_fails_if_a_download_is_not_the_release(tmp_path):
-    with pytest.raises(ValueError, match="after the download"):
-        release.pull(tmp_path, [("x.pt", "0f")], lambda name, path: path.write_bytes(b"other"))
+def test_a_bad_download_leaves_nothing_and_the_next_pull_takes_a_good_one(tmp_path):
+    files = [("a/x.pt", hashlib.md5(b"x").hexdigest())]
+    with pytest.raises(ValueError, match="another MD5"):
+        release.pull(tmp_path, files, lambda name, path: path.write_bytes(b"other"))
+    assert list((tmp_path / "a").iterdir()) == []
+
+    def cut(name, path):
+        path.write_bytes(b"x"[:0])
+        raise ConnectionError("cut")
+
+    with pytest.raises(ConnectionError):
+        release.pull(tmp_path, files, cut)
+    assert list((tmp_path / "a").iterdir()) == []
+    assert release.pull(tmp_path, files, lambda name, path: path.write_bytes(b"x"))["downloaded"] == ["a/x.pt"]
+    assert [path.name for path in (tmp_path / "a").iterdir()] == ["x.pt"]
 
 
 def test_the_card_is_the_model_card_behind_its_front_matter():
     import yaml
 
-    text = release.card((ROOT / "MODEL_CARD.md").read_text(encoding="utf-8"))
+    text = release.FRONT + (ROOT / "MODEL_CARD.md").read_text(encoding="utf-8")
     _, front, body = text.split("---\n", 2)
     meta = yaml.safe_load(front)
     assert meta["license"] == "apache-2.0" and meta["language"] == ["ja"]
@@ -92,17 +103,48 @@ def test_the_card_is_the_model_card_behind_its_front_matter():
     assert body.lstrip().startswith("# ") and "J-CHAT" in body
 
 
-def test_differ_compares_size_and_the_hash_that_the_hub_states(tmp_path):
+def test_differ_compares_size_and_hash_and_names_files_of_the_hub_outside_the_release(tmp_path):
     big, small = tmp_path / "m.pt", tmp_path / "p.txt"
     big.write_bytes(b"weights")
     small.write_bytes(b"persona")
     sha256 = hashlib.sha256(b"weights").hexdigest()
     git = hashlib.sha1(b"blob 7\0persona").hexdigest()  # `git hash-object`
     local = {"m.pt": big, "p.txt": small}
-    assert release.differ(local, {"m.pt": (7, sha256, "lfs"), "p.txt": (7, None, git)}) == []
+    hub = {"m.pt": (7, sha256, "lfs"), "p.txt": (7, None, git), ".gitattributes": (1, None, "0f")}
+    assert release.differ(local, hub) == []
     bad = release.differ(local, {"m.pt": (7, "0f", "lfs"), "p.txt": (8, None, git)})
     assert [line.split(":")[0] for line in bad] == ["m.pt", "p.txt"]
     assert release.differ({"x": big}, {}) == [f"x: not in {release.REPO}"]
+    assert release.differ(local, hub | {"old.pt": (1, "0f", "lfs")}) == [
+        f"old.pt: in {release.REPO}, not in the release"
+    ]
+
+
+def test_the_bases_are_the_models_that_the_engine_reads():
+    from saplex.cloud import volume
+    from saplex.datagen import encode
+    from saplex.serve.engines import paper_ja
+
+    assert release.BASES == (paper_ja.QWEN[0], paper_ja.MOSHI, encode.REPO)
+    assert set(release.BASES) <= set(volume.MODELS) and encode.FILE in volume.ONLY[encode.REPO]
+
+
+def test_a_conversation_is_the_question_and_20_s_within_the_session_cap(tmp_path):
+    import yaml
+
+    session = yaml.safe_load(LIVE.read_text(encoding="utf-8"))["session"]
+    assert release.CAP_S == session["cap_frames"] * 0.08
+    question(tmp_path / "q.wav", 2.0)
+    assert release.conversation(tmp_path / "q.wav") == 22.0
+    assert release.conversation(tmp_path / "q.wav", 1.0) == 2.0 and release.conversation(tmp_path / "q.wav", 30) == 30
+    question(tmp_path / "long.wav", 170.0)
+    assert release.conversation(tmp_path / "long.wav") == release.CAP_S
+    with pytest.raises(ValueError, match="at most 180 s"):
+        release.conversation(tmp_path / "q.wav", 200.0)
+    with wave.open(str(tmp_path / "s.wav"), "wb") as f:
+        f.setnchannels(2), f.setsampwidth(2), f.setframerate(24_000), f.writeframes(b"\0" * 4)
+    with pytest.raises(ValueError, match="mono PCM16"):
+        release.conversation(tmp_path / "s.wav")
 
 
 def question(path, seconds):
@@ -153,7 +195,7 @@ class Job:  # in the place of the cloud function of `talk`
         return {"answer": b"RIFF", "text": "はい。", "open_seconds": 150.4, "seconds": 360.0}
 
 
-def test_the_command_talk_pads_the_question_by_20_s_and_writes_the_answer(monkeypatch, capsys, tmp_path):
+def test_the_command_talk_sends_the_question_and_writes_the_answer(monkeypatch, capsys, tmp_path):
     script = pytest.importorskip("release")  # scripts/release.py, which needs the extra `cloud`
     job = Job()
     monkeypatch.setattr(script, "talk_job", job)
@@ -166,31 +208,20 @@ def test_the_command_talk_pads_the_question_by_20_s_and_writes_the_answer(monkey
     assert capsys.readouterr().out == f"はい。\n{tmp_path / 'a.wav'}: opened in 150 s, 360 s, $0.64\n"
 
 
-def test_the_command_talk_wants_mono_pcm16_at_24_khz_and_at_most_the_session_cap(tmp_path):
-    script = pytest.importorskip("release")
-    with wave.open(str(tmp_path / "s.wav"), "wb") as f:
-        f.setnchannels(2), f.setsampwidth(2), f.setframerate(24_000), f.writeframes(b"\0" * 4)
-    with pytest.raises(ValueError, match="mono PCM16"):
-        script.talk.info.raw_f(wav=str(tmp_path / "s.wav"))
-    question(tmp_path / "q.wav", 1.0)
-    with pytest.raises(ValueError, match="at most 180 s"):
-        script.talk.info.raw_f(wav=str(tmp_path / "q.wav"), seconds=200.0)
-
-
-class Hub:  # in the place of huggingface_hub.HfApi
-    def __init__(self):
-        self.exists, self.calls, self.files = False, [], {}
+class Api:  # in the place of huggingface_hub.HfApi, over the files of `hub`
+    def __init__(self, hub):
+        self.hub = hub
 
     def repo_exists(self, repo):
-        return self.exists
+        return self.hub.exists
 
-    def create_repo(self, repo, private, exist_ok):
-        self.calls.append(("create", repo, private))
-        self.exists = True
+    def create_repo(self, repo, private):
+        self.hub.calls.append(("create", repo, private))
+        self.hub.exists, self.hub.private = True, private
 
     def create_commit(self, repo, operations, commit_message):
-        self.calls.append(("commit", sorted(one.path_in_repo for one in operations)))
-        self.files |= {one.path_in_repo: Path(one.path_or_fileobj).read_bytes() for one in operations}
+        self.hub.calls.append(("commit", sorted(one.path_in_repo for one in operations)))
+        self.hub.files |= {one.path_in_repo: Path(one.path_or_fileobj).read_bytes() for one in operations}
 
     def model_info(self, repo, files_metadata):
         def sibling(name, data):  # weights in LFS, text in git
@@ -198,73 +229,86 @@ class Hub:  # in the place of huggingface_hub.HfApi
             git = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
             return SimpleNamespace(rfilename=name, size=len(data), lfs=lfs, blob_id=git)
 
-        return SimpleNamespace(sha="c0ffee", siblings=[sibling(name, data) for name, data in self.files.items()])
+        siblings = [sibling(name, data) for name, data in self.hub.files.items()]
+        return SimpleNamespace(sha="c0ffee", private=self.hub.private, siblings=siblings)
 
     def update_repo_settings(self, repo, private):
-        self.calls.append(("private", private))
+        self.hub.calls.append(("private", private))
+        self.hub.private = private
+
+
+class Hub:  # in the place of the module huggingface_hub
+    def __init__(self):
+        self.exists, self.private, self.calls, self.files, self.served = False, True, [], {}, {}
+
+    def HfApi(self):  # noqa: N802, the name of the client
+        return Api(self)
+
+    def CommitOperationAdd(self, path, data):  # noqa: N802
+        return SimpleNamespace(path_in_repo=path, path_or_fileobj=data)
+
+    def hf_hub_download(self, repo, name, local_dir):
+        self.calls.append(("download", name))
+        Path(local_dir, name).parent.mkdir(parents=True, exist_ok=True)
+        Path(local_dir, name).write_bytes(self.served.get(name, self.files[name]))
+        return str(Path(local_dir, name))
 
 
 @pytest.fixture
-def jobs(monkeypatch, tmp_path):
-    """scripts/release.py with a volume of the runs in `tmp_path/runs` that holds a release of two files."""
-    script = pytest.importorskip("release")
+def volume_of_runs(tmp_path):
+    """A volume of the runs that holds a release of two files, and that release."""
     runs = tmp_path / "runs"
-    head = write(runs, "D3/r/pack.pt", b"head")
-    _, md5 = write(runs, "C2/r/p.txt", b"persona")
-    (tmp_path / "p.yaml").write_text(f"thinker:\n  persona: /runs/C2/r/p.txt\n  persona_md5: {md5}\n")
-    (tmp_path / "card.md").write_text("# card\n")
-    monkeypatch.setattr(script.volume, "RUNS_MOUNT", str(runs))
-    monkeypatch.setattr(script.release, "HEAD", head)
-    monkeypatch.setattr(script, "PROFILE", str(tmp_path / "p.yaml"))
-    monkeypatch.setattr(script, "CARD", str(tmp_path / "card.md"))
+    return runs, [write(runs, "C2/r/p.txt", b"persona"), write(runs, "D3/r/pack.pt", b"head")]
+
+
+NAMES = ["C2/r/p.txt", "D3/r/pack.pt", "README.md"]
+
+
+def test_push_uploads_to_a_new_private_repository_and_checks_what_the_hub_states(volume_of_runs):
     hub = Hub()
-    fake = SimpleNamespace(
-        HfApi=lambda: hub,
-        CommitOperationAdd=lambda path, data: SimpleNamespace(path_in_repo=path, path_or_fileobj=data),
-    )
-    monkeypatch.setitem(sys.modules, "huggingface_hub", fake)
-    return script, hub, runs
-
-
-def test_push_uploads_to_a_new_private_repository_and_checks_what_the_hub_states(jobs):
-    script, hub, _ = jobs
-    found = script.push_job.local(False)
-    names = ["C2/r/p.txt", "D3/r/pack.pt", "README.md"]
-    assert hub.calls == [("create", release.REPO, True), ("commit", names)]
-    assert found == {"url": f"https://huggingface.co/{release.REPO}", "commit": "c0ffee", "public": False, "files": 3}
+    found = release.push(*volume_of_runs, "# card\n", False, hub)
+    assert hub.calls == [("create", release.REPO, True), ("commit", NAMES)] and hub.private
+    assert found == {"url": f"https://huggingface.co/{release.REPO}", "commit": "c0ffee", "public": False}
     assert hub.files["README.md"].decode() == release.FRONT + "# card\n"
 
 
-def test_push_public_on_a_repository_that_exists_checks_it_and_only_then_switches_its_visibility(jobs):
-    script, hub, _ = jobs
-    script.push_job.local(False)
-    script.push_job.local(True)
-    assert hub.calls[2:] == [("private", False)]  # nothing uploaded again
-    hub.files["D3/r/pack.pt"] = b"other"
-    with pytest.raises(RuntimeError, match="D3/r/pack.pt"):
-        script.push_job.local(True)
-    assert hub.calls[3:] == []
+def test_push_public_downloads_everything_again_and_only_then_makes_it_public(volume_of_runs):
+    hub = Hub()
+    release.push(*volume_of_runs, "# card\n", False, hub)
+    assert release.push(*volume_of_runs, "# card\n", True, hub)["public"]
+    assert hub.calls[2:] == [*(("download", name) for name in NAMES), ("private", False)]  # nothing uploaded again
 
 
-def test_push_refuses_a_volume_that_is_not_the_release(jobs):
-    script, hub, runs = jobs
+def test_push_public_on_a_new_repository_whose_check_fails_leaves_it_private(volume_of_runs):
+    hub = Hub()
+    hub.served = {"D3/r/pack.pt": b"other"}  # the hub serves other bytes than it states
+    with pytest.raises(ValueError, match="another MD5"):
+        release.push(*volume_of_runs, "# card\n", True, hub)
+    assert hub.private and ("private", False) not in hub.calls
+
+
+def test_push_never_writes_a_public_repository_and_refuses_one_that_differs(volume_of_runs):
+    hub = Hub()
+    release.push(*volume_of_runs, "# card\n", True, hub)
+    calls = len(hub.calls)
+    assert release.push(*volume_of_runs, "# card\n", False, hub)["public"] and len(hub.calls) == calls
+    hub.files["old.pt"] = b"stale"
+    with pytest.raises(ValueError, match="old.pt: in .*\n.* is public and never written"):
+        release.push(*volume_of_runs, "# card\n", False, hub)
+    assert len(hub.calls) == calls
+
+
+def test_push_refuses_a_volume_that_is_not_the_release(volume_of_runs):
+    runs, files = volume_of_runs
     (runs / "C2/r/p.txt").write_bytes(b"changed")
-    with pytest.raises(RuntimeError, match="not the release"):
-        script.push_job.local(False)
+    hub = Hub()
+    with pytest.raises(ValueError, match="not the release"):
+        release.push(runs, files, "# card\n", False, hub)
     assert hub.calls == []
 
 
-def test_pull_downloads_what_the_volume_lacks_and_commits_it(jobs, monkeypatch):
-    script, _, runs = jobs
-    (runs / "D3/r/pack.pt").unlink()
-    asked, committed = [], []
-
-    def download(repo, name, local_dir):
-        asked.append((repo, name))
-        write(Path(local_dir), name, b"head")
-        return str(Path(local_dir, name))
-
-    sys.modules["huggingface_hub"].hf_hub_download = download
-    monkeypatch.setattr(script.runs, "commit", lambda: committed.append(True))
-    assert script.pull_job.local()["ok"] == ["C2/r/p.txt", "D3/r/pack.pt"]
-    assert asked == [(release.REPO, "D3/r/pack.pt")] and committed == [True]
+def test_the_downloader_of_pull_takes_a_file_of_the_repository(tmp_path):
+    hub = Hub()
+    hub.files = {"D3/r/pack.pt": b"head"}
+    release.fetcher(hub)("D3/r/pack.pt", tmp_path / "pack.part")
+    assert (tmp_path / "pack.part").read_bytes() == b"head" and hub.calls == [("download", "D3/r/pack.pt")]

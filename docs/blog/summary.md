@@ -269,7 +269,8 @@ Public demo caps (S07; Lemon `config/operations.json`; C5):
   (S03:333-339; `M4-01-barge-in.md`; `M7-A4-barge-in.md`; `M4-02-backchannel.md`).
 - Sizes: single turns 23.8 h, coverage 23.5 h, pilot dialogues 17.5 h, production dialogues 111.2 h and questions
   27.3 h, barge-in 15.5 h, backchannel 40.5 h; the talker trained on 239 h (section B of the reports named above).
-- Recorded speech, user side only: Common Voice Japanese (ear stage 1a, held-out sets, user turns), ReazonSpeech
+- Recorded speech, user side only: Common Voice Japanese (held-out sets, user turns; ear stage 1a of the dropped Mimi
+  ear only, `M7-B5-streaming-ear.md`:65), ReazonSpeech
   `medium` (ear, single turns), J-CHAT (ear windows 981.7 h; 2,655 one-voice dialogues, 22.69 h). Stage C's records
   are half recorded voices: 3b 0.629 of records, 4a 0.505, 4b 0.513; 5,404 user voices (`M7-C8-data.md`:8-13,41).
 - Real voices never train the talker (D 0085). Basis Conversations 1500 (42.7 h Japanese, no labels) was built and
