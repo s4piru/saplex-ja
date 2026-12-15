@@ -1,4 +1,4 @@
-# fdb-ja (M7-E3: the set and the smoke runs)
+# fdb-ja (M7-E3: the set and the smoke runs; M7-E4: the other systems on the set)
 
 Protocol `configs/eval/fdb_ja.json` frozen at 4aa7e7b, amended once by Step B (multi_qa, room tone, calibration
 systems, Haru-122B, the real scorer; decisions 0164-0166, 0170). One TTS (Irodori-TTS-v5-Small). No human listened (issue #51): every check
@@ -42,6 +42,15 @@ is automatic. Nothing is scored before task M7-D5 is merged.
 | LLM-jp-Moshi-v1, J-Moshi-ext, Haru-4B | 11 of 11 each, complete |
 | GPT-Live-1 | 11 of 11, complete; 197 s billed (about $0.16); audio in real time: at most 0.17 s queued, 0.03 s at an overlap's start; no event to stop playback |
 | silent, babble (calibration, CPU) | 11 of 11 each, complete |
+
+| M7-E4 on the set (800 items, protocol frozen at 4f02ff8; nothing of these systems scored) | Run id | Containers | Outputs |
+|---|---|---|---|
+| LLM-jp-Moshi-v1 | `ap-MICEpWhcuIrY57tSTdfu1v` | 2 L4 | 800 of 800, complete |
+| J-Moshi-ext | `ap-ce9xkzklC9IB3O1nuioEfP` | 1 L4 | 800 of 800, complete |
+| Haru-4B | `ap-xPhtocByTOUc90X7B2wf1M` | 2 L4 | 800 of 800, complete |
+| GPT-Live-1 | `ap-wywnTAqccEXPVYF5CLb3R5` | waves of up to 10 sessions (CPU) | 800 of 800, each closed with its usage; 15,239 s billed (about $12.70); 1 rate limit and 3 closed connections, run again; median round trip 46.6 ms |
+| silent, babble (calibration, CPU) | `ap-biSFmaK9ASzhzPvBzZdqaE`, `ap-aOx6uNojFdwcQoeiuYXyAW` | 3 CPU each | 800 of 800 each, complete |
+| Calibration on the set (real scorer) | `ap-TGbGr4D4jZ9ltxPmRgkgwq` | 1 L4 | silent and babble 950 rows each, one for each id; every pinned value as expected, no problem |
 
 | Real scorer on the smoke set (calibration systems only; scored again with each segment heard alone) | Value |
 |---|---|
