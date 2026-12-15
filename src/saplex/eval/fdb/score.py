@@ -1,6 +1,6 @@
 """The scoring of fdb-ja, the same for every system: a row of outcomes for each item from a system's output, and the
-paired table over the systems, which first checks the two calibration systems. Nobody scores the output of a system
-under comparison before task M7-D5 is merged; the calibration systems may be scored at any time. The models are
+paired table over the systems, which first checks the two calibration systems. No system under comparison was scored
+before task M7-D5 was merged (2026-12-14); the calibration systems were scored first. The models are
 functions given to it: `vad(samples)` -> [(start, end)] in samples (Silero-VAD at vad.min_silence.output),
 `hear(samples)` -> text (Qwen3-ASR) and `align(samples, text)` -> [(word, start_s, end_s)] (Qwen3-ForcedAligner)."""
 

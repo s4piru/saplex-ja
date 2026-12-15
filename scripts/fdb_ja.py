@@ -26,8 +26,8 @@ names the thinker (ours-mouth), `--head` the head LoRA (ours-mouth-head, with th
 profile). `run` runs one system on the whole set, in `--parts` containers (at most MOST), GPT-Live in up to 10
 sessions at once, halved when it is rate limited, stopped before its estimated spend passes `--usd`; it goes on from
 what an earlier start wrote and ends with the completeness check. `complete` says what keeps a system's outputs from
-being complete. Nothing here scores a system under comparison (the owner's firewall); our systems run on the set
-since task M7-D5 was merged, each in one container.
+being complete. Since task M7-D5 was merged, our systems run on the set, each in one container, and every system
+is scored (`score_system`) after the calibration systems (`calibrate`); `paired_table` makes the table.
 """
 
 import asyncio
@@ -799,17 +799,18 @@ def calibration_job(system: str, name: str, part: int = 0, parts: int = 1, ids: 
     return {"ran": len(frames(system, engine, name, part, parts, ids))}
 
 
-@app.function(image=cpu, cpu=2, memory=8192, retries=0, timeout=21600, volumes={FDB: store})
+# The full-set babble calibration took 1.9 h on one recognizer; a job writes only at its end, so it gets 12 h.
+@app.function(image=cpu, cpu=2, memory=8192, retries=0, timeout=12 * 3600, volumes={FDB: store})
 def score_job(system: str, name: str) -> dict:
     """The rows of `system` over the set `name` with the real models (`score.score`: Silero-VAD at the output's least
     silence, Qwen3-ASR and Qwen3-ForcedAligner in chunks, of `Ears`) as `scores/<system>/<name>.jsonl`, and the words
     they were scored on as `<name>-words.jsonl`; the two of an earlier run are removed first, so that a run that
-    fails leaves none, and an output that `protocol.check` faults fails the run. Only a calibration system is scored
-    before task M7-D5 is merged."""
+    fails leaves none, and an output that `protocol.check` faults fails the run. Every system of the config is scored
+    as the calibration systems are, task M7-D5 being merged."""
     from saplex.eval.fdb import adapters, protocol, score
 
-    if system not in CALIBRATION:
-        raise PermissionError("no system under comparison is scored before task M7-D5 is merged (task M7-E5)")
+    if system not in (*CONFIG["systems"], *CALIBRATION):
+        raise ValueError(f"--system is one of {[*CONFIG['systems'], *CALIBRATION]}")
     ears, out = Ears(), folder("scores") / system
     for file in (f"{name}.jsonl", f"{name}-words.jsonl"):
         (out / file).unlink(missing_ok=True)
@@ -992,6 +993,31 @@ def run(system: str, name: str = "set", parts: int = 3, usd: float = 40.0, pack:
     print(json.dumps({key: found[key] for key in ("items", "outputs", "problems")}, ensure_ascii=False, indent=1))
 
 
+def scored(systems, name) -> dict:
+    """The rows of each of `systems` over the set `name` as `score_job` left them on the volume, by system."""
+    return {
+        system: [json.loads(line) for line in b"".join(store.read_file(f"scores/{system}/{name}.jsonl")).splitlines()]
+        for system in systems
+    }
+
+
+@app.local_entrypoint()
+def score_system(system: str, name: str = "set"):
+    """Score `system` over the set `name` with the real models (`score_job`), one job a system."""
+    print(json.dumps(score_job.remote(system, name)))
+
+
+@app.local_entrypoint()
+def paired_table():
+    """The paired table of fdb-ja over the set (never a smaller one) from the rows of the calibration systems and of
+    every system of the config (`score.table`: it refuses unless the calibration systems score as expected and the
+    reference and every system have a row for each id of the set), as JSON."""
+    from saplex.eval.fdb import score
+
+    items = json.loads(b"".join(store.read_file("set/items.json")))
+    print(json.dumps(score.table(scored((*CALIBRATION, *CONFIG["systems"]), "set"), items), ensure_ascii=False))
+
+
 @app.local_entrypoint()
 def calibrate(name: str = "smoke"):
     """Score the calibration systems over the set `name` with the real models and check them against the config
@@ -999,11 +1025,7 @@ def calibrate(name: str = "smoke"):
     from saplex.eval.fdb import score
 
     print(json.dumps([call.get() for call in [score_job.spawn(system, name) for system in CALIBRATION]]))
-    rows = {
-        system: [json.loads(line) for line in b"".join(store.read_file(f"scores/{system}/{name}.jsonl")).splitlines()]
-        for system in CALIBRATION
-    }
-    items = json.loads(b"".join(store.read_file(f"{name}/items.json")))
+    rows, items = scored(CALIBRATION, name), json.loads(b"".join(store.read_file(f"{name}/items.json")))
     print(
         json.dumps(
             {"rows": {k: len(v) for k, v in rows.items()}, "problems": score.calibration(rows, score.ids(items))},

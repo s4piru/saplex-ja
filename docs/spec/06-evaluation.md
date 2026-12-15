@@ -346,8 +346,10 @@ it.
   overlap applicable, no answer; babble: every turn and pause taken, every overlap applicable, never stopped, kept
   through every backchannel, never right), else it refuses: a mismatch is a scoring bug to fix before any other
   number is read. It refuses too unless the reference and every system compared have one row for each id of the set.
-  `scripts/fdb_ja.py::calibrate` scores the two over a set with the real models and runs that check; only they are
-  scored before M7-D5 is merged. They are calibration rows, never compared. For each scenario, metric
+  `scripts/fdb_ja.py::calibrate` scores the two over a set with the real models and runs that check before any
+  other number is read; `score_system` scores a system (one job each, since M7-D5 was merged) and `paired_table`
+  makes the table of the set, which runs the check again.
+  They are calibration rows, never compared. For each scenario, metric
   and system the share or the median, n, the not-applicable count and the lowest and highest value over the voices;
   against ours (mouth + head), on the items both have, the difference with its 95% interval by a paired bootstrap of
   10,000 and McNemar's test for a share. Within about 7.5 points is a tie.
