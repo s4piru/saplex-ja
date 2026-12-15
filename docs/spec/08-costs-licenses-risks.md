@@ -78,4 +78,5 @@ This project's authors are not lawyers. The human confirms every license before 
 3. Before each tranche: approve the gate review and the planned spend.
 4. Before any public deployment (M1b-05, M1b-08, M6-01, M6-04): approve the page text, limits and the model named on it.
 5. Any recording of volunteers: written consent with scope (training, evaluation, public playback).
-6. Decisions left open in `design-plan.md` section 15 (agent name and voice, monthly cap, region, weight release).
+6. Decisions left open in `design-plan.md` section 15 (agent name and voice, monthly cap, region). The weights are
+   released on Hugging Face under Apache-2.0 with the owner's notice (decision 0174).

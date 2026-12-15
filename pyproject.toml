@@ -11,11 +11,13 @@ license = { text = "Apache-2.0" }
 dependencies = ["numpy>=1.26"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "ruff>=0.16,<0.18", "packaging>=24"]
+dev = ["pytest>=8,<10", "ruff>=0.16,<0.18", "packaging>=24", "pyyaml>=6,<7"]  # pyyaml: tests of saplex.release
 text = ["fugashi>=1.3", "unidic-lite>=1.0.8"]
 cloud = ["modal>=1.7,<1.8"]
 # What the image of scripts/fetch_models.py installs. Nothing outside that image imports it.
 fetch = ["huggingface_hub==1.14.0"]
+# What the image of the jobs of scripts/release.py installs, for push and pull.
+release = ["huggingface_hub==1.14.0", "pyyaml==6.0.3"]
 tokenizer = ["tokenizers>=0.22,<0.24"]  # for scripts/density_sim.py; make setup does not install it
 upstream = ["torch>=2.7,<2.9"]  # the range third_party/awaken declares; for the marker `upstream`, not in `make setup`
 # What the image of scripts/probe_japanese.py installs to run the frozen thinker: the versions the authors' code
