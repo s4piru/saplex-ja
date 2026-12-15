@@ -16,9 +16,9 @@
 
 ### 何ができるか
 
-- **高速モード** (既定): mouth だけで動きます。mouth の LoRA を載せた凍結 thinker が聞き取り、80 ms ごとに話す・間を
+- **すばやいモード** (既定): mouth だけで動きます。mouth の LoRA を載せた凍結 thinker が聞き取り、80 ms ごとに話す・間を
   置く・譲るを決め、talker が声にします。起動が速く、1 回あたりの費用も安く済みます。
-- **スマートモード** (`--head`): 上に加えて head を使います。長めの答えの中身を mouth が head (LoRA なしの同じ
+- **賢いモード** (`--head`): 上に加えて head を使います。長めの答えの中身を mouth が head (LoRA なしの同じ
   thinker) に任せ、head が書いた内容を mouth が話します。起動が遅く、1 回あたりの費用はおよそ 2 倍です。
 
 構成、学習データ、測定結果、両モードの限界は `MODEL_CARD.md` にあります。
@@ -93,18 +93,18 @@
    ffmpeg -i my_recording.m4a -ac 1 -ar 24000 -c:a pcm_s16le question.wav
    ```
 
-8. **モデルと話します。** 高速モードかスマートモードを選びます。
+8. **モデルと話します。** すばやいモードか賢いモードを選びます。
 
    ```
-   modal run scripts/release.py::talk --wav question.wav           # 高速モード
-   modal run scripts/release.py::talk --wav question.wav --head    # スマートモード
+   modal run scripts/release.py::talk --wav question.wav           # すばやいモード
+   modal run scripts/release.py::talk --wav question.wav --head    # 賢いモード
    ```
 
    | オプション | 既定値 | 意味 |
    |---|---|---|
    | `--wav` | (必須) | 質問。mono PCM16 WAV 24 kHz |
    | `--out` | `answer.wav` | 答えを書き出す、お手元のファイル |
-   | `--head` | オフ | スマートモード (head を使う) |
+   | `--head` | オフ | 賢いモード (head を使う) |
    | `--seconds` | 質問の長さ + 20 (最大 180) | 会話全体の秒数 (質問とその後の無音)。質問より短くはならず、最大 180 |
    | `--minutes` | 20 | ジョブの締め切り。コマンドを打った時から数えます |
 
@@ -123,11 +123,11 @@
 
 | モード | エンジンの起動 | 16 秒の質問 1 回の費用 |
 |---|---|---|
-| 高速 | 約 122 秒 | 約 0.30 USD |
-| スマート (`--head`) | 約 275 秒 | 約 0.60 USD |
+| すばやい | 約 122 秒 | 約 0.30 USD |
+| 賢い (`--head`) | 約 275 秒 | 約 0.60 USD |
 
 最初の `talk` だけは、コンテナのイメージを作る (著者のコードを clone して入れる) ため、さらに数分かかります。
-GPU メモリは高速モードで約 82 GB、スマートモードで約 84 GB、最大で約 111 GB 使います。
+GPU メモリはすばやいモードで約 82 GB、賢いモードで約 84 GB、最大で約 111 GB 使います。
 
 ### うまくいかないとき
 
