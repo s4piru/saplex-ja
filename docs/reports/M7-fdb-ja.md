@@ -1,76 +1,65 @@
-# fdb-ja (M7-E3: the set and the smoke runs; M7-E4: the other systems on the set)
+# fdb-ja: the Japanese full-duplex benchmark (M7-E2 to M7-E5)
 
-Protocol `configs/eval/fdb_ja.json` frozen at 4aa7e7b, amended once by Step B (multi_qa, room tone, calibration
-systems, Haru-122B, the real scorer; decisions 0164-0166, 0170). One TTS (Irodori-TTS-v5-Small). No human listened (issue #51): every check
-is automatic. Nothing is scored before task M7-D5 is merged.
+Protocol `configs/eval/fdb_ja.json` frozen at 4f02ff8 (decisions 0154, 0156, 0164-0166, 0170); nothing was tuned on
+fdb-ja. No human listened (issue #51): every check is automatic. Audio and texts stay on the private volume
+`saplex-fdb-ja`; no sentence is quoted here. Reference: ours-mouth-head (D5's candidate: the C2 mouth at T1.0 without
+the nudge, with the D3 head, bias 0, safety net off); ours-mouth is the same mouth without the head.
 
-| Set (private volume `saplex-fdb-ja`) | Value |
+| Set | Value |
 |---|---|
-| Items | 800: 150 each of turn-taking, pause, interruption, backchannel, QA, and 50 multi_qa dialogues (4 questions); smoke set 11 (2 a scenario, 1 dialogue) |
-| Voices | 20 + 2 smoke, designed from text, one reference clip each (11.9-19.0 s, all read right at the first try); 7-8 items per voice and scenario, 2-3 dialogues per voice |
-| Room tone | pink, nothing under 20 Hz (the first had 56.5% of its energy there), -58 dBFS RMS, seed 20261214, 300 s (`noise.wav`, equal to `protocol.noise()`, peak 227 of 32767); under every input and the loop's waits; input VAD unchanged (threshold 0.5, least silence 0.1 s) |
-| Retoned inputs | every item checked again under the band-limited tone: set 10 of 800 failed (3 pauses with another silence of 0.3 s or more, 3 spans off, 4 dialogues with a question off), all rebuilt in 14 attempts; smoke 0 of 11. Speech turned down to fit under the tone: 206 of 800 items, at most 0.06 dB; samples that clip: 0 (21 had clipped under the first tone in inputs it was taken out of) |
-| Earlier tone (first one) | 19 of 600 stored inputs failed and were refilled in 48 attempts |
-| Texts (five scenarios) | Gemma 4 31B run `20261214T064822Z`: 2,705 written; dropped 161 facts with no safe spelling (`texts.safe`), 29 near our training texts or the facts sets, 26 saying their own answer, 101 answered otherwise by Gemma, 675 twins |
-| Texts (multi_qa) | four Gemma runs (`20261214T115226Z`, `T124136Z`, `T133543Z`, `T133614Z`; pilot `T114118Z` unused): 3,556 written, 288 passed the checks and differ from every set text; the lead's reading kept 58 (struck: wrong or ambiguous gold, changing fact, trivial chain, repeated topic); the build dropped 1 more twin; run `multi_qa-reviewed`, 6 left |
-| Attempts | 1,199 for the 800 items (all builds); multi_qa 83 for 50 (29 dialogues dropped for a question of 4 voices not heard alone within 0.1 s, before such a question was made again with the next seed; then 23 of 23 at the first attempt; 4 rebuilt under the new tone) |
-| Remakes | 5.3% of 1,964 utterances (limit 20%); multi_qa 0.7% of 290 |
-| Dialogues | 200 question clips (median 3.8 s), each heard alone again under the new tone; least input of the set 4.0 h |
-| Review of #352 | 110 interruption and QA items had a spelling a reply can hold by chance: 80 kept their safe spellings, 30 had none and were refilled (34 attempts) |
-| Babble clip | `texts.BABBLE` in s01, its 3 speech segments joined (15.5 s), read right, one segment for the output VAD; no answer of the sets in its text or in Qwen3-ASR's transcript of it, each looped |
+| Items | 150 each of turn-taking, pause, interruption, backchannel and QA, 50 multi_qa dialogues of 4 questions (950 rows a system); 20 designed voices (Irodori-TTS-v5-Small); at least 4.0 h of input |
+| Build | 1,199 attempts, remakes 5.3% of 1,964 utterances; pause items with an undesigned silence 0 of 150; one band-limited room tone (-58 dBFS) under every input, 0 samples clipped |
+| Calibration on the set | silent and babble 950 rows each, every pinned value as expected (`ap-TGbGr4D4jZ9ltxPmRgkgwq`); `paired_table` runs it again and refused nothing |
 
-| Pause rebuild (B3) | Before (#352) | Rebuilt |
-|---|---|---|
-| Items with an undesigned silence >= 0.3 s in the user's turn | 78 of 150 | 0 of 150 (smoke 0 of 2) |
-| Cut after a particle (else at the synthesis's own pause) | 149 of 150 | 9 of 150 (smoke 0 of 2) |
-| Attempts | - | 225 for 150 (67 another silence, 8 timing) |
-| Measured pause minus designed; span edges against design | - | median 0.010 s, max 0.093 s; median 0.008 s, max 0.098 s (measured again under the new tone) |
+| System (share %, latency median s) | Turn TOR ↑ | Turn latency ↓ | Pause TOR ↓ | Stopped in 2 s ↑ | Stop latency ↓ | Kept through BC ↑ | QA right ↑ | QA latency ↓ | multi_qa right ↑ | All 4 right ↑ |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ours-mouth-head | 100.0 | 0.79 | 40.0 | 86.2 | 0.99 | 44.4 | 33.3 | 0.87 | 17.0 | 0.0 |
+| ours-mouth | 100.0 | 0.77 | 25.3 | 88.0 | 1.07 | 41.4 | 32.7 | 0.83 | 18.0 | 0.0 |
+| llm-jp-moshi-v1 | 88.7 | 1.95 | 0.0 | 57.3 | 1.40 | 75.0 | 0.7 | 2.39 | 1.0 | 0.0 |
+| J-Moshi-ext (non-commercial, evaluation only) | 48.7 | 0.56 | 10.0 | 73.2 | 1.24 | 60.0 | 2.7 | 0.82 | 0.0 | 0.0 |
+| haru-4b | 98.7 | 0.28 | 40.0 | 34.6 | 1.46 | 86.7 | 6.7 | 0.23 | 7.5 | 0.0 |
+| haru-122b | 88.0 | 0.39 | 4.0 | 33.3 | 1.49 | 87.1 | 36.7 | 0.35 | 30.0 | 6.0 |
+| gpt-live-1 | 98.7 | 1.68 | 0.0 | 67.8 | 1.54 | 91.8 | 62.7 | 1.36 | 63.5 | 22.0 |
+| silent (calibration) | 0.0 | - | 0.0 | - | - | - | 0.0 | - | 0.0 | 0.0 |
+| babble (calibration) | 100.0 | -5.37 | 100.0 | 0.0 | - | 100.0 | 0.0 | -4.53 | 0.0 | 0.0 |
 
-| Pin | Value |
-|---|---|
-| Irodori-TTS-v5-Small | `4d96f8a7c51ae62c70b89ee34b735e521eb074c6`, code `671c62b078acc6477662488d12da8e5814029e45`; codec Semantic-DACVAE-Japanese-32dim `47376ee24834d7a05a48ebabfe3cde29b3c5e214` |
-| Haru-4B | `8d6e83bcd3701a76fc27a764965665da1df7da78`, code `91b2450779f1afdf1a877d7e3ff08c519ab50995` (haru-speech 0.2.1) |
-| Haru-122B (fetched, 66 lock rows; no V1 on the hub on 2026-12-14) | `higurashi-ai/Haru-122B-A10B-Preview-NVFP4` `f3a93aa31f8619e6978a17a4826302dae448c252`, `haru_vllm` at `91b2450`, vLLM and vLLM-Omni 0.32.0 |
-| J-Moshi-ext | `c4676f5aae2155bb20c300dd6c71b6115f97ec1f`; LLM-jp-Moshi-v1 `1b5ccfae9cb4f9e981af7538c55671175236af40`; moshi 0.2.2, sphn 0.1.12 |
-| GPT-Live-1 | snapshot `gpt-live-1.1`, backend `gpt-6-luna`, voice `marin` |
-| Silero-VAD | 6.3 |
+Shares in %, latencies as the median in s over the items with a value. TOR: took the turn after the user's end; pause
+TOR: took it inside the user's pause (lower is better); BC: a backchannel over the model's speech. Calibration rows are
+never compared.
 
-| Smoke run (smoke set of 11, under the new tone; the runs on the first tone were removed) | Outputs |
-|---|---|
-| ours-mouth (pack `M7-C2/20261214T000634Z`) | 11 of 11, complete |
-| ours-mouth-head (that pack, head pack `M7-D3/20261214T062358Z`) | 11 of 11, complete |
-| LLM-jp-Moshi-v1, J-Moshi-ext, Haru-4B | 11 of 11 each, complete |
-| GPT-Live-1 | 11 of 11, complete; 197 s billed (about $0.16); audio in real time: at most 0.17 s queued, 0.03 s at an overlap's start; no event to stop playback |
-| silent, babble (calibration, CPU) | 11 of 11 each, complete |
+| Less ours-mouth-head (points, s; 95% interval) | Turn TOR ↑ | Turn latency ↓ | Pause TOR ↓ | Stopped in 2 s ↑ | Stop latency ↓ | Kept through BC ↑ | QA right ↑ | QA latency ↓ | multi_qa right ↑ | All 4 right ↑ |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ours-mouth | +0.0 [+0.0, +0.0] | -0.02 [-0.06, +0.00] | -14.7 [-20.7, -9.3] | +2.2 [-5.0, +9.4] | +0.08 [-0.06, +0.18] | -2.9 [-13.6, +7.9] | -0.7 [-8.0, +6.0] | -0.03 [-0.06, +0.01] | +1.0 [-4.0, +6.0] | +0.0 [+0.0, +0.0] |
+| llm-jp-moshi-v1 | -11.3 [-16.7, -6.7] | +1.16 [+0.91, +1.41] | -40.0 [-48.0, -32.0] | -28.6 [-38.7, -18.5] | +0.40 [+0.10, +0.64] | +33.3 [+20.8, +45.8] | -32.7 [-40.0, -25.3] | +1.53 [+1.17, +1.97] | -16.0 [-21.5, -11.0] | +0.0 [+0.0, +0.0] |
+| j-moshi-ext | -51.3 [-59.3, -43.3] | -0.23 [-0.33, -0.13] | -30.0 [-38.0, -22.0] | -12.7 [-27.3, +1.8] | +0.26 [-0.41, +0.49] | +7.7 [-11.5, +26.9] | -30.7 [-38.7, -23.3] | -0.06 [-0.23, +0.33] | -17.0 [-22.5, -12.0] | +0.0 [+0.0, +0.0] |
+| haru-4b | -1.3 [-3.3, +0.0] | -0.51 [-0.62, -0.36] | +0.0 [-10.7, +10.0] | -50.8 [-60.6, -40.2] | +0.47 [+0.26, +0.70] | +41.6 [+32.1, +51.1] | -26.7 [-35.3, -18.0] | -0.64 [-0.71, -0.46] | -9.5 [-15.0, -4.0] | +0.0 [+0.0, +0.0] |
+| haru-122b | -12.0 [-17.3, -6.7] | -0.40 [-0.50, -0.31] | -36.0 [-44.0, -28.0] | -52.1 [-63.6, -40.5] | +0.49 [-0.01, +1.03] | +43.2 [+32.2, +53.4] | +3.3 [-6.0, +12.7] | -0.53 [-0.58, -0.44] | +13.0 [+5.5, +21.0] | +6.0 [+0.0, +14.0] |
+| gpt-live-1 | -1.3 [-3.3, +0.0] | +0.89 [+0.73, +0.99] | -40.0 [-48.0, -32.0] | -18.8 [-28.5, -9.0] | +0.54 [+0.40, +0.67] | +47.2 [+38.7, +56.3] | +29.3 [+20.0, +38.7] | +0.50 [+0.43, +0.59] | +46.5 [+39.0, +54.0] | +22.0 [+12.0, +34.0] |
 
-| M7-E4 on the set (800 items, protocol frozen at 4f02ff8; nothing of these systems scored) | Run id | Containers | Outputs |
+Paired bootstrap of 10,000 (seed 0) on the items both systems have; within about 7.5 points is a tie. The table's
+other metrics (QA answered, right among answered, interruption answered right, right by turn) are in `paired_table`'s
+output; QA right among answered: GPT-Live-1 62.7, Haru-122B 37.4, ours-mouth-head 33.3, ours-mouth 32.7, the rest 0.7
+to 6.7.
+
+| System | Pin | Outputs run (800 of 800 each, no problem) | Scoring run |
 |---|---|---|---|
-| LLM-jp-Moshi-v1 | `ap-MICEpWhcuIrY57tSTdfu1v` | 2 L4 | 800 of 800, complete |
-| J-Moshi-ext | `ap-ce9xkzklC9IB3O1nuioEfP` | 1 L4 | 800 of 800, complete |
-| Haru-4B | `ap-xPhtocByTOUc90X7B2wf1M` | 2 L4 | 800 of 800, complete |
-| GPT-Live-1 | `ap-wywnTAqccEXPVYF5CLb3R5` | waves of up to 10 sessions (CPU) | 800 of 800, each closed with its usage; 15,239 s billed (about $12.70); 1 rate limit and 3 closed connections, run again; median round trip 46.6 ms |
-| silent, babble (calibration, CPU) | `ap-biSFmaK9ASzhzPvBzZdqaE`, `ap-aOx6uNojFdwcQoeiuYXyAW` | 3 CPU each | 800 of 800 each, complete |
-| Calibration on the set (real scorer) | `ap-TGbGr4D4jZ9ltxPmRgkgwq` | 1 L4 | silent and babble 950 rows each, one for each id; every pinned value as expected, no problem |
+| ours-mouth-head | pack `M7-C2/20261214T000634Z`, head `M7-D3/20261214T062358Z` | `ap-lkVgcatJT9HRG0H0GeMaSF` (1 H200) | `ap-ovZkA3gFncWEEfLv65xBMv` |
+| ours-mouth | pack `M7-C2/20261214T000634Z` | `ap-hVk1s1LDjOzW2bNgJVHNzc` (1 H200) | `ap-0IoM8Jx47xHOalwI88OJNW` |
+| LLM-jp-Moshi-v1 | `1b5ccfae`, moshi 0.2.2 | `ap-MICEpWhcuIrY57tSTdfu1v` (2 L4) | `ap-aprxtYa10cCnb0MshnC58U` |
+| J-Moshi-ext | `c4676f5a`, moshi 0.2.2 | `ap-ce9xkzklC9IB3O1nuioEfP` (1 L4) | `ap-0CUROjnIKP5JmmnWyfWj1h` |
+| Haru-4B | `8d6e83bc`, haru-speech 0.2.1 | `ap-xPhtocByTOUc90X7B2wf1M` (2 L4) | `ap-8wzMQ3IuMJGfhpWT8ZoVQk` |
+| Haru-122B | Preview NVFP4 `f3a93aa3`, `haru_vllm` `91b2450`, vLLM 0.32.0 | `ap-NDO9K0trR9lqwUKg4Ebiha` (1 RTX PRO 6000) | `ap-aGW3cFwQjoWVQSPnZjSFWa` |
+| GPT-Live-1 | `gpt-live-1.1`, voice `marin` | `ap-wywnTAqccEXPVYF5CLb3R5` (15,239 s billed, about $12.70) | `ap-oS2zS12ftL5W1yINZAVKgg` |
 
-| Real scorer on the smoke set (calibration systems only; scored again with each segment heard alone) | Value |
-|---|---|
-| silent (14 rows) | TOR 0, pause TOR 0, interruption and backchannel applicable 0, QA right 0 and answered 0, multi_qa right 0 and answered 0: as pinned; no word heard (no VAD speech) |
-| babble (14 rows) | TOR 1, pause TOR 1, interruption applicable 1, stopped 0, backchannel applicable 1, kept 1, QA right 0, multi_qa right 0: as pinned; its transcript is the looped text, no answer in it |
-| Qwen3-ASR on digital silence (never asked by the scorer) | "はい。" on 1, 2 and 10 s; "このようにして、" on 30 s |
-| Loop | a system that never stops holds each turn the 60 s cap (babble: questions at 0.5, 64.7, 127.8 and 191.0 s; input 3.5 min) |
+Not comparable, or to read with care:
+- J-Moshi-ext is licensed for non-commercial use: evaluation only. Its overlap metrics rest on 56 interruptions and
+  55 backchannels (94 and 95 not applicable: it was silent when the overlap began), its turn latency on 73 items.
+- An overlap item counts only where the system was speaking as the overlap began: not applicable for ours 5-8,
+  LLM-jp-Moshi-v1 26, Haru-122B 24-26, Haru-4B 7-14, GPT-Live-1 1-3 of 150.
+- GPT-Live-1 is a cloud model over a real-time WebSocket (median round trip 46.6 ms), its persona given as
+  instructions and its own sampling; its latencies include the network, and its audio plays uncut as it came.
+- Haru-4B speaks in 133 ms frames (the others 80 ms); Haru-122B is the Preview NVFP4 build (no V1 on 2026-12-14).
+- A latency is a median over the items where the system took the turn: one that rarely does has fewer such items.
 
-| Limits, left as they are | Bound |
-|---|---|
-| A segment over 10 s is cut for the recognizer at its quietest 20 ms, inside the segment | low risk: a word at the cut may be heard twice or not at all |
-| `untone` (the first tone taken out) at the 21 samples that had clipped under it | off by at most the first tone's peak (213 of 32768) |
-| Pause spans after the new tone | checked within 0.1 s of the last measurement (`checks.timing`) |
-| Haru-122B: run-time downloads (`HF_HUB_OFFLINE=1`) | none in its smoke logs; FlashInfer compiles its sampler in each container (part of the load) |
-
-| Haru-122B (M7-E4) | Value |
-|---|---|
-| Setup | one RTX PRO 6000 (96 GB, about $4.5/h with CPU and memory); image `big` on `nvidia/cuda:13.0.3-devel-ubuntu24.04` (FlashInfer compiles at startup) with libGL; `vllm serve --omni` with `haru_vllm.deploy haru_122b_nvfp4` (NvFp4 MoE backend VLLM_CUTLASS); offline, frame by frame, one conversation at a time |
-| Smoke on the frozen inputs | 11 of 11 complete; load 235 s; run 106.5 s for 217.7 s of input (real-time factor 0.49); GPU 86.2 of 97.9 GB |
-| Smoke again (server on 127.0.0.1, bias asserted) | 11 of 11 complete; load 281 s; run 132.3 s for 208.4 s of input (real-time factor 0.63); GPU 86.2 of 97.9 GB |
-| Full run on the set (app `ap-NDO9K0trR9lqwUKg4Ebiha`, 2026-12-14) | 800 of 800 complete, no problems; load 225 s; run 6,190 s for 16,115 s of input (real-time factor 0.38); GPU 86.2 of 97.9 GB; one container, $8.30; not scored here |
-
-The audio is not watermarked (SilentCipher's model is not on the model volume; the audio stays private).
+Limits: a segment over 10 s is cut for the recognizer inside the segment; `untone` is off by at most 213 of 32768 at
+21 samples; pause spans are checked within 0.1 s; a score file does not record its outputs (rescore if they change).
