@@ -12,14 +12,14 @@ One cap since 2026-12-10 (the owner): $2,000 for the month's total in the Modal 
 together; the plan's own $800 and the monthly $840 are lifted. Plan v2's jobs carry the tag of a task `M7-*`, and its
 line is the sum of the bill over those tags (`modal billing report --tag-names task`).
 
-**December 2026: $1,861.88 of $2,000, left $138.12; plan v2 $1,188.11, outside the plan $673.77** (read 2026-12-14 21:55
+**December 2026: $1,885.14 of $2,000, left $114.86; plan v2 $1,211.37, outside the plan $673.77** (read 2026-12-15 00:16
 UTC, by tag: M7-A1 4.83, M7-A2 63.97, M7-A3 28.64, M7-A4 1.14, M7-A5 4.77, M7-A6 5.61, M7-A7 0.77, M7-A9 13.84, M7-B1
 14.28, M7-B2 49.94, M7-B4 73.36, M7-B5 13.65, M7-B6 2.37, M7-B7 0.11, M7-B8 3.40, M7-B9 0.32, M7-B10 7.00, M7-B11 5.58,
 M7-C1 260.08, M7-C2 142.86, M7-C4 61.45, M7-C5 9.35, M7-C7 14.45, M7-C8 123.19, M7-D1 17.88, M7-D2 51.33, M7-D3 34.55,
-M7-D4 5.61, M7-D5 80.98, M7-E3 27.21, M7-E4 29.38, M7-E5 29.21, M7-L5 6.97; tasks still running are billed further). The
-four baseline runs of M7-A2 cost $60.8; the J-CHAT build of M7-B1 $14.3. **fdb-ja (M7-E2 to E5), its own line: $85.80 of
-Modal so far (M7-E3 27.21, M7-E4 29.38 with Haru-122B's 11.13, M7-E5 29.21, tags read 2026-12-14 21:55 UTC), inside plan
-v2's sum; OpenAI about $0.46 of the owner's $130.**
+M7-D4 5.61, M7-D5 80.98, M7-E3 27.21, M7-E4 32.46, M7-E5 49.39, M7-L5 6.97; tasks still running are billed further). The
+four baseline runs of M7-A2 cost $60.8; the J-CHAT build of M7-B1 $14.3. **fdb-ja (M7-E2 to E5), its own line: $109.06
+of Modal so far (M7-E3 27.21, M7-E4 32.46 with Haru-122B's 11.13, M7-E5 49.39 with ours-mouth-head still running, tags
+read 2026-12-15 00:16 UTC), inside plan v2's sum; OpenAI about $13.16 of the owner's $130.**
 
 A task's amount is a guide since 2026-12-10 (the owner); the limit is the month's total. Forecast of what is still to
 spend (2026-12-14, 19:14 UTC; C4, C5, C7, D3 and D5 are done, D5 at $80.98 of its $100 ceiling, C7's remainder rides the
@@ -99,4 +99,5 @@ the job's ceiling + what plan v2 still needs <= 2,000; an fdb-ja job waits whene
 | 2026-12-14 | M7-E3 | Modal (fdb-ja), Step B: four Gemma runs of dialogues (A100-80GB), the pause rebuild, the room tone re-check and the 50 + 1 dialogues (two L4 for Irodori-TTS, one L4 for the ears, CPU), the babble clip (L4), smoke runs of the six systems on the new smoke set (L4, H200 for ours) and of silent and babble (CPU) | 15 | 17.87 | fdb-ja, outside plan v2 decisions (decision 0154); M7-E3's tag $24.45 in all; month $1,758.22 at 15:40 UTC; OpenAI: 197 s of GPT-Live, about $0.16 (about $0.29 in all) |
 | 2026-12-14 | M7-E3 | Modal (fdb-ja), the review of #359: the band-limited tone under both sets (L4 for the VAD, Irodori for 14 rebuilt items), the babble clip again (L4), the smoke runs again under the new tone (L4, H200 for ours, CPU), the real scorer on the smoke set for silent and babble, twice (L4) | 5 | 2.76 | fdb-ja; M7-E3's tag $27.21 in all; month $1,793.06 at 18:35 UTC; OpenAI: GPT-Live on the smoke set again, 197 s, about $0.16 (about $0.46 in all) |
 | 2026-12-14 | M7-E4 | Modal (fdb-ja), Haru-122B: fetch of its NVFP4 build (CPU), image probes (CPU), seven starts on one RTX PRO 6000 (three stopped at the engine's start before the image was fixed, three smoke runs of 11 items, the full run of 800 items `ap-NDO9K0trR9lqwUKg4Ebiha` $8.30) | 15 | 11.13 | fdb-ja; by app (the tag M7-E4 is shared with the other systems' runs); run ceiling $15 |
+| 2026-12-14 | M7-E4 | Modal (fdb-ja), the four other systems on the set: LLM-jp-Moshi-v1 (2 L4), J-Moshi-ext (1 L4), Haru-4B (2 L4), GPT-Live-1's sessions and silent and babble (CPU), the calibration scored on the set (1 L4) | 35 | 21.33 | fdb-ja; M7-E4's tag $32.46 less Haru-122B's $11.13; month $1,885.14 at 2026-12-15 00:16 UTC; OpenAI: GPT-Live-1 on the set, 15,239 s billed, about $12.70 (about $13.16 in all) |
 | 2026-12-14 | M7-L5 | Modal: H200 for the levels at the release pair (saplex-ja c2aff5b, Lemon bf680cd): levels 2 and 3 head on and off, 20 sessions and Lemon's live check, one container each (`docs/reports/M7-C5-release.md`) | 12 | 6.84 | by app: check-live 2.48 and 2.38, check-release 1.98 (read 2026-12-14) |
