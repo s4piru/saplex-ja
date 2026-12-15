@@ -30,7 +30,7 @@
 - [Hugging Face](https://huggingface.co) のアカウントと読み取り用トークン (Settings の Access Tokens で作れます)。
   ベースモデルは公開されていますが、ダウンロードには毎回このトークンを使います。
 - お手元に GPU や大きなディスクは要りません。checkout のほかには何も保存しません。ファイルは Modal の 2 つの
-  volume に置きます。`saplex-models` (ベースモデル) と `saplex-runs` (公開ファイル、約 3 GB) です。
+  volume に置きます。`saplex-models` (ベースモデル、約 87 GB) と `saplex-runs` (公開ファイル、約 3 GB) です。
 - 録音の変換用に、お手元に `ffmpeg` (手順 7)。
 
 ### 手順
@@ -67,13 +67,14 @@
    途中でターミナルを閉じてもかまいません)。
 
    ```
-   modal run --detach scripts/fetch_models.py::fetch --full --minutes 120
+   modal run --detach scripts/fetch_models.py::fetch --release --full --minutes 90
    ```
 
-   `run <id>, function call <id>` と表示し、ジョブの終わりを待ちます。このプロジェクトが固定しているモデルをすべて
-   取ってくるので約 173 GB です。公開モデルが読むのはそのうち 3 つ (Qwen3-Omni-30B-A3B-Instruct、LLM-jp-Moshi-v1、
-   Mimi、約 87 GB) です。終わると、取ってきた内容でお手元の `locks/models.json` と `docs/reports/M0-09-models.md` を
-   書き換えます。この変更は `git checkout -- locks docs` で戻してかまいません。
+   `run <id>, function call <id>` と表示し、ジョブの終わりを待ちます。`--release` を付けると、公開モデルが読む
+   3 つのベースモデルだけを、このプロジェクトが固定したリビジョンで取ってきます。Qwen3-Omni-30B-A3B-Instruct、
+   LLM-jp-Moshi-v1、`kyutai/moshiko-pytorch-bf16` の Mimi コーデックで、約 87 GB です。`--release` 付きなら
+   お手元の checkout のファイルは何も変わりません (付けないと、固定したモデルをすべて、約 173 GB 取ってきて
+   `locks/models.json` を書き換えます)。ジョブは締め切り、つまりコマンドから `--minutes` 分で終わります。
 
 6. **公開ファイルを Hugging Face から volume `saplex-runs` に取ってきます** (1 回だけ。GPU は使いません)。
 
@@ -81,8 +82,9 @@
    modal run scripts/release.py::pull
    ```
 
-   `configs/serve/profile_ja_live.yaml` が指すパスに、volume にまだないファイルを取ってきて、すべての MD5 を確かめ、
-   `<n> files of s4piru/saplex-ja in the volume saplex-runs, every MD5 right` と表示します。2 回目は何も取ってきません。
+   `configs/serve/profile_ja_live.yaml` が指すパスに、volume にまだないファイルを取ってきて、それぞれ MD5 を
+   確かめてから置き、`saplex-runs: <k> files of s4piru/saplex-ja kept, <d> downloaded, every MD5 the release's` と
+   表示します。2 回目は何も取ってきません。
 
 7. **質問を録音します。** 日本語で、数秒 (1、2 文) 話してください。録音の道具は何でもかまいません。コマンドが受け付ける
    形式は mono PCM16 WAV 24 kHz だけなので、次のように変換します。
@@ -103,7 +105,7 @@
    | `--wav` | (必須) | 質問。mono PCM16 WAV 24 kHz |
    | `--out` | `answer.wav` | 答えを書き出す、お手元のファイル |
    | `--head` | オフ | スマートモード (head を使う) |
-   | `--seconds` | 質問の長さ + 20 | 会話全体の秒数 (質問とその後の無音)。質問より短くはならず、最大 180 |
+   | `--seconds` | 質問の長さ + 20 (最大 180) | 会話全体の秒数 (質問とその後の無音)。質問より短くはならず、最大 180 |
    | `--minutes` | 20 | ジョブの締め切り。コマンドを打った時から数えます |
 
    モデルは、質問とその後の無音を、実際の会話と同じ速さで聞きます。ジョブが終わると 2 行を表示します。モデルが
@@ -112,7 +114,7 @@
    あなたが話している間は無音です。好きなプレーヤーで再生してください (macOS なら `afplay answer.wav`、ほかでは
    `ffplay answer.wav`)。
 
-質問の音声はジョブの一時ファイルにだけ置かれ、一時ファイルと一緒に消えます。
+質問の音声は Modal がジョブへの入力として運ぶだけで、どの volume にも書かれません。
 
 ### 1 回あたりの時間と費用
 
@@ -134,8 +136,10 @@ GPU メモリは高速モードで約 82 GB、スマートモードで約 84 GB�
 | ジョブが始まる前に、secret `huggingface` についてのエラーで Modal が止まる | 手順 4 のとおり作ってください。キーの綴りは `HF_TOKEN` です。 |
 | `talk` が GPU 待ちのまま進まない | Modal に空いている H200 がありません。待ち時間も `--minutes` に含まれます。時間をおくか、`--minutes` を増やしてください。 |
 | `pull` が `these files differ from the release and are not overwritten: [...]` で失敗する | `saplex-runs` に公開版と違うファイルがあります。表示されたファイルを `modal volume rm saplex-runs <path>` で消してから、もう一度 `pull` してください。 |
+| `pull` が `<file>: the download has another MD5 than the release` で失敗する | ダウンロードが壊れていました。何も残っていないので、もう一度 `pull` してください。 |
+| `talk --head` が `the head pack is not the release's` で失敗する | `pull` (手順 6) を実行してください。 |
 | `question.wav: a mono PCM16 file at 24 kHz is needed` | 手順 7 の `ffmpeg` のコマンドで変換してください。 |
-| `a conversation of <n> s: the engine holds at most 180 s` | 質問を短くするか、`--seconds` を小さくしてください。 |
+| `question.wav: a conversation of <n> s; the engine holds at most 180 s` | 質問を短くするか、`--seconds` を小さくしてください。 |
 | 最初の `talk` が表の時間よりずっと長くかかる | イメージは 1 回だけ作られ、エンジンは新しいコンテナごとにコンパイルされます。想定どおりです。 |
 | `TimeoutExpired`、ログ付きの `talk failed`、または Modal のタイムアウト | ジョブが締め切りを過ぎました (GPU を長く待った後によく起きます)。`--minutes` を大きくしてやり直してください。 |
 | `talk` がモデルの読み込みで失敗する | ベースモデルがありません。手順 5 を最後まで終えてください。 |

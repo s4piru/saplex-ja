@@ -160,8 +160,9 @@ def _fetch(repo, revision, cache, smoke, commit):
     }
 
 
-def fetch(run_id, deadline, commit, smoke):
-    """Put every pinned repository into the Hugging Face cache on the volume and return what is there.
+def fetch(run_id, deadline, commit, smoke, repos=tuple(MODELS)):
+    """Put the pinned repositories `repos` (every one of MODELS by default) into the Hugging Face cache on the volume
+    and return what is there.
 
     Runs in a container that mounts the volume at MOUNT with write access; `commit` makes the writes durable. Each
     file is hashed where it lies, through its path in the snapshot. `refs/main` of each repository is pointed at the
@@ -174,10 +175,10 @@ def fetch(run_id, deadline, commit, smoke):
     root = Path(MOUNT, "smoke") if smoke else Path(MOUNT)
     claim(root / "runs" / run_id, commit)
     result = []
-    for repo, revision in MODELS.items():
+    for repo in repos:
         check_deadline(deadline)
         try:
-            result.append(_fetch(repo, revision, root / Path(HF_HOME).relative_to(MOUNT) / "hub", smoke, commit))
+            result.append(_fetch(repo, MODELS[repo], root / Path(HF_HOME).relative_to(MOUNT) / "hub", smoke, commit))
         except Exception as error:  # an error of the hub client holds its request, whose headers hold the token
             raise RuntimeError(f"{repo}: {type(error).__name__}: {error}") from None
     return result

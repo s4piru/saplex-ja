@@ -11,7 +11,8 @@ with a frozen Qwen3-Omni thinker that decides, every 80 ms, whether to speak, pa
 
 Status: the released model (the C2 mouth with the D3 head behind a switch; gate 4 approved with known limits,
 `docs/reports/M7-release-gate.md`) is described in `MODEL_CARD.md`, and its weights are on Hugging Face as
-[`s4piru/saplex-ja`](https://huggingface.co/s4piru/saplex-ja). Progress is tracked in `docs/guide/STATUS.md`.
+[`s4piru/saplex-ja`](https://huggingface.co/s4piru/saplex-ja). Publishing the demo is the owner's step. Progress is
+tracked in `docs/guide/STATUS.md`.
 
 - Design: `docs/spec/` (start with `00-overview.md`)
 - How to implement: `docs/guide/` (start with `README.md` and `WORKFLOW.md`)
@@ -39,7 +40,7 @@ heavy runs on [Modal](https://modal.com): your computer only sends the commands,
 - A [Hugging Face](https://huggingface.co) account and a read token (Settings, Access Tokens). The base models are
   public; the token is used for every download.
 - No GPU, no large disk on your computer: nothing is stored locally beyond the checkout. Two Modal volumes hold the
-  files: `saplex-models` (the base models) and `saplex-runs` (the released files, about 3 GB).
+  files: `saplex-models` (the base models, about 87 GB) and `saplex-runs` (the released files, about 3 GB).
 - `ffmpeg` on your computer to convert a recording (step 6).
 
 ### Step by step
@@ -76,13 +77,14 @@ heavy runs on [Modal](https://modal.com): your computer only sends the commands,
    close the terminal):
 
    ```
-   modal run --detach scripts/fetch_models.py::fetch --full --minutes 120
+   modal run --detach scripts/fetch_models.py::fetch --release --full --minutes 90
    ```
 
-   It prints `run <id>, function call <id>` and then waits for the job. It downloads every model that this project
-   pins, about 173 GB; the released model reads three of them (Qwen3-Omni-30B-A3B-Instruct, LLM-jp-Moshi-v1 and Mimi,
-   about 87 GB). When it ends it rewrites `locks/models.json` and `docs/reports/M0-09-models.md` in your checkout with
-   what it fetched; you may discard those changes with `git checkout -- locks docs`.
+   It prints `run <id>, function call <id>` and then waits for the job. `--release` takes only the three base models
+   that the released model reads, at the revisions this project pins: Qwen3-Omni-30B-A3B-Instruct, LLM-jp-Moshi-v1 and
+   the Mimi codec of `kyutai/moshiko-pytorch-bf16`, about 87 GB. With `--release` it changes no file of your checkout
+   (without it, it takes every pinned model, about 173 GB, and rewrites `locks/models.json`). The job ends at its
+   deadline, `--minutes` after the command.
 
 6. **Pull the released files** from Hugging Face into the volume `saplex-runs` (once; no GPU):
 
@@ -91,8 +93,9 @@ heavy runs on [Modal](https://modal.com): your computer only sends the commands,
    ```
 
    It downloads the files that the volume lacks at the paths that `configs/serve/profile_ja_live.yaml` names, checks
-   the MD5 of every file and prints `<n> files of s4piru/saplex-ja in the volume saplex-runs, every MD5 right`. A
-   second run downloads nothing.
+   the MD5 of each before it takes its name, and prints
+   `saplex-runs: <k> files of s4piru/saplex-ja kept, <d> downloaded, every MD5 the release's`. A second run downloads
+   nothing.
 
 7. **Record a question.** Speak Japanese, a few seconds (one or two sentences), with any recorder. Convert it to the
    only format the command takes, mono PCM16 WAV at 24 kHz:
@@ -113,7 +116,7 @@ heavy runs on [Modal](https://modal.com): your computer only sends the commands,
    | `--wav` | (required) | the question: mono PCM16 WAV at 24 kHz |
    | `--out` | `answer.wav` | where the answer is written on your computer |
    | `--head` | off | smart mode: the head on |
-   | `--seconds` | the question's length + 20 | the whole conversation in seconds (question and the silence after it); never shorter than the question, at most 180 |
+   | `--seconds` | the question's length + 20, at most 180 | the whole conversation in seconds (question and the silence after it); never shorter than the question, at most 180 |
    | `--minutes` | 20 | the job's deadline, counted from the command |
 
    The model hears your question followed by silence, at real-time pace, as in a live conversation. When the job ends
@@ -123,7 +126,7 @@ heavy runs on [Modal](https://modal.com): your computer only sends the commands,
    24 kHz: it is silent while you speak. Play it with any player (`afplay answer.wav` on macOS, `ffplay answer.wav`
    elsewhere).
 
-Your question lives only in the job's temporary files and is deleted with them.
+Modal carries your question to the job as its input; it is written to no volume.
 
 ### Time and cost per try
 
@@ -145,8 +148,10 @@ minutes once. GPU memory: about 82 GB in fast mode, 84 GB in smart mode, a peak 
 | Modal stops before any job starts with an error about the secret `huggingface` | Create it as in step 4, with the key spelled `HF_TOKEN`. |
 | `talk` sits waiting for a GPU | Modal has no free H200 at the moment; the wait counts against `--minutes`. Try again later, or give more `--minutes`. |
 | `pull` fails with `these files differ from the release and are not overwritten: [...]` | A file in `saplex-runs` is not the released one. Remove each named file with `modal volume rm saplex-runs <path>` and run `pull` again. |
+| `pull` fails with `<file>: the download has another MD5 than the release` | The download was damaged; nothing was kept. Run `pull` again. |
+| `talk --head` fails with `the head pack is not the release's` | Run `pull` (step 6). |
 | `question.wav: a mono PCM16 file at 24 kHz is needed` | Convert the recording with the `ffmpeg` line of step 7. |
-| `a conversation of <n> s: the engine holds at most 180 s` | Use a shorter question or a smaller `--seconds`. |
+| `question.wav: a conversation of <n> s; the engine holds at most 180 s` | Use a shorter question or a smaller `--seconds`. |
 | The first `talk` takes much longer than the table says | The image is built once and the engine compiles in every new container; this is expected. |
 | `TimeoutExpired`, `talk failed` with a log, or a Modal timeout | The job passed its deadline (often after a long wait for a GPU). Run it again with a larger `--minutes`. |
 | `talk` fails while loading a model | The base models are missing: run step 5 and let it finish. |
