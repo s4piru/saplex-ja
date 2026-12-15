@@ -1,5 +1,5 @@
 """The jobs of scripts/fdb_ja.py that hold logic of their own, on fakes: a designed voice made once and checked by
-ear, a run of a frame system over a part of a set, and the firewall that keeps our systems off the set."""
+ear, a run of a frame system over a part of a set, the driver of the runs and the scoring jobs."""
 
 import json
 import types
@@ -7,7 +7,7 @@ import types
 import numpy as np
 import pytest
 
-from saplex.eval.fdb import CONFIG, adapters, texts
+from saplex.eval.fdb import CONFIG, adapters, score, texts
 from saplex.serve.engines.base import StepOut
 
 
@@ -184,16 +184,16 @@ def test_the_calibration_systems_run_on_cpu_over_a_set_and_babble_says_its_clip(
     assert not adapters.load(tmp_path / "outputs" / "silent" / "smoke" / "smoke-qa-000.npz")["audio"].any()
 
 
-def test_only_a_calibration_system_is_scored_its_rows_and_words_kept_and_a_faulty_output_leaves_none(
+def test_a_system_is_scored_now_that_m7_d5_is_merged_its_rows_and_words_kept_and_a_faulty_output_leaves_none(
     script, tmp_path, monkeypatch
 ):
-    with pytest.raises(PermissionError, match="M7-D5"):
-        script.score_job.local("ours-mouth-head", "smoke")
+    with pytest.raises(ValueError, match="--system is one of"):
+        script.score_job.local("nobody", "smoke")
     rate = adapters.RATE
     item = {"id": "smoke-qa-000", "scenario": "qa", "voice": "s01", "spans": [[0.0, 1.0]], "seconds": 3.0}
     (tmp_path / "smoke").mkdir()
     (tmp_path / "smoke" / "items.json").write_text(json.dumps([item | {"answers": ["東京"]}]), encoding="utf-8")
-    out = tmp_path / "outputs" / "babble" / "smoke"
+    out = tmp_path / "outputs" / "ours-mouth-head" / "smoke"
     out.mkdir(parents=True)
     said = np.full(rate, 0.5, np.float32)
     adapters.save(
@@ -211,19 +211,36 @@ def test_only_a_calibration_system_is_scored_its_rows_and_words_kept_and_a_fault
         align=types.SimpleNamespace(remote=lambda clip, text: [(text, 0.1, 0.9)]),
     )
     monkeypatch.setattr(script, "Ears", lambda: ears)
-    assert script.score_job.local("babble", "smoke") == {"system": "babble", "rows": 1}
+    assert script.score_job.local("ours-mouth-head", "smoke") == {"system": "ours-mouth-head", "rows": 1}
     assert asked == [(3 * rate, True)]  # the output on the input's clock, by the output's VAD
-    [row] = script.read_lines(tmp_path / "scores" / "babble" / "smoke.jsonl")
+    [row] = script.read_lines(tmp_path / "scores" / "ours-mouth-head" / "smoke.jsonl")
     assert row["id"] == "smoke-qa-000" and row["right"] and row["latency"] == 0.5
-    [words] = script.read_lines(tmp_path / "scores" / "babble" / "smoke-words.jsonl")
+    [words] = script.read_lines(tmp_path / "scores" / "ours-mouth-head" / "smoke-words.jsonl")
     assert words["id"] == "smoke-qa-000" and words["words"] == [["東京です", 1.6, 2.4]]
     # Run again on an output given less than its input: it fails, and the scores of the first run are gone.
     adapters.save(
         out / "smoke-qa-000.npz", {"audio": said, "times": [1.5], "lengths": [rate], "fed": 2.0, "text": None}
     )
     with pytest.raises(ValueError, match="fed 2.0 s of 3.0 s"):
-        script.score_job.local("babble", "smoke")
-    assert not [*(tmp_path / "scores" / "babble").iterdir()]
+        script.score_job.local("ours-mouth-head", "smoke")
+    assert not [*(tmp_path / "scores" / "ours-mouth-head").iterdir()]
+
+
+def test_the_paired_table_reads_the_scores_of_every_system_and_refuses_until_the_calibration_passes(
+    script, monkeypatch
+):
+    blank = {"id": "qa-000", "scenario": "qa", "voice": "v01", "applicable": True} | dict.fromkeys(score.METRICS["qa"])
+    asked = []
+
+    def read_file(path):
+        asked.append(path)
+        return [json.dumps([{"id": "qa-000"}] if path == "set/items.json" else blank).encode()]
+
+    monkeypatch.setattr(script.store, "read_file", read_file, raising=False)
+    with pytest.raises(ValueError, match="a bug to fix first"):  # silent's shares are None, not 0.0
+        script.paired_table.info.raw_f()
+    systems = (*CONFIG["calibration"], *CONFIG["systems"])
+    assert sorted(asked) == sorted(["set/items.json", *(f"scores/{system}/set.jsonl" for system in systems)])
 
 
 def test_babbles_clip_is_read_right_joined_in_one_piece_and_says_no_answer_of_the_set(script, tmp_path, monkeypatch):
