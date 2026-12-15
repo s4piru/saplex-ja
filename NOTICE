@@ -16,10 +16,15 @@ The release of the model saplex-ja (MODEL_CARD.md) uses:
 - LLM-jp-Moshi-v1, LLM-jp (Apache-2.0): the starting point of the talker, and the baseline engine.
 - Qwen3-TTS, Qwen3-ASR and Qwen3-ForcedAligner, the Qwen team (Apache-2.0), and Gemma 4, Google (Apache-2.0):
   generation and checks of the training data.
-- Common Voice Japanese 27.0, Mozilla (CC0): real speech for the thinker's ear. No speaker is identified and no
-  clip is re-hosted.
+- Common Voice Japanese 27.0, Mozilla (CC0): real speech for the thinker. No speaker is identified and no clip is
+  re-hosted.
 - ReazonSpeech, Reazon Human Interaction Laboratory (CDLA-Sharing-1.0, to be used solely for the purpose of
   Article 30-4 of the Japanese Copyright Act): real speech for the thinker's ear. No audio is re-hosted.
   Yin, Mori and Fujimoto, "ReazonSpeech: A Free and Massive Corpus for Japanese ASR" (2023).
+- J-CHAT, Nakata et al., arXiv:2407.15828 (CC BY-NC 4.0, to be used for the purposes of Article 30-4 of the Japanese
+  Copyright Act): real speech for the thinker's ear and the user's side of its training records. No audio is
+  re-hosted.
 
-No weights are distributed with this repository.
+The weights of the model are on Hugging Face, https://huggingface.co/s4piru/saplex-ja, under Apache-2.0 as far as
+the authors' own rights go, with the training data listed in MODEL_CARD.md. The code may be used commercially without
+limits. For the weights, look at the list of training data used and, in the end, use them at your own responsibility.

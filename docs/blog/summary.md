@@ -34,8 +34,8 @@ number is automatic, except the owner's own impression in section 5. Money is in
   paper's Mimi-code adapter: CER 19.8% against 58.0% for the best Mimi-ear arm on Common Voice dev (D 0099); (2) a
   "head" that answers by delegation (section 4), which design plan v1 had listed as out of scope (DP:131).
 - Release candidate: the C2 mouth pack `M7-C2/20261214T000634Z` (temperature 1.0 while silent, no nudge) and the D3
-  head `M7-D3/20261214T062358Z` (bias 0, safety net off) behind a switch (RG:3-5). Weights are not published
-  (`MODEL_CARD.md`:14); the demo is not published yet: publishing is the owner's call
+  head `M7-D3/20261214T062358Z` (bias 0, safety net off) behind a switch (RG:3-5). The weights go to Hugging Face as
+  `s4piru/saplex-ja` (D 0174); the demo is not published yet: publishing is the owner's call
   (Lemon `docs/release-ja.md`:11).
 
 ## 2. Why
@@ -188,8 +188,9 @@ Public demo caps (S07; Lemon `config/operations.json`; C5):
 
 ## 7. Licences
 
-- Code: Apache-2.0 (LICENSE, NOTICE). No weights are distributed; whether and under which licence they are released
-  is the owner's open decision ("Apache 2.0 is assumed", DP:1179).
+- Code: Apache-2.0 (LICENSE, NOTICE), commercial use allowed. Weights: on Hugging Face as `s4piru/saplex-ja` under
+  Apache-2.0 as far as the authors' rights go, with the owner's notice: "look at the list of training data used and in
+  the end use them at your own responsibility" (D 0174).
 - Models: Qwen3-Omni-30B-A3B-Instruct, Qwen3-TTS, Qwen3-ASR, Qwen3-ForcedAligner, Gemma 4 and LLM-jp-Moshi-v1
   Apache-2.0; Mimi weights CC BY 4.0; the authors' inference code Apache-2.0, their English weights undecided and
   used for private verification only (S08:42-48).

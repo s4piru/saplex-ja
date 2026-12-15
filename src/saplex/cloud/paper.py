@@ -5,7 +5,8 @@ package are in the authors' environment alone, so both start the authors' Python
 that child: `pack` writes the files that a profile names, `answer` lets the engine answer spoken questions,
 `evaluate` runs it over the items of JA-FDB-mini (`saplex.eval.run`), `record` notes the sealed sets of a plan
 before (`saplex.eval.plan.record`), `fdb` over those of fdb-ja
-(`saplex.eval.fdb.adapters`). `live` starts the worker of a deployment on this host, and its child `visit` is the
+(`saplex.eval.fdb.adapters`), `talk` answers one spoken question with the released model (`scripts/release.py`).
+`live` starts the worker of a deployment on this host, and its child `visit` is the
 client of that worker, as the gateway is one (`scripts/measure_live.py`).
 `cold` starts that worker several times for the phases of its cold start (`scripts/measure_start.py`). `snapshot`
 holds the check of the compiler's cache in an engine that a GPU memory snapshot keeps (`saplex.cloud.snapshot`).
@@ -248,6 +249,26 @@ def answer(folders, count, seconds, out):
     (out / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 
+def talk(engine, question, answer, seconds, pace=True) -> dict:
+    """The child of `scripts/release.py::talk`: the paper engine `engine`, not yet open, answers the mono PCM16 file
+    `question`, with silence behind it up to `seconds` seconds, as one conversation of `scripts/replay.py`, a frame
+    when it is due if `pace` (a `saplex.eval.headed.Paced` engine keeps the pace itself). `answer` gets the agent's
+    audio. Returns `open_seconds`, the `text` that the engine wrote and the `step_ms` of `replay.stats`."""
+    import numpy as np
+    import replay
+
+    pcm = replay.read_wav(question)
+    pcm = np.pad(pcm, (0, max(0, round(seconds * replay.SAMPLE_RATE) - pcm.size)))
+    began = time.perf_counter()
+    engine.open()
+    opened = time.perf_counter() - began
+    outs, steps = replay.replay(engine, pcm, pace=pace)
+    engine.close()
+    replay.write_wav(answer, np.array([out.pcm for out in outs], np.float32).ravel())
+    said = replay.stats(outs, steps, getattr(engine, "token_text", str))
+    return {"open_seconds": opened, "text": said["text"], "step_ms": said["step_ms"]}
+
+
 def live(start, folders, port, deadline) -> dict:
     """The worker of the paper engine on this host, started as a deployment starts it: `start(log)` returns its
     process once it listens on `port`, with its lines in the file `log`. Then `visit` as its client. Returns what
@@ -386,6 +407,10 @@ def main(action, args):
             lambda item: adapters.drive(engine, adapters.source(item), seed), items, args["folder"], args["out"]
         )
         engine.close()
+    elif action == "talk":  # the engine as it is served; with `head`, its head as the worker builds it
+        head, persona, out = (args.pop(name) for name in ("head", "persona", "out"))
+        found = talk(engine_of(out, True, head, persona=persona), **args, pace=not head)
+        print(MARK + json.dumps(found, ensure_ascii=False), flush=True)
     elif action == "visit":
         visit(**args)
     elif action == "questions":

@@ -1062,6 +1062,17 @@ profile of the command. It is two Modal Servers. Each is a container that serves
   of them with a microphone that sends in bursts, inside and beyond the 1 s of "Pacing"); its app has one plain
   function and nothing that is reached from outside.
 
+### Release of the weights
+
+The released files (`saplex.release.files`: every file below `/runs` that `profile_ja_live.yaml` pins with an MD5,
+and the head pack `M7-D3/20261214T062358Z/pack.pt`) are in the model repository `s4piru/saplex-ja` on Hugging Face at
+their paths below `/runs`, with `MODEL_CARD.md` as its README (decision 0174). `scripts/release.py::push [--public]`
+checks their MD5s on the volume of the runs, uploads them in one commit to a private repository and checks the size
+and hash that the hub states; `--public` makes it public after that check. `pull` downloads into a user's
+`saplex-runs` the files it lacks, never overwrites one with another MD5, and checks them all. `talk --wav <file>
+[--head]` lets the engine as it is served (`profile_ja_live.yaml`; with `--head`, the head pack as the worker sets it)
+answer one mono PCM16 file at 24 kHz at real-time pace on one H200, with no audio kept beyond the job.
+
 ## Limits (defaults, all configurable)
 
 | Layer | Mechanism | Default |
