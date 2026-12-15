@@ -1,6 +1,7 @@
 """The jobs of scripts/fdb_ja.py that hold logic of their own, on fakes: a designed voice made once and checked by
 ear, a run of a frame system over a part of a set, the driver of the runs and the scoring jobs."""
 
+import inspect
 import json
 import types
 
@@ -241,6 +242,7 @@ def test_the_paired_table_reads_the_scores_of_every_system_and_refuses_until_the
         script.paired_table.info.raw_f()
     systems = (*CONFIG["calibration"], *CONFIG["systems"])
     assert sorted(asked) == sorted(["set/items.json", *(f"scores/{system}/set.jsonl" for system in systems)])
+    assert not inspect.signature(script.paired_table.info.raw_f).parameters  # the set alone, never a smaller one
 
 
 def test_babbles_clip_is_read_right_joined_in_one_piece_and_says_no_answer_of_the_set(script, tmp_path, monkeypatch):

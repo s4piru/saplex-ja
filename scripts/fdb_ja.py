@@ -799,7 +799,8 @@ def calibration_job(system: str, name: str, part: int = 0, parts: int = 1, ids: 
     return {"ran": len(frames(system, engine, name, part, parts, ids))}
 
 
-@app.function(image=cpu, cpu=2, memory=8192, retries=0, timeout=21600, volumes={FDB: store})
+# The full-set babble calibration took 1.9 h on one recognizer; a job writes only at its end, so it gets 12 h.
+@app.function(image=cpu, cpu=2, memory=8192, retries=0, timeout=12 * 3600, volumes={FDB: store})
 def score_job(system: str, name: str) -> dict:
     """The rows of `system` over the set `name` with the real models (`score.score`: Silero-VAD at the output's least
     silence, Qwen3-ASR and Qwen3-ForcedAligner in chunks, of `Ears`) as `scores/<system>/<name>.jsonl`, and the words
@@ -1007,14 +1008,14 @@ def score_system(system: str, name: str = "set"):
 
 
 @app.local_entrypoint()
-def paired_table(name: str = "set"):
-    """The paired table of fdb-ja over the set `name` from the rows of the calibration systems and of every system of
-    the config (`score.table`: it refuses unless the calibration systems score as expected and the reference and every
-    system have a row for each id of the set), as JSON."""
+def paired_table():
+    """The paired table of fdb-ja over the set (never a smaller one) from the rows of the calibration systems and of
+    every system of the config (`score.table`: it refuses unless the calibration systems score as expected and the
+    reference and every system have a row for each id of the set), as JSON."""
     from saplex.eval.fdb import score
 
-    items = json.loads(b"".join(store.read_file(f"{name}/items.json")))
-    print(json.dumps(score.table(scored((*CALIBRATION, *CONFIG["systems"]), name), items), ensure_ascii=False))
+    items = json.loads(b"".join(store.read_file("set/items.json")))
+    print(json.dumps(score.table(scored((*CALIBRATION, *CONFIG["systems"]), "set"), items), ensure_ascii=False))
 
 
 @app.local_entrypoint()
